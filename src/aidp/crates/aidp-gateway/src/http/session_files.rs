@@ -24,14 +24,18 @@ pub(super) fn session_changes(app: &Arc<App>, id: &str, q: &HashMap<String, Stri
             let cwd = std::path::Path::new(&rec.cwd);
             if let Some(f) = text_param(q, "file") {
                 let base = rec.start_sha.as_deref().unwrap_or("");
-                match crate::changes::file_diff(cwd, base, &f) {
+                match aidp_gateway_sessions::changes::file_diff(cwd, base, &f) {
                     Some(diff) => Reply::Text(STATUS_OK, diff, MIME_PLAIN),
                     None => err(STATUS_NOT_FOUND, "no diff for that file"),
                 }
             } else {
                 let want_pr = flag_param(q, "pr", true);
-                let body =
-                    crate::changes::build_response(cwd, &rec.id, rec.start_sha.as_deref(), want_pr);
+                let body = aidp_gateway_sessions::changes::build_response(
+                    cwd,
+                    &rec.id,
+                    rec.start_sha.as_deref(),
+                    want_pr,
+                );
                 Reply::Json(STATUS_OK, body)
             }
         }
@@ -48,8 +52,13 @@ pub(super) fn session_diff(
         Some(rec) => {
             let cwd = std::path::Path::new(&rec.cwd);
             let scope = text_param(q, "scope").unwrap_or_default();
-            let scope = crate::models::enums::diff_scope::DiffScope::from_query(&scope);
-            let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), scope);
+            let scope =
+                aidp_gateway_sessions::models::enums::diff_scope::DiffScope::from_query(&scope);
+            let diff = aidp_gateway_sessions::changes::build_scoped_diff(
+                cwd,
+                rec.start_sha.as_deref(),
+                scope,
+            );
             Reply::Json(STATUS_OK, serde_json::to_value(diff)?)
         }
     })
@@ -171,15 +180,22 @@ pub(super) fn session_pr(
         Some(rec) => {
             let cwd = std::path::Path::new(&rec.cwd);
             let refresh = flag_param(q, QUERY_REFRESH, false);
-            let Some(branch) = crate::changes::current_branch(cwd)
-                .filter(|branch| !crate::prs::is_detached_head(branch))
+            let Some(branch) = aidp_gateway_sessions::changes::current_branch(cwd)
+                .filter(|branch| !aidp_gateway_flows::prs::is_detached_head(branch))
             else {
                 return Ok(Reply::Json(STATUS_OK, Value::Null));
             };
-            match crate::prs::handle_branch_pr_cached(&app.pr_status, cwd, &branch, refresh) {
+            match aidp_gateway_flows::prs::handle_branch_pr_cached(
+                &app.pr_status,
+                cwd,
+                &branch,
+                refresh,
+            ) {
                 Ok(Some(status)) => Reply::Json(
                     STATUS_OK,
-                    serde_json::to_value(crate::prs::session_pr_from_status(&branch, &status))?,
+                    serde_json::to_value(aidp_gateway_flows::prs::session_pr_from_status(
+                        &branch, &status,
+                    ))?,
                 ),
                 Ok(None) => Reply::Json(STATUS_OK, Value::Null),
                 Err(error) => Reply::Json(error.status(), error.body()),
@@ -197,8 +213,11 @@ pub(super) fn session_git(
         None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         Some(rec) => {
             let refresh = flag_param(q, QUERY_REFRESH, false);
-            let git =
-                crate::prs::session_git(&app.pr_status, std::path::Path::new(&rec.cwd), refresh);
+            let git = aidp_gateway_flows::prs::session_git(
+                &app.pr_status,
+                std::path::Path::new(&rec.cwd),
+                refresh,
+            );
             Reply::Json(STATUS_OK, serde_json::to_value(git)?)
         }
     })
@@ -212,17 +231,20 @@ fn session_file_roots(app: &App, id: &str, cwd: &str, with_uploads: bool) -> Vec
         .iter()
         .map(|project| PathBuf::from(&project.path))
         .collect();
-    let base =
-        crate::workspace_resolver::image_base_roots(&project_paths, app.vault_root.as_deref());
-    let mut roots = crate::session_images::image_roots(&base, app.sessions.images_dir(id), cwd);
+    let base = aidp_gateway_sessions::workspace_resolver::image_base_roots(
+        &project_paths,
+        app.vault_root.as_deref(),
+    );
+    let mut roots =
+        aidp_gateway_sessions::session_images::image_roots(&base, app.sessions.images_dir(id), cwd);
     if with_uploads {
         roots.push(app.sessions.uploads_dir(id));
     }
     roots
 }
 
-fn refusal_reply(refusal: crate::session_images::Refusal) -> Reply {
-    use crate::session_images::Refusal;
+fn refusal_reply(refusal: aidp_gateway_sessions::session_images::Refusal) -> Reply {
+    use aidp_gateway_sessions::session_images::Refusal;
     match refusal {
         Refusal::BadRequest(message) => err(STATUS_BAD_REQUEST, message),
         Refusal::Forbidden(message) => err(STATUS_FORBIDDEN, message),

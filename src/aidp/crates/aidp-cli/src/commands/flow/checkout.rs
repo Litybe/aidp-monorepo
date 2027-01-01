@@ -11,11 +11,12 @@ use crate::models::constants::flow_git::*;
 use crate::models::enums::checkout_reason::CheckoutReason;
 use crate::models::restore_outcome::RestoreOutcome;
 use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::tool_client::ToolClient;
-use aidp_core::ExitStatus;
-use aidp_gateway::native_runs::scope_guard::{is_unity_editor_owned, is_unity_project};
+use aidp_gateway_runs::native_runs::scope_guard::is_unity_editor_owned;
 use aidp_unity::models::constants::diff::META_SUFFIX;
 use aidp_unity::models::constants::project::UNITY_PROJECT_MARKER;
+use aidp_unity::project::is_unity_project;
 use aidp_util::paths::path_key;
 use std::path::Path;
 
@@ -203,11 +204,11 @@ pub(super) fn git_checkout(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput
 /// True when `workspace` is the test checkout of a registered project: a disposable clone owned by
 /// the Unity harness, whose local changes (the editor rewrites tracked files) are discarded.
 fn is_test_checkout(workspace: &Path) -> bool {
-    let Ok(state_dir) = aidp_gateway::paths::state_dir() else {
+    let Ok(state_dir) = aidp_gateway_base::paths::state_dir() else {
         return false;
     };
     let wanted = path_key(&workspace.to_string_lossy());
-    aidp_gateway::projects::Projects::load(&state_dir)
+    aidp_gateway_sessions::projects::Projects::load(&state_dir)
         .list()
         .iter()
         .filter_map(|project| project.test_checkout.as_deref())

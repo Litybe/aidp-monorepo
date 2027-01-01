@@ -3,11 +3,6 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
-use aidp_gateway_base::{
-    bus, hermes_home, ids, json_store, observability, paths, purge_paths, retention, shutdown,
-    store, threads, time,
-};
-
 pub mod models;
 
 pub mod aidp_bin;

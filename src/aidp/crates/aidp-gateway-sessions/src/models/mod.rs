@@ -1,7 +1,5 @@
 //! The models of the session layer, over those of the gateway base.
 
-pub use aidp_gateway_base::models::*;
-
 pub mod changes_response;
 pub mod constants;
 pub mod current_gate;
@@ -58,12 +56,3 @@ pub mod ticket_cost_brief;
 pub mod ticket_pixellab_block;
 pub mod user_message_event;
 pub mod worktree_remove_failed;
-
-pub use current_gate::CurrentGate;
-pub use event_window::EventWindow;
-pub use hosted_permission_wording::HostedPermissionWording;
-pub use log_session_event::LogSessionEvent;
-pub use session_lock::SessionLock;
-pub use session_machine_state::SessionMachineState;
-pub use session_stream::SessionStream;
-pub use user_message_event::UserMessageEvent;

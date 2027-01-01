@@ -1,5 +1,5 @@
-use super::*;
-use aidp_integrations::ErrorKind;
+use crate::models::enums::api_status::ApiStatus;
+use aidp_util::error_kind::ErrorKind;
 
 /// Every [`ApiStatus`] variant's `status()`/`code()` pair, checked against
 /// the wire values this crate has always answered with.

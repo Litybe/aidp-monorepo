@@ -2,7 +2,7 @@ use super::*;
 use crate::models::constants::sql::{
     SELECT_ARCHIVABLE, SELECT_BUG_KEYS, SELECT_BY_PR, SELECT_EVENTS, SELECT_EVENTS_OF,
 };
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const EXPLAIN: &str = "EXPLAIN QUERY PLAN ";
 

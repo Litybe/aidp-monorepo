@@ -7,7 +7,9 @@ use crate::models::constants::limits::{
 };
 use crate::models::constants::paths::PROPOSALS_FILE;
 use crate::models::constants::proposal_fields::{ISSUE_SEGMENT_PATTERN, RUN_SEGMENT_PATTERN};
-use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Route};
+use crate::models::enums::{
+    memory_kind::MemoryKind, memory_status::MemoryStatus, ref_type::RefType, route::Route,
+};
 use crate::models::ingest_report::{IngestRejection, IngestReport};
 use crate::models::memory_ref::MemoryRef;
 use crate::models::memory_scope::MemoryScope;

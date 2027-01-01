@@ -14,7 +14,10 @@
 use crate::expr::unquoted_chars;
 use crate::models::enums::compose_error::ComposeError;
 use crate::models::enums::ModelTier;
-use crate::pipeline::{self, strip_ext, InputSpec, Pipeline, Stage};
+use crate::{
+    models::pipeline::{InputSpec, Pipeline, Stage},
+    pipeline::{self, strip_ext},
+};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -475,7 +478,7 @@ fn child_expr_rewrite(
     child_names: &HashSet<String>,
     input_map: &BTreeMap<String, String>,
     child_inputs: &BTreeMap<String, InputSpec>,
-    child_settings: &pipeline::Settings,
+    child_settings: &crate::models::pipeline::Settings,
 ) -> Option<String> {
     if !is_bare_ref(expr) {
         return rewrite_refs(expr, |parts| match parts {
@@ -622,7 +625,7 @@ fn as_operand(value: &str) -> Option<String> {
 
 /// Resolve `settings.<k>` against the child pipeline's own settings to a scalar
 /// literal; `None` leaves the reference to the parent.
-fn child_setting_literal(settings: &pipeline::Settings, k: &str) -> Option<String> {
+fn child_setting_literal(settings: &crate::models::pipeline::Settings, k: &str) -> Option<String> {
     settings.value(k).map(|value| yaml_scalar_to_string(&value))
 }
 

@@ -5,9 +5,9 @@ use crate::exit::daemon_failure;
 use crate::models::command_output::CommandOutput;
 use aidp_core::Format;
 use aidp_tickets::cli as tickets;
+use aidp_tickets::cli::{BodySource, ListQuery, NewTicket, TicketEdit};
 use aidp_tickets::models::enums::verdict_kind::VerdictKind;
 use aidp_tickets::store::TicketStore;
-use aidp_tickets::{BodySource, ListQuery, NewTicket, TicketEdit};
 use std::path::PathBuf;
 
 const NO_VERDICT_LABEL: &str = "-";

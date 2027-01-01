@@ -264,5 +264,5 @@ pub fn apply(runner: Arc<dyn ProcessRunner>, mut plan: MigrationPlan) -> Migrati
 }
 
 #[cfg(test)]
-#[path = "tests/units/github_labels_tests.rs"]
+#[path = "../tests/unit/github_labels_tests.rs"]
 mod tests;

@@ -1,9 +1,9 @@
 use super::*;
-use crate::models::enums::SessionStatus;
 use crate::models::rate_limit_event::RateLimitEvent;
 use crate::models::session_summary::SessionSummary;
 use crate::models::worktree_remove_failed::WorktreeRemoveFailed;
-use crate::models::Origin;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::origin::Origin;
 use std::path::Path;
 
 #[test]

@@ -1,5 +1,5 @@
 use crate::lenient_body::lenient;
-use crate::sessions::Origin;
+use aidp_gateway_base::models::origin::Origin;
 use serde::Deserialize;
 
 /// Body of `POST /api/sessions/:id/resume`.

@@ -1,4 +1,4 @@
-use crate::models::workspace_lock::WorkspaceLock;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
 use std::sync::Arc;
 
 /// Work run once when the guard releases its workspace.

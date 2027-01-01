@@ -7,11 +7,11 @@ use crate::exit::daemon_failure;
 use crate::models::command_output::CommandOutput;
 use crate::models::model_status_fallback::ModelStatusFallback;
 use aidp_gateway::client;
-use aidp_gateway::models::constants::model_service::SEGMENT_EMBED_PENDING;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
+use aidp_gateway_base::models::constants::model_service::SEGMENT_EMBED_PENDING;
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_status_body::ModelStatusBody;
-use aidp_memory::{model_status, MemoryStore};
+use aidp_memory::{model_resolver::model_status, store::MemoryStore};
 use serde_json::Value;
 
 const ACTION_START: &str = "start";
@@ -53,7 +53,7 @@ fn status(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
 }
 
 fn offline(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
-    let gateway = aidp_gateway::paths::state_dir()?;
+    let gateway = aidp_gateway_base::paths::state_dir()?;
     let store = MemoryStore::open_in(&gateway)?;
     let status = model_status(&store, &gateway)?;
     if wants_json(ctx) {

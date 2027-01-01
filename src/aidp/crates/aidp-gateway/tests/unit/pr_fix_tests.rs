@@ -1,16 +1,16 @@
 use super::*;
-use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
 use crate::models::constants::pr_fix_limits::TAIL_LINE_SEPARATOR;
 use crate::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
-use crate::models::enums::{QueueReason, WorkspaceKind};
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::pr_comment_state::PrCommentState;
 use crate::pr_marks::PrMarks;
-use crate::projects::Project;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_core::clock::{Clock, FixedClock};
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::SpawnedChild;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
+use aidp_gateway_base::models::enums::{queue_reason::QueueReason, workspace_kind::WorkspaceKind};
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_sessions::projects::Project;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
 use aidp_integrations::models::thread_comment::ThreadComment;
 use aidp_testkit::exit_status::exit_status;
@@ -132,7 +132,7 @@ struct FakeHost {
     started: Mutex<Vec<StartRequest>>,
     cancelled: Mutex<Vec<String>>,
     hook: Mutex<Option<SessionEndCallback>>,
-    start_error: Mutex<Option<aidp_agents::AgentError>>,
+    start_error: Mutex<Option<aidp_agents::models::enums::agent_error::AgentError>>,
 }
 
 impl FakeHost {
@@ -450,9 +450,9 @@ fn pr_fix_answers_an_agent_start_failure_by_its_kind() {
     let harness = harness();
     ticket_worktree(&harness);
     let host = FakeHost {
-        start_error: Mutex::new(Some(aidp_agents::AgentError::Spawn(
-            "no binary".to_string(),
-        ))),
+        start_error: Mutex::new(Some(
+            aidp_agents::models::enums::agent_error::AgentError::Spawn("no binary".to_string()),
+        )),
         ..Default::default()
     };
     let error = attempt(
@@ -471,10 +471,12 @@ fn pr_fix_answers_conflict_for_an_unknown_provider() {
     let harness = harness();
     ticket_worktree(&harness);
     let host = FakeHost {
-        start_error: Mutex::new(Some(aidp_agents::AgentError::UnknownProvider {
-            name: "nope".to_string(),
-            origin: aidp_agents::ProviderOrigin::LaunchOverride,
-        })),
+        start_error: Mutex::new(Some(
+            aidp_agents::models::enums::agent_error::AgentError::UnknownProvider {
+                name: "nope".to_string(),
+                origin: aidp_agents::ProviderOrigin::LaunchOverride,
+            },
+        )),
         ..Default::default()
     };
     let error = attempt(
@@ -797,14 +799,19 @@ fn pr_fix_transcript_tail_keeps_assistant_text_and_turn_results() {
 
 #[test]
 fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
-    let workspace = aidp_testkit::TempWorkspace::new("pr-fix-branch");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("pr-fix-branch");
     let home = workspace.path().to_str().unwrap();
-    let _env = aidp_testkit::EnvGuard::with(&[("USERPROFILE", Some(home)), ("HOME", Some(home))]);
-    let sessions = crate::sessions::SessionManager::load_with_runner(
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
+        ("USERPROFILE", Some(home)),
+        ("HOME", Some(home)),
+    ]);
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::load_with_runner(
         workspace.path(),
-        Arc::new(crate::bus::Bus::new()),
-        Arc::new(crate::projects::Projects::load(workspace.path())),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_gateway_base::bus::Bus::new()),
+        Arc::new(aidp_gateway_sessions::projects::Projects::load(
+            workspace.path(),
+        )),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     assert!(sessions.validate_push_branch(TICKET_BRANCH).is_ok());
     let error = sessions.validate_push_branch("--force").unwrap_err();

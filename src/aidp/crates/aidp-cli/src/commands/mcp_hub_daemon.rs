@@ -1,12 +1,12 @@
 //! The hub's switches on the daemon: those of its session, else the defaults plus its own.
 
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as HUB_SERVER;
 use aidp_daemon_client::bearer;
 use aidp_gateway::mcp_hub_session::McpHubSession;
-use aidp_gateway::models::constants::mcp_hub::HUB_SERVER;
 use aidp_gateway::models::mcp_hub_enable_input::McpHubEnableInput;
 use aidp_gateway::models::mcp_hub_grants::McpHubGrants;
 use aidp_gateway::models::mcp_hub_view::McpHubView;
-use aidp_gateway::routes::SESSIONS;
+use aidp_gateway_base::routes::SESSIONS;
 use aidp_util::http::{APPLICATION_JSON, AUTHORIZATION, CONTENT_TYPE};
 use aidp_util::url::encode_segment;
 use std::cell::RefCell;

@@ -5,16 +5,16 @@ use crate::doctor::actions::{
     now_utc, project_id_of, retry_step, text_param, unity_status_of, ActionTarget,
 };
 use crate::doctor::preconditions;
-use crate::flows::executor::step_at_cursor;
-use crate::flows::facts;
-use crate::flows::registry::SessionState;
-use crate::models::constants::doctor::{
-    BUDGET_RAISED_NOTE, DOCTOR_ACTOR, PARAM_STEP, RECHECK_CLEAN, UNITY_WAIT_MULTIPLIER,
-};
-use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_flows::machine::step_at_cursor;
 use aidp_flows::{FlowState, StepStatus};
+use aidp_gateway_base::models::constants::doctor::{
+    BUDGET_RAISED_NOTE, DOCTOR_ACTOR, PARAM_STEP, RECHECK_CLEAN, UNITY_WAIT_MULTIPLIER,
+};
+use aidp_gateway_base::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use aidp_gateway_base::models::enums::session_state::SessionState;
+use aidp_gateway_flows::flows::facts;
 
 use DoctorActionResult::{Done, Failed, Refused};
 

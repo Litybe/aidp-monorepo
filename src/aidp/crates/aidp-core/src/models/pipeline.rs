@@ -55,7 +55,7 @@ pub struct Settings {
     /// When `enabled: true`, `run::init` builds it once (see `crate::kg`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge_graph: Option<crate::kg::KnowledgeGraphSettings>,
-    /// Whether `run reconcile` runs `scope::verify_run` at the end of a run.
+    /// Whether `run reconcile` runs `scope::verify_run_with` at the end of a run.
     /// Defaults to `true`; a template opts out.
     #[serde(default = "default_verify_scope")]
     pub verify_scope: bool,

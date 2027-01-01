@@ -11,7 +11,7 @@ use super::palette_colors::{
 };
 use super::palette_scan::{is_albedo_png, scan_sprite, unpack, Scan};
 use super::ProjectIndex;
-use crate::UnityError;
+use crate::error::UnityError;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;

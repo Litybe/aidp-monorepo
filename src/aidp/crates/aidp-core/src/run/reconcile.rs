@@ -4,13 +4,13 @@ use super::cost::attach_cost;
 use super::db::update_state;
 use super::fold::{fold_workflow_result, plan_accounting_anomalies};
 use super::system_ports::SystemPorts;
-use super::RunState;
 use crate::git::GitCli;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::RunPorts;
+use crate::models::run_state::RunState;
 use crate::pipeline;
 use crate::plan::TaskStatus;
-use crate::usage_reader::{NoUsage, UsageReader};
+use crate::{models::no_usage::NoUsage, usage_reader::UsageReader};
 use anyhow::Context;
 
 /// Adds the plan schedules resolved by `aidp workflow emit` to `state`, keeping the task
@@ -73,7 +73,7 @@ pub fn reconcile_reading(
 
 /// The run's pipeline, `None` when its file is gone; one that is there but does not load is an
 /// error, since folding without it would mark finished loops skipped.
-fn run_pipeline(state: &RunState) -> anyhow::Result<Option<pipeline::Pipeline>> {
+fn run_pipeline(state: &RunState) -> anyhow::Result<Option<crate::models::pipeline::Pipeline>> {
     match pipeline::load(&state.pipeline_path) {
         Ok(pipe) => Ok(Some(pipe)),
         Err(_) if matches!(state.pipeline_path.try_exists(), Ok(false)) => Ok(None),

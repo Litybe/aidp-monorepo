@@ -1,22 +1,28 @@
 //! The `/api/flows` handlers driven in-process against a real engine with
 //! fake sessions.
 
-use super::{handle, FlowReply};
-use crate::bus::Bus;
+use super::handle;
 use crate::flows::agent_sessions_fake::{self, AgentSessions};
-use crate::flows::executor::Ports;
-use crate::flows::lock::LocalLock;
-use crate::flows::registry::{
-    ActionContext, BudgetGuard, FlowAction, PipelineLaunch, ProjectRef, Registry, SessionPort,
-    SessionStart, SessionState,
+use crate::flows::FlowEngine;
+use crate::models::Ports;
+use crate::{
+    flows::registry::{FlowAction, Registry, SessionPort},
+    models::{enums::SessionStart, PipelineLaunch},
 };
-use crate::flows::{FlowEngine, FlowEngineConfig};
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::flow_reply::FlowReply;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, budget_guard::BudgetGuard, enums::session_state::SessionState,
+    project_ref::ProjectRef,
+};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::TempWorkspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -320,7 +326,10 @@ fn it_unknown_run_unknown_flow_and_bad_bodies_map_to_typed_errors() {
     assert_eq!(unknown_flow.status, STATUS_NOT_FOUND);
     let unnamed = api.post(FLOWS_PATH, json!({ "ticket": { "key": "LOC-6" } }));
     assert_eq!(unnamed.status, STATUS_BAD_REQUEST);
-    assert_eq!(unnamed.body["error"], crate::flows::FLOW_NOT_NAMED);
+    assert_eq!(
+        unnamed.body["error"],
+        aidp_gateway_base::models::constants::ticket_flow::FLOW_NOT_NAMED
+    );
 }
 
 #[test]
@@ -454,8 +463,8 @@ fn manual_request_parses_optional_publish_boolean() {
 #[test]
 fn manual_request_rejects_non_boolean_publish() {
     use super::{manual_request, BODY_PIPELINE, BODY_PUBLISH, INVALID_PUBLISH};
-    use crate::models::enums::ApiStatus;
-    use crate::models::ApiError;
+    use aidp_gateway_base::models::api_error::ApiError;
+    use aidp_gateway_base::models::enums::api_status::ApiStatus;
     for publish in [
         Value::Null,
         json!(INVALID_PUBLISH_TEXT),

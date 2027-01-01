@@ -26,7 +26,7 @@ fn started_session_reply_names_the_session() {
 
 #[test]
 fn automations_add_reports_a_refused_update_instead_of_posting_it_again() {
-    let workspace = aidp_testkit::TempWorkspace::new("automations-add-refused");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("automations-add-refused");
     std::fs::create_dir_all(workspace.path()).unwrap();
     let file = workspace.path().join("automation.json");
     std::fs::write(&file, r#"{"id":"a1","name":"n"}"#).unwrap();

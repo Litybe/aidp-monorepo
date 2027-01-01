@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aidp_agents::AgentEvent;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 
 use crate::models::turn::Turn;
 use crate::recording_writer::RecordingWriter;

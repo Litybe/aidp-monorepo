@@ -1,5 +1,5 @@
 use crate::models::token_breakdown::TokenBreakdown;
-use aidp_core::run::StageStatus;
+use aidp_core::models::run_state::StageStatus;
 use serde::Serialize;
 
 /// One line of the routing ledger, numeric or categorical only; field order is the written order.

@@ -7,7 +7,7 @@ use crate::model::{Status, Ticket};
 use crate::models::constants::github::EXTRA_BUGS_AFTER_CAP;
 use crate::models::created_issue::{CreatedIssue, SubIssue};
 use crate::models::github_issue::IssueDependency;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::sync::Mutex;
 
 const REPO: &str = "Litybe/PixelHood";
@@ -196,12 +196,12 @@ fn issue(number: u64, title: &str, body: &str, labels: &[&str]) -> GithubIssue {
 fn vault_with_parent(name: &str, fake: &FakeGithub) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
     std::fs::write(
-        crate::config::config_file(workspace.path()).unwrap(),
+        crate::state_access::config_file(workspace.path()).unwrap(),
         CONFIG,
     )
     .unwrap();
     std::fs::write(
-        crate::config::routing_file(workspace.path()).unwrap(),
+        crate::state_access::routing_file(workspace.path()).unwrap(),
         ROUTING,
     )
     .unwrap();
@@ -245,11 +245,13 @@ fn raise(workspace: &TempWorkspace, fake: &FakeGithub) -> BugOutcome {
     create(
         &store,
         fake,
-        PARENT_KEY,
-        PARENT_BRANCH,
-        "le héros ne s'affiche pas",
-        "",
-        "## Test\n- CA-1 ko : sprite absent",
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: PARENT_BRANCH,
+            summary: "le héros ne s'affiche pas",
+            written: "",
+            report: "## Test\n- CA-1 ko : sprite absent",
+        },
     )
     .unwrap()
 }
@@ -342,7 +344,18 @@ fn an_unreadable_sub_issue_list_raises_no_bug() {
     *fake.fail_listing.lock().unwrap() = true;
     let store = TicketStore::open(workspace.path()).unwrap();
 
-    let raised = create_allowing(&store, &fake, PARENT_KEY, "feat/x", "s", "w", "r", 0);
+    let raised = create_allowing(
+        &store,
+        &fake,
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: "feat/x",
+            summary: "s",
+            written: "w",
+            report: "r",
+        },
+        0,
+    );
 
     assert!(raised.is_err());
     assert!(fake.created.lock().unwrap().is_empty());
@@ -448,11 +461,13 @@ fn raise_allowing(workspace: &TempWorkspace, fake: &FakeGithub, extra: usize) ->
     create_allowing(
         &store,
         fake,
-        PARENT_KEY,
-        PARENT_BRANCH,
-        "le spawner n'instancie pas le héros",
-        "",
-        "## Test\n- CA-2 ko",
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: PARENT_BRANCH,
+            summary: "le spawner n'instancie pas le héros",
+            written: "",
+            report: "## Test\n- CA-2 ko",
+        },
         extra,
     )
     .unwrap()
@@ -629,11 +644,13 @@ fn raising_a_bug_with_a_written_body_creates_the_issue_with_it() {
     create(
         &store,
         &fake,
-        PARENT_KEY,
-        PARENT_BRANCH,
-        "le héros ne s'affiche pas",
-        WRITTEN,
-        "## Test\n- CA-1 ko",
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: PARENT_BRANCH,
+            summary: "le héros ne s'affiche pas",
+            written: WRITTEN,
+            report: "## Test\n- CA-1 ko",
+        },
     )
     .unwrap();
     let created = fake.created.lock().unwrap();

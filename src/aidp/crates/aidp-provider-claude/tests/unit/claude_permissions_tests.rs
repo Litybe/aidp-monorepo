@@ -4,10 +4,10 @@ use crate::models::constants::{claude_permissions, claude_profile, launch_policy
 use aidp_agents::models::constants::launch_policy::{
     HEADLESS_DENIAL_GUIDANCE, HEADLESS_DENIED_COMMANDS,
 };
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_core::process_runner::SpawnedChild;
+use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::RecordingWriter;
 use serde_json::json;
 
 const REQUEST: &str = include_str!("../fixtures/claude_permissions/request.json");

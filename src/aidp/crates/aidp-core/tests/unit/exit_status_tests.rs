@@ -1,5 +1,5 @@
 use super::{ExitStatus, ALL};
-use crate::models::enums::ErrorKind;
+use aidp_util::error_kind::ErrorKind;
 use std::collections::HashSet;
 
 #[test]

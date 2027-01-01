@@ -1,5 +1,5 @@
-use crate::models::enums::native_stage_status::NativeStageStatus;
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
 use serde::Serialize;
 
 /// Bus payload of `run.started`, `run.stage_changed`, `run.waiting_gate` and `run.ended`.

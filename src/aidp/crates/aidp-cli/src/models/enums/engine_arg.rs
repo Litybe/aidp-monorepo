@@ -1,5 +1,5 @@
-use aidp_gateway::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
-use aidp_gateway::models::enums::engine::Engine;
+use aidp_gateway_base::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
+use aidp_gateway_base::models::enums::engine::Engine;
 
 /// Engine accepted by `aidp gateway start --engine`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]

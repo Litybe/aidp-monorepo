@@ -254,7 +254,7 @@ fn a_mistyped_field_does_not_drop_the_rest_of_its_line() {
             subtype: None,
             result: "done".to_string(),
             cost_usd: None,
-            usage: Some(aidp_agents::TokenUsage {
+            usage: Some(aidp_agents::models::token_usage::TokenUsage {
                 input: 3,
                 output: 0,
                 cache_creation: 0,

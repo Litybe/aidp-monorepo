@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_cost_report_becomes_the_c7_footer() {
-    let cost = aidp_gateway::ticket_cost::ticket_cost("GH-7", &[], &[], None, None);
+    let cost = aidp_gateway_sessions::ticket_cost::ticket_cost("GH-7", &[], &[], None, None);
     let report = serde_json::to_value(&cost).unwrap();
     let footer = footer_of(report).expect("footer");
     assert_eq!(footer, ticket_footer(&cost));

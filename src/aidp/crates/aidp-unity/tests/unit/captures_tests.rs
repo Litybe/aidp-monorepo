@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;

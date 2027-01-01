@@ -1,10 +1,10 @@
 //! Which registered project a request is about.
 
 use crate::app_state::App;
-use crate::models::ApiError;
-use crate::projects::Project;
+use aidp_gateway_base::models::api_error::ApiError;
 use aidp_gateway_base::models::constants::http_status::STATUS_BAD_REQUEST;
 use aidp_gateway_base::models::constants::http_status::STATUS_NOT_FOUND;
+use aidp_gateway_sessions::projects::Project;
 use serde_json::Value;
 
 /// The project asked for (id or name), else the only registered one; several registered and none asked is a 400.

@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
-use aidp_agents::{AgentProvider, AgentSpec, ExitReason, McpConfiguration};
-use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
+use aidp_agents::{
+    models::{agent_spec::AgentSpec, mcp_configuration::McpConfiguration},
+    AgentProvider, ExitReason,
+};
+use aidp_provider_claude::models::ClaudeCodeProvider;
 
 use aidp_testkit::scripted_runner::ScriptedRunner;
 

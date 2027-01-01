@@ -1,7 +1,7 @@
 //! Daemon-hosted interactive PTY terminals: survive desk restarts, stream raw bytes over SSE with
 //! a bounded scrollback ring for instant reattach.
 use crate::models::enums::terminal_error::TerminalError;
-use crate::time::now_iso;
+use aidp_gateway_base::time::now_iso;
 use aidp_util::sync::lock;
 use base64::Engine as _;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};

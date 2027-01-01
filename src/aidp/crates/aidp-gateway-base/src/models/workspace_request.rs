@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::models::enums::WorkspaceKind;
+use crate::models::enums::workspace_kind::WorkspaceKind;
 
 /// Where a session asks to run, before it is resolved to a concrete directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

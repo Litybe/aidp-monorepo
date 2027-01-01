@@ -1,7 +1,6 @@
 //! The MCP hub server every agent session gets, and the daemon document of its switches.
 
 pub const STORE_FILE: &str = "mcp-hub.json";
-pub use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
 pub const SUBCOMMAND_ARGS: [&str; 2] = ["mcp", "hub"];
 pub const SESSION_FLAG: &str = "--session";
 pub const CWD_FLAG: &str = "--cwd";

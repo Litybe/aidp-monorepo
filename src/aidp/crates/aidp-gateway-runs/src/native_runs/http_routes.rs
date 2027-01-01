@@ -2,15 +2,15 @@
 //! request and returns `None` for any other path.
 
 use super::NativeRunManager;
-use crate::models::constants::http_api::{CANCEL_VERB, NO_RUN, RUNS_SEGMENT};
-use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
-use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::enums::ApiStatus;
 use crate::models::native_run_accepted::NativeRunAccepted;
-use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_started::NativeRunStarted;
 use crate::models::native_runs_list::NativeRunsList;
-use crate::models::{ApiError, FlowReply};
+use aidp_gateway_base::models::constants::http_api::{CANCEL_VERB, NO_RUN, RUNS_SEGMENT};
+use aidp_gateway_base::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
+use aidp_gateway_base::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::{api_error::ApiError, flow_reply::FlowReply};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -48,7 +48,7 @@ fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
         .is_some_and(|id| id.trim().is_empty())
     {
         return Err(bad_request(
-            crate::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID,
+            aidp_gateway_base::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID,
         ));
     }
     if request
@@ -124,7 +124,7 @@ pub fn handle(
     body: &Value,
 ) -> Option<FlowReply> {
     let trimmed = path.strip_prefix(API_PREFIX)?.trim_matches('/');
-    let decoded = crate::path_segments::split(trimmed);
+    let decoded = aidp_gateway_base::path_segments::split(trimmed);
     let segments: Vec<&str> = decoded.iter().map(String::as_str).collect();
     if segments.first() != Some(&RUNS_SEGMENT) {
         return None;

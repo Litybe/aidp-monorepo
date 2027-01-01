@@ -1,6 +1,7 @@
 use super::*;
-use crate::models::constants::hermes_home::{HERMES_HOME_ENV, SCRATCH_DIR};
-use aidp_testkit::FakeGit;
+use aidp_gateway_base::models::constants::hermes_home::SCRATCH_DIR;
+use aidp_testkit::fake_git::FakeGit;
+use aidp_util::env::HERMES_HOME_ENV;
 
 const REPO: &str = "repo";
 
@@ -87,11 +88,8 @@ fn image_base_roots_are_projects_vault_worktrees_root_and_hermes_scratch() {
     let hermes = tempfile::tempdir().unwrap();
     let scratch = hermes.path().join(SCRATCH_DIR);
     std::fs::create_dir_all(&scratch).unwrap();
-    let _env = aidp_testkit::EnvGuard::with(&[
-        (
-            aidp_core::vault::WORKTREE_ROOT_ENV_VAR,
-            worktrees.path().to_str(),
-        ),
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
+        (aidp_util::env::WORKTREE_ROOT_ENV, worktrees.path().to_str()),
         (HERMES_HOME_ENV, hermes.path().to_str()),
     ]);
     let defaults = image_base_roots(&[PathBuf::from("p")], Some(Path::new("v")));

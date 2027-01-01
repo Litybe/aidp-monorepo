@@ -1,7 +1,6 @@
 //! MCP servers, skills and commands of the coding agents of this machine, read from their files.
 //! Nothing is started, and no `env`, `headers` or secret value leaves this module.
 
-use crate::builtin_providers::layout_of;
 use crate::mcp_entry;
 use crate::models::agent_command::AgentCommand;
 use crate::models::agent_mcp_server::AgentMcpServer;
@@ -9,7 +8,6 @@ use crate::models::agent_mcp_status::AgentMcpStatus;
 use crate::models::agent_skill::AgentSkill;
 use crate::models::agent_tools::AgentTools;
 use crate::models::constants::agent_tools::*;
-use crate::models::constants::hermes_home::HERMES_DIR;
 use crate::models::constants::mcp_servers::KEY_DISABLED;
 use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
@@ -23,8 +21,10 @@ use aidp_agents::models::constants::mcp::COMMAND_KEY;
 use aidp_agents::models::constants::mcp::ENV_KEY;
 use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::{McpServerConfig, McpTransport, ProviderRunner};
+use aidp_gateway_sessions::builtin_providers::layout_of;
 use aidp_util::env;
 use aidp_util::names::CONFIG_YAML_FILE;
+use aidp_util::names::HERMES_APP_DIR as HERMES_DIR;
 use aidp_util::names::SKILLS_DIR;
 use aidp_util::paths::path_key;
 use serde_json::{Map, Value};

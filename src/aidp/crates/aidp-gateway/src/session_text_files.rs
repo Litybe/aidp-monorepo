@@ -1,10 +1,10 @@
 //! Previews of text files in a session workspace, under the same roots as its images.
 
 use crate::models::constants::session_text_files::*;
-use crate::session_images::{guard_path, image_mime, Refusal};
-use crate::worktrees::BRANCH_WORKTREES_DIR;
+use aidp_gateway_sessions::session_images::{guard_path, image_mime, Refusal};
 use aidp_util::fs::{read_capped, ReadCappedError};
 use aidp_util::names::AIDP_DIR;
+use aidp_util::names::WORKTREES_DIR as BRANCH_WORKTREES_DIR;
 use std::path::{Component, Path, PathBuf};
 
 /// True for a repository internal, a secret or a key file, which no route may serve. The session

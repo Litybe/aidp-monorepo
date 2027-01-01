@@ -5,7 +5,7 @@
 //! `with: { cost_footer: true }`). The usage comes from the daemon's per-ticket cost report (P5,
 //! key `GH-<n>`), the same source as `aidp cost ticket <key> --format footer`.
 
-use aidp_gateway::ticket_cost::{ticket_footer, TicketCost};
+use aidp_gateway_sessions::ticket_cost::{ticket_footer, TicketCost};
 
 /// The cost line of ticket `key`, or `None` when the daemon cannot answer (report posted as is).
 pub fn cost_footer_for_ticket(key: &str) -> Option<String> {

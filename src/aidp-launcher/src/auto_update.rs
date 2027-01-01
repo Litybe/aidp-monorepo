@@ -6,7 +6,7 @@ use crate::graceful;
 use crate::jobs::{log, Tx};
 use aidp_api_types::models::constants::update_package::APPLY_FILE;
 use aidp_api_types::models::update_apply_request::UpdateApplyRequest;
-use aidp_api_types::{UpdateState, UpdateWhen};
+use aidp_api_types::{models::enums::update_when::UpdateWhen, UpdateState};
 use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
 use serde::de::value::Error as ValueError;
 use serde::de::IntoDeserializer;

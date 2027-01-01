@@ -1,4 +1,4 @@
-use aidp_core::pipeline::Pipeline;
+use aidp_core::models::pipeline::Pipeline;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]

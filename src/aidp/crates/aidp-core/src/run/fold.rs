@@ -1,8 +1,8 @@
 //! Pure fold of a Workflow result object into a run state.
 
-use super::{RunState, StageStatus};
 use crate::models::enums::envelope_status::EnvelopeStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
+use crate::models::run_state::{RunState, StageStatus};
 use crate::models::stage_envelope::StageEnvelope;
 use crate::models::workflow_result::WorkflowResult;
 use crate::plan::TaskStatus;

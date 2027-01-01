@@ -28,7 +28,7 @@ use crate::points::split_points;
 use crate::pr::{merge_graphql_pages, pr_status, PrStatus, ReviewState};
 use crate::pr_comments::{attach_ids, convert};
 use crate::pr_writes::run_gh;
-use crate::squad::is_bot;
+use crate::squad::bots::is_bot;
 use crate::IntegrationError;
 use aidp_core::hunk_header;
 use aidp_core::models::enums::diff_side::DiffSide;
@@ -442,5 +442,5 @@ pub fn line_in_diff(patch: &str, line: u64, side: DiffSide, start_line: Option<u
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_detail_tests.rs"]
+#[path = "../tests/unit/pr_detail_tests.rs"]
 mod pr_detail_tests;

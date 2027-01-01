@@ -25,17 +25,19 @@ use serde_json::json;
 use std::fs;
 
 /// Initializes `ws` as a fake git repo with one seed commit.
-fn git_init_with_seed_commit(ws: &aidp_testkit::TempWorkspace) -> aidp_testkit::FakeGit {
-    let fake = aidp_testkit::FakeGit::new();
+fn git_init_with_seed_commit(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+) -> aidp_testkit::fake_git::FakeGit {
+    let fake = aidp_testkit::fake_git::FakeGit::new();
     fake.seed(ws.path(), None, "main", &[("seed.txt", "seed")]);
     fake
 }
 
 /// Seeds a run from `fixture_name` (under `tests/fixtures/`) and returns its run_id.
 fn seeded_run_from(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     fixture_name: &str,
-    fake_git: &aidp_testkit::FakeGit,
+    fake_git: &aidp_testkit::fake_git::FakeGit,
 ) -> String {
     let fixture_path = ws.child(fixture_name);
     let fixture_src = crate_dir().join(format!("tests/fixtures/{fixture_name}"));
@@ -68,10 +70,10 @@ fn seeded_run_from(
 /// verify` — it always recomputes its report from git, independent of
 /// whatever `reconcile` last stored.
 fn mark_stage_success(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     run_id: &str,
     stage_name: &str,
-    fake_git: &aidp_testkit::FakeGit,
+    fake_git: &aidp_testkit::fake_git::FakeGit,
 ) {
     let mut cmd = aidp(ws);
     cmd.git(Box::new(fake_git.clone()))
@@ -100,9 +102,9 @@ fn mark_stage_success(
 }
 
 fn run_scope_verify(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     run_id: &str,
-    fake_git: &aidp_testkit::FakeGit,
+    fake_git: &aidp_testkit::fake_git::FakeGit,
 ) -> std::process::Output {
     let mut cmd = aidp(ws);
     cmd.git(Box::new(fake_git.clone()))
@@ -212,7 +214,7 @@ fn scope_verify_with_both_exits_4_leak_wins() {
 #[test]
 fn scope_verify_clean_run_state_exits_0() {
     let ws = workspace();
-    let no_repository = aidp_testkit::FakeGit::new();
+    let no_repository = aidp_testkit::fake_git::FakeGit::new();
     let run_id = seeded_run_from(&ws, "t05-minimal.yaml", &no_repository);
 
     // No git repo, no patching — nothing to diff, nothing to flag.

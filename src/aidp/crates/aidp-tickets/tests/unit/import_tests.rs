@@ -5,8 +5,8 @@ use crate::ledger;
 use crate::model::Status;
 use crate::models::list_filter::ListFilter;
 use crate::store::TicketStore;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::TempWorkspace;
 use std::collections::BTreeMap;
 
 const SERVICE: &str = "PixelHood";
@@ -243,7 +243,9 @@ fn a_vault_without_a_ticket_folder_imports_nothing_and_creates_none() {
 fn an_existing_config_in_the_state_directory_is_not_overwritten() {
     let workspace = TempWorkspace::new("import-keep-config");
     legacy_tree(workspace.path());
-    let config_path = aidp_state::resolve_for_vault(workspace.path()).unwrap().0;
+    let config_path = aidp_state::vault_binding::resolve_for_vault(workspace.path())
+        .unwrap()
+        .0;
     let dir = config_path
         .file_path()
         .unwrap()
@@ -404,7 +406,7 @@ fn an_unreadable_journal_leaves_the_import_to_be_run_again() {
     fs::remove_dir(&journal).unwrap();
     write_file(&todo.join(LEGACY_STATE_DIR), LEGACY_EVENTS_FILE, EVENTS);
     let database =
-        std::sync::Arc::new(aidp_state::StateDb::open_in(workspace.state_dir()).unwrap());
+        std::sync::Arc::new(aidp_state::db::StateDb::open_in(workspace.state_dir()).unwrap());
     let store = TicketStore::open_with(workspace.path(), database).unwrap();
 
     assert_eq!(stored_report(&store)["events"], GOOD_EVENTS);

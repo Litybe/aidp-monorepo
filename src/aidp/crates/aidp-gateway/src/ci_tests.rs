@@ -1,11 +1,11 @@
 //! Live Unity test progress of the CI: the flow route and the watcher that announces writes.
 
 use crate::app_state::App;
-use crate::bus::Bus;
 use crate::models::ci_tests_changed_event::CiTestsChangedEvent;
 use crate::models::constants::ci_tests::*;
-use crate::models::constants::http_api::FLOWS_SEGMENT;
-use crate::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::http_api::FLOWS_SEGMENT;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_unity::ci_runs::{default_root, latest_report, progress_sizes, read_info};
 use serde_json::Value;
@@ -18,7 +18,8 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
     if *method != Method::Get {
         return None;
     }
-    let segments = crate::path_segments::split(crate::path_segments::route_path(path));
+    let segments =
+        aidp_gateway_base::path_segments::split(aidp_gateway_base::path_segments::route_path(path));
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let [FLOWS_SEGMENT, key, "ci-tests"] = segments.as_slice() else {
         return None;
@@ -32,7 +33,7 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
             |branch| {
                 ticket_key_from_branch(branch).is_some_and(|found| found.eq_ignore_ascii_case(key))
             },
-            crate::time::now_ms(),
+            aidp_gateway_base::time::now_ms(),
         )
     });
     Some((STATUS_OK, serde_json::to_value(report).unwrap_or_default()))

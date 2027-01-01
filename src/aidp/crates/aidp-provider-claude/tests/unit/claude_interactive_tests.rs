@@ -8,7 +8,7 @@ use aidp_agents::{
 use aidp_core::process_runner::ScriptedProcessRunner;
 
 use super::{alias_sessions, alias_summaries};
-use crate::claude_provider::ClaudeCodeProvider;
+use crate::models::ClaudeCodeProvider;
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
 const OPUS: &str = "opus";

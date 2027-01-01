@@ -16,9 +16,9 @@ use aidp_state::models::constants::paths::CARGO_MANIFEST_DIR_ENV;
 use aidp_state::paths::is_cargo_test_binary;
 use aidp_util::sync::lock;
 
-pub use crate::models::process::ProcessSpec;
+use crate::models::process::ProcessSpec;
 #[cfg(any(test, feature = "testing"))]
-pub use crate::models::process::ScriptedOutput;
+use crate::models::process::ScriptedOutput;
 
 /// A live or already-finished child process, abstracted just enough that a
 /// fake can hand back an in-memory stdout stream.

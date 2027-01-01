@@ -1,8 +1,8 @@
 //! `/api/settings/providers`: the providers and the routing matrix of `~/.aidp/config.json`, read
 //! and replaced as one document. A write reloads the running daemon, so no restart is needed.
 
-use crate::models::constants::http_status::STATUS_OK;
-use crate::path_segments::api_segments;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::path_segments::api_segments;
 use std::net::IpAddr;
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
@@ -12,14 +12,7 @@ use serde_json::Value;
 use tiny_http::Method;
 
 use crate::app_state::{shutdown_peer_allowed, App};
-use crate::bus::Bus;
 use crate::health::{cached_provider_health, invalidate_provider_probe};
-use crate::models::constants::provider_settings::{
-    DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW,
-    SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
-};
-use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
-use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
 use crate::models::provider_env_from_view::ProviderEnvFromView;
 use crate::models::provider_env_view::ProviderEnvView;
 use crate::models::provider_health::ProviderHealth;
@@ -27,18 +20,30 @@ use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::provider_settings_view::ProviderSettingsView;
 use crate::models::provider_view::ProviderView;
 use crate::models::route_preview_request::RoutePreviewRequest;
-use crate::models::routing_status::RoutingStatus;
 use crate::models::routing_view::RoutingView;
-use crate::models::setting_issue::SettingIssue;
 use crate::models::settings_changed_event::SettingsChangedEvent;
-use crate::models::ApiError;
-use crate::provider_config_file::{
-    config_file, load_document, lock_updates, require_config_file, write_document,
-};
 use crate::provider_settings_input::{
     is_secret_name, prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
 };
-use crate::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
+use aidp_gateway_base::models::constants::{
+    http_api::PROVIDERS_SEGMENT as SEGMENT_PROVIDERS,
+    provider_settings::{
+        DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP,
+        SESSION_PICKABLE, TIERS,
+    },
+};
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, provider_settings_failure::ProviderSettingsFailure,
+};
+use aidp_gateway_base::models::routing_status::RoutingStatus;
+use aidp_gateway_base::models::setting_issue::SettingIssue;
+use aidp_gateway_sessions::provider_config_file::{
+    config_file, load_document, lock_updates, require_config_file, write_document,
+};
+use aidp_gateway_sessions::sessions::SessionManager;
 
 const UNKNOWN_PROVIDER: &str = "unknown provider";
 
@@ -215,7 +220,7 @@ fn provider_view(
         version: probe.filter(|_| local).and_then(|row| row.version.clone()),
         cooldown_until,
         unavailable_reason: routing.and_then(|row| row.unavailable.clone()),
-        voice: crate::builtin_providers::provider_for(config, id)
+        voice: aidp_gateway_sessions::builtin_providers::provider_for(config, id)
             .and_then(|provider| provider.voice()),
     }
 }
@@ -322,7 +327,7 @@ pub fn voice_setup(id: &str, local: bool) -> Result<Value, Failure> {
             "{SECTION_PROVIDERS}.{id}.{SEGMENT_VOICE_SETUP}"
         )));
     }
-    let provider = crate::builtin_providers::provider_for(&stored_config()?, id)
+    let provider = aidp_gateway_sessions::builtin_providers::provider_for(&stored_config()?, id)
         .ok_or_else(|| Failure::Api(ApiStatus::NotFound, format!("{UNKNOWN_PROVIDER} `{id}`")))?;
     match provider.setup_voice() {
         Ok(report) => to_value(&report),

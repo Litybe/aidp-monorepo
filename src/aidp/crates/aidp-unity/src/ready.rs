@@ -8,13 +8,17 @@ use crate::models::constants::batch::{DEFAULT_EDITOR, FLAG_PROJECT_PATH};
 use crate::models::constants::bridge::EMPTY_REQUEST_BODY;
 use crate::models::constants::ready::*;
 use crate::models::enums::{CheckoutRule, HeartbeatState, ReadyBlock};
-use crate::models::{CompileResult, Heartbeat, UnityReadyReport, UnityReadyRequest};
 use crate::refresh::{request_file, result_file};
+use crate::{
+    models::{CompileResult, Heartbeat},
+    UnityReadyReport, UnityReadyRequest,
+};
 use aidp_core::git::unstaged_non_eol_changes;
 use aidp_core::models::constants::git::{CHECKOUT, FETCH, ORIGIN_REMOTE, PATH_SEPARATOR_ARG};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::tool_client::ToolClient;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
 use aidp_util::join_parts::join_parts;
+use aidp_util::names::GIT_DIR;
 use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

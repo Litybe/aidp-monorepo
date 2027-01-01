@@ -1,11 +1,10 @@
 //! The GitHub repo list and the clone of a repo into the project roots.
 
-use crate::models::constants::remote_sessions::{
-    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, REPO_DASH,
-};
+use crate::models::constants::remote_sessions::{CLONE_DESTINATION_EXISTS_MESSAGE, REPO_DASH};
 use crate::models::github_repo::GithubRepo;
-use crate::projects::Project;
 use aidp_gateway_base::models::constants::general_settings::KEY_CLONE_ROOT;
+use aidp_gateway_sessions::projects::Project;
+use aidp_util::names::GIT_DIR;
 use aidp_util::repo_slug::RepoSlug;
 use std::path::{Path, PathBuf};
 
@@ -81,5 +80,5 @@ pub fn clone_repo(repo: &str, dest: &Path) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "tests/units/github_repos_tests.rs"]
+#[path = "../tests/unit/github_repos_tests.rs"]
 mod tests;

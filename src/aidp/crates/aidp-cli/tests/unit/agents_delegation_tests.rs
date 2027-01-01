@@ -1,8 +1,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use aidp_agents::{AgentEvent, AgentSpec, PermissionMode, ProvidersConfig};
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_agents::{
+    models::{agent_spec::AgentSpec, enums::permission_mode::PermissionMode},
+    AgentEvent, ProvidersConfig,
+};
+use aidp_testkit::models::fake_script::FakeScript;
 use aidp_testkit::FakeProvider;
 
 use super::{delegated_launch, output_tail, parse_mode, persona_body, run_delegated};
@@ -178,16 +181,22 @@ fn output_tail_keeps_the_end() {
 struct CountingControl(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 impl aidp_agents::AgentControl for CountingControl {
-    fn cancel(&self) -> Result<(), aidp_agents::AgentError> {
+    fn cancel(&self) -> Result<(), aidp_agents::models::enums::agent_error::AgentError> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
-    fn reply_permission(&self, _id: &str, _allow: bool) -> Result<(), aidp_agents::AgentError> {
-        Err(aidp_agents::AgentError::UnsupportedControl)
+    fn reply_permission(
+        &self,
+        _id: &str,
+        _allow: bool,
+    ) -> Result<(), aidp_agents::models::enums::agent_error::AgentError> {
+        Err(aidp_agents::models::enums::agent_error::AgentError::UnsupportedControl)
     }
 
-    fn wait(&self) -> Result<aidp_agents::ExitReason, aidp_agents::AgentError> {
+    fn wait(
+        &self,
+    ) -> Result<aidp_agents::ExitReason, aidp_agents::models::enums::agent_error::AgentError> {
         Ok(aidp_agents::ExitReason::Cancelled)
     }
 }
@@ -203,9 +212,15 @@ impl aidp_agents::AgentProvider for RefusingProvider {
         aidp_agents::Capabilities::default()
     }
 
-    fn start(&self, _spec: AgentSpec) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
+    fn start(
+        &self,
+        _spec: AgentSpec,
+    ) -> Result<
+        aidp_agents::models::agent_handle::AgentHandle,
+        aidp_agents::models::enums::agent_error::AgentError,
+    > {
         let (_sender, receiver) = std::sync::mpsc::channel();
-        Ok(aidp_agents::AgentHandle::new(
+        Ok(aidp_agents::models::agent_handle::AgentHandle::new(
             receiver,
             Box::new(CountingControl(self.0.clone())),
         ))
@@ -233,15 +248,23 @@ fn a_refused_spec_never_starts_an_agent() {
         fn capabilities(&self) -> aidp_agents::Capabilities {
             aidp_agents::Capabilities::default()
         }
-        fn validate_spec(&self, _spec: &AgentSpec) -> Result<(), aidp_agents::AgentError> {
-            Err(aidp_agents::AgentError::Config("no".to_string()))
+        fn validate_spec(
+            &self,
+            _spec: &AgentSpec,
+        ) -> Result<(), aidp_agents::models::enums::agent_error::AgentError> {
+            Err(aidp_agents::models::enums::agent_error::AgentError::Config(
+                "no".to_string(),
+            ))
         }
         fn start(
             &self,
             _spec: AgentSpec,
-        ) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
+        ) -> Result<
+            aidp_agents::models::agent_handle::AgentHandle,
+            aidp_agents::models::enums::agent_error::AgentError,
+        > {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Err(aidp_agents::AgentError::UnsupportedControl)
+            Err(aidp_agents::models::enums::agent_error::AgentError::UnsupportedControl)
         }
     }
     let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

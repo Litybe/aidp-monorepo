@@ -1,5 +1,5 @@
-use aidp_core::DomainError;
-use aidp_core::ExitStatus;
+use aidp_core::domain_error::DomainError;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::TypedExit;
 use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
@@ -42,9 +42,11 @@ fn carried_error_classifies_by_its_kind() {
 
 #[test]
 fn agent_and_unity_errors_classify_by_their_kind() {
-    let agent = anyhow::Error::new(aidp_agents::AgentError::Config("bad".into()));
+    let agent = anyhow::Error::new(aidp_agents::models::enums::agent_error::AgentError::Config(
+        "bad".into(),
+    ));
     assert_eq!(super::classify(&agent), ExitStatus::Usage);
-    let unity = anyhow::Error::new(aidp_unity::UnityError::InvalidValue {
+    let unity = anyhow::Error::new(aidp_unity::error::UnityError::InvalidValue {
         name: "platform",
         value: "x".into(),
     });

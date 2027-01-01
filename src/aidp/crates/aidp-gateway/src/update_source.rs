@@ -69,7 +69,7 @@ pub fn ensure_safe_entries(listing: &str) -> anyhow::Result<()> {
 impl ReleaseSource for GhReleaseSource {
     fn latest_tag(&self) -> anyhow::Result<String> {
         let tag = run(
-            Command::new(crate::models::constants::process::GH_PROGRAM).args([
+            Command::new(aidp_util::programs::GH_PROGRAM).args([
                 GH_RELEASE,
                 VIEW_COMMAND,
                 REPO_FLAG,
@@ -89,7 +89,7 @@ impl ReleaseSource for GhReleaseSource {
     fn fetch(&self, tag: &str, dest: &Path) -> anyhow::Result<()> {
         std::fs::create_dir_all(dest)?;
         run(
-            Command::new(crate::models::constants::process::GH_PROGRAM)
+            Command::new(aidp_util::programs::GH_PROGRAM)
                 .args([GH_RELEASE, "download", tag, REPO_FLAG, RELEASE_REPO])
                 .args([GH_PATTERN_FLAG, MANIFEST_FILE, GH_PATTERN_FLAG, ZIP_PATTERN])
                 .arg("-D")

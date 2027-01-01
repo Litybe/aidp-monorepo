@@ -2,15 +2,16 @@
 //! inputs stay documents under `Pipelines/<repo>/<KEY>/flow/`.
 
 use super::ticket_snapshot::ticket_service;
-use crate::models::constants::flow_sql::*;
 use crate::models::flow_split_state::FlowSplitState;
 use crate::models::flow_store_error::FlowStoreError;
-pub use crate::models::Runtime;
-pub use crate::models::{InboxItem, IndexEntry, JournalLine, WaitRecord};
+use crate::models::Runtime;
+use crate::models::{IndexEntry, JournalLine};
 use aidp_flows::{FlowDef, FlowState, FlowStatus, StepStatus};
-use aidp_state::StateDb;
+use aidp_gateway_base::models::constants::flow_sql::*;
+use aidp_state::db::StateDb;
 use aidp_util::carried_error::CarriedError;
 use aidp_util::first_free::first_free;
+use aidp_util::names::PIPELINES_DIR;
 use aidp_util::sync::lock;
 use rusqlite::{params, OptionalExtension, Row};
 use serde_json::Value;
@@ -136,7 +137,7 @@ impl FlowStore {
 
     fn require_writable(&self) -> anyhow::Result<()> {
         if self.frozen.load(Ordering::SeqCst) {
-            return Err(aidp_core::DomainError::ShuttingDown.into());
+            return Err(aidp_core::domain_error::DomainError::ShuttingDown.into());
         }
         Ok(())
     }
@@ -147,7 +148,7 @@ impl FlowStore {
         if let Some(database) = slot.as_ref() {
             return Ok(database.clone());
         }
-        let database = StateDb::shared(&aidp_state::db_path(&self.state_dir))?;
+        let database = StateDb::shared(&aidp_state::paths::db_path(&self.state_dir))?;
         if let Err(error) =
             super::import::import_vault(&database, &self.vault_root, &self.state_dir)
         {
@@ -353,7 +354,7 @@ impl FlowStore {
         for (repo, key) in &purged {
             if !repo.is_empty() && !key.is_empty() {
                 let reports = self.flow_dir(repo, key).join(REPORTS_DIR);
-                crate::purge_paths::remove_dir(&reports, REPORTS_DIR, false);
+                aidp_gateway_base::purge_paths::remove_dir(&reports, REPORTS_DIR, false);
             }
         }
         Ok(purged.into_iter().map(|(_, key)| key).collect())

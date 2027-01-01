@@ -28,7 +28,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
             let refresh = flag_param(q, QUERY_REFRESH, false);
-            pr_reply(crate::prs::handle_status(
+            pr_reply(aidp_gateway_flows::prs::handle_status(
                 &app.pr_status,
                 &repo,
                 number,
@@ -218,15 +218,15 @@ pub(super) fn pr_action<R: serde::de::DeserializeOwned>(
     app: &App,
     body: Value,
     handler: fn(
-        &crate::pr_actions::PrActionContext<'_>,
+        &crate::models::PrActionContext<'_>,
         R,
-    ) -> Result<Value, crate::prs::PrRouteError>,
+    ) -> Result<Value, aidp_gateway_flows::prs::PrRouteError>,
 ) -> Reply {
     let request: R = match parse_body(body) {
         Ok(request) => request,
         Err(error) => return api_err(error),
     };
-    let ctx = crate::pr_actions::PrActionContext {
+    let ctx = crate::models::PrActionContext {
         cache: &app.pr_status,
         bus: &app.bus,
         vault_root: app.vault_root.as_deref(),

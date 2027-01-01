@@ -1,8 +1,11 @@
 use std::time::Duration;
 
-use crate::fake_provider::FakeProvider;
-use crate::fake_provider_script::FakeScript;
-use aidp_agents::{AgentEvent, AgentProvider, AgentSpec, ExitReason, TokenUsage};
+use crate::models::fake_script::FakeScript;
+use crate::FakeProvider;
+use aidp_agents::{
+    models::{agent_spec::AgentSpec, token_usage::TokenUsage},
+    AgentEvent, AgentProvider, ExitReason,
+};
 
 const OUTPUT_FILE: &str = "reply.md";
 const OUTPUT_BODY: &str = "done";

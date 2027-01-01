@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::handle::AgentHandle;
+use crate::models::agent_handle::AgentHandle;
 use crate::models::agent_spec::AgentSpec;
 use crate::models::capabilities::Capabilities;
 use crate::models::completion_request::CompletionRequest;

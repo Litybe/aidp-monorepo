@@ -1,7 +1,7 @@
 use super::{open_session, vocabulary};
 use crate::models::constants::dictation::{KEY_FILE, MAX_TERMS, VOCABULARY_FILE};
-use crate::models::enums::ApiStatus;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const KEY: &str = "stored-key";
 const TOKEN: &str = "auth_tokens/one";

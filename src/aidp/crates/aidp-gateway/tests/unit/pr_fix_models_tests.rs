@@ -1,6 +1,6 @@
 use super::PrFixRequest;
-use crate::models::enums::origin_kind::OriginKind;
 use crate::models::pr_fix_summary::PrFixSummary;
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
 use aidp_integrations::models::pr_mark::PrMark;
 
 const REQUEST_MINIMAL: &str = r#"{"repo":"acme/api","number":7,"threads":["T1"]}"#;

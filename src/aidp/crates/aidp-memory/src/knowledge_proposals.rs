@@ -4,7 +4,7 @@ use crate::error::{MemoryError, Result};
 use crate::models::constants::knowledge_proposals::{
     MAX_EVIDENCE_CHARS, MAX_KNOWLEDGE_PROPOSALS, MAX_NOTE_BODY_CHARS, MAX_NOTE_TITLE_CHARS,
 };
-use crate::models::enums::ProposalAction;
+use crate::models::enums::proposal_action::ProposalAction;
 use crate::models::knowledge_proposal::KnowledgeProposal;
 use crate::models::knowledge_proposal_file::KnowledgeProposalFile;
 use crate::note_paths::knowledge_rel_path;

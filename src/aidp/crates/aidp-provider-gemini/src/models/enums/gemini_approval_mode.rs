@@ -1,4 +1,4 @@
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 
 /// Value of `gemini --approval-mode`: what the Gemini CLI does with a tool that needs approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

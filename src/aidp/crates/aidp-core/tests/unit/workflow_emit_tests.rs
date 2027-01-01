@@ -1,9 +1,10 @@
 use super::contracts::validate_tool_enforcement_against;
 use super::*;
 use crate::fake_ports;
+use crate::models::constants::pass::DEFAULT_MAX_STAGES_PER_PASS;
 use crate::models::enums::ToolEnforcement;
 use crate::run;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const NESTED_SINK_INNER: &str = include_str!("../fixtures/workflow_emit/nested_sink_inner.yaml");
 const NESTED_SINK_MID: &str = include_str!("../fixtures/workflow_emit/nested_sink_mid.yaml");
@@ -41,7 +42,7 @@ fn init_run_in_workspace(
 // instead of failing — this pins the emitted call site.
 #[test]
 fn nested_composite_sink_is_emitted_as_a_resolvable_upstream() {
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("inner.yaml"), NESTED_SINK_INNER).unwrap();
@@ -275,7 +276,7 @@ fn it_no_bare_agent_in_any_template() {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let ws_guard = aidp_testkit::bound_tempdir();
+        let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
         let st = fake_ports::init(&path, &ws, inputs, None)
@@ -339,7 +340,7 @@ fn it_migrated_doctrine_reaches_the_emitted_prompt() {
             .get(id)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let ws_guard = aidp_testkit::bound_tempdir();
+        let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
         let st = fake_ports::init(&path, &ws, inputs, None)
@@ -509,7 +510,7 @@ fn loop_exemption_survives_composition() {
         include_str!("../fixtures/workflow_emit/loop_exemption_survives_composition_child.yaml");
     const PARENT: &str =
         include_str!("../fixtures/workflow_emit/loop_exemption_survives_composition_parent.yaml");
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("revsub.yaml"), CHILD).unwrap();
@@ -712,7 +713,7 @@ fn tool_enforcement_off_emits_the_bare_role() {
 }
 
 /// Compiles a one-stage pipeline in memory and returns the stage's resolved dispatch data.
-fn strict_spec(agent: &str, scope_mode: &str) -> crate::exec_plan::StageSpec {
+fn strict_spec(agent: &str, scope_mode: &str) -> crate::models::stage_spec::StageSpec {
     let yaml = format!(
         "version: 5
 id: strict-test
@@ -728,7 +729,7 @@ stages:
     let plan =
         crate::exec_plan::compile_exec_plan(&pipe, &state, &DiskPlanSource).expect("plan compiles");
     match plan.steps.into_iter().next() {
-        Some(crate::exec_plan::Step::Stage(spec)) => spec,
+        Some(crate::models::enums::step::Step::Stage(spec)) => spec,
         other => panic!("expected a single stage step, got {other:?}"),
     }
 }
@@ -777,7 +778,7 @@ fn strict_emits_a_restricted_type_for_read_only_roles_only() {
 // instead of the real, host-dependent `~/.claude/agents/`.
 #[test]
 fn validate_tool_enforcement_refuses_strict_when_registry_is_incomplete() {
-    let strict_settings = pipeline::Settings {
+    let strict_settings = crate::models::pipeline::Settings {
         tool_enforcement: ToolEnforcement::Strict,
         ..Default::default()
     };
@@ -796,7 +797,7 @@ fn validate_tool_enforcement_refuses_strict_when_registry_is_incomplete() {
         stages: vec![review],
     };
 
-    let dir_guard = aidp_testkit::bound_tempdir();
+    let dir_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let dir = dir_guard.path().to_path_buf();
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -1250,13 +1251,13 @@ fn loop_linked_names(pipe: &Pipeline, state: &RunState) -> BTreeSet<String> {
     let plan =
         crate::exec_plan::compile_exec_plan(pipe, state, &DiskPlanSource).expect("plan compiles");
     let mut names = BTreeSet::new();
-    let mut pending: Vec<&crate::exec_plan::Step> = plan.steps.iter().collect();
+    let mut pending: Vec<&crate::models::enums::step::Step> = plan.steps.iter().collect();
     while let Some(step) = pending.pop() {
         match step {
-            crate::exec_plan::Step::Stage(spec) if spec.loop_linked => {
+            crate::models::enums::step::Step::Stage(spec) if spec.loop_linked => {
                 names.insert(spec.name.clone());
             }
-            crate::exec_plan::Step::Parallel { stages } => {
+            crate::models::enums::step::Step::Parallel { stages } => {
                 names.extend(
                     stages
                         .iter()
@@ -1264,7 +1265,7 @@ fn loop_linked_names(pipe: &Pipeline, state: &RunState) -> BTreeSet<String> {
                         .map(|s| s.name.clone()),
                 );
             }
-            crate::exec_plan::Step::Loop { body, .. } => pending.extend(body.iter()),
+            crate::models::enums::step::Step::Loop { body, .. } => pending.extend(body.iter()),
             _ => {}
         }
     }
@@ -1638,7 +1639,7 @@ fn it_fan_out_fold_defaults_to_true_and_preserves_shard_count() {
             .get(id)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let ws_guard = aidp_testkit::bound_tempdir();
+        let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
         let mut rst = fake_ports::init(&path, &ws, inputs, None)
@@ -2212,7 +2213,7 @@ status: active
 fn composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing() {
     const CHILD: &str = include_str!("../fixtures/workflow_emit/composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing_child.yaml");
     const PARENT: &str = include_str!("../fixtures/workflow_emit/composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing_parent.yaml");
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("revchild.yaml"), CHILD).unwrap();
@@ -2276,7 +2277,7 @@ fn it_composite_boundary_is_checked_before_gate() {
     const PARENT: &str = include_str!(
         "../fixtures/workflow_emit/composite_boundary_is_checked_before_gate_parent.yaml"
     );
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("gatechild.yaml"), CHILD).unwrap();
@@ -2325,7 +2326,7 @@ fn composite_boundary_merges_small_composites_under_default_budget() {
     const CHILD_A: &str = include_str!("../fixtures/workflow_emit/composite_boundary_merges_small_composites_under_default_budget_child_a.yaml");
     const CHILD_B: &str = include_str!("../fixtures/workflow_emit/composite_boundary_merges_small_composites_under_default_budget_child_b.yaml");
     const PARENT: &str = include_str!("../fixtures/workflow_emit/composite_boundary_merges_small_composites_under_default_budget_parent.yaml");
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("smallchild_a.yaml"), CHILD_A).unwrap();
@@ -2366,7 +2367,7 @@ fn composite_boundary_merges_small_composites_under_default_budget() {
 fn composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget() {
     const CHILD: &str = include_str!("../fixtures/workflow_emit/composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget_child.yaml");
     const PARENT: &str = include_str!("../fixtures/workflow_emit/composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget_parent.yaml");
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("bigchild.yaml"), CHILD).unwrap();
@@ -2451,7 +2452,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
         }
     }
 
-    let ws_after_guard = aidp_testkit::bound_tempdir();
+    let ws_after_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws_after = ws_after_guard.path().to_path_buf();
     let after = count_passes(&tpl_path, &ws_after);
     assert!(
@@ -2481,7 +2482,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
     let mut pinned = pipe;
     pinned.settings.max_stages_per_pass = Some(1);
     let real_templates_dir = skill_root.join("templates");
-    let scratch_guard = aidp_testkit::bound_tempdir();
+    let scratch_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let scratch = scratch_guard.path().to_path_buf();
     std::fs::create_dir_all(&scratch).unwrap();
     for entry in std::fs::read_dir(&real_templates_dir).unwrap() {
@@ -2497,7 +2498,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
         serde_yaml::to_string(&pinned).expect("serialize pinned pipeline"),
     )
     .unwrap();
-    let ws_before_guard = aidp_testkit::bound_tempdir();
+    let ws_before_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws_before = ws_before_guard.path().to_path_buf();
     let before = count_passes(&pinned_path, &ws_before);
     assert!(
@@ -2924,7 +2925,7 @@ fn plan_tasks_from_survives_composition() {
         include_str!("../fixtures/workflow_emit/plan_tasks_from_survives_composition_child.yaml");
     const PARENT: &str =
         include_str!("../fixtures/workflow_emit/plan_tasks_from_survives_composition_parent.yaml");
-    let ws_guard = aidp_testkit::bound_tempdir();
+    let ws_guard = aidp_testkit::temp_workspace::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("planchild.yaml"), CHILD).unwrap();
@@ -3146,7 +3147,7 @@ mod render_seq_stage_in_memory {
         let mut out = EmitOut::default();
         let plan = crate::exec_plan::compile_exec_plan(&pipeline, &state, &DiskPlanSource)
             .expect("plan compiles");
-        let Some(crate::exec_plan::Step::Stage(spec)) = plan.steps.first() else {
+        let Some(crate::models::enums::step::Step::Stage(spec)) = plan.steps.first() else {
             panic!("expected a single stage step");
         };
 

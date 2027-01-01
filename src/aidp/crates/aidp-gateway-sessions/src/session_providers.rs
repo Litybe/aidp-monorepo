@@ -2,6 +2,7 @@
 
 use super::*;
 use aidp_agents::models::model_map::ModelMap;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 
 impl SessionManager {
     /// Gives child agents this instance's environment, overriding conflicting launch values.
@@ -44,13 +45,14 @@ impl SessionManager {
             .or_else(skill_root)
     }
 
-    pub(super) fn configured_vault(&self) -> anyhow::Result<Option<aidp_core::vault::Vault>> {
+    pub(super) fn configured_vault(
+        &self,
+    ) -> anyhow::Result<Option<aidp_core::models::vault::Vault>> {
         let environment = lock(&self.runtime_environment);
         let Some(environment) = environment.as_ref() else {
             return Ok(aidp_core::vault::resolve_global());
         };
-        let Some(value) = environment.get(crate::models::constants::flow_execution::VAULT_ENV)
-        else {
+        let Some(value) = environment.get(aidp_util::env::VAULT_ENV) else {
             return Ok(None);
         };
         if aidp_core::vault::is_disabled(value) || value.trim().is_empty() {
@@ -225,7 +227,9 @@ impl SessionManager {
                 ..AgentSpec::default()
             })
             .map_err(|error| match error {
-                aidp_agents::AgentError::InvalidReply(message) => message,
+                aidp_agents::models::enums::agent_error::AgentError::InvalidReply(message) => {
+                    message
+                }
                 other => other.config_message().unwrap_or_else(|| other.to_string()),
             })
     }

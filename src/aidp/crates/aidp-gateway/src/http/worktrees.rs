@@ -4,7 +4,7 @@ use super::*;
 use crate::models::constants::routes::QUERY_PATH;
 use crate::models::worktree_key_request::WorktreeKeyRequest;
 use crate::models::worktree_remove_response::WorktreeRemoveResponse;
-use aidp_tickets::models::enums::TicketError;
+use aidp_tickets::models::enums::ticket_error::TicketError;
 
 /// `git status` processes run at once for one listing.
 const MAX_PARALLEL_STATES: usize = 8;
@@ -28,7 +28,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let Some(path) = qs(QUERY_PATH) else {
                 return Ok(err(STATUS_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
             };
-            let listing = crate::worktrees::list_branches(
+            let listing = aidp_gateway_sessions::worktrees::list_branches(
                 &*aidp_core::host_runner::current(),
                 Path::new(&path),
             );
@@ -36,7 +36,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["worktrees", "create"]) => {
             app.route_caches.worktrees.clear();
-            let request: crate::models::worktree_create_request::WorktreeCreateRequest =
+            let request: aidp_gateway_base::models::worktree_create_request::WorktreeCreateRequest =
                 match parse_body(body) {
                     Ok(request) => request,
                     Err(error) => return Ok(api_err(error)),
@@ -49,7 +49,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         status: ApiStatus::Config,
                         message: error.to_string(),
                     }),
-                    Ok(provider) => match crate::worktrees::create_branch_worktree(
+                    Ok(provider) => match aidp_gateway_sessions::worktrees::create_branch_worktree(
                         &*aidp_core::host_runner::current(),
                         &request,
                         provider.workspace_dir().as_deref(),
@@ -113,8 +113,12 @@ pub(super) fn list_worktrees(
         if project_filter.is_some_and(|wanted| wanted != project.id) {
             continue;
         }
-        for entry in crate::worktrees::list(runner, Path::new(&project.path), store.vault_root()) {
-            if let Some(key) = crate::worktrees::worktree_owner(&entry.path) {
+        for entry in aidp_gateway_sessions::worktrees::list(
+            runner,
+            Path::new(&project.path),
+            store.vault_root(),
+        ) {
+            if let Some(key) = aidp_gateway_sessions::worktrees::worktree_owner(&entry.path) {
                 listed.push((project, key, entry));
             }
         }
@@ -130,7 +134,7 @@ pub(super) fn list_worktrees(
         MAX_PARALLEL_STATES,
         |path, (project, key, entry)| {
             let prunable = statuses.get(&key).is_none_or(|status| status.is_finished());
-            let (exists, modified) = crate::worktrees::state_of(runner, path);
+            let (exists, modified) = aidp_gateway_sessions::worktrees::state_of(runner, path);
             WorktreeRow {
                 key,
                 project: project.id.clone(),
@@ -191,13 +195,13 @@ pub(super) fn cached_worktrees(app: &App, project_filter: Option<String>) -> any
     })
 }
 
-pub(super) fn remove_error(error: crate::worktrees::RemoveError) -> ApiError {
+pub(super) fn remove_error(error: aidp_gateway_sessions::worktrees::RemoveError) -> ApiError {
     let status = match error {
-        crate::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
-        crate::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
-        crate::worktrees::RemoveError::Locked { .. }
-        | crate::worktrees::RemoveError::Dirty { .. }
-        | crate::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
+        aidp_gateway_sessions::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
+        aidp_gateway_sessions::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
+        aidp_gateway_sessions::worktrees::RemoveError::Locked { .. }
+        | aidp_gateway_sessions::worktrees::RemoveError::Dirty { .. }
+        | aidp_gateway_sessions::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
     };
     ApiError {
         status,
@@ -212,14 +216,14 @@ pub(super) fn remove_ticket_worktree(
     key: &str,
 ) -> Result<WorktreeRemoveResponse, ApiError> {
     let (project, repo) = ticket_project(app, store, key)?;
-    let path = crate::worktrees::worktree_path(store.vault_root(), &repo, key);
+    let path = aidp_gateway_sessions::worktrees::worktree_path(store.vault_root(), &repo, key);
     if !path.exists() {
         return Ok(WorktreeRemoveResponse {
             removed: false,
             salvaged_ref: None,
         });
     }
-    crate::worktrees::remove(
+    aidp_gateway_sessions::worktrees::remove(
         &*aidp_core::host_runner::current(),
         &thread::sleep,
         Path::new(&project.path),

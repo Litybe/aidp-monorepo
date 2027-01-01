@@ -24,8 +24,8 @@
 use crate::model::{Actor, Status, Ticket};
 use crate::models::adopted_pr::AdoptedPr;
 use crate::models::enums::adoption_reason::AdoptionReason;
-pub use crate::models::enums::pr_state::PrState;
-use crate::models::enums::BlockedReason;
+use crate::models::enums::blocked_reason::BlockedReason;
+use crate::models::enums::pr_state::PrState;
 use crate::models::event::Event;
 use chrono::{DateTime, Utc};
 

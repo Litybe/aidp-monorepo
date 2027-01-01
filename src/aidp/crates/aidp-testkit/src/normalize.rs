@@ -8,7 +8,7 @@ use aidp_util::paths::to_forward_slashes;
 /// 1. Replace workspace path (both `/` and `\` variants) with `<WS>`
 /// 2. Replace run IDs (format: 8 digits - 6 digits - 4 hex digits, e.g. `20260917-121500-a3f1`) with `<RUN_ID>`
 /// 3. Replace remaining `\` with `/`
-pub fn normalize(input: &str, ws: &crate::TempWorkspace) -> String {
+pub fn normalize(input: &str, ws: &crate::temp_workspace::TempWorkspace) -> String {
     let mut result = String::with_capacity(input.len());
     let ws_path_str = ws.path().to_string_lossy();
     let ws_path_forward = to_forward_slashes(&ws_path_str);

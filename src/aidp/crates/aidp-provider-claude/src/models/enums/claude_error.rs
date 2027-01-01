@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]

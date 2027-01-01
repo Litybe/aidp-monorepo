@@ -11,7 +11,7 @@ use super::units::{
     INTERNAL_FIELDS,
 };
 use super::ProjectIndex;
-use crate::UnityError;
+use crate::error::UnityError;
 use aidp_util::paths::file_stem_string;
 use serde_json::{json, Value as Json};
 use serde_yaml::Value;

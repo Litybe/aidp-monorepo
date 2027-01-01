@@ -2,18 +2,19 @@
 //! never runs inside the reconcile path and never blocks it.
 
 use crate::doctor::transient::{classify, is_art_template};
-use crate::flows::executor::step_at_cursor;
-use crate::flows::pipeline_inputs::ticket_key;
-use crate::models::constants::doctor::{
+use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
+use crate::models::{DoctorCandidate, DoctorFlowSnapshot};
+use aidp_core::models::enums::run_status::RunStatus;
+use aidp_flows::machine::step_at_cursor;
+use aidp_flows::models::enums::StepReason;
+use aidp_flows::models::EffectId;
+use aidp_flows::{machine::effect_id, FlowStatus, StepKind, StepState, StepStatus};
+use aidp_gateway_base::models::constants::doctor::{
     BUG_CAPPED_STEP, DOCTOR_TEMPLATE, FRESH_RUN_HOURS, INCIDENT_SEPARATOR, RUN_CAUSE_PREFIX,
     RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
 };
-use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
-use crate::models::native_run_view::NativeRunView;
-use crate::models::{DoctorCandidate, DoctorFlowSnapshot};
-use aidp_core::models::enums::run_status::RunStatus;
-use aidp_flows::models::EffectId;
-use aidp_flows::{effect_id, FlowStatus, StepKind, StepReason, StepState, StepStatus};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_flows::flows::pipeline_inputs::ticket_key;
 use aidp_util::time::{millis_of, MILLIS_PER_HOUR, MILLIS_PER_MINUTE};
 use std::collections::BTreeSet;
 

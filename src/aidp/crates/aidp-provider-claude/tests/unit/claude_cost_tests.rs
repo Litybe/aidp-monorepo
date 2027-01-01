@@ -1,5 +1,5 @@
 use super::*;
-use crate::claude_provider::ClaudeCodeProvider;
+use crate::models::ClaudeCodeProvider;
 use aidp_agents::AgentProvider;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-use crate::models::enums::RejectReason;
+use crate::RejectReason;
 use thiserror::Error;
 
 /// Typed failures of the flow crate. Parsing, evaluation and definition

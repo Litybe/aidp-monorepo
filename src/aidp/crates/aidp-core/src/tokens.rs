@@ -28,8 +28,8 @@ pub struct TokenUsage {
 
 impl TokenUsage {
     /// The four counters every provider reports.
-    pub fn counts(&self) -> aidp_agents::TokenUsage {
-        aidp_agents::TokenUsage {
+    pub fn counts(&self) -> aidp_agents::models::token_usage::TokenUsage {
+        aidp_agents::models::token_usage::TokenUsage {
             input: self.input_tokens,
             output: self.output_tokens,
             cache_creation: self.cache_creation_input_tokens,

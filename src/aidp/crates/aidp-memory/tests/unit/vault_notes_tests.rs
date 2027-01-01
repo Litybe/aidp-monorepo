@@ -1,6 +1,6 @@
 use super::*;
 use crate::manager::MemoryManager;
-use crate::models::enums::{MemoryKind, Route};
+use crate::models::enums::{memory_kind::MemoryKind, route::Route};
 use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
 

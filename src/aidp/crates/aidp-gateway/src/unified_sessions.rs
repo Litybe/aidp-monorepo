@@ -1,11 +1,12 @@
 //! The merged session list served by `GET /api/sessions/unified`: transcripts on disk and daemon chats.
 
 use crate::models::constants::unified_sessions::{ARCHIVE_IDLE_DAYS, ORIGIN_EXTERNAL};
-use crate::models::enums::OriginKind;
-use crate::models::{SessionRecord, UnifiedSession};
+use crate::models::UnifiedSession;
 use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::ExternalSessionSummary;
 use aidp_core::vault::{checked_out_branch, is_linked_worktree};
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::session_record::SessionRecord;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

@@ -108,7 +108,7 @@ fn home_dir_prefers_userprofile_over_home() {
     // Take the guard, setting BOTH HOME and USERPROFILE to distinct paths.
     // The guard serializes this test against home_dir_prefers_userprofile_over_home
     // to prevent interference. Keep the scope as short as possible.
-    let _guard = aidp_testkit::EnvGuard::with(&[
+    let _guard = aidp_testkit::env_guard::EnvGuard::with(&[
         ("HOME", Some(&home_path)),
         ("USERPROFILE", Some(&profile_path)),
     ]);
@@ -179,7 +179,7 @@ fn poisoned_parent_env_changes_nothing() {
     let poison_nowhere = ws.child("nowhere").to_string_lossy().to_string();
     let poison_prices = "C:/nowhere.json".to_string();
 
-    let _guard = aidp_testkit::EnvGuard::with(&[
+    let _guard = aidp_testkit::env_guard::EnvGuard::with(&[
         ("HOME", Some(&poison_home)),
         ("USERPROFILE", Some(&poison_profile)),
         ("AIDP_VAULT", Some(&poison_vault)),

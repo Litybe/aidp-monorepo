@@ -8,7 +8,7 @@ use crate::model::{Status, Ticket};
 use crate::models::blocker_link::BlockerLink;
 use crate::models::constants::github::DEFAULT_KEY_PREFIX;
 use crate::models::enums::issue_state::IssueState;
-use crate::models::enums::{LinksError, TicketError};
+use crate::models::enums::{links_error::LinksError, ticket_error::TicketError};
 use crate::models::list_filter::ListFilter;
 use crate::models::ticket_child::TicketChild;
 use crate::models::ticket_links::TicketLinks;

@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities};
-use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_agents::{
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentProvider, Capabilities,
+};
+use aidp_provider_claude::models::claude_stream_normalizer::ClaudeStreamNormalizer;
+use aidp_testkit::models::fake_script::FakeScript;
 use serde_json::Value;
 
 pub const PROVIDER_ID: &str = "fake";
@@ -201,7 +203,7 @@ impl AgentProvider for ScriptedProvider {
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let provider = self.me.upgrade().expect("the provider outlives its agents");
         let asked = spec.permission_mode.as_wire_str().to_string();
-        FakeProvider::new(FakeScript::new()).start_on_prompt(spec, move |prompt| {
+        aidp_testkit::FakeProvider::new(FakeScript::new()).start_on_prompt(spec, move |prompt| {
             let call = provider.record(prompt);
             let mut behaviour = (provider.decide)(&call);
             let refusal = provider

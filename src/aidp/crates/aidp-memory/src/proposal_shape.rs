@@ -6,7 +6,7 @@ use crate::models::constants::proposal_fields::{
     LEGACY_DEFAULT_KIND, LEGACY_MARKERS, LEGACY_TYPE_KINDS, TEXT_ALIASES, TITLE_ALIASES,
     TRUNCATION_MARK,
 };
-use crate::models::enums::MemoryKind;
+use crate::models::enums::memory_kind::MemoryKind;
 use aidp_util::text::ellipsize_trimmed;
 use serde_json::{Map, Value};
 

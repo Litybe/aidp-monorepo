@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn test_snapshot_tree_basic() {
-    let ws = crate::TempWorkspace::new("snapshot_tree_basic");
+    let ws = crate::temp_workspace::TempWorkspace::new("snapshot_tree_basic");
     let base = ws.path();
 
     // Create test files
@@ -33,7 +33,7 @@ fn test_snapshot_tree_basic() {
 
 #[test]
 fn test_snapshot_tree_uses_forward_slashes() {
-    let ws = crate::TempWorkspace::new("snapshot_tree_slashes");
+    let ws = crate::temp_workspace::TempWorkspace::new("snapshot_tree_slashes");
     let base = ws.path();
 
     // Create nested structure

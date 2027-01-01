@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::{ApiStatus, ImageMediaType};
+use aidp_gateway_base::models::enums::{api_status::ApiStatus, image_media_type::ImageMediaType};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::json;

@@ -6,7 +6,7 @@ use crate::models::approved_gates_args::ApprovedGatesArgs;
 use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::GateDecisionEnvelope;
 use crate::models::gate_approve_resume::GateApproveResume;
-use aidp_core::run::GateDecisionKind;
+use aidp_core::models::enums::gate_decision_kind::GateDecisionKind;
 
 pub fn run(ctx: &Ctx, op: GateOp) -> anyhow::Result<CommandOutput> {
     match op {

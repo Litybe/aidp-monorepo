@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::model::Source;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]

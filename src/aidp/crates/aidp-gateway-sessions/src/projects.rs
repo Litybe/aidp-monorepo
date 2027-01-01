@@ -1,10 +1,10 @@
 //! The project registry: the repos the gateway may launch sessions in.
 
-use crate::ids::new_id;
 use crate::models::enums::project_path_error::ProjectPathError;
-use crate::models::enums::store_error::StoreError;
-use crate::store::{document_error_of, load_list, save_document, UnreadableDocument};
 use crate::vault_database::database_of_vault;
+use aidp_gateway_base::ids::new_id;
+use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::store::{document_error_of, load_list, save_document, UnreadableDocument};
 use aidp_util::names::{GIT_DIR, PROJECTS_FILE};
 use aidp_util::paths::{to_forward_slashes, BACKSLASH, SLASH};
 use aidp_util::sync::lock;

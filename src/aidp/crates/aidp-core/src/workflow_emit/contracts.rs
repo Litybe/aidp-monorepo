@@ -3,9 +3,9 @@ use crate::models::constants::review::AXIS_INPUT;
 use crate::models::enums::task_kind::TaskKind;
 use crate::models::enums::{ReviewAxis, ToolEnforcement};
 use crate::models::run_state::RunState;
-use crate::pipeline::{self, Pipeline};
 use crate::plan;
 use crate::toolset;
+use crate::{models::pipeline::Pipeline, pipeline};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every stage carrying `fan_out:` must declare exactly one shard source and

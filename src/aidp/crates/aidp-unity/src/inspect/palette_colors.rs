@@ -3,7 +3,7 @@
 use super::models::palette_source::PaletteSource;
 use super::{extension, skipped};
 use crate::assets::{unlinked_path, ASSETS_DIR};
-use crate::UnityError;
+use crate::error::UnityError;
 use aidp_util::paths::to_forward_slashes;
 use std::path::{Component, Path};
 use walkdir::WalkDir;

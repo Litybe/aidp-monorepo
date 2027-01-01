@@ -4,7 +4,6 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 pub mod approval;
-pub mod error;
 pub mod expr;
 pub mod machine;
 pub mod model;
@@ -13,19 +12,31 @@ pub mod policy;
 pub mod template;
 pub mod validate;
 
-pub use error::{FlowError, RejectReason};
-pub use expr::{parse, Context, Expr};
-pub use machine::{
-    advance, effect_id, step_at_cursor, ActionOutcome, Effect, EffectKind, EffectName, Event,
-    FlowEvent, FlowMachine, HumanDecision, ManualRequest, PipelineRunStatus, StepReason,
-    FLOW_LABEL, MANUAL_PREFIX, OUTPUT_REPORT,
+pub use crate::models::enums::{flow_error::FlowError, reject_reason::RejectReason};
+pub use crate::models::{
+    catalog::Catalog, enums::issue_code::IssueCode, issue::Issue, report::Report,
 };
-pub use model::{
-    FlowDef, FlowState, FlowStatus, Frame, FrameKind, OnError, Step, StepKind, StepState,
-    StepStatus,
+pub use crate::models::{context::Context, enums::expr::Expr};
+pub use crate::models::{
+    effect::Effect,
+    enums::{
+        action_outcome::ActionOutcome, effect_kind::EffectKind, effect_name::EffectName,
+        event::Event, flow_event::FlowEvent, human_decision::HumanDecision,
+        manual_request::ManualRequest, pipeline_run_status::PipelineRunStatus,
+    },
+};
+pub use crate::models::{
+    enums::{
+        flow_status::FlowStatus, frame_kind::FrameKind, on_error::OnError, step_kind::StepKind,
+        step_status::StepStatus,
+    },
+    flow_def::FlowDef,
+    flow_state::FlowState,
+    frame::Frame,
+    step::Step,
+    step_state::StepState,
 };
 pub use models::constants::failure::FAILURE_REASON_OUTPUT;
-pub use validate::{validate, Catalog, Issue, IssueCode, Report};
 
 #[cfg(test)]
 #[path = "../tests/unit/enum_labels_tests.rs"]

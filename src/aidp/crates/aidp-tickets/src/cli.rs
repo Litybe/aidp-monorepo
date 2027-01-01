@@ -12,6 +12,7 @@ use crate::models::import_notes_reply::ImportNotesReply;
 use crate::models::key_reply::KeyReply;
 use crate::models::list_filter::ListFilter;
 use crate::models::local_ticket::LocalTicket;
+use crate::models::plan_inputs::PlanInputs;
 use crate::models::route_batch_reply::RouteBatchReply;
 use crate::models::show_reply::ShowReply;
 use crate::models::track::Track;
@@ -21,10 +22,9 @@ use crate::plan;
 use crate::routing;
 use crate::store::TicketStore;
 use crate::transition::transition;
-pub use aidp_core::render_value;
-use aidp_core::DomainError;
-pub use aidp_core::Format;
-pub use aidp_core::Format as Fmt;
+use aidp_core::domain_error::DomainError;
+use aidp_core::render::render_value;
+use aidp_core::Format;
 use aidp_util::env::SKILL_ROOT_ENV;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -555,18 +555,18 @@ pub fn plan(
     let (catalog, warnings) = template_catalog(skill_root);
 
     let statuses = store.statuses_of(&crate::links::blocker_keys(&candidates))?;
-    let dispatch_plan = plan::plan_with_lanes(
-        &candidates,
-        &[],
-        &plan::BudgetGate::unconstrained(),
-        &catalog,
-        &store.config().dispatcher,
-        &std::collections::HashMap::new(),
-        &plan::LaneLoad {
+    let dispatch_plan = plan::plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &plan::BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &store.config().dispatcher,
+        worktree_holders: None,
+        lanes: Some(&plan::LaneLoad {
             statuses,
             ..plan::LaneLoad::default()
-        },
-    );
+        }),
+    });
 
     let text = match fmt {
         Format::JsonCompact | Format::Ndjson => serde_json::to_string(&dispatch_plan)?,

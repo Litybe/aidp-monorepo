@@ -1,21 +1,26 @@
 //! The ownership adapter and the ticket status a delivery run writes.
 
 use super::ActiveFlowOwnership;
-use crate::bus::Bus;
-use crate::flows::executor::Ports;
-use crate::flows::lock::LocalLock;
-use crate::flows::registry::{
-    ActionContext, BudgetGuard, FlowAction, PipelineLaunch, ProjectRef, Registry, SessionPort,
-    SessionStart, SessionState,
+use crate::flows::FlowEngine;
+use crate::models::Ports;
+use crate::{
+    flows::registry::{FlowAction, Registry, SessionPort},
+    models::{enums::SessionStart, PipelineLaunch},
 };
-use crate::flows::{FlowEngine, FlowEngineConfig};
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, budget_guard::BudgetGuard, enums::session_state::SessionState,
+    project_ref::ProjectRef,
+};
 use aidp_integrations::models::flow_ownership::FlowOwnership;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::{holds_within, wait_until};
-use aidp_testkit::TempWorkspace;
 use aidp_tickets::cli::{new_ticket, BodySource, NewTicket};
 use aidp_tickets::ledger;
 use aidp_tickets::model::{Actor, Status};

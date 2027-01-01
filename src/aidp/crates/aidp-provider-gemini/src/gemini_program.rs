@@ -3,7 +3,7 @@
 use aidp_util::env::GEMINI_BIN_ENV;
 use std::path::PathBuf;
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 
 use crate::models::constants::gemini_messages::NOT_FOUND_MESSAGE;
 

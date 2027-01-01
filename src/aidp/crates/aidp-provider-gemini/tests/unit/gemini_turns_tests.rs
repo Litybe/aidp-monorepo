@@ -6,15 +6,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aidp_agents::{
-    AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider, AgentSpec, ExitReason,
-    PermissionMode, ProviderEntry,
+    models::{
+        agent_handle::AgentHandle,
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    AgentEvent, AgentImage, AgentProvider, ExitReason, ProviderEntry,
 };
 use aidp_testkit::models::turn::Turn;
 use aidp_testkit::turn_runner::{failed_turn, TurnRunner};
 use aidp_testkit::wait::{drain_until, wait_until};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
-use crate::gemini_provider::GeminiProvider;
+use crate::models::GeminiProvider;
 use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 
 const SUCCESS: &str = include_str!("../fixtures/gemini/success.jsonl");

@@ -1,4 +1,4 @@
-use crate::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
 use serde::Serialize;
 
 /// Payload of `GET /api/runs`.

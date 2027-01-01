@@ -1,6 +1,3 @@
-/// Default of the setting; see `aidp_core::settings`.
-pub const MAX_FILE_BYTES: u64 =
-    aidp_core::models::constants::settings_memory::DEFAULT_MAX_FILE_BYTES;
 /// Characters per token in every budget computation.
 pub const CHARS_PER_TOKEN: usize = 4;
 /// Longest memory title, in characters.

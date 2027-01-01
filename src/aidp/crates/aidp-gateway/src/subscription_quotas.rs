@@ -1,7 +1,9 @@
 //! Per-subscription aggregate of the provider quota reports: Claude and Antigravity, five-hour and weekly windows.
 
 use aidp_agents::config::CLAUDE_PROVIDER;
-use aidp_agents::{ProviderQuota, ProviderRunner, QuotaWindow, RateLimitWindow};
+use aidp_agents::{
+    models::rate_limit_window::RateLimitWindow, ProviderQuota, ProviderRunner, QuotaWindow,
+};
 use aidp_api_types::{SubscriptionQuota, SubscriptionWindow, UsageLevel};
 use aidp_util::text::PERCENT;
 

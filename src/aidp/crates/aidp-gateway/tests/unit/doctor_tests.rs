@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::enums::{DoctorAction, DoctorCategory, DoctorTrigger};
 use crate::models::DoctorActionOutcome;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const ID: &str = "GH-5/implement@1";
 const CAUSE: &str = "the report stage answered needs_review while the PR exists";

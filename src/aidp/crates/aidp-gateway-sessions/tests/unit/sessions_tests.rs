@@ -1,11 +1,17 @@
 use super::*;
-use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
-use crate::models::enums::PermissionMode;
-use crate::store::append_jsonl;
-use crate::store::write_json;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
+use aidp_gateway_base::models::launch::Launch;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_gateway_base::models::worktree_refused::WorktreeRefused;
+use aidp_gateway_base::store::append_jsonl;
+use aidp_gateway_base::store::write_json;
 use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 use std::io::Write;
 
 /// Pause between two probes of a held child's release flag.
@@ -17,7 +23,7 @@ const PLAIN_WORKTREE: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktre
 const VERBATIM_MARKER_ESCAPED: &str = r"\\\\?\\";
 #[test]
 fn an_unreadable_sessions_table_is_not_an_empty_one() {
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     database
         .write(|transaction| {
             transaction.execute_batch(
@@ -423,7 +429,7 @@ fn purge_orphaned_removes_only_orphaned_records_and_their_files() {
         &state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
 
     let purged = mgr.purge_orphaned();
@@ -601,7 +607,8 @@ fn dequeue_next_starts_nothing_once_shutdown_has_begun() {
     ensure_dir(&state_dir);
     ensure_dir(&project_dir);
     let missing_claude = workspace.path().join("missing-claude.cmd");
-    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", missing_claude.to_str().unwrap());
+    let _env =
+        aidp_testkit::env_guard::EnvGuard::set("AIDP_CLAUDE_BIN", missing_claude.to_str().unwrap());
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
@@ -610,7 +617,7 @@ fn dequeue_next_starts_nothing_once_shutdown_has_begun() {
         &state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     enqueue_session(
         &manager,
@@ -650,7 +657,8 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
     ensure_dir(&state_dir);
     ensure_dir(&project_dir);
     let missing_claude = workspace.path().join("missing-claude.cmd");
-    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", missing_claude.to_str().unwrap());
+    let _env =
+        aidp_testkit::env_guard::EnvGuard::set("AIDP_CLAUDE_BIN", missing_claude.to_str().unwrap());
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
@@ -659,7 +667,7 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
         &state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
 
     manager.shutdown();
@@ -705,7 +713,7 @@ fn manager_with_session(ws: &TempWorkspace) -> Arc<SessionManager> {
         &state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
 }
 
@@ -1025,7 +1033,10 @@ fn an_oversize_attachment_is_refused_before_anything_reaches_stdin() {
         )
         .expect_err("oversize image must be refused");
     let refusal = error.downcast_ref::<ApiRefusal>().expect("typed refusal");
-    assert_eq!(refusal.status, crate::models::enums::ApiStatus::BadRequest);
+    assert_eq!(
+        refusal.status,
+        aidp_gateway_base::models::enums::api_status::ApiStatus::BadRequest
+    );
     assert!(
         refusal.message.contains("attachments[0]"),
         "{}",
@@ -1154,7 +1165,7 @@ fn workspace_holder_names_the_holding_stage() {
         &state_dir,
         Arc::new(Bus::new()),
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
 
     assert!(manager.try_hold_workspace_for_stage(HELD_WORKSPACE_KEY, HELD_STAGE_NAME));
@@ -1245,7 +1256,7 @@ fn checkout_roots_fixture(
         &state_dir,
         Arc::new(Bus::new()),
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     (workspace, manager, project, checkout_dir, unrelated_dir)
 }
@@ -1308,7 +1319,7 @@ fn startup_keeps_no_final_session_in_memory_orphans_the_running_and_fails_a_queu
         &state_dir,
         Arc::new(Bus::new()),
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
 
     let resident: Vec<String> = lock(&mgr.index).keys().cloned().collect();
@@ -1335,14 +1346,14 @@ fn startup_keeps_no_final_session_in_memory_orphans_the_running_and_fails_a_queu
 fn loading_fails_when_the_state_database_cannot_be_opened() {
     let workspace = TempWorkspace::new("gateway-load-no-database");
     let state_dir = workspace.child("state");
-    std::fs::create_dir_all(aidp_state::db_path(&state_dir)).unwrap();
+    std::fs::create_dir_all(aidp_state::paths::db_path(&state_dir)).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
     let error = SessionManager::try_load_with_runner(
         &state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .err()
     .expect("a state database that cannot be opened must stop the load");
@@ -1389,7 +1400,7 @@ fn manager_in(workspace: &TempWorkspace) -> Arc<SessionManager> {
         &state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
 }
 
@@ -1428,7 +1439,8 @@ fn the_paged_read_matches_the_full_read_one_page_at_a_time() {
     let (reads_after, _) = manager.database.io_counts();
     assert_eq!(paged.len(), MANY_SESSIONS);
     assert_eq!(paged, full);
-    let pages = MANY_SESSIONS.div_ceil(crate::models::constants::session_sql::SESSION_PAGE_SIZE);
+    let pages = MANY_SESSIONS
+        .div_ceil(aidp_gateway_base::models::constants::session_sql::SESSION_PAGE_SIZE);
     assert_eq!((reads_after - reads_before) as usize, pages);
     let limited = SessionQuery {
         limit: Some(300),
@@ -1481,7 +1493,7 @@ fn running_session_with_events(
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             manager.events_file(&id),
         )),
@@ -1506,13 +1518,17 @@ fn running_session_with_events(
     (manager, live, id)
 }
 
-fn drain(manager: &SessionManager, id: &str, cursor: &mut crate::models::EventCursor) -> Vec<u64> {
+fn drain(
+    manager: &SessionManager,
+    id: &str,
+    cursor: &mut aidp_gateway_base::models::event_cursor::EventCursor,
+) -> Vec<u64> {
     let mut seen = Vec::new();
     loop {
         let page = manager.events_page(
             id,
             cursor,
-            crate::models::constants::session_events::EVENTS_PAGE_SIZE,
+            aidp_gateway_base::models::constants::session_events::EVENTS_PAGE_SIZE,
         );
         if page.is_empty() {
             return seen;
@@ -1523,7 +1539,7 @@ fn drain(manager: &SessionManager, id: &str, cursor: &mut crate::models::EventCu
 
 #[test]
 fn a_running_session_keeps_a_bounded_window_and_a_reader_still_sees_every_event() {
-    use crate::models::constants::session_events::MAX_LIVE_EVENTS;
+    use aidp_gateway_base::models::constants::session_events::MAX_LIVE_EVENTS;
     let workspace = TempWorkspace::new("gateway-live-window");
     let total = MAX_LIVE_EVENTS * 2 + 37;
     let (manager, live, id) = running_session_with_events(&workspace, total);
@@ -1531,7 +1547,7 @@ fn a_running_session_keeps_a_bounded_window_and_a_reader_still_sees_every_event(
     assert_eq!(lock(&live.events).total(), total);
     assert_eq!(manager.get(&id).unwrap().event_count as usize, total);
 
-    let mut cursor = crate::models::EventCursor::default();
+    let mut cursor = aidp_gateway_base::models::event_cursor::EventCursor::default();
     let seen = drain(&manager, &id, &mut cursor);
     assert_eq!(seen, (0..total as u64).collect::<Vec<_>>());
     assert_eq!(cursor.index, total);
@@ -1543,10 +1559,10 @@ fn a_running_session_keeps_a_bounded_window_and_a_reader_still_sees_every_event(
 
 #[test]
 fn a_reader_that_fell_behind_the_window_resumes_from_the_log_without_gap_or_repeat() {
-    use crate::models::constants::session_events::{EVENTS_PAGE_SIZE, MAX_LIVE_EVENTS};
+    use aidp_gateway_base::models::constants::session_events::{EVENTS_PAGE_SIZE, MAX_LIVE_EVENTS};
     let workspace = TempWorkspace::new("gateway-live-lagging-reader");
     let (manager, live, id) = running_session_with_events(&workspace, EVENTS_PAGE_SIZE);
-    let mut cursor = crate::models::EventCursor::default();
+    let mut cursor = aidp_gateway_base::models::event_cursor::EventCursor::default();
     let mut seen = drain(&manager, &id, &mut cursor);
     assert_eq!(seen.len(), EVENTS_PAGE_SIZE);
     for index in EVENTS_PAGE_SIZE..EVENTS_PAGE_SIZE + MAX_LIVE_EVENTS + 300 {
@@ -1563,7 +1579,7 @@ fn a_finished_session_is_paged_from_its_log() {
     let workspace = TempWorkspace::new("gateway-finished-session-events");
     let (manager, _live, id) = running_session_with_events(&workspace, 450);
     manager.release_live(&id);
-    let mut cursor = crate::models::EventCursor::default();
+    let mut cursor = aidp_gateway_base::models::event_cursor::EventCursor::default();
     let seen = drain(&manager, &id, &mut cursor);
     assert_eq!(seen, (0..450u64).collect::<Vec<_>>());
     assert!(cursor.offset.is_some());
@@ -1602,7 +1618,7 @@ fn a_large_legacy_session_directory_imports_in_batches_and_only_once() {
         write_json(&dir.path().join(format!("{}.json", record.id)), &record).unwrap();
     }
     std::fs::write(dir.path().join("broken.json"), "{ not json").unwrap();
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
 
     let imported = crate::session_db::import_directory(&database, dir.path()).unwrap();
     assert_eq!(imported, Some(total));
@@ -1634,7 +1650,7 @@ fn a_legacy_session_with_verbatim_paths_is_imported_with_plain_paths() {
         name: None,
     });
     write_json(&dir.path().join("sess-1.json"), &record).unwrap();
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
 
     crate::session_db::import_directory(&database, dir.path()).unwrap();
 
@@ -1654,7 +1670,7 @@ fn a_legacy_session_with_verbatim_paths_is_imported_with_plain_paths() {
 
 #[test]
 fn a_write_the_final_guard_drops_is_reported_and_the_final_record_stays() {
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     let mut finished = sample_record();
     finished.status = SessionStatus::Done;
     assert!(crate::session_db::save(&database, &finished).unwrap());
@@ -1684,7 +1700,7 @@ fn session_directory(count: usize) -> tempfile::TempDir {
     dir
 }
 
-fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
+fn run_sql(database: &aidp_state::db::StateDb, sql: &'static str) {
     database
         .write(|transaction| Ok(transaction.execute_batch(sql)?))
         .unwrap();
@@ -1693,7 +1709,7 @@ fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
 #[test]
 fn a_resumed_session_import_reports_every_record_it_brought_in() {
     let dir = session_directory(7);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     let interrupted =
         crate::session_db::import_directory_in_batches(&database, dir.path(), 3, Some(2)).unwrap();
     assert_eq!(interrupted, None);
@@ -1705,7 +1721,7 @@ fn a_resumed_session_import_reports_every_record_it_brought_in() {
 #[test]
 fn a_session_row_that_cannot_be_written_is_listed_and_skipped_and_the_batch_commits() {
     let dir = session_directory(3);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     run_sql(
         &database,
         "CREATE TRIGGER refuse BEFORE INSERT ON sessions WHEN new.id = 'sess-001' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
@@ -1726,7 +1742,7 @@ fn a_session_row_that_cannot_be_written_is_listed_and_skipped_and_the_batch_comm
 #[test]
 fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
     let dir = session_directory(2);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     run_sql(
         &database,
         "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key = 'sessions_imported' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
@@ -1754,7 +1770,7 @@ fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry()
 
 #[test]
 fn prompt_and_inputs_live_in_cold_storage_and_leave_with_the_session() {
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     let mut record = sample_record();
     record.prompt = "launch prompt".to_string();
     record.inputs = Some(BTreeMap::from([("k".to_string(), "v".to_string())]));
@@ -2629,7 +2645,7 @@ fn a_queued_session_without_a_cold_row_survives_a_restart() {
 
 #[test]
 fn the_event_list_of_a_session_past_its_window_includes_the_events_still_buffered_for_the_log() {
-    use crate::models::constants::session_events::MAX_LIVE_EVENTS;
+    use aidp_gateway_base::models::constants::session_events::MAX_LIVE_EVENTS;
     let workspace = TempWorkspace::new("gateway-buffered-events");
     let total = MAX_LIVE_EVENTS + 10;
     let (manager, live, id) = running_session_with_events(&workspace, total);
@@ -2761,8 +2777,8 @@ fn controlling_a_session_that_is_not_running_is_a_conflict() {
         let error = refusal.unwrap_err();
         assert!(
             matches!(
-                error.downcast_ref::<aidp_core::DomainError>(),
-                Some(aidp_core::DomainError::Conflict(_))
+                error.downcast_ref::<aidp_core::domain_error::DomainError>(),
+                Some(aidp_core::domain_error::DomainError::Conflict(_))
             ),
             "{error:#}"
         );
@@ -2877,7 +2893,7 @@ fn a_tool_result_image_does_not_suppress_the_same_image_in_chat_text() {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             manager.events_file(SESSION_ID),
         )),
@@ -3080,7 +3096,7 @@ fn a_launch_with_a_budget_cap_of_zero_or_less_is_refused() {
 fn paging_goes_past_a_page_of_unreadable_sessions() {
     let workspace = TempWorkspace::new("gateway-unreadable-page");
     let manager = manager_in(&workspace);
-    for index in 0..=crate::models::constants::session_sql::SESSION_PAGE_SIZE {
+    for index in 0..=aidp_gateway_base::models::constants::session_sql::SESSION_PAGE_SIZE {
         let mut record = sample_record();
         record.id = format!("sess-{index:04}");
         crate::session_db::save(&manager.database, &record).unwrap();
@@ -3115,7 +3131,7 @@ fn a_claude_alias_session_can_fork_its_conversation() {
 fn rate_limits_received_together_do_not_undo_each_other() {
     let workspace = TempWorkspace::new("gateway-rate-limit-race");
     let manager = manager_in(&workspace);
-    let observed_at = crate::time::now_ms();
+    let observed_at = aidp_gateway_base::time::now_ms();
     let window = |utilization| {
         Some(RateLimitWindow {
             utilization,
@@ -3143,11 +3159,11 @@ fn rate_limits_received_together_do_not_undo_each_other() {
 
 #[test]
 fn a_search_ignores_the_case_of_accented_letters_in_memory_and_in_the_database() {
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     let mut record = sample_record();
     record.title = Some("Étude des coûts".to_string());
     assert!(crate::session_db::save(&database, &record).unwrap());
-    let query = crate::models::SessionQuery {
+    let query = aidp_gateway_base::models::session_query::SessionQuery {
         text: Some("étude".to_string()),
         ..Default::default()
     };
@@ -3171,4 +3187,30 @@ fn deleting_a_session_drops_its_mcp_choice() {
     assert_eq!(manager.delete("gone"), Ok(true));
 
     assert!(!manager.mcp_hub.session("gone").hub);
+}
+
+#[test]
+fn the_next_queued_entry_is_only_one_of_the_freed_workspace() {
+    let waiting: Vec<aidp_gateway_base::models::queued_launch::QueuedLaunch> = ["/repo", "/wt"]
+        .into_iter()
+        .map(|key| {
+            serde_json::from_value(serde_json::json!({
+                "id": key,
+                "projectId": "p1",
+                "projectName": "P1",
+                "engine": "v7",
+                "status": "queued",
+                "queuedAt": "2026-01-01T00:00:00.000Z",
+                "origin": { "kind": "api" },
+                "workspaceKey": key,
+                "request": {},
+            }))
+            .unwrap()
+        })
+        .collect();
+
+    let next = session_queue::next_queued(&waiting, "/wt", "p1").expect("worktree entry");
+
+    assert_eq!(next.workspace_key.as_deref(), Some("/wt"));
+    assert!(session_queue::next_queued(&waiting[..1], "/wt", "p1").is_none());
 }

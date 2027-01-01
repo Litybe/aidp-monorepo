@@ -1,5 +1,5 @@
 use crate::models::enums::queue_reason::QueueReason;
-use crate::models::Origin;
+use crate::models::origin::Origin;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

@@ -1,15 +1,15 @@
 //! Handler decisions: foreign comments, lines outside the diff and own-PR verdicts never reach GitHub.
 
 use super::*;
-use crate::bus::Bus;
-use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::pr_drafts::PrDrafts;
 use crate::pr_viewed::PrViewed;
-use crate::prs::PrStatusCache;
 use crate::squad_prs::{SquadFetcher, SquadPrsCache};
 use aidp_core::clock::FixedClock;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_flows::prs::PrStatusCache;
 use aidp_integrations::models::squad_prs::SquadPrs;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 

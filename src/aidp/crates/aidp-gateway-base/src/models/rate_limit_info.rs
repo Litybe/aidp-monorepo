@@ -1,4 +1,4 @@
-use aidp_agents::RateLimitWindow;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

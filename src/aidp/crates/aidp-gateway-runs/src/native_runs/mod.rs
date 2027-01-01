@@ -17,47 +17,50 @@ pub mod scope_guard;
 pub mod state;
 pub mod task_isolation;
 
-use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::budget_guard::BudgetGuard;
-use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB};
-use crate::models::constants::flow_inputs::INPUT_PROMPT;
-use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
-use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::RunMachineEvent;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::native_stage_view::NativeStageView;
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
-use crate::models::unsettled_runs::UnsettledRuns;
-use crate::models::workspace_lock::WorkspaceLock;
 use crate::pr_workspace_holder;
-use crate::projects::Projects;
-use crate::sessions::SessionManager;
-use crate::threads;
+use aidp_core::domain_error::DomainError;
 use aidp_core::git::{Git, GitCli};
+use aidp_core::models::constants::run_inputs::INPUT_PROMPT;
 use aidp_core::models::enums::run_mode::RunMode;
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_core::models::no_usage::NoUsage;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_summary::RunSummary;
-use aidp_core::pipeline::{self, Pipeline};
+use aidp_core::models::vault::Vault;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::run::row::is_row_of;
 use aidp_core::run::system_ports::SystemPorts;
-use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
-use aidp_core::usage_reader::NoUsage;
-use aidp_core::vault::Vault;
-use aidp_core::DomainError;
+use aidp_core::{
+    models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET},
+    run,
+};
+use aidp_core::{models::pipeline::Pipeline, pipeline};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::budget_guard::BudgetGuard;
+use aidp_gateway_base::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB};
+use aidp_gateway_base::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
+use aidp_gateway_base::models::constants::session_sql::SESSION_PURGE_BATCH;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_stage_view::NativeStageView;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::unsettled_runs::UnsettledRuns;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
+use aidp_gateway_base::threads;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
 use aidp_util::sync::lock;
 use exec_loop::{run_lock_key, RunExec};
@@ -154,7 +157,7 @@ impl HolderWatch {
                             stage,
                             run_id: Some(run_id.clone()),
                             session_id: None,
-                            acquired_at: crate::time::now_iso(),
+                            acquired_at: aidp_gateway_base::time::now_iso(),
                         };
                         match pr_workspace_holder::write(&vault.root, &segment, number, &holder) {
                             Ok(()) => recorded = Some(holder),
@@ -230,8 +233,8 @@ pub struct NativeDeps {
 
 impl NativeDeps {
     /// The state database holding the runs of this daemon.
-    pub fn database(&self) -> anyhow::Result<Arc<aidp_state::StateDb>> {
-        aidp_state::StateDb::shared(&aidp_state::db_path(&self.gateway_dir))
+    pub fn database(&self) -> anyhow::Result<Arc<aidp_state::db::StateDb>> {
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&self.gateway_dir))
     }
 
     pub fn new(
@@ -295,7 +298,7 @@ impl LiveRun {
     fn open_board(&self) -> anyhow::Result<&agent_board::AgentBoard> {
         self.control
             .board
-            .ensure_open(&self.store.run_dir(), crate::time::now_ms())?;
+            .ensure_open(&self.store.run_dir(), aidp_gateway_base::time::now_ms())?;
         Ok(&self.control.board)
     }
 
@@ -395,7 +398,9 @@ impl NativeRunManager {
         self.require_running()?;
         if let Some(client_request_id) = request.client_request_id.as_deref() {
             if client_request_id.trim().is_empty() {
-                anyhow::bail!(crate::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID);
+                anyhow::bail!(
+                    aidp_gateway_base::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID
+                );
             }
             let database = self.deps.database()?;
             if let Some(existing) = run::find_by_client_request_id(&database, client_request_id)?
@@ -409,7 +414,7 @@ impl NativeRunManager {
                 )));
             }
         }
-        crate::models::flow_execution_policy::validate_mcp_configuration(
+        aidp_gateway_base::models::flow_execution_policy::validate_mcp_configuration(
             request.limits.mcp_servers.as_deref(),
         )?;
         self.deps
@@ -442,7 +447,7 @@ impl NativeRunManager {
             &mut state,
             vault
                 .as_ref()
-                .and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok())
+                .and_then(|resolved| aidp_tickets::state_access::config_file(&resolved.root).ok())
                 .as_deref(),
             &Default::default(),
         );
@@ -619,7 +624,7 @@ impl NativeRunManager {
         }
         anyhow::ensure!(
             !join_failed,
-            crate::models::constants::flow_shutdown::JOIN_FAILED
+            aidp_gateway_base::models::constants::flow_shutdown::JOIN_FAILED
         );
         Ok(())
     }
@@ -896,7 +901,7 @@ impl NativeRunManager {
         let Ok(database) = self.deps.database() else {
             return 0;
         };
-        let Some(cutoff) = crate::retention::detail_cutoff() else {
+        let Some(cutoff) = aidp_gateway_base::retention::detail_cutoff() else {
             return 0;
         };
         let cutoff = cutoff.timestamp_millis();
@@ -914,7 +919,7 @@ impl NativeRunManager {
         let runs = match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
             Ok(purged) => {
                 for run in &purged {
-                    crate::purge_paths::remove_dir(
+                    aidp_gateway_base::purge_paths::remove_dir(
                         &std::path::Path::new(&run.run_dir).join(AGENT_JOBS_DIR),
                         AGENT_JOBS_DIR,
                         true,
@@ -948,7 +953,7 @@ impl NativeRunManager {
             return Vec::new();
         };
         live.open_board()
-            .and_then(|board| board.summaries(crate::time::now_ms()))
+            .and_then(|board| board.summaries(aidp_gateway_base::time::now_ms()))
             .map_err(|error| tracing::warn!(run = run_id, "agent jobs not read: {error:#}"))
             .unwrap_or_default()
     }
@@ -979,7 +984,7 @@ impl NativeRunManager {
         let live = self.external_run(run_id, job_id)?;
         let claim = live
             .open_board()?
-            .claim(job_id, request, crate::time::now_ms())?;
+            .claim(job_id, request, aidp_gateway_base::time::now_ms())?;
         live.control.wake();
         Ok(claim)
     }
@@ -992,9 +997,11 @@ impl NativeRunManager {
         request: &AgentHeartbeatRequest,
     ) -> anyhow::Result<AgentHeartbeat> {
         let live = self.external_run(run_id, job_id)?;
-        let beat =
-            live.open_board()?
-                .heartbeat(job_id, &request.claim_token, crate::time::now_ms())?;
+        let beat = live.open_board()?.heartbeat(
+            job_id,
+            &request.claim_token,
+            aidp_gateway_base::time::now_ms(),
+        )?;
         live.control.wake();
         Ok(beat)
     }
@@ -1009,7 +1016,7 @@ impl NativeRunManager {
         let live = self.external_run(run_id, job_id)?;
         let ack = live
             .open_board()?
-            .deliver(job_id, result, crate::time::now_ms())?;
+            .deliver(job_id, result, aidp_gateway_base::time::now_ms())?;
         live.control.wake();
         Ok(ack)
     }

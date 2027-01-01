@@ -4,7 +4,7 @@ use crate::agent_roles::agent_name;
 use crate::error::Result;
 use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::knowledge::IMPORTANCE_BOOST;
-use crate::models::enums::{Domain, Source};
+use crate::models::enums::{domain::Domain, source::Source};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::sort_hits;

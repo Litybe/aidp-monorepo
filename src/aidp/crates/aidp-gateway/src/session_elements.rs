@@ -1,10 +1,10 @@
 //! The files, images, links and attachments a session touched, gathered from its recorded events.
 
-use crate::models::constants::session_elements::*;
-use crate::session_images::{extract_image_refs, image_mime};
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::models::session_event_view::SessionEventView;
 use aidp_api_types::{SessionElement, SessionElementKind};
+use aidp_gateway_base::models::constants::session_elements::*;
+use aidp_gateway_sessions::session_images::{extract_image_refs, image_mime};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;

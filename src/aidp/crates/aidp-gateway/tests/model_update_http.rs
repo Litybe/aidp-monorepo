@@ -2,18 +2,19 @@
 
 use crate::common::config;
 use aidp_core::host_runner::install;
-use aidp_core::process_runner::{
-    ProcessRunner, ProcessSpec, ScriptedOutput, ScriptedProcessRunner, SpawnedChild,
+use aidp_core::{
+    models::process::{ProcessSpec, ScriptedOutput},
+    process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild},
 };
 use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_gateway::models::constants::flow_execution::GATEWAY_DIR_ENV;
-use aidp_gateway::models::constants::hermes_home::HERMES_DIR;
 use aidp_gateway::models::constants::model_update::{
     PROPOSAL_FILE_NAME, SCRIPTS_DIR, SCRIPT_FILE_NAME,
 };
 use aidp_gateway::models::enums::model_update_status::ModelUpdateStatus;
 use aidp_gateway::models::model_update_proposal::ModelUpdateProposal;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
+use aidp_util::env::GATEWAY_DIR_ENV;
+use aidp_util::names::HERMES_APP_DIR as HERMES_DIR;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -113,22 +114,13 @@ fn model_update_inbox_detail_decide_and_validation() {
     let local_text = local.to_string_lossy().to_string();
     let home_text = home.path().to_string_lossy().to_string();
     let _env = EnvGuard::with(&[
+        (aidp_util::env::HERMES_HOME_ENV, None),
         (
-            aidp_gateway::models::constants::hermes_home::HERMES_HOME_ENV,
-            None,
-        ),
-        (
-            aidp_gateway::models::constants::hermes_home::LOCAL_APP_DATA_ENV,
+            aidp_util::env::LOCAL_APP_DATA_ENV,
             Some(local_text.as_str()),
         ),
-        (
-            aidp_gateway::models::constants::hermes_home::USER_PROFILE_ENV,
-            Some(home_text.as_str()),
-        ),
-        (
-            aidp_gateway::models::constants::hermes_home::HOME_ENV,
-            Some(home_text.as_str()),
-        ),
+        (aidp_util::env::USER_PROFILE_ENV, Some(home_text.as_str())),
+        (aidp_util::env::HOME_ENV, Some(home_text.as_str())),
     ]);
     let (base, handle) = spawn_server(&state, false);
     match ureq::get(&format!("{base}/inbox/model-update")).call() {

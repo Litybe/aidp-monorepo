@@ -40,7 +40,7 @@ fn the_default_provider_reports_a_config_it_cannot_load() {
     std::fs::create_dir_all(home.path().join(".aidp")).unwrap();
     std::fs::write(home.path().join(".aidp").join("config.json"), "{").unwrap();
     let path = home.path().to_string_lossy();
-    let _env = aidp_testkit::EnvGuard::with(&[
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
         ("HOME", Some(path.as_ref())),
         ("USERPROFILE", Some(path.as_ref())),
     ]);

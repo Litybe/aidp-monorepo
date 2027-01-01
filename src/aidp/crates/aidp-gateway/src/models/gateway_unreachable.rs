@@ -1,4 +1,4 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use std::fmt;
 
 /// The daemon could not be reached; `Display` is the user-facing message.

@@ -1,9 +1,12 @@
 use super::*;
 use crate::commands::flow::git_branch;
 use crate::models::payload::Payload;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_testkit::fake_git::FakeGit;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::FakeGit;
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
 use std::path::PathBuf;
@@ -373,7 +376,7 @@ fn with_bug_ticket(repo: &mut Repo) {
     use aidp_tickets::models::enums::issue_state::IssueState;
     use aidp_tickets::models::github_meta::GithubMeta;
     let vault = repo._root.path().join("vault");
-    std::mem::forget(aidp_state::IsolatedState::bind(&vault).unwrap());
+    std::mem::forget(aidp_state::vault_binding::IsolatedState::bind(&vault).unwrap());
     let store = TicketStore::open(&vault).unwrap();
     let now = chrono::Utc::now();
     let mut ticket = Ticket {

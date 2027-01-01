@@ -21,24 +21,24 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aidp_core::git_retry::checked_retrying;
-use aidp_core::models::constants::settings_programs::PROGRAM_GIT;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::safe_name;
 use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_core::vault::worktrees_root;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM as PROGRAM_GIT;
 
-use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
 use crate::models::ensure_request::EnsureRequest;
 use crate::models::enums::dirty_reason::DirtyReason;
-use crate::models::enums::ApiStatus;
-pub use crate::models::enums::WorkspaceKind;
 use crate::models::git_branches_response::GitBranchesResponse;
-use crate::models::worktree_create_request::WorktreeCreateRequest;
-use crate::models::worktree_create_response::WorktreeCreateResponse;
-use crate::models::ApiError;
-pub use crate::models::Workspace;
-use crate::models::WorkspaceRequest;
-pub use crate::paths::normalize_path;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::workspace::Workspace;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_base::models::worktree_create_request::WorktreeCreateRequest;
+use aidp_gateway_base::models::worktree_create_response::WorktreeCreateResponse;
+use aidp_gateway_base::paths::normalize_path;
 
 /// Directory name of a ticket's worktree under its ticket folder.
 pub const WORKTREE_DIR: &str = PR_WORKTREE_DIR;
@@ -67,7 +67,7 @@ const GIT_BRANCH: &str = "branch";
 const FLAG_DELETE_SAFE: &str = "-d";
 const FLAG_NEW_BRANCH: &str = "-b";
 const NO_COMMIT_COUNT: &str = "0";
-pub const BRANCH_WORKTREES_DIR: &str = aidp_util::names::WORKTREES_DIR;
+use aidp_util::names::WORKTREES_DIR as BRANCH_WORKTREES_DIR;
 
 /// One entry of `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]

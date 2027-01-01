@@ -1,8 +1,8 @@
 //! The route a run or a session template tells, free of any lookup.
 
-use crate::sessions::SessionRecord;
 use crate::ticket_cost::ticket_of;
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
 use aidp_tickets::ticket_route::route_of_template;
 use std::borrow::Borrow;
 

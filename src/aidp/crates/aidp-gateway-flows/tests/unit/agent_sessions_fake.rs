@@ -1,16 +1,20 @@
 //! A session port whose one run, [`RUN_ID`], has a pending agent job a test can claim and settle.
 
-use crate::flows::registry::{PipelineLaunch, ProjectRef, SessionPort, SessionStart, SessionState};
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_listing::AgentJobListing;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::enums::agent_job_kind::AgentJobKind;
-use aidp_core::DomainError;
+use crate::{
+    flows::registry::SessionPort,
+    models::{enums::SessionStart, PipelineLaunch},
+};
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_listing::AgentJobListing;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::enums::agent_job_kind::AgentJobKind;
+use aidp_gateway_base::models::{enums::session_state::SessionState, project_ref::ProjectRef};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;

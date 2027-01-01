@@ -6,7 +6,7 @@ use crate::error::Result;
 use crate::manager::MemoryManager;
 use crate::models::constants::schema::{MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX};
 use crate::models::duplicate_verdict::DuplicateVerdict;
-use crate::models::enums::{MemoryStatus, Source};
+use crate::models::enums::{memory_status::MemoryStatus, source::Source};
 use crate::models::new_memory::NewMemory;
 use crate::vectors::{cosine_blob, norm};
 use rusqlite::params;

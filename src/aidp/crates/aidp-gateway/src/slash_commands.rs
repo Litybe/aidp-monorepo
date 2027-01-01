@@ -1,8 +1,6 @@
 //! Skills, slash commands and MCP servers a session can use, merged from its events and the disk.
 //! Every directory walk is bounded in depth and in entries.
 
-use crate::builtin_providers::layout_of;
-use crate::models::constants::hermes_home::{HERMES_HOME_DIR, LOCAL_APP_DATA_ENV};
 use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::slash_command_kind::SlashCommandKind;
@@ -11,9 +9,11 @@ use crate::skill_discovery;
 use aidp_agents::config::CLAUDE_HOME_JSON;
 use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::{ProviderRunner, ProvidersConfig};
+use aidp_gateway_sessions::builtin_providers::layout_of;
 use aidp_util::names::AGENTS_DIR;
 use aidp_util::names::CONFIG_YAML_FILE;
 use aidp_util::names::SKILLS_DIR;
+use aidp_util::{env::LOCAL_APP_DATA_ENV, paths::HERMES_HOME_DIR};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

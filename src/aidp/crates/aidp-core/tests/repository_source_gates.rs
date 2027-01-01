@@ -3,22 +3,23 @@
 //!
 //! - boundary: no source reads a file outside the repository or from another repository
 //! - panic net: no production source hides a panic or slices a timestamp by bytes
-//! - impure calls: only the port files call the wall clock, `git` or spawn a process
+//! - raw calls: a call that has a shared piece stays in its listed sources, and each list only shrinks
 //! - port traits: each port trait is declared once and implemented at least twice
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
-//! - crate boundaries: the leaves, `aidp-flows` and the providers depend only on the workspace crates listed for them
+//! - crate boundaries: every crate depends only on the workspace crates listed for it
 //! - test process: no test starts a program, real or fake; it mocks the port instead
 //! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
 //! - inline tests: no production source holds a test module body, it lives in its own test file
 //! - env names: an `AIDP_*` variable name is spelled in the registry only
+//! - allow reasons: a production `allow` attribute states its reason
 
 use regex::Regex;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const CRATES_DIR: &str = "crates";
-const AIDP_CORE_SRC_DIR: &str = "crates/aidp-core/src";
 const RUST_EXTENSION: &str = "rs";
 const WORKSPACE_LEVELS_UP: &str = "../..";
 const GIT_DIR: &str = ".git";
@@ -33,18 +34,24 @@ const LEADING_SEPARATOR: char = '/';
 const INCLUDE_MACRO: &str = concat!("include", "_str!");
 
 const RULE_BOUNDARY: &str = "boundary";
+const RULE_ONE_PATH: &str = "one-path";
+const PUB_USE_PATTERN: &str = r"(?m)^[ \t]*pub use ([^;]+);";
+const REEXPORTED_CRATE_PREFIX: &str = "aidp_";
 const RULE_PANIC_NET: &str = "panic-net";
-const RULE_IMPURE_CALLS: &str = "impure-calls";
 const RULE_PORT_TRAITS: &str = "port-traits";
 const RULE_UREQ: &str = "ureq-free-functions";
 const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
 const RULE_PROVIDER_LITERALS: &str = "provider-literals";
 const RULE_CRATE_BOUNDARIES: &str = "crate-boundaries";
 const RULE_HTTP_ROUTES: &str = "http-routes";
-const RULE_PROCESS_LAUNCH: &str = "process-launch";
 const RULE_TEST_PROCESS: &str = "test-process";
 const RULE_INLINE_TESTS: &str = "inline-tests";
 const RULE_ENV_NAMES: &str = "env-names";
+const RULE_ALLOW_REASONS: &str = "allow-reasons";
+/// An `allow` attribute, bare or inside `cfg_attr`, its quoted reason included.
+const ALLOW_ATTRIBUTE_PATTERN: &str =
+    r#"(?:#!?\[\s*|cfg_attr\([^\]]*?,\s*)allow\((?:[^")]|"[^"]*")*\)"#;
+const ALLOW_REASON_PATTERN: &str = r#",\s*reason\s*=\s*""#;
 /// A whole variable name between quotes; a prefix such as `AIDP_MCP_VALUE_` is not one.
 const ENV_NAME_PATTERN: &str = r#""AIDP_[A-Z0-9_]*[A-Z0-9]""#;
 /// The registry, the dependency-free daemon client and the test harness spell names themselves.
@@ -56,18 +63,78 @@ const ENV_NAME_OWNERS: &[&str] = &[
 /// A `cfg(test)` attribute, any further attributes, then a module with a body.
 const INLINE_TEST_MODULE_PATTERN: &str = r"(?m)^[ \t]*#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{";
 
-const PROCESS_LAUNCH_CALL: &str = "Command::new(";
-/// Sources that build a process themselves; the others go through `bounded_process`, `tool_client` or
-/// `process_runner`. This list only shrinks.
-const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
-    "crates/aidp-core/src/process_runner.rs",
-    "crates/aidp-gateway/src/health.rs",
-    "crates/aidp-gateway/src/hermes_cron.rs",
-    "crates/aidp-gateway/src/update_source.rs",
-    "crates/aidp-provider-claude/src/claude_runner.rs",
-    "crates/aidp-provider-hermes/src/hermes_catalog.rs",
-    "crates/aidp-provider-stdio/src/streams.rs",
-    "crates/aidp-unity/src/batch.rs",
+/// A raw call that has a shared piece: its owners and remaining callers are listed, one per line.
+struct RawCall {
+    name: &'static str,
+    pattern: &'static str,
+    instead: &'static str,
+    callers: &'static str,
+}
+
+const RAW_PROCESS_LAUNCH: RawCall = RawCall {
+    name: "process-launch",
+    pattern: r"\bCommand::(?:new|from)\b|\bCommand\s+as\s+\w",
+    instead: "launch through bounded_process or tool_client",
+    callers: include_str!("fixtures/raw_calls/process-launch.txt"),
+};
+const RAW_UREQ_AGENT: RawCall = RawCall {
+    name: "ureq-agent",
+    pattern: r"\bAgentBuilder::new\b|\bureq::(?:agent\b|builder\b|Agent::new\b)",
+    instead: "use the crate's shared agent",
+    callers: include_str!("fixtures/raw_calls/ureq-agent.txt"),
+};
+const RAW_FS_WRITE: RawCall = RawCall {
+    name: "fs-write",
+    pattern: r"\bfs::(?:write\b|rename\b|\{[^}]*\b(?:write|rename)\b)",
+    instead: "write through aidp_util::fs::write_atomic",
+    callers: include_str!("fixtures/raw_calls/fs-write.txt"),
+};
+const RAW_WALL_CLOCK: RawCall = RawCall {
+    name: "wall-clock",
+    pattern: r"\b(?:Utc|SystemTime)::now\b",
+    instead: "read the time through aidp_core::clock",
+    callers: include_str!("fixtures/raw_calls/wall-clock.txt"),
+};
+const RAW_THREAD_SLEEP: RawCall = RawCall {
+    name: "thread-sleep",
+    pattern: r"\bthread::(?:sleep\b|\{[^}]*\bsleep\b)",
+    instead: "wait through Shutdown::sleep",
+    callers: include_str!("fixtures/raw_calls/thread-sleep.txt"),
+};
+const RAW_THREAD_SPAWN: RawCall = RawCall {
+    name: "thread-spawn",
+    pattern: r"\bthread::(?:spawn\b|\{[^}]*\bspawn\b)",
+    instead: "start it through the gateway threads module",
+    callers: include_str!("fixtures/raw_calls/thread-spawn.txt"),
+};
+const RAW_MUTEX_LOCK: RawCall = RawCall {
+    name: "mutex-lock",
+    pattern: r"\.lock\(\)",
+    instead: "lock through aidp_util::sync",
+    callers: include_str!("fixtures/raw_calls/mutex-lock.txt"),
+};
+const RAW_RFC3339: RawCall = RawCall {
+    name: "rfc3339",
+    pattern: r"\bto_rfc3339",
+    instead: "format through aidp_util::time",
+    callers: include_str!("fixtures/raw_calls/rfc3339.txt"),
+};
+const RAW_ENV_READ: RawCall = RawCall {
+    name: "env-read",
+    pattern: r"\benv::(?:var(?:_os)?\b|\{[^}]*\bvar(?:_os)?\b)",
+    instead: "read it through aidp_util::env",
+    callers: include_str!("fixtures/raw_calls/env-read.txt"),
+};
+const RAW_CALLS: &[&RawCall] = &[
+    &RAW_PROCESS_LAUNCH,
+    &RAW_UREQ_AGENT,
+    &RAW_FS_WRITE,
+    &RAW_WALL_CLOCK,
+    &RAW_THREAD_SLEEP,
+    &RAW_THREAD_SPAWN,
+    &RAW_MUTEX_LOCK,
+    &RAW_RFC3339,
+    &RAW_ENV_READ,
 ];
 
 /// What a test would start a program with: the process API, the runners of the real system and the
@@ -84,7 +151,7 @@ const TEST_PROCESS_FRAGMENTS: &[&str] = &[
 const TEST_PROCESS_ALLOWLIST: &[&str] = &[
     "crates/aidp-core/tests/repository_source_gates.rs",
     "crates/aidp-core/tests/unit/offline_tests.rs",
-    "crates/aidp-gateway/src/tests/units/remote_sessions_tests.rs",
+    "crates/aidp-gateway/tests/unit/remote_sessions_tests.rs",
     "crates/aidp-cli/tests/unit/choices_tests.rs",
 ];
 
@@ -104,7 +171,7 @@ const PROVIDER_DEPENDENCIES: &[&str] = &[
     "aidp-util",
     "aidp-workspace-hack",
 ];
-/// Each bounded crate with the only workspace crates its manifest may name.
+/// Each crate with the only workspace crates its manifest may name.
 const CRATE_BOUNDARIES: &[(&str, &[&str])] = &[
     ("aidp-util", &[]),
     ("aidp-daemon-client", &[]),
@@ -115,6 +182,202 @@ const CRATE_BOUNDARIES: &[(&str, &[&str])] = &[
     ("aidp-provider-gemini", PROVIDER_DEPENDENCIES),
     ("aidp-provider-hermes", PROVIDER_DEPENDENCIES),
     ("aidp-provider-stdio", PROVIDER_DEPENDENCIES),
+    ("aidp-api-types", &["aidp-api-types", "aidp-testkit"]),
+    (
+        "aidp-cli",
+        &[
+            "aidp-agents",
+            "aidp-api-types",
+            "aidp-core",
+            "aidp-daemon-client",
+            "aidp-flows",
+            "aidp-gateway",
+            "aidp-gateway-base",
+            "aidp-gateway-flows",
+            "aidp-gateway-runs",
+            "aidp-gateway-sessions",
+            "aidp-integrations",
+            "aidp-memory",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-core",
+        &[
+            "aidp-agents",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    ("aidp-fsm", &["aidp-workspace-hack"]),
+    (
+        "aidp-gateway",
+        &[
+            "aidp-agents",
+            "aidp-api-types",
+            "aidp-core",
+            "aidp-daemon-client",
+            "aidp-flows",
+            "aidp-gateway",
+            "aidp-gateway-base",
+            "aidp-gateway-flows",
+            "aidp-gateway-runs",
+            "aidp-gateway-sessions",
+            "aidp-integrations",
+            "aidp-memory",
+            "aidp-provider-claude",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-gateway-base",
+        &[
+            "aidp-agents",
+            "aidp-core",
+            "aidp-daemon-client",
+            "aidp-flows",
+            "aidp-integrations",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-gateway-flows",
+        &[
+            "aidp-agents",
+            "aidp-api-types",
+            "aidp-core",
+            "aidp-daemon-client",
+            "aidp-flows",
+            "aidp-fsm",
+            "aidp-gateway-base",
+            "aidp-gateway-runs",
+            "aidp-gateway-sessions",
+            "aidp-integrations",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-gateway-runs",
+        &[
+            "aidp-agents",
+            "aidp-core",
+            "aidp-fsm",
+            "aidp-gateway-base",
+            "aidp-gateway-sessions",
+            "aidp-memory",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-gateway-sessions",
+        &[
+            "aidp-agents",
+            "aidp-api-types",
+            "aidp-core",
+            "aidp-daemon-client",
+            "aidp-fsm",
+            "aidp-gateway-base",
+            "aidp-integrations",
+            "aidp-provider-antigravity",
+            "aidp-provider-claude",
+            "aidp-provider-gemini",
+            "aidp-provider-hermes",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-integrations",
+        &[
+            "aidp-core",
+            "aidp-flows",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-memory",
+        &[
+            "aidp-core",
+            "aidp-daemon-client",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-tickets",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-state",
+        &["aidp-state", "aidp-util", "aidp-workspace-hack"],
+    ),
+    (
+        "aidp-testkit",
+        &[
+            "aidp-agents",
+            "aidp-core",
+            "aidp-memory",
+            "aidp-state",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-tickets",
+        &[
+            "aidp-core",
+            "aidp-fsm",
+            "aidp-state",
+            "aidp-testkit",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    (
+        "aidp-unity",
+        &[
+            "aidp-api-types",
+            "aidp-core",
+            "aidp-testkit",
+            "aidp-unity",
+            "aidp-util",
+            "aidp-workspace-hack",
+        ],
+    ),
+    ("aidp-workspace-hack", &[]),
 ];
 /// Sources that read the Studio checkout on purpose: the generated TypeScript bindings test.
 const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindings_tests.rs"];
@@ -135,6 +398,15 @@ const PROVIDER_CRATES: &[&str] = &[
     "aidp_provider_stdio",
 ];
 const NEUTRAL_SRC_DIRS: &[&str] = &[
+    "crates/aidp-api-types/src",
+    "crates/aidp-daemon-client/src",
+    "crates/aidp-gateway/src",
+    "crates/aidp-gateway-base/src",
+    "crates/aidp-gateway-sessions/src",
+    "crates/aidp-gateway-runs/src",
+    "crates/aidp-gateway-flows/src",
+    "crates/aidp-testkit/src",
+    "crates/aidp-unity/src",
     "crates/aidp-core/src",
     "crates/aidp-tickets/src",
     "crates/aidp-memory/src",
@@ -148,9 +420,20 @@ const NEUTRAL_SRC_DIRS: &[&str] = &[
 ];
 const PROVIDER_LITERALS: &[&str] = &[".claude", "ANTHROPIC_", "\"claude\""];
 const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
+    "crates/aidp-api-types/src/models/constants/host_auth.rs",
+    "crates/aidp-gateway-base/src/models/constants/provider_settings.rs",
+    "crates/aidp-gateway-base/src/models/session_record.rs",
+    "crates/aidp-gateway-sessions/src/models/constants/quota_eval.rs",
+    "crates/aidp-gateway-sessions/src/session_agent_events.rs",
+    "crates/aidp-gateway/src/models/constants/slash_commands.rs",
+    "crates/aidp-gateway/src/owned_sessions.rs",
+    "crates/aidp-gateway/src/provider_quotas.rs",
+    "crates/aidp-gateway/src/slash_commands.rs",
+    "crates/aidp-gateway/src/terminals.rs",
+    "crates/aidp-gateway/src/tests/units/remote_sessions_tests.rs",
+    "crates/aidp-tickets/src/models/constants/default_config.rs",
     "crates/aidp-agents/src/config.rs",
     "crates/aidp-core/src/models/constants/skills.rs",
-    "crates/aidp-core/src/skills.rs",
     "crates/aidp-core/src/toolset.rs",
     "crates/aidp-tickets/src/config.rs",
     "crates/aidp-tickets/src/models/constants/default_config.rs",
@@ -196,10 +479,6 @@ const RESIDENT_LOOP_SUPERVISOR: &str = "aidp-gateway-base/src/threads.rs";
 
 /// Attribute of an item that only test builds compile.
 const TEST_MODULE_MARKER: &str = "#[cfg(test)]";
-/// Source file names allowed to call the wall clock, `git`, or spawn a process directly.
-const PORT_OWNER_FILE_NAMES: &[&str] = &["clock.rs", "id.rs", "git.rs", "process_runner.rs"];
-/// Impure call fragments production code must route through a port instead of calling directly.
-const IMPURE_CALL_FRAGMENTS: &[&str] = &["Utc::now", "SystemTime::now", "Command::new"];
 /// The port traits, each with the file name that declares it.
 const PORT_TRAITS: &[(&str, &str)] = &[
     ("Clock", "clock.rs"),
@@ -375,20 +654,15 @@ fn boundary_rule(root: &Path, sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
-/// True for a crate's integration tests, its `src/tests` unit tests and the
-/// resident-loop supervisor.
+/// True for a crate's `tests` folder and the resident-loop supervisor.
 fn is_exempt_from_panic_gate(crates_dir: &Path, source: &Path) -> bool {
     let relative = source.strip_prefix(crates_dir).unwrap_or(source);
     let mut components = relative
         .components()
         .skip(1)
         .map(|component| component.as_os_str());
-    let first = components.next();
-    let second = components.next();
-    let in_integration_tests = first.is_some_and(|name| name == TESTS_DIR);
-    let in_source_tests = first.is_some_and(|name| name == SOURCE_DIR)
-        && second.is_some_and(|name| name == TESTS_DIR);
-    in_integration_tests || in_source_tests || relative == Path::new(RESIDENT_LOOP_SUPERVISOR)
+    let in_tests = components.next().is_some_and(|name| name == TESTS_DIR);
+    in_tests || relative == Path::new(RESIDENT_LOOP_SUPERVISOR)
 }
 
 fn panic_net_rule(sources: &[SourceFile]) -> Vec<String> {
@@ -485,37 +759,6 @@ fn production_slice(content: &str) -> String {
     split_test_items(content).0
 }
 
-fn impure_calls_rule(sources: &[SourceFile]) -> Vec<String> {
-    sources
-        .iter()
-        .filter(|source| under(source, AIDP_CORE_SRC_DIR))
-        .filter(|source| !PORT_OWNER_FILE_NAMES.contains(&file_name(source)))
-        .flat_map(|source| {
-            let production = production_slice(&source.content);
-            let found: Vec<String> = production
-                .lines()
-                .enumerate()
-                .flat_map(move |(index, line)| {
-                    IMPURE_CALL_FRAGMENTS
-                        .iter()
-                        .filter(move |fragment| line.contains(**fragment))
-                        .map(move |fragment| {
-                            violation_line(
-                                RULE_IMPURE_CALLS,
-                                format!(
-                                    "{}:{}: contains `{fragment}`",
-                                    source.relative.display(),
-                                    index + 1
-                                ),
-                            )
-                        })
-                })
-                .collect();
-            found
-        })
-        .collect()
-}
-
 /// True if `content` declares `pub trait <trait_name>` or `trait <trait_name>`.
 fn declares_trait(content: &str, trait_name: &str) -> bool {
     let owned = format!("trait {trait_name}");
@@ -559,12 +802,11 @@ fn port_traits_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
-/// True for `crates/<crate>/src/...` outside `crates/<crate>/src/tests`.
+/// True for `crates/<crate>/src/...`.
 fn is_production_source(source: &SourceFile) -> bool {
     let mut components = source.relative.components().map(|part| part.as_os_str());
-    let in_crate_src = components.next().is_some_and(|name| name == CRATES_DIR)
-        && components.nth(1).is_some_and(|name| name == SOURCE_DIR);
-    in_crate_src && components.next().is_none_or(|name| name != TESTS_DIR)
+    components.next().is_some_and(|name| name == CRATES_DIR)
+        && components.nth(1).is_some_and(|name| name == SOURCE_DIR)
 }
 
 /// Outbound HTTP must go through a shared ureq agent with explicit timeouts, never a free function.
@@ -650,6 +892,26 @@ fn crate_boundary_rule(krate: &str, manifest: &str, allowed: &[&str]) -> Vec<Str
         .collect()
 }
 
+/// A crate holding a source must have its entry in `table`.
+fn unlisted_crates_rule(sources: &[SourceFile], table: &[(&str, &[&str])]) -> Vec<String> {
+    let unlisted: std::collections::BTreeSet<String> = sources
+        .iter()
+        .filter(|source| under(source, CRATES_DIR))
+        .filter_map(|source| source.relative.components().nth(1))
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .filter(|krate| !table.iter().any(|(listed, _)| listed == krate))
+        .collect();
+    unlisted
+        .into_iter()
+        .map(|krate| {
+            violation_line(
+                RULE_CRATE_BOUNDARIES,
+                format!("{krate}: list its allowed dependencies in CRATE_BOUNDARIES"),
+            )
+        })
+        .collect()
+}
+
 /// [`HTTP_ROUTER`] matches exactly `expected` routes, so it can only shrink.
 fn http_routes_rule(sources: &[SourceFile], expected: usize) -> Vec<String> {
     let route = Regex::new(HTTP_ROUTE_PATTERN).unwrap();
@@ -671,29 +933,35 @@ fn http_routes_rule(sources: &[SourceFile], expected: usize) -> Vec<String> {
         .collect()
 }
 
-/// Only the sources of `allowed` build a process, and each of them still does.
-fn process_launch_rule(sources: &[SourceFile], allowed: &[&str]) -> Vec<String> {
-    let launchers: Vec<String> = sources
+/// `call` is made by the production sources of `allowed` only, and each of them still makes it.
+fn raw_call_rule(sources: &[SourceFile], call: &RawCall, allowed: &[&str]) -> Vec<String> {
+    let pattern = Regex::new(call.pattern).expect("raw call pattern");
+    let callers: Vec<String> = sources
         .iter()
         .filter(|source| is_production_source(source) && !under(source, "crates/aidp-testkit"))
         .filter(|source| {
-            production_slice(&source.content).lines().any(|line| {
-                !line.trim_start().starts_with("//") && line.contains(PROCESS_LAUNCH_CALL)
-            })
+            without_comments(&production_slice(&source.content))
+                .lines()
+                .any(|line| pattern.is_match(line))
         })
         .map(|source| source.relative.to_string_lossy().replace('\\', "/"))
         .collect();
-    let added = launchers
+    let added = callers
         .iter()
         .filter(|path| !allowed.contains(&path.as_str()))
-        .map(|path| format!("{path}: launch through bounded_process or tool_client"));
+        .map(|path| format!("{path}: {}", call.instead));
     let gone = allowed
         .iter()
-        .filter(|path| !launchers.iter().any(|launcher| launcher == *path))
-        .map(|path| format!("{path}: remove it from PROCESS_LAUNCH_ALLOWLIST"));
+        .filter(|path| !callers.iter().any(|caller| caller == *path))
+        .map(|path| {
+            format!(
+                "{path}: remove it from fixtures/raw_calls/{}.txt",
+                call.name
+            )
+        });
     added
         .chain(gone)
-        .map(|detail| violation_line(RULE_PROCESS_LAUNCH, detail))
+        .map(|detail| violation_line(call.name, detail))
         .collect()
 }
 
@@ -788,6 +1056,44 @@ fn env_names_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
+/// `content` with its comment lines left blank, line numbers kept.
+fn without_comments(content: &str) -> String {
+    content
+        .lines()
+        .map(|line| match line.trim_start().starts_with("//") {
+            true => "",
+            false => line,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn allow_reasons_rule(sources: &[SourceFile]) -> Vec<String> {
+    let attribute = Regex::new(ALLOW_ATTRIBUTE_PATTERN).expect("allow pattern");
+    let reason = Regex::new(ALLOW_REASON_PATTERN).expect("reason pattern");
+    sources
+        .iter()
+        .filter(|source| is_production_source(source))
+        .flat_map(|source| {
+            let code = without_comments(&production_slice(&source.content));
+            attribute
+                .find_iter(&code)
+                .filter(|found| !reason.is_match(found.as_str()))
+                .map(|found| {
+                    let line = code[..found.start()].matches('\n').count() + 1;
+                    violation_line(
+                        RULE_ALLOW_REASONS,
+                        format!(
+                            "{}:{line}: add `reason = \"...\"` to the allow",
+                            source.relative.display()
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Every match of `regex` in `content`, with its line number.
 fn captured_lines(regex: &Regex, content: &str) -> Vec<(usize, String)> {
     content
@@ -801,6 +1107,118 @@ fn captured_lines(regex: &Regex, content: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// The leaf paths of a `use` tree: `a::{b, c::D}` gives `a::b` and `a::c::D`.
+fn use_leaves(tree: &str, prefix: &[String], leaves: &mut Vec<Vec<String>>) {
+    let mut depth = 0;
+    let mut start = 0;
+    let mut parts = Vec::new();
+    for (index, found) in tree.char_indices() {
+        match found {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&tree[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&tree[start..]);
+    for part in parts
+        .iter()
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+    {
+        let (head, group) = match part.split_once('{') {
+            Some((head, group)) => (head, group.strip_suffix('}')),
+            None => (part, None),
+        };
+        let mut path = prefix.to_vec();
+        path.extend(
+            head.split("::")
+                .map(|segment| segment.split(" as ").next().unwrap_or(segment).trim())
+                .filter(|segment| !segment.is_empty())
+                .map(str::to_string),
+        );
+        match group {
+            Some(group) => use_leaves(group, &path, leaves),
+            None => leaves.push(path),
+        }
+    }
+}
+
+/// Whether every module on the way to the re-exported item is already public.
+fn is_second_path(
+    modules: &HashMap<String, &str>,
+    krate: &str,
+    file: &str,
+    leaf: &[String],
+) -> bool {
+    let mut file = file.to_string();
+    let mut segments = &leaf[..leaf.len() - 1];
+    match segments.first().map(String::as_str) {
+        Some("crate") => {
+            file = format!("{krate}/src/lib.rs");
+            segments = &segments[1..];
+        }
+        Some("self") => segments = &segments[1..],
+        _ => {}
+    }
+    for segment in segments {
+        let declaration = format!("pub mod {segment};");
+        let public = modules
+            .get(&file)
+            .is_some_and(|content| content.lines().any(|line| line.trim_end() == declaration));
+        if !public {
+            return false;
+        }
+        let directory = file
+            .strip_suffix("/lib.rs")
+            .or_else(|| file.strip_suffix("/mod.rs"))
+            .unwrap_or_else(|| file.trim_end_matches(".rs"));
+        let flat = format!("{directory}/{segment}.rs");
+        file = if modules.contains_key(&flat) {
+            flat
+        } else {
+            format!("{directory}/{segment}/mod.rs")
+        };
+    }
+    !segments.is_empty()
+}
+
+fn one_path_rule(sources: &[SourceFile]) -> Vec<String> {
+    let modules: HashMap<String, &str> = sources
+        .iter()
+        .map(|source| {
+            let relative = source.relative.to_string_lossy().replace('\\', "/");
+            (relative, source.content.as_str())
+        })
+        .collect();
+    let pub_use = Regex::new(PUB_USE_PATTERN).expect("pub use pattern");
+    let mut violations = Vec::new();
+    for (file, content) in &modules {
+        let Some((krate, _)) = file.split_once("/src/") else {
+            continue;
+        };
+        for found in pub_use.captures_iter(content) {
+            let mut leaves = Vec::new();
+            use_leaves(&found[1], &[], &mut leaves);
+            for leaf in leaves {
+                if leaf[0].starts_with(REEXPORTED_CRATE_PREFIX)
+                    || is_second_path(&modules, krate, file, &leaf)
+                {
+                    violations.push(format!(
+                        "[{RULE_ONE_PATH}] {file}: `pub use {}` gives a second path",
+                        leaf.join("::")
+                    ));
+                }
+            }
+        }
+    }
+    violations.sort();
+    violations
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -812,21 +1230,26 @@ fn repository_sources_respect_every_gate() {
     );
     let mut violations = boundary_rule(&root, &sources);
     violations.extend(panic_net_rule(&sources));
-    violations.extend(impure_calls_rule(&sources));
     violations.extend(port_traits_rule(&sources));
     violations.extend(ureq_rule(&sources));
     violations.extend(provider_isolation_rule(&sources));
     violations.extend(provider_literals_rule(&sources));
+    violations.extend(unlisted_crates_rule(&sources, CRATE_BOUNDARIES));
     for (krate, allowed) in CRATE_BOUNDARIES {
         let manifest = fs::read_to_string(root.join(CRATES_DIR).join(krate).join(MANIFEST))
             .unwrap_or_else(|error| panic!("manifest of {krate}: {error}"));
         violations.extend(crate_boundary_rule(krate, &manifest, allowed));
     }
     violations.extend(http_routes_rule(&sources, HTTP_ROUTER_ROUTES));
-    violations.extend(process_launch_rule(&sources, PROCESS_LAUNCH_ALLOWLIST));
+    for call in RAW_CALLS {
+        let allowed: Vec<&str> = call.callers.lines().collect();
+        violations.extend(raw_call_rule(&sources, call, &allowed));
+    }
     violations.extend(test_process_rule(&sources));
     violations.extend(inline_tests_rule(&sources));
     violations.extend(env_names_rule(&sources));
+    violations.extend(one_path_rule(&sources));
+    violations.extend(allow_reasons_rule(&sources));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -839,6 +1262,19 @@ fn fake(relative: &str, content: &str) -> SourceFile {
         relative: PathBuf::from(relative),
         content: content.to_string(),
     }
+}
+
+#[test]
+fn one_path_rule_reports_a_second_path_and_keeps_a_facade() {
+    let root = fake(
+        "crates/x/src/lib.rs",
+        "pub mod open;\nmod hidden;\npub use open::Item;\npub use hidden::{Other, More as Alias};\npub use aidp_util::env;\n",
+    );
+    let open = fake("crates/x/src/open.rs", "pub struct Item;\n");
+    let found = one_path_rule(&[root, open]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].contains("aidp_util::env"));
+    assert!(found[1].contains("open::Item"));
 }
 
 #[test]
@@ -858,7 +1294,7 @@ fn panic_net_rule_reports_a_forbidden_fragment_and_keeps_exemptions() {
     let forbidden = FORBIDDEN_PANIC_NET_FRAGMENTS[0];
     let production = fake("crates/x/src/lib.rs", forbidden);
     let integration = fake("crates/x/tests/a.rs", forbidden);
-    let unit = fake("crates/x/src/tests/units/a.rs", forbidden);
+    let unit = fake("crates/x/tests/unit/a.rs", forbidden);
     let harness = fake("crates/aidp-testkit/src/lib.rs", forbidden);
     let supervisor = fake("crates/aidp-gateway-base/src/threads.rs", forbidden);
     let found = panic_net_rule(&[production, integration, unit, harness, supervisor]);
@@ -872,7 +1308,7 @@ fn panic_net_rule_reports_a_forbidden_fragment_and_keeps_exemptions() {
 fn panic_gate_exempts_only_test_directories_at_crate_level() {
     let crates_dir = Path::new("crates");
     let exempt = |path: &str| is_exempt_from_panic_gate(crates_dir, Path::new(path));
-    assert!(exempt("crates/x/src/tests/units/a.rs"));
+    assert!(exempt("crates/x/tests/unit/a.rs"));
     assert!(exempt("crates/x/tests/a.rs"));
     assert!(!exempt("crates/x/src/lib.rs"));
     assert!(!exempt("crates/x/src/deep/tests/a.rs"));
@@ -890,9 +1326,20 @@ fn impure_calls_rule_reports_a_call_outside_the_port_files() {
         "fn a() {}\n#[cfg(test)]\nmod t { fn b() { Utc::now(); } }\n",
     );
     let elsewhere = fake("crates/aidp-cli/src/main.rs", "Utc::now();");
-    let found = impure_calls_rule(&[offender, owner, in_tests, elsewhere]);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains(":2:"));
+    let found = raw_call_rule(
+        &[offender, owner, in_tests, elsewhere],
+        &RAW_WALL_CLOCK,
+        &["crates/aidp-core/src/clock.rs"],
+    );
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found[0].contains("crates/aidp-core/src/run.rs"),
+        "{found:?}"
+    );
+    assert!(
+        found[1].contains("crates/aidp-cli/src/main.rs"),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -914,9 +1361,15 @@ impl A {
 }
 ",
     )];
-    let found = impure_calls_rule(&sources);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains(":11:"), "{found:?}");
+    let production = production_slice(&sources[0].content);
+    let lines: Vec<usize> = production
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("Utc::now"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    assert_eq!(lines, [11], "{production}");
+    assert_eq!(raw_call_rule(&sources, &RAW_WALL_CLOCK, &[]).len(), 1);
 }
 
 #[test]
@@ -947,7 +1400,7 @@ fn ureq_rule_reports_a_free_function_and_excludes_only_crate_level_unit_tests() 
     let call = format!("{}\n", FORBIDDEN_UREQ_CALLS[0]);
     let production = fake("crates/x/src/b.rs", &call);
     let nested = fake("crates/x/src/inner/tests/c.rs", &call);
-    let unit = fake("crates/x/src/tests/units/a.rs", &call);
+    let unit = fake("crates/x/tests/unit/a.rs", &call);
     let integration = fake("crates/x/tests/d.rs", &call);
     let found = ureq_rule(&[production, nested, unit, integration]);
     assert_eq!(found.len(), 2, "{found:?}");
@@ -1044,9 +1497,43 @@ fn process_launch_rule_reports_a_new_launcher_and_a_stale_exception() {
         fake(known, "fn a() { Command::new(PROGRAM); }"),
         fake("crates/aidp-core/src/doc.rs", "/// `Command::new(\"x\")`"),
     ];
-    assert!(process_launch_rule(&sources, &[known]).is_empty());
-    assert_eq!(process_launch_rule(&sources, &[]).len(), 1);
-    assert_eq!(process_launch_rule(&sources[1..], &[known]).len(), 1);
+    let launch = |sources: &[SourceFile], allowed: &[&str]| {
+        raw_call_rule(sources, &RAW_PROCESS_LAUNCH, allowed).len()
+    };
+    assert_eq!(launch(&sources, &[known]), 0);
+    assert_eq!(launch(&sources, &[]), 1);
+    assert_eq!(launch(&sources[1..], &[known]), 1);
+}
+
+#[test]
+fn every_raw_call_rule_reports_a_planted_call() {
+    let planted: &[(&RawCall, &str)] = &[
+        (&RAW_PROCESS_LAUNCH, "Command::from(inner)"),
+        (
+            &RAW_PROCESS_LAUNCH,
+            "use std::process::Command as Launcher;",
+        ),
+        (&RAW_UREQ_AGENT, "ureq::AgentBuilder::new().build()"),
+        (&RAW_FS_WRITE, "std::fs::rename(a, b)"),
+        (&RAW_WALL_CLOCK, "SystemTime::now()"),
+        (&RAW_THREAD_SLEEP, "use std::thread::{self, sleep};"),
+        (&RAW_THREAD_SPAWN, "std::thread::spawn(work)"),
+        (&RAW_MUTEX_LOCK, "state.lock()"),
+        (&RAW_RFC3339, "stamp.to_rfc3339()"),
+        (&RAW_ENV_READ, "std::env::var_os(name)"),
+    ];
+    for (call, code) in planted {
+        let sources = [fake("crates/x/src/a.rs", code)];
+        let found = raw_call_rule(&sources, call, &[]);
+        assert_eq!(found.len(), 1, "{code}: {found:?}");
+    }
+    for call in RAW_CALLS {
+        assert!(
+            planted.iter().any(|(known, _)| known.name == call.name),
+            "no planted call for {}",
+            call.name
+        );
+    }
 }
 
 #[test]
@@ -1054,7 +1541,7 @@ fn test_process_rule_reports_a_launch_in_tests_only() {
     let launch = "fn a() {}\nfn b() { Command::new(PROGRAM); }\n";
     let sources = [
         fake("crates/x/tests/a.rs", launch),
-        fake("crates/x/src/tests/units/b.rs", launch),
+        fake("crates/x/tests/unit/b.rs", launch),
         fake("crates/aidp-testkit/src/c.rs", launch),
         fake(
             "crates/x/src/d.rs",
@@ -1136,4 +1623,46 @@ fn env_names_rule_reports_a_name_outside_the_registry() {
             )
         )]
     );
+}
+
+#[test]
+fn allow_reasons_rule_reports_an_allow_without_a_reason() {
+    let content = "#[allow(clippy::a)]
+fn a() {}
+#![allow(
+    dead_code
+)]
+#[cfg_attr(windows, allow(unused))]
+#[allow(clippy::b, reason = \"why (b)\")]
+/// `#[allow(x)]`
+#[cfg(test)]
+#[allow(dead_code)]
+fn t() {}
+";
+    let found = allow_reasons_rule(&[fake("crates/x/src/a.rs", content)]);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains(":1:"), "{found:?}");
+    assert!(found[1].contains(":3:"), "{found:?}");
+    assert!(found[2].contains(":6:"), "{found:?}");
+}
+
+#[test]
+fn unlisted_crates_rule_reports_a_crate_without_an_entry() {
+    let sources = [
+        fake("crates/aidp-util/src/lib.rs", ""),
+        fake("crates/aidp-new/src/lib.rs", ""),
+    ];
+    let found = unlisted_crates_rule(&sources, CRATE_BOUNDARIES);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("aidp-new"), "{found:?}");
+}
+
+#[test]
+fn provider_literals_rule_covers_the_gateway_and_unity() {
+    let literal = format!("let dir = \"{}\";\n", PROVIDER_LITERALS[0]);
+    let sources = [
+        fake("crates/aidp-gateway/src/planted.rs", &literal),
+        fake("crates/aidp-unity/src/planted.rs", &literal),
+    ];
+    assert_eq!(provider_literals_rule(&sources).len(), 2);
 }

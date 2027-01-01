@@ -1,5 +1,8 @@
 use super::*;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_testkit::exit_status::exit_status;
 use std::collections::VecDeque;
 use std::io;

@@ -13,17 +13,17 @@ use super::terminals::{
 };
 use super::*;
 use crate::lenient_body::lenient_body;
-use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
 use crate::models::constants::mcp_hub::INVALID_LIST;
 use crate::models::constants::mcp_servers::MCP_SEGMENT;
 use crate::models::constants::provider_models::PROVIDER_NOT_FOUND;
 use crate::models::constants::routes::MIME_MARKDOWN;
 use crate::models::constants::routes::QUERY_PROJECT_ID;
 use crate::models::constants::routes::QUERY_TEXT;
-use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::mcp_hub_enable_input::McpHubEnableInput;
 use crate::models::mcp_hub_list_input::McpHubListInput;
 use crate::models::resume_request_body::ResumeBody;
+use aidp_gateway_base::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
+use aidp_gateway_base::models::constants::session_events::EVENTS_PAGE_SIZE;
 use aidp_util::paths::{path_key, path_under};
 
 const DEFAULT_HISTORY_LIMIT: usize = 200;
@@ -181,7 +181,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Delete, ["terminals", id]) => close_terminal(app, id),
         (
             Method::Get,
-            [crate::routes::EXTERNAL_SESSIONS_SEGMENT] | [crate::routes::CLAUDE_SESSIONS_SEGMENT],
+            [aidp_gateway_base::routes::EXTERNAL_SESSIONS_SEGMENT]
+            | [aidp_gateway_base::routes::CLAUDE_SESSIONS_SEGMENT],
         ) => list_all_claude_sessions(&app.sessions, app.vault_root.as_deref(), &app.state_dir),
         (Method::Get, ["provider-sessions", provider, id, "history"]) => {
             provider_session_history(app, provider, id, q)?
@@ -222,7 +223,8 @@ fn launch_defaults(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Resul
         }
     }
     let models = runner.map(|p| p.models()).unwrap_or_default();
-    let mode = crate::general_settings::stored()["sessions"]["default_permission_mode"]
+    let mode = aidp_gateway_sessions::general_settings::stored()["sessions"]
+        ["default_permission_mode"]
         .as_str()
         .unwrap_or(DEFAULT_PERMISSION_MODE)
         .to_string();
@@ -306,7 +308,7 @@ fn unified_sessions(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Resu
             .as_str()
             .map_or(0, |id| app.sessions.active_subagent_count(id));
         if let Some(session) = row.get_mut("session") {
-            crate::session_activity::tag_active_subagent_count(session, count);
+            aidp_gateway_sessions::session_activity::tag_active_subagent_count(session, count);
         }
     }
     Ok(Reply::Json(STATUS_OK, body))
@@ -322,7 +324,7 @@ fn list_sessions(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Result<
                 .ok_or_else(|| anyhow!("unknown session status: {text}"))
         })
         .transpose()?;
-    let query = crate::models::SessionQuery {
+    let query = aidp_gateway_base::models::session_query::SessionQuery {
         status,
         project_id: text_param(q, QUERY_PROJECT_ID),
         text: text_param(q, QUERY_TEXT),
@@ -332,7 +334,7 @@ fn list_sessions(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Result<
     let mut body = json!(found);
     for (value, record) in body.as_array_mut().into_iter().flatten().zip(&found) {
         if record.status.is_live() {
-            crate::session_activity::tag_active_subagent_count(
+            aidp_gateway_sessions::session_activity::tag_active_subagent_count(
                 value,
                 app.sessions.active_subagent_count(&record.id),
             );
@@ -430,12 +432,14 @@ fn session_activity(app: &Arc<App>, id: &str) -> anyhow::Result<Reply> {
         ),
         Some(_) => Reply::Json(
             STATUS_OK,
-            serde_json::to_value(crate::session_activity::activity_from_events(
-                &app.sessions
-                    .live_events(id)
-                    .unwrap_or_else(|| app.sessions.events(id)),
-                &|| app.sessions.model_map(),
-            ))?,
+            serde_json::to_value(
+                aidp_gateway_sessions::session_activity::activity_from_events(
+                    &app.sessions
+                        .live_events(id)
+                        .unwrap_or_else(|| app.sessions.events(id)),
+                    &|| app.sessions.model_map(),
+                ),
+            )?,
         ),
     })
 }
@@ -444,12 +448,14 @@ fn session_run(app: &Arc<App>, id: &str) -> Reply {
     match app.sessions.get(id) {
         None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         Some(rec) => {
-            match crate::runs::for_session_with_run_id(crate::models::run_lookup::RunLookup {
-                session_id: &rec.id,
-                cwd: &rec.cwd,
-                started_at: &rec.started_at,
-                workflow_run_id: rec.workflow_run_id.as_deref(),
-            }) {
+            match aidp_gateway_sessions::runs::for_session_with_run_id(
+                aidp_gateway_sessions::models::run_lookup::RunLookup {
+                    session_id: &rec.id,
+                    cwd: &rec.cwd,
+                    started_at: &rec.started_at,
+                    workflow_run_id: rec.workflow_run_id.as_deref(),
+                },
+            ) {
                 Some(payload) => Reply::Json(STATUS_OK, payload),
                 None => err(STATUS_NOT_FOUND, "no vault run linked to this session"),
             }
@@ -502,15 +508,17 @@ pub(super) fn cwd_in_registered_project(projects: &[Project], cwd: &str) -> bool
 /// The sessions the lists show: hidden ones are dropped before truncating to `want`.
 pub(super) fn visible_sessions(
     app: &App,
-    query: &crate::models::SessionQuery,
+    query: &aidp_gateway_base::models::session_query::SessionQuery,
     want: usize,
 ) -> Vec<SessionRecord> {
     let mut fetch = want;
     loop {
-        let mut found = app.sessions.query(&crate::models::SessionQuery {
-            limit: Some(fetch),
-            ..query.clone()
-        });
+        let mut found =
+            app.sessions
+                .query(&aidp_gateway_base::models::session_query::SessionQuery {
+                    limit: Some(fetch),
+                    ..query.clone()
+                });
         let fetched = found.len();
         found.retain(|record| {
             record.cwd.is_empty()
@@ -555,23 +563,27 @@ pub(super) fn live_statuses() -> impl Iterator<Item = SessionStatus> {
 pub(super) fn unified_records(app: &App, origin: Option<&str>, want: usize) -> Vec<SessionRecord> {
     let origins = crate::unified_sessions::daemon_origins(origin);
     let live: Vec<_> = live_statuses()
-        .map(|status| crate::models::SessionQuery {
-            status: Some(status),
-            origins: Some(origins.clone()),
-            ..Default::default()
-        })
+        .map(
+            |status| aidp_gateway_base::models::session_query::SessionQuery {
+                status: Some(status),
+                origins: Some(origins.clone()),
+                ..Default::default()
+            },
+        )
         .collect();
     let (workflows, chats) = crate::unified_sessions::split_workflows(origins);
     let since = crate::unified_sessions::idle_limit(chrono::Utc::now());
     let recent = [(chats, None), (workflows, Some(since))]
         .into_iter()
         .filter(|(kinds, _)| !kinds.is_empty())
-        .map(|(kinds, open_ticket_since)| crate::models::SessionQuery {
-            origins: Some(kinds),
-            open_ticket_since,
-            by_activity: true,
-            ..Default::default()
-        });
+        .map(
+            |(kinds, open_ticket_since)| aidp_gateway_base::models::session_query::SessionQuery {
+                origins: Some(kinds),
+                open_ticket_since,
+                by_activity: true,
+                ..Default::default()
+            },
+        );
     let mut records: Vec<SessionRecord> = Vec::new();
     for query in recent.chain(live) {
         for record in visible_sessions(app, &query, want) {
@@ -649,7 +661,9 @@ pub(super) fn list_all_claude_sessions(
 pub(super) fn sanitize_auto_approve_gates(gates: Option<Vec<String>>) -> Option<Vec<String>> {
     let filtered: Vec<String> = gates?
         .into_iter()
-        .filter(|g| crate::sessions::SELF_APPROVABLE_GATES_FROM_HTTP.contains(&g.trim()))
+        .filter(|g| {
+            aidp_gateway_sessions::sessions::SELF_APPROVABLE_GATES_FROM_HTTP.contains(&g.trim())
+        })
         .collect();
     if filtered.is_empty() {
         None
@@ -666,7 +680,7 @@ pub(super) fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
         if !sink.connected() {
             return;
         }
-        let mut cursor = crate::models::EventCursor::default();
+        let mut cursor = aidp_gateway_base::models::event_cursor::EventCursor::default();
         loop {
             let running = owner.sessions.get(&id).map(|rec| {
                 let open = !rec.status.is_final() || owner.sessions.is_relaunching(&id);
@@ -747,12 +761,14 @@ pub(super) fn resume_request(parent: SessionRecord, body: &Value) -> StartReques
         max_budget_usd: asked.max_budget_usd.or(parent.max_budget_usd),
         target: parent.target,
         title: asked.title,
-        workspace: Some(crate::models::WorkspaceRequest {
-            kind: crate::models::enums::WorkspaceKind::Path,
-            ticket: None,
-            name: None,
-            path: Some(parent.cwd),
-        }),
+        workspace: Some(
+            aidp_gateway_base::models::workspace_request::WorkspaceRequest {
+                kind: aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind::Path,
+                ticket: None,
+                name: None,
+                path: Some(parent.cwd),
+            },
+        ),
         resume_from: Some(parent.id),
         origin: Some(origin),
         auto_close: Some(auto_close),

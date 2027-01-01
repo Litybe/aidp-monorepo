@@ -6,7 +6,7 @@ use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::UNKNOWN_KIND;
 use crate::models::constants::scip::*;
-use crate::models::enums::GraphEdgeKind;
+use crate::models::enums::graph_edge_kind::GraphEdgeKind;
 use crate::models::scip_document::ScipDocument;
 use crate::models::scip_occurrence::ScipOccurrence;
 use crate::models::scip_symbol::ScipSymbol;

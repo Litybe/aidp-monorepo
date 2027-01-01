@@ -3,15 +3,15 @@
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::changes_response::ChangesResponse;
-use crate::models::constants::session_git_ops::{
-    AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, HEAD_REF, LAST_RANGE, MERGE_BASE,
-    PARENT_REF, REV_PARSE, VERIFY_FLAG,
-};
 use crate::models::enums::diff_scope::DiffScope;
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::git::{head_commit, parse_porcelain_z};
 use aidp_core::models::constants::git::{CAT_FILE, EXISTS_FLAG};
+use aidp_core::models::constants::git::{HEAD_REF, MERGE_BASE, REV_PARSE, VERIFY_FLAG};
 use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_gateway_base::models::constants::session_git_ops::{
+    AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, LAST_RANGE, PARENT_REF,
+};
 use aidp_integrations::gh::is_no_pr_found;
 use aidp_integrations::models::pr_head::PrHead;
 use aidp_integrations::pr::PrState;

@@ -11,11 +11,11 @@ const CORRUPT_AUTOMATIONS: &str = "[{ \"id\": \"broken";
 const GATEWAY_DOCUMENTS_CHECK: &str = "gateway_documents";
 const PAUSED_YAML: &str = "dispatcher:\n  paused: true\n";
 
-fn config_path(ws: &aidp_testkit::TempWorkspace) -> std::path::PathBuf {
+fn config_path(ws: &aidp_testkit::temp_workspace::TempWorkspace) -> std::path::PathBuf {
     fs::create_dir_all(ws.child("vault")).unwrap();
     let store = ticket_store(ws);
     drop(store);
-    aidp_tickets::config::config_file(&ws.child("vault")).unwrap()
+    aidp_tickets::state_access::config_file(&ws.child("vault")).unwrap()
 }
 
 #[test]

@@ -1,6 +1,9 @@
-use crate::models::constants::aidp::AIDP_PROGRAM;
-pub use crate::models::flow_process_runner::FlowProcessRunner;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use crate::models::flow_process_runner::FlowProcessRunner;
+use aidp_core::aidp_binary::AIDP_PROGRAM_NAME as AIDP_PROGRAM;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_gateway_sessions::aidp_bin::resolve_aidp_binary;
 use aidp_util::env::AIDP_BIN_ENV;
 use std::collections::BTreeMap;

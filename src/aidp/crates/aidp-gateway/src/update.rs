@@ -9,7 +9,9 @@ use aidp_api_types::models::constants::update_package::*;
 use aidp_api_types::models::update_last_error::UpdateLastError;
 use aidp_api_types::models::update_manifest::UpdateManifest;
 use aidp_api_types::update_package::{parse_manifest, verify_files};
-use aidp_api_types::{UpdateApplyFile, UpdateState, UpdateStatus, UpdateWhen};
+use aidp_api_types::{
+    models::enums::update_when::UpdateWhen, UpdateApplyFile, UpdateState, UpdateStatus,
+};
 use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -128,7 +130,7 @@ impl Updater {
     }
 
     fn read_json<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
-        crate::store::read_json(&self.dir.join(name), None)
+        aidp_gateway_base::store::read_json(&self.dir.join(name), None)
     }
 
     /// Starts a check on a thread when the cache is stale and none runs.
@@ -271,7 +273,7 @@ impl Updater {
             applying: false,
         };
         let _ = std::fs::remove_file(self.dir.join(LAST_ERROR_FILE));
-        crate::store::write_json(&self.dir.join(APPLY_FILE), &file)?;
+        aidp_gateway_base::store::write_json(&self.dir.join(APPLY_FILE), &file)?;
         lock(&self.inner).error = None;
         Ok(())
     }

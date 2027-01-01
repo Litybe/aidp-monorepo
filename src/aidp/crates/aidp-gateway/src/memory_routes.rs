@@ -5,24 +5,23 @@
 use crate::app_state::App;
 use crate::lenient_body::lenient_body;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
-use crate::models::api_error::Reply;
 use crate::models::constants::code_graph_routes::{GRAPH_SEGMENT, IMPORT_SCIP_SEGMENT};
-use crate::models::constants::http_status::{
-    STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
-    STATUS_NOT_FOUND, STATUS_OK,
-};
 use crate::models::constants::routes::MEMORY_SEGMENT;
 use crate::models::enums::reindex_trigger::ReindexTrigger;
-use crate::models::enums::ApiStatus;
 use crate::models::import_scip_request::ImportScipRequest;
 use crate::models::memory_merge_request::MemoryMergeRequest;
 use crate::models::reindex_request::ReindexRequest;
-use crate::models::ApiError;
-use crate::path_segments::api_segments;
 use crate::request_project::resolve_project;
-use aidp_core::models::enums::HasErrorKind;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::api_error::Reply;
 use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::http_status::{
+    STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
+    STATUS_NOT_FOUND, STATUS_OK,
+};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::path_segments::api_segments;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::parse_body;
 use aidp_memory::agent_roles::parse_domains;
@@ -36,9 +35,22 @@ use aidp_memory::models::memory_patch::MemoryPatch;
 use aidp_memory::models::memory_ref::MemoryRef;
 use aidp_memory::models::memory_scope::MemoryScope;
 use aidp_memory::{
-    pack, GraphAction, GraphQuery, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus,
-    NewMemory, ProjectRef, Route, SearchQuery, Source,
+    error::MemoryError,
+    manager::MemoryManager,
+    models::{
+        enums::{
+            graph_action::GraphAction, memory_kind::MemoryKind, memory_status::MemoryStatus,
+            route::Route, source::Source,
+        },
+        graph_query::GraphQuery,
+        memory::Memory,
+        new_memory::NewMemory,
+        project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    pack::pack,
 };
+use aidp_util::error_kind::HasErrorKind;
 use aidp_util::text::comma_list;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -136,7 +148,7 @@ fn parse_filter(query: &HashMap<String, String>) -> Result<MemoryFilter, Reply> 
 /// Everything a handler needs: the hub, the manager's store and the project.
 struct Scope {
     hub: std::sync::Arc<MemoryHub>,
-    store: std::sync::Arc<aidp_memory::MemoryStore>,
+    store: std::sync::Arc<aidp_memory::store::MemoryStore>,
     project: ProjectRef,
 }
 
@@ -214,7 +226,7 @@ fn create(scope: &Scope, body: &Value) -> Reply {
     }
 }
 
-fn changed(scope: &Scope, action: &str, result: aidp_memory::Result<Memory>) -> Reply {
+fn changed(scope: &Scope, action: &str, result: aidp_memory::error::Result<Memory>) -> Reply {
     match result {
         Ok(memory) => {
             scope.hub.sync_notes(&scope.project);
@@ -317,7 +329,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
     }
 }
 
-fn serialized(result: aidp_memory::Result<impl Serialize>) -> Reply {
+fn serialized(result: aidp_memory::error::Result<impl Serialize>) -> Reply {
     match result.and_then(|value| Ok(serde_json::to_value(value)?)) {
         Ok(value) => (STATUS_OK, value),
         Err(error) => memory_failure(error),

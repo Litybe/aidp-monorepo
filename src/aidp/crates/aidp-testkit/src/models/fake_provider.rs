@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use aidp_agents::config::FAKE_PROVIDER;
-use aidp_agents::AgentSpec;
+use aidp_agents::models::agent_spec::AgentSpec;
 
 use crate::models::fake_script::FakeScript;
 

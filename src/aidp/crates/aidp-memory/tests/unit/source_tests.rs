@@ -1,4 +1,4 @@
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 
 #[test]
 fn parse_list_ignores_the_retired_run_source() {

@@ -1,11 +1,12 @@
 //! The single seam deciding whether a launch is a native run or a legacy session.
 
-use crate::models::enums::engine::Engine;
-use crate::models::launched_run::LaunchedRun;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::NativeRunManager;
-use crate::sessions::{SessionManager, StartRequest};
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_sessions::sessions::SessionManager;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -6,14 +6,20 @@ use crate::models::catalog_template::CatalogTemplate;
 use crate::models::catalog_validation::CatalogValidation;
 use crate::models::catalog_write_request::CatalogWriteRequest;
 use crate::models::constants::catalog::*;
-pub use crate::models::pipeline_catalog::PipelineCatalog;
-use crate::models::{ApiError, FlowReply};
-use crate::swr_cache::SwrCache;
-use aidp_core::pipeline::{self, Pipeline, MAX_PIPELINE_BYTES};
+use crate::models::pipeline_catalog::PipelineCatalog;
+use aidp_core::domain_error::DomainError;
 use aidp_core::settings::current;
-use aidp_core::DomainError;
-use aidp_flows::{FlowDef, FLOW_LABEL};
+use aidp_core::{
+    models::pipeline::Pipeline,
+    pipeline::{self, MAX_PIPELINE_BYTES},
+};
+use aidp_flows::{machine::FLOW_LABEL, FlowDef};
+use aidp_gateway_base::models::constants::http_status::STATUS_CREATED;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::models::{api_error::ApiError, flow_reply::FlowReply};
+use aidp_gateway_base::swr_cache::SwrCache;
 use aidp_util::fs::{read_text_capped, ReadCappedError};
+use aidp_util::names::TEMPLATES_DIR as TEMPLATES;
 use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
@@ -283,7 +289,7 @@ pub fn handle(
     if !suffix.starts_with('/') {
         return None;
     }
-    let segments = crate::path_segments::split(suffix.trim_matches('/'));
+    let segments = aidp_gateway_base::path_segments::split(suffix.trim_matches('/'));
     let cacheable = *method == Method::Get
         && matches!(
             segments

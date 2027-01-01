@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use aidp_util::env;
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentError, McpServerConfig, McpTransport};
+use crate::{models::enums::agent_error::AgentError, McpServerConfig, McpTransport};
 
 use super::constants::mcp::{CONFIGURATION_DEBUG, HTTPS_SCHEME, HTTP_SCHEME};
 use super::enums::mcp_configuration_error::McpConfigurationError;

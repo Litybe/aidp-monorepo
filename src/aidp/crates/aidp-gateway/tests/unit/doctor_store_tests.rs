@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::enums::DoctorTrigger;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const KEY: &str = "GH-3";
 const OTHER_KEY: &str = "GH-4";

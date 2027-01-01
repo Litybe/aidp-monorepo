@@ -11,7 +11,9 @@ use crate::models::constants::code_graph::{
     SCIP_CANDIDATES, UNKNOWN_KIND,
 };
 use crate::models::constants::paths::GRAPH_FILE;
-use crate::models::enums::{GraphAction, GraphEdgeKind, GraphSourceKind};
+use crate::models::enums::{
+    graph_action::GraphAction, graph_edge_kind::GraphEdgeKind, graph_source_kind::GraphSourceKind,
+};
 use crate::models::graph_import_report::GraphImportReport;
 use crate::models::graph_query::GraphQuery;
 use crate::models::graph_result::GraphResult;

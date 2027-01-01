@@ -1,6 +1,9 @@
-use super::enums::FlowExecutorMode;
-use super::flow_execution_policy::{validate_external_agents, FlowExecutionPolicy};
-use crate::models::{Runtime, TicketFlowRequest};
+use crate::models::Runtime;
+use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
+use aidp_gateway_base::models::flow_execution_policy::{
+    validate_external_agents, FlowExecutionPolicy,
+};
+use aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest;
 use serde_json::{Map, Value};
 
 const HEADLESS_REQUEST: &str = include_str!("../fixtures/flows/headless_flow_request.json");

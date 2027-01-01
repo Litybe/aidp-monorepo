@@ -3,7 +3,7 @@ use aidp_core::models::constants::run_sql::{
     STAGE_JOURNAL_STRIDE, TRANSITION_KIND_RUN, TRANSITION_KIND_STAGE,
 };
 use aidp_core::models::run_state::GateDecision;
-use aidp_core::run::{GateDecisionKind, StageState};
+use aidp_core::models::{enums::gate_decision_kind::GateDecisionKind, run_state::StageState};
 
 const RUN_ID: &str = "20260101-000000-0000";
 const PLAN: &str = "plan";
@@ -52,7 +52,7 @@ fn cli_loads_the_run(database: &StateDb) -> RunState {
 
 #[test]
 fn a_cli_gate_decision_between_two_daemon_persists_survives_both() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     store.begin(PLAN).unwrap();
 
@@ -77,7 +77,7 @@ fn a_cli_gate_decision_between_two_daemon_persists_survives_both() {
 
 #[test]
 fn the_daemon_and_the_cli_both_append_to_the_same_lists() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
 
     let mut from_cli = cli_loads_the_run(&database);
@@ -105,7 +105,7 @@ fn the_daemon_and_the_cli_both_append_to_the_same_lists() {
 
 #[test]
 fn a_stale_in_memory_copy_never_overwrites_a_later_write_of_the_same_or_another_field() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     assert!(store.state().gates.is_empty());
 
@@ -133,7 +133,7 @@ fn a_stale_in_memory_copy_never_overwrites_a_later_write_of_the_same_or_another_
 
 #[test]
 fn the_view_is_read_fresh_too() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     let rival = RunStore::open(&database, RUN_ID).unwrap();
     rival.begin(PLAN).unwrap();
@@ -148,7 +148,7 @@ const CUSTOM_PRICING_VERSION: &str = "custom-2026-02-02";
 
 #[test]
 fn the_run_cost_is_stamped_with_the_price_table_loaded_before_the_transaction() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     let prices = PriceTable::from_json(&format!(
         "{{\"pricing_version\":\"{CUSTOM_PRICING_VERSION}\",\"tiers\":{{}}}}"
@@ -164,7 +164,7 @@ fn the_run_cost_is_stamped_with_the_price_table_loaded_before_the_transaction() 
 
 #[test]
 fn creating_a_second_store_for_the_same_run_id_is_refused() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     store.begin(PLAN).unwrap();
     let mut again = cli_loads_the_run(&database);
@@ -217,7 +217,7 @@ fn run_num(database: &StateDb) -> i64 {
 
 #[test]
 fn every_run_and_stage_move_appends_one_journal_row_with_the_stable_codes() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     let num = run_num(&database);
     let stage_entity = |row: i64| num * STAGE_JOURNAL_STRIDE + row;
@@ -244,7 +244,7 @@ fn every_run_and_stage_move_appends_one_journal_row_with_the_stable_codes() {
 
 #[test]
 fn a_refused_move_changes_nothing_and_journals_nothing() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     store.transition(RunMachineEvent::Cancelled, None).unwrap();
     let before = (
@@ -261,8 +261,8 @@ fn a_refused_move_changes_nothing_and_journals_nothing() {
     let again = store.settle(PLAN, &accepted_reply(), None, 1).unwrap_err();
     assert!(again.to_string().contains("native_stage_event_illegal"));
     assert!(matches!(
-        again.downcast_ref::<aidp_core::DomainError>(),
-        Some(aidp_core::DomainError::Conflict(_))
+        again.downcast_ref::<aidp_core::domain_error::DomainError>(),
+        Some(aidp_core::domain_error::DomainError::Conflict(_))
     ));
     assert_eq!(store.status(), RunStatus::Cancelled);
     assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Done));
@@ -275,7 +275,7 @@ fn a_refused_move_changes_nothing_and_journals_nothing() {
 
 #[test]
 fn a_move_that_changes_no_state_is_not_journaled() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.reset(&[BUILD.to_string()]).unwrap();
@@ -286,7 +286,7 @@ fn a_move_that_changes_no_state_is_not_journaled() {
 
 #[test]
 fn approving_the_stale_gate_of_a_paused_run_resumes_it_in_one_update() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.wait_for_gate(PLAN).unwrap();
@@ -303,7 +303,7 @@ fn approving_the_stale_gate_of_a_paused_run_resumes_it_in_one_update() {
 
 #[test]
 fn a_cancelled_run_drops_its_pending_gate_and_refuses_the_approval() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.wait_for_gate(PLAN).unwrap();
@@ -315,7 +315,7 @@ fn a_cancelled_run_drops_its_pending_gate_and_refuses_the_approval() {
 
 #[test]
 fn a_refused_resume_leaves_every_row_as_it_was() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.begin(BUILD).unwrap();
@@ -329,7 +329,7 @@ fn a_refused_resume_leaves_every_row_as_it_was() {
 
 #[test]
 fn a_late_outcome_of_a_row_reset_or_skipped_meanwhile_is_dropped_but_its_usage_counts() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.begin(BUILD).unwrap();
@@ -355,7 +355,7 @@ fn a_late_outcome_of_a_row_reset_or_skipped_meanwhile_is_dropped_but_its_usage_c
 
 #[test]
 fn the_status_column_keeps_the_wire_vocabulary_beside_the_integer_journal() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.wait_for_gate(PLAN).unwrap();
@@ -434,7 +434,7 @@ fn many_stage_store(root: &std::path::Path) -> (RunStore, Arc<StateDb>, Vec<Stri
 
 #[test]
 fn a_multi_stage_run_rewrites_only_what_changed() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, database, names) = many_stage_store(root.path());
     database
         .write(|transaction| {
@@ -472,7 +472,7 @@ fn usage_merged_after_an_unknown_model_takes_the_known_one() {
 
 #[test]
 fn restarting_stages_asks_their_gates_again_and_counts_their_loops_from_zero() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.approve_gate(PLAN).unwrap();
@@ -491,7 +491,7 @@ fn restarting_stages_asks_their_gates_again_and_counts_their_loops_from_zero() {
 
 #[test]
 fn an_unpriced_session_leaves_the_cost_unknown() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.begin(BUILD).unwrap();
 
@@ -507,7 +507,7 @@ fn an_unpriced_session_leaves_the_cost_unknown() {
 /// A session that only adds usage (failed, plan task, shard) counts in the stage tokens too.
 #[test]
 fn added_usage_counts_in_the_stage_tokens() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let (store, _) = store(root.path());
     store.begin(BUILD).unwrap();
     let used = StageUsage {

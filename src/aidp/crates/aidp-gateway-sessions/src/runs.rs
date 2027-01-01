@@ -2,15 +2,16 @@
 //! Matches on the run id captured from the session stream, by primary key in the state database.
 
 use crate::models::constants::run_event::EVENT_TICKET_KEY;
-use crate::models::enums::native_stage_status::NativeStageStatus;
+use crate::models::current_gate::CurrentGate;
 use crate::models::run_lookup::RunLookup;
 use crate::models::run_stage_view::RunStageView;
 use crate::models::run_view::RunView;
-use crate::models::{AidpCommand, CurrentGate};
 use crate::vault_database::database_of_vault;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_state::{RunState, StageStatus};
 use aidp_core::run::{read_resume_anchor, ResumeAnchor, WORKFLOW_RESULT_FILE};
+use aidp_gateway_base::models::aidp_command::AidpCommand;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
 use aidp_util::paths::same_path;
 use aidp_util::text::LONG_CODE_FENCE;
 use serde_json::{json, Value};
@@ -418,11 +419,12 @@ fn negative_cache_ttl(misses: u32) -> Duration {
 /// It emits `session.run` on the bus when a run changes and never panics.
 pub fn start_watcher(
     sessions: Arc<crate::sessions::SessionManager>,
-    bus: Arc<crate::bus::Bus>,
-    shutdown: Arc<crate::shutdown::Shutdown>,
+    bus: Arc<aidp_gateway_base::bus::Bus>,
+    shutdown: Arc<aidp_gateway_base::shutdown::Shutdown>,
 ) {
     std::thread::spawn(move || {
-        let _loop_guard = crate::threads::enter_loop(crate::threads::RUNS_WATCHER);
+        let _loop_guard =
+            aidp_gateway_base::threads::enter_loop(aidp_gateway_base::threads::RUNS_WATCHER);
         let mut cache: HashMap<String, WatchState> = HashMap::new();
         let mut misses: HashMap<String, NegativeEntry> = HashMap::new();
         loop {
@@ -432,7 +434,7 @@ pub fn start_watcher(
             if !shutdown.sleep(WATCHER_POLL_INTERVAL) {
                 break;
             }
-            crate::threads::guarded(crate::threads::RUNS_WATCHER, || {
+            aidp_gateway_base::threads::guarded(aidp_gateway_base::threads::RUNS_WATCHER, || {
                 watch_running_sessions(&sessions, &bus, &mut cache, &mut misses);
             });
         }
@@ -442,7 +444,7 @@ pub fn start_watcher(
 /// One watcher pass: forget finished sessions, emit `session.run` for changed runs.
 fn watch_running_sessions(
     sessions: &crate::sessions::SessionManager,
-    bus: &crate::bus::Bus,
+    bus: &aidp_gateway_base::bus::Bus,
     cache: &mut HashMap<String, WatchState>,
     misses: &mut HashMap<String, NegativeEntry>,
 ) {
@@ -523,7 +525,7 @@ fn watch_running_sessions(
 /// Run dir of `record`: the cached one, else a vault scan outside its miss window.
 /// A miss escalates the window; a hit clears it.
 fn locate_run_dir(
-    record: &crate::sessions::SessionRecord,
+    record: &aidp_gateway_base::models::session_record::SessionRecord,
     cache: &HashMap<String, WatchState>,
     misses: &mut HashMap<String, NegativeEntry>,
     now: Instant,

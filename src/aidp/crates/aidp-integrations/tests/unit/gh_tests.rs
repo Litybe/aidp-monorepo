@@ -1,7 +1,7 @@
 use super::*;
 use aidp_core::models::process::ScriptedOutput;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::sync::{Arc, Mutex};
 
 /// Verifies `--body-file` is passed, `--body` is not, and the temp file's content

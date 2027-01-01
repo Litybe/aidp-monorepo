@@ -22,7 +22,7 @@ fn resolve_names_the_skill_root_variable_when_none_resolved() {
 
 #[test]
 fn an_undeclared_input_is_listed_in_the_validation_warnings() {
-    let workspace = aidp_testkit::TempWorkspace::new("validate-undeclared-input");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("validate-undeclared-input");
     let dir = workspace.path();
     let path = dir.join("min.yaml");
     std::fs::write(

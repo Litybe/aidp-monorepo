@@ -2,11 +2,13 @@
 //! A clone is trusted only when its `origin` remote names the repository.
 
 use crate::doctor::ports::{DoctorSettings, HarnessRepos};
-use crate::models::constants::doctor::{
-    CLONE_REMOTE, GITHUB_HOST, HARNESS_REPOS, HARNESS_REPO_AIDP, HARNESS_REPO_SKILL,
-};
+use aidp_core::models::constants::git::ORIGIN_REMOTE as CLONE_REMOTE;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_gateway_base::models::constants::doctor::{
+    HARNESS_REPOS, HARNESS_REPO_AIDP, HARNESS_REPO_SKILL,
+};
+use aidp_integrations::models::constants::github_asset::GITHUB_HOST;
 use aidp_tickets::config::DoctorConfig;
 use aidp_util::env::ENV_SOURCE_ROOT;
 use std::path::{Path, PathBuf};

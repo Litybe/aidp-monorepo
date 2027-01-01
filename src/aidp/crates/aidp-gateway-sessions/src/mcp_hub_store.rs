@@ -1,13 +1,14 @@
 //! Which MCP servers the hub serves: the daemon defaults and the choice of each session.
 
-use crate::json_store::JsonStore;
-use crate::models::constants::mcp_hub::{SERVER_NAME, STORE_FILE};
+use crate::models::constants::mcp_hub::STORE_FILE;
 use crate::models::mcp_hub_document::McpHubDocument;
 use crate::models::mcp_session_choice::McpSessionChoice;
-use crate::store::{document_error_of, UnreadableDocument};
 use aidp_agents::models::agent_spec::denies_whole_server;
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
 use aidp_agents::models::constants::mcp::RAG_SERVER_NAME;
+use aidp_gateway_base::json_store::JsonStore;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::indexer::Indexer;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::index_options::IndexOptions;
 use crate::test_support::{fixture_project, HashEmbedder, FAKE_MODEL, PROJECT};
 

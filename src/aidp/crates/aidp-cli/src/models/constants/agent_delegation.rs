@@ -1,6 +1,6 @@
 //! Defaults and markers of `aidp agents run`.
 
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_core::models::enums::{AgentRole, ModelTier};
 
 /// Model tier a delegated agent runs on when none is named.

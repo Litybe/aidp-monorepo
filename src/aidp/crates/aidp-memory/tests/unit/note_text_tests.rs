@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::{Domain, NoteStatus};
+use crate::models::enums::{domain::Domain, note_status::NoteStatus};
 
 const NOTE: &str = "---\ntype: note\ndomain: unity\nstatus: active\nupdated: 2026-01-01\n---\n# Titre\n\nCorps.\n\n## Evidence\n- 2026-01-01 run:a\n\n## Autre\nSuite.\n";
 

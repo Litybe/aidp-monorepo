@@ -1,7 +1,7 @@
 //! `PUT /api/tickets/<key>/links` validates the links, and the ticket views carry them.
 
 use crate::common::daemon::TestDaemon;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};

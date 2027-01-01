@@ -6,9 +6,12 @@ use std::path::{Component, Path, PathBuf};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::safe_name;
 
-use crate::models::enums::ApiStatus;
-use crate::models::{ApiError, ProjectRef, WorkspaceRequest};
-use crate::worktrees::{self, Workspace, WorkspaceKind};
+use crate::worktrees;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::{
+    api_error::ApiError, project_ref::ProjectRef, workspace_request::WorkspaceRequest,
+};
+use aidp_gateway_base::models::{enums::workspace_kind::WorkspaceKind, workspace::Workspace};
 
 /// Longest scratch name accepted, in characters.
 pub const SCRATCH_NAME_MAX_LEN: usize = 41;
@@ -41,7 +44,7 @@ pub fn image_base_roots(project_paths: &[PathBuf], vault: Option<&Path>) -> Vec<
         .cloned()
         .chain(vault.map(Path::to_path_buf))
         .chain(vault.map(aidp_core::vault::worktrees_root))
-        .chain(crate::hermes_home::scratch_dir())
+        .chain(aidp_gateway_base::hermes_home::scratch_dir())
         .collect()
 }
 

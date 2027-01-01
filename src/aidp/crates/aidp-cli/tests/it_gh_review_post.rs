@@ -2,7 +2,7 @@
 
 use crate::common;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
 use serde_json::Value;
 use std::fs;

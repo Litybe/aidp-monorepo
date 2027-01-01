@@ -9,8 +9,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use aidp_agents::models::constants::child_process::INPUT_CLOSED_MESSAGE;
+use aidp_agents::models::enums::agent_error::AgentError;
 use aidp_agents::redact::redact_text;
-use aidp_agents::AgentError;
 use aidp_core::bounded_process::{run_bounded, BoundedOutput};
 use aidp_util::text;
 

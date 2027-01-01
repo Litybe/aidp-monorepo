@@ -5,13 +5,13 @@
 use crate::models::enums::cost_group::CostGroup;
 use crate::models::ticket_cost_brief::TicketCostBrief;
 use crate::run_costs::{route_of_key_in, RunCosts};
-use crate::sessions::{RateLimitInfo, SessionRecord};
 use crate::ticket_cost::{
     aggregate_contextual, anomalies, run_of, ticket_cost, ticket_of, ticket_totals, AnomalyReport,
     CostContext, TicketCost,
 };
 use crate::ticket_route::template_route_of;
 use crate::usage::{in_range, UsageReport};
+use aidp_gateway_base::models::{rate_limit_info::RateLimitInfo, session_record::SessionRecord};
 use aidp_tickets::store::{or_warn, TicketStore};
 use aidp_tickets::ticket_route::route_of_template;
 use std::borrow::Borrow;

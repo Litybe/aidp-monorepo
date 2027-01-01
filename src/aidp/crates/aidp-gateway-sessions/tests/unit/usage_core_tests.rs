@@ -1,6 +1,6 @@
 use super::*;
-use crate::sessions::{Origin, TokenTotals};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::{origin::Origin, token_totals::TokenTotals};
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 fn temp_dir(tag: &str) -> TempWorkspace {
     TempWorkspace::new(&format!("usage-test-{tag}"))
@@ -53,7 +53,7 @@ fn mk_session(args: MkSession) -> SessionRecord {
         model: None,
         effort: None,
         max_budget_usd: None,
-        status: crate::models::enums::SessionStatus::Done,
+        status: aidp_gateway_base::models::enums::session_status::SessionStatus::Done,
         started_at: args.started_at.to_string(),
         ended_at: None,
         last_activity_at: None,
@@ -279,9 +279,11 @@ fn mk_rate_limit(
     RateLimitInfo {
         status: status.to_string(),
         is_using_overage: false,
-        five_hour: five_hour_resets_at.map(|resets_at| crate::sessions::RateLimitWindow {
-            utilization: 0.5,
-            resets_at,
+        five_hour: five_hour_resets_at.map(|resets_at| {
+            aidp_agents::models::rate_limit_window::RateLimitWindow {
+                utilization: 0.5,
+                resets_at,
+            }
         }),
         seven_day: None,
         observed_at,

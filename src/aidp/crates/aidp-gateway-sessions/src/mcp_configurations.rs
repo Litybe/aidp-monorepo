@@ -1,8 +1,8 @@
-use crate::models::constants::mcp_configuration::MAX_ID_BYTES;
 use crate::models::enums::mcp_config_error::McpConfigError;
 use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
 use aidp_agents::models::constants::mcp::INVALID_CONFIGURATION;
-pub use aidp_agents::McpConfiguration;
+use aidp_agents::models::mcp_configuration::McpConfiguration;
+use aidp_gateway_base::models::constants::mcp_configuration::MAX_ID_BYTES;
 use aidp_util::carried_error::CarriedError;
 use aidp_util::sync::lock;
 use std::sync::Arc;

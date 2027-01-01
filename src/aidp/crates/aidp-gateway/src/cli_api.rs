@@ -5,12 +5,12 @@ use crate::client::{
     delete, dispatcher_tick, get, post, put, render_view, resolve_project, start_body,
     with_template_engine, StartBodyArgs,
 };
-use crate::models::constants::http_status::STATUS_NOT_FOUND;
-use crate::models::enums::engine::Engine;
 use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::text_view::TextView;
-use crate::models::WorkspaceRequest;
-use crate::routes::{
+use aidp_gateway_base::models::constants::http_status::STATUS_NOT_FOUND;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_base::routes::{
     AUTOMATIONS, AUTOMATION_RUNS, DISPATCHER, DISPATCHER_PAUSE, DISPATCHER_RESUME, EVENTS_RECENT,
     GATEWAY_SHUTDOWN, GATEWAY_STATUS, PRESETS, PROJECTS, PROJECTS_IMPORT, QUEUE, SESSIONS,
 };
@@ -260,10 +260,12 @@ pub fn dispatcher_status(url: &Option<String>) -> Result<Reply> {
 }
 
 pub fn dispatcher_pause(url: &Option<String>) -> Result<Reply> {
-    let body = serde_json::to_value(crate::models::DispatcherPauseRequest {
-        paused: true,
-        actor: None,
-    })?;
+    let body = serde_json::to_value(
+        crate::models::dispatcher_pause_request::DispatcherPauseRequest {
+            paused: true,
+            actor: None,
+        },
+    )?;
     Ok(Reply::raw(post(url, DISPATCHER_PAUSE, body)?))
 }
 

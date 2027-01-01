@@ -5,9 +5,9 @@ use crate::models::constants::dictation::{
     DEFAULT_TERMS, KEY_FILE, MAX_TERMS, NOT_CONFIGURED, TOKEN_URL, VOCABULARY_FILE,
 };
 use crate::models::dictation_session::DictationSession;
-use crate::models::enums::ApiStatus;
 use crate::models::gemini_auth_token::GeminiAuthToken;
 use crate::models::gemini_auth_token_request::GeminiAuthTokenRequest;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
 use aidp_util::text::read_text_file;
 use aidp_util::text::strip_bom;
 use std::collections::HashSet;

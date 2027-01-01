@@ -2,7 +2,10 @@
 
 use crate::common::*;
 use aidp_core::host_runner::{install, RunnerGuard};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_util::sync::lock;
@@ -19,7 +22,7 @@ const HOST_TOKEN: &str = "host-oauth-token";
 const REPLY: &str = "pong from the alias";
 const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREE_LLM_KEY"},"models":{"sonnet":"auto:coding"}},"other":{"program":"other-cli"},"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}}}"#;
 
-fn write_config(ws: &aidp_testkit::TempWorkspace) {
+fn write_config(ws: &aidp_testkit::temp_workspace::TempWorkspace) {
     let directory = ws.child("home").join(".aidp");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("config.json"), CONFIG).unwrap();
@@ -119,7 +122,7 @@ struct FakeCli {
 impl FakeCli {
     /// The runner, installed until the guard drops, and the file the `AIDP_*_BIN` override names.
     fn install(
-        ws: &aidp_testkit::TempWorkspace,
+        ws: &aidp_testkit::temp_workspace::TempWorkspace,
         name: &str,
         events: &'static str,
     ) -> (Arc<Self>, RunnerGuard, PathBuf) {
@@ -217,7 +220,7 @@ fn gemini_task_without_the_cli_names_the_override() {
 const ROUTING_CONFIG: &str = r#"{"providers":{"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}},"routing":{"default":["gem"]}}"#;
 const DECISIONS_FILE: &str = "routing-decisions.jsonl";
 
-fn write_routing_config(ws: &aidp_testkit::TempWorkspace) {
+fn write_routing_config(ws: &aidp_testkit::temp_workspace::TempWorkspace) {
     let directory = ws.child("home").join(".aidp");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("config.json"), ROUTING_CONFIG).unwrap();

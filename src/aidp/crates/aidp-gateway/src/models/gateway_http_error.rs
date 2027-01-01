@@ -1,5 +1,5 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
-use aidp_gateway_base::models::enums::ApiStatus;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use std::fmt;
 
 /// A daemon reply with a failure status; `Display` is the user-facing message.

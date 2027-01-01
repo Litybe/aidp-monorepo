@@ -13,15 +13,15 @@ use crate::models::run_start_envelope::RunStartEnvelope;
 use crate::models::vault_location::VaultLocation;
 use crate::output::to_spaced_json;
 use crate::pipelines::resolve_pipeline_ref;
+use aidp_core::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET};
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_core::models::no_usage::NoUsage;
 use aidp_core::run::system_ports::SystemPorts;
-use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
-use aidp_core::usage_reader::NoUsage;
-use aidp_core::ExitStatus;
-use aidp_gateway::models::enums::api_status::ApiStatus;
 use aidp_gateway::models::gateway_http_error::GatewayHttpError;
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
 use aidp_util::env::AUTO_APPROVE_GATES_ENV;
 use std::path::{Path, PathBuf};
 
@@ -136,8 +136,8 @@ fn init_run(
     pipeline: &Path,
     workspace: &Path,
     inputs: serde_json::Value,
-    vault: Option<&aidp_core::vault::Vault>,
-) -> anyhow::Result<aidp_core::run::RunState> {
+    vault: Option<&aidp_core::models::vault::Vault>,
+) -> anyhow::Result<aidp_core::models::run_state::RunState> {
     let system = SystemPorts::default();
     let ports = system.ports(ctx.git.as_ref(), &NoUsage, ctx.runner.as_ref());
     aidp_core::run::init_with(pipeline, workspace, inputs, vault, &ports)
@@ -182,14 +182,14 @@ struct StartRequest {
 
 /// Freezes the model policy of the vault and the `--stage-model` overrides into the run.
 fn freeze_model_policy(
-    run_state: &mut aidp_core::run::RunState,
-    vault: Option<&aidp_core::vault::Vault>,
+    run_state: &mut aidp_core::models::run_state::RunState,
+    vault: Option<&aidp_core::models::vault::Vault>,
     stage_model: &[String],
 ) -> anyhow::Result<()> {
     let cli = aidp_core::model_policy::parse_cli_overrides(stage_model)
         .map_err(|message| anyhow::anyhow!(message))?;
     let config_file =
-        vault.and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok());
+        vault.and_then(|resolved| aidp_tickets::state_access::config_file(&resolved.root).ok());
     let mut scratch = run_state.clone();
     aidp_core::model_policy::apply(&mut scratch, config_file.as_deref(), &cli);
     let overrides = scratch.model_overrides;
@@ -248,10 +248,11 @@ fn exec(ctx: &Ctx, request: ExecRequest) -> anyhow::Result<CommandOutput> {
         .map(|workspace| workspace.display().to_string())
         .unwrap_or_default();
     if request.foreground {
-        launch.project_id =
-            aidp_gateway::projects::Projects::load(&aidp_gateway::paths::state_dir()?)
-                .add(&workspace)
-                .id;
+        launch.project_id = aidp_gateway_sessions::projects::Projects::load(
+            &aidp_gateway_base::paths::state_dir()?,
+        )
+        .add(&workspace)
+        .id;
         return exec_foreground(launch);
     }
     let started =
@@ -266,10 +267,10 @@ fn exec(ctx: &Ctx, request: ExecRequest) -> anyhow::Result<CommandOutput> {
 
 /// Runs the native executor in this process until the run settles; exit 0 only when it is done.
 fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
-    let state_dir = aidp_gateway::paths::state_dir()?;
-    let bus = std::sync::Arc::new(aidp_gateway::bus::Bus::new());
-    let projects = std::sync::Arc::new(aidp_gateway::projects::Projects::load(&state_dir));
-    let sessions = aidp_gateway::sessions::SessionManager::try_load(
+    let state_dir = aidp_gateway_base::paths::state_dir()?;
+    let bus = std::sync::Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = std::sync::Arc::new(aidp_gateway_sessions::projects::Projects::load(&state_dir));
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::try_load(
         &state_dir,
         bus.clone(),
         projects.clone(),
@@ -279,10 +280,10 @@ fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
         sessions,
         projects,
         bus,
-        std::sync::Arc::new(aidp_gateway::flows::registry::AlwaysAllow),
-        std::sync::Arc::new(aidp_gateway::models::local_lock::LocalLock::default()),
+        std::sync::Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+        std::sync::Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
         &state_dir,
-        aidp_gateway::paths::skill_root(),
+        aidp_core::skills::skill_root(),
     );
     let manager = NativeRunManager::new(deps);
     let run_id = manager.start(launch)?;
@@ -333,7 +334,7 @@ fn requested_gates(approve_gate: Vec<String>) -> Vec<String> {
 /// Bakes the requested gate approvals into the run before its first emit.
 /// Returns the approved gates; unknown names become warnings in `diagnostics`.
 fn pre_approve_gates(
-    run_state: &mut aidp_core::run::RunState,
+    run_state: &mut aidp_core::models::run_state::RunState,
     requested: &[String],
     diagnostics: &mut Vec<String>,
 ) -> anyhow::Result<Vec<String>> {
@@ -453,7 +454,7 @@ fn summary(ctx: &Ctx, run: Option<String>) -> anyhow::Result<CommandOutput> {
 
 /// `- plan tasks by status: cancelled: 1, done: 3`, or `None` when no plan task exists.
 /// `cancelled` counts apart from `failed`: a never-dispatched task did not error.
-fn plan_task_status_line(run_state: &aidp_core::run::RunState) -> Option<String> {
+fn plan_task_status_line(run_state: &aidp_core::models::run_state::RunState) -> Option<String> {
     if run_state.plan_schedules.is_empty() {
         return None;
     }
@@ -503,7 +504,7 @@ fn plan_exec(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let plan = aidp_core::exec_plan::compile_exec_plan(
         &pipe,
         &run_state,
-        &aidp_core::workflow_emit::DiskPlanSource,
+        &aidp_core::models::workflow_emit::DiskPlanSource,
     )?;
     let path = run_state.run_dir.join(EXECUTION_PLAN_FILE);
     std::fs::write(&path, serde_json::to_vec_pretty(&plan)?)
@@ -516,11 +517,11 @@ fn reconcile(ctx: &Ctx, run: &str, from: &str) -> anyhow::Result<CommandOutput> 
     let workspace = ctx.workspace();
     let mut run_state = load_run(ctx, &workspace, run)?;
     let result = read_result_source(from)?;
-    let usage = aidp_gateway::builtin_providers::usage_reader(None);
+    let usage = aidp_gateway_sessions::builtin_providers::usage_reader(None);
     let system = SystemPorts::default();
     let ports = system.ports(ctx.git.as_ref(), usage.as_ref(), ctx.runner.as_ref());
     let anomalies = aidp_core::run::reconcile_with(&mut run_state, &result, &ports)?;
-    aidp_gateway::pixellab_usage::record_run(&run_state);
+    aidp_gateway_sessions::pixellab_usage::record_run(&run_state);
     clear_run_in_flight(&workspace);
     let mut diagnostics: Vec<String> = anomalies.iter().map(|a| format!("warning: {a}")).collect();
     let output = render_run_view(
@@ -610,7 +611,7 @@ fn stage_tokens(
     claude_projects_dir: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
     let projects_dir = claude_projects_dir.or_else(|| super::cost::transcripts_dir(ctx));
-    let usage = aidp_gateway::builtin_providers::usage_reader(projects_dir)
+    let usage = aidp_gateway_sessions::builtin_providers::usage_reader(projects_dir)
         .agent_tokens(session_id, agent_id)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&usage)?))
 }

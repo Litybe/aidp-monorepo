@@ -1,9 +1,9 @@
 use serde_json::Value;
 
 use crate::bounded_base64::{decode_base64_bounded, Base64Refusal};
-use crate::models::enums::{ApiStatus, ImageMediaType};
-use crate::models::{ApiError, Attachment};
 use aidp_agents::AgentImage;
+use aidp_gateway_base::models::enums::{api_status::ApiStatus, image_media_type::ImageMediaType};
+use aidp_gateway_base::models::{api_error::ApiError, attachment::Attachment};
 
 const MAX_DECODED_BYTES: usize = 5 * 1024 * 1024;
 

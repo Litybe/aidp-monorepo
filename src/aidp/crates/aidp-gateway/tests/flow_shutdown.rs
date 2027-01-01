@@ -1,18 +1,26 @@
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_flows::{ActionOutcome, FlowDef, FlowStatus};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::executor::Ports;
-use aidp_gateway::flows::lock::LocalLock;
-use aidp_gateway::flows::recovery::resume_all;
-use aidp_gateway::flows::registry::{
-    ActionContext, AlwaysAllow, FlowAction, NoopAction, PipelineLaunch, ProjectRef, Registry,
-    SessionPort, SessionStart, SessionState,
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
 };
-use aidp_gateway::flows::{FlowEngine, FlowEngineConfig};
+use aidp_flows::{ActionOutcome, FlowDef, FlowStatus};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, budget_guard::AlwaysAllow, enums::session_state::SessionState,
+    project_ref::ProjectRef,
+};
+use aidp_gateway_flows::flows::recovery::resume_all;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::models::Ports;
+use aidp_gateway_flows::{
+    flows::registry::{FlowAction, NoopAction, Registry, SessionPort},
+    models::{enums::SessionStart, PipelineLaunch},
+};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::TempWorkspace;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

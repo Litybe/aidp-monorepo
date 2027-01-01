@@ -1,5 +1,5 @@
 use crate::chunking::Piece;
-use crate::models::enums::ChunkKind;
+use crate::models::enums::chunk_kind::ChunkKind;
 
 /// A passage cut from one file, before it gets an id and a hash.
 #[derive(Debug, Clone, PartialEq, Eq)]

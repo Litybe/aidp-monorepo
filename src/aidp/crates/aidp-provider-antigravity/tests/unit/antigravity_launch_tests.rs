@@ -1,7 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
+use aidp_agents::{
+    models::{
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    UnenforcedRules,
+};
 
 use aidp_provider_stdio::launch::{check_launch, process_spec, with_denied_mcp_note};
 

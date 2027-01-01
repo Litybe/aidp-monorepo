@@ -10,16 +10,16 @@ use std::fs;
 
 use chrono::{DateTime, Duration, Utc};
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::config::DispatcherConfig;
 use aidp_tickets::config::DEFAULT_MAX_WORKTREES_PER_PROJECT;
 use aidp_tickets::dispatcher_state::worktree_cap_warning;
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_meta::GithubMeta;
+use aidp_tickets::models::plan_inputs::PlanInputs;
 use aidp_tickets::plan::{
-    cap_verdict, plan, plan_with_lanes, BudgetGate, CapVerdict, Demand, LaneLoad, PlanSkipReason,
-    RunningSlot, TemplateCatalog,
+    cap_verdict, plan, BudgetGate, CapVerdict, Demand, PlanSkipReason, RunningSlot, TemplateCatalog,
 };
 use std::collections::HashMap;
 
@@ -124,13 +124,15 @@ fn github_before_local() {
         ),
     ];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(
         result.launches.len(),
@@ -167,13 +169,15 @@ fn priority_orders_launches() {
         ),
     ];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(result.launches.len(), 2);
     assert_eq!(
@@ -206,13 +210,15 @@ fn fifo_breaks_equal_priority() {
         ),
     ];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(result.launches.len(), 2);
     assert_eq!(
@@ -247,13 +253,15 @@ fn manual_priority_goes_first() {
         manual,
     ];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(result.launches.len(), 2);
     assert_eq!(
@@ -290,13 +298,15 @@ fn one_ticket_per_project_per_tick() {
         ),
     ];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(
         result.launches.len(),
@@ -324,13 +334,15 @@ fn ui_session_occupies_the_project() {
     )];
     let running = vec![running_slot("svc-a", "ui", None)];
 
-    let result = plan(
-        &candidates,
-        &running,
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &running,
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert!(
         result.launches.is_empty(),
@@ -399,13 +411,15 @@ fn slot_ceiling_caps_launches() {
         ),
     ];
 
-    let result = plan(
-        &candidates,
-        &running,
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &running,
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(
         result.slots_used, 3,
@@ -451,13 +465,15 @@ fn paused_skips_everything() {
         ),
     ];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, true),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, true),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert!(result.launches.is_empty());
     for (_, reason) in &result.skipped {
@@ -488,13 +504,15 @@ fn unrouted_is_needs_routing() {
         base,
     );
 
-    let result = plan(
-        &[unrouted, no_template],
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[unrouted, no_template],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert!(result.launches.is_empty());
     let reasons: Vec<String> = result.skipped.iter().map(|(_, r)| r.as_str()).collect();
@@ -534,13 +552,15 @@ fn demand_follows_the_template_inputs() {
         Some("dev-lambda-ts"),
         base,
     );
-    let result = plan(
-        &[github_mirror],
-        &[],
-        &BudgetGate::unconstrained(),
-        &issue_only,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[github_mirror],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &issue_only,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
     assert_eq!(result.launches.len(), 1);
     assert_eq!(result.launches[0].demand, Demand::Issue { number: 1 });
 
@@ -552,13 +572,15 @@ fn demand_follows_the_template_inputs() {
         Some("dev-lambda-ts"),
         base,
     );
-    let result = plan(
-        &[local_on_issue_only],
-        &[],
-        &BudgetGate::unconstrained(),
-        &issue_only,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[local_on_issue_only],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &issue_only,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
     assert!(
         result.launches.is_empty(),
         "a local ticket on an issue-only template must not launch: {result:?}"
@@ -582,13 +604,15 @@ fn demand_follows_the_template_inputs() {
         Some("dev-dual"),
         base,
     );
-    let result = plan(
-        &[github_mirror],
-        &[],
-        &BudgetGate::unconstrained(),
-        &dual,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[github_mirror],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &dual,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
     assert_eq!(result.launches[0].demand, Demand::Issue { number: 2 });
 
     let local = ticket(
@@ -599,13 +623,15 @@ fn demand_follows_the_template_inputs() {
         Some("dev-dual"),
         base,
     );
-    let result = plan(
-        &[local],
-        &[],
-        &BudgetGate::unconstrained(),
-        &dual,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[local],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &dual,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
     match &result.launches[0].demand {
         Demand::Prompt { feature, prompt } => {
             assert_eq!(feature, "LOC-2");
@@ -628,13 +654,15 @@ fn demand_follows_the_template_inputs() {
         Some("dev-discovery"),
         base,
     );
-    let result = plan(
-        &[github_mirror],
-        &[],
-        &BudgetGate::unconstrained(),
-        &prompt_only,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[github_mirror],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &prompt_only,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
     match &result.launches[0].demand {
         Demand::Prompt { feature, .. } => assert_eq!(feature, "PIXEL-3"),
         other => panic!("expected Demand::Prompt even for a GitHub mirror, got {other:?}"),
@@ -654,13 +682,15 @@ fn budget_zero_blocks_every_launch() {
         base,
     )];
 
-    let result = plan(
-        &candidates,
-        &[],
-        &BudgetGate::blocked("5h window at 92%"),
-        &catalog,
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::blocked("5h window at 92%"),
+        templates: &catalog,
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert!(result.launches.is_empty());
     assert_eq!(
@@ -775,15 +805,15 @@ fn prompt_catalog() -> TemplateCatalog {
 #[test]
 fn fourth_ticket_of_a_full_project_is_skipped_with_the_holders() {
     let holders = holders_for("svc", &["A", "B", "C"]);
-    let result = plan_with_lanes(
-        &[local_ticket("D", "svc")],
-        &[],
-        &BudgetGate::unconstrained(),
-        &prompt_catalog(),
-        &cfg(5, false),
-        &holders,
-        &LaneLoad::default(),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[local_ticket("D", "svc")],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &prompt_catalog(),
+        cfg: &cfg(5, false),
+        worktree_holders: Some(&holders),
+        lanes: None,
+    });
 
     assert!(result.launches.is_empty());
     let (key, reason) = &result.skipped[0];
@@ -795,15 +825,15 @@ fn fourth_ticket_of_a_full_project_is_skipped_with_the_holders() {
 #[test]
 fn ticket_owning_a_worktree_is_never_capped() {
     let holders = holders_for("svc", &["A", "B", "C"]);
-    let result = plan_with_lanes(
-        &[local_ticket("B", "svc")],
-        &[],
-        &BudgetGate::unconstrained(),
-        &prompt_catalog(),
-        &cfg(5, false),
-        &holders,
-        &LaneLoad::default(),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[local_ticket("B", "svc")],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &prompt_catalog(),
+        cfg: &cfg(5, false),
+        worktree_holders: Some(&holders),
+        lanes: None,
+    });
 
     assert_eq!(result.launches.len(), 1);
     assert!(result.skipped.is_empty());
@@ -812,28 +842,30 @@ fn ticket_owning_a_worktree_is_never_capped() {
 #[test]
 fn another_project_is_unaffected_by_the_cap() {
     let holders = holders_for("svc", &["A", "B", "C"]);
-    let result = plan_with_lanes(
-        &[local_ticket("D", "other")],
-        &[],
-        &BudgetGate::unconstrained(),
-        &prompt_catalog(),
-        &cfg(5, false),
-        &holders,
-        &LaneLoad::default(),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[local_ticket("D", "other")],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &prompt_catalog(),
+        cfg: &cfg(5, false),
+        worktree_holders: Some(&holders),
+        lanes: None,
+    });
 
     assert_eq!(result.launches.len(), 1);
 }
 
 #[test]
 fn plan_without_holders_never_caps() {
-    let result = plan(
-        &[local_ticket("D", "svc")],
-        &[],
-        &BudgetGate::unconstrained(),
-        &prompt_catalog(),
-        &cfg(5, false),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[local_ticket("D", "svc")],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &prompt_catalog(),
+        cfg: &cfg(5, false),
+        worktree_holders: None,
+        lanes: None,
+    });
 
     assert_eq!(result.launches.len(), 1);
 }

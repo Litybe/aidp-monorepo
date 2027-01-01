@@ -1,6 +1,7 @@
 use super::*;
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::pending_question::PendingQuestion;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 const TEST_NAME: &str = "session-transition";
@@ -77,7 +78,7 @@ fn cancel_without_live_agent_ends_cancelled() {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -104,7 +105,7 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -139,7 +140,7 @@ fn an_exit_during_shutdown_orphans_the_session() {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -167,7 +168,7 @@ fn a_successful_exit_during_shutdown_stays_done() {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -197,7 +198,7 @@ fn a_cancelled_exit_during_shutdown_orphans_even_with_code_zero() {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -274,7 +275,7 @@ fn idle_live() -> Arc<Live> {
         held: Mutex::default(),
         open_subagents: Mutex::default(),
         handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),

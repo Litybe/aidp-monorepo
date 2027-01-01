@@ -1,13 +1,13 @@
 //! PR status routes and webhook-driven cache invalidation.
 
-#[path = "../../../tests/common/config.rs"]
+#[path = "common/config.rs"]
 mod config;
 
+use aidp_core::host_runner::install as install_runner;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway_flows::prs::PR_STATUS_EVENT;
-use aidp_integrations::gh::install_runner;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use aidp_util::env::VAULT_ENV;
@@ -37,7 +37,7 @@ const LOOPBACK_HOST: &str = "127.0.0.1";
 const GRAPHQL_ARG: &str = "graphql";
 const COMPARE_SEGMENT: &str = "compare";
 const CLOSED_PAYLOAD: &str =
-    include_str!("../../../../aidp-gateway-flows/src/tests/units/fixtures/prs/graphql_closed.json");
+    include_str!("../../aidp-gateway-flows/tests/unit/fixtures/prs/graphql_closed.json");
 const NO_PR_PAYLOAD: &str = "{}";
 const BEHIND_BY_KEY: &str = "behindBy";
 const NO_PROJECT_MESSAGE: &str = "no project for service svc";

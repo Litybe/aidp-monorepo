@@ -2,15 +2,15 @@
 //! `budget.pixellab.per_ticket` (generations). The flow executor asks `exceeded` before it starts a
 //! pipeline step; an approved "continue?" calls `raise`, which lifts the ceilings of that ticket only.
 
-pub use crate::models::ceiling_hit::CeilingHit;
 use crate::models::ticket_budget_block::TicketBudgetBlock;
 use crate::models::ticket_pixellab_block::TicketPixellabBlock;
 use crate::run_costs::{route_of_key_in, RunCosts};
-use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of};
 use crate::ticket_route::template_route_of;
+use aidp_gateway_base::models::ceiling_hit::CeilingHit;
+use aidp_gateway_base::models::session_record::SessionRecord;
 use aidp_tickets::budget_ticket::{check, exceeded_prompt, TicketBudgetCheck, TicketCeilings};
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
 use aidp_tickets::store::TicketStore;
 use std::path::Path;
 

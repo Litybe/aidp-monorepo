@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn test_normalize_run_id_and_workspace() {
-    let ws = crate::TempWorkspace::new("normalize_test");
+    let ws = crate::temp_workspace::TempWorkspace::new("normalize_test");
     let ws_path = ws.path().to_string_lossy().to_string();
 
     // Create input with workspace path (using backslashes as on Windows)
@@ -22,7 +22,7 @@ fn test_normalize_run_id_and_workspace() {
 
 #[test]
 fn both_separator_spellings_of_the_workspace_are_replaced() {
-    let ws = crate::TempWorkspace::new("normalize_test_spellings");
+    let ws = crate::temp_workspace::TempWorkspace::new("normalize_test_spellings");
     let path = ws.path().to_string_lossy().to_string();
     let input = format!("{} {}", path.replace('\\', "/"), path.replace('/', "\\"));
 
@@ -31,8 +31,8 @@ fn both_separator_spellings_of_the_workspace_are_replaced() {
 
 #[test]
 fn test_normalize_idempotent() {
-    let ws1 = crate::TempWorkspace::new("normalize_test_1");
-    let ws2 = crate::TempWorkspace::new("normalize_test_2");
+    let ws1 = crate::temp_workspace::TempWorkspace::new("normalize_test_1");
+    let ws2 = crate::temp_workspace::TempWorkspace::new("normalize_test_2");
 
     // Create inputs with different run IDs and workspace paths
     let input1 = format!(
@@ -54,7 +54,7 @@ fn test_normalize_idempotent() {
 
 #[test]
 fn test_normalize_no_backslashes() {
-    let ws = crate::TempWorkspace::new("normalize_test_no_backslash");
+    let ws = crate::temp_workspace::TempWorkspace::new("normalize_test_no_backslash");
 
     let input = "C:\\some\\path\\file.txt and more\\backslashes";
     let normalized = normalize(input, &ws);
@@ -91,7 +91,7 @@ fn test_try_match_run_id_off_by_one() {
 fn test_normalize_utf8_characters() {
     // Regression test: non-ASCII UTF-8 characters should be decoded as full chars,
     // not corrupted by byte-by-byte interpretation
-    let ws = crate::TempWorkspace::new("normalize_utf8_test");
+    let ws = crate::temp_workspace::TempWorkspace::new("normalize_utf8_test");
 
     // Input with non-ASCII UTF-8 characters (accented chars from French)
     let input = "Erreur: fichier non trouvé — café";

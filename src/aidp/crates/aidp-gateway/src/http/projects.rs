@@ -4,9 +4,9 @@ use super::*;
 use crate::lenient_body::lenient_body;
 use crate::models::add_project_request::AddProjectRequest;
 use crate::models::discover_projects_request::DiscoverProjectsRequest;
-use crate::models::enums::project_path_error::ProjectPathError;
-use crate::models::enums::store_error::StoreError;
 use crate::models::import_projects_request::ImportProjectsRequest;
+use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_sessions::models::enums::project_path_error::ProjectPathError;
 use aidp_util::carried_error::CarriedError;
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
@@ -62,8 +62,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(name) => name,
                 Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
-            let config = crate::provider_config_file::config_file()
-                .and_then(|file| crate::provider_config_file::load_document(&file).ok())
+            let config = aidp_gateway_sessions::provider_config_file::config_file()
+                .and_then(|file| {
+                    aidp_gateway_sessions::provider_config_file::load_document(&file).ok()
+                })
                 .unwrap_or_default();
             let roots = crate::github_repos::clone_roots(&config, app.projects.parent_roots());
             let plan = match crate::github_repos::plan_clone(&roots, name) {
@@ -95,8 +97,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         },
         (
             Method::Get,
-            ["projects", id, crate::routes::EXTERNAL_SESSIONS_SEGMENT]
-            | ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT],
+            ["projects", id, aidp_gateway_base::routes::EXTERNAL_SESSIONS_SEGMENT]
+            | ["projects", id, aidp_gateway_base::routes::CLAUDE_SESSIONS_SEGMENT],
         ) => match app.projects.get(id) {
             Some(project) => list_claude_sessions(
                 &app.sessions,

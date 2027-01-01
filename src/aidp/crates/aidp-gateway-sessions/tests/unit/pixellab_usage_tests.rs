@@ -1,6 +1,6 @@
 use super::*;
 use crate::run_costs::{balance_report, RunCosts};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
 
 fn aggregate_ticket(vault: Option<&Path>, key: &str) -> TicketPixellabUsage {
@@ -87,7 +87,7 @@ fn a_run_sums_its_stages_and_spans_the_balance() {
         "animate",
         usage(8.0, 5.5, 3, "2026-11-06T11:00:00Z"),
     );
-    let run = aggregate_run("run-1", &run_dir);
+    let run = summarize_run("run-1", &run_dir).usage;
     assert_eq!(run.generations, 7);
     assert_eq!(run.jobs, 4);
     assert_eq!(run.stages, 2);
@@ -100,7 +100,7 @@ fn a_run_sums_its_stages_and_spans_the_balance() {
 #[test]
 fn a_run_without_usage_files_is_empty() {
     let vault = TempWorkspace::new("pixellab-empty");
-    let run = aggregate_run("run-0", vault.path());
+    let run = summarize_run("run-0", vault.path()).usage;
     assert_eq!(run.stages, 0);
     assert_eq!(run.generations, 0);
 }
@@ -251,7 +251,7 @@ fn a_stage_file_with_job_objects_and_fractional_generations_is_read() {
             "recordedAt": "2026-11-10T14:40:00Z",
         }),
     );
-    let run = aggregate_run("run-1", &run_dir);
+    let run = summarize_run("run-1", &run_dir).usage;
     assert_eq!(run.stages, 1);
     assert_eq!(run.generations, 10);
     assert_eq!(run.jobs, 2);
@@ -276,7 +276,7 @@ fn the_backfill_reads_the_usage_files_of_unrecorded_runs_once() {
         "repo": "game", "feature": "GH-7", "vault_root": vault, "stages": [],
     });
     aidp_core::run::testing::seed_state_in(vault, &state.to_string()).unwrap();
-    let (database, _) = aidp_state::resolve_for_vault(vault).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(vault).unwrap();
 
     assert_eq!(backfill_runs(&database).unwrap(), 1);
     let stored = aidp_core::run::find(&database, "20261106-100000-aaaa")

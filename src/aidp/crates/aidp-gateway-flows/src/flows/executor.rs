@@ -1,59 +1,67 @@
 //! Effect loop: run what `advance` says, feed the result back.
 //! State is written before the effect; an applied id is never replayed.
 
-use super::action_processes::FlowActionProcesses;
 use super::events;
 use super::facts;
-use super::lock::{workspace_key, WorkspaceGuard};
+use super::lock::workspace_key;
 use super::map_flow_error;
 use super::pipeline_inputs;
-use super::recovery::FlowWorker;
-use super::registry::{
-    ActionContext, PipelineLaunch, ProbeContext, Registry, SessionStart, SessionState,
-    DEFAULT_AUTONOMOUS,
-};
-use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
-use super::FlowEngineError;
+use super::registry::{Registry, DEFAULT_AUTONOMOUS};
+use super::store::FlowStore;
 use crate::flows::merge_policy::merge_authority;
 use crate::models::action_job::ID_SEPARATOR;
-use crate::models::constants::flow_actions::{
-    ACTION_GH_MERGE, EVENT_FLOW_MERGED, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
-};
-use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
 use crate::models::constants::flow_inbox_context::CONTEXT_OUTPUT_KEYS;
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::flow_probes::OUTPUT_PASSED;
-use crate::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
-use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
-use crate::models::enums::agent_executor::AgentExecutor;
-use crate::models::enums::engine::Engine;
 use crate::models::enums::merge_authority::MergeAuthority;
-use crate::models::enums::FlowTicketReason;
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
-use crate::models::ticket_status_event::TicketStatusEvent;
+use crate::models::enums::FlowWorker;
+use crate::models::flow_action_processes::FlowActionProcesses;
 use crate::models::PendingAgentQuestion;
-pub use crate::models::Ports;
+use crate::models::Ports;
+use crate::models::WorkspaceGuard;
+use crate::models::{enums::SessionStart, PipelineLaunch, ProbeContext};
 use crate::models::{ActionJob, ExternalManualEntry, IndexEntry, StepLaunch};
-use crate::pr_workspace_holder;
-use crate::threads;
-use crate::time::now_iso_with;
-use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
+use crate::models::{InboxItem, JournalLine, Runtime, WaitRecord};
 use aidp_agents::models::constants::launch_policy::DENY_ALL_TOOLS;
 use aidp_flows::machine::inbox_id;
+use aidp_flows::machine::step_at_cursor;
+use aidp_flows::models::constants::merge::{
+    MERGE_ACTION as ACTION_GH_MERGE, OUTPUT_CONFLICT, OUTPUT_MERGED,
+};
 use aidp_flows::models::constants::resource;
-pub use aidp_flows::step_at_cursor;
 use aidp_flows::{
-    effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowMachine, FlowState,
-    FlowStatus, HumanDecision, PipelineRunStatus, Step, StepKind, StepReason, StepStatus,
-    MANUAL_PREFIX,
+    machine::{effect_id, FlowMachine, MANUAL_PREFIX},
+    models::enums::StepReason,
+    ActionOutcome, Effect, EffectKind, EffectName, Event, FlowState, FlowStatus, HumanDecision,
+    PipelineRunStatus, Step, StepKind, StepStatus,
 };
 use aidp_fsm::Machine;
+use aidp_gateway_base::models::constants::flow_actions::{EVENT_FLOW_MERGED, WITH_IGNORE_CHECKS};
+use aidp_gateway_base::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
+use aidp_gateway_base::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::flow_ticket_reason::FlowTicketReason;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::ticket_status_event::TicketStatusEvent;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, enums::session_state::SessionState,
+};
+use aidp_gateway_base::threads;
+use aidp_gateway_base::time::now_iso_with;
+use aidp_gateway_runs::pr_workspace_holder;
 use aidp_integrations::pr::PrStatus;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
 use aidp_tickets::models::event::Event as TicketEvent;
 use aidp_tickets::store::TicketStore;
+use aidp_unity::{
+    lock::ResourceManager,
+    models::{enums::Acquire, Change, ResourceHolder},
+};
 use aidp_util::ascii_json::write_ascii_json;
 use aidp_util::file_names::file_safe;
 use aidp_util::sync::{lock, read, write};
@@ -192,7 +200,7 @@ impl Executor {
 
     pub(super) fn require_running(&self) -> anyhow::Result<()> {
         if self.stopping.load(Ordering::SeqCst) {
-            return Err(aidp_core::DomainError::ShuttingDown.into());
+            return Err(aidp_core::domain_error::DomainError::ShuttingDown.into());
         }
         Ok(())
     }
@@ -219,7 +227,7 @@ impl Executor {
         }
         anyhow::ensure!(
             !join_failed,
-            crate::models::constants::flow_shutdown::JOIN_FAILED
+            aidp_gateway_base::models::constants::flow_shutdown::JOIN_FAILED
         );
         self.action_processes.shutdown()
     }
@@ -619,7 +627,8 @@ impl Executor {
         let refused = self.merge_authority(job) == Some(MergeAuthority::Refused);
         (refused && !self.pr_already_merged(&job.key)).then(|| {
             ActionOutcome::BusinessError(
-                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+                aidp_gateway_base::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+                    .to_string(),
             )
         })
     }
@@ -652,15 +661,16 @@ impl Executor {
             .map(|(_, state)| state)
             .filter(project_checkout::is_project_flow)
             .and_then(|state| self.project_checkout_path(&state));
-        let workspace = project_dir
-            .unwrap_or_else(|| crate::worktrees::worktree_path(vault, &job.repo, &job.key));
+        let workspace = project_dir.unwrap_or_else(|| {
+            aidp_gateway_sessions::worktrees::worktree_path(vault, &job.repo, &job.key)
+        });
         let action_key = job.key.as_str();
         let context = ActionContext {
             key: action_key,
             workspace: workspace.is_dir().then_some(workspace.as_path()),
             runner: &self.action_processes,
         };
-        let outcome = crate::threads::guarded("flows-action", || {
+        let outcome = aidp_gateway_base::threads::guarded("flows-action", || {
             let with = self.with_facts(job, action.placeholders(), true);
             action.run(&context, &with)
         });
@@ -829,7 +839,7 @@ impl Executor {
             ticket_key: pipeline_inputs::ticket_key(state).to_string(),
             provider: None,
             permission_mode: None,
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits::default(),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits::default(),
             step: step.to_string(),
             template: template.to_string(),
             project,
@@ -868,7 +878,7 @@ impl Executor {
             let tools = launch
                 .limits
                 .denied_mcp_tools
-                .entry(crate::models::constants::mcp_hub::UNITY_SERVER.to_string())
+                .entry(aidp_gateway_sessions::models::constants::mcp_hub::UNITY_SERVER.to_string())
                 .or_default();
             if !tools.iter().any(|tool| tool == DENY_ALL_TOOLS) {
                 tools.push(DENY_ALL_TOOLS.to_string());
@@ -1320,7 +1330,7 @@ impl Executor {
             .then(|| resource::UNITY_EDITOR.to_string())
         })?;
         let project = self.ports.sessions.project_for(&state.ticket)?;
-        Some((unity_lock::resource_key(&name, &project.id), name))
+        Some((aidp_unity::lock::resource_key(&name, &project.id), name))
     }
 
     /// What run `state` does with resources: the key it holds (its pipeline step runs) and the
@@ -1407,7 +1417,7 @@ impl Executor {
         let mut wake: Vec<String> = Vec::new();
         for change in changes {
             self.ports.bus.emit(
-                unity_lock::EVENT_LOCK_CHANGED,
+                aidp_unity::lock::EVENT_LOCK_CHANGED,
                 serde_json::to_value(&change).unwrap_or_default(),
             );
             if change.released {

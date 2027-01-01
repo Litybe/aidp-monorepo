@@ -3,36 +3,40 @@
 use aidp_core::clock::FixedClock;
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::{ProcessRunner, SpawnedChild};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::lock::{LocalLock, WorkspaceGuard, WorkspaceLock};
-use aidp_gateway::models::constants::pr_fix::PR_FIX_EVENT;
-use aidp_gateway::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
 use aidp_gateway::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
 use aidp_gateway::models::enums::pr_fix_phase::PrFixPhase;
 use aidp_gateway::models::enums::pr_fix_reply_check::PrFixReplyCheck;
-use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway::models::pr_fix_request::PrFixRequest;
 use aidp_gateway::models::pr_fix_session_event::PrFixSessionEvent;
 use aidp_gateway::models::pr_fix_summary::PrFixSummary;
-use aidp_gateway::models::pr_workspace_holder::PrWorkspaceHolder;
 use aidp_gateway::pr_comment_state::PrCommentState;
-use aidp_gateway::pr_fix::{
-    fix_pull_request, PrFixGithub, PrFixHost, PrFixPorts, PrFixPull, SessionEndCallback,
-    SessionOutcome, StartedSession,
-};
 use aidp_gateway::pr_fix_tracking::PrFixTrackings;
 use aidp_gateway::pr_marks::PrMarks;
-use aidp_gateway::pr_workspace_holder;
-use aidp_gateway::projects::Project;
-use aidp_gateway::prs::PrRouteError;
-use aidp_gateway::sessions::StartRequest;
-use aidp_gateway::worktrees;
+use aidp_gateway::{
+    models::{
+        pr_fix_ports::PrFixPorts, pr_fix_pull::PrFixPull, session_outcome::SessionOutcome,
+        started_session::StartedSession,
+    },
+    pr_fix::{fix_pull_request, PrFixGithub, PrFixHost, SessionEndCallback},
+};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_EVENT;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_base::models::{local_lock::LocalLock, workspace_lock::WorkspaceLock};
+use aidp_gateway_flows::models::WorkspaceGuard;
+use aidp_gateway_flows::prs::PrRouteError;
+use aidp_gateway_runs::pr_workspace_holder;
+use aidp_gateway_sessions::projects::Project;
+use aidp_gateway_sessions::worktrees;
 use aidp_integrations::models::review_threads::ReviewThreads;
 use aidp_integrations::models::thread_comment::ThreadComment;
 use aidp_integrations::pr::PrState;
 use aidp_integrations::IntegrationError;
 use aidp_testkit::exit_status::exit_status;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Output;

@@ -177,7 +177,8 @@ fn newest_balance(run_id: &str, files: &[PixellabUsageFile]) -> Option<BalanceSn
     }))
 }
 
-/// The usage and the newest balance of one run, from a single read of its usage files.
+/// The usage and the newest balance of one run, from a single read of its usage files: generations
+/// summed over its stages, balance from the first `balanceBefore` to the last `balanceAfter`.
 pub fn summarize_run(run_id: &str, run_dir: &Path) -> RunUsageSummary {
     let mut files: Vec<PixellabUsageFile> = usage_files(run_dir)
         .iter()
@@ -205,12 +206,6 @@ pub fn summarize_run(run_id: &str, run_dir: &Path) -> RunUsageSummary {
     RunUsageSummary { usage, balance }
 }
 
-/// The usage of one run: generations summed over its stages, balance from the first
-/// `balanceBefore` to the last `balanceAfter`.
-pub fn aggregate_run(run_id: &str, run_dir: &Path) -> RunPixellabUsage {
-    summarize_run(run_id, run_dir).usage
-}
-
 /// The usage of a ticket from the usage of its runs, newest run first.
 pub fn ticket_usage_of(
     key: &str,
@@ -230,7 +225,7 @@ pub fn ticket_usage_of(
 
 /// Writes the usage and the newest balance of `summary` on the row of run `run_id`.
 fn store_summary(
-    database: &aidp_state::StateDb,
+    database: &aidp_state::db::StateDb,
     run_id: &str,
     summary: &RunUsageSummary,
 ) -> anyhow::Result<()> {
@@ -261,7 +256,7 @@ pub fn record_run(state: &aidp_core::models::run_state::RunState) {
 
 /// Reads the usage files of every run that has no recorded Pixellab usage, once per database
 /// (marker in `meta`), and stores what they hold. Returns how many runs received a summary.
-pub fn backfill_runs(database: &aidp_state::StateDb) -> anyhow::Result<usize> {
+pub fn backfill_runs(database: &aidp_state::db::StateDb) -> anyhow::Result<usize> {
     let done = database
         .read(|connection| Ok(meta_get(connection, META_PIXELLAB_BACKFILLED)?.is_some()))?;
     if done {

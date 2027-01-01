@@ -2,13 +2,13 @@
 //! investigation reads files instead of reaching into the daemon.
 
 use crate::doctor::run_files::{is_small_file, stage_files};
-use crate::flows::store::FlowExport;
 use crate::models::bundle_files::BundleFiles;
-use crate::models::constants::doctor::{
+use crate::models::DoctorCandidate;
+use aidp_gateway_base::models::constants::doctor::{
     DAEMON_ERR_LOG, EVIDENCE_DIR, EVIDENCE_INDEX_FILE, LOG_LEVELS, LOG_TAIL_BYTES, LOG_TAIL_LINES,
 };
-use crate::models::native_run_view::NativeRunView;
-use crate::models::DoctorCandidate;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_flows::flows::store::FlowExport;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -92,7 +92,7 @@ pub fn write_bundle(bundle: &Path, source: &EvidenceSource<'_>) -> anyhow::Resul
 
 /// Writes the stored state and daemon view of the run into the bundle, from the database.
 fn export_run(run_id: &str, run_dir: &Path, evidence: &Path, files: &mut BundleFiles) {
-    let Ok((database, _)) = aidp_state::resolve_for_vault(run_dir) else {
+    let Ok((database, _)) = aidp_state::vault_binding::resolve_for_vault(run_dir) else {
         return;
     };
     let Ok(Some(record)) = aidp_core::run::find(&database, run_id) else {

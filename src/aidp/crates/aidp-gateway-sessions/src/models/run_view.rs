@@ -1,5 +1,5 @@
+use crate::models::current_gate::CurrentGate;
 use crate::models::run_stage_view::RunStageView;
-use crate::models::CurrentGate;
 use serde::Serialize;
 
 /// A run as `GET /api/sessions/:id/run` serves it.

@@ -1,10 +1,12 @@
 //! The pure decision about the result a host posted for an agent job.
 
 use super::reply::{read_reply, repair_instruction};
-use crate::models::constants::agent_jobs::{REASON_REPLY_REJECTED, REASON_SESSION_FAILED};
 use crate::models::enums::agent_outcome::AgentOutcome;
 use crate::models::enums::agent_verdict::AgentVerdict;
-use aidp_core::models::enums::agent_role::AgentRole;
+use aidp_core::models::enums::AgentRole;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    REASON_REPLY_REJECTED, REASON_SESSION_FAILED,
+};
 use std::path::Path;
 
 /// Attempt number of the first job of a label; a repair job is attempt two.

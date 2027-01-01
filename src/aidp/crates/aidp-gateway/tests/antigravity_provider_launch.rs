@@ -4,10 +4,10 @@
 use super::common_scripted::provider_stack::{ScriptedCli, Stack};
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::ProvidersConfig;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::sessions::{Launch, StartRequest};
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const PROVIDERS: &str = include_str!("fixtures/antigravity_provider/providers.json");
 const PROVIDERS_UNENFORCED: &str =
@@ -256,7 +256,11 @@ fn the_doctor_probes_the_executable_a_launch_runs() {
     }))
     .unwrap();
     assert_eq!(
-        aidp_gateway::builtin_providers::provider_executable(&config, ANTIGRAVITY_PROVIDER, "agy"),
+        aidp_gateway_sessions::builtin_providers::provider_executable(
+            &config,
+            ANTIGRAVITY_PROVIDER,
+            "agy"
+        ),
         Some(shim)
     );
 }
@@ -356,7 +360,7 @@ fn a_strict_mcp_launch_is_refused_before_it_is_queued() {
     let error = stack
         .manager
         .start(StartRequest {
-            limits: aidp_gateway::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 strict_mcp_config: Some(true),
                 ..Default::default()
             },

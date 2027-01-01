@@ -1,6 +1,5 @@
 use super::knowledge_proposals::HISTORY_DIR;
 use super::sessions::JOURNAL_DIR;
-pub use aidp_util::names::PROJECTS_FILE;
 
 /// Folder of the BIBLE under a project.
 pub const BIBLE_DIR: &str = ".claude/BIBLE";

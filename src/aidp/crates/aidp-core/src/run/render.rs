@@ -1,8 +1,8 @@
 //! Human-readable progress and summary renderings.
 
 use super::fold::plan_task_accounting_is_inconsistent;
-use super::{RunState, StageStatus};
 use crate::models::constants::cost::UNKNOWN_LABEL;
+use crate::models::run_state::{RunState, StageStatus};
 use crate::plan::TaskStatus;
 
 fn format_duration(ms: u64) -> String {

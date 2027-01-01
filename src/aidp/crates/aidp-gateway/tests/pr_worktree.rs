@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use aidp_gateway::worktrees::{
+use aidp_gateway_sessions::worktrees::{
     ensure_pr_worktree, release_pr_worktree, remove_pr_worktree, EnsureError,
 };
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 
 const BRANCH: &str = "feat/GH-7";
 const MAIN_BRANCH: &str = "main";

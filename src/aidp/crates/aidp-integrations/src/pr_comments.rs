@@ -8,7 +8,7 @@ use crate::models::enums::comment_kind::CommentKind;
 use crate::models::global_comment::GlobalComment;
 use crate::models::raw_comment::RawComment;
 use crate::points::split_points;
-use crate::squad::is_bot;
+use crate::squad::bots::is_bot;
 use crate::IntegrationError;
 
 /// First line of the summary comment the pipeline posts; such comments are never read back.

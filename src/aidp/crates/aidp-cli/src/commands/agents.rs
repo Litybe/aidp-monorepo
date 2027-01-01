@@ -16,8 +16,10 @@ use crate::models::registered_agent::RegisteredAgent;
 use crate::models::running_agent::RunningAgent;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
-    resolve_provider, AgentEvent, AgentProvider, AgentSpec, PermissionMode, ProvidersConfig,
-    ResolveRequest, RouteKind, RouteRequest, RoutingDecision,
+    models::{agent_spec::AgentSpec, enums::permission_mode::PermissionMode},
+    resolve::resolve_provider,
+    AgentEvent, AgentProvider, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
+    RoutingDecision,
 };
 use aidp_core::gateway_state_dir;
 use aidp_util::text::split_frontmatter;
@@ -90,8 +92,8 @@ fn run_task(ctx: &Ctx, args: AgentRunArgs) -> anyhow::Result<CommandOutput> {
             headless: true,
             ..AgentSpec::default()
         };
-        let providers = aidp_gateway::builtin_providers::builtin_providers(
-            aidp_gateway::builtin_providers::production_runner(),
+        let providers = aidp_gateway_sessions::builtin_providers::builtin_providers(
+            aidp_gateway_sessions::builtin_providers::production_runner(),
             &config,
         );
         let refuses = |id: &str| {
@@ -159,7 +161,7 @@ fn print_route(ctx: &Ctx, args: AgentRouteArgs) -> anyhow::Result<CommandOutput>
         stage.as_deref(),
         &text,
     );
-    let decision = aidp_gateway::routing::preview(
+    let decision = aidp_gateway_sessions::routing::preview(
         gateway_state_dir().as_deref(),
         &config,
         &request,
@@ -199,15 +201,17 @@ fn route_delegation(
     refuses: &dyn Fn(&str) -> Option<String>,
 ) -> RoutingDecision {
     match gateway_state_dir() {
-        Some(directory) => aidp_gateway::routing::route_and_record(
+        Some(directory) => aidp_gateway_sessions::routing::route_and_record(
             &directory,
             config,
             request,
-            &aidp_gateway::ids::new_id(),
+            &aidp_gateway_base::ids::new_id(),
             now_ms,
             refuses,
         ),
-        None => aidp_gateway::routing::preview_screened(None, config, request, now_ms, refuses),
+        None => {
+            aidp_gateway_sessions::routing::preview_screened(None, config, request, now_ms, refuses)
+        }
     }
 }
 
@@ -259,8 +263,8 @@ pub(crate) fn delegated_launch(
         ..ResolveRequest::default()
     };
     let resolved = resolve_provider(&request, config)?;
-    let providers = aidp_gateway::builtin_providers::builtin_providers(
-        aidp_gateway::builtin_providers::production_runner(),
+    let providers = aidp_gateway_sessions::builtin_providers::builtin_providers(
+        aidp_gateway_sessions::builtin_providers::production_runner(),
         config,
     );
     let Some(agent_provider) = providers.get(&resolved.provider).cloned() else {
@@ -271,7 +275,7 @@ pub(crate) fn delegated_launch(
     };
     let all: Vec<std::sync::Arc<dyn AgentProvider>> = providers.into_values().collect();
     let spec = AgentSpec {
-        env_remove: aidp_gateway::builtin_providers::inherited_foreign_env(
+        env_remove: aidp_gateway_sessions::builtin_providers::inherited_foreign_env(
             &all,
             agent_provider.as_ref(),
         ),

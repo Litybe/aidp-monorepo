@@ -1,4 +1,4 @@
-use aidp_agents::{QuotaSubscription, RateLimitWindow};
+use aidp_agents::{models::rate_limit_window::RateLimitWindow, QuotaSubscription};
 use aidp_testkit::strings::strings;
 
 use super::{parse_usage, provider_flag};

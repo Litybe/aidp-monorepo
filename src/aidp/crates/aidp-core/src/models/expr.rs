@@ -1,7 +1,7 @@
 //! Evaluation context shared by the expression engine.
 
+use crate::models::pipeline::{Pipeline, Stage};
 use crate::models::run_state::RunState;
-use crate::pipeline::{Pipeline, Stage};
 
 /// Evaluation context: run state and pipeline, plus an optional loop body.
 pub struct EvalCtx<'a> {

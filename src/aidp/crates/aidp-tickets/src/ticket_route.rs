@@ -3,7 +3,7 @@
 //! then guessed from the template id.
 
 use crate::model::Ticket;
-use crate::models::enums::BudgetRoute;
+use crate::models::enums::budget_route::BudgetRoute;
 use serde_json::Value;
 
 const LABEL_PREFIXES: [&str; 3] = ["aidp:route:", "route:", "route/"];

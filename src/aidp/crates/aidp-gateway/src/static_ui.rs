@@ -1,15 +1,16 @@
 //! The web UI build served on `/` by `aidp gateway serve --ui-dir`.
 //! `/api` stays first; a client route without a known extension falls back to `index.html`.
 
-use crate::models::constants::static_ui::{
-    API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, EXTENSION_SEPARATOR,
-    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, QUALITY_PREFIX,
-    SEGMENT_SEPARATOR, UI_DIR_ENV,
-};
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::static_file::StaticFile;
+use aidp_gateway_base::models::constants::static_ui::{
+    API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, EXTENSION_SEPARATOR,
+    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, QUALITY_PREFIX,
+    SEGMENT_SEPARATOR,
+};
 use aidp_util::confined_file::confined_file;
+use aidp_util::env::UI_DIR_ENV;
 use flate2::{write::GzEncoder, Compression};
 use std::ffi::OsString;
 use std::io::Write;

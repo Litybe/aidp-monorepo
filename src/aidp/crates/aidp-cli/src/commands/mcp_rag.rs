@@ -17,10 +17,18 @@ use aidp_memory::agent_roles::parse_domains;
 use aidp_memory::code_graph;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::hit_view::HitView;
-use aidp_memory::{format_skeleton, pack, GraphQuery, GraphResult, SearchQuery, Source};
-use aidp_state::models::constants::paths::{DB_FILE, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME};
+use aidp_memory::{
+    code_graph::format_skeleton,
+    models::{
+        enums::source::Source, graph_query::GraphQuery, graph_result::GraphResult,
+        search_query::SearchQuery,
+    },
+    pack::pack,
+};
+use aidp_state::models::constants::paths::DB_FILE;
 use aidp_util::env::ui_token;
 use aidp_util::http::AUTHORIZATION;
+use aidp_util::{env::GATEWAY_DIR_ENV, names::GATEWAY_DIR_NAME};
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -144,7 +152,7 @@ fn local_state_dir() -> anyhow::Result<PathBuf> {
         .ok()
         .filter(|_| non_empty_env(GATEWAY_DIR_ENV).is_none())
         .and_then(|executable| installed_state_dir(&executable));
-    installed.map_or_else(aidp_gateway::paths::state_dir, Ok)
+    installed.map_or_else(aidp_gateway_base::paths::state_dir, Ok)
 }
 
 /// The same lexical search as `aidp rag search --lexical`, on the local index.

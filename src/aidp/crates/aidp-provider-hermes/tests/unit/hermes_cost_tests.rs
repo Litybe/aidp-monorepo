@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use aidp_agents::ModelPrice;
+use aidp_agents::models::model_price::ModelPrice;
 use rusqlite::Connection;
 
 use super::{archived_sessions, session_tree_cost, state_db_path, subagent_usages};

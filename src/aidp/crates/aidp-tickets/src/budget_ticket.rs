@@ -5,7 +5,7 @@
 
 use crate::config::PerTicketBudget;
 use crate::models::constants::state_keys::META_TICKET_CEILINGS;
-use crate::models::enums::BudgetRoute;
+use crate::models::enums::budget_route::BudgetRoute;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;

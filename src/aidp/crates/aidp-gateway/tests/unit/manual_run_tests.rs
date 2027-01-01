@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::dispatcher_state::SkippedEntry;
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 

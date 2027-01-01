@@ -8,7 +8,7 @@ fn linked_worktree_is_a_git_dir_apart_from_the_common_one() {
 
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 use std::sync::Arc;
 
 /// A repository on `main` holding `files`, answered from memory for as long as the guard lives.

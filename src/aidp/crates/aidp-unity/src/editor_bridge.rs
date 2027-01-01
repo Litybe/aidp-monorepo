@@ -3,9 +3,12 @@
 use crate::bridge_file::{request_and_wait, unique_id};
 use crate::error::UnityError;
 use crate::models::constants::bridge::*;
-use crate::models::enums::TestPlatform;
-use crate::models::{BridgeRequest, BridgeTestResult, PlatformReport, TestCounts, TestRunRequest};
 use crate::triage::triage;
+use crate::TestPlatform;
+use crate::{
+    models::{BridgeRequest, BridgeTestResult, TestCounts},
+    PlatformReport, TestRunRequest,
+};
 use aidp_util::join_parts::join_parts;
 use std::collections::HashSet;
 use std::path::Path;

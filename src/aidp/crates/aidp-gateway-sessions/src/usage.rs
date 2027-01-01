@@ -21,9 +21,9 @@ use anyhow::anyhow;
 use serde::Serialize;
 
 use crate::models::enums::usage_group::UsageGroup;
-use crate::models::TokenTotals;
-use crate::sessions::{RateLimitInfo, SessionRecord};
-use crate::store::{append_jsonl, read_jsonl_newest};
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_gateway_base::models::{rate_limit_info::RateLimitInfo, session_record::SessionRecord};
+use aidp_gateway_base::store::{append_jsonl, read_jsonl_newest};
 
 // ---------------------------------------------------------------------
 // Rate-limit snapshot history

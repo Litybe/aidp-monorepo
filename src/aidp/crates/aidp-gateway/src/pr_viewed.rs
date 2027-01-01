@@ -1,10 +1,10 @@
 //! Per-file "viewed" marks on pull requests, persisted in `pr-viewed.json`.
 
-use crate::json_store::JsonStore;
 use crate::models::file_blob::FileBlob;
 use crate::models::pr_viewed_file::PrViewedFile;
 use crate::models::viewed_file_state::ViewedFileState;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use aidp_integrations::squad::lane::pr_key;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,22 +54,13 @@ impl PrViewed {
         })
     }
 
-    /// A file counts as viewed only while its current blob sha equals the stored one.
-    pub fn viewed_state(
-        &self,
-        repo: &str,
-        number: u64,
-        files: &[FileBlob],
-    ) -> Vec<ViewedFileState> {
-        self.state_and_changes(repo, number, files).0
-    }
-
     /// Paths the viewer marked whose current blob differs from the one marked.
     pub fn since_last_review(&self, repo: &str, number: u64, now: &[FileBlob]) -> Vec<String> {
         self.state_and_changes(repo, number, now).1
     }
 
-    /// Both answers from one read of the viewed-state file.
+    /// Both answers from one read of the viewed-state file. A file counts as viewed only while its
+    /// current blob sha equals the stored one.
     pub fn state_and_changes(
         &self,
         repo: &str,
@@ -119,5 +110,5 @@ impl PrViewed {
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_viewed_tests.rs"]
+#[path = "../tests/unit/pr_viewed_tests.rs"]
 mod pr_viewed_tests;

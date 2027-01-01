@@ -8,7 +8,9 @@ use crate::models::model_cost::ModelCost;
 use crate::models::session_cache_record::SessionCacheRecord;
 use crate::models::transcript_line::TranscriptLine;
 use crate::transcript;
-use aidp_agents::{AgentError, ExternalSession, ExternalSessionSummary};
+use aidp_agents::{
+    models::enums::agent_error::AgentError, ExternalSession, ExternalSessionSummary,
+};
 use aidp_util::sync::{lock, try_lock};
 use serde::Deserialize;
 use std::collections::HashMap;

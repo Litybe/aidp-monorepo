@@ -3,7 +3,7 @@
 
 use crate::models::constants::automation_command::{MAX_CONTEXT_ENV_CHARS, OUTPUT_TAIL_CHARS};
 use aidp_core::bounded_process::finish_within;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
 use aidp_util::env::{AUTOMATION_CONTEXT_ENV, AUTOMATION_ID_ENV, AUTOMATION_RUN_ID_ENV};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -31,8 +31,6 @@ pub(crate) struct CommandInvocation<'a> {
     pub(crate) run_id: &'a str,
     pub(crate) context: &'a str,
 }
-
-pub use aidp_core::host_runner::install as install_runner;
 
 /// The context as the child's environment value; `None` when it is too long for an environment.
 pub(crate) fn context_env_value(context: &str) -> Option<&str> {

@@ -1,15 +1,16 @@
+use crate::models::api_refusal::ApiRefusal;
+use crate::models::enums::api_status::ApiStatus;
 use crate::models::enums::store_error::StoreError;
-use crate::models::enums::ApiStatus;
 use crate::models::error_body::ErrorBody;
-use crate::models::ApiRefusal;
-use aidp_agents::AgentError;
-use aidp_core::DomainError;
-use aidp_integrations::{ErrorKind, HasErrorKind, IntegrationError};
+use aidp_agents::models::enums::agent_error::AgentError;
+use aidp_core::domain_error::DomainError;
+use aidp_integrations::IntegrationError;
 use aidp_state::migration_error::MigrationError;
 use aidp_state::state_error::StateError;
-use aidp_tickets::models::enums::TicketError;
-use aidp_unity::UnityError;
+use aidp_tickets::models::enums::ticket_error::TicketError;
+use aidp_unity::error::UnityError;
 use aidp_util::carried_error::CarriedError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use serde_json::Value;
 
 /// The status and JSON body of a reply, as the route modules hand it to the HTTP layer.

@@ -340,10 +340,10 @@ fn meta_and_sidechain_lines_are_not_the_listed_prompt() {
 fn cache_file_refuses_an_inherited_state_dir() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().to_string_lossy().to_string();
-    let _env = aidp_testkit::EnvGuard::with(&[
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
         ("AIDP_GATEWAY_DIR", Some(dir.as_str())),
         ("AIDP_ALLOW_DEFAULT_STATE", None),
     ]);
-    let _inherited = aidp_testkit::EnvGuard::with(&[("AIDP_GATEWAY_DIR_ACK", None)]);
+    let _inherited = aidp_testkit::env_guard::EnvGuard::with(&[("AIDP_GATEWAY_DIR_ACK", None)]);
     assert_eq!(cache_file(), None);
 }

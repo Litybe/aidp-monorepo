@@ -1,4 +1,4 @@
-use aidp_state::models::constants::paths::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV};
+use aidp_util::env::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;

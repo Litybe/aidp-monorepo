@@ -14,7 +14,7 @@ use aidp_core::models::constants::git::{
     HEAD_REF, LS_FILES, MESSAGE_FLAG, NO_VERIFY_FLAG, PRUNE, QUIET_SHORT_FLAG, REV_PARSE,
     SHOW_TOPLEVEL_FLAG, WORKTREE,
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
 use aidp_util::programs::GIT_PROGRAM;
 use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
@@ -278,7 +278,11 @@ fn remove_tree(ticket: &Path, path: &Path, runner: &dyn ProcessRunner) {
     }
     if path.exists() {
         let delete = |dir: &Path| std::fs::remove_dir_all(dir);
-        let removed = crate::worktrees::remove_dir_with_retries(path, &std::thread::sleep, &delete);
+        let removed = aidp_gateway_sessions::worktrees::remove_dir_with_retries(
+            path,
+            &std::thread::sleep,
+            &delete,
+        );
         if let Err(error) = removed {
             warn!(path = %path.display(), %error, "could not delete the isolated task folder");
         }

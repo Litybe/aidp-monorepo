@@ -2,12 +2,13 @@
 
 use super::session_launch::{checked_launch, kept_prompt};
 use super::*;
-use crate::models::constants::session_checkpoints::{MODE_POLL_MS, MODE_WAIT_MS};
 use crate::models::constants::session_resume::{
     RELAUNCH_FAILED, RELAUNCH_NOT_ENDED, RELAUNCH_RUNNING, RESUME_UNSUPPORTED,
     RESUME_WORKSPACE_GONE,
 };
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::constants::session_checkpoints::{MODE_POLL_MS, MODE_WAIT_MS};
+use aidp_gateway_base::models::start_request::StartRequest;
 use std::time::Instant;
 
 /// Marks a session as being relaunched until dropped.
@@ -102,7 +103,7 @@ impl SessionManager {
                 &record.cwd,
             ))),
             origin: Some(record.origin.clone()),
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 mcp_config_id: record.mcp_config_id.clone(),
                 ..change.limits.clone()
             },

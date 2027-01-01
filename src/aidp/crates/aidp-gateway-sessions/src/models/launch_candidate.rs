@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use aidp_agents::{AgentProvider, AgentSpec, RoutingDecision};
+use aidp_agents::{models::agent_spec::AgentSpec, AgentProvider, RoutingDecision};
 
-use crate::models::SessionRecord;
+use aidp_gateway_base::models::session_record::SessionRecord;
 
 /// A launch ready for admission: the session to record and what starts its agent.
 pub struct LaunchCandidate {

@@ -1,9 +1,5 @@
 //! Post-stage write-scope guard: finds files a stage changed outside its scope and restores them.
 
-use crate::models::constants::agent_jobs::HOST_SESSION_DIR;
-use crate::models::constants::git_lock::{
-    INDEX_LOCK_FILE, LOCK_PATH_QUOTE, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
-};
 use crate::models::constants::task_scope::{NUL_SEPARATED_FLAG, UNITY_EDITOR_OWNED};
 use crate::models::scope_baseline::ScopeBaseline;
 use crate::models::scope_verdict::ScopeVerdict;
@@ -18,10 +14,15 @@ use aidp_core::models::constants::git::{
 use aidp_core::models::constants::git_lock::LOCK_FILE_MARKER;
 use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
-use aidp_core::scope::{classify, ScopeRules};
 use aidp_core::tool_client::{checked, ToolError};
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_core::{models::scope::ScopeRules, scope::classify};
+use aidp_gateway_base::models::constants::agent_jobs::HOST_SESSION_DIR;
+use aidp_gateway_base::models::constants::git_lock::{
+    INDEX_LOCK_FILE, LOCK_PATH_QUOTE, STALE_LOCK_AGE,
+};
 use aidp_util::programs::GIT_PROGRAM;
+use aidp_util::time::SECONDS_PER_MINUTE;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -64,7 +65,7 @@ pub(crate) fn is_exempt(path: &str, exempt_prefix: Option<&str>) -> bool {
     is_under(path, HOST_SESSION_DIR) || exempt_prefix.is_some_and(|prefix| is_under(path, prefix))
 }
 
-pub use aidp_unity::project::is_unity_project;
+use aidp_unity::project::is_unity_project;
 
 /// True when `path` is one the Unity editor rewrites by itself (the `UNITY_EDITOR_OWNED` list).
 pub fn is_unity_editor_owned(path: &str) -> bool {

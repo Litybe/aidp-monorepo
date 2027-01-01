@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const CONFIG_NAME: &str = "config.json";
 const VAULT_ROOT: &str = "vault-root";
@@ -34,8 +34,8 @@ fn a_config_with_a_syntax_error_is_refused_and_left_alone() {
 
 #[test]
 fn a_run_database_that_cannot_be_read_is_reported_with_the_vault_status() {
-    let vault = aidp_testkit::bound_tempdir();
-    let (database, _) = aidp_state::resolve_for_vault(vault.path()).unwrap();
+    let vault = aidp_testkit::temp_workspace::bound_tempdir();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(vault.path()).unwrap();
     database
         .write(|connection| Ok(connection.execute_batch("DROP TABLE runs")?))
         .unwrap();

@@ -1,6 +1,7 @@
 //! The input side of a session launch: prompt building, validation, titles and chain-depth rules.
 
 use super::*;
+use aidp_gateway_base::models::start_request::StartRequest;
 
 pub(super) fn build_prompt(req: &StartRequest, engine: &str, generation: &str) -> String {
     if engine == ENGINE_PROMPT {
@@ -106,7 +107,9 @@ pub(super) fn resolve_title(req: &StartRequest) -> Option<String> {
 }
 
 /// Attachments of a reply body; empty when the field is missing.
-pub(super) fn parse_attachments(body: &Value) -> anyhow::Result<Vec<crate::models::Attachment>> {
+pub(super) fn parse_attachments(
+    body: &Value,
+) -> anyhow::Result<Vec<aidp_gateway_base::models::attachment::Attachment>> {
     let values: Vec<Value> = match body.get(ATTACHMENTS_FIELD) {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(values)) => values.clone(),

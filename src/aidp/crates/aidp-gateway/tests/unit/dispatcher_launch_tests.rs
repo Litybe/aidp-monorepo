@@ -1,17 +1,21 @@
 //! Launch mode of the dispatcher (session or flow) and the PR references of the merge probe.
 
 use super::*;
-use crate::flows::executor::Ports;
-use crate::flows::lock::LocalLock;
-use crate::flows::registry::{
-    BudgetGuard, PipelineLaunch, ProjectRef, Registry, SessionPort, SessionStart, SessionState,
-};
-use crate::flows::FlowEngineConfig;
 use aidp_core::id::SystemIdGen;
 use aidp_core::models::process::ScriptedOutput;
 use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::{
+    budget_guard::BudgetGuard, enums::session_state::SessionState, project_ref::ProjectRef,
+};
+use aidp_gateway_flows::models::Ports;
+use aidp_gateway_flows::{
+    flows::registry::{Registry, SessionPort},
+    models::{enums::SessionStart, PipelineLaunch},
+};
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::IssueType;
 use serde::Serialize;
 use serde_json::json;
@@ -94,7 +98,7 @@ fn rig(tag: &str, config: &str) -> Rig {
         state.path(),
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     let ports = Ports {
         sessions: Arc::new(FixedProject(vault.path().to_path_buf())),
@@ -272,7 +276,7 @@ fn flow_launch_without_an_engine_is_skipped() {
 
     assert_eq!(
         skip_reason(outcome),
-        aidp_tickets::models::enums::LaunchFailure::FlowUnavailable.as_str()
+        aidp_tickets::models::enums::launch_failure::LaunchFailure::FlowUnavailable.as_str()
     );
     assert_eq!(reload(&rig.store, KEY).status, Status::Todo);
 }
@@ -292,7 +296,7 @@ fn a_ticket_with_an_active_flow_is_not_launched_again() {
 
     assert_eq!(
         skip_reason(second),
-        aidp_tickets::models::enums::LaunchFailure::FlowActive.as_str()
+        aidp_tickets::models::enums::launch_failure::LaunchFailure::FlowActive.as_str()
     );
     assert_eq!(rig.engine.list(None, None).len(), 1);
 }
@@ -332,7 +336,7 @@ fn a_fix_branch_pr_is_found_when_the_feat_branch_has_none() {
 
     assert!(matches!(
         final_pr_state(&view),
-        Some(lifecycle::PrState::Merged)
+        Some(aidp_tickets::models::enums::pr_state::PrState::Merged)
     ));
 }
 
@@ -341,7 +345,7 @@ fn an_open_pr_has_no_final_state() {
     assert!(final_pr_state(&pr_view(GhPrState::Open)).is_none());
     assert!(matches!(
         final_pr_state(&pr_view(GhPrState::Closed)),
-        Some(lifecycle::PrState::Closed)
+        Some(aidp_tickets::models::enums::pr_state::PrState::Closed)
     ));
 }
 
@@ -573,7 +577,7 @@ fn a_forced_start_is_not_short_circuited_by_an_open_pr() {
 
 #[test]
 fn the_test_lane_checkout_is_the_main_checkout_unless_a_test_checkout_is_set() {
-    let mut project = crate::projects::Project {
+    let mut project = aidp_gateway_sessions::projects::Project {
         id: "p1".to_string(),
         name: "game".to_string(),
         path: r"D:\game".to_string(),

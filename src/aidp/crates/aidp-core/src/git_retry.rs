@@ -5,8 +5,8 @@ use std::time::Duration;
 use crate::models::constants::git_lock::{
     LOCK_ATTEMPTS, LOCK_FILE_MARKER, LOCK_HELD_MARKERS, LOCK_RETRY_DELAY,
 };
-use crate::process_runner::{ProcessRunner, ProcessSpec};
 use crate::tool_client::{checked, ToolError};
+use crate::{models::process::ProcessSpec, process_runner::ProcessRunner};
 
 /// True when git's error says a `*.lock` file is held by another git process.
 pub fn is_lock_contention(stderr: &str) -> bool {

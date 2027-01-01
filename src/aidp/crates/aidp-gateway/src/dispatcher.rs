@@ -1,22 +1,10 @@
 //! The ticket-autopilot dispatcher: turns `todo`/`queued` tickets of the ticket database into sessions.
 //! It only ever cancels its own queue entry and leaves the per-project limit to `start()`.
 
-use crate::bus::Bus;
-use crate::flows::events::FIELD_KEY;
-use crate::flows::{FlowEngine, FlowEngineError};
 use crate::health::{self, SweptWorktree, WorktreeRemoveFailure, WorktreeSweepReport};
-use crate::launcher::RunLauncher;
 use crate::models::budget_explainer::BudgetExplainer;
 use crate::models::budget_reserves::BudgetReserves;
-use crate::models::constants::bus_events::{
-    SESSION_ANSWERED_EVENT, SESSION_QUESTION_EVENT, WORKTREE_REMOVE_FAILED_EVENT,
-};
-use crate::models::constants::flow_inputs::{
-    INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_TRACK,
-};
 use crate::models::constants::subscription_quotas::EVENT_USAGE_QUOTAS_UPDATED;
-use crate::models::constants::ticket_flow::FLOW_SESSION_PREFIX;
-use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::dispatch_error_report::DispatchErrorReport;
 use crate::models::dispatch_report::DispatchReport;
 use crate::models::dispatcher_resumed_event::DispatcherResumedEvent;
@@ -24,38 +12,51 @@ use crate::models::dispatcher_state_report::DispatcherStateReport;
 use crate::models::dispatcher_waiting_event::DispatcherWaitingEvent;
 use crate::models::enums::release_rule::ReleaseRule;
 use crate::models::enums::tick_scope::TickScope;
-use crate::models::enums::{FlowTicketReason, OriginKind, PrClassification, SessionStatus};
+use crate::models::enums::PrClassification;
 use crate::models::inbox_changed_event::InboxChangedEvent;
-use crate::models::launched_run::LaunchedRun;
 use crate::models::live_rate_limit::LiveRateLimit;
 use crate::models::live_window::LiveWindow;
-use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
-use crate::models::native_run_view::NativeRunView;
 use crate::models::plan_preview::PlanPreview;
 use crate::models::quotas_updated_event::QuotasUpdatedEvent;
 use crate::models::ticket_reviewed_event::TicketReviewedEvent;
 use crate::models::unplanned_report::UnplannedReport;
 use crate::models::worktree_removed_event::WorktreeRemovedEvent;
-use crate::models::{
-    ActionBody, AdoptResponse, DispatcherPausedChangedEvent, TicketStartedEvent, TicketStatusEvent,
-};
-use crate::multi_budget::{to_budget_state, to_rate_snapshot};
-use crate::native_runs::dispatch::autonomous_env;
+use crate::models::{ActionBody, AdoptResponse, DispatcherPausedChangedEvent, TicketStartedEvent};
 use crate::pr_actions::EVENT_MERGED as EVENT_PR_MERGED;
-use crate::projects::Projects;
-use crate::prs::TICKET_BRANCH_PREFIXES;
-use crate::sessions::{
-    Launch, Origin, SessionManager, StartRequest, WorktreeRefused, EVENT_RATE_LIMIT,
-    EVENT_SESSION_ENDED,
-};
-use crate::time::{now_iso, now_ms};
-use crate::worktrees;
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::constants::git::ORIGIN_REMOTE;
+use aidp_core::models::constants::run_inputs::{INPUT_FEATURE, INPUT_PROMPT, INPUT_TRACK};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
-use aidp_core::DomainError;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::bus_events::{
+    SESSION_ANSWERED_EVENT, SESSION_QUESTION_EVENT, WORKTREE_REMOVE_FAILED_EVENT,
+};
+use aidp_gateway_base::models::constants::ticket_flow::FLOW_SESSION_PREFIX;
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::enums::{
+    flow_ticket_reason::FlowTicketReason, origin_kind::OriginKind, session_status::SessionStatus,
+};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::ticket_status_event::TicketStatusEvent;
+use aidp_gateway_base::models::{
+    launch::Launch, origin::Origin, start_request::StartRequest, worktree_refused::WorktreeRefused,
+};
+use aidp_gateway_base::time::{now_iso, now_ms};
+use aidp_gateway_flows::flows::events::FIELD_KEY;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::prs::TICKET_BRANCH_PREFIXES;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::dispatch::autonomous_env;
+use aidp_gateway_sessions::models::multi_budget_evaluation::MultiBudgetEvaluation;
+use aidp_gateway_sessions::multi_budget::{to_budget_state, to_rate_snapshot};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::{SessionManager, EVENT_RATE_LIMIT, EVENT_SESSION_ENDED};
+use aidp_gateway_sessions::worktrees;
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::models::pr_head::PrHead;
 use aidp_integrations::pr::PrState as GhPrState;
@@ -68,10 +69,14 @@ use aidp_tickets::lifecycle;
 use aidp_tickets::model::{self, Actor, IssueType, Status};
 use aidp_tickets::models::enums::dispatcher_mode::DispatcherMode;
 use aidp_tickets::models::enums::verdict_kind::VerdictKind;
-use aidp_tickets::models::enums::{BlockedReason, DispatcherLaunch};
+use aidp_tickets::models::enums::{
+    blocked_reason::BlockedReason, dispatcher_launch::DispatcherLaunch,
+};
 use aidp_tickets::models::event::Event;
 use aidp_tickets::models::list_filter::ListFilter;
+use aidp_tickets::models::plan_inputs::PlanInputs;
 use aidp_tickets::plan;
+use aidp_tickets::plan::ISSUE_INPUT as INPUT_ISSUE;
 use aidp_tickets::store::{or_warn, TicketStore};
 use aidp_util::ascii_json::write_ascii_json;
 use aidp_util::names::PR_FILE;
@@ -90,10 +95,9 @@ use std::thread;
 use std::time::Duration as StdDuration;
 use tracing::{error, info, warn};
 
-use crate::models::constants::legacy_archive::{
-    DISPATCHER_FILE as LEGACY_DISPATCHER_STATE_FILE, META_DISPATCHER_STATE,
-};
+use crate::models::constants::legacy_archive::META_DISPATCHER_STATE;
 use crate::models::constants::ticket_text::EVENT_DISPATCHER_TICK;
+use aidp_tickets::models::constants::state_keys::LEGACY_DISPATCHER_FILE as LEGACY_DISPATCHER_STATE_FILE;
 
 const LAUNCH_DIR: &str = "launch";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
@@ -180,7 +184,10 @@ fn load_state(vault_root: &Path) -> DispatcherState {
         META_DISPATCHER_STATE,
     ))
     .unwrap_or_else(|| {
-        crate::store::read_json(&legacy_state_path(vault_root), DispatcherState::default())
+        aidp_gateway_base::store::read_json(
+            &legacy_state_path(vault_root),
+            DispatcherState::default(),
+        )
     })
 }
 
@@ -242,7 +249,7 @@ impl WorktreeOps {
 
 /// Whether a session at `cwd` works where the test lane does: the test checkout of the project,
 /// else its main checkout. An unknown project counts as occupied.
-fn in_test_checkout(project: Option<&crate::projects::Project>, cwd: &str) -> bool {
+fn in_test_checkout(project: Option<&aidp_gateway_sessions::projects::Project>, cwd: &str) -> bool {
     project.is_none_or(|p| plan::is_main_checkout(cwd, p.checkout_path()))
 }
 
@@ -420,7 +427,7 @@ fn write_launch_inputs(
     if let Err(e) = write_ascii_json(&inputs_path, &inputs_value) {
         error!("cannot write inputs file for {}: {e}", l.key);
         return Err(skipped(
-            aidp_tickets::models::enums::LaunchFailure::InputsFileFailed,
+            aidp_tickets::models::enums::launch_failure::LaunchFailure::InputsFileFailed,
         ));
     }
     Ok(inputs_path)
@@ -436,7 +443,7 @@ fn start_failure_outcome(error: &anyhow::Error) -> LaunchAttemptOutcome {
             )
         }
         _ => LaunchAttemptOutcome::Skipped {
-            reason: aidp_tickets::models::enums::LaunchFailure::StartFailed.into(),
+            reason: aidp_tickets::models::enums::launch_failure::LaunchFailure::StartFailed.into(),
             detail: Some(error.to_string()),
         },
     }
@@ -483,13 +490,13 @@ fn first_pr_view(references: &[String], lookup: impl Fn(&str) -> Option<Value>) 
 }
 
 /// The final PR state a `gh pr view` JSON reports, `None` while it is still open.
-fn final_pr_state(view: &Value) -> Option<lifecycle::PrState> {
+fn final_pr_state(view: &Value) -> Option<aidp_tickets::models::enums::pr_state::PrState> {
     let state = view
         .get("state")
         .and_then(|state| serde_json::from_value::<GhPrState>(state.clone()).ok())?;
     state
         .ticket_state()
-        .filter(|state| *state != lifecycle::PrState::Open)
+        .filter(|state| *state != aidp_tickets::models::enums::pr_state::PrState::Open)
 }
 
 /// The resident dispatcher.
@@ -537,7 +544,7 @@ pub struct Dispatcher {
 struct ResolvedBusEvent {
     store: TicketStore,
     key: String,
-    rec: crate::sessions::SessionRecord,
+    rec: aidp_gateway_base::models::session_record::SessionRecord,
 }
 
 /// The ticket key of a session started by the dispatcher, `None` for any other origin.
@@ -607,21 +614,21 @@ fn patched_paused_text(path: &Path, paused: bool) -> Option<String> {
 fn read_pr_json(path: &Path) -> Option<lifecycle::PrInfo> {
     let text = aidp_util::text::read_text_file(path).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    let artifact = crate::flows::facts::parse_artifact(&v);
+    let artifact = aidp_gateway_flows::flows::facts::parse_artifact(&v);
     Some(lifecycle::PrInfo {
         url: artifact.url?,
         number: artifact.number,
         state: v
             .get("state")
             .and_then(Value::as_str)
-            .and_then(lifecycle::PrState::from_wire),
+            .and_then(aidp_tickets::models::enums::pr_state::PrState::from_wire),
     })
 }
 
 /// `outputs.pr_url` on the `pr` stage of the stored run state.
 /// A prose convention only, so a miss is normal and never logged.
 fn read_pr_url_from_run_state(run_dir: &Path) -> Option<lifecycle::PrInfo> {
-    let state = crate::runs::read_run_state(run_dir)?;
+    let state = aidp_gateway_sessions::runs::read_run_state(run_dir)?;
     let pr_stage = state.stages.iter().find(|stage| stage.name == "pr")?;
     let url = pr_stage
         .outputs
@@ -648,7 +655,7 @@ fn json_value_to_pr_info(v: &Value) -> lifecycle::PrInfo {
         state: v
             .get("state")
             .and_then(Value::as_str)
-            .and_then(lifecycle::PrState::from_wire),
+            .and_then(aidp_tickets::models::enums::pr_state::PrState::from_wire),
     }
 }
 
@@ -678,7 +685,7 @@ fn parse_stage_from_question_text(data: &Value) -> Option<String> {
 /// The wire slug a skipped launch reports: a dispatcher, plan or slot-ceiling reason.
 /// It is never re-derived; it is whatever the originating type already spells.
 enum SkipReasonWire {
-    Dispatcher(aidp_tickets::models::enums::LaunchFailure),
+    Dispatcher(aidp_tickets::models::enums::launch_failure::LaunchFailure),
     Plan(plan::PlanSkipReason),
     Other(String),
 }
@@ -693,8 +700,8 @@ impl fmt::Display for SkipReasonWire {
     }
 }
 
-impl From<aidp_tickets::models::enums::LaunchFailure> for SkipReasonWire {
-    fn from(reason: aidp_tickets::models::enums::LaunchFailure) -> Self {
+impl From<aidp_tickets::models::enums::launch_failure::LaunchFailure> for SkipReasonWire {
+    fn from(reason: aidp_tickets::models::enums::launch_failure::LaunchFailure) -> Self {
         SkipReasonWire::Dispatcher(reason)
     }
 }
@@ -873,12 +880,14 @@ impl Dispatcher {
 
     /// Spawn the tick timer thread and the bus subscriber thread reacting to session events.
     /// The tick interval is re-read every cycle so a config edit needs no restart.
-    pub fn spawn(self: &Arc<Self>, shutdown: Arc<crate::shutdown::Shutdown>) {
+    pub fn spawn(self: &Arc<Self>, shutdown: Arc<aidp_gateway_base::shutdown::Shutdown>) {
         {
             let me = self.clone();
             let shutdown_tick = shutdown.clone();
             thread::spawn(move || {
-                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_TIMER);
+                let _loop_guard = aidp_gateway_base::threads::enter_loop(
+                    aidp_gateway_base::threads::DISPATCHER_TIMER,
+                );
                 loop {
                     if shutdown_tick.is_set() {
                         break;
@@ -887,9 +896,10 @@ impl Dispatcher {
                     if !shutdown_tick.sleep(StdDuration::from_secs(secs)) {
                         break;
                     }
-                    crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || {
-                        me.tick(TICK_REASON_TIMER)
-                    });
+                    aidp_gateway_base::threads::guarded(
+                        aidp_gateway_base::threads::DISPATCHER_TIMER,
+                        || me.tick(TICK_REASON_TIMER),
+                    );
                 }
             });
         }
@@ -897,11 +907,14 @@ impl Dispatcher {
             let me = self.clone();
             let shutdown_sweep = shutdown.clone();
             thread::spawn(move || {
-                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_SWEEP);
+                let _loop_guard = aidp_gateway_base::threads::enter_loop(
+                    aidp_gateway_base::threads::DISPATCHER_SWEEP,
+                );
                 loop {
-                    crate::threads::guarded(crate::threads::DISPATCHER_SWEEP, || {
-                        me.sweep_worktrees()
-                    });
+                    aidp_gateway_base::threads::guarded(
+                        aidp_gateway_base::threads::DISPATCHER_SWEEP,
+                        || me.sweep_worktrees(),
+                    );
                     if !shutdown_sweep.sleep(StdDuration::from_secs(SWEEP_INTERVAL_SECS)) {
                         break;
                     }
@@ -912,11 +925,14 @@ impl Dispatcher {
             let me = self.clone();
             let shutdown_quota = shutdown.clone();
             thread::spawn(move || {
-                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_QUOTA);
+                let _loop_guard = aidp_gateway_base::threads::enter_loop(
+                    aidp_gateway_base::threads::DISPATCHER_QUOTA,
+                );
                 loop {
-                    crate::threads::guarded(crate::threads::DISPATCHER_QUOTA, || {
-                        me.feed_subscription_quota()
-                    });
+                    aidp_gateway_base::threads::guarded(
+                        aidp_gateway_base::threads::DISPATCHER_QUOTA,
+                        || me.feed_subscription_quota(),
+                    );
                     if !shutdown_quota.sleep(StdDuration::from_secs(SUBSCRIPTION_QUOTA_SECS)) {
                         break;
                     }
@@ -928,14 +944,17 @@ impl Dispatcher {
             let shutdown_bus = shutdown;
             let rx = self.bus.subscribe();
             thread::spawn(move || {
-                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_BUS);
+                let _loop_guard = aidp_gateway_base::threads::enter_loop(
+                    aidp_gateway_base::threads::DISPATCHER_BUS,
+                );
                 for ev in rx.iter() {
                     if shutdown_bus.is_set() {
                         break;
                     }
-                    crate::threads::guarded(crate::threads::DISPATCHER_BUS, || {
-                        me.on_bus_event(&ev)
-                    });
+                    aidp_gateway_base::threads::guarded(
+                        aidp_gateway_base::threads::DISPATCHER_BUS,
+                        || me.on_bus_event(&ev),
+                    );
                 }
             });
         }
@@ -1187,15 +1206,15 @@ impl Dispatcher {
 
         let catalog = self.catalog();
         let (holders, mut manual_warnings, lanes) = self.lane_load(store, &candidates);
-        let mut dispatch_plan = plan::plan_with_lanes(
-            &candidates,
-            &running_slots,
-            &verdict,
-            &catalog,
-            &store.config().dispatcher,
-            &holders,
-            &lanes,
-        );
+        let mut dispatch_plan = plan::plan(&PlanInputs {
+            candidates: &candidates,
+            running: &running_slots,
+            budget: &verdict,
+            templates: &catalog,
+            cfg: &store.config().dispatcher,
+            worktree_holders: Some(&holders),
+            lanes: Some(&lanes),
+        });
         dispatch_plan.skipped.extend(
             flow_owned
                 .into_iter()
@@ -1664,7 +1683,7 @@ impl Dispatcher {
             Err(e) => {
                 error!("forced start: cannot re-read ticket {key}: {e}");
                 return ForcedLaunch::without_session(skipped(
-                    aidp_tickets::models::enums::LaunchFailure::Vanished,
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::Vanished,
                 ));
             }
         };
@@ -1884,7 +1903,7 @@ impl Dispatcher {
 
         let forced = if lane_full {
             ForcedLaunch::without_session(skipped(
-                aidp_tickets::models::enums::LaunchFailure::NoSlot,
+                aidp_tickets::models::enums::launch_failure::LaunchFailure::NoSlot,
             ))
         } else {
             self.run_forced_launch(store, key, FORCED_OVER_PAUSE_REASON)
@@ -1926,7 +1945,7 @@ impl Dispatcher {
     /// What occupies projects and slots: the live sessions and the dispatcher's native runs.
     fn running_slots(
         &self,
-        records: &[crate::sessions::SessionRecord],
+        records: &[aidp_gateway_base::models::session_record::SessionRecord],
         native_runs: &[NativeRunView],
     ) -> Vec<plan::RunningSlot> {
         let slot = |project: &str, origin: &Origin, started_at: &str, cwd: &str| {
@@ -1968,7 +1987,7 @@ impl Dispatcher {
 
     fn running_entries_from(
         &self,
-        running_records: &[crate::sessions::SessionRecord],
+        running_records: &[aidp_gateway_base::models::session_record::SessionRecord],
         native_runs: &[NativeRunView],
     ) -> Vec<RunningEntry> {
         // A launch warning stays on its entry for as long as the launch runs.
@@ -2051,7 +2070,7 @@ impl Dispatcher {
 
         let info = self.sessions.rate_limit();
         let live = info.as_ref().map(|info| {
-            let window = |w: &crate::sessions::RateLimitWindow| LiveWindow {
+            let window = |w: &aidp_agents::models::rate_limit_window::RateLimitWindow| LiveWindow {
                 utilization: w.utilization,
                 resets_at: iso_of_millis(w.resets_at * 1000),
                 level: aidp_api_types::UsageLevel::of_used(w.utilization),
@@ -2093,8 +2112,8 @@ impl Dispatcher {
             anyhow::bail!("cannot change the pause state: no vault configured");
         };
         if let Some(error) = aidp_tickets::config::config_error(vault) {
-            return Err(crate::models::ApiRefusal {
-                status: crate::models::enums::ApiStatus::Conflict,
+            return Err(aidp_gateway_base::models::api_refusal::ApiRefusal {
+                status: aidp_gateway_base::models::enums::api_status::ApiStatus::Conflict,
                 message: format!(
                     "cannot change the pause state, the file is left untouched: {error}"
                 ),
@@ -2108,12 +2127,12 @@ impl Dispatcher {
             return Ok(paused);
         }
         cfg.dispatcher.paused = paused;
-        let path = aidp_tickets::config::config_file(vault)?;
+        let path = aidp_tickets::state_access::config_file(vault)?;
         let text = match patched_paused_text(&path, paused) {
             Some(text) => text,
             None => serde_yaml::to_string(&cfg)?,
         };
-        crate::store::write_text(&path, &text)?;
+        aidp_gateway_base::store::write_text(&path, &text)?;
         apply_pause(&mut lock(&self.state), paused);
         let event = DispatcherPausedChangedEvent {
             paused,
@@ -2147,9 +2166,12 @@ impl Dispatcher {
         TICKET_BRANCH_PREFIXES
             .iter()
             .find_map(|prefix| {
-                crate::changes::pr_for_branch(Path::new(cwd), &format!("{prefix}{key}"))
-                    .ok()
-                    .flatten()
+                aidp_gateway_sessions::changes::pr_for_branch(
+                    Path::new(cwd),
+                    &format!("{prefix}{key}"),
+                )
+                .ok()
+                .flatten()
             })
             .map(|v| json_value_to_pr_info(&v))
     }
@@ -2200,7 +2222,9 @@ impl Dispatcher {
         }
 
         if self.native_workspace_busy(&project.path, &l.key) {
-            return skipped(aidp_tickets::models::enums::LaunchFailure::WorkspaceBusy);
+            return skipped(
+                aidp_tickets::models::enums::launch_failure::LaunchFailure::WorkspaceBusy,
+            );
         }
 
         let ticket = match self.queue_ticket(store, l, reason) {
@@ -2252,25 +2276,25 @@ impl Dispatcher {
         store: &TicketStore,
         l: &plan::Launch,
         plan_updated_at: &HashMap<String, DateTime<Utc>>,
-    ) -> Result<(String, crate::projects::Project), LaunchAttemptOutcome> {
+    ) -> Result<(String, aidp_gateway_sessions::projects::Project), LaunchAttemptOutcome> {
         let (ticket, body, _extra) = match store.get(&l.key) {
             Ok(v) => v,
             Err(e) => {
                 error!("cannot re-read ticket {}: {e}", l.key);
                 return Err(skipped(
-                    aidp_tickets::models::enums::LaunchFailure::Vanished,
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::Vanished,
                 ));
             }
         };
         if plan_updated_at.get(&l.key) != Some(&ticket.updated) {
             return Err(skipped(
-                aidp_tickets::models::enums::LaunchFailure::ChangedSincePlan,
+                aidp_tickets::models::enums::launch_failure::LaunchFailure::ChangedSincePlan,
             ));
         }
 
         let Some(project) = self.projects.get(&l.service) else {
             return Err(skipped_with_detail(
-                aidp_tickets::models::enums::LaunchFailure::NeedsRouting,
+                aidp_tickets::models::enums::launch_failure::LaunchFailure::NeedsRouting,
                 format!(
                     "no project named `{}` — run `aidp ticket route {} <service>`",
                     l.service, l.key
@@ -2303,13 +2327,13 @@ impl Dispatcher {
             Ok((_, Err(e))) => {
                 error!("cannot queue {}: {e}", l.key);
                 return Err(skipped(
-                    aidp_tickets::models::enums::LaunchFailure::IllegalTransition,
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::IllegalTransition,
                 ));
             }
             Err(e) => {
                 error!("cannot save {} as queued: {e}", l.key);
                 return Err(skipped(
-                    aidp_tickets::models::enums::LaunchFailure::SaveFailed,
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::SaveFailed,
                 ));
             }
         };
@@ -2355,14 +2379,16 @@ impl Dispatcher {
             Ok(None) => {}
             Err(e) => error!("cannot save {key} after queue-race: {e}"),
         }
-        skipped(aidp_tickets::models::enums::LaunchFailure::QueueRace)
+        skipped(aidp_tickets::models::enums::launch_failure::LaunchFailure::QueueRace)
     }
 
     /// Starts the routed flow of the ticket instead of a session, then moves it to `in-progress`.
     /// A ticket with an active flow run is skipped, never started twice.
     fn start_delivery_flow(&self, store: &TicketStore, l: &plan::Launch) -> LaunchAttemptOutcome {
         let Some(engine) = lock(&self.flows).clone() else {
-            return skipped(aidp_tickets::models::enums::LaunchFailure::FlowUnavailable);
+            return skipped(
+                aidp_tickets::models::enums::launch_failure::LaunchFailure::FlowUnavailable,
+            );
         };
         let Some(flow) = l.flow.as_deref() else {
             let reason = plan::PlanSkipReason::NoFlow;
@@ -2372,7 +2398,7 @@ impl Dispatcher {
             };
         };
         let Ok((ticket, _, _)) = store.get(&l.key) else {
-            return skipped(aidp_tickets::models::enums::LaunchFailure::Vanished);
+            return skipped(aidp_tickets::models::enums::launch_failure::LaunchFailure::Vanished);
         };
         let ticket_value = match serde_json::to_value(&ticket) {
             Ok(value) => value,
@@ -2382,7 +2408,7 @@ impl Dispatcher {
             Ok(state) => self.record_flow_started(store, l, &state.def.id),
             Err(e) => match FlowEngineError::of(&e) {
                 Some(FlowEngineError::Conflict { .. }) => {
-                    skipped(aidp_tickets::models::enums::LaunchFailure::FlowActive)
+                    skipped(aidp_tickets::models::enums::launch_failure::LaunchFailure::FlowActive)
                 }
                 _ => {
                     error!("flow start failed for {}: {e}", l.key);
@@ -2429,8 +2455,13 @@ impl Dispatcher {
                 warn!("cannot start {} under a flow: {e}", l.key);
                 return LaunchAttemptOutcome::Launched(flow_ref);
             }
-            Err(e) if e.downcast_ref::<aidp_core::DomainError>().is_some() => {
-                return skipped(aidp_tickets::models::enums::LaunchFailure::Vanished);
+            Err(e)
+                if e.downcast_ref::<aidp_core::domain_error::DomainError>()
+                    .is_some() =>
+            {
+                return skipped(
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::Vanished,
+                );
             }
             Err(e) => {
                 error!("cannot save {} as flow-started: {e}", l.key);
@@ -2467,7 +2498,7 @@ impl Dispatcher {
             return false;
         };
         let repo = aidp_core::vault::repo_segment(Path::new(project_path));
-        let workspace = crate::flows::lock::workspace_key(vault, &repo, key);
+        let workspace = aidp_gateway_flows::flows::lock::workspace_key(vault, &repo, key);
         self.sessions.is_workspace_busy(&workspace)
             || launcher.native().list().iter().any(|view| {
                 is_live_native(view.status) && view.request.ticket.as_deref() == Some(key)
@@ -2482,7 +2513,10 @@ impl Dispatcher {
         session_id: &str,
         run_id: Option<String>,
     ) -> LaunchAttemptOutcome {
-        tracing::Span::current().record(crate::observability::FIELD_SESSION_ID, session_id);
+        tracing::Span::current().record(
+            aidp_gateway_base::observability::FIELD_SESSION_ID,
+            session_id,
+        );
         info!(ticket_key = %l.key, session_id = %session_id, "session launched");
         match store.update(&l.key, |ticket, _, _| {
             Ok(lifecycle::on_started(
@@ -2516,7 +2550,9 @@ impl Dispatcher {
             .as_ref()
             .and_then(|launcher| launcher.native().get(run_id))
             .map(|view| view.run_dir)
-            .or_else(|| crate::runs::resolve_run(cwd, Some(run_id)).map(|run| run.run_dir))
+            .or_else(|| {
+                aidp_gateway_sessions::runs::resolve_run(cwd, Some(run_id)).map(|run| run.run_dir)
+            })
     }
 
     /// Ends the `in-progress` tickets whose native run stopped, with the PR the run opened.
@@ -2597,7 +2633,7 @@ impl Dispatcher {
                 }
                 warn!("cannot check the pull requests of {key}: {}", e.detail());
                 return Some(skipped_with_detail(
-                    aidp_tickets::models::enums::LaunchFailure::PrCheckFailed,
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::PrCheckFailed,
                     e.detail(),
                 ));
             }
@@ -2619,7 +2655,7 @@ impl Dispatcher {
             Err(e) => {
                 error!("cannot save {key} after adoption: {e}");
                 return Some(skipped(
-                    aidp_tickets::models::enums::LaunchFailure::SaveFailed,
+                    aidp_tickets::models::enums::launch_failure::LaunchFailure::SaveFailed,
                 ));
             }
         };
@@ -2770,7 +2806,7 @@ impl Dispatcher {
             };
             let references = merge_probe_references(&candidate.key, recorded_number, flow_owned);
             let Some(view) = first_pr_view(&references, |reference| {
-                crate::changes::pr_for_branch(Path::new(&project.path), reference)
+                aidp_gateway_sessions::changes::pr_for_branch(Path::new(&project.path), reference)
                     .ok()
                     .flatten()
             }) else {
@@ -2780,7 +2816,10 @@ impl Dispatcher {
                 continue;
             };
             if flow_owned {
-                if matches!(pr_state, lifecycle::PrState::Merged) {
+                if matches!(
+                    pr_state,
+                    aidp_tickets::models::enums::pr_state::PrState::Merged
+                ) {
                     self.feed_flow_merge(&candidate, &view);
                 }
                 continue;
@@ -2804,12 +2843,16 @@ impl Dispatcher {
             emit_ticket_status(&self.bus, &ticket.key, ticket.status.as_str());
             if matches!(
                 pr_state,
-                lifecycle::PrState::Merged | lifecycle::PrState::Closed
+                aidp_tickets::models::enums::pr_state::PrState::Merged
+                    | aidp_tickets::models::enums::pr_state::PrState::Closed
             ) {
                 let head = PrHead::deserialize(&view).unwrap_or_default();
-                let merged_oid = matches!(pr_state, lifecycle::PrState::Merged)
-                    .then_some(head.head_ref_oid.as_deref())
-                    .flatten();
+                let merged_oid = matches!(
+                    pr_state,
+                    aidp_tickets::models::enums::pr_state::PrState::Merged
+                )
+                .then_some(head.head_ref_oid.as_deref())
+                .flatten();
                 self.remove_ticket_worktree(&ticket.key, &ticket.service, merged_oid);
             }
         }
@@ -2920,7 +2963,7 @@ impl Dispatcher {
         }
         let merged_oid = if rule == ReleaseRule::MergedOid {
             self.projects.get(&ticket.service).and_then(|project| {
-                crate::changes::merged_pr_oid(
+                aidp_gateway_sessions::changes::merged_pr_oid(
                     Path::new(&project.path),
                     &worktrees::branch_for(&ticket.key),
                 )
@@ -3006,7 +3049,7 @@ impl Dispatcher {
         let merged_by_project: HashMap<String, Vec<(String, String)>> = projects
             .iter()
             .map(|project| {
-                let merged = crate::changes::merged_prs(Path::new(&project.path));
+                let merged = aidp_gateway_sessions::changes::merged_prs(Path::new(&project.path));
                 (project.id.clone(), merged)
             })
             .collect();
@@ -3125,7 +3168,7 @@ impl Dispatcher {
     /// True on a rejected snapshot of its provider, a `rate_limit_patterns` text, or a non-zero exit at 5h saturation.
     fn session_looks_rate_limited(
         &self,
-        rec: &crate::sessions::SessionRecord,
+        rec: &aidp_gateway_base::models::session_record::SessionRecord,
         budget_cfg: &aidp_tickets::config::BudgetConfig,
     ) -> bool {
         let snap = match rec.provider.as_deref() {
@@ -3171,18 +3214,19 @@ impl Dispatcher {
         &self,
         store: &TicketStore,
         ticket: &aidp_tickets::model::Ticket,
-        rec: &crate::sessions::SessionRecord,
+        rec: &aidp_gateway_base::models::session_record::SessionRecord,
     ) {
         let budget_cfg = &store.config().budget;
         if !budget_cfg.learn {
             return;
         }
-        let on_shared_account = |record: &crate::sessions::SessionRecord| {
-            record.provider.as_deref().is_none_or(|provider| {
-                self.sessions.provider_on_subscription(provider)
-                    && !self.sessions.provider_is_isolated_subscription(provider)
-            })
-        };
+        let on_shared_account =
+            |record: &aidp_gateway_base::models::session_record::SessionRecord| {
+                record.provider.as_deref().is_none_or(|provider| {
+                    self.sessions.provider_on_subscription(provider)
+                        && !self.sessions.provider_is_isolated_subscription(provider)
+                })
+            };
         if !on_shared_account(rec) {
             return;
         }
@@ -3282,10 +3326,11 @@ impl Dispatcher {
         }
 
         let run_dir =
-            crate::runs::resolve_run(&rec.cwd, rec.workflow_run_id.as_deref()).map(|r| r.run_dir);
+            aidp_gateway_sessions::runs::resolve_run(&rec.cwd, rec.workflow_run_id.as_deref())
+                .map(|r| r.run_dir);
         let stage = run_dir
             .as_deref()
-            .and_then(crate::runs::pending_gate_stage)
+            .and_then(aidp_gateway_sessions::runs::pending_gate_stage)
             .or_else(|| parse_stage_from_question_text(data))
             .unwrap_or_else(|| "?".to_string());
 

@@ -2,8 +2,8 @@ use super::run_loader::load_run;
 use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::{RunSummaryCounts, RunSummaryEnvelope, RunSummaryStage};
-use aidp_core::run::RunState;
-use aidp_core::run::StageStatus;
+use aidp_core::models::run_state::RunState;
+use aidp_core::models::run_state::StageStatus;
 use aidp_core::Format;
 use std::path::PathBuf;
 

@@ -1,64 +1,72 @@
 //! Sessions: each pipeline execution is a headless agent process run by an `AgentProvider`.
 //! Records persist across restarts; a session found `running` at boot is marked `orphaned`.
 
-use crate::bus::Bus;
-use crate::ids::new_id;
-use crate::models::constants::bus_events::{
-    SESSION_ANSWERED_EVENT, SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT,
-    WORKTREE_REMOVE_FAILED_EVENT,
-};
-use crate::models::constants::engine::{ENGINE_PROMPT, ENGINE_WORKFLOW};
 use crate::models::constants::hosted_permission;
-use crate::models::constants::http_api::SESSION_NOT_FOUND;
-use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::session_log::SESSIONS_LOG_TARGET;
-use crate::models::constants::session_sql::{
-    DEFAULT_SEARCH_LIMIT, EVENTS_FILE_SUFFIX, SESSION_PURGE_BATCH,
+use crate::models::enums::session_profile::SessionProfile;
+use crate::models::enums::{
+    session_effect::SessionEffect, session_event::SessionEvent, session_reject::SessionReject,
 };
-use crate::models::enums::dequeue_reason::DequeueReason;
-pub use crate::models::enums::OriginKind;
-#[cfg(test)]
-use crate::models::enums::SessionKind;
-use crate::models::enums::SessionProfile;
-use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{PermissionMode, SessionStatus};
-use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
 use crate::models::launch_provider::LaunchProvider;
-use crate::models::queued_launch::QueuedLaunch;
 use crate::models::routing_state::RoutingState;
-use crate::models::SessionMachineState;
-use crate::models::SessionQuery;
-use crate::models::Workspace;
-use crate::models::{
-    ApiRefusal, EventCursor, LogSessionEvent, ProjectRef, UserMessageEvent, WorkspaceRequest,
-};
-use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
-use crate::paths::skill_root;
+use crate::models::session_machine_state::SessionMachineState;
+use crate::models::{log_session_event::LogSessionEvent, user_message_event::UserMessageEvent};
 use crate::projects::Projects;
 use crate::queue::{Admission, WriterLane};
 use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
-use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
-use crate::time::{now_iso, now_ms};
 use crate::workspace_resolver::project_workspace;
 use crate::worktrees;
 use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::models::constants::child_process::INPUT_CLOSED_MESSAGE;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::session_event::{question_event, session_event, split_images};
 use aidp_agents::{
-    resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentImage, AgentProvider,
-    AgentSpec, ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
+    models::{agent_spec::AgentSpec, enums::agent_error::AgentError},
+    routing::resolve_screened,
+    AgentAnswer, AgentControl, AgentEvent, AgentImage, AgentProvider, ExitReason, ProvidersConfig,
+    ResolveRequest, RouteKind, RouteRequest,
 };
 use aidp_core::models::constants::run_inputs::INPUT_FEATURE;
 use aidp_core::models::enums::{AgentRole, EffortLevel};
 use aidp_core::process_runner::ProcessRunner;
+use aidp_core::skills::skill_root;
 #[cfg(test)]
-use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
+use aidp_core::{models::process::ProcessSpec, process_runner::SpawnedChild};
 use aidp_fsm::Machine;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::ids::new_id;
+use aidp_gateway_base::models::constants::bus_events::{
+    SESSION_ANSWERED_EVENT, SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT,
+    WORKTREE_REMOVE_FAILED_EVENT,
+};
+use aidp_gateway_base::models::constants::engine::{ENGINE_PROMPT, ENGINE_WORKFLOW};
+use aidp_gateway_base::models::constants::http_api::SESSION_NOT_FOUND;
+use aidp_gateway_base::models::constants::pr_workspace_holder::{
+    HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE,
+};
+use aidp_gateway_base::models::constants::session_sql::{
+    DEFAULT_SEARCH_LIMIT, EVENTS_FILE_SUFFIX, SESSION_PURGE_BATCH,
+};
+use aidp_gateway_base::models::enums::dequeue_reason::DequeueReason;
+#[cfg(test)]
+use aidp_gateway_base::models::enums::session_kind::SessionKind;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_query::SessionQuery;
+use aidp_gateway_base::models::workspace::Workspace;
+use aidp_gateway_base::models::{
+    api_refusal::ApiRefusal, event_cursor::EventCursor, project_ref::ProjectRef,
+    workspace_request::WorkspaceRequest,
+};
+use aidp_gateway_base::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
+use aidp_gateway_base::store::{ensure_dir, read_jsonl, read_jsonl_page};
+use aidp_gateway_base::time::{now_iso, now_ms};
 use aidp_util::env::{AUTO_APPROVE_GATES_ENV, MAX_CHAIN_DEPTH_ENV, SKILL_ROOT_ENV};
 use aidp_util::sync::lock;
 use anyhow::{anyhow, bail, Context};
@@ -81,8 +89,6 @@ const ATTACHMENTS_FIELD: &str = "attachments";
 const MISSING_RESUME_ID_MESSAGE: &str = "resumeFrom is required when external is true";
 /// Bus event published once a ticket worktree is ready for a session.
 pub const EVENT_WORKTREE_CREATED: &str = "worktree.created";
-/// Environment entry naming the only branch an autonomous session may push to.
-pub const ALLOWED_PUSH_BRANCH_ENV: &str = aidp_util::env::ALLOWED_PUSH_BRANCH_ENV;
 /// Launch warning when a worktree was requested but no vault is configured.
 pub const WARNING_WORKTREE_NO_VAULT: &str = "worktree-unavailable: no vault";
 /// Joins the parts of a model id such as `auto:smart`.
@@ -117,11 +123,7 @@ pub(crate) const QUEUED_SESSION_GONE: &str = "queued session is no longer waitin
 const QUEUE_ROW_UNUSABLE: &str = "the queued launch has no usable replay data";
 const LAUNCH_NOT_SAVED: &str = "the session launch could not be saved";
 
-pub use crate::models::{
-    Launch, Origin, PendingQuestion, RateLimitInfo, SessionRecord, StartRequest, TokenTotals,
-    WorktreeRefused,
-};
-pub use aidp_agents::RateLimitWindow;
+use aidp_gateway_base::models::{rate_limit_info::RateLimitInfo, session_record::SessionRecord};
 
 /// Gate names an HTTP caller of `POST /api/sessions` may self-approve via `auto_approve_gates`.
 /// Enforced in `http.rs` only; trusted in-process callers may pass the `*` wildcard.
@@ -135,7 +137,7 @@ struct Live {
     held: Mutex<Vec<(String, Vec<AgentImage>)>>,
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<Arc<dyn AgentControl>>>,
-    events: Mutex<crate::models::EventWindow>,
+    events: Mutex<crate::models::event_window::EventWindow>,
     open_subagents: Mutex<HashMap<String, usize>>,
     log: Mutex<crate::models::event_log::EventLog>,
     last_turn_error: AtomicBool,
@@ -167,7 +169,7 @@ pub struct SessionManager {
     index: Mutex<HashMap<String, Arc<SessionRecord>>>,
     /// One lock per session id with a transition in flight, so SQLite work runs outside `index`.
     id_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    database: Arc<aidp_state::StateDb>,
+    database: Arc<aidp_state::db::StateDb>,
     live: Mutex<HashMap<String, Arc<Live>>>,
     bus: Arc<Bus>,
     projects: Arc<Projects>,
@@ -253,9 +255,9 @@ mod session_agent_events;
 use session_agent_events::agent_answers;
 
 /// The state database of `state_dir`; an error naming the file when it cannot be opened.
-fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
-    let file = aidp_state::db_path(state_dir);
-    aidp_state::StateDb::shared(&file).with_context(|| {
+fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::db::StateDb>> {
+    let file = aidp_state::paths::db_path(state_dir);
+    aidp_state::db::StateDb::shared(&file).with_context(|| {
         format!(
             "the state database {} cannot be opened: sessions would not persist",
             file.display()
@@ -443,14 +445,18 @@ impl SessionManager {
 
     /// Drops the prompt, inputs, journal and event file of unpinned sessions that ended over `gateway.detail_retention_days` ago (`0`: none); the summary row stays. Bounded to `SESSION_PURGE_BATCH` per call, returns how many.
     pub fn purge_old_details(&self) -> usize {
-        let Some(cutoff) = crate::retention::detail_cutoff() else {
+        let Some(cutoff) = aidp_gateway_base::retention::detail_cutoff() else {
             return 0;
         };
         let cutoff = aidp_util::time::iso_millis(cutoff);
         match crate::session_db::purge_details(&self.database, &cutoff, SESSION_PURGE_BATCH) {
             Ok(ids) => {
                 for id in &ids {
-                    crate::purge_paths::remove_file(&self.events_file(id), id, EVENTS_FILE_SUFFIX);
+                    aidp_gateway_base::purge_paths::remove_file(
+                        &self.events_file(id),
+                        id,
+                        EVENTS_FILE_SUFFIX,
+                    );
                     self.remove_attachments(id);
                 }
                 if !ids.is_empty() {
@@ -467,7 +473,7 @@ impl SessionManager {
 
     /// Drops the lines of the routing decision log older than `gateway.detail_retention_days` (`0`: none) and the oldest beyond the size bound; returns how many went.
     pub fn purge_routing_log(&self) -> usize {
-        let cutoff = crate::retention::detail_cutoff().map(aidp_util::time::iso_millis);
+        let cutoff = aidp_gateway_base::retention::detail_cutoff().map(aidp_util::time::iso_millis);
         crate::routing::prune_decisions(&self.state_dir, cutoff.as_deref())
     }
 }

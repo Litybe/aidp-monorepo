@@ -2,15 +2,17 @@
 //! `GET /api/runs/:id/files` lists them, `GET /api/runs/:id/files/*path` serves one.
 //! Every path is confined to the run directory; symbolic links are never followed.
 
-use crate::models::constants::http_api::{NO_FILE, NO_RUN, RUNS_SEGMENT, TOO_LARGE};
-use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_TOO_LARGE};
 use crate::models::constants::routes::MIME_MARKDOWN;
 use crate::models::constants::routes::MIME_PLAIN;
-use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT, SEGMENT_SEPARATOR};
 use crate::models::static_file::StaticFile;
-use crate::native_runs::NativeRunManager;
 use crate::static_ui::{decode_segments, mime_for};
+use aidp_gateway_base::models::constants::http_api::{NO_FILE, NO_RUN, RUNS_SEGMENT, TOO_LARGE};
+use aidp_gateway_base::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_TOO_LARGE};
+use aidp_gateway_base::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::models::constants::static_ui::{
+    CACHE_REVALIDATE, MIME_DEFAULT, SEGMENT_SEPARATOR,
+};
+use aidp_gateway_runs::native_runs::NativeRunManager;
 use aidp_util::confined_file::confined_file;
 use serde::Serialize;
 use std::path::{Path, PathBuf};

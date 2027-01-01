@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use aidp_agents::{
-    ProviderEntry, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaGroup, QuotaReport,
-    QuotaSubscription, QuotaUsage, QuotaWindow, RateLimitWindow, UsageLevel,
+    models::rate_limit_window::RateLimitWindow, ProviderEntry, ProviderQuota, ProviderRunner,
+    ProvidersConfig, QuotaGroup, QuotaReport, QuotaSubscription, QuotaUsage, QuotaWindow,
 };
+use aidp_api_types::UsageLevel;
 
 use super::evaluate_provider_quotas;
 use crate::models::constants::quota_eval::WINDOW_MONTHLY;

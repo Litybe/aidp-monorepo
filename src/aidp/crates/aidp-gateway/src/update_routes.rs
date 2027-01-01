@@ -2,10 +2,15 @@
 
 use crate::app_state::{shutdown_peer_allowed, App};
 use crate::models::constants::update::*;
-use crate::models::ApiError;
-use crate::path_segments::api_segments;
 use crate::update::is_idle;
 use aidp_api_types::models::update_apply_request::UpdateApplyRequest;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::http_status::STATUS_ACCEPTED;
+use aidp_gateway_base::models::constants::http_status::STATUS_BAD_REQUEST;
+use aidp_gateway_base::models::constants::http_status::STATUS_CONFLICT;
+use aidp_gateway_base::models::constants::http_status::STATUS_FORBIDDEN;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::path_segments::api_segments;
 use serde_json::{json, Value};
 use tiny_http::Method;
 

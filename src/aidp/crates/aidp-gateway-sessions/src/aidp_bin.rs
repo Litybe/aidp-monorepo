@@ -1,8 +1,8 @@
 //! Environment a gateway-launched `claude` child needs to resolve the
 //! `aidp` binary without depending on the inherited PATH.
 
-use aidp_core::DomainError;
-pub use aidp_util::env::AIDP_BIN_ENV;
+use aidp_core::domain_error::DomainError;
+use aidp_util::env::AIDP_BIN_ENV;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};

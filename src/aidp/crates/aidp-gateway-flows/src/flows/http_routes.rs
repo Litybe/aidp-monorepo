@@ -1,22 +1,23 @@
 //! HTTP handlers of the ticket flow routes. [`handle`] answers every
 //! `/api/flows` request and returns `None` for any other path.
 
-use super::{FlowEngine, FlowEngineError};
+use super::FlowEngine;
 use crate::models::constants::flow_external::AGENT_ID_PREFIX;
 use crate::models::constants::flow_manual::{BODY_PUBLISH, INVALID_PUBLISH};
-use crate::models::constants::http_api::{
+use crate::models::step_reject_request::StepRejectRequest;
+use aidp_flows::ManualRequest;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::http_api::{
     FLOWS_SEGMENT, QUERY_SERVICE, QUERY_STATUS, RESULT_SEGMENT,
 };
-use crate::models::constants::http_status::STATUS_CREATED;
-pub use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::enums::ApiStatus;
-pub use crate::models::enums::FlowVerb;
-use crate::models::error_body::ErrorBody;
-use crate::models::step_reject_request::StepRejectRequest;
-use crate::models::ApiError;
-pub use crate::models::FlowReply;
-use aidp_core::models::enums::HasErrorKind;
-use aidp_flows::ManualRequest;
+use aidp_gateway_base::models::constants::http_status::STATUS_CREATED;
+use aidp_gateway_base::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::flow_verb::FlowVerb;
+use aidp_gateway_base::models::error_body::ErrorBody;
+use aidp_gateway_base::models::flow_reply::FlowReply;
+use aidp_util::error_kind::HasErrorKind;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -101,7 +102,7 @@ fn start(engine: &Arc<FlowEngine>, body: &Value) -> FlowReply {
 /// Starts `request` and answers `201` with the run.
 pub(super) fn start_reply(
     engine: &Arc<FlowEngine>,
-    request: crate::models::TicketFlowRequest,
+    request: aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest,
 ) -> FlowReply {
     let result = engine
         .start_request(request)
@@ -264,7 +265,9 @@ fn agent_reply<T: serde::Serialize>(result: anyhow::Result<T>) -> FlowReply {
 }
 
 fn agent_result(engine: &FlowEngine, key: &str, job_id: &str, body: &Value) -> FlowReply {
-    match serde_json::from_value::<crate::models::agent_job_result::AgentJobResult>(body.clone()) {
+    match serde_json::from_value::<aidp_gateway_base::models::agent_job_result::AgentJobResult>(
+        body.clone(),
+    ) {
         Ok(result) => agent_reply(engine.agent_result(key, job_id, &result)),
         Err(error) => bad_request(&error.to_string()),
     }
@@ -317,7 +320,7 @@ pub fn handle(
     body: &Value,
 ) -> Option<FlowReply> {
     let trimmed = path.strip_prefix(API_PREFIX)?.trim_matches('/');
-    let decoded = crate::path_segments::split(trimmed);
+    let decoded = aidp_gateway_base::path_segments::split(trimmed);
     let segments: Vec<&str> = decoded.iter().map(String::as_str).collect();
     if segments.first() != Some(&FLOWS_SEGMENT) {
         return None;

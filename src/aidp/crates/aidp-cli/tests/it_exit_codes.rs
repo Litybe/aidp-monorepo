@@ -9,7 +9,7 @@
 //! `aidp_core::ExitStatus::<variant>.code()` rather than a bare literal.
 
 use crate::common;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use common::*;
 use serde_json::json;
 use std::fs;
@@ -347,7 +347,7 @@ fn help_and_version_exit_success() {
 }
 
 /// Seeds a run from the `t05-minimal.yaml` fixture and returns its run_id.
-fn seed_t05_run(ws: &aidp_testkit::TempWorkspace) -> String {
+fn seed_t05_run(ws: &aidp_testkit::temp_workspace::TempWorkspace) -> String {
     let fixture_path = ws.child("t05-minimal.yaml");
     let fixture_src = crate_dir().join("tests/fixtures/t05-minimal.yaml");
     fs::copy(&fixture_src, &fixture_path).expect("Failed to copy fixture");

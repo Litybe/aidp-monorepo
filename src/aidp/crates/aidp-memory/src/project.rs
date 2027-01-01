@@ -1,8 +1,8 @@
 //! Project lookup: registered key or id, else a direct path.
 
 use crate::error::{MemoryError, Result};
-use crate::models::constants::paths::PROJECTS_FILE;
 use crate::models::project_ref::ProjectRef;
+use aidp_util::names::PROJECTS_FILE;
 use aidp_util::paths::{path_key, same_path};
 use aidp_util::text::read_text_file;
 use serde::Deserialize;

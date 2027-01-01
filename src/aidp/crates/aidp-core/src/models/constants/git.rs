@@ -1,7 +1,5 @@
 //! Program name and arguments passed to the `git` binary.
 
-pub use aidp_util::programs::GIT_PROGRAM;
-
 pub const GIT_DIR_FLAG: &str = "-C";
 pub const REV_PARSE: &str = "rev-parse";
 pub const HEAD_REF: &str = "HEAD";

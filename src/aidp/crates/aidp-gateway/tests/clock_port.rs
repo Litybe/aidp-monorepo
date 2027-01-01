@@ -1,5 +1,5 @@
 use aidp_core::clock::FixedClock;
-use aidp_gateway::time::{now_iso, now_iso_with, now_ms_with};
+use aidp_gateway_base::time::{now_iso, now_iso_with, now_ms_with};
 
 #[test]
 fn now_iso_parses_as_rfc3339() {

@@ -8,15 +8,6 @@ pub mod lane;
 pub mod repos;
 pub mod review_state;
 
-pub use bots::{accepts, is_bot};
-pub use config::{
-    load_config, load_config_from, load_config_or_degraded, load_config_or_warn, SquadConfigError,
-};
-pub use fetch::{me_login, squad_prs};
-pub use lane::{classify, pr_key};
-pub use repos::squad_repos;
-pub use review_state::my_review_state;
-
 #[cfg(test)]
 #[path = "../tests/unit/squad_test_support.rs"]
 pub(crate) mod test_support;

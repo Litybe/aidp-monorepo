@@ -1,5 +1,5 @@
 use crate::models::constants::limits::DEFAULT_CONTEXT_BUDGET;
-use crate::models::enums::{Domain, Route};
+use crate::models::enums::{domain::Domain, route::Route};
 
 /// What `MemoryManager::context` builds a block for.
 #[derive(Debug, Clone)]

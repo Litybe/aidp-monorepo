@@ -1,5 +1,6 @@
-use crate::models::{PrStatusSource, TicketLocator};
+use crate::models::PrStatusSource;
 use crate::prs::{handle_ticket_pr, PrStatusCache};
+use aidp_gateway_base::models::ticket_locator::TicketLocator;
 use aidp_integrations::pr::PrStatus;
 use std::sync::Arc;
 

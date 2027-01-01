@@ -8,7 +8,7 @@ use crate::models::enums::attention_signal_kind::AttentionSignalKind;
 use crate::models::pr_attention_file::PrAttentionFile;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::pr_attention::ATTENTION_FILE;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;

@@ -1,8 +1,5 @@
 //! Names the pricing grid is read through.
 
-/// Environment variable pointing at a pricing grid that replaces the embedded one.
-pub const MODEL_PRICES_ENV: &str = aidp_util::env::MODEL_PRICES_ENV;
-
 /// Pricing version reported when the grid failed to load.
 pub const UNKNOWN_PRICING_VERSION: &str = "unknown";
 

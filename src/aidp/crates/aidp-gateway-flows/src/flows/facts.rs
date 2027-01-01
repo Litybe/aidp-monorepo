@@ -1,15 +1,15 @@
 //! What a flow run knows about its ticket workspace and pull request: the values
 //! its actions' placeholders take when a step's `with` leaves them out.
 
-use crate::models::constants::flow_facts::{
+use crate::models::flow_pull_request::FlowPullRequest;
+use crate::models::pr_artifact::PrArtifact;
+use crate::models::pr_status_source::PrStatusSource;
+use aidp_flows::{machine::OUTPUT_REPORT, FlowState, StepState};
+use aidp_gateway_base::models::constants::flow_facts::{
     FACT_BODY, FACT_BRANCH, FACT_PR, FACT_PR_BODY, FACT_REPO, FACT_SHA, FACT_URL, OUTPUT_BRANCH,
     OUTPUT_PR_ACTION_FILE, OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, PR_FACTS, PR_FILE_BRANCH_KEYS,
     PR_FILE_NUMBER_KEYS, PR_FILE_REPO_KEYS, PR_FILE_SHA_KEYS, PR_FILE_URL_KEYS, STEP_BRANCH,
 };
-use crate::models::flow_pull_request::FlowPullRequest;
-use crate::models::pr_artifact::PrArtifact;
-use crate::models::pr_status_source::PrStatusSource;
-use aidp_flows::{FlowState, StepState, OUTPUT_REPORT};
 use aidp_integrations::pr::PrStatus;
 use aidp_util::pr_reference::pr_reference;
 use serde_json::{json, Value};

@@ -2,8 +2,11 @@
 
 use super::state::RunStore;
 use aidp_core::pipeline;
-use aidp_core::run::{self, RunState};
-use aidp_memory::{Embedder, KnowledgeContextProvider, SharedEmbedder};
+use aidp_core::{models::run_state::RunState, run};
+use aidp_memory::{
+    embedder::Embedder, models::shared_embedder::SharedEmbedder,
+    stage_context::KnowledgeContextProvider,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;

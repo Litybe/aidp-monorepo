@@ -3,15 +3,16 @@
 
 use crate::common::config;
 use crate::common::daemon::reply;
-use aidp_gateway::bus::Bus;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
 use aidp_gateway::provider_settings::replace;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;

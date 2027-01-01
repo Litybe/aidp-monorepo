@@ -1,10 +1,12 @@
 //! `GET /api/flows/:key/doctor` and `GET /api/doctor`: read only.
 
 use super::Doctor;
-use crate::flows::FlowEngine;
-use crate::models::constants::http_api::FLOWS_SEGMENT;
-use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_OK, STATUS_UNAVAILABLE};
-use crate::models::ApiError;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::http_api::FLOWS_SEGMENT;
+use aidp_gateway_base::models::constants::http_status::{
+    STATUS_NOT_FOUND, STATUS_OK, STATUS_UNAVAILABLE,
+};
+use aidp_gateway_flows::flows::FlowEngine;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tiny_http::Method;
@@ -22,7 +24,8 @@ pub fn handle(
     if *method != Method::Get {
         return None;
     }
-    let segments: Vec<String> = crate::path_segments::split(crate::path_segments::route_path(path));
+    let segments: Vec<String> =
+        aidp_gateway_base::path_segments::split(aidp_gateway_base::path_segments::route_path(path));
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let key = match segments.as_slice() {
         [DOCTOR_SEGMENT] => None,

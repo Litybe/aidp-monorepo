@@ -10,12 +10,16 @@ use crate::models::constants::diff::META_SUFFIX;
 use crate::models::constants::heartbeat::HEARTBEAT_STALE_SECONDS;
 use crate::models::constants::ready::{GIT_REV_PARSE, NUL_SEPARATOR};
 use crate::models::constants::sync::*;
-use crate::models::enums::{CheckoutRule, RefreshStatus, UnitySyncMode};
-use crate::models::{
-    ChangeClasses, CompileResult, EditorRefreshReport, UnitySyncReport, UnitySyncRequest,
-};
 use crate::ready::{heartbeat_is_fresh, read_heartbeat};
 use crate::refresh::{request_file, result_file};
+use crate::{
+    models::enums::{CheckoutRule, RefreshStatus},
+    UnitySyncMode,
+};
+use crate::{
+    models::{ChangeClasses, CompileResult},
+    EditorRefreshReport, UnitySyncReport, UnitySyncRequest,
+};
 use aidp_core::models::constants::git::{
     ADD, CHECKOUT, HEAD_REF, MESSAGE_FLAG, ORIGIN_REMOTE, PATH_SEPARATOR_ARG,
 };

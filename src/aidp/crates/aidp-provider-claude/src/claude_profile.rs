@@ -1,6 +1,6 @@
 //! The Claude rules of an autonomous session: deny list and push-branch rules.
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 
 use crate::models::constants::claude_profile::{
     ALLOW_PUSH_HEAD_PREFIX, ALLOW_PUSH_ORIGIN_PREFIX, ALLOW_PUSH_TRACKING, ASK_USER_QUESTION_TOOL,

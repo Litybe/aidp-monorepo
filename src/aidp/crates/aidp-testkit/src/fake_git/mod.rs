@@ -17,8 +17,11 @@ use aidp_core::models::constants::git::{
     WORKTREE_LINE_PREFIX,
 };
 use aidp_core::models::git::Commit;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::tool_client::ToolError;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 
 use crate::exit_status::exit_status;
 use crate::models::constants::fake_git as constants;

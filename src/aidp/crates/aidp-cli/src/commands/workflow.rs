@@ -110,7 +110,7 @@ fn mark_run_in_flight(
     run_id: &str,
     run_dir: &Path,
 ) -> anyhow::Result<()> {
-    aidp_gateway::store::write_json(
+    aidp_gateway_base::store::write_json(
         &run_in_flight_path(workspace_root),
         &RunInFlight {
             at: ctx.clock.now_rfc3339(),
@@ -127,7 +127,7 @@ pub fn clear_run_in_flight(workspace_root: &Path) {
 /// The compilation phase as one JSON line, for stderr so stdout stays the script path.
 /// A pass resolving plan tasks reports the schedule and not a later composite stop.
 fn workflow_phase_line(
-    emitted: &aidp_core::workflow_emit::Emitted,
+    emitted: &aidp_core::models::workflow_emit::Emitted,
 ) -> anyhow::Result<Option<String>> {
     let line = if let Some(awaiting) = &emitted.awaiting_plan {
         serde_json::to_string(&AwaitingPlanPhase {
@@ -175,9 +175,9 @@ fn workflow_phase_line(
 pub fn emit_to_disk(
     ctx: &Ctx,
     workspace: &Path,
-    run_state: &mut aidp_core::run::RunState,
+    run_state: &mut aidp_core::models::run_state::RunState,
     out: Option<PathBuf>,
-) -> anyhow::Result<(PathBuf, aidp_core::workflow_emit::Emitted)> {
+) -> anyhow::Result<(PathBuf, aidp_core::models::workflow_emit::Emitted)> {
     aidp_core::run::ensure_knowledge_snapshot(run_state)?;
     super::stage_knowledge::freeze(ctx, run_state)?;
     let emitted = aidp_core::workflow_emit::compile(run_state)?;
@@ -199,12 +199,14 @@ pub fn emit_to_disk(
 /// Persists how the plan was parallelised so `plan-status`, `summary` and
 /// `reconcile` can report on the tasks, and the decision is auditable.
 fn persist_plan_schedules(
-    run_state: &mut aidp_core::run::RunState,
-    emitted: &aidp_core::workflow_emit::Emitted,
+    run_state: &mut aidp_core::models::run_state::RunState,
+    emitted: &aidp_core::models::workflow_emit::Emitted,
 ) -> anyhow::Result<()> {
     aidp_core::run::record_plan_schedules(run_state, emitted.plan_schedules.clone())?;
     let schedule_path = run_state.run_dir.join(PLAN_SCHEDULE_FILE);
-    if let Err(error) = aidp_gateway::store::write_json(&schedule_path, &emitted.plan_schedules) {
+    if let Err(error) =
+        aidp_gateway_base::store::write_json(&schedule_path, &emitted.plan_schedules)
+    {
         tracing::warn!(error = %format!("{error:#}"), "plan-schedule.json not written");
     }
     Ok(())

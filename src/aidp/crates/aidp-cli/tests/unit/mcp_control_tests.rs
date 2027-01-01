@@ -447,7 +447,7 @@ fn the_hand_written_schemas_name_the_limits_the_code_applies() {
         if !when.is_null() {
             assert_eq!(
                 when["enum"],
-                serde_json::json!(aidp_api_types::UpdateWhen::LABELS),
+                serde_json::json!(aidp_api_types::models::enums::update_when::UpdateWhen::LABELS),
                 "{}",
                 tool.name
             );

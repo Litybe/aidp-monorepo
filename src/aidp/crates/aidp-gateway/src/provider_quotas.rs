@@ -1,7 +1,7 @@
 //! `GET /api/usage/provider-quotas`: the quota of every provider with a source, cached 60 s.
 //! A report that carries a subscription snapshot feeds the rate-limit snapshot the dispatcher routes on.
 
-use crate::swr_cache::SwrCache;
+use aidp_gateway_base::swr_cache::SwrCache;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -10,8 +10,8 @@ use aidp_agents::{
     AgentProvider, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaReport, QuotaSubscription,
 };
 
-use crate::builtin_providers::{builtin_providers, production_runner};
-use crate::provider_quota_eval::quota_account;
+use aidp_gateway_sessions::builtin_providers::{builtin_providers, production_runner};
+use aidp_gateway_sessions::provider_quota_eval::quota_account;
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
 /// The oldest value a screen is answered at once while the daemon reads a new one.
@@ -103,12 +103,12 @@ fn collect_provider_quotas(
 pub fn subscription_snapshot(
     quotas: &[ProviderQuota],
     observed_at: i64,
-) -> Option<crate::sessions::RateLimitInfo> {
+) -> Option<aidp_gateway_base::models::rate_limit_info::RateLimitInfo> {
     let subscription = quotas
         .iter()
         .filter(|quota| quota.report.error.is_none())
         .find_map(|quota| quota.report.subscription.clone())?;
-    Some(crate::sessions::RateLimitInfo {
+    Some(aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
         status: SUBSCRIPTION_STATUS.to_string(),
         is_using_overage: false,
         five_hour: subscription.five_hour,

@@ -123,9 +123,9 @@ pub struct RunState {
     /// Bounded, most-recent-first commit shas observed at the end of `reconcile`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commits: Vec<String>,
-    /// Result of `scope::verify_run` at the end of `reconcile`; never blocking.
+    /// Result of `scope::verify_run_with` at the end of `reconcile`; never blocking.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scope_violations: Vec<crate::scope::Violation>,
+    pub scope_violations: Vec<crate::models::scope::Violation>,
     /// Run artefacts written into the repo tree instead of the vault.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vault_leaks: Vec<crate::vault_leak::VaultLeak>,
@@ -248,8 +248,8 @@ pub struct StageState {
 
 impl StageUsage {
     /// The four counters, as the provider contract carries them.
-    pub fn counts(&self) -> aidp_agents::TokenUsage {
-        aidp_agents::TokenUsage {
+    pub fn counts(&self) -> aidp_agents::models::token_usage::TokenUsage {
+        aidp_agents::models::token_usage::TokenUsage {
             input: self.input,
             output: self.output,
             cache_creation: self.cache_creation,
@@ -272,7 +272,7 @@ impl StageUsage {
         self.add_counts(&usage.counts());
     }
 
-    fn add_counts(&mut self, extra: &aidp_agents::TokenUsage) {
+    fn add_counts(&mut self, extra: &aidp_agents::models::token_usage::TokenUsage) {
         let mut counts = self.counts();
         counts.add(extra);
         self.input = counts.input;

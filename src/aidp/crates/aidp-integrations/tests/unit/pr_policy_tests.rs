@@ -1,5 +1,5 @@
 use super::*;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 
 const PULL_REQUEST: &str = include_str!("fixtures/pr_policy/pull_request.json");
 const FILES: &str = include_str!("fixtures/pr_policy/files.jsonl");

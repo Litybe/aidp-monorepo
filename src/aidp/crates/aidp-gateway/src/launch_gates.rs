@@ -3,12 +3,12 @@
 //! A held candidate stays queued and shows in the plan with the reason; a manual start is never held.
 
 use crate::models::constants::catalog::YAML_EXTENSION;
-use crate::run_costs::RunCosts;
 use aidp_core::models::enums::ModelTier;
+use aidp_gateway_sessions::run_costs::RunCosts;
 use aidp_tickets::budget::RateSnapshot;
 use aidp_tickets::config::{BudgetConfig, DispatcherConfig};
 use aidp_tickets::model::Ticket;
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
 use aidp_tickets::night_mode::heavy_decision;
 use aidp_tickets::ticket_route::route_of_ticket;
 use aidp_util::names::TEMPLATES_DIR;
@@ -52,7 +52,7 @@ fn template_is_heavy(inputs: &GateInputs<'_>, template: &str, route: Option<Budg
         return false;
     };
     let policy = aidp_core::model_policy::load_policy(
-        &aidp_tickets::config::config_file(inputs.vault).unwrap_or_default(),
+        &aidp_tickets::state_access::config_file(inputs.vault).unwrap_or_default(),
     );
     let overrides: BTreeMap<String, ModelTier> =
         aidp_core::model_policy::overrides_for(&policy, route.map(BudgetRoute::as_str));

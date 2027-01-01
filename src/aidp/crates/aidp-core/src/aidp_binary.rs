@@ -4,7 +4,6 @@
 //! gather those facts from the filesystem and the environment.
 
 use crate::models::constants::stack::{CARGO_TOML, TARGET_DIR};
-pub use aidp_util::env::SKILL_ROOT_ENV;
 use aidp_util::env::SOURCES_ENV;
 use aidp_util::names::WORKTREES_DIR;
 use aidp_util::paths::path_key;

@@ -1,5 +1,6 @@
-use crate::models::enums::{
-    AiReviewVerdict, EffectName, FlowEvent, FlowStatus, PolicyMode, StepReason, StepStatus,
+use crate::{
+    models::enums::{AiReviewVerdict, PolicyMode, StepReason},
+    EffectName, FlowEvent, FlowStatus, StepStatus,
 };
 
 #[test]

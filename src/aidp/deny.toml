@@ -1,25 +1,17 @@
 [advisories]
 version = 2
-# 2026-09-18: serde_yaml 0.9.34+deprecated (unmaintained upstream) with transitive
-# unsafe-libyaml 0.2.11 parses every pipeline template in templates/. Replacement is
-# an XL change (LOT-B). If the first cargo deny check advisories run reports a RUSTSEC
-# advisory against either crate, add that advisory id here with link to the parser
-# replacement ticket (LOC-B or later). Do not add speculative entries.
+# serde_yaml (unmaintained, with unsafe-libyaml) parses every pipeline template. Add an advisory of either
+# crate here only when `cargo deny check` reports one; remove this note with the parser replacement.
 #
-# 2026-09-18: RUSTSEC-2025-0134 (rustls-pemfile unmaintained) has "no safe upgrade
-# available" per the advisory itself - it's pulled in transitively via
-# ureq -> rustls-native-certs, not a direct dependency. It's a maintenance warning,
-# not an active vulnerability. Revisit when ureq drops rustls-pemfile or a
-# maintained replacement lands; track under LOC-B alongside the serde_yaml swap.
+# RUSTSEC-2025-0134: rustls-pemfile unmaintained, pulled by ureq -> rustls-native-certs, no safe upgrade.
+# Remove when ureq drops it or a maintained replacement lands.
 #
-# RUSTSEC-2026-0543 (chrono unmaintained): the advisory names no safe upgrade. A maintenance
-# warning, not a vulnerability; moving to jiff or time is its own change.
+# RUSTSEC-2026-0543: chrono unmaintained, no safe upgrade. Remove when chrono is replaced by jiff or time.
 ignore = ["RUSTSEC-2025-0134", "RUSTSEC-2026-0543"]
 
 [bans]
 # Known duplicate versions: getrandom, r-efi, webpki-roots, windows-link, windows-sys.
-# These are not vulnerabilities. Set to "warn" on day 1; may be raised to "deny" once
-# deduplicated.
+# These are not vulnerabilities. Raise to "deny" once deduplicated.
 multiple-versions = "warn"
 wildcards = "warn"
 # Only `aidp-cli` parses arguments; the daemon and every library run without an async runtime.

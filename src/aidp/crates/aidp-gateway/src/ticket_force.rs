@@ -1,16 +1,18 @@
 //! Forced move of a ticket to any board column: the active flow is aborted, the status,
 //! phase and state label are written, and a flow restarts from the entry of that column.
 
-use crate::bus::Bus;
-use crate::flows::FlowEngine;
-use crate::models::constants::ticket_force::{
+use crate::models::enums::force_target::ForceTarget;
+use crate::models::ticket_transition_event::TicketTransitionEvent;
+use crate::models::{TicketForceReply, TicketForceRequest};
+use aidp_core::clock::{Clock, SystemClock};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_refusal::ApiRefusal;
+use aidp_gateway_base::models::constants::ticket_force::{
     EVENT_TICKET_STATUS, FORCED_BLOCKED_REASON, FORCED_REASON_PREFIX, FORCE_ACTOR,
 };
-use crate::models::enums::{ApiStatus, ForceTarget};
-use crate::models::ticket_flow_request::TicketFlowRequest;
-use crate::models::ticket_transition_event::TicketTransitionEvent;
-use crate::models::{ApiRefusal, TicketForceReply, TicketForceRequest};
-use aidp_core::clock::{Clock, SystemClock};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest;
+use aidp_gateway_flows::flows::FlowEngine;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{Actor, Ticket};
 use aidp_tickets::models::event::Event;

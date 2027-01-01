@@ -1,4 +1,4 @@
-use crate::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
 
 /// The state of the stage machine: the row status and whether a restart already ran it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

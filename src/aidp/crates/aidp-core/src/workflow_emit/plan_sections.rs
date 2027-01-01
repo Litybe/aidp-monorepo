@@ -1,6 +1,6 @@
 use super::js_str;
 use crate::models::constants::skills::SKILL_CALL_PREFIX;
-use crate::pipeline::Pipeline;
+use crate::models::pipeline::Pipeline;
 use crate::plan;
 use std::collections::{BTreeMap, BTreeSet};
 

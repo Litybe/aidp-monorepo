@@ -6,9 +6,10 @@ use aidp_util::text::PERCENT;
 use std::path::Path;
 
 use aidp_agents::{
-    parse_reset_time, QuotaGroup, QuotaReport, QuotaSubscription, QuotaWindow, RateLimitWindow,
-    UsageLevel,
+    models::rate_limit_window::RateLimitWindow, parse_reset_time, QuotaGroup, QuotaReport,
+    QuotaSubscription, QuotaWindow,
 };
+use aidp_api_types::UsageLevel;
 use aidp_provider_stdio::models::enums::usage_error::UsageError;
 use aidp_provider_stdio::streams::run_usage;
 use aidp_util::text::first_line;

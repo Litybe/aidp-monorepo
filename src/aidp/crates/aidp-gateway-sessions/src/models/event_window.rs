@@ -1,4 +1,4 @@
-use crate::models::constants::session_events::{MAX_LIVE_EVENTS, MAX_LIVE_EVENT_BYTES};
+use aidp_gateway_base::models::constants::session_events::{MAX_LIVE_EVENTS, MAX_LIVE_EVENT_BYTES};
 use serde_json::Value;
 use std::collections::VecDeque;
 

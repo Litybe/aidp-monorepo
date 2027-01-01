@@ -1,7 +1,5 @@
 //! Names and limits of the per-ticket cost report.
 
-pub use aidp_util::names::PIPELINES_DIR;
-
 /// Bucket key of a record the grouping cannot place.
 pub const UNKNOWN_KEY: &str = "unknown";
 /// Bucket key of the total row.

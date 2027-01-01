@@ -3,7 +3,7 @@
 use super::{
     content_type_of, kind_of, list_files, read_file, FileKind, RunFilesReply, MAX_ENTRIES,
 };
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

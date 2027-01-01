@@ -11,7 +11,7 @@ use crate::models::constants::paths::{
     BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIRS, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE, SEPARATOR,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::index_options::IndexOptions;
 use crate::models::index_report::IndexReport;
 use crate::models::index_root::IndexRoot;

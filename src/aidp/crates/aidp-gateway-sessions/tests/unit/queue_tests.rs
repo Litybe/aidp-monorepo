@@ -1,7 +1,8 @@
 use super::*;
-use crate::models::enums::{SessionEvent, SessionStatus};
+use crate::models::enums::session_event::SessionEvent;
 use crate::session_db;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 
@@ -12,7 +13,7 @@ fn temp_dir(tag: &str) -> TempWorkspace {
 }
 
 fn queue_in(workspace: &TempWorkspace) -> Queue {
-    let database = aidp_state::StateDb::open_in(workspace.path()).unwrap();
+    let database = aidp_state::db::StateDb::open_in(workspace.path()).unwrap();
     Queue::load(Arc::new(database), Arc::new(Bus::new()))
 }
 
@@ -44,7 +45,7 @@ fn entry(project_id: &str, priority: i32, queued_at: &str) -> QueuedLaunch {
         priority,
         status: "queued".to_string(),
         queued_at: queued_at.to_string(),
-        origin: crate::sessions::Origin::new("api"),
+        origin: aidp_gateway_base::models::origin::Origin::new("api"),
         workspace_key: None,
         reason: None,
         request: json!({ "secret": "do-not-expose" }),
@@ -147,8 +148,8 @@ fn cancel_removes_the_entry_and_returns_none_for_an_unknown_id() {
 }
 
 #[test]
-fn take_next_pops_the_head_and_persists() {
-    let workspace = temp_dir("take-next");
+fn taking_the_head_keeps_its_stored_row() {
+    let workspace = temp_dir("take-head");
     let queue = queue_in(&workspace);
 
     let first = entry("p1", 5, "2026-01-01T00:00:00.000Z");
@@ -156,7 +157,8 @@ fn take_next_pops_the_head_and_persists() {
     enqueue(&queue, first.clone());
     enqueue(&queue, second.clone());
 
-    let taken = queue.take_next("p1").unwrap();
+    assert_eq!(queue.list(None)[0].id, first.id);
+    let taken = queue.take(&first.id).unwrap();
     assert_eq!(taken.id, first.id);
 
     assert_eq!(queue.depth(), 1);
@@ -207,19 +209,6 @@ fn admit_starts_two_workspaces_of_one_project() {
     );
     let running = vec!["/vault/repo/LOC-1/.worktree".to_string()];
     assert_eq!(admit("/repo", &running), Admission::Start);
-}
-
-#[test]
-fn take_next_only_returns_entries_of_the_freed_workspace() {
-    let ws = temp_dir("take-by-key");
-    let queue = queue_in(&ws);
-    enqueue(&queue, entry_in("/repo", "2026-01-01T00:00:00.000Z"));
-    enqueue(&queue, entry_in("/wt", "2026-01-01T00:00:01.000Z"));
-
-    let taken = queue.take_next("/wt").expect("worktree entry");
-    assert_eq!(taken.workspace_key.as_deref(), Some("/wt"));
-    assert!(queue.take_next("/wt").is_none());
-    assert_eq!(queue.depth(), 1);
 }
 
 #[test]

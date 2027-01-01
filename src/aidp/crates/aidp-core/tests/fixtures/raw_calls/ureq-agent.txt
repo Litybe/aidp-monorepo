@@ -1,0 +1,8 @@
+crates/aidp-cli/src/commands/mcp_control.rs
+crates/aidp-cli/src/commands/mcp_hub_daemon.rs
+crates/aidp-cli/src/commands/mcp_rag.rs
+crates/aidp-gateway/src/mcp_upstream.rs
+crates/aidp-gateway/src/net.rs
+crates/aidp-integrations/src/net.rs
+crates/aidp-memory/src/remote_embedder.rs
+crates/aidp-provider-claude/src/claude_quota.rs

@@ -2,9 +2,6 @@
 //! Guards: 5-hour rate-limit window utilization and anti-loop on own events.
 
 use crate::automation_command::{run_command, CommandExit, CommandInvocation};
-use crate::bus::Bus;
-use crate::ids::new_id;
-use crate::launcher::RunLauncher;
 use crate::lenient_body::lenient_body;
 use crate::models::automation_dry_run::AutomationDryRun;
 use crate::models::automation_error_event::AutomationErrorEvent;
@@ -18,39 +15,47 @@ use crate::models::constants::automation_command::{
 use crate::models::constants::automation_runs::{
     MAX_CONCURRENT_RUNS, MAX_EVENT_CHAIN_DEPTH, SKIPPED_ALREADY_RUNNING, SKIPPED_TOO_MANY_RUNS,
 };
-use crate::models::constants::bus_events::{SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT};
-use crate::models::constants::engine::ENGINE_PROMPT;
 use crate::models::delivery_decision::DeliveryDecision;
 use crate::models::enums::automation_run_status::AutomationRunStatus;
 use crate::models::enums::delivery_kind::DeliveryKind;
-use crate::models::enums::dequeue_reason::DequeueReason;
 use crate::models::enums::trace_data::TraceData;
 use crate::models::enums::trace_outcome::TraceOutcome;
 use crate::models::enums::trace_step_kind::TraceStepKind;
-use crate::models::enums::{ApiStatus, HttpMethod, SessionStatus};
+use crate::models::enums::HttpMethod;
 use crate::models::launch_options::LaunchOptions;
-use crate::models::launched_run::LaunchedRun;
-use crate::models::object_view::ObjectView;
 use crate::models::outgoing_delivery::OutgoingDelivery;
-use crate::models::question_text::QuestionText;
-use crate::models::ApiRefusal;
-use crate::native_runs::dispatch::autonomous_env;
-use crate::native_runs::EVENT_RUN_ENDED;
-use crate::projects::Projects;
-use crate::sessions::{
-    Launch, Origin, SessionManager, SessionRecord, StartRequest, EVENT_SESSION_ENDED,
-    SESSION_RELAUNCHING_KEY,
-};
-use crate::store::{
-    append_jsonl, document_error_of, read_json_checked, read_jsonl, save_document,
-    UnreadableDocument, MAX_SCAN_BYTES,
-};
 use crate::template::{render, render_map};
-use crate::time::now_iso;
 use aidp_agents::models::constants::mcp::{HTTPS_SCHEME, HTTP_SCHEME};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::ids::new_id;
+use aidp_gateway_base::models::api_refusal::ApiRefusal;
+use aidp_gateway_base::models::constants::bus_events::{
+    SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT,
+};
+use aidp_gateway_base::models::constants::engine::ENGINE_PROMPT;
+use aidp_gateway_base::models::enums::dequeue_reason::DequeueReason;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
 use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::models::enums::{api_status::ApiStatus, session_status::SessionStatus};
+use aidp_gateway_base::models::{
+    launch::Launch, origin::Origin, session_record::SessionRecord, start_request::StartRequest,
+};
+use aidp_gateway_base::store::{
+    append_jsonl, document_error_of, read_json_checked, read_jsonl, save_document,
+    UnreadableDocument, MAX_SCAN_BYTES,
+};
+use aidp_gateway_base::time::now_iso;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::dispatch::autonomous_env;
+use aidp_gateway_runs::native_runs::EVENT_RUN_ENDED;
+use aidp_gateway_sessions::models::object_view::ObjectView;
+use aidp_gateway_sessions::models::question_text::QuestionText;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::{
+    SessionManager, EVENT_SESSION_ENDED, SESSION_RELAUNCHING_KEY,
+};
 use aidp_util::carried_error::CarriedError;
 use aidp_util::http::{APPLICATION_JSON, CONTENT_TYPE};
 use aidp_util::sync::lock;
@@ -945,22 +950,25 @@ impl AutomationEngine {
     }
 
     /// Scheduler tick + event hooks. Call once after `load`.
-    pub fn start_threads(self: &Arc<Self>, shutdown: Arc<crate::shutdown::Shutdown>) {
+    pub fn start_threads(self: &Arc<Self>, shutdown: Arc<aidp_gateway_base::shutdown::Shutdown>) {
         let (outbox, deliveries) = mpsc::channel::<OutgoingDelivery>();
         *lock(&self.outbox) = Some(outbox);
         let bus = self.bus.clone();
         thread::spawn(move || {
             for delivery in deliveries {
-                crate::threads::guarded(crate::threads::AUTOMATIONS_DELIVERY, || {
-                    post_delivery(&bus, &delivery)
-                });
+                aidp_gateway_base::threads::guarded(
+                    aidp_gateway_base::threads::AUTOMATIONS_DELIVERY,
+                    || post_delivery(&bus, &delivery),
+                );
             }
         });
 
         let me = self.clone();
         let shutdown_tick = shutdown.clone();
         thread::spawn(move || {
-            let _loop_guard = crate::threads::enter_loop(crate::threads::AUTOMATIONS_SCHEDULER);
+            let _loop_guard = aidp_gateway_base::threads::enter_loop(
+                aidp_gateway_base::threads::AUTOMATIONS_SCHEDULER,
+            );
             loop {
                 if shutdown_tick.is_set() {
                     break;
@@ -968,9 +976,10 @@ impl AutomationEngine {
                 if !shutdown_tick.sleep(StdDuration::from_secs(5)) {
                     break;
                 }
-                crate::threads::guarded(crate::threads::AUTOMATIONS_SCHEDULER, || {
-                    me.scheduler_pass()
-                });
+                aidp_gateway_base::threads::guarded(
+                    aidp_gateway_base::threads::AUTOMATIONS_SCHEDULER,
+                    || me.scheduler_pass(),
+                );
             }
         });
 
@@ -978,12 +987,16 @@ impl AutomationEngine {
         let shutdown_bus = shutdown;
         let rx = self.bus.subscribe();
         thread::spawn(move || {
-            let _loop_guard = crate::threads::enter_loop(crate::threads::AUTOMATIONS_BUS);
+            let _loop_guard =
+                aidp_gateway_base::threads::enter_loop(aidp_gateway_base::threads::AUTOMATIONS_BUS);
             for ev in rx.iter() {
                 if shutdown_bus.is_set() {
                     break;
                 }
-                crate::threads::guarded(crate::threads::AUTOMATIONS_BUS, || me.on_bus_event(&ev));
+                aidp_gateway_base::threads::guarded(
+                    aidp_gateway_base::threads::AUTOMATIONS_BUS,
+                    || me.on_bus_event(&ev),
+                );
             }
         });
     }
@@ -1501,8 +1514,8 @@ impl AutomationEngine {
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
             .or_else(|| {
-                crate::general_settings::automation_max_utilization(
-                    &crate::general_settings::stored(),
+                aidp_gateway_sessions::general_settings::automation_max_utilization(
+                    &aidp_gateway_sessions::general_settings::stored(),
                 )
             })
             .unwrap_or(0.9);

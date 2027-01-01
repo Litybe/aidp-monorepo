@@ -9,7 +9,7 @@ use crate::models::constants::limits::{MAX_CONTEXT_MEMORIES, MEMORY_BUDGET_SHARE
 use crate::models::constants::schema::{GLOBAL_PROJECT, MEMORY_WEIGHTS};
 use crate::models::context_block::ContextBlock;
 use crate::models::context_request::ContextRequest;
-use crate::models::enums::{MemoryStatus, Route, Source};
+use crate::models::enums::{memory_status::MemoryStatus, route::Route, source::Source};
 use crate::models::memory::Memory;
 use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};

@@ -20,6 +20,7 @@
 //! observed utilization deltas per dispatcher run and derives a p75 reserve
 //! from them, persisted in the `meta` table of the state database.
 
+use crate::models::budget_inputs::BudgetInputs;
 use crate::models::constants::state_keys::META_BUDGET_STATS;
 use crate::models::enums::unknown_policy::UnknownPolicy;
 use crate::models::enums::verdict_kind::VerdictKind;
@@ -172,16 +173,16 @@ impl Verdict {
 ///    window that should be waited on is not actually known, rather than
 ///    fabricating an instant.
 /// 7. Otherwise [`Verdict::Allow`].
-#[allow(clippy::too_many_arguments)]
-pub fn verdict(
-    snap: Option<&RateSnapshot>,
-    running_dispatcher: usize,
-    unreflected: usize,
-    mix: &[String],
-    stats: &BudgetStats,
-    cfg: &crate::config::BudgetConfig,
-    now_ms: i64,
-) -> Verdict {
+pub fn verdict(inputs: &BudgetInputs<'_>) -> Verdict {
+    let BudgetInputs {
+        snap,
+        running_dispatcher,
+        unreflected,
+        mix,
+        stats,
+        cfg,
+        now_ms,
+    } = *inputs;
     // Rule 1: unknown utilization -> branch on `unknown_policy`.
     let mut five_hour = snap.and_then(|s| s.five_hour.as_ref());
     let five_hour_fresh = matches!(five_hour, Some(w) if w.resets_at_s * 1000 > now_ms);

@@ -7,7 +7,7 @@ use std::io::Write;
 /// Renders a JSON value in the requested format.
 /// Delegates to the shared renderer in `aidp-core`.
 pub fn render_value(format: Format, value: &serde_json::Value) -> anyhow::Result<String> {
-    Ok(aidp_core::render_value(format, value)?)
+    Ok(aidp_core::render::render_value(format, value)?)
 }
 
 /// Writes a command's diagnostics to stderr, then its payload to stdout.

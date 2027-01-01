@@ -4,7 +4,7 @@ use crate::model::{IssueType, Pr, Priority, Status};
 #[allow(clippy::duplicate_mod)]
 mod test_support;
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use test_support::{seed_exact, ticket as shared_ticket};
 
 const SERVICE_A: &str = "svc";

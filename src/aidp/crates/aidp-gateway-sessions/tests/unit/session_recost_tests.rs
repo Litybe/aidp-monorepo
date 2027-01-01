@@ -1,8 +1,8 @@
 use super::*;
 use crate::builtin_providers::builtin_providers;
-use crate::models::TokenTotals;
 use aidp_agents::ProvidersConfig;
 use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_gateway_base::models::token_totals::TokenTotals;
 
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"}}}}"#;

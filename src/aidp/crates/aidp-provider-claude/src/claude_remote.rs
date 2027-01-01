@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 
 use crate::claude_runner::claude_command;
 use crate::models::constants::claude_remote::{

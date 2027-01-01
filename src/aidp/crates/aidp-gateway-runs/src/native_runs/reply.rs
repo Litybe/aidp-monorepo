@@ -3,8 +3,8 @@
 use crate::models::enums::native_reply_error::NativeReplyError;
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use aidp_core::json_schema::CompiledSchema;
-use aidp_core::models::enums::agent_role::AgentRole;
 use aidp_core::models::enums::schema_compile_error::SchemaCompileError;
+use aidp_core::models::enums::AgentRole;
 use aidp_util::json_reply::parse_json_reply;
 use aidp_util::paths::BACKSLASH;
 use serde_json::Value;
@@ -44,7 +44,7 @@ pub fn read_reply(
         .map_err(|e| NativeReplyError::Unreadable(e.to_string()))?;
     let value = extract_json(&text)?;
     validate_schema(&value)?;
-    if role == AgentRole::Reviewer {
+    if role == aidp_core::models::enums::AgentRole::Reviewer {
         validate_reviewer_signals(&value)?;
     }
     let mut envelope: NativeReplyEnvelope = serde_json::from_value(value)

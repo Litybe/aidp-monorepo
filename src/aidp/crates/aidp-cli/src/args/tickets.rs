@@ -3,7 +3,7 @@
 use crate::args::common::DaemonUrl;
 use crate::models::ticket_args::{ISSUE_TYPE, PRIORITY, SOURCE, STATUS, TRACK};
 use aidp_tickets::model::{IssueType, Priority, Source, Status};
-use aidp_tickets::Track;
+use aidp_tickets::models::track::Track;
 use clap::Subcommand;
 use std::path::PathBuf;
 

@@ -8,10 +8,15 @@ use std::time::Duration;
 
 use aidp_agents::models::model_map::ModelMap;
 use aidp_agents::{
-    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ExternalSession,
-    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
-    ProviderEntry, ProviderLayout, QuotaReport, QuotaSubscription, TokenUsage, VoiceSupport,
+    models::{
+        agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError,
+        token_usage::TokenUsage,
+    },
+    AgentProvider, Capabilities, ExternalSession, ExternalSessionSummary, InteractiveCommand,
+    InteractiveRequest, OwnedSession, ProviderEntry, ProviderLayout, QuotaReport,
+    QuotaSubscription, VoiceSupport,
 };
+use aidp_api_types::ModelChoice;
 use aidp_api_types::SubagentUsage;
 use aidp_core::process_runner::ProcessRunner;
 
@@ -66,7 +71,7 @@ pub trait CliDescriptor: Default + Send + Sync + Sized + 'static {
         usage: &TokenUsage,
         _reported: Option<f64>,
     ) -> Option<f64> {
-        aidp_agents::priced_by_entry(&provider.entry, model, usage)
+        aidp_agents::models::model_price::priced_by_entry(&provider.entry, model, usage)
     }
 
     fn launched_model(

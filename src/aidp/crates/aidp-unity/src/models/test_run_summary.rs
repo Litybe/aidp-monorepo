@@ -1,4 +1,4 @@
-use super::PlatformReport;
+use crate::PlatformReport;
 use serde::Serialize;
 
 /// The reports of every platform a run covered; `ok` when all are.

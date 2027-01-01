@@ -24,14 +24,14 @@ fn viewed_then_blob_changed_is_unviewed() {
         .mark(REPO, NUMBER, PATH_A, SHA_OLD)
         .unwrap();
     let reloaded = PrViewed::new(dir.path());
-    let same = reloaded.viewed_state(
+    let (same, _) = reloaded.state_and_changes(
         REPO,
         NUMBER,
         &[blob(PATH_A, SHA_OLD), blob(PATH_B, SHA_OLD)],
     );
     assert!(same[0].viewed);
     assert!(!same[1].viewed);
-    let moved = reloaded.viewed_state(REPO, NUMBER, &[blob(PATH_A, SHA_NEW)]);
+    let (moved, _) = reloaded.state_and_changes(REPO, NUMBER, &[blob(PATH_A, SHA_NEW)]);
     assert!(!moved[0].viewed);
 }
 
@@ -41,7 +41,12 @@ fn unmark_clears_the_mark() {
     let store = PrViewed::new(dir.path());
     store.mark(REPO, NUMBER, PATH_A, SHA_OLD).unwrap();
     store.unmark(REPO, NUMBER, PATH_A).unwrap();
-    assert!(!store.viewed_state(REPO, NUMBER, &[blob(PATH_A, SHA_OLD)])[0].viewed);
+    assert!(
+        !store
+            .state_and_changes(REPO, NUMBER, &[blob(PATH_A, SHA_OLD)])
+            .0[0]
+            .viewed
+    );
 }
 
 #[test]

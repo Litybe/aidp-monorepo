@@ -2,10 +2,6 @@
 
 pub const ACTION_GIT_CHECKOUT: &str = "git.checkout";
 pub const ACTION_GIT_RESTORE: &str = "git.restore";
-pub const ACTION_GIT_PUSH: &str = aidp_flows::models::constants::manual::PUBLISH_ACTION;
-pub const ACTION_GH_MERGE: &str = aidp_flows::models::constants::merge::MERGE_ACTION;
-/// Asks the approvals policy of the repository whether the pull request may merge by itself.
-pub const ACTION_APPROVALS_CHECK: &str = aidp_flows::models::constants::merge::POLICY_ACTION;
 /// One compile gate of the open Unity editor after `git.checkout`, before the test stage.
 pub const ACTION_UNITY_REFRESH: &str = "unity.refresh";
 /// Puts the project checkout on the ticket branch and makes the open editor ready for the tests.
@@ -43,8 +39,6 @@ pub const FLAG_REPORT_CONFLICT: &str = "--report-conflict";
 /// `aidp gh pr-merge` merges although the checks fail or still run.
 pub const FLAG_IGNORE_CHECKS: &str = "--ignore-checks";
 pub const FLAG_BRANCH: &str = "--branch";
-pub const CODE_REVIEW_PASS: &str = aidp_flows::models::constants::policy::CODE_REVIEW_PASS;
-pub const CODE_REVIEW_FAIL: &str = aidp_flows::models::constants::policy::CODE_REVIEW_FAIL;
 pub const FLAG_DRAFT: &str = "--draft";
 pub const FLAG_REPORT_FILE: &str = "--report-file";
 pub const FLAG_SUMMARY_PREFIX: &str = "--summary=";
@@ -81,9 +75,5 @@ pub const OUTPUT_WAITING_EXTERNAL: &str = "waiting_external";
 /// Failure of a `gh.merge` step run with neither a human approval nor the approvals policy.
 pub const MERGE_NOT_APPROVED_MESSAGE: &str =
     "gh.merge refused: no human step of this run was approved and the approvals policy did not allow the merge";
-/// `gh.merge` output: the pull request is merged.
-pub const OUTPUT_MERGED: &str = aidp_flows::models::constants::merge::OUTPUT_MERGED;
-/// `gh.merge` output: the pull request conflicts with its base and was not merged.
-pub const OUTPUT_CONFLICT: &str = aidp_flows::models::constants::merge::OUTPUT_CONFLICT;
 /// Published by the flow executor after a successful `gh.merge`: `{ key, repo }`.
 pub const EVENT_FLOW_MERGED: &str = "flow.merged";

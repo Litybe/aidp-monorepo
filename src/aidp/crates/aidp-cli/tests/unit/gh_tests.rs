@@ -24,8 +24,8 @@ fn author_filter_rejects_other_login() {
 
 #[test]
 fn review_threads_resolve_the_pull_request_once() {
-    let state = aidp_testkit::bound_tempdir();
-    let _gateway = aidp_testkit::EnvGuard::set(
+    let state = aidp_testkit::temp_workspace::bound_tempdir();
+    let _gateway = aidp_testkit::env_guard::EnvGuard::set(
         aidp_util::env::GATEWAY_DIR_ENV,
         state.path().to_str().unwrap(),
     );

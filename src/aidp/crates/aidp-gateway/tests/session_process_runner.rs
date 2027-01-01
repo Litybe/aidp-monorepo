@@ -6,12 +6,13 @@
 use std::sync::Arc;
 
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::{holds_within, wait_until};
-use aidp_testkit::TempWorkspace;
 
 const FIXTURE: &str = include_str!("fixtures/claude_session.jsonl");
 
@@ -51,7 +52,7 @@ fn start_request(project_id: String) -> StartRequest {
 
 #[test]
 fn start_replays_a_scripted_claude_session_with_path_emptied() {
-    let path_guard = aidp_testkit::EnvGuard::set("PATH", "");
+    let path_guard = aidp_testkit::env_guard::EnvGuard::set("PATH", "");
     let ws = TempWorkspace::new("session_process_runner");
     let state_dir = ws.child("state");
     std::fs::create_dir_all(&state_dir).unwrap();

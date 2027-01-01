@@ -1,16 +1,12 @@
 //! Names, limits and field table of the settings routes.
 
-use crate::models::enums::FieldKind;
+use crate::models::enums::field_kind::FieldKind;
 use crate::models::setting_field::SettingField;
-use aidp_core::models::enums::model_tier::ModelTier;
+use aidp_core::models::enums::ModelTier;
 use aidp_tickets::models::enums::unknown_policy::UnknownPolicy;
 
 /// First path segment of the routes.
 pub const SETTINGS_SEGMENT: &str = "settings";
-/// Dispatcher configuration file.
-pub const CONFIG_FILE: &str = aidp_util::names::CONFIG_YAML_FILE;
-/// Routing file.
-pub const ROUTING_FILE: &str = aidp_util::names::ROUTING_FILE;
 /// Event published after a settings file changed.
 pub const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 

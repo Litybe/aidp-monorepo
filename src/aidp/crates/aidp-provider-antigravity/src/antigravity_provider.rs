@@ -10,9 +10,10 @@ use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
 use aidp_agents::models::enums::layout_base::LayoutBase;
 use aidp_agents::models::layout_path::LayoutPath;
 use aidp_agents::{
-    AgentError, AgentHandle, AgentProvider, AgentSpec, ExternalSession, ExternalSessionSummary,
-    InteractiveRequest, ModelChoice, ProviderLayout,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentProvider, ExternalSession, ExternalSessionSummary, InteractiveRequest, ProviderLayout,
 };
+use aidp_api_types::ModelChoice;
 use aidp_provider_stdio::cli_provider::CliDescriptor;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
 use aidp_provider_stdio::{start_session, SessionSetup};
@@ -29,7 +30,7 @@ use crate::models::constants::antigravity_messages::{
     INVALID_SESSION_ID, LIST_MODELS_FAILED, UNENFORCED_LOG_MESSAGE,
 };
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
-pub use crate::models::AntigravityProvider;
+use crate::models::AntigravityProvider;
 
 /// Where Antigravity keeps its files, all under `~/.gemini`.
 pub fn antigravity_layout() -> ProviderLayout {

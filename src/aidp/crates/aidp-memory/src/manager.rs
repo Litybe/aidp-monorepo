@@ -14,7 +14,9 @@ use crate::models::constants::schema::{
 };
 use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::gc_mode::GcMode;
-use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Source};
+use crate::models::enums::{
+    memory_kind::MemoryKind, memory_status::MemoryStatus, ref_type::RefType, source::Source,
+};
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;
 use crate::models::memory_patch::MemoryPatch;

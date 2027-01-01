@@ -1,8 +1,6 @@
 //! Editor readiness: heartbeat, compile bridge and git commands.
 
 use aidp_core::models::constants::git;
-pub use aidp_util::names::GIT_DIR;
-pub use aidp_util::programs::GIT_PROGRAM;
 
 pub const HEARTBEAT_FILE: [&str; 3] = [".aidp", "editor", "heartbeat.json"];
 pub const COMPILE_REQUESTS_DIR: [&str; 3] = [".aidp", "compile", "requests"];

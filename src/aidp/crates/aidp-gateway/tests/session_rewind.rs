@@ -1,11 +1,11 @@
 //! Rewind of a session worktree on an in-memory git repository.
 
-use aidp_gateway::models::constants::session_checkpoints::{SAFETY_LABEL, SAFETY_TURN};
-use aidp_gateway::session_checkpoints::{
+use aidp_gateway_base::models::constants::session_checkpoints::{SAFETY_LABEL, SAFETY_TURN};
+use aidp_gateway_sessions::session_checkpoints::{
     create_checkpoint_on, is_valid_sha, list_checkpoints_on, restore_worktree_on,
 };
+use aidp_testkit::fake_git::FakeGit;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::FakeGit;
 
 const SESSION: &str = "sess-1";
 const TRACKED: &str = "a.txt";

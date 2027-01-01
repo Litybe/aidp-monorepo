@@ -4,7 +4,7 @@
 
 use crate::common;
 use crate::common::OutputViews;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;

@@ -36,9 +36,9 @@ use crate::models::constants::github::{
     CLOSING_KEYWORD_PREFIX, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
     NOTES_LOCALES_HEADING, PRIORITY_LABEL_PREFIX, SOURCE_GITHUB, VALID_REGEX,
 };
+use crate::models::enums::blocked_reason::BlockedReason;
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
-use crate::models::enums::BlockedReason;
 use crate::models::event::Event;
 use crate::models::github_issue::{GithubIssue, IssueDependency};
 use crate::models::github_meta::GithubMeta;
@@ -1145,7 +1145,7 @@ pub fn label_ticket(
 ) -> anyhow::Result<LabelOutcome> {
     let cfg = &store.config().github;
     let label = cfg.state_label(state).ok_or_else(|| {
-        aidp_core::DomainError::Config(format!(
+        aidp_core::domain_error::DomainError::Config(format!(
             "unknown state label `{state}`: expected one of {}",
             cfg.known_state_labels().join(", ")
         ))

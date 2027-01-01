@@ -1,12 +1,12 @@
 use super::sessions::{live_statuses, resume_request, sanitize_auto_approve_gates};
 use super::tickets::*;
 use super::*;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use aidp_integrations::IntegrationError;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::Autopilot;
-use aidp_tickets::Track;
+use aidp_tickets::models::track::Track;
 
 const FIELD_MODE_KEY: &str = "mode";
 const FIELD_TEMPLATE_ID_KEY: &str = "templateId";
@@ -37,13 +37,13 @@ fn it_http_instances_use_their_configured_vaults_when_ambient_vault_is_disabled(
     let home = workspace.child(INSTANCE_HOME_DIR);
     std::fs::create_dir_all(&home).unwrap();
     let skill = aidp_testkit::fixtures::skill_root();
-    let _environment = aidp_testkit::EnvGuard::with(&[
+    let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
         (INSTANCE_HOME_ENV, Some(home.to_str().unwrap())),
         (INSTANCE_USERPROFILE_ENV, Some(home.to_str().unwrap())),
         (INSTANCE_SKILL_ENV, Some(skill.to_str().unwrap())),
         (
-            crate::models::constants::flow_execution::VAULT_ENV,
-            Some(crate::models::constants::flow_execution::VAULT_DISABLED),
+            aidp_util::env::VAULT_ENV,
+            Some(aidp_core::vault::VAULT_DISABLED),
         ),
     ]);
     let mut handles = Vec::new();
@@ -106,15 +106,15 @@ fn it_external_flow_locator_resolves_execution_workspace_without_local_ticket() 
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(project_path.to_str().unwrap());
     let repo = aidp_core::vault::repo_segment(&project_path);
-    let flows = crate::flows::store::FlowStore::new(vault.clone(), state_dir.clone());
+    let flows = aidp_gateway_flows::flows::store::FlowStore::new(vault.clone(), state_dir.clone());
     let mut state = aidp_flows::FlowState::new(EXTERNAL_FLOW_KEY, aidp_flows::FlowDef::default());
     state.ticket = json!({
-        crate::models::constants::flow_execution::TICKET_KEY: EXTERNAL_TICKET_KEY,
-        crate::models::constants::flow_execution::TICKET_PROJECT: project.name,
-        crate::models::constants::flow_inputs::TICKET_SUMMARY: EXTERNAL_TICKET_SUMMARY,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_KEY: EXTERNAL_TICKET_KEY,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_PROJECT: project.name,
+        aidp_gateway_base::models::constants::flow_inputs::TICKET_SUMMARY: EXTERNAL_TICKET_SUMMARY,
     });
     flows
-        .save_state(&repo, &state, &crate::time::now_iso())
+        .save_state(&repo, &state, &aidp_gateway_base::time::now_iso())
         .unwrap();
     let locator = ticket_locator(vault.clone(), state_dir, projects);
     let (ticket, path) = locator(EXTERNAL_FLOW_KEY).unwrap();
@@ -1032,7 +1032,7 @@ fn socket_addr_joins_ip_and_port() {
 mod leak_guards {
     use crate::http::{serve_on, HttpConfig};
     use aidp_testkit::shared_logs::{install_shared_subscriber, shared_log_lines};
-    use aidp_testkit::TempWorkspace;
+    use aidp_testkit::temp_workspace::TempWorkspace;
     use serde_json::{json, Value};
     use std::fs;
     use std::net::TcpListener;
@@ -1191,9 +1191,11 @@ const FIELD_OK: &str = "ok";
 const FIELD_ENGINE_KEY: &str = "engine";
 
 fn native_reply_body() -> Value {
-    let reply = launched_reply(crate::models::launched_run::LaunchedRun::Native {
-        run_id: RUN_ID.to_string(),
-    });
+    let reply = launched_reply(
+        aidp_gateway_base::models::enums::launched_run::LaunchedRun::Native {
+            run_id: RUN_ID.to_string(),
+        },
+    );
     match reply {
         Reply::Json(status, body) => {
             assert_eq!(status, STATUS_OK);
@@ -1211,7 +1213,7 @@ fn native_launch_replies_with_the_run_id_and_the_native_mode() {
     assert_eq!(
         body[FIELD_MODE_KEY],
         Value::String(
-            crate::models::enums::engine::Engine::Native
+            aidp_gateway_base::models::enums::engine::Engine::Native
                 .as_str()
                 .to_string()
         )
@@ -1221,7 +1223,7 @@ fn native_launch_replies_with_the_run_id_and_the_native_mode() {
 #[test]
 fn template_start_without_engine_drops_the_engine_key() {
     let body = json!({
-        FIELD_ENGINE_KEY: crate::models::constants::engine::ENGINE_V7_ALIAS,
+        FIELD_ENGINE_KEY: aidp_gateway_base::models::constants::engine::ENGINE_V7_ALIAS,
         FIELD_TEMPLATE_ID_KEY: DEV_TEMPLATE_ID,
     });
     let adjusted = crate::client::with_template_engine(body, None);
@@ -1230,7 +1232,7 @@ fn template_start_without_engine_drops_the_engine_key() {
 
 #[test]
 fn template_start_with_workflow_engine_keeps_the_session_path() {
-    let engine = crate::models::constants::engine::ENGINE_WORKFLOW.to_string();
+    let engine = aidp_gateway_base::models::constants::engine::ENGINE_WORKFLOW.to_string();
     let adjusted = crate::client::with_template_engine(json!({}), Some(engine.clone()));
     assert_eq!(adjusted[FIELD_ENGINE_KEY], Value::String(engine));
 }
@@ -1292,7 +1294,7 @@ fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
     let state_dir = workspace.child("state");
     let run_dir = vault.join("Pipelines/game/LOC-1").join(RUN_ID);
     std::fs::create_dir_all(&run_dir).unwrap();
-    let state = aidp_core::run::RunState {
+    let state = aidp_core::models::run_state::RunState {
         run_id: RUN_ID.to_string(),
         pipeline_id: "dev".to_string(),
         workspace_root: vault.clone(),
@@ -1305,13 +1307,14 @@ fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
         serde_json::to_string(&state).unwrap(),
     )
     .unwrap();
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&state_dir)).unwrap();
-    aidp_state::bind_vault(&vault, database.clone());
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&state_dir)).unwrap();
+    aidp_state::vault_binding::bind_vault(&vault, database.clone());
 
     import_legacy_state(&database, &vault, &state_dir);
 
     let found = aidp_core::run::find(&database, RUN_ID).unwrap();
-    aidp_state::unbind_vault(&vault);
+    aidp_state::vault_binding::unbind_vault(&vault);
     assert!(found.is_some());
 }
 
@@ -1408,7 +1411,7 @@ fn the_to_test_list_puts_a_bug_before_an_older_story() {
 
 #[test]
 fn an_event_already_replayed_is_not_sent_again_by_the_live_stream() {
-    let bus = crate::bus::Bus::new();
+    let bus = aidp_gateway_base::bus::Bus::new();
     let live = bus.subscribe();
     bus.emit("x.first", serde_json::json!({}));
     let replayed = bus.recent(100, 0);
@@ -1426,7 +1429,7 @@ fn an_event_already_replayed_is_not_sent_again_by_the_live_stream() {
 
 #[test]
 fn an_upload_at_the_file_limit_fits_the_body_limit_of_its_route() {
-    use crate::models::constants::uploads::MAX_UPLOAD_BYTES;
+    use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BYTES;
     let encoded = MAX_UPLOAD_BYTES.div_ceil(3) * 4;
     let segments = ["sessions", "s1", "files"];
 

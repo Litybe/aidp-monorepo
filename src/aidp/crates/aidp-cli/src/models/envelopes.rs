@@ -1,4 +1,4 @@
-use aidp_core::run::GateDecisionKind;
+use aidp_core::models::enums::gate_decision_kind::GateDecisionKind;
 use serde::Serialize;
 
 /// `{"ok": true}` printed by `aidp scope check` when the path is in scope.

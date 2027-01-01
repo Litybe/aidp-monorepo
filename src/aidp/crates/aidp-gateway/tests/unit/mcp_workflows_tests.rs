@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const LANE_FLOW: &str = "game-art-goal";
 const PIPELINE: &str = "art-produce-goal";

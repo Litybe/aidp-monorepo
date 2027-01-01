@@ -72,7 +72,7 @@ fn config_dir_of(vault: &std::path::Path) -> std::path::PathBuf {
 
 #[test]
 fn defaults_when_the_config_file_is_absent() {
-    let workspace = aidp_testkit::TempWorkspace::new("config-absent");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("config-absent");
     let dir = config_dir_of(workspace.path());
     std::fs::remove_file(dir.join(CONFIG_YAML_FILE)).unwrap();
 
@@ -81,7 +81,7 @@ fn defaults_when_the_config_file_is_absent() {
 
 #[test]
 fn invalid_yaml_falls_back_to_defaults_without_panicking() {
-    let workspace = aidp_testkit::TempWorkspace::new("config-invalid");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("config-invalid");
     let dir = config_dir_of(workspace.path());
     std::fs::write(dir.join(CONFIG_YAML_FILE), "not: [valid: yaml").unwrap();
 
@@ -96,7 +96,7 @@ fn default_yaml_parses_into_the_default_config() {
 }
 
 fn routing_of(yaml: &str) -> Routing {
-    let workspace = aidp_testkit::TempWorkspace::new("routing");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("routing");
     let dir = config_dir_of(workspace.path());
     std::fs::write(dir.join(ROUTING_FILE), yaml).unwrap();
     load_routing(workspace.path())
@@ -291,7 +291,7 @@ fn gateway_zero_is_clamped_to_one() {
 #[test]
 fn apply_installs_settings_and_a_rewrite_updates_them() {
     let vault = tempfile::tempdir().unwrap();
-    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let file = isolated.state_dir().join(CONFIG_YAML_FILE);
     fs::write(
         &file,
@@ -319,7 +319,7 @@ fn apply_installs_settings_and_a_rewrite_updates_them() {
 #[test]
 fn an_invalid_config_keeps_the_installed_settings() {
     let vault = tempfile::tempdir().unwrap();
-    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let file = isolated.state_dir().join(CONFIG_YAML_FILE);
     fs::write(&file, "gateway:\n  max_live_sessions: 7\n").unwrap();
     assert!(apply_system_settings(vault.path()));
@@ -347,7 +347,7 @@ fn an_invalid_config_keeps_the_installed_settings() {
 #[test]
 fn a_missing_config_installs_the_defaults() {
     let vault = tempfile::tempdir().unwrap();
-    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let mut changed = aidp_core::models::system_settings::SystemSettings::default();
     changed.gateway.max_live_sessions = 9;
     aidp_core::settings::install(changed);
@@ -362,7 +362,7 @@ fn a_missing_config_installs_the_defaults() {
 #[test]
 fn load_does_not_install() {
     let first = tempfile::tempdir().unwrap();
-    let isolated = aidp_state::IsolatedState::bind(first.path()).unwrap();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(first.path()).unwrap();
     fs::write(
         isolated.state_dir().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 7\n",
@@ -372,7 +372,7 @@ fn load_does_not_install() {
     drop(isolated);
 
     let second = tempfile::tempdir().unwrap();
-    let other = aidp_state::IsolatedState::bind(second.path()).unwrap();
+    let other = aidp_state::vault_binding::IsolatedState::bind(second.path()).unwrap();
     fs::write(
         other.state_dir().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 3\n",
@@ -501,7 +501,7 @@ fn an_unknown_key_is_reported_and_the_rest_applied() {
         vec!["gateway.max_live_sesions", "memory.source_weights.docs"]
     );
     let vault = tempfile::tempdir().unwrap();
-    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     fs::write(isolated.state_dir().join(CONFIG_YAML_FILE), text).unwrap();
     assert!(apply_system_settings(vault.path()));
     assert_eq!(aidp_core::settings::current().gateway.max_open_streams(), 9);
@@ -534,8 +534,8 @@ fn an_equal_length_edit_with_the_same_mtime_is_applied() {
 /// A default-directory answer is not remembered: once a database is bound elsewhere its directory wins; the old cache stayed on the default.
 #[test]
 fn a_default_fallback_is_not_cached_once_a_database_is_bound() {
-    use aidp_state::models::constants::paths::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV};
     use aidp_util::env::ALLOW_DEFAULT_STATE_ENV;
+    use aidp_util::env::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV};
     let default_dir = tempfile::tempdir().unwrap();
     fs::write(
         default_dir.path().join(CONFIG_YAML_FILE),
@@ -551,7 +551,7 @@ fn a_default_fallback_is_not_cached_once_a_database_is_bound() {
         aidp_core::settings::current().gateway.max_live_sessions(),
         11
     );
-    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     fs::write(
         isolated.state_dir().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 12\n",

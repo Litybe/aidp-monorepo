@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::claude_argv_recorder::*;
-use crate::bus::Bus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
+use crate::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const PIPELINE_FIXTURE: &str = "tests/fixtures/claude_argv/pipeline_session.json";
 const FREE_FIXTURE: &str = "tests/fixtures/claude_argv/free_session.json";
@@ -72,7 +73,7 @@ fn it_headless_stage_session_command_line_is_stable() {
         engine: Some(ENGINE_PROMPT.to_string()),
         prompt: Some("stage prompt".to_string()),
         permission_mode: Some(DEFAULT_MODE.to_string()),
-        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
             strict_mcp_config: Some(true),
             denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
             ..Default::default()
@@ -129,9 +130,10 @@ fn recorded_resume() -> RecordedLaunch {
             .is_some_and(|record| record.claude_session_id.as_deref() == Some(RESUMED_CLAUDE_ID))
     });
     wait_until("first session never ended", WAIT, || {
-        manager
-            .get(&first.id)
-            .is_none_or(|record| record.status != crate::models::enums::SessionStatus::Running)
+        manager.get(&first.id).is_none_or(|record| {
+            record.status
+                != aidp_gateway_base::models::enums::session_status::SessionStatus::Running
+        })
     });
     let request = StartRequest {
         resume_from: Some(first.id.clone()),
@@ -162,10 +164,11 @@ fn record_with_mcp(tag: &str, request: impl FnOnce(String) -> StartRequest) -> R
         projects,
         runner.clone(),
     );
-    let configuration: aidp_agents::McpConfiguration = serde_json::from_str(include_str!(
-        "../../../aidp-provider-claude/tests/fixtures/mcp/configuration.json"
-    ))
-    .unwrap();
+    let configuration: aidp_agents::models::mcp_configuration::McpConfiguration =
+        serde_json::from_str(include_str!(
+            "../../../aidp-provider-claude/tests/fixtures/mcp/configuration.json"
+        ))
+        .unwrap();
     manager
         .mcp_configurations()
         .upsert(MCP_CONFIGURATION_ID.to_string(), configuration)
@@ -306,9 +309,10 @@ fn recorded_context_from() -> RecordedLaunch {
         panic!("expected an immediate launch");
     };
     wait_until("first session never ended", WAIT, || {
-        manager
-            .get(&first.id)
-            .is_none_or(|record| record.status != crate::models::enums::SessionStatus::Running)
+        manager.get(&first.id).is_none_or(|record| {
+            record.status
+                != aidp_gateway_base::models::enums::session_status::SessionStatus::Running
+        })
     });
     let Launch::Started(_) = manager
         .start(StartRequest {
@@ -395,7 +399,7 @@ fn it_launch_matrix_command_lines_are_stable() {
         Box::new(|id| StartRequest {
             allowed_tools: vec!["Read".to_string(), "Bash(ls:*)".to_string()],
             add_dirs: vec![PathBuf::from("dir-a"), PathBuf::from("dir-b")],
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 denied_shell_commands: vec!["git push".to_string(), "rm".to_string()],
                 denied_mcp_tools: BTreeMap::from([
                     (
@@ -415,7 +419,7 @@ fn it_launch_matrix_command_lines_are_stable() {
             env: BTreeMap::from([(AUTONOMOUS_ENV.to_string(), "1".to_string())]),
             allowed_tools: vec!["Read".to_string()],
             add_dirs: vec![PathBuf::from("dir-a")],
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 denied_shell_commands: vec!["git push".to_string()],
                 ..Default::default()
             },
@@ -426,7 +430,7 @@ fn it_launch_matrix_command_lines_are_stable() {
     add(
         "strict_mcp",
         Box::new(|id| StartRequest {
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 strict_mcp_config: Some(true),
                 ..Default::default()
             },
@@ -447,7 +451,7 @@ fn it_launch_matrix_command_lines_are_stable() {
     cases.insert(
         "mcp_configuration".to_string(),
         record_with_mcp("claude_argv_matrix_mcp", |id| StartRequest {
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
                 ..Default::default()
             },
@@ -494,7 +498,7 @@ fn it_launch_matrix_command_lines_are_stable() {
     cases.insert(
         "rag_project_with_user_mcp".to_string(),
         record_with_mcp("claude_argv_matrix_rag_mcp", |id| StartRequest {
-            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                 mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
                 ..Default::default()
             },

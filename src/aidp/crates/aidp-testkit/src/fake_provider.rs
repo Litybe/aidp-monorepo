@@ -5,13 +5,14 @@ use std::thread;
 use std::time::Duration;
 
 use aidp_agents::{
-    AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities, ExitReason,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentEvent, AgentProvider, Capabilities, ExitReason,
 };
 
-use crate::fake_provider_script::FakeScript;
-use crate::fake_provider_script::FakeStep;
+use crate::models::enums::fake_step::FakeStep;
 use crate::models::fake_control::{FakeControl, MessageHook};
-pub use crate::models::fake_provider::FakeProvider;
+use crate::models::fake_script::FakeScript;
+use crate::FakeProvider;
 
 const CANCEL_POLL: Duration = Duration::from_millis(5);
 

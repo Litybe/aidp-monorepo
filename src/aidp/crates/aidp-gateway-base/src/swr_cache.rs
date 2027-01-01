@@ -2,10 +2,10 @@
 //! once it is older than its TTL. Only the first read of a key waits for the computation.
 
 use crate::models::constants::swr_cache::{
-    EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, MAX_ENTRIES, REFRESH_THREAD_NAME,
-    SWEEP_ABOVE_ENTRIES,
+    EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, REFRESH_THREAD_NAME, SWEEP_ABOVE_ENTRIES,
 };
 use crate::threads::guarded;
+use aidp_core::models::constants::settings_caches::DEFAULT_SWR_MAX_ENTRIES as MAX_ENTRIES;
 use aidp_core::settings::current;
 use aidp_util::sync::{lock, try_lock};
 use std::collections::HashMap;

@@ -87,7 +87,7 @@ fn state_in(dir: &std::path::Path) -> RunState {
 
 #[test]
 fn freezes_the_block_of_every_agent_stage_once() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
     crate::run::save(&state).unwrap();
@@ -118,7 +118,7 @@ fn freezes_the_block_of_every_agent_stage_once() {
 
 #[test]
 fn fill_counts_the_new_blocks_keeps_frozen_ones_and_does_not_save() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
     state
@@ -136,7 +136,7 @@ fn fill_counts_the_new_blocks_keeps_frozen_ones_and_does_not_save() {
 
 #[test]
 fn stages_setting_restricts_the_block() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
     crate::run::save(&state).unwrap();
@@ -150,7 +150,7 @@ fn stages_setting_restricts_the_block() {
 
 #[test]
 fn disabled_or_providerless_changes_nothing() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let off = pipeline::parse(DISABLED).unwrap();
     let on = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
@@ -167,7 +167,7 @@ fn disabled_or_providerless_changes_nothing() {
 
 #[test]
 fn an_empty_answer_is_frozen_and_adds_no_section() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
     crate::run::save(&state).unwrap();
@@ -186,7 +186,7 @@ fn an_empty_answer_is_frozen_and_adds_no_section() {
 
 #[test]
 fn the_prompt_carries_the_block_after_the_goal_and_only_where_frozen() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
     crate::run::save(&state).unwrap();
@@ -207,7 +207,7 @@ fn the_prompt_carries_the_block_after_the_goal_and_only_where_frozen() {
 
 #[test]
 fn the_script_escapes_the_block_for_javascript() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
     crate::run::save(&state).unwrap();

@@ -1,4 +1,4 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 /// Why the session tables gave no answer, as opposed to an empty one.
 #[derive(Debug, thiserror::Error)]

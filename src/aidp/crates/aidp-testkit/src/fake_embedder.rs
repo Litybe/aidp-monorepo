@@ -1,6 +1,6 @@
 //! An embedder that answers the same vector for every text.
 
-use aidp_memory::{Embedder, Result};
+use aidp_memory::{embedder::Embedder, error::Result};
 
 /// The model id every [`FakeEmbedder`] answers.
 pub const FAKE_MODEL: &str = "fake-model";

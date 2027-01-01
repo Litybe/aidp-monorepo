@@ -5,31 +5,30 @@ use super::agent_verdict::judge;
 use super::dispatch::with_resume_note;
 use super::{conflict, not_found};
 use crate::agent_job_machine::AgentJobMachine;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_job::AgentJob;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_listing::AgentJobListing;
 use crate::models::agent_job_record::AgentJobRecord;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::constants::agent_jobs::{
-    AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS,
-    MILLIS_PER_MINUTE, MILLIS_PER_SECOND, NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REPAIR_HEADING,
-    RETRY_AFTER_UNIT, SESSION_GRACE_MS,
-};
-use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::agent_outcome::AgentOutcome;
 use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::{AgentJobEffect, AgentJobEvent, AgentJobPhase, AgentJobReject};
 use crate::models::AgentJobMachineState;
-use crate::store::write_text;
-use aidp_core::models::enums::agent_role::AgentRole;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use aidp_fsm::Machine;
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_job::AgentJob;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_listing::AgentJobListing;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS,
+    NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REPAIR_HEADING, RETRY_AFTER_UNIT, SESSION_GRACE_MS,
+};
+use aidp_gateway_base::models::enums::agent_job_kind::AgentJobKind;
+use aidp_gateway_base::store::write_text;
 use aidp_util::hash::sha256_hex;
 use aidp_util::sync::lock;
+use aidp_util::time::{MILLIS_PER_MINUTE, MILLIS_PER_SECOND};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -546,7 +545,7 @@ impl AgentBoard {
             outcome,
             reason.as_deref(),
             &record.job.io.stage_dir,
-            AgentRole::parse(&record.job.agent.role),
+            aidp_core::models::enums::AgentRole::parse(&record.job.agent.role),
             &record.job.io.declared_outputs,
             record.job.attempt,
         );

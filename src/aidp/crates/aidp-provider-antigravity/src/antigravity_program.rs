@@ -3,7 +3,7 @@
 use aidp_util::env::ANTIGRAVITY_BIN_ENV;
 use std::path::PathBuf;
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 
 use crate::models::constants::antigravity_messages::NOT_FOUND_MESSAGE;
 

@@ -1,5 +1,8 @@
-use crate::models::enums::{
-    CowHydrateAction, CowInterlockStatus, HeartbeatState, NunitResult, ReadyBlock, RefreshStatus,
+use crate::{
+    models::enums::{
+        CowHydrateAction, CowInterlockStatus, HeartbeatState, NunitResult, ReadyBlock,
+        RefreshStatus,
+    },
     TestPlatform,
 };
 use serde_json::json;

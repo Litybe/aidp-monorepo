@@ -1,10 +1,10 @@
 //! The services every route module shares, and the access rule two of them apply.
 
 use crate::automations::AutomationEngine;
-use crate::bus::Bus;
 use crate::presets::Presets;
-use crate::projects::Projects;
-use crate::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,7 +22,7 @@ pub struct App {
     pub sessions: Arc<SessionManager>,
     pub automations: Arc<AutomationEngine>,
     pub presets: Arc<Presets>,
-    pub pr_status: Arc<crate::prs::PrStatusCache>,
+    pub pr_status: Arc<aidp_gateway_flows::prs::PrStatusCache>,
     pub squad_prs: crate::squad_prs::SquadPrsCache,
     pub pr_marks: crate::pr_marks::PrMarks,
     pub pr_attention: crate::pr_attention::PrAttention,
@@ -60,11 +60,11 @@ pub struct App {
     /// SSE streams currently open, capped by `gateway.max_open_streams`; they hold no request slot.
     pub open_streams: Arc<AtomicUsize>,
     /// The ticket flow engine; `None` when no vault is configured.
-    pub flows: Option<Arc<crate::flows::FlowEngine>>,
+    pub flows: Option<Arc<aidp_gateway_flows::flows::FlowEngine>>,
     /// Executor of native runs served under `/api/runs`.
-    pub native_runs: Arc<crate::native_runs::NativeRunManager>,
+    pub native_runs: Arc<aidp_gateway_runs::native_runs::NativeRunManager>,
     /// Chooses between a native run and a legacy session for every template launch.
-    pub launcher: Arc<crate::launcher::RunLauncher>,
+    pub launcher: Arc<aidp_gateway_runs::launcher::RunLauncher>,
     /// Shared memory store, background re-index and run-end ingestion.
     pub memory: Arc<crate::memory_ingest::MemoryHub>,
     /// Web UI build answering the non-API reads (`--ui-dir`); empty serves none.

@@ -2,17 +2,19 @@
 //! reports, never by the model: what each bug changed, which test-infrastructure files the branch
 //! changed, how far it lags behind `main`, and the errors several tickets share.
 
-use crate::models::constants::doctor::{
-    BUG_COMMITS_MAX, CAUSE_WORD_MIN_CHARS, HARNESS_BASE, HARNESS_REMOTE, PARENT_BRANCH_PREFIX,
-    SAME_CAUSE_PERCENT, SHARED_PATTERNS_MAX, SHARED_PATTERN_MIN_TICKETS, SIGNATURE_MAX_CHARS,
-    SIGNATURE_MIN_CHARS, STAT_MAX_CHARS, SUSPECT_SIZE_PERCENT, TEST_INFRA_PATHS,
-};
 use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::{
     DoctorBugFix, DoctorFileChange, DoctorInfraFile, DoctorPrLag, DoctorSharedPattern,
 };
+use aidp_core::models::constants::git::ORIGIN_REMOTE as HARNESS_REMOTE;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_gateway_base::models::constants::doctor::{
+    BUG_COMMITS_MAX, CAUSE_WORD_MIN_CHARS, HARNESS_BASE, SAME_CAUSE_PERCENT, SHARED_PATTERNS_MAX,
+    SHARED_PATTERN_MIN_TICKETS, SIGNATURE_MAX_CHARS, SIGNATURE_MIN_CHARS, STAT_MAX_CHARS,
+    SUSPECT_SIZE_PERCENT, TEST_INFRA_PATHS,
+};
+use aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX as PARENT_BRANCH_PREFIX;
 use aidp_integrations::pr::{wire_name, PrStatus};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

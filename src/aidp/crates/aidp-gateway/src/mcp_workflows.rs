@@ -1,17 +1,20 @@
 //! The table of the MCP servers of every flow and pipeline of the skill, and the user's changes.
 
-use crate::catalog::PipelineCatalog;
-use crate::mcp_hub_store::McpHubStore;
-use crate::mcp_workflow::{declared_by_pipeline, flow_servers, pipeline_servers, rules};
-use crate::models::constants::mcp_hub::{DENIED_SERVER, UNITY_SERVER, UNKNOWN_WORKFLOW};
+use crate::models::constants::mcp_hub::{DENIED_SERVER, UNKNOWN_WORKFLOW};
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::models::mcp_workflow_row::McpWorkflowRow;
 use crate::models::mcp_workflows_view::McpWorkflowsView;
+use crate::models::pipeline_catalog::PipelineCatalog;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::enums::pipeline_kind::PipelineKind;
-use aidp_core::DomainError;
-use aidp_flows::models::enums::{StepKind, WorkspaceMode};
+use aidp_flows::{models::enums::WorkspaceMode, StepKind};
 use aidp_flows::{FlowDef, Step};
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
+use aidp_gateway_sessions::mcp_hub_store::McpHubStore;
+use aidp_gateway_sessions::mcp_workflow::{
+    declared_by_pipeline, flow_servers, pipeline_servers, rules,
+};
+use aidp_gateway_sessions::models::constants::mcp_hub::UNITY_SERVER;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

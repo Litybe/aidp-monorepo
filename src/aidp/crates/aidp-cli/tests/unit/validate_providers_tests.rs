@@ -9,7 +9,7 @@ const STAGE_NAME: &str = "build";
 const SETTINGS_ROLE: &str = "settings.providers.executor";
 
 /// Parses a fixture into a pipeline.
-fn parse(yaml: &str) -> aidp_core::pipeline::Pipeline {
+fn parse(yaml: &str) -> aidp_core::models::pipeline::Pipeline {
     serde_yaml::from_str(yaml).unwrap()
 }
 

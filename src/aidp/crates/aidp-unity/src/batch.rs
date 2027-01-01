@@ -3,11 +3,11 @@
 use crate::ci_runs::progress_file;
 use crate::error::UnityError;
 use crate::models::constants::batch::*;
-use crate::models::enums::TestPlatform;
-use crate::models::{PlatformReport, TestCounts, TestRunRequest};
 use crate::nunit::parse_nunit;
 use crate::process::run_with_timeout;
 use crate::triage::triage;
+use crate::TestPlatform;
+use crate::{models::TestCounts, PlatformReport, TestRunRequest};
 use aidp_util::env::TEST_PROGRESS_ENV;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

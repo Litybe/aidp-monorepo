@@ -21,37 +21,40 @@ pub mod store;
 pub mod transient;
 
 use crate::doctor::run_files::{is_small_file, stage_dirs, stage_files};
-use crate::flows::executor::Executor;
-use crate::flows::facts;
-use crate::flows::registry::SessionState;
-use crate::flows::registry::{FlowAction, SubprocessAction};
-use crate::flows::store::FlowExport;
-use crate::flows::FlowEngine;
-use crate::models::constants::doctor::{
+use crate::models::enums::{
+    DoctorAction, DoctorActionResult, DoctorCategory, DoctorIncidentStatus, DoctorLiveRun,
+    DoctorTrigger,
+};
+use crate::models::{
+    DoctorCandidate, DoctorDiagnosis, DoctorFlowSnapshot, DoctorIncident, DoctorPrLag,
+    DoctorSharedPattern,
+};
+use aidp_core::models::constants::run_inputs::INPUT_FEATURE;
+use aidp_core::models::enums::run_status::RunStatus;
+use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::doctor::{
     ATTEMPT_WINDOW_MS, BUG_HISTORY_FILE, COMMENT_FILE, DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR,
-    DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT, EVIDENCE_DIR, FRESH_RUN_MS, INPUT_FEATURE,
+    DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT, EVIDENCE_DIR, FRESH_RUN_MS,
     INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PR_LAG_FILE,
     REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, START_PIPELINE_SUFFIX, TEST_INFRA_FILE,
     TEST_TEMPLATE_FRAGMENT,
 };
-use crate::models::constants::flow_actions::{
+use aidp_gateway_base::models::constants::flow_actions::{
     FLAG_BODY_FILE, PLACEHOLDER_KEY_ARG, VERB_TICKET, VERB_TICKET_COMMENT,
 };
-use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
-use crate::models::enums::{
-    DoctorAction, DoctorActionResult, DoctorCategory, DoctorIncidentStatus, DoctorLiveRun,
-    DoctorTrigger, FlowExecutorMode,
-};
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::{
-    ActionContext, DoctorCandidate, DoctorDiagnosis, DoctorFlowSnapshot, DoctorIncident,
-    DoctorPrLag, DoctorSharedPattern,
-};
-use crate::shutdown::Shutdown;
-use aidp_core::models::enums::run_status::RunStatus;
-use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
+use aidp_gateway_base::models::enums::session_state::SessionState;
 use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_flows::flows::executor::Executor;
+use aidp_gateway_flows::flows::facts;
+use aidp_gateway_flows::flows::registry::{FlowAction, SubprocessAction};
+use aidp_gateway_flows::flows::store::FlowExport;
+use aidp_gateway_flows::flows::FlowEngine;
 use aidp_integrations::pr::PrStatus;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::store::TicketStore;
@@ -154,11 +157,11 @@ impl Doctor {
     pub fn spawn(self: &Arc<Self>, shutdown: Arc<Shutdown>) -> JoinHandle<()> {
         let doctor = self.clone();
         std::thread::spawn(move || {
-            let _loop = crate::threads::enter_loop(DOCTOR_LOOP);
+            let _loop = aidp_gateway_base::threads::enter_loop(DOCTOR_LOOP);
             let mut wait = doctor.deps.first_delay;
             while !shutdown.is_set() && shutdown.sleep(wait) {
                 wait = aidp_core::settings::current().doctor_tuning.tick_interval();
-                crate::threads::guarded(DOCTOR_LOOP, || doctor.tick());
+                aidp_gateway_base::threads::guarded(DOCTOR_LOOP, || doctor.tick());
             }
         })
     }

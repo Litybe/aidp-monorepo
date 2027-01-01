@@ -1,9 +1,9 @@
-use super::*;
 use crate::pr_attention::ATTENTION_FILE;
 use crate::pr_drafts::DRAFTS_FILE;
 use crate::pr_marks::MARKS_FILE;
 use crate::pr_viewed::VIEWED_FILE;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::collections::BTreeMap;
 
 const DOCUMENT: &str = "document.json";

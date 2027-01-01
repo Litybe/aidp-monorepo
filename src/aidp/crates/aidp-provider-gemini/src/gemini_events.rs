@@ -1,6 +1,6 @@
 //! Translation of Gemini CLI stream-json events into the neutral events of `aidp-agents`.
 
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 use aidp_provider_stdio::models::constants::child_process::MESSAGE_SEPARATOR;
 use aidp_provider_stdio::models::enums::exit_turn::ExitTurn;
 use aidp_provider_stdio::models::reply_state::ReplyState;

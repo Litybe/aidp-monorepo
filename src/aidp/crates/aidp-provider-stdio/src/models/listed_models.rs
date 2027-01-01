@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 use aidp_util::sync::lock;
 
 /// The models a CLI printed, read once in the background.

@@ -102,7 +102,7 @@ pub fn collect_vault_status(
 
 /// The repos and runs of the vault, and the legacy runs of the workspace.
 fn run_counts(
-    vault: Option<&aidp_core::vault::Vault>,
+    vault: Option<&aidp_core::models::vault::Vault>,
     workspace_root: &Path,
 ) -> anyhow::Result<(usize, usize, usize)> {
     let (mut repos, mut runs) = (0, 0);
@@ -159,20 +159,21 @@ fn write_vault_config(vault_root: &Path) -> anyhow::Result<PathBuf> {
 
 /// Sets `vault` in the config file `cfg`; a file that is not a JSON object is refused and kept.
 fn write_vault_key(cfg: &Path, vault_root: &Path) -> anyhow::Result<()> {
-    let refused = |failure: aidp_gateway::models::enums::ProviderSettingsFailure| {
+    let refused = |failure: aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure| {
         let (_, body) = failure.into_reply();
         let reason = body["error"].as_str().unwrap_or_default();
         anyhow::anyhow!("{}: {reason}", cfg.display())
     };
-    let _guard = aidp_gateway::provider_config_file::lock_updates();
-    let mut doc = aidp_gateway::provider_config_file::load_document(cfg).map_err(refused)?;
+    let _guard = aidp_gateway_sessions::provider_config_file::lock_updates();
+    let mut doc =
+        aidp_gateway_sessions::provider_config_file::load_document(cfg).map_err(refused)?;
     if let serde_json::Value::Object(m) = &mut doc {
         m.insert(
             "vault".into(),
             serde_json::Value::String(vault_root.display().to_string()),
         );
     }
-    aidp_gateway::provider_config_file::write_document(cfg, &doc).map_err(refused)
+    aidp_gateway_sessions::provider_config_file::write_document(cfg, &doc).map_err(refused)
 }
 
 fn init(
@@ -239,7 +240,7 @@ fn archive_legacy(
     let vault = ctx.require_vault()?;
     let state_dir = match state_dir {
         Some(dir) => dir,
-        None => aidp_gateway::paths::state_dir()?,
+        None => aidp_gateway_base::paths::state_dir()?,
     };
     let options = aidp_gateway::models::LegacyArchiveOptions {
         vault_root: vault.root,
@@ -258,7 +259,7 @@ fn archive_legacy(
     let output = CommandOutput::text(rendered);
     if !report.errors.is_empty() {
         return Ok(output
-            .with_exit(aidp_core::ExitStatus::Internal)
+            .with_exit(aidp_core::models::enums::exit_status::ExitStatus::Internal)
             .with_failure(anyhow::anyhow!(
                 "{} item(s) could not be moved",
                 report.errors.len()
@@ -266,7 +267,7 @@ fn archive_legacy(
     }
     if apply && !force && !report.blocked.is_empty() {
         return Ok(output
-            .with_exit(aidp_core::ExitStatus::PolicyRefusal)
+            .with_exit(aidp_core::models::enums::exit_status::ExitStatus::PolicyRefusal)
             .with_diagnostics(vec![format!(
                 "{} blocker(s) kept their category from being archived (see the report; --force archives it as is)",
                 report.blocked.len()

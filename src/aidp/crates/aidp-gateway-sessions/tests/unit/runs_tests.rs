@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::fs;
 
 const MATCH_BY_RUN_ID_WIRE: &str = "run_id";
@@ -382,7 +382,7 @@ fn sleep_unless_stopped_returns_early_on_shutdown() {
     use std::thread;
     use std::time::Instant;
 
-    let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+    let shutdown = Arc::new(aidp_gateway_base::shutdown::Shutdown::new());
     let shutdown_clone = Arc::clone(&shutdown);
 
     // Spawn a thread to set the flag after ~50ms

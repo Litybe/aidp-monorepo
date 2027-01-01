@@ -1,7 +1,7 @@
 use super::*;
 use aidp_flows::{FlowDef, FlowState};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::TempWorkspace;
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -70,7 +70,7 @@ fn legacy_tree(name: &str) -> Tree {
         root: TempWorkspace::new(name),
     };
     let (vault, state) = (tree.vault(), tree.state());
-    drop(aidp_state::StateDb::open_in(&state).unwrap());
+    drop(aidp_state::db::StateDb::open_in(&state).unwrap());
     write_file(&vault, "TODO/PixelHood/GH-378.md", TICKET_NOTE);
     write_file(&vault, "TODO/.state/counter.json", "{\"last\": 400}");
     let pipelines = vault.join("Pipelines");
@@ -300,7 +300,8 @@ fn the_importers_run_before_anything_moves() {
     let tree = legacy_tree("archive-imports");
     let report = run(&tree.options(true)).unwrap();
     assert!(report.errors.is_empty());
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&tree.state())).unwrap();
     let count = |sql: &str| -> i64 {
         database
             .read(|connection| Ok(connection.query_row(sql, [], |row| row.get(0))?))
@@ -400,7 +401,8 @@ fn a_missing_database_is_an_error_that_names_the_state_directory() {
 const NEW_NOTE: &str = include_str!("../../../aidp-tickets/tests/fixtures/legacy_todo/live_b.md");
 
 fn ticket_count(tree: &Tree) -> i64 {
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&tree.state())).unwrap();
     database
         .read(|connection| {
             Ok(connection.query_row("SELECT COUNT(*) FROM tickets", [], |row| row.get(0))?)
@@ -503,7 +505,8 @@ fn the_dispatcher_state_of_the_vault_is_imported_when_the_state_dir_has_none() {
         "{\"paused\": true, \"mode\": \"paused\"}",
     );
     run(&tree.options(true)).unwrap();
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&tree.state())).unwrap();
     let stored: String = database
         .read(|connection| {
             Ok(connection.query_row(
@@ -579,7 +582,7 @@ fn a_complete_archive_is_never_resumed() {
     assert_eq!(archive_folders(&tree), 2);
 }
 
-fn count_of(database: &aidp_state::StateDb, table: &'static str) -> i64 {
+fn count_of(database: &aidp_state::db::StateDb, table: &'static str) -> i64 {
     database
         .read(|connection| {
             Ok(
@@ -594,7 +597,7 @@ fn count_of(database: &aidp_state::StateDb, table: &'static str) -> i64 {
 #[test]
 fn a_failing_ticket_import_does_not_skip_the_run_flow_and_session_imports() {
     let tree = legacy_tree("import-independent");
-    let database = std::sync::Arc::new(aidp_state::StateDb::open_in(&tree.state()).unwrap());
+    let database = std::sync::Arc::new(aidp_state::db::StateDb::open_in(&tree.state()).unwrap());
     database
         .write(|transaction| {
             transaction.execute(
@@ -604,10 +607,10 @@ fn a_failing_ticket_import_does_not_skip_the_run_flow_and_session_imports() {
             Ok(())
         })
         .unwrap();
-    aidp_state::bind_vault(&tree.vault(), database.clone());
+    aidp_state::vault_binding::bind_vault(&tree.vault(), database.clone());
     let issues =
         crate::legacy_archive::import_all(&database, &tree.vault(), &tree.state()).unwrap();
-    aidp_state::unbind_vault(&tree.vault());
+    aidp_state::vault_binding::unbind_vault(&tree.vault());
     assert!(issues.iter().any(|found| {
         found.category == crate::models::enums::ArchiveCategory::Todo
             && found.reason.contains("importing the legacy tickets")
@@ -676,7 +679,8 @@ fn the_folder_to_resume_is_the_one_whose_manifest_is_the_latest_not_the_last_by_
 fn an_unreadable_import_report_blocks_the_tickets() {
     let tree = legacy_tree("archive-bad-report");
     run(&tree.options(false)).unwrap();
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&tree.state())).unwrap();
     database
         .write(|transaction| {
             Ok(aidp_state::meta::meta_set(

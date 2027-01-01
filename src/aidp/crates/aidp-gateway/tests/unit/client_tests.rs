@@ -168,12 +168,14 @@ fn start_body_carries_workspace() {
         max_budget_usd: None,
         context_from: None,
         keep_open: false,
-        workspace: Some(crate::models::WorkspaceRequest {
-            kind: crate::models::enums::WorkspaceKind::Scratch,
-            ticket: None,
-            name: Some("try".to_string()),
-            path: None,
-        }),
+        workspace: Some(
+            aidp_gateway_base::models::workspace_request::WorkspaceRequest {
+                kind: aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind::Scratch,
+                ticket: None,
+                name: Some("try".to_string()),
+                path: None,
+            },
+        ),
     });
     assert_eq!(body["workspace"]["kind"], json!("scratch"));
     assert_eq!(body["workspace"]["name"], json!("try"));

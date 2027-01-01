@@ -26,16 +26,18 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let qn = |key: &str, default: usize| number_param(q, key, default);
     Ok(match (method.clone(), segs) {
         (Method::Get, ["usage"]) => {
-            let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
-            let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
+            let from = qs(QUERY_FROM).map(|v| aidp_gateway_sessions::usage::normalize_bound(&v));
+            let to = qs(QUERY_TO).map(|v| aidp_gateway_sessions::usage::normalize_bound(&v));
             let group_by = qs("groupBy").unwrap_or_else(|| "day".to_string());
-            let all = app.sessions.stream(crate::models::SessionQuery {
-                from: from.clone(),
-                to: to.clone(),
-                ..Default::default()
-            });
-            if crate::ticket_cost::is_contextual_group(&group_by) {
-                let report = crate::cost_routes::usage_report(
+            let all = app
+                .sessions
+                .stream(aidp_gateway_base::models::session_query::SessionQuery {
+                    from: from.clone(),
+                    to: to.clone(),
+                    ..Default::default()
+                });
+            if aidp_gateway_sessions::ticket_cost::is_contextual_group(&group_by) {
+                let report = aidp_gateway_sessions::cost_routes::usage_report(
                     &all,
                     from.as_deref(),
                     to.as_deref(),
@@ -44,24 +46,35 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 );
                 return Ok(Reply::Json(STATUS_OK, json!(report)));
             }
-            match crate::usage::aggregate(&all, from.as_deref(), to.as_deref(), &group_by) {
+            match aidp_gateway_sessions::usage::aggregate(
+                &all,
+                from.as_deref(),
+                to.as_deref(),
+                &group_by,
+            ) {
                 Ok(r) => Reply::Json(STATUS_OK, json!(r)),
                 Err(e) => api_err(e),
             }
         }
         (Method::Get, ["pixellab", "balance"]) => {
-            let reply = crate::run_costs::balance_report(app.vault_root.as_deref());
+            let reply = aidp_gateway_sessions::run_costs::balance_report(app.vault_root.as_deref());
             Reply::Json(STATUS_OK, reply)
         }
         (Method::Get, ["cost", "anomalies"]) => {
-            let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
-            let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
-            let all = app.sessions.stream(crate::models::SessionQuery {
-                from: from.clone(),
-                to: to.clone(),
-                ..Default::default()
-            });
-            let report = crate::cost_routes::anomaly_report(&all, from.as_deref(), to.as_deref());
+            let from = qs(QUERY_FROM).map(|v| aidp_gateway_sessions::usage::normalize_bound(&v));
+            let to = qs(QUERY_TO).map(|v| aidp_gateway_sessions::usage::normalize_bound(&v));
+            let all = app
+                .sessions
+                .stream(aidp_gateway_base::models::session_query::SessionQuery {
+                    from: from.clone(),
+                    to: to.clone(),
+                    ..Default::default()
+                });
+            let report = aidp_gateway_sessions::cost_routes::anomaly_report(
+                &all,
+                from.as_deref(),
+                to.as_deref(),
+            );
             Reply::Json(STATUS_OK, json!(report))
         }
         (Method::Get, ["usage", "provider-quotas"]) => {

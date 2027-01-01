@@ -306,7 +306,7 @@ fn an_unknown_counterfactual_baseline_is_refused() {
 
 #[test]
 fn help_lists_every_exit_status_with_its_code() {
-    let table: Vec<String> = aidp_core::models::enums::ALL
+    let table: Vec<String> = aidp_core::models::enums::exit_status::ALL
         .iter()
         .map(|status| format!("{} {}", status.code(), status.family().replace('_', " ")))
         .collect();

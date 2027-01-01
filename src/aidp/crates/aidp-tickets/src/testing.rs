@@ -32,19 +32,19 @@ pub fn seed_ticket(vault_root: &Path, ticket: &Ticket, body: &str) {
 /// Makes the daemon state directory `state_dir` the one `vault_root` resolves to, as a daemon
 /// serving that state directory would, so tickets can be seeded before it starts.
 pub fn bind_state_dir(vault_root: &Path, state_dir: &Path) {
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(state_dir))
+    let database = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(state_dir))
         .expect("open the state database");
-    aidp_state::bind_vault(vault_root, database);
+    aidp_state::vault_binding::bind_vault(vault_root, database);
 }
 
 /// Replaces `config.yaml` of the vault's state directory.
 pub fn write_config(vault_root: &Path, text: &str) {
-    let file = crate::config::config_file(vault_root).expect("resolve config.yaml");
+    let file = crate::state_access::config_file(vault_root).expect("resolve config.yaml");
     std::fs::write(file, text).expect("write config.yaml");
 }
 
 /// Replaces `routing.yaml` of the vault's state directory.
 pub fn write_routing(vault_root: &Path, text: &str) {
-    let file = crate::config::routing_file(vault_root).expect("resolve routing.yaml");
+    let file = crate::state_access::routing_file(vault_root).expect("resolve routing.yaml");
     std::fs::write(file, text).expect("write routing.yaml");
 }

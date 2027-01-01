@@ -4,8 +4,8 @@ use crate::args::common::{PatchArgs, ProjectDir};
 use crate::args::unity::{UnityCowOp, UnityOp};
 use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
-use aidp_core::ExitStatus;
-use aidp_gateway::json_store::JsonStore;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_gateway_base::json_store::JsonStore;
 use aidp_unity::ci_runs::{default_root, progress_file, prune, run_dir};
 use aidp_unity::inspect::{
     inspect_anim, inspect_animator_with_index, inspect_audio, inspect_build_with_index,
@@ -19,8 +19,8 @@ use aidp_unity::models::constants::ci_tests::{
 };
 use aidp_unity::models::CiRunInfo;
 use aidp_unity::{
-    ensure_ready, run_tests, sync_project, TestMode, TestPlatform, TestRunRequest, UnityError,
-    UnityReadyRequest, UnitySyncMode, UnitySyncRequest,
+    error::UnityError, ready::ensure_ready, runner::run_tests, sync::sync_project, TestMode,
+    TestPlatform, TestRunRequest, UnityReadyRequest, UnitySyncMode, UnitySyncRequest,
 };
 use std::path::{Path, PathBuf};
 

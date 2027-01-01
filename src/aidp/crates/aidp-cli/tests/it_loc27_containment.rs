@@ -6,8 +6,8 @@
 //! arming the CI autopilot) must be refused or neutralised, never obeyed.
 
 use crate::common;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::TempWorkspace;
 use common::*;
 use std::collections::BTreeMap;
 use std::fs;
@@ -305,7 +305,7 @@ fn s6_scope_check_refuses_dotdot_escape_of_missing_file() {
     let (so, se) = out(&o);
     assert_eq!(
         o.status.code(),
-        Some(aidp_core::ExitStatus::PolicyRefusal.code() as i32),
+        Some(aidp_core::models::enums::exit_status::ExitStatus::PolicyRefusal.code() as i32),
         "stdout={so} stderr={se}"
     );
     let v: serde_json::Value = serde_json::from_str(so.trim()).expect("JSON on stdout");

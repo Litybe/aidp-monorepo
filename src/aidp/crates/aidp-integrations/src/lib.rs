@@ -19,7 +19,7 @@ pub mod github_labels;
 pub mod github_rate_limit;
 mod graphql_args;
 mod graphql_reply;
-pub mod integration_error;
+pub(crate) mod integration_error;
 mod lenient;
 pub mod mock;
 pub mod models;
@@ -37,15 +37,11 @@ pub mod review_post;
 pub mod squad;
 pub mod workflow_run;
 
-pub use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 pub use integration_error::IntegrationError;
-
-pub use aidp_core::program::{resolve_program, resolve_program_in};
 
 use aidp_util::redaction::mask;
 
-/// Marker substituted for every secret removed from emitted text.
-pub const REDACTED: &str = aidp_util::redaction::REDACTED;
+use aidp_util::redaction::REDACTED;
 
 /// Keep only scheme, host and port of a URL; userinfo, path and query are
 /// replaced by the marker. An unparsable input becomes the marker alone.

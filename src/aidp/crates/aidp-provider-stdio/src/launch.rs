@@ -5,8 +5,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
-use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
-use aidp_core::process_runner::ProcessSpec;
+use aidp_agents::{
+    models::{
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    UnenforcedRules,
+};
+use aidp_core::models::process::ProcessSpec;
 
 use crate::models::constants::launch::{ALL_TOOLS_LABEL, DENIED_MCP_NOTE_PREFIX, RULE_SEPARATOR};
 use crate::models::launch_policy::LaunchPolicy;

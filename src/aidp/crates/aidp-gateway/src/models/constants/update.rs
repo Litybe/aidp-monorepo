@@ -1,9 +1,5 @@
 //! Names of the update package, its files and the routes of `/api/update`.
 
-pub use crate::models::constants::http_status::{
-    STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN, STATUS_OK,
-};
-
 pub const SEGMENT_UPDATE: &str = "update";
 pub const SEGMENT_DOWNLOAD: &str = "download";
 pub const TEMP_SUFFIX: &str = ".tmp";

@@ -1,8 +1,6 @@
 //! Program, flags, environment, exit codes and timeouts of a `gemini` launch.
 
-pub use aidp_agents::config::GEMINI_PROGRAM;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
-pub use aidp_util::programs::CREATE_NO_WINDOW;
 
 use crate::models::constants::gemini_messages::{
     ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, AUTO_MODE_RULE, BUDGET_RULE, MCP_DROPPED_NOTICE,

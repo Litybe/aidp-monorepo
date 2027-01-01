@@ -3,7 +3,7 @@
 use crate::http::{serve_on, ServeHandle};
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::enums::point_state::PointState;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;

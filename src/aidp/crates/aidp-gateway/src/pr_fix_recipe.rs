@@ -1,10 +1,10 @@
 //! Renders the fix-pr-comments recipe from the selected threads and points.
 
-use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
 use crate::models::constants::pr_fix_recipe::*;
 use crate::models::pr_fix_recipe_input::PrFixRecipeInput;
 use crate::models::pr_fix_thread_input::PrFixThreadInput;
 use crate::models::selection_point::SelectionPoint;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
 use aidp_util::text::CODE_FENCE;
 use anyhow::Context;
 use std::path::Path;

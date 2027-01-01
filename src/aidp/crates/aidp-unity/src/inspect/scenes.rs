@@ -2,7 +2,8 @@ use super::ldtk::read_ldtk;
 use super::models::scenes_report::ScenesReport;
 use super::scene_scan::{scene_summary, SCENE_EXT};
 use super::tag_manager::read_tag_manager;
-use super::{ProjectIndex, UnityError};
+use super::ProjectIndex;
+use crate::error::UnityError;
 use std::collections::BTreeMap;
 use std::path::Path;
 

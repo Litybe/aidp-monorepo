@@ -1,10 +1,10 @@
-use crate::bus::Bus;
 use crate::flows::registry::SessionPort;
-use crate::models::budget_guard::BudgetGuard;
-use crate::models::workspace_lock::WorkspaceLock;
 use aidp_core::clock::Clock;
 use aidp_core::id::IdGen;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::BudgetGuard;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
 use std::sync::Arc;
 use std::time::Duration;
 

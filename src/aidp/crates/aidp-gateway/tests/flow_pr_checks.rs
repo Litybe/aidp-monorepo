@@ -1,10 +1,11 @@
 //! The `pr.checks` probe fed by the real status builder from a GraphQL reply the fake `gh` returns.
 
-use aidp_gateway::flows::registry::Registry;
-use aidp_gateway::models::constants::flow_probes::{
-    OUTPUT_FAILING, OUTPUT_HEAD_SHA, OUTPUT_PASSED, OUTPUT_PENDING,
+use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
+use aidp_gateway_flows::flows::registry::Registry;
+use aidp_gateway_flows::models::constants::flow_probes::{
+    OUTPUT_FAILING, OUTPUT_PASSED, OUTPUT_PENDING,
 };
-use aidp_gateway::models::{PrStatusSource, ProbeContext};
+use aidp_gateway_flows::models::{PrStatusSource, ProbeContext};
 use aidp_integrations::pr::{build_status, BranchRules, PrStatus};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -51,7 +52,7 @@ fn check_run(name: &str, status: &str, conclusion: Value) -> Value {
             "conclusion": conclusion, "detailsUrl": "https://ci", "startedAt": "2026-01-01T00:00:00Z" })
 }
 
-fn poll(source: &Arc<GhReply>, now_ms: i64) -> aidp_gateway::models::ProbeOutcome {
+fn poll(source: &Arc<GhReply>, now_ms: i64) -> aidp_gateway_flows::models::ProbeOutcome {
     let registry = Registry::with_builtins();
     let probe = registry.probe(PROBE).expect("pr.checks is registered");
     let context = ProbeContext {

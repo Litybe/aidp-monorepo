@@ -11,18 +11,18 @@ use crate::models::constants::cow::{
     PROBE_SRC_FILE, REFS_MAX, ROBOCOPY_BASE_FLAGS, ROBOCOPY_EXCLUDE_DIRS_FLAG,
     ROBOCOPY_EXCLUDE_FILES_FLAG, ROBOCOPY_MAX_OK_EXIT, ROBOCOPY_PROGRAM, TREE_EXCLUDE,
 };
-use crate::models::constants::ready::GIT_PROGRAM;
 use crate::models::enums::{CowHydrateAction, CowInterlockStatus};
 use crate::models::{
     CowDoctorReport, CowGoldenMeta, CowHydrateReport, CowProbeReport, CowSeedReport,
 };
 use crate::project::editor_version;
 use aidp_core::models::constants::git::{GIT_DIR_FLAG, HEAD_REF, REV_PARSE};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use crate::project::is_unity_project;
+use crate::project::is_unity_project;
 
 fn base_cache_root(git_common_dir: &Path, cache_root_override: Option<&Path>) -> PathBuf {
     if let Some(root) = cache_root_override {

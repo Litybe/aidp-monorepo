@@ -10,7 +10,7 @@ use crate::models::constants::limits::{
     GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, MIN_CANDIDATES,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::{Source, Via};
+use crate::models::enums::{source::Source, via::Via};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::store::MemoryStore;

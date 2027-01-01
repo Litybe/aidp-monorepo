@@ -11,8 +11,11 @@ use crate::models::enums::model_tier::ModelTier;
 use crate::models::enums::review_axis::ReviewAxis;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
+use crate::models::enums::{
+    complexity_bucket::ComplexityBucket, gate_decision_kind::GateDecisionKind,
+    usage_source::UsageSource,
+};
 use crate::models::run_state::StageStatus;
-use crate::run::{ComplexityBucket, GateDecisionKind, UsageSource};
 use crate::Format;
 
 #[test]

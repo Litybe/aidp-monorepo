@@ -4,8 +4,6 @@ pub const HOLDER_FILE_NAME: &str = "workspace-holder.json";
 pub const INPUT_PR_NUMBER: &str = "pr_number";
 /// Input naming the pull request, as the pull request pipelines receive it.
 pub const INPUT_PR: &str = "pr";
-/// Input naming the target of a run, a pull request number or URL for the pull request pipelines.
-pub const INPUT_TARGET: &str = aidp_core::models::constants::run_inputs::INPUT_TARGET;
 /// Suffix of the name of the thread keeping the holder file of a native run up to date.
 pub const HOLDER_THREAD_SUFFIX: &str = "holder";
 /// Prefix naming a session as holder of the branch in the busy message of the fix route.

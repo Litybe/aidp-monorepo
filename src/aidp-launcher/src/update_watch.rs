@@ -14,7 +14,7 @@ use crate::sync::lock;
 use aidp_api_types::models::constants::update_package::{APPLY_FILE, MANIFEST_FILE};
 use aidp_api_types::models::enums::package_error::PackageError;
 use aidp_api_types::update_package::{parse_manifest, verify_files};
-use aidp_api_types::{UpdateApplyFile, UpdateWhen};
+use aidp_api_types::{models::enums::update_when::UpdateWhen, UpdateApplyFile};
 use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

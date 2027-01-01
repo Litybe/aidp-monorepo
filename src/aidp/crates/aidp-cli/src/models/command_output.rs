@@ -1,5 +1,5 @@
 use crate::models::payload::Payload;
-use aidp_core::{ExitStatus, Format};
+use aidp_core::{models::enums::exit_status::ExitStatus, Format};
 
 /// The result of a command: what to print, and how the process should end.
 /// A command never prints; `failure` is reported by `main` after the payload.

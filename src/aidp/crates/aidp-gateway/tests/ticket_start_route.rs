@@ -1,7 +1,7 @@
 //! `POST /api/tickets/<key>/start` validates its overrides before it persists them.
 
 use crate::common::daemon::TestDaemon;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};

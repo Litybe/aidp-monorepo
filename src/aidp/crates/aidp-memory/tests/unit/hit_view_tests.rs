@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::enums::Source;
-use crate::models::enums::Via;
+use crate::models::enums::source::Source;
+use crate::models::enums::via::Via;
 
 #[test]
 fn a_view_prints_the_line_range_and_rounds_the_score() {

@@ -1,7 +1,7 @@
 //! The events every one-shot provider words the same way.
 
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 
 use crate::models::constants::child_process::MESSAGE_SEPARATOR;
 

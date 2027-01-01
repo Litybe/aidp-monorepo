@@ -1,4 +1,4 @@
-use crate::models::enums::ProposalOutcome;
+use crate::models::enums::proposal_outcome::ProposalOutcome;
 use serde::{Deserialize, Serialize};
 
 /// What approving or rejecting an inbox note did.

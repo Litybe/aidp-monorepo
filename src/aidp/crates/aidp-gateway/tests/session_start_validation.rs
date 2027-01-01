@@ -6,10 +6,10 @@
 
 use crate::common::config;
 use aidp_gateway::http::{serve_on, ServeHandle};
-use aidp_gateway::models::enums::WorkspaceKind;
-use aidp_gateway::models::WorkspaceRequest;
-use aidp_gateway::sessions::StartRequest;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -202,7 +202,8 @@ fn start_status(port: u16, body: Value) -> (u16, String) {
 #[test]
 fn post_sessions_answers_conflict_when_the_ticket_has_no_worktree() {
     let vault = TempWorkspace::new("gw-ticket-vault");
-    let _vault_env = aidp_testkit::EnvGuard::set("AIDP_VAULT", vault.path().to_str().unwrap());
+    let _vault_env =
+        aidp_testkit::env_guard::EnvGuard::set("AIDP_VAULT", vault.path().to_str().unwrap());
     let (state_dir, handle, port) = boot_server_with_vault(vault.path());
     let (id, _) = register_project(&state_dir, port);
 
@@ -227,7 +228,7 @@ fn post_sessions_answers_conflict_when_the_ticket_has_no_worktree() {
 #[test]
 fn post_sessions_answers_not_found_for_an_unknown_external_session() {
     let home = TempWorkspace::new("gw-validate-home");
-    let _home = aidp_testkit::EnvGuard::home(home.path());
+    let _home = aidp_testkit::env_guard::EnvGuard::home(home.path());
     let (state_dir, handle, port) = boot_server();
     let (id, _) = register_project(&state_dir, port);
 

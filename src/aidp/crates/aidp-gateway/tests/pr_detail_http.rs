@@ -1,11 +1,11 @@
 //! Pull-request page routes served over HTTP with `gh` replaced by a recording shim.
 
-#[path = "../../../tests/common/config.rs"]
+#[path = "common/config.rs"]
 mod config;
 
+use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway::models::file_blob::FileBlob;
 use aidp_gateway::models::pr_comment_request::PrCommentRequest;
 use aidp_gateway::models::pr_drafts_request::PrDraftsRequest;
@@ -13,12 +13,12 @@ use aidp_gateway::models::pr_review_comment_request::PrReviewCommentRequest;
 use aidp_gateway::models::pr_review_request::PrReviewRequest;
 use aidp_gateway::models::pr_viewed_request::PrViewedRequest;
 use aidp_gateway::pr_viewed::PrViewed;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway_flows::prs::PR_STATUS_EVENT;
-use aidp_integrations::gh::{install_runner, GhRunnerGuard};
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::review_draft::ReviewDraft;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde::Serialize;
 use serde_json::Value;
 use std::net::TcpListener;
@@ -375,8 +375,12 @@ fn it_viewed_file_turns_unviewed_when_its_blob_changes() {
         }]
     };
     let store = PrViewed::new(&state_dir);
-    let unchanged = store.viewed_state(REPO, PR_NUMBER, &blob(ORIGINAL_BLOB));
-    let changed = store.viewed_state(REPO, PR_NUMBER, &blob(CHANGED_BLOB));
+    let unchanged = store
+        .state_and_changes(REPO, PR_NUMBER, &blob(ORIGINAL_BLOB))
+        .0;
+    let changed = store
+        .state_and_changes(REPO, PR_NUMBER, &blob(CHANGED_BLOB))
+        .0;
     assert_eq!(status, STATUS_OK, "body: {body}");
     assert!(unchanged[0].viewed);
     assert!(!changed[0].viewed);

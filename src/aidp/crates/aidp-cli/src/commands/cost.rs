@@ -18,9 +18,9 @@ use aidp_core::cost::repricing::{
 };
 use aidp_core::knowledge::{LEGACY_KNOWLEDGE_DIR, ROUTING_DECISIONS_FILE, ROUTING_DIR};
 use aidp_core::models::constants::cost::ANOMALY_MIN_POINTS;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_core::models::enums::{complexity_bucket::ComplexityBucket, usage_source::UsageSource};
 use aidp_core::models::run_record::RunFilter;
-use aidp_core::run::{ComplexityBucket, UsageSource};
-use aidp_core::ExitStatus;
 use std::path::{Path, PathBuf};
 
 const COST_LEDGER_PRICING_UNAVAILABLE: &str =
@@ -64,13 +64,14 @@ fn recost_sessions(
 ) -> anyhow::Result<CommandOutput> {
     let (state_dir, file) = existing_state_db(state_dir)?;
     let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
-    let database = aidp_state::StateDb::shared(&file)?;
+    let database = aidp_state::db::StateDb::shared(&file)?;
     let config = ctx.providers_config()?;
-    let providers = aidp_gateway::builtin_providers::builtin_providers(
-        aidp_gateway::builtin_providers::production_runner(),
+    let providers = aidp_gateway_sessions::builtin_providers::builtin_providers(
+        aidp_gateway_sessions::builtin_providers::production_runner(),
         &config,
     );
-    let changes = aidp_gateway::session_recost::recost_sessions(&database, &providers, apply)?;
+    let changes =
+        aidp_gateway_sessions::session_recost::recost_sessions(&database, &providers, apply)?;
     let mut per_provider: std::collections::BTreeMap<&str, (usize, f64, f64)> = Default::default();
     for change in &changes {
         let row = per_provider.entry(&change.provider).or_default();
@@ -110,9 +111,9 @@ pub(super) fn transcripts_dir(ctx: &Ctx) -> Option<PathBuf> {
 fn ticket(ctx: &Ctx, key: &str, url: &Option<String>) -> anyhow::Result<CommandOutput> {
     let value = aidp_gateway::client::ticket_cost(url, key).map_err(crate::exit::daemon_failure)?;
     if ctx.footer() {
-        let cost: aidp_gateway::ticket_cost::TicketCost = serde_json::from_value(value)?;
+        let cost: aidp_gateway_sessions::ticket_cost::TicketCost = serde_json::from_value(value)?;
         return Ok(CommandOutput::text(
-            aidp_gateway::ticket_cost::ticket_footer(&cost),
+            aidp_gateway_sessions::ticket_cost::ticket_footer(&cost),
         ));
     }
     Ok(CommandOutput::json(ctx.format(), value))
@@ -217,7 +218,7 @@ fn ledger_destination(
 
 /// One ledger line per sub-agent. Every field is numeric or categorical: no prompt text.
 fn ledger_row<'a>(
-    run_state: &'a aidp_core::run::RunState,
+    run_state: &'a aidp_core::models::run_state::RunState,
     agent: &'a aidp_core::tokens::AgentUsage,
     repo: &'a str,
     prices: &'a aidp_core::cost::PriceTable,
@@ -274,7 +275,7 @@ fn ledger_row<'a>(
 /// Appends one row per agent to the ledger, returning the number written.
 fn append_ledger_rows(
     ctx: &Ctx,
-    run_state: &aidp_core::run::RunState,
+    run_state: &aidp_core::models::run_state::RunState,
     workspace: &Path,
     dest: &Path,
     repo: &str,
@@ -286,7 +287,7 @@ fn append_ledger_rows(
     }
     rotate_ledger_if_needed(dest);
     let agents: Vec<aidp_core::tokens::AgentUsage> = match transcripts_dir(ctx) {
-        Some(dir) => aidp_gateway::builtin_providers::usage_reader(Some(dir))
+        Some(dir) => aidp_gateway_sessions::builtin_providers::usage_reader(Some(dir))
             .run_agents(workspace, &run_state.run_id, None)
             .unwrap_or_default(),
         None => Vec::new(),
@@ -464,7 +465,7 @@ fn cost_points(
     repo: &str,
     template: &Option<String>,
 ) -> anyhow::Result<Vec<AnomalyPoint>> {
-    let (database, _) = aidp_state::resolve_for_vault(vault_root)?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(vault_root)?;
     let filter = RunFilter {
         repo: Some(repo.to_string()),
         ..RunFilter::default()

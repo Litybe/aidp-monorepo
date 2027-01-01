@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 
-use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
 use crate::models::constants::hermes_messages::NOT_FOUND_MESSAGE;
+use aidp_util::env::HERMES_BIN_ENV;
 
 /// The executable of `program`: `AIDP_HERMES_BIN` first unless the entry `pinned` its own `program`.
 pub fn hermes_program(program: &str, pinned: bool) -> Result<PathBuf, AgentError> {

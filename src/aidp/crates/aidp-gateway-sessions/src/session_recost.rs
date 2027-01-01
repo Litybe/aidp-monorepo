@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::AgentProvider;
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use serde::Serialize;
 
-use crate::models::SessionQuery;
 use crate::session_db;
-use crate::sessions::SessionRecord;
+use aidp_gateway_base::models::session_query::SessionQuery;
+use aidp_gateway_base::models::session_record::SessionRecord;
 
 /// One session whose stored cost the provider prices differently.
 #[derive(Debug, Clone, Serialize)]

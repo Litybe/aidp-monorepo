@@ -6,13 +6,12 @@ use crate::models::memory_add_args::MemoryAddArgs;
 use crate::models::memory_context_args::MemoryContextArgs;
 use crate::models::memory_edit_args::MemoryEditArgs;
 use crate::models::rag_search_args::RagSearchArgs;
-use aidp_core::{ExitStatus, Format};
+use aidp_core::{models::enums::exit_status::ExitStatus, Format};
 use aidp_memory::agent_roles::{narrow_by_route, parse_domains, role_of};
 use aidp_memory::embedder::Embedder;
 use aidp_memory::embedding_index::{embed_pending, lacks_vectors};
 use aidp_memory::glossary;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
-use aidp_memory::models::constants::knowledge::KNOWLEDGE_DIR;
 use aidp_memory::models::constants::paths::NOTES_DIR;
 use aidp_memory::models::constants::remote::{EMBED_READ_TIMEOUT_SECS, HOOK_EMBED_TIMEOUT_MS};
 use aidp_memory::models::enums::gc_mode::GcMode;
@@ -22,12 +21,33 @@ use aidp_memory::models::memory_patch::MemoryPatch;
 use aidp_memory::models::memory_ref::MemoryRef;
 use aidp_memory::roots;
 use aidp_memory::{
-    build_retriever, format_skeleton, is_registered, pack, quiet_remote_embedder, remote_embedder,
-    render_markdown, resolve_project, ContextRequest, GraphAction, GraphQuery, IndexOptions,
-    IndexRoot, Indexer, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus, MemoryStore,
-    NewMemory, ProjectRef, RefType, Retriever, Route, SearchQuery, Source,
+    code_graph::format_skeleton,
+    error::MemoryError,
+    indexer::Indexer,
+    manager::MemoryManager,
+    models::{
+        context_request::ContextRequest,
+        enums::{
+            graph_action::GraphAction, memory_kind::MemoryKind, memory_status::MemoryStatus,
+            ref_type::RefType, route::Route, source::Source,
+        },
+        graph_query::GraphQuery,
+        index_options::IndexOptions,
+        index_root::IndexRoot,
+        memory::Memory,
+        new_memory::NewMemory,
+        project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    pack::{pack, render_markdown},
+    project::{is_registered, resolve_project},
+    remote_embedder::{quiet_remote_embedder, remote_embedder},
+    retriever::Retriever,
+    retriever_factory::build_retriever,
+    store::MemoryStore,
 };
 use aidp_tickets::store::TicketStore;
+use aidp_util::names::KNOWLEDGE_DIR;
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -200,8 +220,11 @@ fn rag_eval(
 
 fn rag_import_scip(ctx: &Ctx, project: ProjectArg, path: PathBuf) -> anyhow::Result<CommandOutput> {
     let opened = open(ctx, &project, true)?;
-    let report =
-        aidp_memory::import_scip(&opened.store, &opened.project.key, &ctx.absolute(&path))?;
+    let report = aidp_memory::code_graph::import_scip(
+        &opened.store,
+        &opened.project.key,
+        &ctx.absolute(&path),
+    )?;
     if wants_json(ctx) {
         return Ok(CommandOutput::json(
             ctx.format(),
@@ -243,7 +266,7 @@ fn rag_graph(
 }
 
 fn rag_purge(key: String) -> anyhow::Result<CommandOutput> {
-    let gateway = aidp_gateway::paths::state_dir()?;
+    let gateway = aidp_gateway_base::paths::state_dir()?;
     if is_registered(&key, Some(&gateway))? {
         return Err(MemoryError::Conflict(format!(
             "`{key}` is a registered project; its index is not purged"
@@ -672,7 +695,7 @@ fn memory_merge(
 }
 
 fn memory_prune(vacuum: bool) -> anyhow::Result<CommandOutput> {
-    let gateway = aidp_gateway::paths::state_dir()?;
+    let gateway = aidp_gateway_base::paths::state_dir()?;
     let report = MemoryStore::open_in(&gateway)?.prune(vacuum)?;
     Ok(CommandOutput::json(
         Some(Format::JsonCompact),
@@ -734,7 +757,12 @@ fn memory_ingest(ctx: &Ctx, path: PathBuf, project: ProjectArg) -> anyhow::Resul
 }
 
 pub(super) fn open(ctx: &Ctx, argument: &ProjectArg, strict: bool) -> anyhow::Result<Opened> {
-    open_at(ctx, &aidp_gateway::paths::state_dir()?, argument, strict)
+    open_at(
+        ctx,
+        &aidp_gateway_base::paths::state_dir()?,
+        argument,
+        strict,
+    )
 }
 
 pub(super) fn open_at(

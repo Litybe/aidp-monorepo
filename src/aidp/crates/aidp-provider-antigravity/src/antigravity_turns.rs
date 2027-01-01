@@ -1,6 +1,6 @@
 //! How a Antigravity session is launched and read, for the session shared by the one-prompt CLIs.
 
-use aidp_agents::AgentSpec;
+use aidp_agents::models::agent_spec::AgentSpec;
 use aidp_provider_stdio::launch::with_denied_mcp_note;
 use aidp_provider_stdio::{SessionMessages, StdioDialect};
 

@@ -1,16 +1,21 @@
 //! The launch side of the session manager: `start`, provider resolution, admission and spawn.
 
 use super::*;
-use crate::models::constants::http_api::PROJECT_NOT_FOUND;
-use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
 use crate::models::constants::session_project as project_const;
-use crate::models::enums::queue_reason::QueueReason;
 use crate::models::enums::session_error::SessionError;
 use crate::models::launch_candidate::LaunchCandidate;
 use crate::models::launch_context::LaunchContext;
 use crate::models::record_facts::RecordFacts;
 use aidp_agents::RoutingDecision;
+use aidp_gateway_base::models::constants::http_api::PROJECT_NOT_FOUND;
+use aidp_gateway_base::models::constants::session_elements::IMAGES_ONLY_PROMPT;
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::enums::queue_reason::QueueReason;
+use aidp_gateway_base::models::launch::Launch;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::start_request::StartRequest;
 use aidp_util::carried_error::CarriedError;
+use aidp_util::env::ALLOWED_PUSH_BRANCH_ENV;
 use aidp_util::paths::{path_key, path_under};
 
 impl SessionManager {
@@ -170,7 +175,7 @@ impl SessionManager {
             context.resuming.is_some() || req.resume_from.is_some(),
         )?;
         if !context.images.is_empty() && !chosen.provider.capabilities().images {
-            bail!(crate::models::constants::launch_policy::IMAGES_UNSUPPORTED);
+            bail!(aidp_gateway_base::models::constants::launch_policy::IMAGES_UNSUPPORTED);
         }
         let resume_session_id = match &context.resuming {
             Some(record) => Some(crate::session_resume::resumable_session_id(
@@ -190,7 +195,7 @@ impl SessionManager {
         chain_block: &str,
     ) -> String {
         let root = self.configured_skill_root().unwrap_or_default();
-        let generation = crate::paths::configured_skill_generation(&root);
+        let generation = aidp_gateway_base::paths::configured_skill_generation(&root);
         let prompt = build_prompt(req, &context.engine, &generation);
         if chain_block.is_empty() {
             prompt
@@ -206,9 +211,7 @@ impl SessionManager {
         provider: &Arc<dyn AgentProvider>,
         screening_spec: AgentSpec,
     ) -> anyhow::Result<(Vec<(String, String)>, AgentSpec)> {
-        let ask_questions = req
-            .env
-            .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
+        let ask_questions = req.env.contains_key(aidp_util::env::RUN_ENV);
         let additional_allowed_tools = crate::rag_mcp::allowed_tools(req.rag_project.as_deref());
 
         let mut extra_env = self.child_environment(req)?;
@@ -327,7 +330,7 @@ impl SessionManager {
         let one_session_per_project_gate = lock(&self.admission);
         if self.shutting_down.load(Ordering::SeqCst) {
             drop(one_session_per_project_gate);
-            return Err(aidp_core::DomainError::ShuttingDown.into());
+            return Err(aidp_core::domain_error::DomainError::ShuttingDown.into());
         }
         let read_only = agent_spec.permission_mode == PermissionMode::Plan;
         let queue_reason = self.queue_reason(
@@ -430,9 +433,9 @@ impl SessionManager {
         decision: Option<&RoutingDecision>,
         provider: &Arc<dyn AgentProvider>,
         agent_spec: AgentSpec,
-    ) -> anyhow::Result<aidp_agents::AgentHandle> {
+    ) -> anyhow::Result<aidp_agents::models::agent_handle::AgentHandle> {
         if let Some(decision) = decision {
-            let run_id = req.env.get(crate::models::constants::agent_jobs::ENV_RUN);
+            let run_id = req.env.get(aidp_util::env::RUN_ENV);
             self.record_decision(
                 id,
                 route_request,
@@ -585,7 +588,7 @@ impl SessionManager {
             extra_env.push((AUTO_APPROVE_GATES_ENV.to_string(), gates.join(",")));
         }
         let runtime_environment = self.runtime_environment();
-        let configured_binary = runtime_environment.get(crate::aidp_bin::AIDP_BIN_ENV);
+        let configured_binary = runtime_environment.get(aidp_util::env::AIDP_BIN_ENV);
         if let Some(binary) = configured_binary {
             extra_env.extend(crate::aidp_bin::resolve_child_env(
                 Some(binary.into()),
@@ -606,9 +609,8 @@ impl SessionManager {
             );
         }
         if req.headless {
-            use crate::models::constants::launch_policy::{
-                HEADLESS_SESSION_ENV, HEADLESS_SESSION_VALUE,
-            };
+            use aidp_gateway_base::models::constants::launch_policy::HEADLESS_SESSION_VALUE;
+            use aidp_util::env::HEADLESS_SESSION_ENV;
             extra_env.push((
                 HEADLESS_SESSION_ENV.to_string(),
                 HEADLESS_SESSION_VALUE.to_string(),
@@ -685,7 +687,11 @@ impl SessionManager {
     }
 
     /// Records that the process of a queued session runs, or stops it when the session is gone.
-    fn confirm_started(&self, id: &str, handle: &aidp_agents::AgentHandle) -> anyhow::Result<()> {
+    fn confirm_started(
+        &self,
+        id: &str,
+        handle: &aidp_agents::models::agent_handle::AgentHandle,
+    ) -> anyhow::Result<()> {
         let started = self.transition(id, SessionEvent::Started, |_| {});
         if !matches!(started, Some(Ok(_))) {
             let _ = handle.cancel();
@@ -707,7 +713,9 @@ impl SessionManager {
         Live {
             held: Mutex::default(),
             handle: Mutex::new(Some(control)),
-            events: Mutex::new(crate::models::EventWindow::starting_at(logged)),
+            events: Mutex::new(crate::models::event_window::EventWindow::starting_at(
+                logged,
+            )),
             open_subagents: Mutex::default(),
             log: Mutex::new(crate::models::event_log::EventLog::new(
                 self.events_file(id),
@@ -1067,9 +1075,9 @@ pub(super) fn launch_project(
     req: &StartRequest,
 ) -> anyhow::Result<crate::projects::Project> {
     if !req.project_id.trim().is_empty() {
-        return projects
-            .get(&req.project_id)
-            .ok_or_else(|| aidp_core::DomainError::NotFound(PROJECT_NOT_FOUND.to_string()).into());
+        return projects.get(&req.project_id).ok_or_else(|| {
+            aidp_core::domain_error::DomainError::NotFound(PROJECT_NOT_FOUND.to_string()).into()
+        });
     }
     let path = match &req.workspace {
         Some(WorkspaceRequest {

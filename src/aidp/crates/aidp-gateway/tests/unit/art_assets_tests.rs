@@ -1,9 +1,9 @@
 //! Art gallery: art runs only, newest first, cover choice, score, filters, cursor.
 
 use super::{gallery, is_art, ticket_of, ArtQuery};
-use crate::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::TempWorkspace;
 use serde_json::json;
 
 fn view(

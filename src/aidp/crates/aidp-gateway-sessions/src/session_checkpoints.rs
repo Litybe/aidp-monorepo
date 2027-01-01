@@ -1,9 +1,5 @@
 //! Git worktree checkpoints (`refs/aidp/checkpoints/<session>/<turn>`) and explicit rewind.
 
-use crate::models::constants::session_checkpoints::{
-    BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT, GIT_SEPARATOR, MAX_SHA_CHARS,
-    MIN_SHA_CHARS, REF_PREFIX,
-};
 use crate::models::rewind_state::RewindState;
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
@@ -11,6 +7,10 @@ use aidp_core::git::head_commit;
 use aidp_core::models::constants::git::INDEX_FILE_ENV;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
+use aidp_gateway_base::models::constants::session_checkpoints::{
+    BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT, GIT_SEPARATOR, MAX_SHA_CHARS,
+    MIN_SHA_CHARS, REF_PREFIX,
+};
 use anyhow::{anyhow, bail, Context};
 use std::collections::HashSet;
 use std::path::Path;
@@ -196,7 +196,7 @@ pub fn create_checkpoint_on(
         turn,
         sha: commit_sha,
         ref_name,
-        created_at: crate::time::now_iso(),
+        created_at: aidp_gateway_base::time::now_iso(),
         label: clean_label,
     })
 }

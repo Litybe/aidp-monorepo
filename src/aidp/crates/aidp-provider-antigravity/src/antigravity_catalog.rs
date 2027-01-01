@@ -3,7 +3,8 @@
 use aidp_core::models::enums::EffortLevel;
 use std::path::Path;
 
-use aidp_agents::{ModelChoice, ProviderEntry};
+use aidp_agents::ProviderEntry;
+use aidp_api_types::ModelChoice;
 use aidp_provider_stdio::models::constants::child_process::LIST_MODELS_TIMEOUT;
 use aidp_provider_stdio::streams::run_listing;
 
@@ -106,7 +107,7 @@ pub fn antigravity_catalog(entry: &ProviderEntry, listed: &[ModelChoice]) -> Vec
     } else {
         listed.to_vec()
     };
-    aidp_agents::entry_catalog(entry, base, |slug| match split_slug(slug) {
+    aidp_agents::model_catalog::entry_catalog(entry, base, |slug| match split_slug(slug) {
         (model, Some(effort)) => choice(model, &[effort]),
         (model, None) => choice(model, &[]),
     })
@@ -124,7 +125,7 @@ pub fn launch_slug(
         return Some(model.to_string());
     }
     Some(
-        match aidp_agents::accepted_effort(catalog, Some(model), effort) {
+        match aidp_agents::model_catalog::accepted_effort(catalog, Some(model), effort) {
             Some(effort) => format!("{model}{EFFORT_SEPARATOR}{effort}"),
             None => model.to_string(),
         },

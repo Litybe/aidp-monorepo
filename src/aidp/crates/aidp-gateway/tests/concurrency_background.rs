@@ -8,7 +8,9 @@ mod config;
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_testkit::wait::holds_within;
-use aidp_testkit::{EnvGuard, HeldAgentRunner, TempWorkspace};
+use aidp_testkit::{
+    env_guard::EnvGuard, held_agent_runner::HeldAgentRunner, temp_workspace::TempWorkspace,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};

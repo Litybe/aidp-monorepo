@@ -1,4 +1,4 @@
-use crate::models::enums::GraphEdgeKind;
+use crate::models::enums::graph_edge_kind::GraphEdgeKind;
 use serde::{Deserialize, Serialize};
 
 /// A directed dependency between two symbols.

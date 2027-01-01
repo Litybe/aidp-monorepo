@@ -5,24 +5,25 @@
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
 use crate::app_state::App;
-use crate::models::constants::http_status::{
-    STATUS_BAD_REQUEST, STATUS_CREATED, STATUS_INTERNAL, STATUS_NOT_FOUND, STATUS_OK,
-    STATUS_TOO_LARGE,
-};
 use crate::models::constants::routes::QUERY_PATH;
 use crate::models::constants::routes::QUERY_REFRESH;
-use crate::models::constants::static_ui::CACHE_REVALIDATE;
 use crate::models::enums::inspect_route::InspectRoute;
-use crate::models::enums::ApiStatus;
 use crate::models::static_file::StaticFile;
-use crate::models::ApiError;
-use crate::path_segments::api_segments;
 use crate::request_project::resolve_project;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
+use aidp_gateway_base::models::api_error::ApiError;
 use aidp_gateway_base::models::constants::http_api::NO_FILE;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::TOO_LARGE;
+use aidp_gateway_base::models::constants::http_status::{
+    STATUS_BAD_REQUEST, STATUS_CREATED, STATUS_INTERNAL, STATUS_NOT_FOUND, STATUS_OK,
+    STATUS_TOO_LARGE,
+};
+use aidp_gateway_base::models::constants::static_ui::CACHE_REVALIDATE;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::path_segments::api_segments;
 use aidp_unity::assets::{resolve_asset, ASSETS_DIR};
+use aidp_unity::error::UnityError;
 use aidp_unity::inspect::{
     append_profiler_snapshot, inspect_anim, inspect_animator_with_index, inspect_audio_with_index,
     inspect_build_with_index, inspect_dependencies_with_index, inspect_health_with_index,
@@ -32,7 +33,6 @@ use aidp_unity::inspect::{
     patch_prefab, patch_scriptable, BuildResponse, IndexCache, PaletteOptions, PrefabFieldPatch,
     PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
-use aidp_unity::UnityError;
 use aidp_util::error_kind::HasErrorKind;
 use aidp_util::file_names::file_safe;
 use aidp_util::sync::lock;

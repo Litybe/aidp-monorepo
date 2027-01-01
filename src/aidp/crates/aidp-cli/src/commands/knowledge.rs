@@ -2,7 +2,7 @@ use crate::args::knowledge::{KnowledgeLoc, KnowledgeOp};
 use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
 use aidp_core::knowledge;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_memory::models::constants::knowledge_proposals::DATE_FORMAT;
 use aidp_util::env::RUN_ENV;
 use std::path::PathBuf;

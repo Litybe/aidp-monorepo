@@ -1,6 +1,6 @@
 use super::*;
-use crate::bus::Bus;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::bus::Bus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const WORKSPACE_TAG: &str = "session_lock";
 const STATE_DIR: &str = "state";
@@ -15,7 +15,7 @@ fn lock_with_manager(workspace: &TempWorkspace) -> (SessionLock, Arc<SessionMana
         &state_dir,
         Arc::new(Bus::new()),
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     (SessionLock::new(manager.clone()), manager)
 }

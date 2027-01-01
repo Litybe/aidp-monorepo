@@ -12,8 +12,8 @@
 
 use crate::config::{blocked_key, GithubConfig};
 use crate::model::{Phase, Status, Ticket};
+use crate::models::enums::blocked_reason::BlockedReason;
 use crate::models::enums::state_label::StateLabel;
-use crate::models::enums::BlockedReason;
 
 /// The state label a ticket wants on its issue.
 #[derive(Debug, Clone, PartialEq, Eq)]

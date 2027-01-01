@@ -1,8 +1,6 @@
 //! Program, flags, environment, exit codes and timeouts of a `hermes` launch.
 
-pub use aidp_agents::config::HERMES_PROGRAM;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
-pub use aidp_util::env::HERMES_BIN_ENV;
 use aidp_util::env::{
     ALLOWED_PUSH_BRANCH_ENV, AUTONOMOUS_ENV, AUTO_APPROVE_GATES_ENV, HEADLESS_SESSION_ENV, RUN_ENV,
     STAGE_ENV,

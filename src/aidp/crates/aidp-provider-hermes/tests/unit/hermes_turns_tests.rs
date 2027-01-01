@@ -5,18 +5,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aidp_agents::{
-    AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider, AgentSpec, ExitReason,
-    PermissionMode, ProviderEntry,
+    models::{
+        agent_handle::AgentHandle,
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    AgentEvent, AgentImage, AgentProvider, ExitReason, ProviderEntry,
 };
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use aidp_testkit::models::turn::Turn;
 use aidp_testkit::turn_runner::{failed_turn, TurnRunner};
 use aidp_testkit::wait::{drain_until, wait_until};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_util::env::HERMES_TRANSPORT_ENV;
 
-use crate::hermes_provider::HermesProvider;
-use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
+use crate::models::HermesProvider;
+use aidp_util::env::HERMES_BIN_ENV;
 
 const SUCCESS: &str = include_str!("../fixtures/hermes/success.jsonl");
 const SESSION_ID: &str = "local-d4d6055510dd62e1e36a28c61e33df679dca0b96ac4486de8b5f12a6b3b0de69";

@@ -3,7 +3,7 @@
 use crate::common;
 use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::pipeline::{PlanTasksSpec, ScopeSpec, Stage};
+use crate::models::pipeline::{PlanTasksSpec, ScopeSpec, Stage};
 use crate::tokens::TokenUsage;
 
 fn base_stage(name: &str) -> Stage {

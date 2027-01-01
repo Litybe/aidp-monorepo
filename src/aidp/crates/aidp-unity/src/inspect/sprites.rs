@@ -4,7 +4,7 @@ use super::asset_kind::AssetKind;
 use super::texture_type::TextureType;
 use super::units::{id_of, parse_yaml, text_of, vec3};
 use super::{ProjectIndex, TextureMeta};
-use crate::UnityError;
+use crate::error::UnityError;
 use serde::Serialize;
 use serde_yaml::Value;
 use std::collections::HashMap;

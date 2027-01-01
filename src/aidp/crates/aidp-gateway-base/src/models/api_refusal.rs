@@ -1,5 +1,5 @@
-use super::enums::ApiStatus;
-use super::ApiError;
+use crate::models::api_error::ApiError;
+use crate::models::enums::api_status::ApiStatus;
 
 /// A launch or reply refused with a status chosen by the workspace or attachment checks.
 #[derive(Debug, thiserror::Error)]

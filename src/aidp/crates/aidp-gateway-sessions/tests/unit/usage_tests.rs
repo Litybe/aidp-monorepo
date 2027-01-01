@@ -1,6 +1,6 @@
-use crate::models::enums::SessionStatus;
-use crate::sessions::{Origin, SessionRecord};
 use crate::usage::aggregate;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{origin::Origin, session_record::SessionRecord};
 
 const MULTIBYTE_STARTED_AT: &str = "日本語テストです";
 const SHORT_STARTED_AT: &str = "court";

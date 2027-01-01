@@ -2,15 +2,15 @@
 
 use super::db::update_state;
 use super::system_ports::SystemPorts;
-use super::{RunState, StageState, StageStatus};
 use crate::clock::{Clock, SystemClock};
 use crate::git::GitCli;
 use crate::models::enums::gate_decision_kind::GateDecisionKind;
 use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
+use crate::models::no_usage::NoUsage;
 use crate::models::run_state::{GateDecision, RunPorts};
-use crate::usage_reader::NoUsage;
+use crate::models::run_state::{RunState, StageState, StageStatus};
 use std::path::Path;
 
 /// One-word verdict for the whole run, shared by `aidp status`, the summary
@@ -275,7 +275,7 @@ pub fn anchor_not_persisted(state: &RunState) -> bool {
 /// Resolve `--approve-gate` values (repeatable, `*` accepted) against the pipeline's DECLARED
 /// gates — a stage whose `gate:` key is present and neither `false` nor `null`.
 pub fn resolve_approve_gates(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     requested: &[String],
 ) -> (Vec<String>, Vec<String>) {
     let declared: Vec<String> = crate::pipeline::flat_stages(pipe)

@@ -1,10 +1,11 @@
 //! The holder of a pull request branch, kept as a state file in the vault.
 
-use crate::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
-use crate::models::constants::pr_workspace_holder::{
-    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET,
+use aidp_core::models::constants::run_inputs::INPUT_TARGET;
+use aidp_gateway_base::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
+use aidp_gateway_base::models::constants::pr_workspace_holder::{
+    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER,
 };
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
 use aidp_util::pr_reference::pr_reference;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -43,7 +44,7 @@ fn pr_number_from_text(text: &str) -> Option<u64> {
 /// `<vault>/Pipelines/<repo>/PR-<number>/workspace-holder.json`.
 pub fn holder_path(vault: &Path, repo_segment: &str, number: u64) -> PathBuf {
     vault
-        .join(aidp_core::vault::PIPELINES_DIR)
+        .join(aidp_util::names::PIPELINES_DIR)
         .join(repo_segment)
         .join(format!("{PR_WORKTREE_DIR_PREFIX}{number}"))
         .join(HOLDER_FILE_NAME)

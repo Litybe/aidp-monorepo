@@ -8,13 +8,12 @@
 //! cost derived from an unrecognized model id must be reported as
 //! `source: "unavailable"` by the caller, never as a silent zero-cost row.
 
-use crate::models::constants::cost::{
-    BATCH_SERVICE_TIER, MODEL_PRICES_ENV, UNKNOWN_PRICING_VERSION, UNKNOWN_TIER,
-};
+use crate::models::constants::cost::{BATCH_SERVICE_TIER, UNKNOWN_PRICING_VERSION, UNKNOWN_TIER};
 use crate::models::enums::complexity_bucket::ComplexityBucket;
-use crate::pipeline::Stage;
+use crate::models::pipeline::Stage;
 use crate::tokens::TokenUsage;
 use aidp_agents::models::token_usage::per_million;
+use aidp_util::env::MODEL_PRICES_ENV;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

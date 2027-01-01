@@ -5,7 +5,7 @@ use crate::models::constants::launch_defaults::*;
 use crate::models::provider_settings_view::ProviderSettingsView;
 use crate::models::provider_view::ProviderView;
 use aidp_agents::config::CLAUDE_PROVIDER;
-use aidp_agents::{PermissionMode, ProviderRunner};
+use aidp_agents::{models::enums::permission_mode::PermissionMode, ProviderRunner};
 use aidp_api_types::{LaunchDefaults, ModelChoice};
 
 /// The spelling a front offers and sends back: the old names, except `bypass`.

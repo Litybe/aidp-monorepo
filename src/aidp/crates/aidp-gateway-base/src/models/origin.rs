@@ -1,4 +1,4 @@
-use crate::models::enums::OriginKind;
+use crate::models::enums::origin_kind::OriginKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

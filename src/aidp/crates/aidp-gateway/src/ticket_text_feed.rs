@@ -4,8 +4,8 @@ use crate::models::constants::ticket_text::{
     CLEAR_PENDING, META_TICKET_TEXT_SEEDED, PENDING_BATCH, PENDING_EXISTS, SEED_PENDING,
 };
 use crate::models::pending_ticket_text::{PendingText, PendingTicketText};
+use aidp_state::db::StateDb;
 use aidp_state::meta::{meta_get, meta_set};
-use aidp_state::StateDb;
 use rusqlite::OptionalExtension;
 
 /// Whether any ticket text waits to be indexed; one indexed read.

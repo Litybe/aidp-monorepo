@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::run_journal_entry::RunJournalEntry;
+use crate::models::run_state::{StageState, StageStatus};
 use crate::run::{import_report, import_tree};
-use crate::run::{StageState, StageStatus};
 use std::path::PathBuf;
 
 const RUN_ID: &str = "20260101-000000-aaaa";
@@ -229,7 +229,7 @@ fn gate(name: &str) -> crate::models::run_state::GateDecision {
     crate::models::run_state::GateDecision {
         after_stage: name.into(),
         asked_at: None,
-        decision: crate::run::GateDecisionKind::Approve,
+        decision: crate::models::enums::gate_decision_kind::GateDecisionKind::Approve,
         notes: None,
     }
 }
@@ -562,7 +562,7 @@ const RUN_SUFFIX: &str = r"\Pipelines\PixelHood\GH-477\run";
 #[test]
 fn an_imported_run_of_another_vault_is_rebased_onto_the_current_vault() {
     let vault = tempfile::tempdir().unwrap();
-    let tree = vault.path().join(crate::vault::PIPELINES_DIR);
+    let tree = vault.path().join(aidp_util::names::PIPELINES_DIR);
     let run_dir = tree.join(REPO).join(FEATURE).join(RUN_ID);
     std::fs::create_dir_all(&run_dir).unwrap();
     let mut legacy = state(RUN_ID, &run_dir, StageStatus::Success);
@@ -1163,8 +1163,8 @@ fn a_no_op_touch_of_a_migrated_row_writes_nothing_and_a_stage_change_keeps_its_c
 #[test]
 fn a_run_directory_is_not_guessed_when_the_stored_state_cannot_be_read() {
     let root = tempfile::tempdir().unwrap();
-    let _isolated = aidp_state::IsolatedState::bind(root.path()).unwrap();
-    let (database, _) = aidp_state::resolve_for_vault(root.path()).unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(root.path()).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(root.path()).unwrap();
     create_in(
         &database,
         &state(RUN_ID, root.path(), StageStatus::Pending),

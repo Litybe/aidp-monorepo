@@ -1,16 +1,18 @@
 //! The `sessions` table of the state database: where session records live once written.
 
-use crate::models::constants::session_sql::*;
-use crate::models::enums::queue_reason::QueueReason;
 use crate::models::enums::session_db_error::SessionDbError;
-use crate::models::enums::{SessionEvent, SessionStatus};
-use crate::models::queued_launch::QueuedLaunch;
-use crate::models::SessionQuery;
-use crate::sessions::{workspace_key_of, SessionRecord};
-use crate::store::read_json;
+use crate::models::enums::session_event::SessionEvent;
+use crate::sessions::workspace_key_of;
+use aidp_gateway_base::models::constants::session_sql::*;
+use aidp_gateway_base::models::enums::queue_reason::QueueReason;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_query::SessionQuery;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_gateway_base::store::read_json;
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::models::constants::sql_functions::SQL_UNICODE_LOWER;
-use aidp_state::{import_state, StateDb};
+use aidp_state::{db::StateDb, import_state};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
 use std::collections::VecDeque;

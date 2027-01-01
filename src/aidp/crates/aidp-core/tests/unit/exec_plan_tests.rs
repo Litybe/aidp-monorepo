@@ -1,10 +1,16 @@
 use super::*;
 use crate::exec_plan::test_support::{fixture_inputs, FixedPlan, NoPlan};
+use crate::models::enums::contract_flag::ContractFlag;
+use crate::models::enums::pass_end::PassEnd;
+use crate::models::enums::skip_reason::SkipReason;
+use crate::models::enums::step::Step;
 use crate::models::enums::AgentRole;
+use crate::models::exec_plan::ExecPlan;
 use crate::models::pipeline::KnowledgeLayer;
 use crate::models::port::PlanSource;
+use crate::models::run_state::RunState;
+use crate::models::stage_spec::StageSpec;
 use crate::pipeline;
-use crate::run::RunState;
 use crate::skills;
 use crate::workflow_emit;
 
@@ -18,14 +24,14 @@ const REVIEW_BLOCKING_SIGNAL: &str = "stages.review__review.outputs.findings.has
 const NON_TEXT_PANIC_MESSAGE: &str = "non-text panic";
 
 struct Compiled {
-    _workspace: aidp_testkit::BoundTempDir,
+    _workspace: aidp_testkit::temp_workspace::BoundTempDir,
     state: RunState,
-    pipe: pipeline::Pipeline,
+    pipe: crate::models::pipeline::Pipeline,
 }
 
 fn init_template(id: &str, overrides: &[(&str, &str)]) -> Compiled {
     let path = aidp_testkit::fixtures::template(id);
-    let workspace = aidp_testkit::bound_tempdir();
+    let workspace = aidp_testkit::temp_workspace::bound_tempdir();
     let mut inputs = fixture_inputs(id);
     if let Some(base) = inputs.as_object_mut() {
         for (key, value) in overrides {

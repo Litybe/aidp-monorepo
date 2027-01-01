@@ -7,25 +7,26 @@ use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::{
     DEFAULT_COOLDOWN_MINUTES, DEFAULT_MAX_UTILIZATION, ROUTING_KEY,
 };
+use aidp_agents::models::enums::agent_error::AgentError;
 use aidp_agents::models::routing_conditions::RoutingConditions;
 use aidp_agents::models::routing_rule::RoutingRule;
-use aidp_agents::AgentError;
 use aidp_agents::{
-    ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig, UnenforcedRules, PROVIDERS_KEY,
+    config::PROVIDERS_KEY, ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig,
+    UnenforcedRules,
 };
 use serde_json::{Map, Value};
 
-use crate::models::constants::provider_settings::{
-    MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_DUPLICATE_ENV, SECRET_NAME_MARKERS,
-    SECRET_NAME_WORDS,
-};
-use crate::models::enums::ProviderSettingsFailure;
 use crate::models::provider_env_from_input::ProviderEnvFromInput;
 use crate::models::provider_input::ProviderInput;
 use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
-use crate::models::setting_issue::SettingIssue;
+use aidp_gateway_base::models::constants::provider_settings::{
+    MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_DUPLICATE_ENV, SECRET_NAME_MARKERS,
+    SECRET_NAME_WORDS,
+};
+use aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure;
+use aidp_gateway_base::models::setting_issue::SettingIssue;
 
 const ENV_FROM_KEY: &str = "envFrom";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";

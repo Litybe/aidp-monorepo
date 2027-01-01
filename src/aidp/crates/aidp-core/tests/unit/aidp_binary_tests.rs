@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::time::Duration;
 
 const WORKSPACE_TAG: &str = "aidp-binary";

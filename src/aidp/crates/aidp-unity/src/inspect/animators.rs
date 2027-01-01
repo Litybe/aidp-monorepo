@@ -3,7 +3,8 @@ use super::units::{
     file_id, flag, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
     Parsed, CLASS_ANIMATOR_CONTROLLER,
 };
-use super::{ProjectIndex, UnityError};
+use super::ProjectIndex;
+use crate::error::UnityError;
 use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;

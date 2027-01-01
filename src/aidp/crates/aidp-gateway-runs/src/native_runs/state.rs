@@ -7,19 +7,17 @@ use super::dispatch::stage_dir;
 use super::scope_guard;
 use crate::models::constants::native_shutdown::SUSPENDED_STORE;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::{
-    PermissionMode, RunMachineEffect, RunMachineEvent, StageMachineEffect, StageMachineEvent,
+    RunMachineEffect, RunMachineEvent, StageMachineEffect, StageMachineEvent,
 };
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::native_stage_view::NativeStageView;
 use crate::models::NativeStageMachineState;
 use crate::native_run_machine::NativeRunMachine;
 use crate::native_stage_machine::NativeStageMachine;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::assumption::Assumption;
 use aidp_core::models::constants::run_purge::DETAIL_PURGED_REFUSAL;
 use aidp_core::models::enums::run_error::RunError;
@@ -27,10 +25,19 @@ use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
-use aidp_core::run::{self, GateDecisionKind, RunCost, RunState, StageStatus, StageUsage};
-use aidp_core::DomainError;
+use aidp_core::{
+    models::{
+        enums::gate_decision_kind::GateDecisionKind,
+        run_state::{RunCost, RunState, StageStatus, StageUsage},
+    },
+    run,
+};
 use aidp_fsm::Machine;
-use aidp_state::StateDb;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_stage_view::NativeStageView;
+use aidp_state::db::StateDb;
 use aidp_util::sync::lock;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -158,7 +165,10 @@ fn view_of(text: Option<&str>, state: &RunState, run_id: &str) -> anyhow::Result
     Ok(view)
 }
 
-fn state_stage<'a>(state: &'a mut RunState, name: &str) -> Option<&'a mut run::StageState> {
+fn state_stage<'a>(
+    state: &'a mut RunState,
+    name: &str,
+) -> Option<&'a mut aidp_core::models::run_state::StageState> {
     state.stages.iter_mut().find(|stage| stage.name == name)
 }
 
@@ -417,7 +427,7 @@ impl RunStore {
         })?;
         if effects.contains(&RunMachineEffect::RecordEnded) {
             let state = lock(&self.inner).state.clone();
-            crate::pixellab_usage::record_run(&state);
+            aidp_gateway_sessions::pixellab_usage::record_run(&state);
             aidp_core::obsidian::refresh_knowledge_of_run(&state);
         }
         Ok(())
@@ -599,7 +609,7 @@ impl RunStore {
             Ok(effects)
         })?;
         if effects.contains(&StageMachineEffect::RecordUsage) {
-            crate::pixellab_usage::record_run(&lock(&self.inner).state);
+            aidp_gateway_sessions::pixellab_usage::record_run(&lock(&self.inner).state);
         }
         Ok(())
     }
@@ -956,13 +966,13 @@ fn add_usage_to(state: &mut RunState, view: &mut NativeRunView, stage: &str, usa
 }
 
 /// Counts one more session on a stage: its output tokens and its usage.
-fn charge(stage: &mut run::StageState, used: &StageUsage) {
+fn charge(stage: &mut aidp_core::models::run_state::StageState, used: &StageUsage) {
     stage.tokens_used = Some(stage.tokens_used.unwrap_or(0) + used.output);
     stage.usage = Some(merge_usage(stage.usage.take(), used));
 }
 
 fn apply_envelope(
-    stage: &mut run::StageState,
+    stage: &mut aidp_core::models::run_state::StageState,
     envelope: &NativeReplyEnvelope,
     usage: Option<&StageUsage>,
     duration_ms: u64,

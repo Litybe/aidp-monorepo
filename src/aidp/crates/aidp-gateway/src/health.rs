@@ -6,7 +6,6 @@ use crate::models::cleanup_report::CleanupReport;
 use crate::models::doctor_probe_check::DoctorProbeCheck;
 use crate::models::doctor_probe_report::DoctorProbeReport;
 use crate::models::doctor_summary::DoctorSummary;
-use crate::models::enums::SessionStatus;
 use crate::models::health_report::HealthReport;
 use crate::models::hooks_status::HooksStatus;
 use crate::models::login_report::LoginReport;
@@ -14,12 +13,13 @@ use crate::models::providers_config_status::ProvidersConfigStatus;
 use crate::models::session_counts::SessionCounts;
 use crate::models::state_dir_info::StateDirInfo;
 use crate::models::ProviderHealth;
-use crate::sessions::SessionManager;
+use aidp_agents::config::PROVIDER_VERSION_ARG;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::models::session_event_view::SessionEventView;
-use aidp_agents::PROVIDER_VERSION_ARG;
 use aidp_core::bounded_process::{finish_within, run_bounded};
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_util::sync::{lock, try_lock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -364,7 +364,8 @@ pub fn probe_provider_version(
     program: &str,
     limit: Duration,
 ) -> Option<String> {
-    let executable = crate::builtin_providers::provider_executable(config, id, program)?;
+    let executable =
+        aidp_gateway_sessions::builtin_providers::provider_executable(config, id, program)?;
     let mut cmd = Command::new(executable);
     cmd.arg(PROVIDER_VERSION_ARG);
     let (success, stdout, _stderr) = run_bounded_with(cmd, limit)?;
@@ -423,7 +424,7 @@ fn probe_health_inputs(sessions: &SessionManager) -> (Value, ProbeOutcome, Value
 
 fn runtime_health_inputs(sessions: &SessionManager) -> (Value, ProbeOutcome, Value) {
     let environment = sessions.runtime_environment();
-    let Some(program) = environment.get(crate::aidp_bin::AIDP_BIN_ENV) else {
+    let Some(program) = environment.get(aidp_util::env::AIDP_BIN_ENV) else {
         return probe_health_inputs(sessions);
     };
     let program = Path::new(program);
@@ -489,23 +490,17 @@ fn doctor_json_for_command(cmd: Command) -> Value {
     .to_value()
 }
 
-/// Login state from the provider login probe; an inconclusive
-/// probe falls back to the turn-event heuristic over recent sessions.
-pub fn login_state(sessions: &SessionManager) -> Value {
-    serde_json::to_value(login_report(cached_login_probe(sessions), sessions)).unwrap_or_default()
-}
-
 fn login_report_of(state: LoginState, source: LoginSource, detail: Option<String>) -> LoginReport {
     LoginReport {
-        checked_at: crate::time::now_iso(),
+        checked_at: aidp_gateway_base::time::now_iso(),
         detail,
         source: source.as_str(),
         state: state.as_str(),
     }
 }
 
-/// Turn a login probe outcome into the login state, falling
-/// back to the turn-event heuristic when the probe is inconclusive.
+/// Login state from the provider login probe; an inconclusive
+/// probe falls back to the turn-event heuristic over recent sessions.
 fn login_report(login_probe: ProbeOutcome, sessions: &SessionManager) -> LoginReport {
     if let Some((success, stdout, stderr)) = login_probe {
         let combined = format!("{stdout}\n{stderr}");
@@ -570,7 +565,7 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         aidp_binary,
         providers: cached_provider_health(sessions),
         worktrees_remove_failed: worktree_remove_failures(),
-        threads: crate::threads::snapshot(),
+        threads: aidp_gateway_base::threads::snapshot(),
     };
     serde_json::to_value(body).unwrap_or_default()
 }

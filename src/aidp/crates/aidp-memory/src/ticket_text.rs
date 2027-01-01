@@ -9,7 +9,7 @@ use crate::indexer::{delete_chunks, insert_chunks};
 use crate::models::constants::markdown::TITLE_PREFIX;
 use crate::models::constants::paths::MARKDOWN_EXT;
 use crate::models::constants::tickets::{TICKET_PATH_PREFIX, TICKET_TITLE_SEPARATOR};
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::project_ref::ProjectRef;
 use crate::models::stored_file::StoredFile;
 use crate::models::ticket_index_report::TicketIndexReport;

@@ -65,9 +65,7 @@ pub mod vault_leak;
 pub mod verify;
 pub mod workflow_emit;
 
-pub use domain_error::DomainError;
-pub use exit_status::{ExitStatus, TypedExit};
-pub use render::render_value;
+pub use crate::models::typed_exit::TypedExit;
 
 aidp_util::string_enum! {
     /// Output format shared by every command of the binary.

@@ -46,12 +46,12 @@ const ABSOLUTE_PROGRAM: &str = if cfg!(windows) {
 /// Remote control runs the configured program, or `AIDP_CLAUDE_BIN` when that is set.
 #[test]
 fn remote_control_runs_the_configured_program() {
-    let _env = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None)]);
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None)]);
     let command = remote_control_command(ABSOLUTE_PROGRAM, "name", ".").unwrap();
     assert_eq!(command.get_program(), ABSOLUTE_PROGRAM);
     drop(_env);
     let bin = std::env::current_exe().unwrap();
-    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
+    let _env = aidp_testkit::env_guard::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
     let command = remote_control_command(ABSOLUTE_PROGRAM, "name", ".").unwrap();
     assert_eq!(command.get_program(), bin.as_os_str());
 }

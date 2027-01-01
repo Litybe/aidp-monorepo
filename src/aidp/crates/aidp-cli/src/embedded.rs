@@ -10,7 +10,7 @@ use crate::{
     EmbeddedCommandResult, COMMAND_STACK_BYTES, COMMAND_STARTED, LOG_TARGET,
 };
 use aidp_core::aidp_binary::AIDP_PROGRAM_NAME;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use args::gateway::Op as GatewayOp;
 use args::Cmd;
 use std::path::PathBuf;

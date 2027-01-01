@@ -1,4 +1,4 @@
-use aidp_agents::ModelChoice;
+use aidp_api_types::ModelChoice;
 use aidp_provider_stdio::models::cli_provider::CliProvider;
 use aidp_provider_stdio::models::listed_models::ListedModels;
 

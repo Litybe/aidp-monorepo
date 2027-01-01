@@ -1,7 +1,7 @@
 //! Budgeted packing of hits and their Markdown rendering with citations.
 
 use crate::models::constants::limits::CHARS_PER_TOKEN;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::hit::Hit;
 use crate::models::packed::Packed;
 use crate::text::estimate_tokens;

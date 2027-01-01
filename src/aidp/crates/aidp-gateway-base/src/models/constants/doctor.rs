@@ -1,6 +1,5 @@
 //! Names, files and limits of the pipeline doctor.
 
-pub use aidp_util::programs::GH_PROGRAM;
 use std::time::Duration;
 
 /// Pipeline template of an investigation.
@@ -62,16 +61,10 @@ pub const HARNESS_REPOS: [&str; 4] = [
     HARNESS_REPO_STUDIO,
     HARNESS_REPO_UNITY,
 ];
-/// Name of the remote whose URL must name the repository of a clone.
-pub const CLONE_REMOTE: &str = aidp_core::models::constants::git::ORIGIN_REMOTE;
-/// Host of the remote URLs a clone may have.
-pub const GITHUB_HOST: &str = aidp_integrations::models::constants::github_asset::GITHUB_HOST;
 /// Prefix of the branch a harness patch is pushed to.
 pub const HARNESS_BRANCH_PREFIX: &str = "doctor/";
 /// Branch the harness pull request is cut from and aimed at.
 pub const HARNESS_BASE: &str = "main";
-/// Remote the harness branch is fetched from and pushed to.
-pub const HARNESS_REMOTE: &str = aidp_core::models::constants::git::ORIGIN_REMOTE;
 /// Author of the commit of a harness patch.
 pub const HARNESS_AUTHOR: [&str; 4] = [
     "-c",
@@ -102,17 +95,10 @@ pub const STATE_TO_TEST: &str =
 pub const STATE_READY: &str = aidp_tickets::models::enums::state_label::StateLabel::Ready.suffix();
 /// `gh pr update-branch` arguments before the number; merge is the default method.
 pub const GH_UPDATE_BRANCH: [&str; 2] = ["pr", "update-branch"];
-/// `gh` flag naming the repository.
-pub const GH_REPO_FLAG: &str = aidp_integrations::models::constants::gh_args::REPO_FLAG;
-/// Input of an investigation naming the vault run folder.
-pub const INPUT_FEATURE: &str = aidp_core::models::constants::run_inputs::INPUT_FEATURE;
 /// Key of the effect id that holds a flow step's pipeline run: `<step>:<iteration>:start_pipeline`.
 pub const START_PIPELINE_SUFFIX: &str = "start_pipeline";
 /// Step id of the test flows that stops on the cap of bugs.
 pub const BUG_CAPPED_STEP: &str = "bug_capped_stop";
-/// Prefix of the branch a feature ticket works on.
-pub const PARENT_BRANCH_PREFIX: &str =
-    aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX;
 /// Folders that hold the test infrastructure: a branch that changes them can break every test.
 pub const TEST_INFRA_PATHS: [&str; 3] = ["Assets/Tests/Playtest", "Packages", "ProjectSettings"];
 /// A file that shrank to under this percentage of its size on `main` is suspect.
@@ -166,15 +152,11 @@ pub const VERDICT_STEP_FRAGMENTS: [&str; 2] = ["report", "verdict"];
 pub const RECHECK_CLEAN: &str = "clean";
 /// Note a `nudge_budget` detail carries when it lifted the ceiling of the ticket.
 pub const BUDGET_RAISED_NOTE: &str = "ceiling raised";
-/// Extension of a Unity metadata file.
-pub const META_EXTENSION: &str = aidp_unity::models::constants::diff::META_SUFFIX;
 /// Prefix of the branch `rebuild_branch` pushes to.
 pub const REBUILD_BRANCH_PREFIX: &str = "doctor/rebuild/";
 /// Commit title of a `.meta` conflict resolution.
 pub const META_MERGE_COMMIT_PREFIX: &str =
     "fix(doctor): fusionne origin/main, .meta de main gardes";
-/// Milliseconds in an hour.
-pub const MILLIS_PER_HOUR: i64 = aidp_util::time::MILLIS_PER_HOUR;
 /// Status code letter of a path both sides added, in `git status --porcelain`.
 pub const GIT_UNMERGED_BOTH_ADDED: &str = "AA";
 /// Prefix of a `git status --porcelain` line for any unmerged path.

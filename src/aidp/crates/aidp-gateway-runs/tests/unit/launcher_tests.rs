@@ -1,14 +1,14 @@
 use super::*;
-use crate::bus::Bus;
-use crate::models::budget_guard::AlwaysAllow;
-use crate::models::enums::agent_executor::AgentExecutor;
-use crate::models::enums::WorkspaceKind;
-use crate::models::workspace_request::WorkspaceRequest;
-use crate::models::LocalLock;
 use crate::native_runs::NativeDeps;
-use crate::projects::Projects;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const TEMPLATE_ID: &str = "no-such-template";
 const TARGET: &str = "LOC-1";

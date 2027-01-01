@@ -210,18 +210,8 @@ fn agent_id_from_filename(path: &Path) -> Option<String> {
     stem.strip_prefix(AGENT_FILE_PREFIX).map(|s| s.to_string())
 }
 
-/// The [`AgentUsage`] of every `agent-*.jsonl` under `projects_dir` attributed to `run_id`, confirmed
-/// by the `cwd` of `workspace_root`; an unreadable or malformed file is skipped.
-pub fn scan_run_agents(
-    projects_dir: &Path,
-    workspace_root: &Path,
-    run_id: &str,
-) -> Vec<AgentUsage> {
-    scan_run_agents_since(projects_dir, workspace_root, run_id, None)
-}
-
-/// [`scan_run_agents`] skipping transcripts last written before `run_started_at` (RFC 3339);
-/// an unparsable timestamp disables the filter.
+/// The [`AgentUsage`] of every `agent-*.jsonl` under `projects_dir` of run `run_id` and `cwd`
+/// `workspace_root`; skips unreadable files and those older than a parsable `run_started_at`.
 pub fn scan_run_agents_since(
     projects_dir: &Path,
     workspace_root: &Path,

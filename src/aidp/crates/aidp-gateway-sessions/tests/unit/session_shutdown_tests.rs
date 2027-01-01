@@ -1,7 +1,7 @@
 use super::*;
-use aidp_agents::{AgentControl, AgentError, ExitReason};
+use aidp_agents::{models::enums::agent_error::AgentError, AgentControl, ExitReason};
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::sync::atomic::AtomicUsize;
 
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
@@ -63,7 +63,7 @@ fn shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_retry() {
         handle: Mutex::new(Some(Arc::new(FailingControl {
             phase: phase.clone(),
         }))),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),

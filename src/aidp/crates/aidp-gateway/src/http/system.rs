@@ -32,7 +32,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     Ok(match (method.clone(), segs) {
         (
             Method::Post,
-            [crate::models::constants::mcp_configuration::RUNTIME_SEGMENT, crate::models::constants::mcp_configuration::CONFIGURATIONS_SEGMENT],
+            [aidp_gateway_base::models::constants::mcp_configuration::RUNTIME_SEGMENT, aidp_gateway_base::models::constants::mcp_configuration::CONFIGURATIONS_SEGMENT],
         ) => put_mcp_configuration(app, body)?,
         (
             Method::Get,
@@ -120,7 +120,7 @@ fn put_mcp_configuration(app: &Arc<App>, body: Value) -> anyhow::Result<Reply> {
         },
         Err(_) => err(
             STATUS_BAD_REQUEST,
-            crate::models::constants::mcp_configuration::INVALID_REQUEST,
+            aidp_gateway_base::models::constants::mcp_configuration::INVALID_REQUEST,
         ),
     })
 }
@@ -148,7 +148,7 @@ fn put_mcp_server(
     >(body) else {
         return Ok(err(
             STATUS_BAD_REQUEST,
-            crate::models::constants::mcp_configuration::INVALID_REQUEST,
+            aidp_gateway_base::models::constants::mcp_configuration::INVALID_REQUEST,
         ));
     };
     Ok(mcp_servers_reply(
@@ -225,8 +225,12 @@ fn inbox(app: &Arc<App>, q: &HashMap<String, String>) -> Reply {
     let sessions = app.sessions.search(None, None, None, 500);
     let runs = app.automations.list_runs(None, 200);
     let attention = app.pr_attention.list(true);
-    let mut entries =
-        crate::inbox::build_inbox(&sessions, &runs, &attention, &crate::time::now_iso());
+    let mut entries = crate::inbox::build_inbox(
+        &sessions,
+        &runs,
+        &attention,
+        &aidp_gateway_base::time::now_iso(),
+    );
     match crate::model_update::load_proposal(&app.state_dir) {
         Ok(Some(proposal)) => {
             if let Some(entry) = crate::model_update::inbox_entry(&proposal) {
@@ -405,7 +409,7 @@ fn put_hermes_cron(id: &str, body: Value) -> anyhow::Result<Reply> {
 }
 
 fn get_ui_prefs(app: &Arc<App>) -> Reply {
-    match aidp_state::StateDb::shared(&aidp_state::db_path(&app.state_dir))
+    match aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&app.state_dir))
         .and_then(|database| aidp_state::ui_prefs::all(&database))
     {
         Ok(prefs) => Reply::Json(STATUS_OK, json!(prefs)),
@@ -417,12 +421,11 @@ fn patch_ui_prefs(app: &Arc<App>, body: Value) -> anyhow::Result<Reply> {
     Ok(match body.as_object() {
         None => err(STATUS_BAD_REQUEST, "ui-prefs body must be a JSON object"),
         Some(changes) => {
-            match aidp_state::StateDb::shared(&aidp_state::db_path(&app.state_dir)).and_then(
-                |database| {
+            match aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&app.state_dir))
+                .and_then(|database| {
                     aidp_state::ui_prefs::patch(&database, changes)?;
                     aidp_state::ui_prefs::all(&database)
-                },
-            ) {
+                }) {
                 Ok(prefs) => Reply::Json(STATUS_OK, json!(prefs)),
                 Err(error) => err(STATUS_INTERNAL, format!("{error:#}")),
             }
@@ -456,7 +459,7 @@ fn sync_mcp_registry(app: &App, scope: &str, root: &std::path::Path) {
 
 /// Mint a single-use SSE token, evicting expired ones first.
 pub(super) fn mint_sse_token(app: &App) -> Option<String> {
-    let t = crate::ids::new_token();
+    let t = aidp_gateway_base::ids::new_token();
     let mut m = lock(&app.sse_tokens);
     m.retain(|_, at| at.elapsed() <= SSE_TOKEN_TTL);
     if m.len() >= MAX_SSE_TOKENS {
@@ -475,7 +478,7 @@ pub(super) fn status_json(app: &App) -> Value {
         "automations": { "enabled": autos.iter().filter(|a| a.enabled).count(), "total": autos.len() },
         "hooksEnabled": !app.hook_token.is_empty(),
         "skillRoot": app.skill_root.as_ref().map(|p| p.display().to_string()),
-        "aidpBin": app.sessions.runtime_environment().get(crate::models::constants::flow_execution::AIDP_BIN_ENV).cloned().or_else(|| std::env::current_exe().ok().map(|path| path.display().to_string())),
+        "aidpBin": app.sessions.runtime_environment().get(aidp_util::env::AIDP_BIN_ENV).cloned().or_else(|| std::env::current_exe().ok().map(|path| path.display().to_string())),
         "vault": app.vault_root.as_ref().map(|vault| vault.display().to_string()),
         "stateDir": app.state_dir.display().to_string(),
         "rateLimit": app.sessions.rate_limit(),

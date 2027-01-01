@@ -1,4 +1,6 @@
-use crate::models::constants::session_events::{EVENT_FLUSH_COUNT, EVENT_FLUSH_INTERVAL};
+use aidp_gateway_base::models::constants::session_events::{
+    EVENT_FLUSH_COUNT, EVENT_FLUSH_INTERVAL,
+};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -84,7 +86,7 @@ impl EventLog {
 
     fn open(&mut self) -> bool {
         if let Some(dir) = self.path.parent() {
-            crate::store::ensure_dir(dir);
+            aidp_gateway_base::store::ensure_dir(dir);
         }
         match OpenOptions::new()
             .create(true)
@@ -105,7 +107,7 @@ impl EventLog {
     }
 
     fn warn(&self, error: &dyn std::fmt::Display) {
-        tracing::warn!(path = %self.path.display(), error = %error, "{}", crate::store::APPEND_FAILED_MESSAGE);
+        tracing::warn!(path = %self.path.display(), error = %error, "{}", aidp_gateway_base::store::APPEND_FAILED_MESSAGE);
     }
 }
 

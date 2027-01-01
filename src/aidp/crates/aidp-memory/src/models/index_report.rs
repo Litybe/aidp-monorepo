@@ -1,4 +1,4 @@
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use serde::{Deserialize, Serialize};
 
 /// Result of one indexing pass.

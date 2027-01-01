@@ -1,6 +1,6 @@
 //! Names, limits and texts of the `aidp mcp rag` server.
 
-use aidp_memory::models::enums::Via;
+use aidp_memory::models::enums::via::Via;
 
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
 pub const TOOL_NAME: &str = "rag_search";

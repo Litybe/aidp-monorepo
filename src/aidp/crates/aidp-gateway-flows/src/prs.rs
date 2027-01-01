@@ -1,21 +1,21 @@
 //! Pull-request status served by the daemon: a short-lived cache in front of
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
-use crate::bus::Bus;
-use crate::models::enums::pr_refusal_reason::PrRefusalReason;
-use crate::models::enums::ApiStatus;
-use crate::models::ApiError;
-use crate::swr_cache::SwrCache;
 use aidp_api_types::{
-    CiVerdict, SessionCi, SessionGit, SessionPr, SessionPrChecks, SessionPrState,
+    models::session_git::{SessionCi, SessionGit},
+    CiVerdict, SessionPr, SessionPrChecks, SessionPrState,
 };
 use aidp_core::clock::Clock;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::constants::git::HEAD_REF;
-use aidp_core::models::enums::HasErrorKind;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::settings::current;
 use aidp_core::tool_client::ToolClient;
-use aidp_core::DomainError;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_base::swr_cache::SwrCache;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::models::enums::github_event::GithubEvent;
@@ -25,6 +25,7 @@ use aidp_integrations::pr::{
 };
 use aidp_integrations::IntegrationError;
 use aidp_tickets::model::{Status, Ticket};
+use aidp_util::error_kind::HasErrorKind;
 use aidp_util::pr_reference::pr_reference;
 use aidp_util::sync::lock;
 use serde_json::{json, Value};
@@ -711,8 +712,9 @@ fn ci_of_head(
 /// Branch, worktree, PR and CI of `cwd` for the session header. CI comes from the PR when there
 /// is one, else from the runs of the branch head; both sit behind the stale-while-revalidate caches.
 pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> SessionGit {
-    let (is_worktree, worktree_root) = crate::changes::worktree_info(cwd);
-    let branch = crate::changes::current_branch(cwd).filter(|name| !is_detached_head(name));
+    let (is_worktree, worktree_root) = aidp_gateway_sessions::changes::worktree_info(cwd);
+    let branch =
+        aidp_gateway_sessions::changes::current_branch(cwd).filter(|name| !is_detached_head(name));
     let mut git = SessionGit {
         branch: branch.clone(),
         is_worktree,
@@ -722,7 +724,7 @@ pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> Ses
     let Some(branch) = branch else {
         return git;
     };
-    if let Some((behind, ahead)) = crate::changes::ahead_behind(cwd) {
+    if let Some((behind, ahead)) = aidp_gateway_sessions::changes::ahead_behind(cwd) {
         git.ahead = Some(ahead);
         git.behind = Some(behind);
     }
@@ -730,7 +732,7 @@ pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> Ses
         .ok()
         .flatten()
         .map(|status| session_pr_from_status(&branch, &status));
-    git.ci = match (&git.pr, crate::changes::head(cwd)) {
+    git.ci = match (&git.pr, aidp_gateway_sessions::changes::head(cwd)) {
         (Some(pr), _) => Some(SessionCi {
             checks: pr.checks.clone(),
             url: pr.url.clone(),
@@ -749,5 +751,5 @@ pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> Ses
 }
 
 #[cfg(test)]
-#[path = "tests/units/prs_tests.rs"]
+#[path = "../tests/unit/prs_tests.rs"]
 mod tests;

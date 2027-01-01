@@ -11,11 +11,11 @@ use crate::models::ticket_heading::TicketHeading;
 use crate::models::validation_report_body::ValidationReportBody;
 use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
 use aidp_core::tool_client::ToolClient;
-use aidp_core::{ExitStatus, Format, TypedExit};
-use aidp_flows::{validate, Catalog, FlowDef, Report};
-use aidp_gateway::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
-use aidp_gateway::flows::http_routes::FlowVerb;
-use aidp_gateway::flows::registry::{BuiltinAction, BuiltinProbe};
+use aidp_core::{models::enums::exit_status::ExitStatus, Format, TypedExit};
+use aidp_flows::{validate::validate, Catalog, FlowDef, Report};
+use aidp_gateway_base::models::enums::flow_verb::FlowVerb;
+use aidp_gateway_flows::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
+use aidp_gateway_flows::models::enums::{BuiltinAction, BuiltinProbe};
 use aidp_integrations::models::flow_branch_report::FlowBranchReport;
 use aidp_integrations::models::flow_pr_file::FlowPrFile;
 use aidp_integrations::models::flow_pr_report::FlowPrReport;
@@ -426,11 +426,11 @@ fn local_ticket(ctx: &Ctx, key: &str) -> Option<Ticket> {
 
 fn flow_ticket(ctx: &Ctx, key: &str) -> Option<Value> {
     let vault = aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace())?;
-    let state_dir = aidp_gateway::paths::state_dir().ok()?;
-    if !aidp_state::db_path(&state_dir).is_file() {
+    let state_dir = aidp_gateway_base::paths::state_dir().ok()?;
+    if !aidp_state::paths::db_path(&state_dir).is_file() {
         return None;
     }
-    let store = aidp_gateway::flows::store::FlowStore::new(vault.root, state_dir);
+    let store = aidp_gateway_flows::flows::store::FlowStore::new(vault.root, state_dir);
     let entry = store.index_get(key)?;
     store.load_state(&entry.repo, key).map(|state| state.ticket)
 }
@@ -456,7 +456,7 @@ fn snapshot_text<'a>(ticket: &'a TicketContext, field: &str) -> Option<&'a str> 
 /// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key. The
 /// issue type is the local ticket's, else the snapshot's, else a task.
 fn context_branch(ticket: &TicketContext) -> String {
-    let field = aidp_gateway::models::constants::flow_execution::TICKET_KEY;
+    let field = aidp_gateway_base::models::constants::flow_execution::TICKET_KEY;
     let key = ticket
         .snapshot
         .get(field)
@@ -465,7 +465,7 @@ fn context_branch(ticket: &TicketContext) -> String {
     let kind = ticket.local.as_ref().map(|local| local.r#type).or_else(|| {
         ticket
             .snapshot
-            .get(aidp_gateway::models::constants::flow_execution::TICKET_TYPE)
+            .get(aidp_gateway_base::models::constants::flow_execution::TICKET_TYPE)
             .and_then(Value::as_str)
             .map(parse_issue_type)
     });
@@ -772,16 +772,16 @@ fn ticket_heading(ticket: &TicketContext) -> TicketHeading {
     }
     let key = snapshot_text(
         ticket,
-        aidp_gateway::models::constants::flow_execution::TICKET_KEY,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_KEY,
     )
     .unwrap_or(&ticket.key);
     let issue_type = snapshot_text(
         ticket,
-        aidp_gateway::models::constants::flow_execution::TICKET_TYPE,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_TYPE,
     );
     let summary = snapshot_text(
         ticket,
-        aidp_gateway::models::constants::flow_inputs::TICKET_SUMMARY,
+        aidp_gateway_base::models::constants::flow_inputs::TICKET_SUMMARY,
     );
     TicketHeading {
         issue_type: parse_issue_type(issue_type.unwrap_or_default()),

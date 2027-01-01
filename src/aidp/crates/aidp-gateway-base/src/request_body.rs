@@ -1,7 +1,7 @@
 //! Reading the JSON body of a request.
 
-use crate::models::enums::ApiStatus;
-use crate::models::ApiError;
+use crate::models::api_error::ApiError;
+use crate::models::enums::api_status::ApiStatus;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 

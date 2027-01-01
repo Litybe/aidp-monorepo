@@ -1,5 +1,4 @@
 use super::*;
-use aidp_core::models::enums::agent_role::AgentRole;
 use std::path::{Path, PathBuf};
 
 const OUTPUT_REPORT: &str = "report";
@@ -7,7 +6,7 @@ const OUTPUT_REPORT: &str = "report";
 fn stage_dir_with(fixture: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src/tests/fixtures/native_reply")
+        .join("tests/fixtures/native_reply")
         .join(fixture);
     std::fs::copy(source, dir.path().join(REPLY_FILE)).unwrap();
     dir
@@ -20,41 +19,71 @@ fn declared() -> Vec<String> {
 #[test]
 fn it_valid_envelope_is_accepted() {
     let dir = stage_dir_with("valid.md");
-    let envelope = read_reply(dir.path(), AgentRole::Reviewer, &declared()).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Reviewer,
+        &declared(),
+    )
+    .unwrap();
     assert_eq!(envelope.status, "completed");
 }
 
 #[test]
 fn it_fenced_envelope_is_accepted() {
     let dir = stage_dir_with("fenced.md");
-    assert!(read_reply(dir.path(), AgentRole::Analyzer, &declared()).is_ok());
+    assert!(read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared()
+    )
+    .is_ok());
 }
 
 #[test]
 fn missing_file_is_reported() {
     let dir = tempfile::tempdir().unwrap();
-    let err = read_reply(dir.path(), AgentRole::Analyzer, &[]).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &[],
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::Missing(_)));
 }
 
 #[test]
 fn it_invalid_json_is_reported() {
     let dir = stage_dir_with("invalid_json.md");
-    let err = read_reply(dir.path(), AgentRole::Analyzer, &[]).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &[],
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::InvalidJson(_)));
 }
 
 #[test]
 fn it_missing_declared_output_is_reported() {
     let dir = stage_dir_with("missing_output.md");
-    let err = read_reply(dir.path(), AgentRole::Analyzer, &declared()).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared(),
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::MissingOutput(name) if name == OUTPUT_REPORT));
 }
 
 #[test]
 fn it_reviewer_without_blocking_signal_is_rejected() {
     let dir = stage_dir_with("reviewer_missing_signal.md");
-    let err = read_reply(dir.path(), AgentRole::Reviewer, &[]).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Reviewer,
+        &[],
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::ReviewerSignals));
 }
 
@@ -70,7 +99,12 @@ fn an_output_keyed_by_its_file_name_answers_for_the_declared_output() {
     let dir = stage_dir_with_reply(
         r#"{"status":"completed","summary":"s","outputs":{"report.md":"pr-42"},"signals":{}}"#,
     );
-    let envelope = read_reply(dir.path(), AgentRole::Analyzer, &declared()).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared(),
+    )
+    .unwrap();
     assert_eq!(
         envelope.outputs.get(OUTPUT_REPORT).map(String::as_str),
         Some("pr-42")
@@ -84,7 +118,12 @@ fn an_output_for_another_file_still_misses_the_declared_output() {
     let dir = stage_dir_with_reply(
         r#"{"status":"completed","summary":"s","outputs":{"reports.md":"pr-42"},"signals":{}}"#,
     );
-    let err = read_reply(dir.path(), AgentRole::Analyzer, &declared()).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared(),
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::MissingOutput(name) if name == OUTPUT_REPORT));
 }
 
@@ -102,7 +141,12 @@ fn underscore_key_answers_for_dashed_declared_output() {
     let dir = tempfile::tempdir().unwrap();
     reply_with_keys(&dir, &["context", "memory_context"]);
     let declared = vec!["context".to_string(), "memory-context".to_string()];
-    let envelope = read_reply(dir.path(), AgentRole::Analyzer, &declared).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared,
+    )
+    .unwrap();
     assert!(envelope.outputs.contains_key("memory-context"));
     assert!(!envelope.outputs.contains_key("memory_context"));
 }
@@ -112,7 +156,12 @@ fn underscore_key_with_other_case_and_extension_answers_for_dashed_output() {
     let dir = tempfile::tempdir().unwrap();
     reply_with_keys(&dir, &["Pixellab_Usage.json"]);
     let declared = vec!["pixellab-usage".to_string()];
-    let envelope = read_reply(dir.path(), AgentRole::Analyzer, &declared).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared,
+    )
+    .unwrap();
     assert_eq!(
         envelope.outputs.get("pixellab-usage").map(String::as_str),
         Some("x")
@@ -124,7 +173,12 @@ fn declared_file_name_with_extension_matches_underscore_key() {
     let dir = tempfile::tempdir().unwrap();
     reply_with_keys(&dir, &["pixellab_usage"]);
     let declared = vec!["pixellab-usage.json".to_string()];
-    let envelope = read_reply(dir.path(), AgentRole::Analyzer, &declared).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared,
+    )
+    .unwrap();
     assert!(envelope.outputs.contains_key("pixellab-usage.json"));
 }
 
@@ -134,7 +188,12 @@ fn non_empty_file_without_key_is_accepted() {
     reply_with_keys(&dir, &["other"]);
     std::fs::write(dir.path().join("memory-context.md"), "notes").unwrap();
     let declared = vec!["memory-context".to_string()];
-    let envelope = read_reply(dir.path(), AgentRole::Analyzer, &declared).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared,
+    )
+    .unwrap();
     let path = envelope.outputs.get("memory-context").unwrap();
     assert!(path.ends_with("memory-context.md"));
 }
@@ -145,7 +204,12 @@ fn empty_file_without_key_is_rejected() {
     reply_with_keys(&dir, &["other"]);
     std::fs::write(dir.path().join("memory-context.md"), "").unwrap();
     let declared = vec!["memory-context".to_string()];
-    let err = read_reply(dir.path(), AgentRole::Analyzer, &declared).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared,
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::MissingOutput(n) if n == "memory-context"));
 }
 
@@ -154,7 +218,12 @@ fn absent_file_without_key_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     reply_with_keys(&dir, &["other"]);
     let declared = vec!["memory-context".to_string()];
-    let err = read_reply(dir.path(), AgentRole::Analyzer, &declared).unwrap_err();
+    let err = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared,
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::MissingOutput(n) if n == "memory-context"));
 }
 
@@ -194,7 +263,12 @@ fn output_left_at_run_root_is_copied_into_the_stage_dir() {
     let wanted = stage.join("knowledge-proposals.json");
     write_reply(&stage, &wanted.to_string_lossy());
     let declared = vec!["knowledge-proposals.json".to_string()];
-    let envelope = read_reply(&stage, AgentRole::Executor, &declared).unwrap();
+    let envelope = read_reply(
+        &stage,
+        aidp_core::models::enums::AgentRole::Executor,
+        &declared,
+    )
+    .unwrap();
     assert!(wanted.is_file());
     assert_eq!(
         envelope.outputs["knowledge-proposals.json"],
@@ -208,7 +282,12 @@ fn output_missing_everywhere_is_still_rejected() {
     let wanted = stage.join("knowledge-proposals.json");
     write_reply(&stage, &wanted.to_string_lossy());
     let declared = vec!["knowledge-proposals.json".to_string()];
-    let err = read_reply(&stage, AgentRole::Executor, &declared).unwrap_err();
+    let err = read_reply(
+        &stage,
+        aidp_core::models::enums::AgentRole::Executor,
+        &declared,
+    )
+    .unwrap_err();
     assert!(matches!(err, NativeReplyError::OutputNotOnDisk { .. }));
 }
 
@@ -240,7 +319,12 @@ fn windows_output_path_with_decoded_backslash_escapes_is_restored() {
         "status": "completed", "summary": "s", "outputs": { OUTPUT_REPORT: written }, "signals": {}
     });
     std::fs::write(dir.path().join(REPLY_FILE), reply.to_string()).unwrap();
-    let envelope = read_reply(dir.path(), AgentRole::Analyzer, &declared()).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Analyzer,
+        &declared(),
+    )
+    .unwrap();
     assert_eq!(
         envelope.outputs.get(OUTPUT_REPORT).map(String::as_str),
         Some(expected.as_str())
@@ -251,11 +335,16 @@ fn windows_output_path_with_decoded_backslash_escapes_is_restored() {
 fn reply_with_a_utf8_bom_is_accepted() {
     let dir = tempfile::tempdir().unwrap();
     let source =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/native_reply/valid.md");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_reply/valid.md");
     let mut bytes = b"\xEF\xBB\xBF".to_vec();
     bytes.extend(std::fs::read(source).unwrap());
     std::fs::write(dir.path().join(REPLY_FILE), bytes).unwrap();
-    let envelope = read_reply(dir.path(), AgentRole::Reviewer, &declared()).unwrap();
+    let envelope = read_reply(
+        dir.path(),
+        aidp_core::models::enums::AgentRole::Reviewer,
+        &declared(),
+    )
+    .unwrap();
     assert_eq!(envelope.status, "completed");
 }
 
@@ -265,7 +354,7 @@ fn an_unknown_reply_status_is_written_back_as_the_agent_wrote_it() {
         serde_json::from_str(r#"{"status":"Mostly done","summary":"s"}"#).unwrap();
     assert_eq!(
         envelope.status.kind(),
-        aidp_core::run::EnvelopeStatus::Unknown
+        aidp_core::models::enums::envelope_status::EnvelopeStatus::Unknown
     );
     assert_eq!(
         serde_json::to_value(&envelope).unwrap()["status"],

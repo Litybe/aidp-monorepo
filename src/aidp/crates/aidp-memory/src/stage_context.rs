@@ -8,7 +8,7 @@ use crate::manager::MemoryManager;
 use crate::models::constants::knowledge::{DEMOTED_HEADING_PREFIX, STAGE_QUERY_SEPARATOR};
 use crate::models::constants::markdown::SECTION_PREFIX;
 use crate::models::context_request::ContextRequest;
-use crate::models::enums::Route;
+use crate::models::enums::route::Route;
 use crate::models::shared_embedder::SharedEmbedder;
 use crate::project::resolve_project;
 use crate::remote_embedder::remote_embedder;

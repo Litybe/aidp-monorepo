@@ -1,11 +1,12 @@
 //! Unity status of a project: the process listing cache over the `aidp-unity` status reads.
 
-use crate::swr_cache::SwrCache;
+use aidp_gateway_base::swr_cache::SwrCache;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use aidp_unity::status::*;
+use aidp_unity::models::UnityProcess;
+use aidp_unity::status::ProcessSource;
 
 /// A process listing reused for [`PROCESS_CACHE_TTL`]; an older one is answered at once while
 /// a background thread lists the processes again.

@@ -1,4 +1,4 @@
-use crate::models::enums::FlowExecutorMode;
+use crate::models::enums::flow_executor_mode::FlowExecutorMode;
 use crate::models::mcp_launch_limits::McpLaunchLimits;
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ pub fn validate_external_agents(policy: Option<&FlowExecutionPolicy>) -> anyhow:
 /// Refuses unsupported definitions before request bodies can be persisted.
 pub fn validate_mcp_configuration(servers: Option<&[serde_json::Value]>) -> anyhow::Result<()> {
     if servers.is_some_and(|servers| !servers.is_empty()) {
-        anyhow::bail!(crate::models::constants::flow_execution::UNSUPPORTED_MCP_DEFINITIONS);
+        anyhow::bail!(aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS);
     }
     Ok(())
 }

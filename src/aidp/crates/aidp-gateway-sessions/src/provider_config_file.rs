@@ -9,7 +9,10 @@ use std::sync::{Mutex, MutexGuard};
 use aidp_agents::ProvidersConfig;
 use serde_json::Value;
 
-use crate::models::enums::{ApiStatus, ProviderSettingsFailure, SettingsFailure};
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, provider_settings_failure::ProviderSettingsFailure,
+    settings_failure::SettingsFailure,
+};
 use aidp_util::names::BACKUP_SUFFIX;
 
 const EMPTY_DOCUMENT: &str = "{}";

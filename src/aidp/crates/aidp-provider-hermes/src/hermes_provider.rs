@@ -12,9 +12,10 @@ use aidp_agents::models::enums::layout_base::LayoutBase;
 use aidp_agents::models::layout_path::LayoutPath;
 use aidp_agents::models::model_map::ModelMap;
 use aidp_agents::{
-    AgentError, AgentHandle, AgentProvider, AgentSpec, InteractiveRequest, ModelChoice,
-    ProviderLayout,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentProvider, InteractiveRequest, ProviderLayout,
 };
+use aidp_api_types::ModelChoice;
 use aidp_api_types::SubagentUsage;
 use aidp_provider_stdio::cli_provider::CliDescriptor;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
@@ -35,7 +36,7 @@ use crate::models::constants::hermes_quota::QUOTA_MARKERS;
 use crate::models::constants::hermes_usage::{ANTHROPIC_PROVIDER, SUBSCRIPTION_PROVIDERS};
 use crate::models::enums::HermesTransport;
 use crate::models::hermes_provider::HermesCli;
-pub use crate::models::HermesProvider;
+use crate::models::HermesProvider;
 
 /// Where Hermes keeps its files: under `LOCALAPPDATA`, with older skills under the home.
 pub fn hermes_layout() -> ProviderLayout {
@@ -93,7 +94,7 @@ fn launch_effort<'a>(
 ) -> Option<&'a str> {
     let unread = acp_catalog(provider).is_none();
     let choices = provider.models();
-    aidp_agents::accepted_effort(&choices, model, requested).or_else(|| {
+    aidp_agents::model_catalog::accepted_effort(&choices, model, requested).or_else(|| {
         requested.filter(|effort| {
             unread
                 && HERMES_EFFORTS.contains(effort)
@@ -133,10 +134,12 @@ impl CliDescriptor for HermesCli {
     fn cost_usd(
         provider: &HermesProvider,
         model: Option<&str>,
-        usage: &aidp_agents::TokenUsage,
+        usage: &aidp_agents::models::token_usage::TokenUsage,
         reported: Option<f64>,
     ) -> Option<f64> {
-        reported.or_else(|| aidp_agents::priced_by_entry(&provider.entry, model, usage))
+        reported.or_else(|| {
+            aidp_agents::models::model_price::priced_by_entry(&provider.entry, model, usage)
+        })
     }
 
     fn on_subscription(provider: &HermesProvider) -> bool {
@@ -159,9 +162,10 @@ impl CliDescriptor for HermesCli {
 
     /// The models the entry maps, each with every reasoning level: Hermes reads its endpoint from its own config.
     fn models(provider: &HermesProvider) -> Vec<ModelChoice> {
-        let mut choices = aidp_agents::entry_catalog(&provider.entry, Vec::new(), |model| {
-            ModelChoice::new(model, &HERMES_EFFORTS)
-        });
+        let mut choices =
+            aidp_agents::model_catalog::entry_catalog(&provider.entry, Vec::new(), |model| {
+                ModelChoice::new(model, &HERMES_EFFORTS)
+            });
         if let Some(catalog) = acp_catalog(provider) {
             for (value, label) in &catalog.models {
                 if choices.iter().all(|choice| &choice.id != value) {

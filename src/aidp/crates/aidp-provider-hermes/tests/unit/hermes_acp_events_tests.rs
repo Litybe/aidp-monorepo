@@ -1,4 +1,4 @@
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 use serde_json::{json, Value};
 
 use super::{clean_labels, resolve_model, review_events, strip_provider};

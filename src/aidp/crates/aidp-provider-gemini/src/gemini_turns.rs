@@ -1,6 +1,6 @@
 //! How a Gemini session is launched and read, for the session shared by the one-prompt CLIs.
 
-use aidp_agents::AgentSpec;
+use aidp_agents::models::agent_spec::AgentSpec;
 use aidp_provider_stdio::launch::prompt;
 use aidp_provider_stdio::{SessionMessages, StdioDialect};
 

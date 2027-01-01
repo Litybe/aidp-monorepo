@@ -1,9 +1,9 @@
-pub use crate::models::enums::{ExitStatus, ALL};
-pub use crate::models::TypedExit;
+use crate::models::enums::exit_status::ExitStatus;
+use crate::TypedExit;
 
 use crate::models::enums::run_error::RunError;
 use crate::models::enums::scope_error::ScopeError;
-use crate::models::enums::HasErrorKind;
+use aidp_util::error_kind::HasErrorKind;
 
 /// Walks an [`anyhow::Error`]'s cause chain and returns the [`ExitStatus`] the
 /// first classifiable cause maps to, or `None` when nothing downcasts.

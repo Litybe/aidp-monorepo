@@ -4,24 +4,25 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use aidp_agents::models::constants::routing::MILLIS_PER_MINUTE;
 use aidp_agents::routing::seconds_to_millis;
 use aidp_agents::{
     ProviderSignals, ProvidersConfig, RateWindowSignal, RouteRequest, RoutingDecision,
 };
 use aidp_tickets::budget::WindowKind;
+use aidp_util::time::MILLIS_PER_MINUTE;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::models::constants::routing::{COOLDOWNS_FILE, DECISIONS_FILE, MAX_DECISIONS_BYTES};
 use crate::models::enums::routing_event::RoutingEvent;
-use crate::models::enums::session_status::SessionStatus;
 use crate::models::provider_cooldowns::ProviderCooldowns;
 use crate::models::routing_decision_record::RoutingDecisionRecord;
 use crate::models::routing_outcome_record::RoutingOutcomeRecord;
-use crate::sessions::{RateLimitInfo, RateLimitWindow};
-use crate::store::{append_jsonl, read_json, write_json, write_text};
-use crate::time::now_iso;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
+use aidp_gateway_base::store::{append_jsonl, read_json, write_json, write_text};
+use aidp_gateway_base::time::now_iso;
 use aidp_util::sync::lock;
 
 const AT_KEY: &str = "at";
@@ -294,7 +295,7 @@ pub fn preview_screened(
             ..ProviderSignals::default()
         },
     };
-    aidp_agents::route_screened(request, config, &signals, refuses)
+    aidp_agents::routing::route_screened(request, config, &signals, refuses)
 }
 
 /// [`preview`] of the persisted state of `state_dir`, with the decision appended to its log.

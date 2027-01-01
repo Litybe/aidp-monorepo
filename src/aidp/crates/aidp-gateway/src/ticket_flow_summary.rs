@@ -1,10 +1,10 @@
 //! The `flowSummary` field of the ticket routes: the most recent active flow of a ticket.
 
-use crate::flows::pipeline_inputs::ticket_key;
-use crate::flows::store::IndexEntry;
-use crate::flows::FlowEngine;
 use crate::models::flow_summary::FlowSummary;
 use crate::models::ticket_view::TicketView;
+use aidp_gateway_flows::flows::pipeline_inputs::ticket_key;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::models::IndexEntry;
 use std::collections::HashMap;
 use std::sync::Arc;
 

@@ -7,6 +7,7 @@ use aidp_agents::{ProvidersConfig, RouteRequest};
 use aidp_tickets::budget::{self, BudgetStats, RateSnapshot, Verdict, Window, WindowKind};
 use aidp_tickets::config::BudgetConfig;
 use aidp_tickets::dispatcher_state::{BudgetState, ProviderBudgetState};
+use aidp_tickets::models::budget_inputs::BudgetInputs;
 use aidp_tickets::models::enums::verdict_kind::VerdictKind;
 use aidp_util::time::{iso_of_millis, millis_of, MILLIS_PER_SECOND};
 
@@ -17,8 +18,8 @@ use crate::models::constants::multi_budget::{
 use crate::models::launch_reserves::LaunchReserves;
 use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
 use crate::models::provider_budget_input::ProviderBudgetInput;
-use crate::models::RateLimitInfo;
-use aidp_agents::RateLimitWindow;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 /// Converts a gateway [`RateLimitInfo`] into the pure ticket-crate [`RateSnapshot`].
 pub fn to_rate_snapshot(info: &RateLimitInfo) -> RateSnapshot {
@@ -162,15 +163,15 @@ fn evaluate_one(
             )
         } else {
             (
-                budget::verdict(
-                    snapshot.as_ref(),
+                budget::verdict(&BudgetInputs {
+                    snap: snapshot.as_ref(),
                     running_dispatcher,
-                    input.unreflected,
+                    unreflected: input.unreflected,
                     mix,
                     stats,
                     cfg,
                     now_ms,
-                ),
+                }),
                 None,
             )
         };

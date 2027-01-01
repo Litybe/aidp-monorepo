@@ -1,8 +1,8 @@
 use super::*;
-use aidp_core::models::constants::offline::OFFLINE_ENV;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_issue::{GithubIssue, IssueDependency};
+use aidp_util::env::OFFLINE_ENV;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
@@ -260,9 +260,9 @@ fn a_background_pass_without_a_store_says_why() {
     let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(true);
     TicketStore::open(workspace.path()).unwrap();
-    let (database, _) = aidp_state::resolve_for_vault(workspace.path()).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(workspace.path()).unwrap();
     let other = TempWorkspace::new("ticket-sync-other");
-    aidp_state::bind_vault(other.path(), database);
+    aidp_state::vault_binding::bind_vault(other.path(), database);
     let result = background_pass(other.path(), &FakeGithub::default(), true);
     assert!(
         matches!(result, Err(TicketSyncError::Open(_))),

@@ -2,8 +2,9 @@
 //! action runs, so a daemon started on a copy of a vault cannot touch the real repository.
 
 use crate::models::constants::offline::{
-    ANNOUNCEMENT, GIT_OPTIONS_WITH_VALUE, NETWORK_GIT_VERBS, OFFLINE_ENV, REFUSAL,
+    ANNOUNCEMENT, GIT_OPTIONS_WITH_VALUE, NETWORK_GIT_VERBS, REFUSAL,
 };
+use aidp_util::env::OFFLINE_ENV;
 use aidp_util::programs::{GH_PROGRAM, GIT_PROGRAM};
 use std::ffi::OsStr;
 use std::sync::Once;

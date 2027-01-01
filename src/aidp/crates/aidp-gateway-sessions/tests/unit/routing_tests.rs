@@ -7,8 +7,9 @@ use super::{
     cooldown_end, decision_record, decisions_file, load_cooldowns, outcome_record, prune_decisions,
     prune_decisions_within, replace_if_unchanged, save_cooldowns, signals, signals_from_state_dir,
 };
-use crate::models::enums::session_status::SessionStatus;
-use crate::sessions::{RateLimitInfo, RateLimitWindow};
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 const NOW_MS: i64 = 2_000_000;
 

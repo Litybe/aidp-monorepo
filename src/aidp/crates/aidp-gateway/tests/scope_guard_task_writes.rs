@@ -1,12 +1,12 @@
 //! Per-task write attribution: flagging, restoring and dirty-before handling.
 
-use aidp_gateway::native_runs::scope_guard::{
+use aidp_gateway_runs::native_runs::scope_guard::{
     capture_task_baseline, changed_since, overlapping_writes, restore_task_violations,
     verify_task_writes,
 };
+use aidp_testkit::fake_git::FakeGit;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::FakeGit;
 use std::path::Path;
 
 const SRC_FILE: &str = "src/a.rs";

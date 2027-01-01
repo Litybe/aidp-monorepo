@@ -5,7 +5,7 @@ use crate::models::constants::sql::{SELECT_ARCHIVABLE, SELECT_PURGEABLE_TICKETS}
 #[allow(clippy::duplicate_mod)]
 mod test_support;
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use test_support::{seed, seed_exact, ticket as shared_ticket, SEED_BODY};
 
 const SERVICE_A: &str = "svc";

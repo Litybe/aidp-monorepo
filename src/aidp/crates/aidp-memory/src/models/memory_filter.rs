@@ -1,4 +1,4 @@
-use crate::models::enums::{MemoryKind, MemoryStatus};
+use crate::models::enums::{memory_kind::MemoryKind, memory_status::MemoryStatus};
 
 /// Criteria of `memory list`.
 #[derive(Debug, Clone, Default)]

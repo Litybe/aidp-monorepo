@@ -42,16 +42,18 @@ fn mk_session(
         turns: 0,
         last_text: None,
         pending_question: if pending {
-            Some(crate::sessions::PendingQuestion {
-                permission_request_id: None,
-                control_request_id: None,
-                tool_use_id: "tu1".to_string(),
-                questions: serde_json::json!([]),
-            })
+            Some(
+                aidp_gateway_base::models::pending_question::PendingQuestion {
+                    permission_request_id: None,
+                    control_request_id: None,
+                    tool_use_id: "tu1".to_string(),
+                    questions: serde_json::json!([]),
+                },
+            )
         } else {
             None
         },
-        origin: crate::sessions::Origin::new("test"),
+        origin: aidp_gateway_base::models::origin::Origin::new("test"),
         automation_id: None,
         automation_run_id: None,
         workflow_run_id: None,

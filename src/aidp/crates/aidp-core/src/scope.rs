@@ -9,8 +9,11 @@ use crate::models::constants::scope::{
 use crate::models::enums::scope_error::ScopeError;
 use crate::models::enums::scope_mode::ScopeMode;
 use crate::models::run_state::{RunState, StageStatus};
-pub use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
-use crate::pipeline::{self, ScopeSpec, Stage};
+use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
+use crate::{
+    models::pipeline::{ScopeSpec, Stage},
+    pipeline,
+};
 use std::path::{Path, PathBuf};
 
 impl ScopeRules {
@@ -347,12 +350,7 @@ fn changed_in(git: &dyn Git, worktree: &Path, base: &str) -> anyhow::Result<Vec<
     }
 }
 
-/// Projection of [`verify_run_report`] onto `RunState.scope_violations`.
-pub fn verify_run(state: &RunState) -> anyhow::Result<Vec<Violation>> {
-    verify_run_with(state, &GitCli)
-}
-
-/// [`verify_run`] through an injected [`Git`] port.
+/// Projection of [`verify_run_report`] onto `RunState.scope_violations`, through a [`Git`] port.
 pub fn verify_run_with(state: &RunState, git: &dyn Git) -> anyhow::Result<Vec<Violation>> {
     Ok(verify_run_report_with(state, git)?.violations)
 }

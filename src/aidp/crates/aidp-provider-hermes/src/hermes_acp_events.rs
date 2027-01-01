@@ -5,7 +5,7 @@ use aidp_agents::models::constants::delegate_tool::DELEGATE_TOOL;
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use std::collections::HashMap;
 
-use aidp_agents::{AgentAnswer, AgentEvent, AgentTask, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentAnswer, AgentEvent, AgentTask};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

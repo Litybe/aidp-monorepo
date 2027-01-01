@@ -1,14 +1,14 @@
 //! Runs every one-time importer whose marker is missing and gathers the failures they report.
 
-use crate::models::constants::flow_sql::PIPELINES_DIR;
 use crate::models::constants::legacy_archive::*;
 use crate::models::enums::ArchiveCategory;
 use crate::models::LegacyArchiveIssue;
+use aidp_state::db::StateDb;
 use aidp_state::meta::meta_get;
-use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::{
     LEGACY_DISPATCHER_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
 };
+use aidp_util::names::PIPELINES_DIR;
 use anyhow::Context;
 use std::path::Path;
 use std::sync::Arc;
@@ -19,18 +19,18 @@ pub fn ensure_imported(
     state_dir: &Path,
     apply: bool,
 ) -> anyhow::Result<(Arc<StateDb>, Vec<LegacyArchiveIssue>)> {
-    let file = aidp_state::db_path(state_dir);
+    let file = aidp_state::paths::db_path(state_dir);
     anyhow::ensure!(
         file.is_file(),
         "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR) to the directory of the daemon, or start the daemon once",
         state_dir.display()
     );
     let database = StateDb::shared(&file)?;
-    aidp_state::bind_vault(vault_root, database.clone());
+    aidp_state::vault_binding::bind_vault(vault_root, database.clone());
     let outcome = import_all(&database, vault_root, state_dir)
         .and_then(|failures| Ok([failures, note_issues(&database, vault_root, apply)?].concat()));
-    aidp_state::unbind_vault(vault_root);
-    if let Err(error) = crate::pixellab_usage::backfill_runs(&database) {
+    aidp_state::vault_binding::unbind_vault(vault_root);
+    if let Err(error) = aidp_gateway_sessions::pixellab_usage::backfill_runs(&database) {
         tracing::warn!(%error, "Pixellab usage not backfilled");
     }
     Ok((database, outcome?))
@@ -75,10 +75,12 @@ pub fn import_all(
         ArchiveCategory::Flows,
         pipelines.clone(),
         || {
-            crate::flows::import::import_vault(database, vault_root, state_dir)
+            aidp_gateway_flows::flows::import::import_vault(database, vault_root, state_dir)
                 .context("importing the legacy flows")?;
             let mut found = Vec::new();
-            if let Some(report) = crate::flows::import::import_report(database, vault_root)? {
+            if let Some(report) =
+                aidp_gateway_flows::flows::import::import_report(database, vault_root)?
+            {
                 if report.unreadable > 0 {
                     found.push(issue(
                         ArchiveCategory::Flows,
@@ -97,19 +99,21 @@ pub fn import_all(
         ArchiveCategory::Sessions,
         sessions.clone(),
         || {
-            crate::session_db::import_directory(database, &sessions)
+            aidp_gateway_sessions::session_db::import_directory(database, &sessions)
                 .context("importing the legacy sessions")?;
-            Ok(crate::session_db::import_unreadable(database)?
-                .unwrap_or_default()
-                .into_iter()
-                .map(|path| {
-                    issue(
-                        ArchiveCategory::Sessions,
-                        path,
-                        "unreadable session record".to_string(),
-                    )
-                })
-                .collect())
+            Ok(
+                aidp_gateway_sessions::session_db::import_unreadable(database)?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|path| {
+                        issue(
+                            ArchiveCategory::Sessions,
+                            path,
+                            "unreadable session record".to_string(),
+                        )
+                    })
+                    .collect(),
+            )
         },
     );
     tracing::info!("legacy import: dispatcher state");

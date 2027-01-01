@@ -1,7 +1,5 @@
 //! Keys, env variables, bounds and messages of `/api/settings/general`.
 
-pub use aidp_util::env::ENV_ALLOWED_ORIGINS;
-
 pub const SECTION_DAEMON: &str = "daemon";
 pub const SECTION_SESSIONS: &str = "sessions";
 
@@ -13,10 +11,6 @@ pub const KEY_AUTOMATION_MAX_UTILIZATION: &str = "daemon.automation_max_utilizat
 pub const KEY_AUTO_CLOSE: &str = "sessions.auto_close";
 pub const KEY_MAX_PARALLEL: &str = "sessions.max_parallel";
 pub const KEY_PERMISSION_MODE: &str = "sessions.default_permission_mode";
-
-pub const ENV_VAULT: &str = aidp_util::env::VAULT_ENV;
-pub const ENV_MAX_CHAIN_DEPTH: &str = aidp_util::env::MAX_CHAIN_DEPTH_ENV;
-pub const ENV_MAX_UTILIZATION: &str = aidp_util::env::MAX_UTILIZATION_ENV;
 
 /// Keys a daemon restart is needed for; every other one is read at use time.
 pub const RESTART_KEYS: [&str; 2] = [KEY_VAULT, KEY_ALLOWED_ORIGINS];

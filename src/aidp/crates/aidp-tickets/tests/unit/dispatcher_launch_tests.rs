@@ -1,4 +1,4 @@
-use super::DispatcherLaunch;
+use crate::models::enums::dispatcher_launch::DispatcherLaunch;
 
 const SESSION_SLUG: &str = "session";
 const FLOW_SLUG: &str = "flow";

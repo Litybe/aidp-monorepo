@@ -17,38 +17,27 @@ mod worktrees;
 
 use crate::app_state::{shutdown_peer_allowed, App};
 use crate::automations::AutomationEngine;
-use crate::bus::Bus;
 use crate::crypto::{ct_eq, hmac_sha256_hex};
-use crate::models::constants::http_status::{
-    STATUS_ACCEPTED, STATUS_BAD_GATEWAY, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN,
-    STATUS_GATEWAY_TIMEOUT, STATUS_INTERNAL, STATUS_LOCKED, STATUS_NOT_FOUND, STATUS_NO_CONTENT,
-    STATUS_OK, STATUS_TOO_LARGE, STATUS_UNAUTHORIZED, STATUS_UNAVAILABLE, STATUS_UNSUPPORTED,
-};
 use crate::models::constants::routes::QUERY_REFRESH;
 use crate::models::constants::routes::QUERY_REPO;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
-use crate::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
 use crate::models::engine_seeds::EngineSeeds;
 use crate::models::engines::Engines;
 use crate::models::enums::body_error::BodyError;
 use crate::models::enums::static_lookup::StaticLookup;
-use crate::models::enums::{ApiStatus, OriginKind, SessionStatus};
 use crate::models::gate_context::GateContext;
 use crate::models::origin_check::OriginCheck;
 use crate::models::pr_detail_context::PrDetailContext;
 use crate::models::pr_stores::PrStores;
 use crate::models::request_head::RequestHead;
-use crate::models::{AdoptRequest, ApiError};
-use crate::observability::loggable_path;
-use crate::path_segments::api_segments;
-use crate::paths::{skill_root, state_dir};
+use crate::models::AdoptRequest;
 use crate::presets::Presets;
-use crate::projects::{Project, Projects};
-use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::ticket_worktrees::{ensure_worktree, ticket_project, worktree_copy};
-use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_core::skills::skill_root;
 use aidp_daemon_client::TOKEN_HEADER;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_error::ApiError;
 use aidp_gateway_base::models::constants::engine::ENGINE_PROMPT;
 use aidp_gateway_base::models::constants::http_api::FLOWS_SEGMENT;
 use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
@@ -58,9 +47,27 @@ use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::QUERY_STATUS;
 use aidp_gateway_base::models::constants::http_api::SESSION_NOT_FOUND;
+use aidp_gateway_base::models::constants::http_status::{
+    STATUS_ACCEPTED, STATUS_BAD_GATEWAY, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN,
+    STATUS_GATEWAY_TIMEOUT, STATUS_INTERNAL, STATUS_LOCKED, STATUS_NOT_FOUND, STATUS_NO_CONTENT,
+    STATUS_OK, STATUS_TOO_LARGE, STATUS_UNAUTHORIZED, STATUS_UNAVAILABLE, STATUS_UNSUPPORTED,
+};
 use aidp_gateway_base::models::constants::static_ui::HEADER_VARY;
+use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, origin_kind::OriginKind, session_status::SessionStatus,
+};
+use aidp_gateway_base::models::{
+    origin::Origin, session_record::SessionRecord, start_request::StartRequest,
+};
+use aidp_gateway_base::observability::loggable_path;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_gateway_base::paths::state_dir;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::{invalid_body, parse_body, parse_body_or_default};
+use aidp_gateway_base::time::{now_iso, now_ms};
+use aidp_gateway_sessions::projects::{Project, Projects};
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::models::event::Event;
@@ -121,10 +128,10 @@ const INVALID_JSON_MESSAGE: &str = "invalid JSON body";
 const FLOWS_UNAVAILABLE_MESSAGE: &str = "flows unavailable: no vault";
 
 /// The JSON answer of a launch: a native run acknowledgement, or the session launch unchanged.
-fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
-    use crate::models::enums::engine::Engine;
-    use crate::models::launched_run::LaunchedRun;
+fn launched_reply(launched: aidp_gateway_base::models::enums::launched_run::LaunchedRun) -> Reply {
     use crate::models::native_launch_accepted::NativeLaunchAccepted;
+    use aidp_gateway_base::models::enums::engine::Engine;
+    use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
     match launched {
         LaunchedRun::Session(launch) => Reply::Json(STATUS_OK, launch.to_json()),
         LaunchedRun::Native { run_id } => {
@@ -386,10 +393,10 @@ pub struct ServeHandle {
     server: Arc<Server>,
     port: u16,
     sessions: Arc<SessionManager>,
-    shutdown: Arc<crate::shutdown::Shutdown>,
+    shutdown: Arc<aidp_gateway_base::shutdown::Shutdown>,
     stop_requests: Receiver<()>,
     accept_thread: Option<std::thread::JoinHandle<()>>,
-    flows_background: Option<crate::flows::recovery::Background>,
+    flows_background: Option<aidp_gateway_flows::flows::recovery::Background>,
     doctor_thread: Option<std::thread::JoinHandle<()>>,
     purge_thread: Option<std::thread::JoinHandle<()>>,
     _daemon_lock: crate::daemon_lock::DaemonLock,
@@ -453,7 +460,7 @@ impl ServeHandle {
     /// Folds the write-ahead logs of the state and memory databases into their files, so a clean
     /// stop leaves no `-wal` behind. A failure is logged: the next open folds the log anyway.
     fn checkpoint_databases(&self) {
-        if let Err(error) = aidp_state::checkpoint_open_databases() {
+        if let Err(error) = aidp_state::db::checkpoint_open_databases() {
             tracing::warn!(%error, "state database not checkpointed at shutdown");
         }
         if let Err(error) = self.app.memory.checkpoint() {
@@ -486,8 +493,8 @@ impl From<(u16, Value)> for Reply {
     }
 }
 
-impl From<crate::models::FlowReply> for Reply {
-    fn from(reply: crate::models::FlowReply) -> Self {
+impl From<aidp_gateway_base::models::flow_reply::FlowReply> for Reply {
+    fn from(reply: aidp_gateway_base::models::flow_reply::FlowReply) -> Self {
         Reply::Json(reply.status, reply.body)
     }
 }
@@ -513,7 +520,9 @@ fn ok() -> Reply {
 }
 
 /// Maps a PR route result onto its HTTP reply, keeping the machine-read `reason` of a 404.
-fn pr_reply<T: serde::Serialize>(result: Result<T, crate::prs::PrRouteError>) -> Reply {
+fn pr_reply<T: serde::Serialize>(
+    result: Result<T, aidp_gateway_flows::prs::PrRouteError>,
+) -> Reply {
     match result.and_then(|value| Ok(serde_json::to_value(value)?)) {
         Ok(value) => Reply::Json(STATUS_OK, value),
         Err(error) => Reply::Json(error.status(), error.body()),
@@ -524,7 +533,10 @@ fn pr_reply<T: serde::Serialize>(result: Result<T, crate::prs::PrRouteError>) ->
 fn pr_detail_call<T>(
     app: &App,
     input: Result<T, String>,
-    handler: impl FnOnce(&PrDetailContext<'_>, T) -> Result<Value, crate::prs::PrRouteError>,
+    handler: impl FnOnce(
+        &PrDetailContext<'_>,
+        T,
+    ) -> Result<Value, aidp_gateway_flows::prs::PrRouteError>,
 ) -> Reply {
     pr_detail_call_in(app, None, input, handler)
 }
@@ -534,7 +546,10 @@ fn pr_detail_call_in<T>(
     app: &App,
     workspace_root: Option<&std::path::Path>,
     input: Result<T, String>,
-    handler: impl FnOnce(&PrDetailContext<'_>, T) -> Result<Value, crate::prs::PrRouteError>,
+    handler: impl FnOnce(
+        &PrDetailContext<'_>,
+        T,
+    ) -> Result<Value, aidp_gateway_flows::prs::PrRouteError>,
 ) -> Reply {
     let input = match input {
         Ok(input) => input,
@@ -542,7 +557,7 @@ fn pr_detail_call_in<T>(
     };
     let runner = aidp_core::host_runner::current();
     let runner = &*runner;
-    let bot_authors = aidp_integrations::squad::load_config_or_warn().bot_authors;
+    let bot_authors = aidp_integrations::squad::config::load_config_or_warn().bot_authors;
     let ctx = PrDetailContext {
         cache: &app.pr_status,
         bus: &app.bus,
@@ -641,7 +656,11 @@ pub fn serve_on_embedded(
 
 /// Imports every legacy source into `database` before anything reads the state, so a first start
 /// after an upgrade resumes the runs and flows that were in flight. Failures are logged, never fatal.
-fn import_legacy_state(database: &Arc<aidp_state::StateDb>, vault_root: &Path, state_dir: &Path) {
+fn import_legacy_state(
+    database: &Arc<aidp_state::db::StateDb>,
+    vault_root: &Path,
+    state_dir: &Path,
+) {
     let started = std::time::Instant::now();
     match crate::legacy_archive::import_all(database, vault_root, state_dir) {
         Ok(failures) if failures.is_empty() => {}
@@ -665,7 +684,7 @@ fn serve_on_with_auth(
     environment: crate::models::runtime_environment::RuntimeEnvironment,
 ) -> anyhow::Result<ServeHandle> {
     aidp_core::offline::announce();
-    crate::store::ensure_dir(&config.state_dir);
+    aidp_gateway_base::store::ensure_dir(&config.state_dir);
     let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&config.state_dir)?;
     serve_locked(
         listener,
@@ -686,7 +705,7 @@ fn serve_locked(
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
     let purge_database = open_state(&config)?;
-    let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+    let shutdown = Arc::new(aidp_gateway_base::shutdown::Shutdown::new());
     let (stop_requests, stop_receiver) = channel::<()>();
 
     let (port, gateway_url) = advertise(&listener, &mut config.allowed_origins)?;
@@ -811,24 +830,24 @@ fn serve_locked(
 }
 
 /// Opens the state of the configured vault and imports what predates it; `None` without a vault.
-fn open_state(config: &HttpConfig) -> anyhow::Result<Option<Arc<aidp_state::StateDb>>> {
+fn open_state(config: &HttpConfig) -> anyhow::Result<Option<Arc<aidp_state::db::StateDb>>> {
     let Some(vault) = non_empty(&config.vault_root) else {
         return Ok(None);
     };
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
-    aidp_state::bind_vault(vault, database.clone());
+    let database = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&config.state_dir))?;
+    aidp_state::vault_binding::bind_vault(vault, database.clone());
     aidp_tickets::config::apply_system_settings(vault);
     import_legacy_state(&database, vault, &config.state_dir);
     let backfill_database = database.clone();
-    std::thread::spawn(
-        move || match crate::pixellab_usage::backfill_runs(&backfill_database) {
+    std::thread::spawn(move || {
+        match aidp_gateway_sessions::pixellab_usage::backfill_runs(&backfill_database) {
             Ok(filled) if filled > 0 => {
                 tracing::info!("recorded the Pixellab usage of {filled} imported run(s)")
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "Pixellab usage not backfilled"),
-        },
-    );
+        }
+    });
     Ok(Some(database))
 }
 
@@ -848,9 +867,9 @@ fn advertise(
     let gateway_url = format!(
         "{}:{port}",
         if listener.local_addr()?.is_ipv6() {
-            crate::models::constants::flow_execution::LOOPBACK_HTTP_V6
+            aidp_gateway_base::models::constants::flow_execution::LOOPBACK_HTTP_V6
         } else {
-            crate::models::constants::flow_execution::LOOPBACK_HTTP
+            aidp_gateway_base::models::constants::flow_execution::LOOPBACK_HTTP
         }
     );
     Ok((port, gateway_url))
@@ -868,7 +887,7 @@ fn build_sessions(
     let mut child_environment = std::mem::take(&mut environment.child_environment);
     if let Some(root) = &environment.skill_root {
         child_environment.insert(
-            crate::models::constants::flow_execution::SKILL_ROOT_ENV.to_string(),
+            aidp_util::env::SKILL_ROOT_ENV.to_string(),
             root.to_string_lossy().to_string(),
         );
     }
@@ -891,14 +910,16 @@ fn build_sessions(
 
 fn build_model(
     config: &HttpConfig,
-    loader: Option<Arc<dyn crate::model_service::ModelLoader>>,
+    loader: Option<Arc<dyn aidp_gateway_runs::model_service::ModelLoader>>,
     bus: &Arc<Bus>,
-) -> Arc<crate::model_service::ModelService> {
+) -> Arc<aidp_gateway_runs::model_service::ModelService> {
     match loader {
-        Some(loader) => {
-            crate::model_service::ModelService::with_loader(&config.state_dir, bus.clone(), loader)
-        }
-        None => crate::model_service::ModelService::new(&config.state_dir, bus.clone()),
+        Some(loader) => aidp_gateway_runs::model_service::ModelService::with_loader(
+            &config.state_dir,
+            bus.clone(),
+            loader,
+        ),
+        None => aidp_gateway_runs::model_service::ModelService::new(&config.state_dir, bus.clone()),
     }
 }
 
@@ -907,7 +928,7 @@ fn build_model(
 fn start_engines(
     config: &HttpConfig,
     seeds: EngineSeeds<'_>,
-    purge_database: Option<Arc<aidp_state::StateDb>>,
+    purge_database: Option<Arc<aidp_state::db::StateDb>>,
 ) -> Engines {
     let EngineSeeds {
         sessions,
@@ -917,7 +938,7 @@ fn start_engines(
         shutdown,
     } = seeds;
     let native_runs = build_native_runs(config, sessions, projects, bus, model);
-    let launcher = Arc::new(crate::launcher::RunLauncher::new(
+    let launcher = Arc::new(aidp_gateway_runs::launcher::RunLauncher::new(
         sessions.clone(),
         native_runs.clone(),
     ));
@@ -929,7 +950,7 @@ fn start_engines(
     );
     automations.set_launcher(launcher.clone());
     automations.start_threads(shutdown.clone());
-    crate::runs::start_watcher(sessions.clone(), bus.clone(), shutdown.clone());
+    aidp_gateway_sessions::runs::start_watcher(sessions.clone(), bus.clone(), shutdown.clone());
     warm_caches(sessions, projects);
     let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
     let dispatcher = crate::dispatcher::Dispatcher::new_with_launcher(
@@ -940,7 +961,7 @@ fn start_engines(
         bus.clone(),
     );
     dispatcher.spawn(shutdown.clone());
-    let pr_status = Arc::new(crate::prs::PrStatusCache::new(Box::new(
+    let pr_status = Arc::new(aidp_gateway_flows::prs::PrStatusCache::new(Box::new(
         aidp_core::clock::SystemClock,
     )));
     let (flows, flows_background) = start_flow_engine(
@@ -1013,8 +1034,8 @@ fn open_pr_stores(state_dir: &Path, projects: &Arc<Projects>) -> PrStores {
 fn start_memory(
     config: &HttpConfig,
     bus: &Arc<Bus>,
-    model: Arc<crate::model_service::ModelService>,
-    native_runs: &Arc<crate::native_runs::NativeRunManager>,
+    model: Arc<aidp_gateway_runs::model_service::ModelService>,
+    native_runs: &Arc<aidp_gateway_runs::native_runs::NativeRunManager>,
     projects: &Arc<Projects>,
 ) -> Arc<crate::memory_ingest::MemoryHub> {
     let memory = crate::memory_ingest::MemoryHub::with_model(
@@ -1069,9 +1090,8 @@ fn spawn_cache_invalidator(app: &Arc<App>) {
 }
 
 fn runtime_environment(config: &HttpConfig, gateway_url: &str) -> BTreeMap<String, String> {
-    use crate::models::constants::flow_execution::{
-        GATEWAY_DIR_ENV, GATEWAY_URL_ENV, UI_TOKEN_ENV, VAULT_ENV,
-    };
+    use aidp_daemon_client::ENV_GATEWAY_URL as GATEWAY_URL_ENV;
+    use aidp_util::env::{ENV_UI_TOKEN as UI_TOKEN_ENV, GATEWAY_DIR_ENV, VAULT_ENV};
     BTreeMap::from([
         (GATEWAY_URL_ENV.to_string(), gateway_url.to_string()),
         (
@@ -1082,7 +1102,7 @@ fn runtime_environment(config: &HttpConfig, gateway_url: &str) -> BTreeMap<Strin
         (
             VAULT_ENV.to_string(),
             non_empty(&config.vault_root).map_or_else(
-                || crate::models::constants::flow_execution::VAULT_DISABLED.to_string(),
+                || aidp_core::vault::VAULT_DISABLED.to_string(),
                 |vault| vault.to_string_lossy().to_string(),
             ),
         ),
@@ -1095,21 +1115,21 @@ fn build_native_runs(
     sessions: &Arc<SessionManager>,
     projects: &Arc<Projects>,
     bus: &Arc<Bus>,
-    model: &Arc<crate::model_service::ModelService>,
-) -> Arc<crate::native_runs::NativeRunManager> {
+    model: &Arc<aidp_gateway_runs::model_service::ModelService>,
+) -> Arc<aidp_gateway_runs::native_runs::NativeRunManager> {
     let clock: Arc<dyn aidp_core::clock::Clock> = Arc::new(aidp_core::clock::SystemClock);
-    let budget = Arc::new(crate::flows::registry::RateLimitGuard::new(
+    let budget = Arc::new(aidp_gateway_flows::flows::registry::RateLimitGuard::new(
         sessions.clone(),
         config.vault_root.clone(),
         clock,
     ));
-    crate::native_runs::NativeRunManager::new(
-        crate::native_runs::NativeDeps::new(
+    aidp_gateway_runs::native_runs::NativeRunManager::new(
+        aidp_gateway_runs::native_runs::NativeDeps::new(
             sessions.clone(),
             projects.clone(),
             bus.clone(),
             budget,
-            Arc::new(crate::models::LocalLock::default()),
+            Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
             &config.state_dir,
             sessions.configured_skill_root(),
         )
@@ -1124,14 +1144,18 @@ fn start_flow_engine(
     sessions: &Arc<SessionManager>,
     projects: &Arc<Projects>,
     bus: &Arc<Bus>,
-    shutdown: &Arc<crate::shutdown::Shutdown>,
-    pr_status: &Arc<crate::prs::PrStatusCache>,
-    launcher: &Arc<crate::launcher::RunLauncher>,
+    shutdown: &Arc<aidp_gateway_base::shutdown::Shutdown>,
+    pr_status: &Arc<aidp_gateway_flows::prs::PrStatusCache>,
+    launcher: &Arc<aidp_gateway_runs::launcher::RunLauncher>,
 ) -> Option<(
-    Arc<crate::flows::FlowEngine>,
-    crate::flows::recovery::Background,
+    Arc<aidp_gateway_flows::flows::FlowEngine>,
+    aidp_gateway_flows::flows::recovery::Background,
 )> {
-    use crate::flows::{executor::Ports, registry, FlowEngine, FlowEngineConfig};
+    use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+    use aidp_gateway_flows::{
+        flows::{registry, FlowEngine},
+        models::Ports,
+    };
     non_empty(&config.vault_root)?;
     let clock: Arc<dyn aidp_core::clock::Clock> = Arc::new(aidp_core::clock::SystemClock);
     let ports = Ports {
@@ -1144,24 +1168,28 @@ fn start_flow_engine(
             config.vault_root.clone(),
             clock.clone(),
         )),
-        lock: Arc::new(crate::flows::lock::SessionLock::new(sessions.clone())),
+        lock: Arc::new(
+            aidp_gateway_sessions::models::session_lock::SessionLock::new(sessions.clone()),
+        ),
         bus: bus.clone(),
         clock,
         ids: Arc::new(aidp_core::id::SystemIdGen),
-        runner: Arc::new(crate::flows::process_runner::FlowProcessRunner::new(
-            aidp_core::host_runner::current(),
-            sessions.runtime_environment(),
-            sessions
-                .runtime_environment()
-                .get(crate::models::constants::flow_execution::AIDP_BIN_ENV)
-                .cloned()
-                .or_else(crate::flows::process_runner::aidp_program),
-        )),
-        lock_wait: crate::flows::FLOW_LOCK_WAIT,
+        runner: Arc::new(
+            aidp_gateway_flows::models::flow_process_runner::FlowProcessRunner::new(
+                aidp_core::host_runner::current(),
+                sessions.runtime_environment(),
+                sessions
+                    .runtime_environment()
+                    .get(aidp_util::env::AIDP_BIN_ENV)
+                    .cloned()
+                    .or_else(aidp_gateway_flows::flows::process_runner::aidp_program),
+            ),
+        ),
+        lock_wait: aidp_gateway_flows::flows::FLOW_LOCK_WAIT,
     };
     let flow_dirs = sessions
         .configured_skill_root()
-        .map(|root| vec![root.join(crate::flows::FLOW_TEMPLATES_DIR)])
+        .map(|root| vec![root.join(aidp_gateway_flows::flows::FLOW_TEMPLATES_DIR)])
         .unwrap_or_default();
     let engine = FlowEngine::new(
         config.vault_root.clone(),
@@ -1180,21 +1208,21 @@ fn start_flow_engine(
             ..Default::default()
         },
     );
-    crate::flows::recovery::resume_all(&engine);
-    let background = crate::flows::recovery::spawn_background(
+    aidp_gateway_flows::flows::recovery::resume_all(&engine);
+    let background = aidp_gateway_flows::flows::recovery::spawn_background(
         &engine,
         shutdown.clone(),
-        crate::flows::recovery::TICK_INTERVAL,
+        aidp_gateway_flows::flows::recovery::TICK_INTERVAL,
     );
     Some((engine, background))
 }
 
 /// The purges the resident loop runs, in order: runs, sessions, routing log, flows, archived tickets.
 fn purge_steps(
-    native_runs: &Arc<crate::native_runs::NativeRunManager>,
+    native_runs: &Arc<aidp_gateway_runs::native_runs::NativeRunManager>,
     sessions: &Arc<SessionManager>,
-    flows: Option<&Arc<crate::flows::FlowEngine>>,
-    database: Option<Arc<aidp_state::StateDb>>,
+    flows: Option<&Arc<aidp_gateway_flows::flows::FlowEngine>>,
+    database: Option<Arc<aidp_state::db::StateDb>>,
 ) -> Vec<crate::purge_loop::PurgeStep> {
     let mut steps: Vec<crate::purge_loop::PurgeStep> = Vec::new();
     let native_runs = native_runs.clone();
@@ -1209,7 +1237,7 @@ fn purge_steps(
     }
     if let Some(database) = database {
         steps.push(Box::new(move || {
-            crate::retention::purge_archived_tickets(&database)
+            aidp_gateway_base::retention::purge_archived_tickets(&database)
         }));
     }
     steps
@@ -1219,11 +1247,11 @@ fn purge_steps(
 /// later, outside the start path, and its first pass waits for the daemon to be up.
 fn build_doctor(
     config: &HttpConfig,
-    engine: &Arc<crate::flows::FlowEngine>,
-    native_runs: &Arc<crate::native_runs::NativeRunManager>,
+    engine: &Arc<aidp_gateway_flows::flows::FlowEngine>,
+    native_runs: &Arc<aidp_gateway_runs::native_runs::NativeRunManager>,
     projects: &Arc<Projects>,
 ) -> Arc<crate::doctor::Doctor> {
-    use crate::models::constants::doctor::FIRST_TICK_DELAY;
+    use aidp_gateway_base::models::constants::doctor::FIRST_TICK_DELAY;
     let vault = config.vault_root.clone();
     let settings: crate::doctor::ports::DoctorSettings =
         Arc::new(move || aidp_tickets::config::load(&vault).doctor);
@@ -1257,8 +1285,8 @@ fn ticket_locator(
     vault_root: PathBuf,
     state_dir: PathBuf,
     projects: Arc<Projects>,
-) -> crate::models::TicketLocator {
-    let flows = crate::flows::store::FlowStore::new(vault_root.clone(), state_dir);
+) -> aidp_gateway_base::models::ticket_locator::TicketLocator {
+    let flows = aidp_gateway_flows::flows::store::FlowStore::new(vault_root.clone(), state_dir);
     Arc::new(move |key| {
         let local = TicketStore::open(&vault_root)
             .ok()
@@ -1270,11 +1298,13 @@ fn ticket_locator(
         let ticket = local.or_else(|| {
             state
                 .as_ref()
-                .and_then(crate::flows::ticket_snapshot::ticket)
+                .and_then(aidp_gateway_flows::flows::ticket_snapshot::ticket)
         })?;
         let project_name = state
             .as_ref()
-            .and_then(|state| crate::flows::ticket_snapshot::project_name(&state.ticket))
+            .and_then(|state| {
+                aidp_gateway_flows::flows::ticket_snapshot::project_name(&state.ticket)
+            })
             .unwrap_or(&ticket.service);
         let project = projects.get(project_name)?;
         Some((ticket, PathBuf::from(project.path)))
@@ -1294,16 +1324,17 @@ pub fn serve(
 ) -> anyhow::Result<()> {
     let dir = match state_dir_opt {
         Some(dir) => {
-            if let Some(warning) =
-                crate::paths::state_dir_mismatch_warning(&dir, state_dir().ok().as_deref())
-            {
+            if let Some(warning) = aidp_gateway_base::paths::state_dir_mismatch_warning(
+                &dir,
+                state_dir().ok().as_deref(),
+            ) {
                 warn!("{warning}");
             }
             dir
         }
         None => state_dir()?,
     };
-    crate::store::ensure_dir(&dir);
+    aidp_gateway_base::store::ensure_dir(&dir);
     let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&dir)?;
     let hook_token = std::env::var(HOOK_TOKEN_ENV).unwrap_or_default();
     if hook_token.is_empty() {
@@ -1332,8 +1363,9 @@ pub fn serve(
     let mut allowed_origins =
         parse_allowed_origins(&std::env::var(ENV_ALLOWED_ORIGINS).unwrap_or_default());
     if allowed_origins.is_empty() {
-        allowed_origins =
-            crate::general_settings::allowed_origins(&crate::general_settings::stored());
+        allowed_origins = aidp_gateway_sessions::general_settings::allowed_origins(
+            &aidp_gateway_sessions::general_settings::stored(),
+        );
     }
     if allowed_origins.is_empty() {
         info!(
@@ -1510,9 +1542,11 @@ enum Gate {
 
 /// Routes that mutate nothing and stay open on a read-only daemon: the embed and the routing preview.
 fn is_read_only_exempt(segs: &[&str]) -> bool {
-    use crate::models::constants::provider_settings::{SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW};
-    use crate::models::constants::settings::SETTINGS_SEGMENT;
-    segs == [crate::models::constants::model_service::SEGMENT_EMBED]
+    use aidp_gateway_base::models::constants::settings::SETTINGS_SEGMENT;
+    use aidp_gateway_base::models::constants::{
+        http_api::PROVIDERS_SEGMENT as SEGMENT_PROVIDERS, provider_settings::SEGMENT_ROUTE_PREVIEW,
+    };
+    segs == [aidp_gateway_base::models::constants::model_service::SEGMENT_EMBED]
         || segs == [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW]
 }
 
@@ -1717,7 +1751,7 @@ fn read_head(req: &Request, method: Method, url: &str) -> RequestHead {
         github_event: header_value(req, "X-GitHub-Event"),
         accept_encoding: header_value(
             req,
-            crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+            aidp_gateway_base::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
         ),
         host: header_value(req, "Host"),
     }
@@ -1751,8 +1785,8 @@ fn authenticate(app: &App, head: &RequestHead, peer: Option<IpAddr>) -> Gate {
 
     let confidential_configuration = segs_for_gate.as_slice()
         == [
-            crate::models::constants::mcp_configuration::RUNTIME_SEGMENT,
-            crate::models::constants::mcp_configuration::CONFIGURATIONS_SEGMENT,
+            aidp_gateway_base::models::constants::mcp_configuration::RUNTIME_SEGMENT,
+            aidp_gateway_base::models::constants::mcp_configuration::CONFIGURATIONS_SEGMENT,
         ];
     // The UI build holds no data: it is served without a token, off-loopback too. Every
     // `/api/*` route keeps the gate below.
@@ -1813,7 +1847,7 @@ fn dispatch(
                 stop_after_reply = true;
                 let already_stopping = app.stopping.load(Ordering::SeqCst);
                 Reply::Json(
-                    crate::models::constants::gateway_stop::STATUS_ACCEPTED,
+                    aidp_gateway_base::models::constants::http_status::STATUS_ACCEPTED,
                     serde_json::to_value(
                         crate::models::gateway_stop_accepted::GatewayStopAccepted {
                             stopping: true,
@@ -1922,11 +1956,11 @@ fn send_json(req: Request, code: u16, v: Value, accept_encoding: &str, cors: Vec
     r.add_header(hdr(CONTENT_TYPE, APPLICATION_JSON));
     r.add_header(hdr(
         HEADER_VARY,
-        crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+        aidp_gateway_base::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
     ));
     if let Some(encoding) = encoding {
         r.add_header(hdr(
-            crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
+            aidp_gateway_base::models::constants::static_ui::HEADER_CONTENT_ENCODING,
             encoding.token(),
         ));
     }
@@ -1950,6 +1984,9 @@ fn send_asset(
 fn send_static(req: Request, file: crate::models::static_file::StaticFile, cors: Vec<Header>) {
     use crate::models::constants::session_media::*;
     use crate::session_media::{parse_range, RangeSpan};
+    use aidp_gateway_base::models::constants::http_status::{
+        STATUS_PARTIAL_CONTENT, STATUS_RANGE_NOT_SATISFIABLE,
+    };
     let total = file.bytes.len() as u64;
     let span = if file.content_encoding.is_none() {
         parse_range(&header_value(&req, "Range"), total)
@@ -1985,11 +2022,11 @@ fn send_static(req: Request, file: crate::models::static_file::StaticFile, cors:
     }
     r.add_header(hdr(
         HEADER_VARY,
-        crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+        aidp_gateway_base::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
     ));
     if let Some(encoding) = file.content_encoding {
         r.add_header(hdr(
-            crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
+            aidp_gateway_base::models::constants::static_ui::HEADER_CONTENT_ENCODING,
             encoding.token(),
         ));
     }
@@ -2072,7 +2109,7 @@ fn send_frame(tx: &SyncSender<Vec<u8>>, frame: Vec<u8>) -> SendOutcome {
 /// [`send_frame`] with an explicit grace: a channel still full once `grace`
 /// has elapsed means a stalled client; a dropped receiver means a closed one.
 fn send_frame_with(tx: &SyncSender<Vec<u8>>, frame: Vec<u8>, grace: Duration) -> SendOutcome {
-    let deadline = crate::swr_cache::deadline_after(grace);
+    let deadline = aidp_gateway_base::swr_cache::deadline_after(grace);
     let mut pending = frame;
     loop {
         match tx.try_send(pending) {
@@ -2242,7 +2279,9 @@ fn domain_modules(
         })
         .or_else(|| {
             flows
-                .and_then(|engine| crate::flows::http_routes::handle(engine, m, path, q, body))
+                .and_then(|engine| {
+                    aidp_gateway_flows::flows::http_routes::handle(engine, m, path, q, body)
+                })
                 .map(Reply::from)
         })
         .or_else(|| crate::ci_tests::handle(app, m, path).map(Reply::from))
@@ -2250,7 +2289,7 @@ fn domain_modules(
         .or_else(|| {
             crate::provider_settings::handle(app, m, path, body, creds.peer).map(Reply::from)
         })
-        .or_else(|| crate::general_settings::handle(m, path, body).map(Reply::from))
+        .or_else(|| aidp_gateway_sessions::general_settings::handle(m, path, body).map(Reply::from))
         .or_else(|| crate::settings_routes::handle(app, m, path, body).map(Reply::from))
         .or_else(|| crate::unity_routes::handle(app, m, path, q, body).map(Reply::from))
         .or_else(|| crate::unity_inspect::handle(app, m, path, q, body).map(Reply::from))
@@ -2261,7 +2300,10 @@ fn domain_modules(
         .or_else(|| crate::art_assets::handle(runs, m, path, q).map(Reply::from))
         .or_else(|| crate::local_view::handle(app, m, path, body).map(Reply::from))
         .or_else(|| crate::run_files::handle(runs, m, path).map(Reply::from))
-        .or_else(|| crate::native_runs::http_routes::handle(runs, m, path, body).map(Reply::from))
+        .or_else(|| {
+            aidp_gateway_runs::native_runs::http_routes::handle(runs, m, path, body)
+                .map(Reply::from)
+        })
 }
 
 /// Sends the request to the module of its domain, chosen by the first path segment. A new route goes
@@ -2310,8 +2352,8 @@ fn route(
             "sessions"
             | "remote-sessions"
             | "provider-sessions"
-            | crate::routes::EXTERNAL_SESSIONS_SEGMENT
-            | crate::routes::CLAUDE_SESSIONS_SEGMENT
+            | aidp_gateway_base::routes::EXTERNAL_SESSIONS_SEGMENT
+            | aidp_gateway_base::routes::CLAUDE_SESSIONS_SEGMENT
             | "terminals"
             | "queue",
         ) => sessions::route(request),
@@ -2334,7 +2376,7 @@ fn route(
             | "hermes"
             | crate::models::constants::agent_tools::AGENT_TOOLS_SEGMENT
             | crate::models::constants::dictation::DICTATION_SEGMENT
-            | crate::models::constants::mcp_configuration::RUNTIME_SEGMENT
+            | aidp_gateway_base::models::constants::mcp_configuration::RUNTIME_SEGMENT
             | crate::models::constants::mcp_servers::MCP_SEGMENT
             | crate::models::constants::mcp_hub::MCP_HUB_SEGMENT
             | "providers",

@@ -9,9 +9,9 @@
 //! this explicit count runs and is visible in the output.
 
 use aidp_core::compose;
-use aidp_core::expr::{self, EvalCtx};
-use aidp_core::pipeline::{Pipeline, Stage};
-use aidp_core::run::RunState;
+use aidp_core::models::pipeline::{Pipeline, Stage};
+use aidp_core::models::run_state::RunState;
+use aidp_core::{expr, models::expr::EvalCtx};
 use proptest::prelude::*;
 use serde_json::json;
 use std::collections::BTreeMap;

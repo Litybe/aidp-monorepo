@@ -12,14 +12,14 @@ use crate::models::constants::sql::{
     SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
 };
 use crate::models::constants::state_keys::{LEGACY_ARCHIVE_DIR, META_COUNTER};
-use crate::models::enums::{StateLabel, TicketError};
+use crate::models::enums::{state_label::StateLabel, ticket_error::TicketError};
 use crate::models::event::Event;
 use crate::models::list_filter::ListFilter;
 use crate::models::local_ticket::LocalTicket;
 use crate::state_access::{self, read_failed};
-use crate::{note, safe_name, ticket_rows};
+use crate::{note, ticket_rows};
+use aidp_state::db::StateDb;
 use aidp_state::meta::{meta_get, meta_set};
-use aidp_state::StateDb;
 use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
@@ -132,11 +132,11 @@ impl TicketStore {
     /// One ticket by key (a primary-key lookup, archived included): the ticket, its body and the
     /// frontmatter keys `Ticket` has no field for. An unsafe key is refused with the rule it broke.
     pub fn get(&self, key: &str) -> anyhow::Result<(Ticket, String, serde_yaml::Mapping)> {
-        safe_name::check("key", key)?;
+        aidp_core::safe_name::check("key", key)?;
         self.database
             .read(|connection| ticket_rows::fetch(connection, key))?
             .ok_or_else(|| {
-                aidp_core::DomainError::NotFound(
+                aidp_core::domain_error::DomainError::NotFound(
                     crate::models::constants::messages::ticket_not_found(key),
                 )
                 .into()
@@ -247,7 +247,7 @@ impl TicketStore {
 
     /// True when a ticket with this key exists, archived or not.
     pub fn contains(&self, key: &str) -> bool {
-        safe_name::check("key", key).is_ok()
+        aidp_core::safe_name::check("key", key).is_ok()
             && self
                 .database
                 .read(|connection| {
@@ -293,11 +293,11 @@ impl TicketStore {
             &mut serde_yaml::Mapping,
         ) -> anyhow::Result<R>,
     ) -> anyhow::Result<(Ticket, R)> {
-        safe_name::check("key", key)?;
+        aidp_core::safe_name::check("key", key)?;
         self.database.write(|transaction| {
             let (mut ticket, mut body, mut extra) = ticket_rows::fetch(transaction, key)?
                 .ok_or_else(|| {
-                    aidp_core::DomainError::NotFound(
+                    aidp_core::domain_error::DomainError::NotFound(
                         crate::models::constants::messages::ticket_not_found(key),
                     )
                 })?;
@@ -306,8 +306,8 @@ impl TicketStore {
             if before.0 == ticket && before.1 == body && before.2 == extra {
                 return Ok((ticket, result));
             }
-            safe_name::check("key", &ticket.key)?;
-            safe_name::check("service", &ticket.service)?;
+            aidp_core::safe_name::check("key", &ticket.key)?;
+            aidp_core::safe_name::check("service", &ticket.service)?;
             ticket.recompute_derived();
             ticket.updated = chrono::Utc::now();
             ticket_rows::write(transaction, &ticket, &body, &extra, false)?;
@@ -318,15 +318,15 @@ impl TicketStore {
     /// Recomputes derived fields, bumps `updated` and upserts the ticket in one transaction.
     /// Last writer wins: use it to create a ticket, [`Self::update`] to change one.
     ///
-    /// `ticket.key` and `ticket.service` are validated with [`safe_name::check`] first.
+    /// `ticket.key` and `ticket.service` are validated with [`aidp_core::safe_name::check`] first.
     pub fn save(
         &self,
         ticket: &mut Ticket,
         body: &str,
         extra: &serde_yaml::Mapping,
     ) -> anyhow::Result<()> {
-        safe_name::check("key", &ticket.key)?;
-        safe_name::check("service", &ticket.service)?;
+        aidp_core::safe_name::check("key", &ticket.key)?;
+        aidp_core::safe_name::check("service", &ticket.service)?;
         ticket.recompute_derived();
         ticket.updated = chrono::Utc::now();
         self.database
@@ -342,8 +342,8 @@ impl TicketStore {
         extra: &serde_yaml::Mapping,
         archived: bool,
     ) -> anyhow::Result<()> {
-        safe_name::check("key", &ticket.key)?;
-        safe_name::check("service", &ticket.service)?;
+        aidp_core::safe_name::check("key", &ticket.key)?;
+        aidp_core::safe_name::check("service", &ticket.service)?;
         self.database.write(|transaction| {
             ticket_rows::write(transaction, ticket, body, extra, archived)?;
             if archived {
@@ -411,9 +411,9 @@ impl TicketStore {
 
     /// Moves a ticket to another service: updates `service` and the derived tags.
     ///
-    /// `service`'s shape is validated with [`safe_name::check`]; `key` by [`Self::get`].
+    /// `service`'s shape is validated with [`aidp_core::safe_name::check`]; `key` by [`Self::get`].
     pub fn move_to_service(&self, key: &str, service: &str) -> anyhow::Result<()> {
-        safe_name::check("service", service)?;
+        aidp_core::safe_name::check("service", service)?;
         self.update(key, |ticket, _, _| {
             ticket.service = service.to_string();
             ticket.autopilot.routed_by_hand = service != UNROUTED_SERVICE;
@@ -480,9 +480,9 @@ impl TicketStore {
     /// `unrouted/` is a sink for unroutable Jira mirrors, never a service.
     ///
     /// The shape half of this (starts with `_`/`.`, contains a separator,
-    /// contains `:`, control characters, anything `safe_name::check` catches
+    /// contains `:`, control characters, anything `aidp_core::safe_name::check` catches
     /// via the `Path` component invariant) is delegated to
-    /// [`safe_name::check`] — this function still raises the same "reserved
+    /// [`aidp_core::safe_name::check`] — this function still raises the same "reserved
     /// name" message for a shape violation as it always has, so its error
     /// text (and the two tests that pin it) do not change.
     pub fn check_service(
@@ -490,7 +490,7 @@ impl TicketStore {
         service: &str,
         allow_unknown: bool,
     ) -> anyhow::Result<()> {
-        if safe_name::check("service", service).is_err()
+        if aidp_core::safe_name::check("service", service).is_err()
             || RESERVED_SERVICE_NAMES.contains(&service)
         {
             anyhow::bail!(

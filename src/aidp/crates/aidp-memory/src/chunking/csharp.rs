@@ -4,7 +4,7 @@
 //! "members" chunks, and a doc comment or attribute stays with its member.
 
 use super::pack_lines;
-use crate::models::enums::ChunkKind;
+use crate::models::enums::chunk_kind::ChunkKind;
 use crate::models::raw_chunk::RawChunk;
 use regex::Regex;
 use std::sync::LazyLock;

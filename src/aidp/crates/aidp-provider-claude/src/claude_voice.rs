@@ -4,7 +4,7 @@
 use crate::models::constants::claude_workspace::HOME_SETTINGS_FILE;
 use std::path::Path;
 
-use aidp_agents::{AgentError, VoiceSetupReport};
+use aidp_agents::{models::enums::agent_error::AgentError, VoiceSetupReport};
 use aidp_core::user_settings;
 use serde_json::{json, Value};
 

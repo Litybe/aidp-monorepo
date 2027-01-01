@@ -6,7 +6,7 @@ use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::OkEnvelope;
 use crate::models::scope_check_refusal::ScopeCheckRefusal;
 use crate::output::to_spaced_json;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_util::env::{RUN_ENV, STAGE_ENV};
 use std::path::PathBuf;
 

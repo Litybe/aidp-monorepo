@@ -1,8 +1,5 @@
 //! SQL and `meta` keys of the run tables.
 
-/// `meta` row prefix holding the JSON report of one run import.
-pub const META_RUNS_REPORT_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_RUNS_REPORT_PREFIX;
 /// Legacy run state file, read only by the import.
 pub const LEGACY_RUN_STATE_FILE: &str = "run-state.json";
 /// Legacy native view file, read only by the import.

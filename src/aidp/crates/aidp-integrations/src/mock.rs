@@ -525,5 +525,5 @@ pub fn handle(
 }
 
 #[cfg(test)]
-#[path = "tests/units/mock_flow_tests.rs"]
+#[path = "../tests/unit/mock_flow_tests.rs"]
 mod mock_flow_tests;

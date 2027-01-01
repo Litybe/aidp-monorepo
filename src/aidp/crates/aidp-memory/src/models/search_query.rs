@@ -1,5 +1,5 @@
 use crate::models::constants::limits::DEFAULT_K;
-use crate::models::enums::{Domain, Source};
+use crate::models::enums::{domain::Domain, source::Source};
 
 /// A search request against the index.
 #[derive(Debug, Clone)]

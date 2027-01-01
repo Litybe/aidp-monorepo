@@ -1,6 +1,6 @@
 //! Why a task plan cannot be read or scheduled.
 
-use crate::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]

@@ -1,4 +1,4 @@
-use crate::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::engine::Engine;
 use serde::Serialize;
 
 /// Answer of a template launch served by the native engine.

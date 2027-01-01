@@ -1,6 +1,7 @@
 use crate::flows::registry::WaitProbe;
 use crate::models::constants::flow_probes::*;
 use crate::models::{ProbeContext, ProbeOutcome};
+use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 use aidp_integrations::pr::{entry_outcome, CheckOutcome};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

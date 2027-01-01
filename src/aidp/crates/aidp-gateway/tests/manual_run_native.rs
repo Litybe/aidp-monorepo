@@ -1,6 +1,6 @@
 //! `POST /api/runs/start`: a pipeline run with no ticket, driven by a scripted provider.
 
-use aidp_testkit::FakeGit;
+use aidp_testkit::fake_git::FakeGit;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,14 +8,14 @@ use crate::native_runs::fake_provider::{Behaviour, ScriptedProvider, PROVIDER_ID
 use aidp_agents::ProvidersConfig;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::manual_run::start_run;
-use aidp_gateway::models::LocalLock;
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::projects::{Project, Projects};
-use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::projects::{Project, Projects};
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 
 const TEMPLATE_ID: &str = "manual-demo";

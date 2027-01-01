@@ -1,14 +1,14 @@
 //! Where knowledge notes live in the vault, and the checks that keep a path inside `Knowledge/`.
 
 use crate::error::{MemoryError, Result};
-use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::knowledge_proposals::{
     NAME_COLLISION_SEPARATOR, NOTES_SUBDIR, WIKILINK_CLOSE, WIKILINK_OPEN,
 };
 use crate::models::constants::paths::{MARKDOWN_EXT, SEPARATOR};
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::{Domain, ProposalScope};
+use crate::models::enums::{domain::Domain, proposal_scope::ProposalScope};
 use aidp_util::first_free::first_free;
+use aidp_util::names::KNOWLEDGE_DIR;
 use std::path::{Component, Path, PathBuf};
 
 const ALTERNATE_SEPARATOR: char = '\\';

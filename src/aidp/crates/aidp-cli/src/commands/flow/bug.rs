@@ -3,10 +3,11 @@
 use super::{branch_of, report_output};
 use crate::ctx::{require_vault_at, Ctx};
 use crate::models::command_output::CommandOutput;
-use aidp_core::{ExitStatus, TypedExit};
+use aidp_core::{models::enums::exit_status::ExitStatus, TypedExit};
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::models::constants::github::EXTRA_BUGS_AFTER_CAP;
 use aidp_tickets::models::github_port::GithubPort;
+use aidp_tickets::models::new_bug::NewBug;
 use aidp_tickets::store::TicketStore;
 use std::path::Path;
 
@@ -65,9 +66,14 @@ pub(crate) fn create_with(
         .and_then(|path| std::fs::read_to_string(path).ok())
         .unwrap_or_default();
     let extra_bugs = if allow_extra { EXTRA_BUGS_AFTER_CAP } else { 0 };
-    let outcome = aidp_tickets::bug_ticket::create_allowing(
-        store, port, key, &base, summary, &written, &report, extra_bugs,
-    )?;
+    let bug = NewBug {
+        parent_key: key,
+        base: &base,
+        summary,
+        written: &written,
+        report: &report,
+    };
+    let outcome = aidp_tickets::bug_ticket::create_allowing(store, port, &bug, extra_bugs)?;
     report_output(&outcome)
 }
 

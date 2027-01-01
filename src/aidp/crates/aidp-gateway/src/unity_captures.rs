@@ -3,13 +3,15 @@
 
 use crate::app_state::App;
 use crate::models::constants::routes::UNITY_SEGMENT;
-use crate::models::constants::unity_captures::{
-    API_PREFIX, FILES_PREFIX, STATUS_NOT_FOUND, STATUS_OK,
-};
+use crate::models::constants::unity_captures::FILES_PREFIX;
 use crate::request_project::resolve_project;
 use crate::run_files::{read_file, RunFilesReply};
 use aidp_gateway_base::models::constants::http_api::NO_FILE;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::{
+    http_status::{STATUS_NOT_FOUND, STATUS_OK},
+    static_ui::API_PREFIX,
+};
 use aidp_unity::captures::latest_captures;
 use aidp_unity::status::playtest_results_dir;
 use std::collections::HashMap;

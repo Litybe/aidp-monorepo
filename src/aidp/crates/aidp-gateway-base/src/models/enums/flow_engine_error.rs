@@ -1,5 +1,5 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use aidp_util::carried_error::CarriedError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use serde_json::Value;
 
 /// Failures of the engine that map to a precise HTTP answer.

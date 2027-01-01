@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::Route;
+use crate::models::enums::route::Route;
 
 #[test]
 fn pixel_agents_read_pixel_domains() {

@@ -1,4 +1,4 @@
-use aidp_memory::Source;
+use aidp_memory::models::enums::source::Source;
 
 /// What a background re-index works on.
 #[derive(Debug, Clone, PartialEq, Eq)]

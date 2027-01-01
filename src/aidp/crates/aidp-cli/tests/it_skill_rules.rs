@@ -32,10 +32,12 @@ const KEY_LINE: &str = "line";
 const KEY_SEVERITY: &str = "severity";
 const KEY_BLOCKING: &str = "has_blocking_findings";
 const SEVERITY_BLOCKING: &str = "blocking";
-fn init_repo(ws: &aidp_testkit::TempWorkspace) -> (std::path::PathBuf, aidp_testkit::FakeGit) {
+fn init_repo(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+) -> (std::path::PathBuf, aidp_testkit::fake_git::FakeGit) {
     let repo = ws.child(REPO_DIR);
     fs::create_dir_all(repo.join(SOURCE_DIR)).expect("create src dir");
-    let fake = aidp_testkit::FakeGit::new();
+    let fake = aidp_testkit::fake_git::FakeGit::new();
     fake.seed(&repo, None, BASE_BRANCH, &[(SOURCE_FILE, BASE_SOURCE)]);
     (repo, fake)
 }
@@ -50,9 +52,9 @@ fn add_lines(repo: &Path, lines: &[&str]) {
 }
 
 fn run_check(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     repo: &Path,
-    fake_git: &aidp_testkit::FakeGit,
+    fake_git: &aidp_testkit::fake_git::FakeGit,
 ) -> serde_json::Value {
     let findings_path = ws.child(FINDINGS_FILE);
     let mut cmd = aidp(ws);

@@ -102,7 +102,7 @@ fn features_index_splits_active_from_superseded_with_a_replacement_link() {
 /// every OS, and the error names the path it could not write.
 #[test]
 fn write_if_changed_reports_a_path_it_cannot_write() {
-    let workspace = aidp_testkit::TempWorkspace::new("obsidian");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("obsidian");
     let blocked_note = workspace.child("note.md");
     std::fs::create_dir_all(&blocked_note).unwrap();
 
@@ -113,14 +113,16 @@ fn write_if_changed_reports_a_path_it_cannot_write() {
 
 #[test]
 fn the_index_reuses_the_count_the_caller_already_read() {
-    let workspace = aidp_testkit::TempWorkspace::new("obsidian-index");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("obsidian-index");
     let vault_root = workspace.child("vault");
-    let project = vault_root.join(vault::KNOWLEDGE_DIR).join("repo");
+    let project = vault_root
+        .join(aidp_util::names::KNOWLEDGE_DIR)
+        .join("repo");
     std::fs::create_dir_all(&project).unwrap();
 
     write_knowledge_index(&vault_root, &[(project, 7)], &SystemClock).unwrap();
 
-    let root = vault_root.join(vault::KNOWLEDGE_DIR);
+    let root = vault_root.join(aidp_util::names::KNOWLEDGE_DIR);
     let note = std::fs::read_to_string(vault::index_note(&root)).unwrap();
     assert!(note.contains("| 7 | 0 |"), "unexpected index: {note}");
 }

@@ -1,11 +1,11 @@
 //! Vault folders the CLI and the daemon both index or read: knowledge roots and the mirrored ticket.
 
 use crate::context::safe_issue;
-use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::index_root::IndexRoot;
 use aidp_tickets::store::TicketStore;
+use aidp_util::names::KNOWLEDGE_DIR;
 use std::path::Path;
 
 /// `<vault>/Knowledge/<project>`, indexed as `knowledge` under the same prefix.

@@ -1,4 +1,4 @@
-use crate::models::enums::{Domain, NoteStatus};
+use crate::models::enums::{domain::Domain, note_status::NoteStatus};
 
 /// Everything needed to write a knowledge note file.
 #[derive(Debug, Clone, PartialEq)]

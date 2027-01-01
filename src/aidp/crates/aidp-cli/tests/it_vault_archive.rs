@@ -1,7 +1,7 @@
 //! `aidp vault archive-legacy`: a dry run by default, `--apply` moves, the two flags exclude each other.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const COMMAND: [&str; 2] = ["vault", "archive-legacy"];
@@ -22,7 +22,7 @@ impl Fixture {
     fn new(tag: &str) -> Fixture {
         let ws = TempWorkspace::new(tag);
         let fixture = Fixture { ws };
-        drop(aidp_state::StateDb::open_in(&fixture.state()).unwrap());
+        drop(aidp_state::db::StateDb::open_in(&fixture.state()).unwrap());
         fs::create_dir_all(fixture.vault().join("TODO/.state")).unwrap();
         fs::write(fixture.vault().join(COUNTER_FILE), "{\"last\": 3}").unwrap();
         fs::create_dir_all(fixture.vault().join("Pipelines/game/GH-1")).unwrap();

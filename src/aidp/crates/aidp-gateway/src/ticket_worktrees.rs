@@ -1,11 +1,11 @@
 //! Where the worktree of a ticket belongs, and its creation under the project's cap.
 
 use crate::app_state::App;
-use crate::models::enums::ApiStatus;
 use crate::models::worktree_ensure_response::WorktreeEnsureResponse;
-use crate::models::ApiError;
-use crate::projects::Project;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
 use aidp_gateway_sessions::models::ensure_request::EnsureRequest;
+use aidp_gateway_sessions::projects::Project;
 use aidp_tickets::store::TicketStore;
 use std::path::Path;
 
@@ -21,7 +21,8 @@ pub(crate) fn ticket_project(
         .as_ref()
         .and_then(|engine| engine.get(key).ok())
         .and_then(|state| {
-            crate::flows::ticket_snapshot::project_name(&state.ticket).map(str::to_string)
+            aidp_gateway_flows::flows::ticket_snapshot::project_name(&state.ticket)
+                .map(str::to_string)
         });
     let project_name = local.or(external).ok_or_else(|| ApiError {
         status: ApiStatus::NotFound,
@@ -37,13 +38,16 @@ pub(crate) fn ticket_project(
 
 /// Worktrees the project holds under the vault that exist on disk.
 fn held_worktrees(project: &Project, vault: &Path) -> usize {
-    crate::worktrees::list(
+    aidp_gateway_sessions::worktrees::list(
         &*aidp_core::host_runner::current(),
         Path::new(&project.path),
         vault,
     )
     .iter()
-    .filter(|entry| crate::worktrees::worktree_owner(&entry.path).is_some() && entry.path.exists())
+    .filter(|entry| {
+        aidp_gateway_sessions::worktrees::worktree_owner(&entry.path).is_some()
+            && entry.path.exists()
+    })
     .count()
 }
 
@@ -53,7 +57,9 @@ pub(crate) fn worktree_copy(app: &App) -> Result<Vec<String>, ApiError> {
         status: ApiStatus::Config,
         message: error.to_string(),
     })?;
-    Ok(crate::worktrees::default_copy(provider.as_ref()))
+    Ok(aidp_gateway_sessions::worktrees::default_copy(
+        provider.as_ref(),
+    ))
 }
 
 /// `POST /api/worktrees/ensure`: creates or reuses the ticket worktree.
@@ -66,7 +72,7 @@ pub(crate) fn ensure_worktree(
     let (project, repo) = ticket_project(app, store, key)?;
     let project_path = Path::new(&project.path);
     let vault = store.vault_root();
-    let path = crate::worktrees::worktree_path(vault, &repo, key);
+    let path = aidp_gateway_sessions::worktrees::worktree_path(vault, &repo, key);
     if !path.exists() {
         let config =
             aidp_integrations::flow_repo::load(project_path).map_err(|error| ApiError {
@@ -84,7 +90,7 @@ pub(crate) fn ensure_worktree(
         }
     }
     let copy = worktree_copy(app)?;
-    let base = crate::worktrees::ticket_base(store, key);
+    let base = aidp_gateway_sessions::worktrees::ticket_base(store, key);
     let request = EnsureRequest {
         project: project_path,
         vault,
@@ -93,9 +99,12 @@ pub(crate) fn ensure_worktree(
         copy: &copy,
         base: base.as_deref(),
     };
-    let ensured = crate::worktrees::ensure_based(&*aidp_core::host_runner::current(), &request)
-        .map_err(ApiError::from)?;
-    let base_sha = crate::worktrees::base_sha_from(
+    let ensured = aidp_gateway_sessions::worktrees::ensure_based(
+        &*aidp_core::host_runner::current(),
+        &request,
+    )
+    .map_err(ApiError::from)?;
+    let base_sha = aidp_gateway_sessions::worktrees::base_sha_from(
         &*aidp_core::host_runner::current(),
         project_path,
         &ensured.workspace.path,

@@ -1,8 +1,8 @@
 use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::models::enums::run_error::RunError;
-use aidp_core::run::RunState;
-use aidp_core::ExitStatus;
+use aidp_core::models::run_state::RunState;
 
 const VAULT_SEARCHED_LABEL: &str = "vault searched:";
 const UNKNOWN_GATE_MESSAGE: &str = "unknown gate";

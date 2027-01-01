@@ -98,9 +98,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 return Ok(err(STATUS_UNAUTHORIZED, UNAUTHORIZED_MESSAGE));
             }
             if let Some(engine) = app.flows.as_ref() {
-                crate::flows::recovery::wake_from_webhook(engine, &body);
+                aidp_gateway_flows::flows::recovery::wake_from_webhook(engine, &body);
             }
-            for (repo, number) in crate::prs::pr_targets_from_webhook(creds.github_event, &body) {
+            for (repo, number) in
+                aidp_gateway_flows::prs::pr_targets_from_webhook(creds.github_event, &body)
+            {
                 app.pr_status.invalidate(&app.bus, &repo, number);
             }
             if crate::squad_prs::is_inbox_event(creds.github_event) {
@@ -108,7 +110,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 spawn_attention_pass(app);
             }
             if let Some((repo, sha)) =
-                crate::prs::status_target_from_webhook(creds.github_event, &body)
+                aidp_gateway_flows::prs::status_target_from_webhook(creds.github_event, &body)
             {
                 app.pr_status.invalidate_by_sha(&app.bus, &repo, &sha);
             }

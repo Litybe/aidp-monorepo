@@ -1,6 +1,6 @@
 use super::choices::Choices;
 use aidp_tickets::model::{IssueType, Priority, Source, Status};
-use aidp_tickets::Track;
+use aidp_tickets::models::track::Track;
 
 /// `--status` and the STATUS argument.
 pub const STATUS: Choices<Status> = Choices {

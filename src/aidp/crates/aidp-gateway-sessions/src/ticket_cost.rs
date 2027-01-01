@@ -3,22 +3,26 @@
 //! The key of a ticket is the `origin.ref` of its flow sessions.
 
 use crate::models::constants::ticket_cost::{
-    FOOTER_PREFIX, FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, PIPELINES_DIR,
-    TOTAL_KEY, UNKNOWN_KEY,
+    FOOTER_PREFIX, FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, TOTAL_KEY,
+    UNKNOWN_KEY,
 };
 use crate::models::enums::anomaly_status::AnomalyStatus;
 use crate::models::enums::cost_group::CostGroup;
 use crate::models::ticket_budget_block::TicketBudgetBlock;
 use crate::models::ticket_cost_brief::TicketCostBrief;
 use crate::models::ticket_pixellab_block::TicketPixellabBlock;
-pub use crate::models::TokenTotals;
-use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord};
 use crate::usage::{by_total, in_range, UsageBucket, UsageReport};
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::cost::ANOMALY_MIN_POINTS;
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_gateway_base::models::{
+    enums::origin_kind::OriginKind, rate_limit_info::RateLimitInfo, session_record::SessionRecord,
+};
 use aidp_tickets::budget::WindowKind;
+use aidp_util::names::PIPELINES_DIR;
 use aidp_util::text::{MILLION, THOUSAND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
@@ -530,15 +534,6 @@ pub fn footer(tokens: &TokenTotals, five_hour_share: Option<f64>) -> String {
 /// Footer of a ticket's whole cost: the function the report writers call.
 pub fn ticket_footer(cost: &TicketCost) -> String {
     footer(&cost.totals.tokens, cost.window_share.five_hour)
-}
-
-/// Footer of one pipeline run, from its stage rows.
-pub fn run_footer(stages: &[StageRow], five_hour_share: Option<f64>) -> String {
-    let mut tokens = TokenTotals::default();
-    for row in stages {
-        tokens.add(&row.tokens);
-    }
-    footer(&tokens, five_hour_share)
 }
 
 #[cfg(test)]

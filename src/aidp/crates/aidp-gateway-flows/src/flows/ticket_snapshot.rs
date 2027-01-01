@@ -1,6 +1,6 @@
-use crate::models::constants::flow_execution::{TICKET_PROJECT, TICKET_SERVICE};
-use crate::models::constants::flow_inputs::TICKET_SUMMARY;
 use aidp_flows::FlowState;
+use aidp_gateway_base::models::constants::flow_execution::{TICKET_PROJECT, TICKET_SERVICE};
+use aidp_gateway_base::models::constants::flow_inputs::TICKET_SUMMARY;
 use aidp_tickets::model::{IssueType, Source, Status, Ticket};
 
 /// Project reference supplied by an external ticket or by a local ticket's service.
@@ -31,7 +31,7 @@ pub fn ticket(state: &FlowState) -> Option<Ticket> {
     Some(Ticket {
         r#type: state
             .ticket
-            .get(crate::models::constants::flow_execution::TICKET_TYPE)
+            .get(aidp_gateway_base::models::constants::flow_execution::TICKET_TYPE)
             .and_then(serde_json::Value::as_str)
             .and_then(|value| value.parse().ok())
             .unwrap_or(IssueType::Task),

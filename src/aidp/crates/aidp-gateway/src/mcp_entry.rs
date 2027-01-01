@@ -1,7 +1,8 @@
 //! One entry of an `mcpServers` table, read the same way by the settings, the agent tools and the hub.
 
-use crate::models::constants::agent_tools::{KEY_ENABLED, KEY_SERVER_URL};
+use crate::models::constants::agent_tools::KEY_ENABLED;
 use crate::models::constants::mcp_servers::KEY_DISABLED;
+use aidp_agents::models::constants::mcp::SERVER_URL_KEY as KEY_SERVER_URL;
 use aidp_agents::models::constants::mcp::TYPE_KEY;
 use aidp_agents::models::constants::mcp::URL_KEY;
 use aidp_agents::McpTransport;

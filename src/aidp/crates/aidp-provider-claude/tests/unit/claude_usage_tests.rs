@@ -65,10 +65,11 @@ fn it_scan_run_agents_attributes_stage_and_task() {
     std::fs::write(wf_dir.join("journal.jsonl"), fixture("journal.jsonl")).unwrap();
 
     let workspace_root_for_cwd = PathBuf::from("C:/ws/demo");
-    let results = scan_run_agents(
+    let results = scan_run_agents_since(
         &tmp.join("projects"),
         &workspace_root_for_cwd,
         "20260101-000000-0001",
+        None,
     );
 
     assert_eq!(
@@ -203,10 +204,11 @@ fn an_assistant_line_with_content_blocks_is_counted() {
     )
     .unwrap();
 
-    let results = scan_run_agents(
+    let results = scan_run_agents_since(
         &tmp.join("projects"),
         &PathBuf::from("C:/ws/demo"),
         "20260101-000000-0001",
+        None,
     );
 
     assert_eq!(results.len(), 1);

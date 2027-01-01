@@ -5,21 +5,8 @@
 
 use crate::app_state::App;
 use crate::models::budget_settings::BudgetSettings;
-use crate::models::constants::http_status::STATUS_OK;
-use crate::models::constants::settings::{
-    AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
-    CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SETTINGS_CHANGED, KEY_DEFAULTS, KEY_MATCH, KEY_MAX,
-    KEY_MIN, KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE,
-    KEY_SYSTEM, KEY_TRACK, MAX_PERCENT, MEMORY_OVERLAP_FIELD, MESSAGE_FOLDER_NAME,
-    MESSAGE_MODEL_NAME, MESSAGE_NEGATIVE, MESSAGE_RATIO, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS,
-    SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION,
-    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TRACK_NAMES,
-};
-use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
+use crate::models::enums::SettingsSection;
 use crate::models::models_settings::ModelsSettings;
-use crate::models::setting_issue::SettingIssue;
-use crate::path_segments::api_segments;
-use crate::provider_config_file::read_text;
 use crate::settings_yaml::{apply_to_value, patch_leaves, replace_section, LeafEdit};
 use aidp_core::model_policy::{load_policy, ModelPolicy};
 use aidp_core::models::agents_settings::{is_folder_name, is_model_name};
@@ -27,14 +14,31 @@ use aidp_core::models::enums::ModelTier;
 use aidp_core::models::system_settings::SystemSettings;
 use aidp_core::settings::{Limit, LIMITS};
 use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::models::constants::settings::{
+    AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CRITERIA_LIST_KEYS,
+    CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SETTINGS_CHANGED, KEY_DEFAULTS, KEY_MATCH, KEY_MAX,
+    KEY_MIN, KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE,
+    KEY_SYSTEM, KEY_TRACK, MAX_PERCENT, MEMORY_OVERLAP_FIELD, MESSAGE_FOLDER_NAME,
+    MESSAGE_MODEL_NAME, MESSAGE_NEGATIVE, MESSAGE_RATIO, REPO_KEYS, ROUTING_SECTIONS,
+    SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION,
+    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TRACK_NAMES,
+};
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, field_kind::FieldKind, settings_failure::SettingsFailure,
+};
+use aidp_gateway_base::models::setting_issue::SettingIssue;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_gateway_sessions::provider_config_file::read_text;
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
 use aidp_tickets::models::rule::Rule;
 use aidp_tickets::models::token_amount::TokenAmount;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::night_mode::parse_hhmm;
 use aidp_tickets::routing::summary_regex_error;
 use aidp_util::json_merge::merge_json;
+use aidp_util::names::{CONFIG_YAML_FILE as CONFIG_FILE, ROUTING_FILE};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use tiny_http::Method;

@@ -5,9 +5,9 @@ use std::process::Output;
 use std::sync::Mutex;
 
 use aidp_core::process_runner::SpawnedChild;
-use aidp_core::vault::WORKTREE_ROOT_ENV_VAR;
+use aidp_testkit::env_guard::EnvGuard;
 use aidp_testkit::exit_status::exit_status;
-use aidp_testkit::EnvGuard;
+use aidp_util::env::WORKTREE_ROOT_ENV as WORKTREE_ROOT_ENV_VAR;
 
 const HOME_VARIABLES: [&str; 2] = ["HOME", "USERPROFILE"];
 
@@ -312,7 +312,7 @@ fn remove_retries_every_attempt_then_reports_locked() {
 
 #[test]
 fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
-    let workspace = aidp_testkit::TempWorkspace::new("worktrees-stale");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("worktrees-stale");
     let gone = workspace.child("gone");
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
@@ -656,8 +656,8 @@ fn create_branch_worktree_runs_git_in_the_current_directory_for_an_empty_path() 
 
 #[test]
 fn an_ensure_failure_keeps_its_status_on_the_api() {
-    use crate::models::enums::ApiStatus;
-    use crate::models::ApiError;
+    use aidp_gateway_base::models::api_error::ApiError;
+    use aidp_gateway_base::models::enums::api_status::ApiStatus;
 
     let io_error = EnsureError::Io(io::Error::other("disk"));
     for (error, expected) in [

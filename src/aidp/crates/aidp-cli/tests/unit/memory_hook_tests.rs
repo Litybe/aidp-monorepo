@@ -1,5 +1,5 @@
 use super::deadline_passed;
-use aidp_memory::models::enums::DistillTrigger;
+use aidp_memory::models::enums::distill_trigger::DistillTrigger;
 use std::time::Duration;
 
 #[test]

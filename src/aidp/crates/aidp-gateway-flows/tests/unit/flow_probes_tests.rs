@@ -3,6 +3,7 @@ use crate::models::constants::flow_probes::*;
 use crate::models::enums::BuiltinProbe;
 use crate::models::{PrStatusSource, ProbeContext, ProbeOutcome};
 use crate::pr_status_fixture::pr_status;
+use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 use aidp_integrations::pr::{CheckEntry, PrStatus, ReviewDecision};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

@@ -8,5 +8,3 @@ pub const STALE_LOCK_AGE: Duration = Duration::from_secs(600);
 pub const INDEX_LOCK_FILE: &str = "index.lock";
 /// Quote around the path git names in its lock error.
 pub const LOCK_PATH_QUOTE: char = '\'';
-/// Seconds in a minute, for the age of a stale lock.
-pub const SECONDS_PER_MINUTE: u64 = aidp_util::time::SECONDS_PER_MINUTE;

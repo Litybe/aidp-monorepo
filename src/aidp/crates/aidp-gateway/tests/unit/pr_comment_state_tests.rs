@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const REPO: &str = "acme/widgets";
 const NUMBER: u64 = 7;

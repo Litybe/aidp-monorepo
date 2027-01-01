@@ -1,5 +1,6 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_util::env::MAX_CHAIN_DEPTH_ENV as ENV_MAX_CHAIN_DEPTH;
 
 fn no_env(_: &str) -> Option<String> {
     None

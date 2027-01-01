@@ -1,9 +1,9 @@
 //! Publishes the run's lifecycle on the bus: `flow.started`,
 //! `flow.step_changed`, `flow.waiting_you` and `flow.ended`.
 
-use crate::bus::Bus;
 use crate::models::flow_event_payload::FlowEventPayload;
 use aidp_flows::{FlowEvent, FlowState};
+use aidp_gateway_base::bus::Bus;
 use serde_json::Value;
 
 pub const FIELD_KEY: &str = "key";

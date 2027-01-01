@@ -7,7 +7,7 @@ use aidp_util::redaction::mask;
 
 use crate::models::constants::redaction::{CONTROL_FIELDS, MIN_SECRET_CHARS, PAYLOAD_FIELDS};
 use crate::models::enums::agent_event::AgentEvent;
-use crate::McpConfiguration;
+use crate::models::mcp_configuration::McpConfiguration;
 
 /// The values of `env` long enough to be credentials, longest first.
 pub fn secret_values(env: &BTreeMap<String, String>) -> Vec<String> {

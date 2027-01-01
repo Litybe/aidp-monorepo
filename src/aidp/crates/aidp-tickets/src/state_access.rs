@@ -11,11 +11,12 @@ use crate::models::constants::default_config::DEFAULT_CONFIG_YAML;
 use crate::models::constants::sql::COUNT_IMPORTED_NOTES;
 use crate::models::constants::state_keys::{
     IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
-    META_TICKETS_IMPORTED, META_VAULT_ROOT,
+    META_TICKETS_IMPORTED,
 };
-use crate::models::enums::TicketError;
+use crate::models::enums::ticket_error::TicketError;
 use aidp_state::meta::{meta_get, meta_set};
-use aidp_state::{import_state, StateDb};
+use aidp_state::models::constants::plain_path::META_VAULT_ROOT;
+use aidp_state::{db::StateDb, import_state};
 use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
 use aidp_util::sync::lock;
 use anyhow::Context;
@@ -39,7 +40,7 @@ pub struct VaultState {
 
 /// Resolves the database bound to `vault_root` (or the process default) and prepares it.
 pub fn ready(vault_root: &Path) -> anyhow::Result<VaultState> {
-    let (database, binding_root) = aidp_state::resolve_for_vault(vault_root)?;
+    let (database, binding_root) = aidp_state::vault_binding::resolve_for_vault(vault_root)?;
     prepare(vault_root, &binding_root, database)
 }
 

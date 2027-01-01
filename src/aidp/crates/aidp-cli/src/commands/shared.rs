@@ -9,10 +9,10 @@ use aidp_agents::models::constants::mcp::{
 };
 use aidp_agents::ProviderRunner;
 use aidp_core::bounded_process::finish_within;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
-use aidp_core::ExitStatus;
-use aidp_gateway::builtin_providers::layout_of;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
 use aidp_gateway::models::constants::mcp_servers::TYPE_SSE;
+use aidp_gateway_sessions::builtin_providers::layout_of;
 use aidp_util::fs::write_atomic;
 use aidp_util::names::{AGENTS_DIR, SKILLS_DIR};
 use aidp_util::paths::path_key;

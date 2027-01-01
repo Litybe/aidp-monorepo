@@ -316,5 +316,5 @@ impl GithubPort for GhIssuePort {
 }
 
 #[cfg(test)]
-#[path = "tests/units/github_issues_tests.rs"]
+#[path = "../tests/unit/github_issues_tests.rs"]
 mod tests;

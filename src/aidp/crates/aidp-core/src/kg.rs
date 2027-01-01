@@ -29,7 +29,7 @@ use crate::models::constants::kg::{
     CODE_ONLY_FLAG, EXCLUDE_FLAG, GRAPHIFY_BUILD_TIMEOUT, GRAPH_HTML_FILE, GRAPH_JSON_FILE,
     GRAPH_REPORT_FILE, OUTPUT_FLAG,
 };
-use crate::process_runner::{ProcessRunner, ProcessSpec};
+use crate::{models::process::ProcessSpec, process_runner::ProcessRunner};
 
 aidp_util::string_enum! {
     /// Cache freshness policy for the workspace knowledge graph.

@@ -1,10 +1,10 @@
 use super::*;
 use crate::embedder::Embedder;
 use crate::indexer::Indexer;
-use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::index_options::IndexOptions;
 use crate::models::index_root::IndexRoot;
 use crate::models::project_ref::ProjectRef;
+use aidp_core::models::constants::settings_memory::DEFAULT_MAX_FILE_BYTES as MAX_FILE_BYTES;
 use serde_json::{json, Value};
 
 const REPO: &str = "Mini";

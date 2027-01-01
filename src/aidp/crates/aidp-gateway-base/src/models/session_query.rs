@@ -1,4 +1,4 @@
-use crate::models::enums::SessionStatus;
+use crate::models::enums::session_status::SessionStatus;
 
 /// Filters of a read over the stored sessions, newest first.
 #[derive(Debug, Clone, Default)]

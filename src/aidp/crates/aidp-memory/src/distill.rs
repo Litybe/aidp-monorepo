@@ -4,7 +4,7 @@ use crate::error::{MemoryError, Result};
 use crate::models::constants::limits::MAX_PROPOSALS_PER_FILE;
 use crate::models::constants::proposal_fields::FIELD_PROPOSALS;
 use crate::models::constants::sessions::{DISTILL_EVERY_PROMPTS, DISTILL_MIN_PROMPTS};
-use crate::models::enums::{DistillTrigger, RefType};
+use crate::models::enums::{distill_trigger::DistillTrigger, ref_type::RefType};
 use crate::models::memory_ref::MemoryRef;
 use aidp_util::json_reply::{escape_stray_backslashes, parse_json_reply};
 use serde_json::Value;

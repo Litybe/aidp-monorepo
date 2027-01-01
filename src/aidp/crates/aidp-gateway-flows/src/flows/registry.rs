@@ -3,39 +3,44 @@
 
 use super::placeholders;
 use super::ticket_snapshot::project_name;
-use crate::launcher::RunLauncher;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-pub use crate::models::budget_guard::{AlwaysAllow, BudgetGuard};
-use crate::models::constants::aidp::AIDP_PROGRAM;
-use crate::models::constants::flow_facts::{
+use crate::models::enums::{ActionErrorKind, BuiltinAction, BuiltinProbe, SessionStart};
+use crate::models::PendingAgentQuestion;
+use crate::models::{
+    CachedPrStatusSource, NoPrStatusSource, PipelineLaunch, PrStatusSource, ProbeContext,
+    ProbeOutcome,
+};
+use crate::prs::PrStatusCache;
+use aidp_core::aidp_binary::AIDP_PROGRAM_NAME as AIDP_PROGRAM;
+use aidp_core::bounded_process::finish_within;
+use aidp_core::domain_error::DomainError;
+use aidp_core::models::enums::run_status::RunStatus;
+use aidp_core::models::process::ProcessSpec;
+use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::aidp_command::AidpCommand;
+use aidp_gateway_base::models::budget_guard::BudgetGuard;
+use aidp_gateway_base::models::constants::flow_facts::{
     OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, OUTPUT_RUN_DIR, OUTPUT_RUN_ID, OUTPUT_SESSION_ID,
 };
-use crate::models::enums::SessionStatus;
-pub use crate::models::enums::{
-    ActionErrorKind, BuiltinAction, BuiltinProbe, Engine, SessionStart, SessionState,
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::enums::session_state::SessionState;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, project_ref::ProjectRef, ticket_locator::TicketLocator,
 };
-use crate::models::launched_run::LaunchedRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::AidpCommand;
-use crate::models::PendingAgentQuestion;
-pub use crate::models::{
-    ActionContext, CachedPrStatusSource, NoPrStatusSource, PipelineLaunch, PrStatusSource,
-    ProbeContext, ProbeOutcome, ProjectRef, TicketLocator,
+use aidp_gateway_base::models::{
+    enums::origin_kind::OriginKind, launch::Launch, origin::Origin, start_request::StartRequest,
 };
-use crate::native_runs::dispatch::autonomous_env;
-use crate::prs::PrStatusCache;
-use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
-use aidp_core::bounded_process::finish_within;
-use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::ProcessSpec;
-use aidp_core::DomainError;
-use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::dispatch::autonomous_env;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_util::names::PR_FILE;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -298,7 +303,7 @@ pub fn classify_exit(
         stderr.trim()
     };
     let text = if text.is_empty() {
-        crate::models::constants::flow_execution::EMPTY_ACTION_ERROR
+        aidp_gateway_base::models::constants::flow_execution::EMPTY_ACTION_ERROR
     } else {
         text
     };
@@ -326,12 +331,12 @@ pub struct Registry {
     actions: BTreeMap<String, Arc<dyn FlowAction>>,
     probes: BTreeMap<String, Arc<dyn WaitProbe>>,
     pr_status: Option<Arc<dyn PrStatusSource>>,
-    wait_extensions: Arc<super::unity_wait::UnityWaitExtensions>,
+    wait_extensions: Arc<aidp_unity::wait_extensions::UnityWaitExtensions>,
 }
 
 impl Registry {
     /// The longer Unity compile waits granted to flow runs.
-    pub fn wait_extensions(&self) -> Arc<super::unity_wait::UnityWaitExtensions> {
+    pub fn wait_extensions(&self) -> Arc<aidp_unity::wait_extensions::UnityWaitExtensions> {
         self.wait_extensions.clone()
     }
 
@@ -397,7 +402,7 @@ pub trait SessionPort: Send + Sync {
     fn validate_mcp_reference(&self, configuration_id: Option<&str>) -> anyhow::Result<()> {
         anyhow::ensure!(
             configuration_id.is_none(),
-            crate::models::constants::mcp_configuration::UNKNOWN_REFERENCE
+            aidp_gateway_base::models::constants::mcp_configuration::UNKNOWN_REFERENCE
         );
         Ok(())
     }
@@ -481,7 +486,7 @@ pub trait SessionPort: Send + Sync {
 }
 
 fn not_an_agent_run(run_id: &str) -> anyhow::Error {
-    aidp_core::DomainError::NotFound(format!("no run `{run_id}`")).into()
+    aidp_core::domain_error::DomainError::NotFound(format!("no run `{run_id}`")).into()
 }
 
 /// Sessions read to total the cost of a ticket.
@@ -510,22 +515,33 @@ impl RateLimitGuard {
 }
 
 impl BudgetGuard for RateLimitGuard {
-    fn ticket_ceiling(&self, ticket: &str) -> Option<crate::ticket_ceiling::CeilingHit> {
-        let records = self.sessions.query(&crate::models::SessionQuery {
-            ticket: Some(ticket.to_string()),
-            limit: Some(TICKET_SESSIONS_LIMIT),
-            ..Default::default()
-        });
-        crate::ticket_ceiling::exceeded(self.vault_root.as_deref(), ticket, &records)
+    fn ticket_ceiling(
+        &self,
+        ticket: &str,
+    ) -> Option<aidp_gateway_base::models::ceiling_hit::CeilingHit> {
+        let records =
+            self.sessions
+                .query(&aidp_gateway_base::models::session_query::SessionQuery {
+                    ticket: Some(ticket.to_string()),
+                    limit: Some(TICKET_SESSIONS_LIMIT),
+                    ..Default::default()
+                });
+        aidp_gateway_sessions::ticket_ceiling::exceeded(
+            self.vault_root.as_deref(),
+            ticket,
+            &records,
+        )
     }
 
     fn raise_ticket_ceiling(&self, ticket: &str) -> anyhow::Result<()> {
-        let records = self.sessions.query(&crate::models::SessionQuery {
-            ticket: Some(ticket.to_string()),
-            limit: Some(TICKET_SESSIONS_LIMIT),
-            ..Default::default()
-        });
-        crate::ticket_ceiling::raise(self.vault_root.as_deref(), ticket, &records)
+        let records =
+            self.sessions
+                .query(&aidp_gateway_base::models::session_query::SessionQuery {
+                    ticket: Some(ticket.to_string()),
+                    limit: Some(TICKET_SESSIONS_LIMIT),
+                    ..Default::default()
+                });
+        aidp_gateway_sessions::ticket_ceiling::raise(self.vault_root.as_deref(), ticket, &records)
     }
 
     fn allows(&self, template: &str) -> bool {
@@ -555,7 +571,7 @@ impl BudgetGuard for RateLimitGuard {
 /// The real session port: launches v7 sessions through the [`SessionManager`].
 pub struct ManagerSessions {
     manager: Arc<SessionManager>,
-    projects: Arc<crate::projects::Projects>,
+    projects: Arc<aidp_gateway_sessions::projects::Projects>,
     launcher: Arc<RunLauncher>,
     vault_root: Option<PathBuf>,
 }
@@ -563,7 +579,7 @@ pub struct ManagerSessions {
 impl ManagerSessions {
     pub fn new(
         manager: Arc<SessionManager>,
-        projects: Arc<crate::projects::Projects>,
+        projects: Arc<aidp_gateway_sessions::projects::Projects>,
         launcher: Arc<RunLauncher>,
     ) -> Self {
         ManagerSessions {
@@ -584,14 +600,17 @@ impl ManagerSessions {
         session_id: &str,
     ) -> Option<(PipelineRunStatus, BTreeMap<String, Value>)> {
         let record = self.manager.get(session_id)?;
-        let run = crate::runs::resolve_run(&record.cwd, record.workflow_run_id.as_deref());
+        let run = aidp_gateway_sessions::runs::resolve_run(
+            &record.cwd,
+            record.workflow_run_id.as_deref(),
+        );
         let Some(run) = run else {
             return Some((
                 ended_status(record.status),
                 session_outputs(session_id, None, None),
             ));
         };
-        let status = crate::runs::run_view(&run.run_dir)
+        let status = aidp_gateway_sessions::runs::run_view(&run.run_dir)
             .map(|view| view.status.to_string())
             .unwrap_or_else(|| PipelineRunStatus::Failed.as_str().to_string());
         let outputs = session_outputs(session_id, Some(&run.run_id), Some(&run.run_dir));
@@ -730,7 +749,7 @@ impl SessionPort for ManagerSessions {
 
     fn workspace_holder(&self, path: &Path) -> Option<String> {
         self.manager
-            .workspace_holder(&crate::worktrees::normalize_path(path))
+            .workspace_holder(&aidp_gateway_base::paths::normalize_path(path))
     }
 
     fn project_for(&self, ticket: &Value) -> Option<ProjectRef> {
@@ -757,7 +776,7 @@ impl SessionPort for ManagerSessions {
             }
         }
         let mut request = pipeline_start_request(launch);
-        request.workflow_mcp = Some(crate::mcp_workflow::flow_servers(
+        request.workflow_mcp = Some(aidp_gateway_sessions::mcp_workflow::flow_servers(
             self.manager.mcp_hub(),
             &launch.flow,
             launch.project_checkout,
@@ -778,7 +797,8 @@ impl SessionPort for ManagerSessions {
 
     fn live_run_of(&self, execution_key: &str, ticket_key: &str, step: &str) -> Option<String> {
         let in_own_workspace = |path: &Path| {
-            crate::worktrees::worktree_owner(path).is_none_or(|owner| owner == execution_key)
+            aidp_gateway_sessions::worktrees::worktree_owner(path)
+                .is_none_or(|owner| owner == execution_key)
         };
         let started_by_the_step = |origin: &Origin| {
             origin.is(OriginKind::Flow)
@@ -836,7 +856,7 @@ impl SessionPort for ManagerSessions {
     }
 
     fn pending_question(&self, session_id: &str) -> Option<PendingAgentQuestion> {
-        let asking = |record: &crate::sessions::SessionRecord| {
+        let asking = |record: &aidp_gateway_base::models::session_record::SessionRecord| {
             let question = record.pending_question.as_ref()?;
             Some(PendingAgentQuestion {
                 session_id: record.id.clone(),

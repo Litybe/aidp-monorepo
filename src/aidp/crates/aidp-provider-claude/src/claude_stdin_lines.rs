@@ -1,6 +1,6 @@
 //! The JSON lines written to the stdin of a `claude` session.
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 use serde::Serialize;
 
 use crate::models::enums::{ControlSubtype, MessageRole, StreamMessageType};

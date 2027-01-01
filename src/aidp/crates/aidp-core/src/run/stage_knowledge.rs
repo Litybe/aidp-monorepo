@@ -1,15 +1,18 @@
 //! Freezes the knowledge block of each agent stage, so every re-emit of a run gives the same prompt.
 
 use super::db::update_state;
-use super::RunState;
 use crate::context_provider::ContextProvider;
 use crate::models::constants::knowledge_context::{
     ISSUE_INPUT_KEYS, ISSUE_TEXT_INPUT_KEYS, ISSUE_TEXT_MAX_CHARS,
 };
 use crate::models::enums::AgentRole;
 use crate::models::knowledge_settings::KnowledgeSettings;
+use crate::models::run_state::RunState;
 use crate::models::stage_context_request::StageContextRequest;
-use crate::pipeline::{self, Pipeline, Stage};
+use crate::{
+    models::pipeline::{Pipeline, Stage},
+    pipeline,
+};
 
 fn input_text(state: &RunState, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {

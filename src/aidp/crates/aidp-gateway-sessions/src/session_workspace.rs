@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::models::ensure_request::EnsureRequest;
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_base::models::worktree_refused::WorktreeRefused;
 
 impl SessionManager {
     /// Every workspace key with a live session; collects live ids first, then locks the index.

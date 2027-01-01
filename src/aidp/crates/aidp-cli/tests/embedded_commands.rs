@@ -1,5 +1,5 @@
 use aidp_cli::embedded::execute_embedded;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const HOME_ENV: &str = "HOME";
 const USERPROFILE_ENV: &str = "USERPROFILE";

@@ -1,13 +1,17 @@
 use aidp_api_types::models::enums::unity_console_source::UnityConsoleSource;
 use aidp_api_types::{
+    models::{
+        enums::update_when::UpdateWhen,
+        session_git::{SessionCi, SessionGit},
+    },
     CiVerdict, DiffAlert, DiffAlertKind, DiffFile, DiffHunk, DiffLine, DiffLineKind,
     ForkSessionResponse, HermesCronJob, LaunchDefaults, ModelChoice, RewindMode, RewindResponse,
-    SessionActivity, SessionBackground, SessionCheckpoint, SessionCheckpointsResponse, SessionCi,
-    SessionElement, SessionElementKind, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
+    SessionActivity, SessionBackground, SessionCheckpoint, SessionCheckpointsResponse,
+    SessionElement, SessionElementKind, SessionFileList, SessionPr, SessionPrChecks,
     SessionPrState, SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
     SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse, StructuredDiff,
     SubagentKind, SubagentUsage, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry,
-    UnityConsoleLevel, UnityConsoleResponse, UpdateState, UpdateStatus, UpdateWhen, UsageLevel,
+    UnityConsoleLevel, UnityConsoleResponse, UpdateState, UpdateStatus, UsageLevel,
 };
 use aidp_testkit::check_generated_ts;
 use ts_rs::{Config, TS};

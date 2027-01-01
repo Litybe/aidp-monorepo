@@ -1,5 +1,5 @@
 use super::{providers_check_from, DoctorCheckName};
-use aidp_agents::{AgentError, ProviderEntry, ProvidersConfig};
+use aidp_agents::{models::enums::agent_error::AgentError, ProviderEntry, ProvidersConfig};
 
 const CUSTOM_PROVIDER: &str = "custom";
 const CUSTOM_PROGRAM: &str = "custom-bin";
@@ -97,16 +97,17 @@ fn executable_is_resolved_like_the_launch() {
             ..ProviderEntry::default()
         },
     );
-    let _env = aidp_testkit::EnvGuard::with(&[
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
         ("AIDP_CLAUDE_BIN", Some(launcher.to_str().unwrap())),
         ("PATH", Some("")),
     ]);
     for id in ["claude", "free"] {
-        let found = aidp_gateway::builtin_providers::provider_executable(&config, id, "claude");
+        let found =
+            aidp_gateway_sessions::builtin_providers::provider_executable(&config, id, "claude");
         assert_eq!(found.as_deref(), Some(launcher.as_path()), "{id}");
     }
     assert_eq!(
-        aidp_gateway::builtin_providers::provider_executable(
+        aidp_gateway_sessions::builtin_providers::provider_executable(
             &config,
             CUSTOM_PROVIDER,
             CUSTOM_PROGRAM
@@ -132,13 +133,15 @@ fn a_gemini_entry_is_probed_through_its_own_executable() {
             ..ProviderEntry::default()
         },
     );
-    let _env = aidp_testkit::EnvGuard::with(&[
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
         ("AIDP_GEMINI_BIN", Some(shim.to_str().unwrap())),
         ("AIDP_CLAUDE_BIN", Some(launcher.to_str().unwrap())),
         ("PATH", Some("")),
     ]);
-    let found = aidp_gateway::builtin_providers::provider_executable(&config, "gem", "gemini");
+    let found =
+        aidp_gateway_sessions::builtin_providers::provider_executable(&config, "gem", "gemini");
     assert_eq!(found.as_deref(), Some(shim.as_path()));
-    let claude = aidp_gateway::builtin_providers::provider_executable(&config, "claude", "claude");
+    let claude =
+        aidp_gateway_sessions::builtin_providers::provider_executable(&config, "claude", "claude");
     assert_eq!(claude.as_deref(), Some(launcher.as_path()));
 }

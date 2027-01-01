@@ -8,15 +8,14 @@ use aidp_api_types::models::unity_editor::UnityEditor;
 use aidp_api_types::models::unity_lock::UnityLock;
 use aidp_api_types::models::unity_playtest::UnityPlaytest;
 use aidp_api_types::models::unity_status::UnityStatus;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
 use aidp_util::join_parts::join_parts;
 use aidp_util::paths::path_key;
 use serde_json::Value;
 use std::path::Path;
 use std::time::SystemTime;
 
-pub use crate::models::constants::status::PROCESS_CACHE_TTL;
-pub use crate::models::{ResourceHolder, UnityProcess};
+use crate::models::{ResourceHolder, UnityProcess};
 
 /// The Unity editor processes of the machine.
 pub trait ProcessSource: Send + Sync {

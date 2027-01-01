@@ -1,10 +1,11 @@
 //! Loads the flow configuration: `.aidp/flow.json` of the workspace over the `flow` key of the user config.
 
 use crate::models::constants::flow_repo::{
-    AIDP_DIR, FLOW_CONFIG_FILE, NOT_AN_OBJECT, PARSE_ERROR_PREFIX, READ_ERROR_PREFIX, USER_FLOW_KEY,
+    FLOW_CONFIG_FILE, NOT_AN_OBJECT, PARSE_ERROR_PREFIX, READ_ERROR_PREFIX, USER_FLOW_KEY,
 };
 use crate::models::flow_repo_config::FlowRepoConfig;
 use aidp_util::json_merge::merge_json;
+use aidp_util::names::AIDP_DIR;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -58,5 +59,5 @@ pub fn load(workspace_root: &Path) -> anyhow::Result<FlowRepoConfig> {
 }
 
 #[cfg(test)]
-#[path = "tests/units/flow_repo_tests.rs"]
+#[path = "../tests/unit/flow_repo_tests.rs"]
 mod flow_repo_tests;

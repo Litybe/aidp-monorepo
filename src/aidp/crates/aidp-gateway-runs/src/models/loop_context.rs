@@ -1,4 +1,4 @@
-use aidp_core::exec_plan::Step;
+use aidp_core::models::enums::step::Step;
 
 /// What a loop step of the execution plan runs with.
 pub struct LoopContext<'a> {

@@ -4,8 +4,8 @@
 
 use crate::models::constants::run_inputs::INPUT_ROUTE;
 use crate::models::enums::ModelTier;
+use crate::models::pipeline::{Pipeline, Stage};
 use crate::models::run_state::RunState;
-use crate::pipeline::{Pipeline, Stage};
 use std::collections::BTreeMap;
 use std::path::Path;
 

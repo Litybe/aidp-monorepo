@@ -1,6 +1,6 @@
 //! The daemon and the CLI both open a brand-new state database at once: no open may fail.
 
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use std::path::Path;
 
 const THREADS: usize = 8;

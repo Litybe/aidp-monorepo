@@ -1,7 +1,8 @@
 use super::session_launch::launch_project;
 use super::*;
 use crate::models::constants::session_project as project_const;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const REGISTERED: &str = "registered";
 const OUTSIDE: &str = "outside";
@@ -39,7 +40,7 @@ fn unknown_project_id_stays_not_found() {
     let error = launch_project(&projects, &request(UNKNOWN_ID, None)).unwrap_err();
     assert_eq!(
         error.to_string(),
-        crate::models::constants::http_api::PROJECT_NOT_FOUND
+        aidp_gateway_base::models::constants::http_api::PROJECT_NOT_FOUND
     );
 }
 

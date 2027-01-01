@@ -1,4 +1,4 @@
-use crate::projects::Project;
+use aidp_gateway_sessions::projects::Project;
 use serde::Deserialize;
 
 /// Body of `POST /api/projects/import`.

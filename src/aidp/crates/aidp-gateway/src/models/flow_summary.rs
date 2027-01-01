@@ -1,4 +1,5 @@
-use aidp_flows::{FlowStatus, StepReason};
+use aidp_flows::models::enums::StepReason;
+use aidp_flows::FlowStatus;
 use serde::Serialize;
 
 /// The most recent active flow of a ticket, at its current step.

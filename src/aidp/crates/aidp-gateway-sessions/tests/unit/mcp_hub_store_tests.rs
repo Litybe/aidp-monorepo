@@ -1,6 +1,6 @@
 use super::*;
 use aidp_agents::models::constants::launch_policy::DENY_ALL_TOOLS;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const SESSION: &str = "first";
 const RESUMED: &str = "second";

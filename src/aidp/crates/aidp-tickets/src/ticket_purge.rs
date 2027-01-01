@@ -3,7 +3,7 @@
 use crate::models::constants::sql::{
     DELETE_TICKET_COLD, DELETE_TICKET_EVENTS, MARK_TICKET_PURGED, SELECT_PURGEABLE_TICKETS,
 };
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use rusqlite::params;
 
 /// Purges up to `limit` archived done or cancelled tickets archived before `cutoff_ms`, oldest first; the row stays.

@@ -1,6 +1,6 @@
 //! Why a value cannot be used as a single path component.
 
-use crate::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SafeNameError {

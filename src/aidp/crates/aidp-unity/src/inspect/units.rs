@@ -1,6 +1,6 @@
 use super::{ProjectIndex, BUILTIN_GUIDS};
 use crate::assets::resolve_asset;
-use crate::UnityError;
+use crate::error::UnityError;
 use regex::Regex;
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};

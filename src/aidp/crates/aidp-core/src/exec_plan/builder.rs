@@ -28,10 +28,13 @@ use crate::models::pipeline::{FanOutSpec, PlanTasksSpec};
 use crate::models::port::PlanSource;
 use crate::models::run_state::RunState;
 use crate::models::stage_spec::StageSpec;
-use crate::pipeline::{self, Pipeline, Stage};
 use crate::plan;
 use crate::run;
 use crate::toolset;
+use crate::{
+    models::pipeline::{Pipeline, Stage},
+    pipeline,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Compiles a pipeline and run state into the typed plan of one Workflow pass. Reads plan
@@ -593,7 +596,7 @@ fn static_skip(st: &Stage, ctx: &BuildCtx, warnings: &mut Vec<String>) -> Option
 
 /// An enclosing composite's `when:` that is statically false. Runtime-dependent ones fail open.
 fn composite_skip(st: &Stage, ctx: &BuildCtx, warnings: &mut Vec<String>) -> bool {
-    let eval = expr::EvalCtx::new(ctx.state, ctx.pipe);
+    let eval = crate::models::expr::EvalCtx::new(ctx.state, ctx.pipe);
     st.composite_when.iter().any(|w| {
         if refs_runtime(w) {
             return false;

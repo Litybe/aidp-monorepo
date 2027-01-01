@@ -7,17 +7,23 @@ use crate::models::settings_refusal::SettingsRefusal;
 use aidp_gateway_base::path_segments::api_segments;
 use std::path::Path;
 
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_util::text::comma_list;
 use serde_json::{json, Map, Value};
 use tiny_http::Method;
 
-use crate::models::constants::general_settings::*;
-use crate::models::constants::settings::SETTINGS_SEGMENT;
-use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
 use crate::provider_config_file::{
     config_file, load_document, lock_updates, require_config_file, write_document,
 };
+use aidp_gateway_base::models::constants::general_settings::*;
+use aidp_gateway_base::models::constants::settings::SETTINGS_SEGMENT;
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, provider_settings_failure::ProviderSettingsFailure,
+};
+use aidp_util::env::ENV_ALLOWED_ORIGINS;
+use aidp_util::env::MAX_CHAIN_DEPTH_ENV as ENV_MAX_CHAIN_DEPTH;
+use aidp_util::env::MAX_UTILIZATION_ENV as ENV_MAX_UTILIZATION;
+use aidp_util::env::VAULT_ENV as ENV_VAULT;
 
 #[derive(Clone, Copy)]
 enum Kind {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_roles::domains_for;
-use crate::models::enums::Via;
+use crate::models::enums::via::Via;
 use std::sync::Mutex;
 
 fn hit(index: usize, text: &str) -> Hit {

@@ -1,4 +1,5 @@
-use aidp_core::pipeline::Pipeline;
+use aidp_core::models::pipeline::Pipeline;
+use aidp_core::models::run_state::RunState;
 use aidp_core::run::*;
 use std::path::PathBuf;
 

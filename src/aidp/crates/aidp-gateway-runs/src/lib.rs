@@ -3,13 +3,6 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
-use aidp_gateway_base::{
-    bus, path_segments, purge_paths, retention, store, swr_cache, threads, time,
-};
-use aidp_gateway_sessions::{
-    general_settings, pixellab_usage, projects, rag_mcp, runs, sessions, worktrees,
-};
-
 pub mod models;
 
 pub mod agent_job_machine;

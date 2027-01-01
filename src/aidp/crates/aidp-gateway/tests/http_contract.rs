@@ -4,7 +4,7 @@
 
 use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -665,10 +665,10 @@ fn scenario_9_cleanup() {
         .collect();
     assert_eq!(purged_strs, vec!["s-a", "s-b", "s-c"]);
 
-    let database = aidp_state::StateDb::open_in(&state_dir).expect("open the state database");
+    let database = aidp_state::db::StateDb::open_in(&state_dir).expect("open the state database");
     for purged_id in ["s-a", "s-b", "s-c"] {
         assert!(
-            !aidp_gateway::session_db::exists(&database, purged_id).unwrap(),
+            !aidp_gateway_sessions::session_db::exists(&database, purged_id).unwrap(),
             "{purged_id} should be deleted from the database"
         );
         assert!(
@@ -677,7 +677,7 @@ fn scenario_9_cleanup() {
         );
     }
     assert!(
-        aidp_gateway::session_db::exists(&database, "s-done").unwrap(),
+        aidp_gateway_sessions::session_db::exists(&database, "s-done").unwrap(),
         "s-done should still exist"
     );
 

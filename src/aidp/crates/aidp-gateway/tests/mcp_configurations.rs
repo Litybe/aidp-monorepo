@@ -1,9 +1,9 @@
 use crate::common::config;
-use aidp_agents::McpConfiguration;
+use aidp_agents::models::mcp_configuration::McpConfiguration;
 use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_gateway::models::constants::mcp_configuration::INVALID_REQUEST;
 use aidp_gateway::models::mcp_configuration_request::McpConfigurationRequest;
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use aidp_gateway_base::models::constants::mcp_configuration::INVALID_REQUEST;
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::net::TcpListener;

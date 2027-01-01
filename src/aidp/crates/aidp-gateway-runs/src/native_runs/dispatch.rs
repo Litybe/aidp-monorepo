@@ -7,35 +7,45 @@ use super::scope_guard;
 use super::state::{merge_usage, RunControl, RunStore};
 use super::NativeDeps;
 use crate::models::awaited_session::AwaitedSession;
-use crate::models::constants::agent_jobs::{
-    ENV_DISABLE_ADVISOR, ENV_DISABLE_ADVISOR_ENABLED, ENV_RUN, ENV_STAGE, REPAIR_HEADING,
-    RESUME_HEADING, RESUME_INSTRUCTION,
-};
 use crate::models::constants::native_permissions::REFUSED_OVERRIDE;
-use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
-use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::scope_consequence::ScopeConsequence;
 use crate::models::enums::session_outcome::SessionOutcome;
-use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{Engine, OriginKind, PermissionMode, SessionStatus};
-use crate::models::native_run_view::NativeRunView;
 use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::session_job::SessionJob;
 use crate::models::session_run::SessionRun;
-use crate::models::WorkspaceRequest;
-use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
-use aidp_agents::{resolve_provider, ResolveRequest, RouteKind, RouteRequest};
+use aidp_agents::models::enums::permission_mode::PermissionMode;
+use aidp_agents::{resolve::resolve_provider, ResolveRequest, RouteKind, RouteRequest};
 use aidp_core::cost::PriceTable;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
 use aidp_core::models::constants::cost::UNKNOWN_TIER;
 use aidp_core::models::prompt_form::PromptForm;
-use aidp_core::pipeline::{self, Pipeline};
+use aidp_core::models::{
+    enums::{complexity_bucket::ComplexityBucket, usage_source::UsageSource},
+    run_state::{StageState, StageUsage},
+};
 use aidp_core::prompt::build_prompt_text_with_form;
-use aidp_core::run::{ComplexityBucket, StageState, StageUsage, UsageSource};
 use aidp_core::scope;
 use aidp_core::tokens::TokenUsage;
-use aidp_core::DomainError;
+use aidp_core::{models::pipeline::Pipeline, pipeline};
+use aidp_gateway_base::models::constants::agent_jobs::{
+    ENV_DISABLE_ADVISOR, ENV_DISABLE_ADVISOR_ENABLED, REPAIR_HEADING, RESUME_HEADING,
+    RESUME_INSTRUCTION,
+};
+use aidp_gateway_base::models::constants::session_profile::AUTONOMOUS_ENABLED;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::enums::{
+    engine::Engine, origin_kind::OriginKind, session_status::SessionStatus,
+};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_base::models::{
+    launch::Launch, origin::Origin, session_record::SessionRecord, start_request::StartRequest,
+};
+use aidp_util::env::AUTONOMOUS_ENV;
+use aidp_util::env::{RUN_ENV as ENV_RUN, STAGE_ENV as ENV_STAGE};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -107,7 +117,7 @@ pub fn permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool
 fn requested_permission_mode(requested: Option<&str>) -> anyhow::Result<Option<PermissionMode>> {
     requested
         .map(|requested| {
-            crate::sessions::validate_permission_mode(requested)?;
+            aidp_gateway_sessions::sessions::validate_permission_mode(requested)?;
             PermissionMode::parse(requested).ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
         })
         .transpose()
@@ -261,7 +271,10 @@ impl Dispatcher {
     }
 
     /// The file-form prompt of `stage`, preceded by the persona of its role.
-    pub fn stage_prompt(&self, stage: &aidp_core::exec_plan::StageSpec) -> anyhow::Result<String> {
+    pub fn stage_prompt(
+        &self,
+        stage: &aidp_core::models::stage_spec::StageSpec,
+    ) -> anyhow::Result<String> {
         let state = self.store.state();
         let base = build_prompt_text_with_form(&self.pipe, &state, &stage.name, PromptForm::File)?;
         let prompt = match self.persona(stage.agent.as_str()) {
@@ -598,7 +611,10 @@ impl Dispatcher {
                 .context_from
                 .clone()
                 .filter(|_| resume_from.is_none()),
-            rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
+            rag_project: aidp_gateway_sessions::rag_mcp::project_of(
+                &self.pipe.settings,
+                &view.request.project_id,
+            ),
             provider: resume_from.is_none().then(|| provider.to_string()),
             route_role: Some(job.stage.agent.as_str().to_string()),
             route_stage: Some(job.stage.name.clone()),
@@ -635,7 +651,7 @@ impl Dispatcher {
     /// The provider of a stage: the stage's own, the template's per role, the run's, the config default.
     fn provider_for(
         &self,
-        stage: &aidp_core::exec_plan::StageSpec,
+        stage: &aidp_core::models::stage_spec::StageSpec,
         view: &NativeRunView,
     ) -> anyhow::Result<String> {
         let request = ResolveRequest {

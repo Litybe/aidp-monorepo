@@ -58,11 +58,11 @@ tracing-subscriber = { workspace = true }
 
 [[test]]
 name = "pr_routes"
-path = "src/tests/units/pr_routes.rs"
+path = "tests/pr_routes.rs"
 
 [[test]]
 name = "pr_detail_http"
-path = "src/tests/units/pr_detail_http.rs"
+path = "tests/pr_detail_http.rs"
 
 [[test]]
 name = "integration"

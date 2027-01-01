@@ -4,7 +4,7 @@ use crate::error::{MemoryError, Result};
 use crate::manager::MemoryManager;
 use crate::models::constants::schema::MEMORY_PATH_PREFIX;
 use crate::models::context_request::ContextRequest;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::eval_case::EvalCase;
 use crate::models::eval_miss::EvalMiss;
 use crate::models::eval_report::EvalReport;

@@ -92,7 +92,7 @@ pub use sprites::{
 };
 
 use crate::assets::ASSETS_DIR;
-use crate::UnityError;
+use crate::error::UnityError;
 use aidp_util::paths::to_forward_slashes;
 use asset_reading::{is_meta, read_guid, read_meta, read_text_refs, Meta, TextRefs};
 use index_cache::{Entry, Listing, Parsed};

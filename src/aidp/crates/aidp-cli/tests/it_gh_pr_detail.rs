@@ -3,7 +3,7 @@
 use crate::common;
 
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
 use std::fs;
 use std::process::Output;
@@ -30,7 +30,7 @@ const VERBS: [&str; 11] = [
     "pr-status",
 ];
 const FILES_PAYLOAD: &str =
-    include_str!("../../aidp-integrations/src/tests/units/fixtures/pr_detail/files.json");
+    include_str!("../../aidp-integrations/tests/unit/fixtures/pr_detail/files.json");
 
 struct FakeGh {
     mock: ScriptedRunner,

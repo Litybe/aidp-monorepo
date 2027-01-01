@@ -5,7 +5,7 @@ use crate::error::Result;
 use crate::models::constants::knowledge::{
     DOMAIN_WORD_SEPARATOR, HOOK_QUERY_MAX_CHARS, KNOWLEDGE_HEADING,
 };
-use crate::models::enums::{Domain, Route, Source};
+use crate::models::enums::{domain::Domain, route::Route, source::Source};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::Retriever;

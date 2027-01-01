@@ -9,7 +9,6 @@ use crate::models::constants::gh_args::{
     API_COMMAND, ERROR_SEPARATOR, GRAPHQL_COMMAND, GRAPHQL_FAILED, INPUT_FLAG, METHOD_FLAG,
 };
 use crate::models::constants::gh_flow::POST_METHOD;
-use crate::models::constants::process::GIT_PROGRAM;
 use crate::models::create_commit_on_branch_input::CreateCommitOnBranchInput;
 use crate::models::create_ref_input::CreateRefInput;
 use crate::models::diff_entry::DiffEntry;
@@ -29,10 +28,11 @@ use aidp_core::models::constants::git::{
     MERGE_BASE, ORIGIN_REF_PREFIX, ORIGIN_REMOTE, PRUNE_FLAG, QUIET_FLAG, REV_PARSE, SHORT_FLAG,
     SYMBOLIC_REF, VERIFY_FLAG,
 };
-use aidp_core::models::enums::ExitStatus;
-use aidp_core::models::TypedExit;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::tool_client::ToolClient;
+use aidp_core::TypedExit;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM;
 use aidp_util::repo_slug::RepoSlug;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};

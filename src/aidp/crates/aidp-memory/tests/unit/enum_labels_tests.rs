@@ -1,8 +1,10 @@
 use crate::error::MemoryError;
 use crate::models::enums::{
-    ChunkKind, Domain, GraphAction, GraphEdgeKind, GraphSourceKind, MemoryKind, MemoryStatus,
-    ModelState, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope, RefType, Route, Source,
-    Via,
+    chunk_kind::ChunkKind, domain::Domain, graph_action::GraphAction,
+    graph_edge_kind::GraphEdgeKind, graph_source_kind::GraphSourceKind, memory_kind::MemoryKind,
+    memory_status::MemoryStatus, model_state::ModelState, note_status::NoteStatus,
+    proposal_action::ProposalAction, proposal_outcome::ProposalOutcome,
+    proposal_scope::ProposalScope, ref_type::RefType, route::Route, source::Source, via::Via,
 };
 
 #[test]

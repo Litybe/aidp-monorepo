@@ -4,11 +4,6 @@
 //! when the run ends). The hold is derived from the run state, like every resource.
 
 use super::Executor;
-use crate::flows::registry::ActionContext;
-use crate::models::constants::flow_actions::{
-    ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_UNITY_RESTORE,
-    ACTION_UNITY_SYNC,
-};
 use crate::models::constants::project_checkout::{
     CHECKOUT_BLOCKED_DEFAULT, CHECKOUT_BLOCKED_PREFIX, CHECKOUT_UNEXPECTED, OUTPUT_BLOCKED,
     OUTPUT_MESSAGE, PIPELINES_WITHOUT_CHECKOUT, STATE_UNREADABLE,
@@ -16,10 +11,15 @@ use crate::models::constants::project_checkout::{
 use crate::models::enums::CheckoutState;
 use crate::models::ActionJob;
 use crate::prs::TICKET_BRANCH_PREFIXES;
-use crate::unity_lock::{self, Acquire};
+use aidp_flows::models::constants::manual::PUBLISH_ACTION as ACTION_GIT_PUSH;
 use aidp_flows::models::constants::resource;
 use aidp_flows::models::enums::WorkspaceMode;
-use aidp_flows::{ActionOutcome, FlowState, FlowStatus, StepStatus, MANUAL_PREFIX};
+use aidp_flows::{machine::MANUAL_PREFIX, ActionOutcome, FlowState, FlowStatus, StepStatus};
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::flow_actions::{
+    ACTION_GIT_CHECKOUT, ACTION_GIT_RESTORE, ACTION_UNITY_RESTORE, ACTION_UNITY_SYNC,
+};
+use aidp_unity::models::enums::Acquire;
 use aidp_util::sync::lock;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -163,7 +163,7 @@ impl Executor {
     /// The resource a project flow holds, `unity-editor:<project id>`.
     pub(super) fn project_resource(&self, state: &FlowState) -> Option<String> {
         let project = self.ports.sessions.project_for(&state.ticket)?;
-        Some(unity_lock::resource_key(
+        Some(aidp_unity::lock::resource_key(
             resource::UNITY_EDITOR,
             &project.id,
         ))
@@ -261,7 +261,7 @@ impl Executor {
         let project = self.ports.sessions.project_for(&state.ticket)?;
         let key = super::pipeline_inputs::ticket_key(state);
         let branches = TICKET_BRANCH_PREFIXES.map(|prefix| format!("{prefix}{key}"));
-        crate::worktrees::release_pr_worktree(
+        aidp_gateway_sessions::worktrees::release_pr_worktree(
             &*self.ports.runner,
             &project.path,
             self.store.vault_root(),

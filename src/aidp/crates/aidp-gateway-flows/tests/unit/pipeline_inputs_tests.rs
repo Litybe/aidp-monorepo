@@ -1,13 +1,15 @@
 use super::{build, report_path};
-use crate::models::constants::flow_inputs::{
-    INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_PUBLISH, INPUT_TRACK, PROMPT_SEPARATOR,
-    PUBLISH_BY_HOST, TICKET_SUMMARY, TICKET_TRACK, WITH_REPORT_FROM,
-};
+use aidp_core::models::constants::run_inputs::{INPUT_FEATURE, INPUT_PROMPT, INPUT_TRACK};
 use aidp_flows::model::PUBLISH_BLOCK;
 use aidp_flows::models::constants::ticket_source::TICKET_SOURCE;
-use aidp_flows::{FlowDef, FlowState, StepState, OUTPUT_REPORT};
+use aidp_flows::{machine::OUTPUT_REPORT, FlowDef, FlowState, StepState};
+use aidp_gateway_base::models::constants::flow_inputs::{
+    INPUT_PUBLISH, PROMPT_SEPARATOR, PUBLISH_BY_HOST, TICKET_SUMMARY, TICKET_TRACK,
+    WITH_REPORT_FROM,
+};
 use aidp_tickets::model::Source;
-use aidp_tickets::Track;
+use aidp_tickets::models::track::Track;
+use aidp_tickets::plan::ISSUE_INPUT as INPUT_ISSUE;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -39,7 +41,8 @@ fn sibling_execution_uses_ticket_for_the_issue_and_execution_for_feature() {
 #[test]
 fn external_ticket_description_supplies_demand_without_a_vault_note() {
     let mut state = state(Source::Local, None);
-    state.ticket[crate::models::constants::flow_execution::TICKET_DESCRIPTION] = json!(BODY);
+    state.ticket[aidp_gateway_base::models::constants::flow_execution::TICKET_DESCRIPTION] =
+        json!(BODY);
     let inputs = build(&state, None, None, &BTreeMap::new(), "aidp:");
     assert_eq!(inputs[INPUT_PROMPT], json!(TRIMMED_BODY));
 }

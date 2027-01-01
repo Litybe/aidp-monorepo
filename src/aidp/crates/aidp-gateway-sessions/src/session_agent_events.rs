@@ -1,10 +1,12 @@
 //! The agent-event side of the session manager: the pump, event application, questions and permissions.
 
 use super::*;
-use crate::models::constants::session_events::ACTIVITY_KINDS;
 use crate::models::object_view::ObjectView;
 use crate::models::question_text::QuestionText;
 use crate::models::reply_answer::ReplyAnswer;
+use aidp_gateway_base::models::constants::session_events::ACTIVITY_KINDS;
+use aidp_gateway_base::models::pending_question::PendingQuestion;
+use aidp_gateway_base::models::token_totals::TokenTotals;
 
 const LAST_TEXT_MAX_CHARS: usize = 400;
 
@@ -340,7 +342,7 @@ impl SessionManager {
         is_error: bool,
     ) {
         let (output, inline) = split_images(output);
-        let content = aidp_agents::output_text(&output);
+        let content = aidp_agents::output_text::output_text(&output);
         let result = AgentEvent::ToolResult {
             id: tool_use_id.clone(),
             output,
@@ -511,7 +513,7 @@ impl SessionManager {
     pub fn uploads_dir(&self, id: &str) -> PathBuf {
         self.dir.join(format!(
             "{id}.{}",
-            crate::models::constants::session_elements::UPLOADS_SUFFIX
+            aidp_gateway_base::models::constants::session_elements::UPLOADS_SUFFIX
         ))
     }
 
@@ -733,7 +735,7 @@ impl SessionManager {
     }
 
     pub(super) fn show_hosted_permission(&self, id: &str, live: &Arc<Live>) {
-        use crate::models::HostedPermissionWording;
+        use crate::models::hosted_permission_wording::HostedPermissionWording;
         if self
             .snapshot(id)
             .is_some_and(|record| record.pending_question.is_none())

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::pr_status_fixture::pr_status;
-use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
+use aidp_core::{models::process::ProcessSpec, process_runner::SpawnedChild};
 use std::cell::Cell;
 use std::process::Output;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -190,7 +190,7 @@ fn it_status_event_yields_repo_and_sha() {
 
 fn fixture(name: &str) -> Value {
     let path = format!(
-        "{}/src/tests/units/fixtures/prs/{name}.json",
+        "{}/tests/unit/fixtures/prs/{name}.json",
         env!("CARGO_MANIFEST_DIR")
     );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()

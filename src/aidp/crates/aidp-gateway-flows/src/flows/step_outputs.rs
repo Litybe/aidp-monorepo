@@ -1,13 +1,15 @@
 //! Outputs a `kind: pipeline` step exposes to the flow: the top-level keys of the
 //! `result.json` of the last stage the run executed (`steps.<id>.outputs.<key>`).
 
-use crate::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
-use crate::models::constants::flow_facts::{OUTPUT_RUN_DIR, OUTPUT_RUN_ID, OUTPUT_SESSION_ID};
-use crate::models::enums::native_stage_status::NativeStageStatus;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::native_stage_view::NativeStageView;
-use crate::native_runs::dispatch::stage_dir;
 use aidp_core::run::row::split_row;
+use aidp_gateway_base::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
+use aidp_gateway_base::models::constants::flow_facts::{
+    OUTPUT_RUN_DIR, OUTPUT_RUN_ID, OUTPUT_SESSION_ID,
+};
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_stage_view::NativeStageView;
+use aidp_gateway_runs::native_runs::dispatch::stage_dir;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -53,7 +55,8 @@ pub(super) fn stage_dirs_latest_first(view: &NativeRunView) -> Vec<PathBuf> {
 }
 
 fn stage_dir_of(view: &NativeRunView, name: &str) -> PathBuf {
-    let stages = crate::runs::read_run_state(&view.run_dir).map(|state| state.stages);
+    let stages =
+        aidp_gateway_sessions::runs::read_run_state(&view.run_dir).map(|state| state.stages);
     stage_dir(&view.run_dir, &stages.unwrap_or_default(), name)
 }
 

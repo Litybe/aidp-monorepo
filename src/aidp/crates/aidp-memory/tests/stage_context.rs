@@ -2,7 +2,13 @@ use aidp_core::context_provider::ContextProvider;
 use aidp_core::models::enums::KnowledgeRoute;
 use aidp_core::models::stage_context_request::StageContextRequest;
 use aidp_memory::{
-    IndexOptions, IndexRoot, Indexer, KnowledgeContextProvider, MemoryStore, ProjectRef, Source,
+    indexer::Indexer,
+    models::{
+        enums::source::Source, index_options::IndexOptions, index_root::IndexRoot,
+        project_ref::ProjectRef,
+    },
+    stage_context::KnowledgeContextProvider,
+    store::MemoryStore,
 };
 use aidp_testkit::copy_tree::copy_tree;
 use aidp_testkit::fake_embedder::FakeEmbedder;

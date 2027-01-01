@@ -1,9 +1,9 @@
 use std::time::Duration;
 
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 
-pub use crate::models::enums::fake_step::FakeStep;
-pub use crate::models::fake_script::FakeScript;
+use crate::models::enums::fake_step::FakeStep;
+use crate::models::fake_script::FakeScript;
 
 impl FakeScript {
     /// Starts an empty script that exits with code 0.

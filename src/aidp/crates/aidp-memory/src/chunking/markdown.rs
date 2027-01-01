@@ -2,7 +2,7 @@
 
 use super::pack_lines;
 use crate::models::constants::markdown::TITLE_JOINER;
-use crate::models::enums::ChunkKind;
+use crate::models::enums::chunk_kind::ChunkKind;
 use crate::models::raw_chunk::RawChunk;
 use aidp_util::text::CODE_FENCE;
 

@@ -1,5 +1,6 @@
-use crate::ctx::{Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
-use aidp_core::ExitStatus;
+use crate::ctx::Ctx;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_util::{env::SKILL_ROOT_ENV, names::TEMPLATES_DIR};
 use std::path::{Path, PathBuf};
 
 const MAX_SUGGESTION_DISTANCE: usize = 3;
@@ -62,7 +63,7 @@ pub fn validate_pipeline_file(
 
 /// A warning per stage declaring `tools:`, which is documented as not wired into the emitter.
 /// A warning never fails validation: the field predates the check.
-fn inert_tools_warnings(effective: &aidp_core::pipeline::Pipeline) -> Vec<String> {
+fn inert_tools_warnings(effective: &aidp_core::models::pipeline::Pipeline) -> Vec<String> {
     aidp_core::pipeline::flat_stages(effective)
         .into_iter()
         .filter(|stage| stage.tools.is_some())
@@ -78,7 +79,7 @@ fn inert_tools_warnings(effective: &aidp_core::pipeline::Pipeline) -> Vec<String
 /// Fails when a declared skill would reach the prompt as `(not found)`,
 /// naming each stage and skill.
 fn check_skills(
-    pipe: &aidp_core::pipeline::Pipeline,
+    pipe: &aidp_core::models::pipeline::Pipeline,
     path: &Path,
 ) -> anyhow::Result<Option<String>> {
     let search = aidp_core::skills::default_search_paths();
@@ -109,7 +110,7 @@ fn check_skills(
 
 /// True when any stage declares a skill, in any list: against no search root
 /// every declared name is unresolved.
-fn declares_skills(pipe: &aidp_core::pipeline::Pipeline) -> bool {
+fn declares_skills(pipe: &aidp_core::models::pipeline::Pipeline) -> bool {
     !aidp_core::skills::unresolved(pipe, &[]).is_empty()
 }
 

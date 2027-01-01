@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::store::read_jsonl_page;
+use aidp_gateway_base::store::read_jsonl_page;
 use serde_json::{json, Value};
 
 const RUN_ID_DATE_DIGITS: usize = 8;

@@ -1,6 +1,6 @@
 //! Which external sessions the session lists hide: those living in the vault or in the app-data folders.
 
-use crate::models::constants::hermes_home::LOCAL_APP_DATA_ENV;
+use aidp_util::env::LOCAL_APP_DATA_ENV;
 use aidp_util::paths::path_key;
 use std::path::{Path, PathBuf};
 

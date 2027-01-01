@@ -137,7 +137,7 @@ fn children_are_the_tickets_naming_the_parent() {
 
 #[test]
 fn set_stores_deduplicated_links_and_refuses_unknown_ticket() {
-    let workspace = aidp_testkit::TempWorkspace::new("links-set");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("links-set");
     let store = TicketStore::open(workspace.path()).unwrap();
     for built in three() {
         test_support::seed(&store, &built);
@@ -152,7 +152,7 @@ fn set_stores_deduplicated_links_and_refuses_unknown_ticket() {
 
 #[test]
 fn the_store_finds_children_by_their_local_or_github_parent() {
-    let workspace = aidp_testkit::TempWorkspace::new("links-children");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("links-children");
     let store = TicketStore::open(workspace.path()).unwrap();
     let mut mirror = ticket("GH-6", Source::Github);
     let mut meta = github_meta(6, Vec::new());

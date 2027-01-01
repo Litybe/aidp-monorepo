@@ -1,12 +1,12 @@
 //! The incidents of the doctor, persisted under `<state dir>/doctor/incidents.json`.
 
-use crate::models::constants::doctor::{
-    ATTEMPT_WINDOW_MS, BUDGET_RAISED_NOTE, DOCTOR_DIR, INCIDENTS_FILE, MAX_ACTIONS_PER_INCIDENT,
-};
 use crate::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use crate::models::{DoctorActionOutcome, DoctorCandidate, DoctorIncident};
-use crate::store::{document_error_of, load_list, save_document, UnreadableDocument};
+use aidp_gateway_base::models::constants::doctor::{
+    ATTEMPT_WINDOW_MS, BUDGET_RAISED_NOTE, DOCTOR_DIR, INCIDENTS_FILE, MAX_ACTIONS_PER_INCIDENT,
+};
 use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::store::{document_error_of, load_list, save_document, UnreadableDocument};
 use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

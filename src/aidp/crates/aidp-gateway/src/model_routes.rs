@@ -3,18 +3,18 @@
 //! Errors use the flat `{ "error", "code" }` shape with the codes `model_missing` and `model_stopped`.
 
 use crate::app_state::App;
-use crate::models::api_error::Reply;
-use crate::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
-use crate::models::constants::model_service::{
-    CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED, SEGMENT_EMBED_PENDING, SEGMENT_MODEL,
-};
 use crate::models::constants::routes::MEMORY_SEGMENT;
-use crate::models::enums::ApiStatus;
 use crate::models::model_error_body::ModelErrorBody;
 use crate::models::model_patch_body::ModelPatchBody;
 use crate::models::model_queued::ModelQueued;
-use crate::models::ApiError;
-use crate::path_segments::api_segments;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::api_error::Reply;
+use aidp_gateway_base::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
+use aidp_gateway_base::models::constants::model_service::{
+    CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED, SEGMENT_EMBED_PENDING, SEGMENT_MODEL,
+};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::path_segments::api_segments;
 use aidp_gateway_base::request_body::parse_body;
 use aidp_memory::models::constants::remote::EMBED_MAX_TEXTS;
 use aidp_memory::models::embed_request::EmbedRequest;

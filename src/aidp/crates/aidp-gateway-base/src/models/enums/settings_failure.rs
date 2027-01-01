@@ -1,6 +1,6 @@
-use crate::models::enums::ApiStatus;
+use crate::models::api_error::ApiError;
+use crate::models::enums::api_status::ApiStatus;
 use crate::models::setting_issue::SettingIssue;
-use crate::models::ApiError;
 use serde_json::{json, Value};
 
 /// Why a settings request did not succeed.

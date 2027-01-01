@@ -65,7 +65,7 @@
 //! file on purpose, so a format change has exactly one place to be fixed.
 
 use crate::models::enums::{AgentRole, ToolEnforcement};
-use crate::pipeline::{self, Pipeline};
+use crate::{models::pipeline::Pipeline, pipeline};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

@@ -4,6 +4,14 @@ use crate::models::DoctorActionOutcome;
 const BETWEEN: f64 = 0.6;
 const ALLOWED_CONFIDENCE: f64 = 0.9;
 
+fn next_rung(
+    done: &[DoctorActionOutcome],
+    category: DoctorCategory,
+    test_lane: bool,
+) -> Option<DoctorAction> {
+    next_rung_with(done, category, test_lane, RungOptions::default())
+}
+
 fn diagnosis(action: &str, confidence: f64) -> DoctorDiagnosis {
     DoctorDiagnosis {
         cause: "the cause is written".to_string(),

@@ -1,7 +1,7 @@
 use super::*;
-use crate::models::constants::doctor::{BUG_HISTORY_FILE, TEST_INFRA_FILE};
 use crate::models::enums::DoctorTrigger;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::constants::doctor::{BUG_HISTORY_FILE, TEST_INFRA_FILE};
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const KEY: &str = "GH-9";
 const RUN_ID: &str = "run-9";

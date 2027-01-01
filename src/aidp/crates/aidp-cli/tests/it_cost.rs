@@ -29,7 +29,7 @@ stages:
 }
 
 /// Write a minimal pipeline into the workspace and return its path.
-fn write_minimal_pipeline(ws: &aidp_testkit::TempWorkspace) -> PathBuf {
+fn write_minimal_pipeline(ws: &aidp_testkit::temp_workspace::TempWorkspace) -> PathBuf {
     let pipeline_path = ws.child("pipeline.yaml");
     fs::write(&pipeline_path, minimal_pipeline()).expect("Failed to write minimal pipeline");
     pipeline_path
@@ -37,7 +37,10 @@ fn write_minimal_pipeline(ws: &aidp_testkit::TempWorkspace) -> PathBuf {
 
 /// Run `aidp run init --pipeline <path> --no-vault --workspace-root . --inputs '{}'`
 /// and return the run id from stdout.
-fn run_init_cost(ws: &aidp_testkit::TempWorkspace, pipeline_path: &PathBuf) -> String {
+fn run_init_cost(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    pipeline_path: &PathBuf,
+) -> String {
     let mut cmd = aidp(ws);
     cmd.arg("run")
         .arg("init")
@@ -58,7 +61,11 @@ fn run_init_cost(ws: &aidp_testkit::TempWorkspace, pipeline_path: &PathBuf) -> S
 }
 
 /// Write a `result.json` into the run directory with the given status and metrics.
-fn write_result_json(ws: &aidp_testkit::TempWorkspace, run_id: &str, result: &serde_json::Value) {
+fn write_result_json(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    run_id: &str,
+    result: &serde_json::Value,
+) {
     let run_dir = ws.path().join(run_id);
     fs::create_dir_all(&run_dir).expect("Failed to create run dir");
     let result_path = run_dir.join("result.json");
@@ -67,7 +74,7 @@ fn write_result_json(ws: &aidp_testkit::TempWorkspace, run_id: &str, result: &se
 
 /// Run `aidp run reconcile --from result.json --run <run_id> --workspace-root .`
 fn run_reconcile_cost(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     run_id: &str,
     env_overrides: Vec<(&str, Option<&str>)>,
 ) {
@@ -108,7 +115,7 @@ fn run_reconcile_cost(
 /// The project directory name is the encoded workspace path (for scanner discovery).
 #[allow(dead_code)]
 fn materialize_transcript_fixture(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     run_id: &str,
     temp_projects_dir: &TempDir,
 ) {
@@ -196,7 +203,7 @@ fn write_model_prices_fixture(path: &PathBuf) {
 
 /// Create a vault directory structure with a run-state.json at each specified cost value.
 fn create_vault_with_costs(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     vault_dir: &TempDir,
     repo: &str,
     costs: &[f64],
@@ -681,7 +688,7 @@ fn scenario_7_anomaly_with_outlier() {
     let output = cmd.output().expect("cost anomaly should execute");
     assert_eq!(
         output.status.code(),
-        Some(aidp_core::ExitStatus::NegativeVerdict.code() as i32),
+        Some(aidp_core::models::enums::exit_status::ExitStatus::NegativeVerdict.code() as i32),
         "cost anomaly should exit 6 (negative verdict) when outlier is detected"
     );
 

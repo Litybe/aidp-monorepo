@@ -6,10 +6,11 @@ use crate::models::pixellab_balance_report::PixellabBalanceReport;
 use crate::pixellab_usage::{
     newest_of, ticket_usage_of, BalanceSnapshot, RunPixellabUsage, TicketPixellabUsage,
 };
-use crate::ticket_cost::{StageRow, TokenTotals};
+use crate::ticket_cost::StageRow;
 use crate::ticket_route::route_of_parts;
 use crate::vault_database::database_of_vault;
-use aidp_state::StateDb;
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_state::db::StateDb;
 use aidp_tickets::store::TicketStore;
 use aidp_tickets::ticket_route::route_of_ticket;
 use rusqlite::{params, OptionalExtension};

@@ -1,18 +1,24 @@
 //! One-time import of the legacy flow files into the state database. Never deletes or
 //! modifies a legacy file.
 
-use super::store::{is_active, Runtime};
+use super::store::is_active;
 use super::ticket_snapshot::ticket_service;
-use crate::models::constants::flow_sql::*;
 use crate::models::JournalLine;
-use crate::store::{read_json, read_jsonl};
-use crate::time::now_iso;
+use crate::models::Runtime;
 use aidp_core::models::constants::run_sql::RECORD_LEGACY_DOCUMENT;
 use aidp_flows::FlowState;
+use aidp_gateway_base::models::constants::flow_sql::*;
+use aidp_gateway_base::store::{read_json, read_jsonl};
+use aidp_gateway_base::time::now_iso;
 use aidp_state::batched_import::{finish_import, read_document, run_import, write_batches};
 use aidp_state::models::batched_import::BatchedImport;
+use aidp_state::models::constants::plain_path::IMPORT_KIND_FLOWS;
+use aidp_state::models::constants::plain_path::META_FLOWS_IMPORTED_PREFIX;
+use aidp_state::models::constants::plain_path::META_FLOWS_PROGRESS_PREFIX;
+use aidp_state::models::constants::plain_path::META_FLOWS_REPORT_PREFIX;
 use aidp_state::models::import_batches::ImportBatches;
-use aidp_state::{import_state, StateDb};
+use aidp_state::{db::StateDb, import_state};
+use aidp_util::names::PIPELINES_DIR;
 use aidp_util::paths::child_dirs;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};

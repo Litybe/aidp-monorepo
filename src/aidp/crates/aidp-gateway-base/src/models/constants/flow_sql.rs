@@ -1,18 +1,5 @@
 //! SQL and `meta` keys of the flow tables.
 
-pub use aidp_util::names::PIPELINES_DIR;
-
-/// `meta` row prefix marking a vault's flow tree as imported; the key ends with the vault path.
-pub const META_FLOWS_IMPORTED_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_FLOWS_IMPORTED_PREFIX;
-/// `meta` row prefix of the report an import stored; the key ends with the vault path.
-pub const META_FLOWS_REPORT_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_FLOWS_REPORT_PREFIX;
-/// `meta` row prefix of the totals an unfinished flow import already brought in.
-pub const META_FLOWS_PROGRESS_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_FLOWS_PROGRESS_PREFIX;
-/// Importer kind prefix recorded when the flow import is given up.
-pub const IMPORT_KIND_FLOWS: &str = aidp_state::models::constants::plain_path::IMPORT_KIND_FLOWS;
 /// Folder of a flow inside its ticket folder.
 pub const FLOW_DIR: &str = "flow";
 /// Legacy flow state file, read only by the import.

@@ -1,4 +1,4 @@
-use crate::models::enums::Domain;
+use crate::models::enums::domain::Domain;
 
 /// File a pipeline stage writes its knowledge proposals into.
 pub const KNOWLEDGE_PROPOSALS_FILE: &str = "knowledge-proposals.json";

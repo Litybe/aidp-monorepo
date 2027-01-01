@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::models::milestone::Milestone;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::sync::Mutex;
 
 const REPO: &str = "Litybe/PixelHood";
@@ -152,12 +152,12 @@ fn issue(number: u64, title: &str, body: &str, labels: &[&str]) -> GithubIssue {
 fn vault(name: &str) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
     std::fs::write(
-        crate::config::config_file(workspace.path()).unwrap(),
+        crate::state_access::config_file(workspace.path()).unwrap(),
         CONFIG,
     )
     .unwrap();
     std::fs::write(
-        crate::config::routing_file(workspace.path()).unwrap(),
+        crate::state_access::routing_file(workspace.path()).unwrap(),
         ROUTING,
     )
     .unwrap();

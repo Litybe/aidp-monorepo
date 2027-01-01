@@ -34,28 +34,33 @@ pub(crate) mod agent_sessions_fake;
 #[path = "../../tests/unit/lane_slot_tests.rs"]
 mod lane_slot_tests;
 
-use crate::models::constants::flow_execution::TICKET_KEY;
-use crate::models::constants::inbox_urgency::WAITING_URGENCY;
-use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
-use crate::models::inbox_entry::InboxEntry;
 use crate::models::ticket_snapshot::TicketSnapshot;
-pub use crate::models::FlowEngineConfig;
-use crate::models::{ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest};
+use crate::models::Ports;
+use crate::models::{ExternalJob, ExternalReply, ExternalResult};
+use crate::models::{IndexEntry, JournalLine};
 use aidp_flows::{
-    validate, Event, FlowDef, FlowError, FlowState, HumanDecision, ManualRequest, RejectReason,
-    FLOW_LABEL,
+    machine::FLOW_LABEL, validate::validate, Event, FlowDef, FlowError, FlowState, HumanDecision,
+    ManualRequest, RejectReason,
 };
+use aidp_gateway_base::models::constants::flow_execution::TICKET_KEY;
+use aidp_gateway_base::models::constants::inbox_urgency::WAITING_URGENCY;
+use aidp_gateway_base::models::constants::session_sql::SESSION_PURGE_BATCH;
+use aidp_gateway_base::models::enums::{
+    flow_engine_error::FlowEngineError, inbox_action::InboxAction, inbox_kind::InboxKind,
+};
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::inbox_entry::InboxEntry;
+use aidp_gateway_base::models::{flow_reply::FlowReply, ticket_flow_request::TicketFlowRequest};
 use aidp_util::sync::lock as mutex_lock;
-use executor::{Executor, Ports};
+use executor::Executor;
 use registry::Registry;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use store::{is_active, FlowStore, IndexEntry, JournalLine};
+use store::{is_active, FlowStore};
 
-pub use crate::models::constants::ticket_flow::FLOW_NOT_NAMED;
+use aidp_gateway_base::models::constants::ticket_flow::FLOW_NOT_NAMED;
 /// Folder of the skill root holding the flow definitions.
 pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.
@@ -141,7 +146,7 @@ impl FlowEngine {
 
     /// Drops, in one batch, the definition, journal and reports of the flows that ended over `gateway.detail_retention_days` ago (`0`: none); their rows stay. Returns how many.
     pub fn purge_old_details(&self) -> usize {
-        let Some(cutoff) = crate::retention::detail_cutoff() else {
+        let Some(cutoff) = aidp_gateway_base::retention::detail_cutoff() else {
             return 0;
         };
         let cutoff = aidp_util::time::iso_millis(cutoff.to_utc());
@@ -214,7 +219,10 @@ impl FlowEngine {
         let Some(key) = request.execution_key.as_deref() else {
             return Ok(None);
         };
-        aidp_core::safe_name::check(crate::models::constants::flow_execution::EXECUTION_KEY, key)?;
+        aidp_core::safe_name::check(
+            aidp_gateway_base::models::constants::flow_execution::EXECUTION_KEY,
+            key,
+        )?;
         let Some(existing) = self.executor.store.read_index_entry(key)? else {
             return Ok(None);
         };
@@ -280,8 +288,10 @@ impl FlowEngine {
         request: TicketFlowRequest,
         def: FlowDef,
     ) -> anyhow::Result<FlowState> {
-        crate::models::flow_execution_policy::validate_external_agents(request.policy.as_ref())?;
-        crate::models::flow_execution_policy::validate_mcp_configuration(
+        aidp_gateway_base::models::flow_execution_policy::validate_external_agents(
+            request.policy.as_ref(),
+        )?;
+        aidp_gateway_base::models::flow_execution_policy::validate_mcp_configuration(
             request
                 .policy
                 .as_ref()
@@ -299,7 +309,7 @@ impl FlowEngine {
         aidp_core::safe_name::check(TICKET_KEY, &ticket_key)?;
         let key = request.execution_key.clone().unwrap_or(ticket_key);
         aidp_core::safe_name::check(
-            crate::models::constants::flow_execution::EXECUTION_KEY,
+            aidp_gateway_base::models::constants::flow_execution::EXECUTION_KEY,
             &key,
         )?;
         let catalog = self

@@ -3,9 +3,9 @@
 
 use crate::models::constants::vault::{FEATURES_DIR, NOTE_PREFIX};
 use crate::models::enums::vault_setting::VaultSetting;
-pub use crate::models::vault::{Vault, VaultSource};
+use crate::models::vault::{Vault, VaultSource};
 use aidp_util::names::{AIDP_DIR, CONFIG_JSON_FILE, GIT_DIR, OBSIDIAN_DIR};
-pub use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
+use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use aidp_util::paths::to_forward_slashes;
 use std::path::{Path, PathBuf};
 
@@ -26,9 +26,8 @@ const PREFERRED_VAULT_NAME: &str = "aidp";
 /// Directory of a git dir holding the admin dirs of its linked worktrees.
 const WORKTREES_ADMIN_DIR: &str = "worktrees";
 
-pub const VAULT_ENV_VAR: &str = aidp_util::env::VAULT_ENV;
-/// Overrides the folder holding ticket, PR and scratch worktrees; see [`worktrees_root`].
-pub const WORKTREE_ROOT_ENV_VAR: &str = aidp_util::env::WORKTREE_ROOT_ENV;
+use aidp_util::env::VAULT_ENV as VAULT_ENV_VAR;
+use aidp_util::env::WORKTREE_ROOT_ENV as WORKTREE_ROOT_ENV_VAR;
 /// Key of `~/.aidp/config.json` overriding the worktrees folder, after [`WORKTREE_ROOT_ENV_VAR`].
 pub const CONFIG_WORKTREE_ROOT_KEY: &str = "worktree_root";
 /// [`WORKTREE_ROOT_ENV_VAR`] value that forces `<vault>/Pipelines` and skips the config file (test runs).

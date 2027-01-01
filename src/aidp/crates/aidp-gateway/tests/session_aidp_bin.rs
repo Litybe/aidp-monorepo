@@ -9,15 +9,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aidp_core::DomainError;
-use aidp_gateway::aidp_bin::{AIDP_BIN_ENV, PATH_ENV};
-use aidp_gateway::bus::Bus;
+use aidp_core::domain_error::DomainError;
 use aidp_gateway::http::serve_on;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::aidp_bin::PATH_ENV;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
+use aidp_util::env::AIDP_BIN_ENV;
 use serde_json::{json, Value};
 
 const FIXTURE: &str = include_str!("fixtures/claude_session.jsonl");
@@ -199,7 +201,8 @@ fn embedded_session_uses_its_pinned_skill_and_helper_over_ambient_configuration(
         (AIDP_BIN_ENV, Some(MISSING_BINARY_NAME)),
     ]);
     let mut request = start_request(fixture.project_id.clone());
-    request.engine = Some(aidp_gateway::models::constants::engine::ENGINE_WORKFLOW.to_string());
+    request.engine =
+        Some(aidp_gateway_base::models::constants::engine::ENGINE_WORKFLOW.to_string());
     request.template_id = Some(PINNED_TEMPLATE.to_string());
     match fixture.manager.start(request).unwrap() {
         Launch::Started(record) => {

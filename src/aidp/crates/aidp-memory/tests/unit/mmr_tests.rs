@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::enums::Source;
-use crate::models::enums::Via;
+use crate::models::enums::source::Source;
+use crate::models::enums::via::Via;
 
 fn hit(id: &str, score: f64, text: &str) -> Hit {
     Hit {

@@ -3,7 +3,7 @@
 use crate::chunking::markdown::title_of_note;
 use crate::models::constants::knowledge::GLOSSARY_NOTE_TYPE;
 use crate::models::constants::markdown::TITLE_JOINER;
-use crate::models::enums::NoteStatus;
+use crate::models::enums::note_status::NoteStatus;
 use crate::models::knowledge_note::KnowledgeNote;
 use crate::models::note_frontmatter::NoteFrontmatter;
 use crate::models::raw_chunk::RawChunk;

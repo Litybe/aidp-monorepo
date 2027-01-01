@@ -8,7 +8,6 @@ pub const DEFAULT_RULE_NAME: &str = "default";
 pub const DEFAULT_MAX_UTILIZATION: f64 = 0.95;
 /// Minutes a provider stays out of the chain after a session ended on a quota error.
 pub const DEFAULT_COOLDOWN_MINUTES: u64 = 30;
-pub const MILLIS_PER_MINUTE: i64 = aidp_util::time::MILLIS_PER_MINUTE;
 /// Lowercase phrases any provider's quota or rate-limit error carries; a bare `quota` or `rate limit` is not one.
 pub const GENERIC_QUOTA_MARKERS: [&str; 10] = [
     "rate_limit_error",

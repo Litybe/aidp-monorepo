@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::session_checkpoints::{
+use aidp_gateway_base::models::constants::session_checkpoints::{
     BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT,
 };
 

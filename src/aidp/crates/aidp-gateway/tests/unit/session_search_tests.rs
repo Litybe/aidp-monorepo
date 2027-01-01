@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::SessionRecord;
+use aidp_gateway_base::models::session_record::SessionRecord;
 use serde_json::json;
 
 fn sample_projects() -> Vec<Project> {

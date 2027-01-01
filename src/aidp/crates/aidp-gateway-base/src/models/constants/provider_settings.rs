@@ -1,9 +1,7 @@
 //! Names, codes and messages of the provider settings routes.
 
-use aidp_core::models::enums::model_tier::ModelTier;
+use aidp_core::models::enums::ModelTier;
 
-/// Second path segment of the routes, after `settings`.
-pub const SEGMENT_PROVIDERS: &str = super::http_api::PROVIDERS_SEGMENT;
 /// Last segment of the routing preview route.
 pub const SEGMENT_ROUTE_PREVIEW: &str = "route-preview";
 /// Last segment of the voice setup route.
@@ -23,8 +21,7 @@ pub const SECRET_NAME_MARKERS: [&str; 7] =
 /// Whole `_`-separated words of an environment variable name that make it a secret (`PATH` is not).
 pub const SECRET_NAME_WORDS: [&str; 1] = ["PAT"];
 /// Role of a preview that names none.
-pub const DEFAULT_PREVIEW_ROLE: &str =
-    aidp_core::models::enums::agent_role::AgentRole::Executor.as_str();
+pub const DEFAULT_PREVIEW_ROLE: &str = aidp_core::models::enums::AgentRole::Executor.as_str();
 /// What a masked value or argument shows in a view sent to a non-loopback peer.
 pub const MASK: &str = "…";
 pub const MESSAGE_BLANK: &str = "must not be blank";

@@ -5,7 +5,6 @@ pub const CLAUDE_SETTINGS_FILES: [&str; 2] = ["settings.json", "settings.local.j
 pub const HERMES_CACHE_DIR: &str = "cache";
 pub const HERMES_SCHEMA_CACHE_FILE: &str = "mcp_schema_cache.json";
 pub const HERMES_ENV_FILE: &str = ".env";
-pub const KEY_SERVER_URL: &str = aidp_agents::models::constants::mcp::SERVER_URL_KEY;
 pub const KEY_ENABLED: &str = "enabled";
 pub const MAX_SKILL_DEPTH: usize = 4;
 pub const HOME_PREFIX: &str = "~";

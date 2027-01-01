@@ -1,5 +1,5 @@
-use crate::models::workspace_lock::WorkspaceLock;
 use crate::sessions::SessionManager;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
 use std::sync::Arc;
 
 /// The lock backed by the session manager's admission, so both sides exclude each other.

@@ -4,13 +4,14 @@
 use crate::doctor::actions::{checkout_for, run_in, ActionTarget};
 use crate::doctor::converge::{self, Git};
 use crate::doctor::preconditions;
-use crate::flows::facts;
-use crate::models::constants::doctor::{
-    FORBIDDEN_BRANCH_PREFIX, HARNESS_AUTHOR, HARNESS_BASE, HARNESS_REMOTE,
-    META_MERGE_COMMIT_PREFIX, PROTECTED_BRANCHES, REBUILD_BRANCH_PREFIX, REBUILD_MAX_COMMITS,
-};
 use crate::models::enums::DoctorActionResult;
-use crate::worktrees::worktree_path;
+use aidp_core::models::constants::git::ORIGIN_REMOTE as HARNESS_REMOTE;
+use aidp_gateway_base::models::constants::doctor::{
+    FORBIDDEN_BRANCH_PREFIX, HARNESS_AUTHOR, HARNESS_BASE, META_MERGE_COMMIT_PREFIX,
+    PROTECTED_BRANCHES, REBUILD_BRANCH_PREFIX, REBUILD_MAX_COMMITS,
+};
+use aidp_gateway_flows::flows::facts;
+use aidp_gateway_sessions::worktrees::worktree_path;
 use aidp_util::names::WORKTREES_DIR;
 use aidp_util::programs::GIT_PROGRAM;
 use aidp_util::time::millis_of;

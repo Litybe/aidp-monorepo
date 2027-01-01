@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 /// Where the daemon persists everything; resolved by `aidp_state` so CLI and daemon agree.
 pub fn state_dir() -> anyhow::Result<PathBuf> {
-    aidp_state::state_dir()
+    aidp_state::paths::state_dir()
 }
 
 /// The warning for a daemon serving `served` while a CLI process resolves `resolved`; `None` when
@@ -24,8 +24,6 @@ pub fn state_dir_mismatch_warning(
         served.display()
     ))
 }
-
-pub use aidp_core::skills::skill_root;
 
 /// "v7" for `.../ai-dev-pipeline-v7`, naming `/run-pipeline-<gen>`; a content-hash directory
 /// resolves to the installed command.

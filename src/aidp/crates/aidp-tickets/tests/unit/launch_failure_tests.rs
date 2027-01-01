@@ -1,4 +1,4 @@
-use super::LaunchFailure;
+use crate::models::enums::launch_failure::LaunchFailure;
 
 /// Every variant's `as_str` must equal the dispatcher's documented stable
 /// slug, unchanged across the daemon's state file, its HTTP API and the

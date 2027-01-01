@@ -3,7 +3,7 @@
 use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
 use crate::models::constants::embedding::{EMBED_BATCH, EMBED_MAX_CHARS, EMBED_MAX_EXTRA_SWEEPS};
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::model_chunks::ModelChunks;
 use crate::store::MemoryStore;
 use crate::vector_cache::vector_generation;

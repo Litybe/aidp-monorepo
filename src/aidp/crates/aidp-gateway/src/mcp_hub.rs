@@ -1,7 +1,6 @@
 //! The MCP hub of one session: which upstream servers are active, started on first use.
 
 use crate::mcp_hub_session::McpHubSession;
-use crate::mcp_hub_store::{server_denied, tool_denied};
 use crate::mcp_upstream::McpConnector;
 use crate::models::constants::mcp_hub::*;
 use crate::models::constants::mcp_servers::UNKNOWN_SERVER;
@@ -20,6 +19,7 @@ use crate::models::mcp_tools_page::McpToolsPage;
 use aidp_agents::models::constants::json_rpc::METHOD_INITIALIZE;
 use aidp_agents::models::constants::json_rpc::METHOD_TOOLS_CALL;
 use aidp_agents::models::constants::json_rpc::METHOD_TOOLS_LIST;
+use aidp_gateway_sessions::mcp_hub_store::{server_denied, tool_denied};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

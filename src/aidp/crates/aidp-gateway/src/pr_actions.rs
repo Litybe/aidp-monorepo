@@ -1,13 +1,14 @@
 //! Pull-request actions served by the daemon: ready, update-branch, merge and review threads.
 //! Each action invalidates the PR status cache and publishes a bus event.
 
-pub use crate::models::PrActionContext;
+use crate::models::PrActionContext;
 use crate::models::{
     ActionBody, MergeRequest, ReadyRequest, ThreadRepliedResult, ThreadReplyRequest,
-    ThreadsResolveRequest, ThreadsResolvedResult, TicketStatusEvent, UpdateBranchRequest,
+    ThreadsResolveRequest, ThreadsResolvedResult, UpdateBranchRequest,
 };
-use crate::prs::{handle_status, ticket_key_of_branch, PrRouteError};
 use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use aidp_gateway_base::models::ticket_status_event::TicketStatusEvent;
+use aidp_gateway_flows::prs::{handle_status, ticket_key_of_branch, PrRouteError};
 use aidp_integrations::models::enums::branch_fate::BranchFate;
 use aidp_integrations::models::enums::check_policy::CheckPolicy;
 use aidp_integrations::models::enums::thread_action::ThreadAction;

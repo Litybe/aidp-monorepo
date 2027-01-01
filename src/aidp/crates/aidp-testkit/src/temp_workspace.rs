@@ -7,7 +7,7 @@ use tempfile::TempDir;
 /// readable tags and random suffixes to aid in debugging concurrent tests
 /// and ensure uniqueness across processes.
 pub struct TempWorkspace {
-    isolated: Option<aidp_state::IsolatedState>,
+    isolated: Option<aidp_state::vault_binding::IsolatedState>,
     inner: TempDir,
 }
 
@@ -28,7 +28,7 @@ impl TempWorkspace {
             .unwrap_or_else(|e| {
                 panic!("Failed to create temp workspace with tag '{}': {}", tag, e)
             });
-        let isolated = aidp_state::IsolatedState::bind(inner.path()).ok();
+        let isolated = aidp_state::vault_binding::IsolatedState::bind(inner.path()).ok();
         TempWorkspace { isolated, inner }
     }
 
@@ -36,7 +36,7 @@ impl TempWorkspace {
     pub fn state_dir(&self) -> &Path {
         self.isolated
             .as_ref()
-            .map(aidp_state::IsolatedState::state_dir)
+            .map(aidp_state::vault_binding::IsolatedState::state_dir)
             .unwrap_or_else(|| self.inner.path())
     }
 
@@ -53,7 +53,7 @@ impl TempWorkspace {
 
 /// A temporary directory bound to its own state database, as `tempfile::TempDir` for tests that start runs.
 pub struct BoundTempDir {
-    _isolated: Option<aidp_state::IsolatedState>,
+    _isolated: Option<aidp_state::vault_binding::IsolatedState>,
     inner: TempDir,
 }
 
@@ -64,7 +64,7 @@ pub struct BoundTempDir {
 /// Panics if the temporary directory cannot be created.
 pub fn bound_tempdir() -> BoundTempDir {
     let inner = TempDir::new().expect("create a temporary directory");
-    let isolated = aidp_state::IsolatedState::bind(inner.path()).ok();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(inner.path()).ok();
     BoundTempDir {
         _isolated: isolated,
         inner,

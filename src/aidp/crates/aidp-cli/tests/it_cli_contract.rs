@@ -2,8 +2,8 @@
 //! bounded numbers, exclusive flags, NDJSON output and gate validation.
 
 use crate::common;
-use aidp_core::ExitStatus;
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::{aidp, aidp_with_fixture_skill, workspace, OutputViews};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,8 +26,8 @@ fn usage_code() -> Option<i32> {
     Some(ExitStatus::Usage.code() as i32)
 }
 
-fn init_git_repo(root: &Path) -> aidp_testkit::FakeGit {
-    let git = aidp_testkit::FakeGit::new();
+fn init_git_repo(root: &Path) -> aidp_testkit::fake_git::FakeGit {
+    let git = aidp_testkit::fake_git::FakeGit::new();
     git.seed(root, None, "main", &[]);
     git
 }
@@ -189,7 +189,8 @@ fn an_invalid_track_is_refused_before_any_write_and_a_valid_one_is_stored() {
         .contains("[possible values: quick, standard, deep, bug]"));
     let store = || {
         let database =
-            aidp_state::StateDb::shared(&aidp_state::db_path(&common::gateway_dir(&ws))).unwrap();
+            aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&common::gateway_dir(&ws)))
+                .unwrap();
         aidp_tickets::store::TicketStore::open_with(&vault, database).unwrap()
     };
     assert!(store().list(&Default::default()).unwrap().is_empty());
@@ -199,7 +200,10 @@ fn an_invalid_track_is_refused_before_any_write_and_a_valid_one_is_stored() {
     assert!(accepted.status.success(), "{}", accepted.stderr_text());
     let tickets = store().list(&Default::default()).unwrap();
     assert_eq!(tickets.len(), 1);
-    assert_eq!(tickets[0].track, Some(aidp_tickets::Track::Deep));
+    assert_eq!(
+        tickets[0].track,
+        Some(aidp_tickets::models::track::Track::Deep)
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::commands::mcp::stdio::LineHandler;
-use aidp_memory::CodeNode;
+use aidp_memory::models::code_node::CodeNode;
 use std::sync::Mutex;
 
 const INITIALIZE: &str =

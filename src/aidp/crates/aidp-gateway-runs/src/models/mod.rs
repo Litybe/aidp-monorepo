@@ -1,8 +1,6 @@
 //! The models of the native run layer, over those of the layer below.
 
-pub use aidp_gateway_sessions::models::*;
-
-pub mod agent_job_machine_state;
+pub(crate) mod agent_job_machine_state;
 pub mod agent_job_record;
 pub mod awaited_session;
 pub mod constants;
@@ -16,7 +14,7 @@ pub mod native_run_accepted;
 pub mod native_run_event;
 pub mod native_run_started;
 pub mod native_runs_list;
-pub mod native_stage_machine_state;
+pub(crate) mod native_stage_machine_state;
 pub mod plan_slot_state;
 pub mod reply_status;
 pub mod scope_baseline;

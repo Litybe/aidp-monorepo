@@ -2,7 +2,7 @@
 //! templates of the tree it was built in.
 
 use aidp_cli::embedded::{execute_embedded_with, EmbeddedPorts};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const SKILL_ENV: &str = "AIDP_SKILL_ROOT";
 const BACKSLASH: char = '\\';

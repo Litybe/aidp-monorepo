@@ -7,14 +7,14 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 thread_local! {
-    static SCRATCH_DIRS: RefCell<Vec<(TempDir, Option<aidp_state::IsolatedState>)>> = const { RefCell::new(Vec::new()) };
+    static SCRATCH_DIRS: RefCell<Vec<(TempDir, Option<aidp_state::vault_binding::IsolatedState>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A fresh temporary directory owned by the current test thread and removed when the test ends.
 pub fn scratch_dir() -> PathBuf {
     let dir = TempDir::new().unwrap();
     let path = dir.path().to_path_buf();
-    let isolated = aidp_state::IsolatedState::bind(&path).ok();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(&path).ok();
     SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().push((dir, isolated)));
     path
 }
@@ -33,7 +33,7 @@ stages:
 "#;
 
 /// A vault + a git-backed workspace, the shape v7 actually runs in.
-pub fn vault_fixture() -> (PathBuf, PathBuf, aidp_core::vault::Vault) {
+pub fn vault_fixture() -> (PathBuf, PathBuf, aidp_core::models::vault::Vault) {
     let root = scratch_dir();
     let vault_root = root.join("AIDP");
     std::fs::create_dir_all(vault_root.join(".obsidian")).unwrap();
@@ -44,9 +44,9 @@ pub fn vault_fixture() -> (PathBuf, PathBuf, aidp_core::vault::Vault) {
         "[remote \"origin\"]\n\turl = git@github.com:org/cheat-alerts-service.git\n",
     )
     .unwrap();
-    let vault = aidp_core::vault::Vault {
+    let vault = aidp_core::models::vault::Vault {
         root: vault_root,
-        source: aidp_core::vault::VaultSource::Flag,
+        source: aidp_core::models::vault::VaultSource::Flag,
         ambiguity: None,
     };
     (root, ws, vault)

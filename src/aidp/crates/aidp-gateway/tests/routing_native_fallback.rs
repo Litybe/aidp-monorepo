@@ -10,25 +10,24 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aidp_agents::{
-    AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
-    RateWindowSignal,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentEvent, AgentProvider, Capabilities, ProvidersConfig, RateWindowSignal,
 };
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::registry::AlwaysAllow;
-use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::LocalLock;
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::routing::{cooldowns_file, decisions_file, load_cooldowns};
-use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::routing::{cooldowns_file, decisions_file, load_cooldowns};
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::models::fake_script::FakeScript;
 use aidp_testkit::wait::holds_within;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use fake_provider::{Behaviour, ScriptedProvider};
 use serde_json::Value;
 
@@ -107,7 +106,7 @@ impl AgentProvider for FailingProvider {
                 duration_ms: None,
             })
             .exit_code(1);
-        FakeProvider::new(script).start(spec)
+        aidp_testkit::FakeProvider::new(script).start(spec)
     }
 }
 
@@ -238,7 +237,7 @@ fn a_stage_that_ends_on_a_quota_error_relaunches_once_on_the_next_provider() {
     assert_eq!(setup.fallback.count(STAGE), 1);
     assert_eq!(view.stage(STAGE).unwrap().attempts, 2);
 
-    let now = aidp_gateway::time::now_ms();
+    let now = aidp_gateway_base::time::now_ms();
     let cooldowns = load_cooldowns(&setup.state_dir, now);
     assert!(cooldowns[EXHAUSTED] > now + 20 * MINUTE_MS);
 
@@ -324,7 +323,9 @@ fn a_pinned_stage_is_not_relaunched_on_a_quota_error() {
         .as_deref()
         .unwrap()
         .contains("relaunched"));
-    assert!(load_cooldowns(&setup.state_dir, aidp_gateway::time::now_ms()).contains_key(EXHAUSTED));
+    assert!(
+        load_cooldowns(&setup.state_dir, aidp_gateway_base::time::now_ms()).contains_key(EXHAUSTED)
+    );
 }
 
 /// New: an `auto` stage that fails for another reason is not relaunched and starts no cooldown.
@@ -421,7 +422,7 @@ fn the_repair_of_a_stage_that_fell_back_resumes_its_session() {
         Some(RateWindowSignal {
             name: MONTHLY_WINDOW.to_string(),
             utilization: 1.0,
-            resets_at_ms: aidp_gateway::time::now_ms() + MINUTE_MS,
+            resets_at_ms: aidp_gateway_base::time::now_ms() + MINUTE_MS,
         }),
     );
     let request = StartNativeRun {

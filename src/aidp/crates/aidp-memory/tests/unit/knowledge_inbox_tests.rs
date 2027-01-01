@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::constants::knowledge_proposals::KEY_SOURCE;
-use crate::models::enums::ProposalOutcome;
+use crate::models::enums::proposal_outcome::ProposalOutcome;
 
 const REPO: &str = "Mini";
 const TODAY: &str = "2026-11-11";

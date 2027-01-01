@@ -1,11 +1,11 @@
 //! Fingerprint store of pull request attention events, persisted in `pr-attention.json`.
 
-use crate::json_store::JsonStore;
 use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::pr_attention_file::PrAttentionFile;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::models::pr_signals::PrSignals;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use aidp_integrations::models::squad_prs::SquadPrs;
 use aidp_integrations::squad::lane::pr_key;
 use aidp_util::sync::lock;

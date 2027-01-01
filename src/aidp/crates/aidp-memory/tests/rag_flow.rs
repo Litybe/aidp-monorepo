@@ -1,9 +1,21 @@
-use aidp_memory::models::enums::Via;
+use aidp_memory::models::enums::via::Via;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::{
-    pack, render_markdown, Bm25Retriever, ContextRequest, IndexOptions, Indexer, MemoryKind,
-    MemoryManager, MemoryStatus, MemoryStore, NewMemory, ProjectRef, Retriever, Route, SearchQuery,
-    Source,
+    indexer::Indexer,
+    manager::MemoryManager,
+    models::{
+        context_request::ContextRequest,
+        enums::{
+            memory_kind::MemoryKind, memory_status::MemoryStatus, route::Route, source::Source,
+        },
+        index_options::IndexOptions,
+        new_memory::NewMemory,
+        project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    pack::{pack, render_markdown},
+    retriever::{Bm25Retriever, Retriever},
+    store::MemoryStore,
 };
 use aidp_testkit::copy_tree::copy_tree;
 use std::path::Path;

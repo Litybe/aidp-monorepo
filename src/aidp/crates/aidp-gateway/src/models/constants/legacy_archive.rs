@@ -16,9 +16,6 @@ pub const VAULT_INDEX_PREFIX: &str = "vault-index.sqlite";
 pub const NATIVE_RUNS_DIR: &str = "native-runs";
 /// Legacy native run index file.
 pub const NATIVE_RUNS_INDEX_FILE: &str = "index.json";
-/// Legacy dispatcher state file of the state directory.
-pub const DISPATCHER_FILE: &str =
-    aidp_tickets::models::constants::state_keys::LEGACY_DISPATCHER_FILE;
 /// `meta` row of the dispatcher state.
 pub const META_DISPATCHER_STATE: &str = "dispatcher_state";
 /// Extension of the legacy session records.

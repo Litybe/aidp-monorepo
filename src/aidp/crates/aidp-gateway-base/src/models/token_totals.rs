@@ -11,8 +11,8 @@ pub struct TokenTotals {
     pub cache_create: u64,
 }
 
-impl From<aidp_agents::TokenUsage> for TokenTotals {
-    fn from(usage: aidp_agents::TokenUsage) -> Self {
+impl From<aidp_agents::models::token_usage::TokenUsage> for TokenTotals {
+    fn from(usage: aidp_agents::models::token_usage::TokenUsage) -> Self {
         Self {
             input: usage.input,
             output: usage.output,
@@ -40,8 +40,8 @@ impl TokenTotals {
     }
 
     /// The same counters in the provider contract's type.
-    pub fn to_agent(&self) -> aidp_agents::TokenUsage {
-        aidp_agents::TokenUsage {
+    pub fn to_agent(&self) -> aidp_agents::models::token_usage::TokenUsage {
+        aidp_agents::models::token_usage::TokenUsage {
             input: self.input,
             output: self.output,
             cache_creation: self.cache_create,

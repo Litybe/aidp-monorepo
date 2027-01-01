@@ -1,5 +1,6 @@
-use crate::models::constants::settings_programs::{PROGRAM_GH, PROGRAM_GIT, PROGRAM_POWERSHELL};
+use crate::models::constants::settings_programs::PROGRAM_POWERSHELL;
 use crate::settings::trimmed_or;
+use aidp_util::programs::{GH_PROGRAM as PROGRAM_GH, GIT_PROGRAM as PROGRAM_GIT};
 use serde::{Deserialize, Serialize};
 
 /// `programs:` section: the executables the tools launch.

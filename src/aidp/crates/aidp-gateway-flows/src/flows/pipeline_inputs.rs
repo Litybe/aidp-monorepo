@@ -2,14 +2,17 @@
 //! the branch, then the step's `with`, then the ticket key as `feature`.
 
 use super::registry::with_as_object;
-use crate::models::constants::flow_inputs::{
-    INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_PUBLISH, INPUT_ROUTE, INPUT_TRACK,
-    PROMPT_SEPARATOR, PUBLISH_BY_HOST, WITH_REPORT_FROM,
-};
 use crate::models::ticket_snapshot::TicketSnapshot;
+use aidp_core::models::constants::run_inputs::{
+    INPUT_FEATURE, INPUT_PROMPT, INPUT_ROUTE, INPUT_TRACK,
+};
 use aidp_flows::model::PUBLISH_BLOCK;
-use aidp_flows::{FlowState, OUTPUT_REPORT};
+use aidp_flows::{machine::OUTPUT_REPORT, FlowState};
+use aidp_gateway_base::models::constants::flow_inputs::{
+    INPUT_PUBLISH, PROMPT_SEPARATOR, PUBLISH_BY_HOST, WITH_REPORT_FROM,
+};
 use aidp_tickets::model::Source;
+use aidp_tickets::plan::ISSUE_INPUT as INPUT_ISSUE;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -92,7 +95,7 @@ fn issue_number(state: &FlowState) -> String {
 pub fn ticket_key(state: &FlowState) -> &str {
     state
         .ticket
-        .get(crate::models::constants::flow_execution::TICKET_KEY)
+        .get(aidp_gateway_base::models::constants::flow_execution::TICKET_KEY)
         .and_then(Value::as_str)
         .unwrap_or(&state.key)
 }

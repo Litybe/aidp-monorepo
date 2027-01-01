@@ -6,7 +6,7 @@ use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
 use crate::models::constants::embedding::{EMBED_MAX_CHARS, RRF_K, VECTOR_CANDIDATE_FACTOR};
 use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES};
-use crate::models::enums::Via;
+use crate::models::enums::via::Via;
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::{

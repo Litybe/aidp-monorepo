@@ -7,7 +7,7 @@ use crate::models::constants::sql::{
     SELECT_TICKET, SELECT_TICKETS, SELECT_TICKET_HOT, TICKET_HOT_COLUMNS, UPSERT_TICKET_COLD,
 };
 use crate::models::list_filter::ListFilter;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use anyhow::Context;
 use rusqlite::types::Value;
 use rusqlite::{params_from_iter, Connection, OptionalExtension};

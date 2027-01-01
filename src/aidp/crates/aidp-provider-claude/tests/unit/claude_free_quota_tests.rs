@@ -6,8 +6,8 @@ use aidp_agents::{AgentProvider, ProviderEntry};
 use serde_json::json;
 
 use super::map_free_usage;
-use crate::claude_provider::ClaudeCodeProvider;
 use crate::models::constants::claude_quota::ERROR_NO_KEY;
+use crate::models::ClaudeCodeProvider;
 
 #[test]
 fn free_usage_maps_month_totals_and_unlimited_caps() {

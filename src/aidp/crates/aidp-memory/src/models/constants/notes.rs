@@ -1,4 +1,4 @@
-use crate::models::enums::MemoryKind;
+use crate::models::enums::memory_kind::MemoryKind;
 
 /// Folder of the notes with no route.
 pub const NO_ROUTE_DIR: &str = "general";

@@ -2,8 +2,8 @@
 
 use super::db::{create, update_state};
 use super::layout::ticket_segment;
+use super::stage_dir_of;
 use super::system_ports::SystemPorts;
-use super::{stage_dir_of, RunState, StageState, StageStatus};
 use crate::clock::SystemClock;
 use crate::git::GitCli;
 use crate::id::{IdGen, SystemIdGen};
@@ -11,11 +11,12 @@ use crate::models::constants::messages::UNKNOWN_REFUSAL;
 use crate::models::constants::stack as stack_const;
 use crate::models::enums::run_mode::RunMode;
 use crate::models::enums::Stack;
+use crate::models::no_usage::NoUsage;
+use crate::models::pipeline::Stage;
 use crate::models::run_state::RunPorts;
+use crate::models::run_state::{RunState, StageState, StageStatus};
 use crate::pipeline;
-use crate::pipeline::Stage;
 use crate::stack;
-use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -26,7 +27,7 @@ pub fn new_run_id() -> String {
 /// A declared [`stack_const::INPUT`] left at [`stack_const::AUTO`] becomes the stack
 /// [`stack::detect`] finds in the workspace, before `skills_by` reads it.
 fn resolve_auto_stack(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     inputs: &mut BTreeMap<String, serde_json::Value>,
     workspace_root: &Path,
 ) -> anyhow::Result<()> {
@@ -53,7 +54,7 @@ fn resolve_auto_stack(
 /// A declared [`stack_const::INPUT`] that has no default and was left out becomes the
 /// stack [`stack::detect_project`] finds in the workspace, when the pipeline allows it.
 fn fill_missing_stack(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     inputs: &mut BTreeMap<String, serde_json::Value>,
     workspace_root: &Path,
 ) {
@@ -79,7 +80,7 @@ fn fill_missing_stack(
 
 /// Refuses a declared [`stack_const::INPUT`] whose resolved value is [`stack_const::UNKNOWN`].
 fn refuse_unknown_stack(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     inputs: &BTreeMap<String, serde_json::Value>,
 ) -> anyhow::Result<()> {
     let is_unknown = pipe.inputs.contains_key(stack_const::INPUT)
@@ -109,7 +110,7 @@ pub fn init(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
 ) -> anyhow::Result<RunState> {
     let system = SystemPorts::default();
     let runner = crate::host_runner::current();
@@ -122,7 +123,7 @@ pub fn init_with(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     ports: &RunPorts,
 ) -> anyhow::Result<RunState> {
     init_with_mode(pipeline_path, workspace_root, inputs, vault, ports, None)
@@ -133,7 +134,7 @@ pub fn init_with_mode(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     ports: &RunPorts,
     mode: Option<RunMode>,
 ) -> anyhow::Result<RunState> {
@@ -284,7 +285,10 @@ pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     let has_feature_writer = pipeline::flat_stages(&pipe).into_iter().any(|s| {
         matches!(
             s.knowledge_layer(),
-            Some(pipeline::KnowledgeLayer::Feature | pipeline::KnowledgeLayer::All)
+            Some(
+                crate::models::pipeline::KnowledgeLayer::Feature
+                    | crate::models::pipeline::KnowledgeLayer::All
+            )
         )
     });
     if has_feature_writer {

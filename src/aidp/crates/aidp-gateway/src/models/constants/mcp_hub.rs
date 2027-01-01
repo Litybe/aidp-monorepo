@@ -17,14 +17,10 @@ pub const MAX_TOOL_PAGES: usize = 50;
 /// Past this many tools, a listing without query leaves the schemas out.
 pub const MAX_SCHEMAS: usize = 20;
 
-/// Arguments that start the hub itself: offered under its own name only.
-pub const HUB_ARGS: [&str; 2] = aidp_gateway_sessions::models::constants::mcp_hub::SUBCOMMAND_ARGS;
-
 pub const ACCEPT_BOTH: &str = "application/json, text/event-stream";
 pub const HEADER_SESSION: &str = "Mcp-Session-Id";
 pub const SSE_DATA_PREFIX: &str = "data:";
 
-pub use aidp_gateway_sessions::models::constants::mcp_hub::SERVER_NAME as HUB_SERVER;
 pub const HUB_DISABLED: &str = "the MCP hub is disabled for this session";
 pub const INACTIVE_SERVER: &str = "MCP server not active (call mcp_enable first)";
 pub const MISSING_VARIABLE: &str = "undefined variable";
@@ -38,7 +34,6 @@ pub const MCP_HUB_SEGMENT: &str = "mcp-hub";
 pub const DENIED_SERVER: &str = "MCP server forbidden in this session";
 pub const DENIED_TOOL: &str = "MCP tool forbidden in this session";
 pub const INVALID_LIST: &str = "enabled (list of server names) is required";
-pub use aidp_gateway_sessions::models::constants::mcp_hub::UNITY_SERVER;
 pub const WORKFLOWS_SEGMENT: &str = "workflows";
 pub const UNKNOWN_WORKFLOW: &str = "unknown workflow";
 pub const NO_SKILL_ROOT: &str = "the skill root is not configured";

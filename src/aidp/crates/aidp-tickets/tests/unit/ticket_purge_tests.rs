@@ -3,13 +3,13 @@ use crate::ledger;
 use crate::model::Actor;
 use crate::model::Status;
 use crate::models::event::Event;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use aidp_core::Format;
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]
 mod test_support;
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use test_support::{seed_exact, ticket as shared_ticket, SEED_BODY};
 
 const SERVICE_A: &str = "svc";

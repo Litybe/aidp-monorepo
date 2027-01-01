@@ -1,4 +1,4 @@
-use aidp_memory::GraphAction;
+use aidp_memory::models::enums::graph_action::GraphAction;
 use serde::Deserialize;
 
 /// The arguments of the `code_graph` tool.

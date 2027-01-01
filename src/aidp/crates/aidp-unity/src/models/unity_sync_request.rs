@@ -1,5 +1,5 @@
 use super::constants::sync::{DEFAULT_BASE_BRANCH, DEFAULT_REFRESH_TIMEOUT_SECONDS};
-use super::enums::UnitySyncMode;
+use crate::UnitySyncMode;
 use std::path::PathBuf;
 
 /// What `sync_project` needs: the checkout, the mode, the target ref and the base branch.

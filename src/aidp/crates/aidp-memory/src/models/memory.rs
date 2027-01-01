@@ -1,4 +1,4 @@
-use crate::models::enums::{MemoryKind, MemoryStatus};
+use crate::models::enums::{memory_kind::MemoryKind, memory_status::MemoryStatus};
 use crate::models::memory_ref::MemoryRef;
 use crate::models::memory_scope::MemoryScope;
 use serde::{Deserialize, Serialize};

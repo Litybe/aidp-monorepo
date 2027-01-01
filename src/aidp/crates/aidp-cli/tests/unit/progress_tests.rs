@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::payload::Payload;
-use aidp_core::run::StageState;
+use aidp_core::models::run_state::StageState;
 
 fn state_with(stages: &[(&str, StageStatus, Option<u64>)]) -> RunState {
     let mut run_state: RunState = serde_json::from_value(serde_json::json!({

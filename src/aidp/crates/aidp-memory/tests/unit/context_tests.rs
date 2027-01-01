@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::{MemoryKind, MemoryStatus, Route};
+use crate::models::enums::{memory_kind::MemoryKind, memory_status::MemoryStatus, route::Route};
 use crate::models::new_memory::NewMemory;
 use crate::retriever::Bm25Retriever;
 use crate::store::MemoryStore;

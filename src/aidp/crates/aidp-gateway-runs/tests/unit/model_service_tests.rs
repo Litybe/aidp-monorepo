@@ -1,7 +1,7 @@
 use super::*;
 use aidp_testkit::fake_embedder::{FakeEmbedder, FAKE_MODEL};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::{holds_within, wait_until};
-use aidp_testkit::TempWorkspace;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};

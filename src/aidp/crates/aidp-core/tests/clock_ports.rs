@@ -1,10 +1,11 @@
 use aidp_core::clock::FixedClock;
 use aidp_core::findings::{merge_with, MergeInput};
 use aidp_core::kg::{ensure_with, KnowledgeGraphSettings, KnowledgeGraphStatus, Refresh};
-use aidp_core::process_runner::{
-    ProcessRunner, ProcessSpec, ScriptedOutput, ScriptedProcessRunner,
+use aidp_core::{
+    models::process::{ProcessSpec, ScriptedOutput},
+    process_runner::{ProcessRunner, ScriptedProcessRunner},
 };
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::PathBuf;
 
 /// Environment variable that overrides the graphify binary lookup.

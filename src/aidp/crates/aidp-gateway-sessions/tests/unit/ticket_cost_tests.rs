@@ -1,5 +1,5 @@
 use super::*;
-use crate::sessions::RateLimitWindow;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use serde_json::json;
 
 const TICKET: &str = "GH-12";
@@ -202,30 +202,6 @@ fn a_tiny_window_share_reads_less_than_one_percent() {
         ..TokenTotals::default()
     };
     assert!(footer(&tokens, Some(0.002)).ends_with(", <1 % de la fenêtre 5 h"));
-}
-
-#[test]
-fn run_footer_sums_the_stage_rows() {
-    let rows = vec![
-        StageRow {
-            stage: "a".into(),
-            tokens: TokenTotals {
-                input: 500_000,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-        StageRow {
-            stage: "b".into(),
-            tokens: TokenTotals {
-                output: 700_000,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    ];
-    assert!(run_footer(&rows, None)
-        .starts_with("Coût : 1,2 M tokens (in 0,5 M / out 0,7 M / cache 0,0 M)"));
 }
 
 #[test]

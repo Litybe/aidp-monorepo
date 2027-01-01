@@ -1,5 +1,5 @@
 use super::GatewayHttpError;
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 fn kind_of(status: u16, code: &str) -> ErrorKind {
     GatewayHttpError {

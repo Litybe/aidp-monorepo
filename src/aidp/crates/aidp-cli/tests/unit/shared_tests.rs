@@ -1,6 +1,9 @@
 use super::*;
 use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
-use aidp_core::process_runner::{ScriptedOutput, ScriptedProcessRunner, SpawnedChild};
+use aidp_core::{
+    models::process::ScriptedOutput,
+    process_runner::{ScriptedProcessRunner, SpawnedChild},
+};
 use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_util::names::GEMINI_DIR;
 use std::io::Read;

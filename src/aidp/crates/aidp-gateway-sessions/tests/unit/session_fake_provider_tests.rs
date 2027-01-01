@@ -2,17 +2,19 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::bus::Bus;
-use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{AgentSpec, ProviderEntry, ProvidersConfig, RateWindowSignal, RouteRequest};
+use crate::sessions::SessionManager;
+use aidp_agents::{
+    models::agent_spec::AgentSpec, ProviderEntry, ProvidersConfig, RateWindowSignal, RouteRequest,
+};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_provider_claude::models::claude_stream_normalizer::ClaudeStreamNormalizer;
+use aidp_testkit::models::fake_script::FakeScript;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::TempWorkspace;
 use aidp_tickets::budget::BudgetStats;
 use aidp_tickets::config::BudgetConfig;
 use serde_json::Value;
@@ -191,7 +193,7 @@ fn fake_provider_session_matches_the_builtin_provider_events() {
     let builtin = harness("session_fake_provider_builtin", |manager| manager);
     let (_, builtin_events) = run_session(&builtin);
 
-    let provider = Arc::new(FakeProvider::new(fake_script()));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(fake_script()));
     let fake = harness("session_fake_provider_fake", |manager| {
         let config = ProvidersConfig {
             default: Some(FAKE_PROVIDER_ID.to_string()),
@@ -248,7 +250,7 @@ fn tiered_config(default: Option<&str>) -> ProvidersConfig {
 /// A configured tier resolves to the configured model of the default provider.
 #[test]
 fn configured_tier_maps_to_the_configured_model() {
-    let provider = Arc::new(FakeProvider::new(fake_script()));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(fake_script()));
     let tiered = harness("session_provider_tier", |manager| {
         manager
             .with_provider(FAKE_PROVIDER_ID, provider.clone())
@@ -267,7 +269,7 @@ fn configured_tier_maps_to_the_configured_model() {
 /// The launch override selects the provider although the config default is another one.
 #[test]
 fn launch_override_selects_the_provider() {
-    let provider = Arc::new(FakeProvider::new(fake_script()));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(fake_script()));
     let overridden = harness("session_provider_override", |manager| {
         manager
             .with_provider(FAKE_PROVIDER_ID, provider.clone())
@@ -306,14 +308,19 @@ fn a_provider_held_by_the_budget_is_left_by_new_autonomous_launches_only() {
     ];
     let held = harness("session_provider_budget_hold", |manager| {
         manager
-            .with_provider(FAKE_PROVIDER_ID, Arc::new(FakeProvider::new(fake_script())))
+            .with_provider(
+                FAKE_PROVIDER_ID,
+                Arc::new(aidp_testkit::FakeProvider::new(fake_script())),
+            )
             .with_provider(
                 FALLBACK_PROVIDER_ID,
-                Arc::new(FakeProvider::new(fake_script()).with_id(FALLBACK_PROVIDER_ID)),
+                Arc::new(
+                    aidp_testkit::FakeProvider::new(fake_script()).with_id(FALLBACK_PROVIDER_ID),
+                ),
             )
             .with_providers_config(config)
     });
-    let now = crate::time::now_ms();
+    let now = aidp_gateway_base::time::now_ms();
     held.manager.note_provider_monthly_cap(
         FAKE_PROVIDER_ID,
         Some(RateWindowSignal {
@@ -388,7 +395,7 @@ fn holding_manager(name: &str) -> (Arc<SessionManager>, Vec<String>, TempWorkspa
             projects.add(dir.to_str().unwrap()).id
         })
         .collect();
-    let provider = Arc::new(FakeProvider::new(
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(
         FakeScript::new().delay(HOLD).exit_code(0),
     ));
     let config = ProvidersConfig {
@@ -603,8 +610,10 @@ fn a_queued_auto_launch_is_routed_when_it_starts() {
     let providers: Vec<_> = [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]
         .into_iter()
         .map(|id| {
-            let provider =
-                Arc::new(FakeProvider::new(FakeScript::new().delay(HOLD).exit_code(0)).with_id(id));
+            let provider = Arc::new(
+                aidp_testkit::FakeProvider::new(FakeScript::new().delay(HOLD).exit_code(0))
+                    .with_id(id),
+            );
             manager.clone().with_provider(id, provider.clone());
             provider
         })

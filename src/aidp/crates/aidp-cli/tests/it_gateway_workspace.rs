@@ -1,7 +1,7 @@
 //! `aidp gateway start --workspace` is validated by clap before any daemon call.
 
 use crate::common;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use common::{aidp, workspace};
 
 const UNREACHABLE_DAEMON: &str = "http://127.0.0.1:1";

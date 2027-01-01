@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 fn note(slug: &str, updated: Option<&str>) -> FeatureNote {
     FeatureNote {

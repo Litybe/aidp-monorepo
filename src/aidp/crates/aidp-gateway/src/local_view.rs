@@ -2,21 +2,22 @@
 //! token URL, `GET /api/local-view/:token/*path` serves the files under that file's directory.
 
 use crate::app_state::App;
-use crate::models::constants::http_status::{
-    STATUS_BAD_REQUEST, STATUS_FORBIDDEN, STATUS_NOT_FOUND, STATUS_OK, STATUS_TOO_LARGE,
-    STATUS_UNSUPPORTED,
-};
 use crate::models::constants::local_view::*;
-use crate::models::constants::static_ui::{CACHE_REVALIDATE, SEGMENT_SEPARATOR};
 use crate::models::local_view_request::LocalViewRequest;
 use crate::models::local_view_response::LocalViewResponse;
 use crate::models::static_file::StaticFile;
 use crate::run_files::{content_type_of, RunFilesReply, MAX_FILE_BYTES};
-use crate::session_images::{guard_path, Refusal};
 use crate::session_text_files::is_denied_name;
 use crate::static_ui::decode_segments;
 use aidp_gateway_base::models::constants::http_api::NO_FILE;
 use aidp_gateway_base::models::constants::http_api::TOO_LARGE;
+use aidp_gateway_base::models::constants::http_status::{
+    STATUS_BAD_REQUEST, STATUS_FORBIDDEN, STATUS_NOT_FOUND, STATUS_OK, STATUS_TOO_LARGE,
+    STATUS_UNSUPPORTED,
+};
+use aidp_gateway_base::models::constants::local_view::URL_PREFIX;
+use aidp_gateway_base::models::constants::static_ui::{CACHE_REVALIDATE, SEGMENT_SEPARATOR};
+use aidp_gateway_sessions::session_images::{guard_path, Refusal};
 use aidp_util::url::encode_segment;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
@@ -54,7 +55,10 @@ fn allowed_roots(app: &App) -> Vec<PathBuf> {
         .iter()
         .map(|project| PathBuf::from(&project.path))
         .collect();
-    crate::workspace_resolver::image_base_roots(&project_paths, app.vault_root.as_deref())
+    aidp_gateway_sessions::workspace_resolver::image_base_roots(
+        &project_paths,
+        app.vault_root.as_deref(),
+    )
 }
 
 /// Registers the directory of the viewable file `body` names and answers its URL.

@@ -11,38 +11,41 @@ use aidp_agents::ProvidersConfig;
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_flows::{FlowDef, FlowState, FlowStatus};
-use aidp_gateway::bus::Bus;
 use aidp_gateway::doctor::actions::{execute, ActionTarget};
 use aidp_gateway::doctor::ports::{
     DoctorRuns, HarnessRepos, NativeDoctorRuns, NoUnityModals, UnityModals,
 };
 use aidp_gateway::doctor::{Doctor, DoctorDeps};
-use aidp_gateway::flows::executor::Ports;
-use aidp_gateway::flows::lock::SessionLock;
-use aidp_gateway::flows::registry::{AlwaysAllow, ManagerSessions, Registry};
-use aidp_gateway::flows::{FlowEngine, FlowEngineConfig};
-use aidp_gateway::launcher::RunLauncher;
-use aidp_gateway::models::constants::doctor::{
-    DIAGNOSIS_FILE, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
-};
 use aidp_gateway::models::enums::{
     DoctorAction, DoctorActionResult, DoctorIncidentStatus, DoctorTrigger,
 };
-use aidp_gateway::models::flow_execution_policy::FlowExecutionPolicy;
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::{
-    DoctorActionOutcome, DoctorCandidate, DoctorDiagnosis, DoctorIncident, LocalLock,
-    TicketFlowRequest,
+use aidp_gateway::models::{DoctorActionOutcome, DoctorCandidate, DoctorDiagnosis, DoctorIncident};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::constants::doctor::{
+    DIAGNOSIS_FILE, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
 };
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::flow_execution_policy::FlowExecutionPolicy;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::{local_lock::LocalLock, ticket_flow_request::TicketFlowRequest};
+use aidp_gateway_flows::flows::registry::{ManagerSessions, Registry};
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::models::Ports;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::models::session_lock::SessionLock;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::scripted_child::ScriptedChild;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use aidp_tickets::config::DoctorConfig;
 use serde_json::{json, Value};
 use tiny_http::Method;
@@ -372,7 +375,7 @@ impl DoctorRuns for ExtraRuns {
         self.inner.revision(run_id)
     }
 
-    fn list_unsettled(&self) -> aidp_gateway::models::unsettled_runs::UnsettledRuns {
+    fn list_unsettled(&self) -> aidp_gateway_base::models::unsettled_runs::UnsettledRuns {
         let mut found = self.inner.list_unsettled();
         for view in self.extra.lock().unwrap().iter().cloned() {
             if view.status.is_terminal() {
@@ -1202,7 +1205,7 @@ fn an_idle_doctor_pass_reads_the_indexes_and_writes_nothing() {
     let world = world("doctor-idle", Investigation::Broken);
     let database = world.engine.executor().store().database().unwrap();
     world.doctor.tick();
-    let before_files = aidp_testkit::tree_stamps(world.root.path());
+    let before_files = aidp_testkit::snapshot_tree::tree_stamps(world.root.path());
     let before = database.io_counts();
 
     world.doctor.tick();
@@ -1211,7 +1214,7 @@ fn an_idle_doctor_pass_reads_the_indexes_and_writes_nothing() {
     assert_eq!(after.1, before.1, "no write");
     assert!(after.0 - before.0 <= 2, "{} reads", after.0 - before.0);
     let mut files_before = before_files;
-    let mut files_after = aidp_testkit::tree_stamps(world.root.path());
+    let mut files_after = aidp_testkit::snapshot_tree::tree_stamps(world.root.path());
     files_before.retain(|name, _| !name.contains("state.db"));
     files_after.retain(|name, _| !name.contains("state.db"));
     assert_eq!(files_after, files_before);
@@ -1226,8 +1229,7 @@ fn an_offline_daemon_does_not_launch_the_investigation() {
     world.start();
     world.wait_flow(FlowStatus::Failed);
 
-    let _offline =
-        aidp_testkit::EnvGuard::set(aidp_core::models::constants::offline::OFFLINE_ENV, "1");
+    let _offline = aidp_testkit::env_guard::EnvGuard::set(aidp_util::env::OFFLINE_ENV, "1");
     world.doctor.tick();
 
     let incident = world.incident();

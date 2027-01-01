@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aidp_testkit::exit_status::exit_status;
-use aidp_testkit::FakeGit;
+use aidp_testkit::fake_git::FakeGit;
 
-use crate::models::worktree_create_request::WorktreeCreateRequest;
 use crate::worktrees::{
     create_branch_worktree, ensure, ensure_pr_worktree, ensure_scratch, existing_for_branch,
     list_branches, modified_count, release_branch_worktree, release_scratch, remove,
     remove_with_merged_oid, sweep_merged_branches, RemoveError, WIP_REF_PREFIX,
 };
+use aidp_gateway_base::models::worktree_create_request::WorktreeCreateRequest;
 
 const KEY: &str = "LOC-1";
 const REPO: &str = "repo";
@@ -313,7 +313,7 @@ struct LockedRunner<'a> {
 impl aidp_core::process_runner::ProcessRunner for LockedRunner<'_> {
     fn output(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<std::process::Output> {
         use std::sync::atomic::Ordering;
         let is_add = spec.args.iter().any(|arg| arg == "worktree")
@@ -334,7 +334,7 @@ impl aidp_core::process_runner::ProcessRunner for LockedRunner<'_> {
 
     fn spawn(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         self.git.spawn(spec)
     }
@@ -419,7 +419,7 @@ struct RecordingRunner<'a> {
 impl aidp_core::process_runner::ProcessRunner for RecordingRunner<'_> {
     fn output(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<std::process::Output> {
         let subcommand = spec
             .args
@@ -433,7 +433,7 @@ impl aidp_core::process_runner::ProcessRunner for RecordingRunner<'_> {
 
     fn spawn(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         self.git.spawn(spec)
     }
@@ -741,7 +741,7 @@ struct PartialRemoveRunner<'a> {
 impl aidp_core::process_runner::ProcessRunner for PartialRemoveRunner<'_> {
     fn output(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<std::process::Output> {
         let is_remove = spec.args.iter().any(|arg| arg == "worktree")
             && spec.args.iter().any(|arg| arg == "remove");
@@ -768,7 +768,7 @@ impl aidp_core::process_runner::ProcessRunner for PartialRemoveRunner<'_> {
 
     fn spawn(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         self.git.spawn(spec)
     }

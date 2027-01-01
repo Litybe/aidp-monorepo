@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::bounded_base64::{decode_base64_bounded, Base64Refusal};
-use crate::models::constants::uploads::MAX_UPLOAD_BYTES;
 use crate::models::object_view::ObjectView;
 use crate::models::reply_answer::ReplyAnswer;
 use crate::models::reply_body::ReplyBody;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BYTES;
 use aidp_util::first_free::first_free;
 
 const IMAGES_LABEL: &str = "images";
@@ -63,7 +63,9 @@ impl SessionManager {
             .cloned()
         {
             let request_id = pq.permission_request_id.as_deref().unwrap_or_default();
-            let wording = crate::models::HostedPermissionWording::new(self.provider_label(id));
+            let wording = crate::models::hosted_permission_wording::HostedPermissionWording::new(
+                self.provider_label(id),
+            );
             let chosen = reply
                 .answers
                 .get(wording.question())

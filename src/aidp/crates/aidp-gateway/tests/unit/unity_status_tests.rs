@@ -1,5 +1,7 @@
 use super::*;
 use aidp_testkit::wait::holds_within;
+use aidp_unity::models::UnityProcess;
+use aidp_unity::status::ProcessSource;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn process(pid: u32, command_line: &str) -> UnityProcess {

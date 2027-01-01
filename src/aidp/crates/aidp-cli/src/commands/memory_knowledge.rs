@@ -4,12 +4,16 @@ use super::memory::{extra_roots, global_knowledge_root, open, wants_json, Opened
 use crate::args::memory::{MemoryInboxOp, ProjectArg};
 use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, MANUAL_SOURCE,
 };
 use aidp_memory::{
-    remote_embedder, IndexOptions, KnowledgeInbox, KnowledgeIngestor, MemoryError, Source,
+    error::MemoryError,
+    knowledge_inbox::KnowledgeInbox,
+    knowledge_ingest::KnowledgeIngestor,
+    models::{enums::source::Source, index_options::IndexOptions},
+    remote_embedder::remote_embedder,
 };
 use std::path::{Path, PathBuf};
 
@@ -27,7 +31,7 @@ fn repo_of(opened: &Opened) -> String {
 
 fn reindex_knowledge(ctx: &Ctx, opened: &Opened) {
     let embedder = remote_embedder();
-    let mut indexer = aidp_memory::Indexer::new(&opened.store);
+    let mut indexer = aidp_memory::indexer::Indexer::new(&opened.store);
     if let Some(model) = embedder.as_deref() {
         indexer = indexer.with_embedder(model);
     }

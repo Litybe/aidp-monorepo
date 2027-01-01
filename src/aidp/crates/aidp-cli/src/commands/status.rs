@@ -2,8 +2,8 @@ use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
 use std::path::{Path, PathBuf};
 
+use aidp_core::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::models::run_record::RunFilter;
-use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
 
 pub struct StatusArgs {
     pub format: Option<aidp_core::Format>,
@@ -64,7 +64,7 @@ fn collect_runs(workspace: &Path) -> anyhow::Result<Vec<RunSummary>> {
     Ok(runs)
 }
 
-fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
+fn summarize_run(run_state: aidp_core::models::run_state::RunState) -> Option<RunSummary> {
     let run_id = run_state.run_id.clone();
     let stages_done = run_state
         .stages
@@ -74,13 +74,18 @@ fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
     let current_stage = run_state
         .stages
         .iter()
-        .find(|s| matches!(s.status, aidp_core::run::StageStatus::InProgress))
+        .find(|s| {
+            matches!(
+                s.status,
+                aidp_core::models::run_state::StageStatus::InProgress
+            )
+        })
         .map(|s| s.name.clone())
         .or_else(|| {
             run_state
                 .stages
                 .iter()
-                .find(|s| matches!(s.status, aidp_core::run::StageStatus::Pending))
+                .find(|s| matches!(s.status, aidp_core::models::run_state::StageStatus::Pending))
                 .map(|s| s.name.clone())
         });
     let overall = aidp_core::run::overall_status(&run_state);

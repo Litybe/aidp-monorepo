@@ -4,7 +4,7 @@
 use crate::models::constants::focus::*;
 use crate::models::UnityFocusReport;
 use aidp_core::models::constants::settings_programs::PROGRAM_POWERSHELL_EXE;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
 use aidp_util::join_parts::join_parts;
 use std::io::Write;
 use std::path::Path;

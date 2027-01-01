@@ -40,7 +40,7 @@ fn a_porcelain_rename_carries_its_origin_and_paths_stay_as_written() {
 
 #[test]
 fn a_detached_head_is_no_branch_but_the_port_still_says_head() {
-    use crate::process_runner::{ScriptedOutput, ScriptedProcessRunner};
+    use crate::{models::process::ScriptedOutput, process_runner::ScriptedProcessRunner};
     let detached = || {
         ScriptedProcessRunner::new().with_output(ScriptedOutput {
             status_code: 0,

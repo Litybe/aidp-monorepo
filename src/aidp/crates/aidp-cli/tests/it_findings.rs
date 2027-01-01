@@ -11,7 +11,7 @@ use common::*;
 use std::fs;
 
 /// Helper to copy fixture JSON files from the repo's fixtures directory into the workspace.
-fn copy_fixtures(ws: &aidp_testkit::TempWorkspace, names: &[&str]) {
+fn copy_fixtures(ws: &aidp_testkit::temp_workspace::TempWorkspace, names: &[&str]) {
     let fixtures_dir = crate_dir().join("../aidp-core/tests/fixtures/findings");
     for name in names {
         let fixture_path = fixtures_dir.join(format!("{}.json", name));

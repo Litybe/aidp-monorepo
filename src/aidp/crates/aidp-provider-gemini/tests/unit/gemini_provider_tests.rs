@@ -4,12 +4,16 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use aidp_agents::{
-    AgentError, AgentProvider, AgentSpec, PermissionMode, ProviderEntry, UnenforcedRules,
+    models::{
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    AgentProvider, ProviderEntry, UnenforcedRules,
 };
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
-use super::GeminiProvider;
+use crate::models::GeminiProvider;
 
 const PROVIDER_ID: &str = "gemini";
 const SOURCE_KEY: &str = "GEMINI_TEST_SOURCE";
@@ -204,7 +208,7 @@ fn interactive_command_resumes_with_the_resume_flag() {
 fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
     let entry: ProviderEntry =
         serde_json::from_str(r#"{"prices":{"pro":{"input":1.0,"output":4.0}}}"#).unwrap();
-    let usage = aidp_agents::TokenUsage {
+    let usage = aidp_agents::models::token_usage::TokenUsage {
         input: 1_000_000,
         output: 500_000,
         ..Default::default()

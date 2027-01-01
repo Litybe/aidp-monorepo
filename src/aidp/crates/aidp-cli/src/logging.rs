@@ -140,7 +140,7 @@ pub fn init_logging(verbose: u8, file_layer_dir: Option<&Path>) -> Option<Worker
         LevelFilter::WARN
     };
     let (file_layer, guard, file_error) =
-        match file_layer_dir.map(aidp_gateway::observability::file_layer) {
+        match file_layer_dir.map(aidp_gateway_base::observability::file_layer) {
             Some(Ok((layer, guard))) => (Some(layer), Some(guard), None),
             Some(Err(error)) => (None, None, Some(error)),
             None => (None, None, None),

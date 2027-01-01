@@ -5,7 +5,11 @@
 //! positionally while `jira issue-transition` takes `--key`, and failed with exit 7.
 
 use super::parse_cli_from;
-use aidp_gateway::flows::registry::{ActionContext, BuiltinAction, FlowAction, Registry};
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_flows::{
+    flows::registry::{FlowAction, Registry},
+    models::enums::BuiltinAction,
+};
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

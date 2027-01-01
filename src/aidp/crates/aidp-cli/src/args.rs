@@ -15,7 +15,7 @@ use self::skills::SkillsOp;
 use self::state::StateOp;
 use self::vault::VaultOp;
 use self::workflow::WorkflowOp;
-use crate::models::FormatArg;
+use crate::models::format_arg::FormatArg;
 use clap::{ArgAction, ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
 

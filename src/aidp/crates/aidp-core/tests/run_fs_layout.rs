@@ -1,4 +1,4 @@
-use aidp_core::pipeline::Placement;
+use aidp_core::models::pipeline::Placement;
 use aidp_core::run::*;
 
 use crate::common;

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::models::constants::settings_programs::{PROGRAM_GH, PROGRAM_GIT};
-use crate::process_runner::{ProcessRunner, ProcessSpec};
+use crate::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::{GH_PROGRAM as PROGRAM_GH, GIT_PROGRAM as PROGRAM_GIT};
 
 /// Why a command gave no output.
 #[derive(Debug, thiserror::Error)]

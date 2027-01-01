@@ -1,13 +1,13 @@
 //! The past conversation of a Claude Code transcript, as the neutral session-event JSON a live session streams.
 
 use crate::claude_sessions::{clean_prompt, slug_dir, valid_id};
-use crate::claude_stream::ClaudeStreamNormalizer;
+use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_workspace::TRANSCRIPT_EXT;
 use crate::transcript;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::session_event::session_event;
-use aidp_agents::{AgentError, AgentEvent};
+use aidp_agents::{models::enums::agent_error::AgentError, AgentEvent};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs;

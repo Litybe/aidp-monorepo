@@ -80,7 +80,7 @@ fn flow_composite_missing_pr_body_is_a_usage_error() {
 /// One read serves the branch and the title: the snapshot's key and type, the note absent.
 #[test]
 fn flow_composite_a_ticket_read_once_names_branch_and_heading() {
-    use aidp_gateway::models::constants::{flow_execution, flow_inputs};
+    use aidp_gateway_base::models::constants::{flow_execution, flow_inputs};
     let ticket = TicketContext {
         key: STORY_KEY.to_string(),
         local: None,

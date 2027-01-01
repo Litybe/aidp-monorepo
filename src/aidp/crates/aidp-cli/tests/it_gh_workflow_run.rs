@@ -2,7 +2,7 @@
 
 use crate::common;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
 use std::fs;
 use std::process::Output;

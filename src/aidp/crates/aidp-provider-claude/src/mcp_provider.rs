@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use aidp_agents::{AgentError, McpConfiguration, McpTransport};
+use aidp_agents::{
+    models::{enums::agent_error::AgentError, mcp_configuration::McpConfiguration},
+    McpTransport,
+};
 
 use crate::models::constants::mcp::*;
 use crate::models::mcp_provider_server::McpProviderServer;

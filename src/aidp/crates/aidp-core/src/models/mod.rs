@@ -55,10 +55,8 @@ pub mod stage_context_request;
 pub mod stage_envelope;
 pub mod stage_spec;
 pub mod system_settings;
-pub mod typed_exit;
+pub(crate) mod typed_exit;
 pub mod vault;
 pub mod workflow_emit;
 pub mod workflow_result;
 pub(crate) mod write_conflicts;
-
-pub use typed_exit::TypedExit;

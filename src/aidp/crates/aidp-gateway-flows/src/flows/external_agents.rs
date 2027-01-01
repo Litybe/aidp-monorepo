@@ -3,20 +3,22 @@
 
 use super::executor::Executor;
 use super::external::accepts_work;
-use super::store::Runtime;
-use super::{FlowEngine, FlowEngineError};
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::constants::agent_jobs::ERROR_FOREIGN_JOB;
+use super::FlowEngine;
 use crate::models::constants::flow_external::{FLOW_NOT_ACTIVE, UNKNOWN_JOB};
-use crate::models::enums::{ExternalJobKind, SessionState};
+use crate::models::enums::ExternalJobKind;
 use crate::models::ExternalJob;
-use crate::native_runs::agent_board::parse_job_id;
+use crate::models::Runtime;
 use aidp_flows::models::EffectId;
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::constants::agent_jobs::ERROR_FOREIGN_JOB;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::session_state::SessionState;
+use aidp_gateway_runs::native_runs::agent_board::parse_job_id;
 use std::collections::BTreeMap;
 
 /// The flow step an effect id belongs to; the whole id when it has no step part.

@@ -3,12 +3,14 @@
 use crate::error::UnityError;
 use crate::models::constants::pr_tests::{MESSAGE_MAX_CHARS, SCENARIO_PATTERN};
 use crate::models::constants::workflow::{CONCLUSION_SUCCESS, STATUS_COMPLETED};
-use crate::models::enums::{NunitResult, TestPlatform};
-use crate::models::{
-    NunitCase, PlatformReport, PrPlatformReport, PrScenarioResult, PrTestFailure, PrTestsInput,
-    PrTestsReport,
-};
 use crate::nunit::parse_nunit_cases;
+use crate::{models::enums::NunitResult, TestPlatform};
+use crate::{
+    models::{
+        NunitCase, PrPlatformReport, PrScenarioResult, PrTestFailure, PrTestsInput, PrTestsReport,
+    },
+    PlatformReport,
+};
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;

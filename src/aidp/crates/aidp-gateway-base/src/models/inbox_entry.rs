@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::enums::{InboxAction, InboxKind};
+use crate::models::enums::{inbox_action::InboxAction, inbox_kind::InboxKind};
 
 /// One actionable item of the inbox.
 #[derive(Serialize, Deserialize, Clone, Debug)]

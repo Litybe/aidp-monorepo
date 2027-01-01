@@ -1,12 +1,13 @@
 //! The MCP configuration that gives an agent session the `rag_search` tool of the daemon.
 
-use crate::models::constants::flow_execution::{AIDP_BIN_ENV, GATEWAY_URL_ENV, UI_TOKEN_ENV};
 use crate::models::constants::rag_mcp::{
     ALLOWED_TOOL, DAEMON_URL_FLAG, PROJECT_FLAG, SERVER_NAME, SUBCOMMAND_ARGS,
 };
-use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
+use aidp_agents::{models::mcp_configuration::McpConfiguration, McpServerConfig, McpTransport};
 use aidp_core::models::knowledge_settings::KnowledgeSettings;
 use aidp_core::models::pipeline::Settings;
+use aidp_daemon_client::ENV_GATEWAY_URL as GATEWAY_URL_ENV;
+use aidp_util::env::{AIDP_BIN_ENV, ENV_UI_TOKEN as UI_TOKEN_ENV};
 use std::collections::BTreeMap;
 
 pub(crate) fn variable<'a>(environment: &'a [(String, String)], name: &str) -> Option<&'a str> {

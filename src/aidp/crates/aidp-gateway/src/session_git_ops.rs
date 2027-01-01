@@ -1,9 +1,9 @@
 //! Stage, unstage, revert and commit for the session review pane.
 
-use crate::models::constants::session_git_ops::{
+use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_gateway_base::models::constants::session_git_ops::{
     ADD_ARGS, COMMIT_ARGS, ERR_GIT_FAILED, REVERT_ARGS, UNSTAGE_ARGS,
 };
-use aidp_core::tool_client::{ToolClient, ToolError};
 use std::path::{Component, Path};
 
 /// Accepts only a repository-relative path that cannot be read as a flag or escape the repository.

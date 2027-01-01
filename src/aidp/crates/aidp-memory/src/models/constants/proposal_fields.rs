@@ -1,4 +1,4 @@
-use crate::models::enums::MemoryKind;
+use crate::models::enums::memory_kind::MemoryKind;
 
 /// Array of proposals at the root of a proposals file.
 pub const FIELD_PROPOSALS: &str = "proposals";

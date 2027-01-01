@@ -8,7 +8,8 @@ use chrono::{Duration, Utc};
 use aidp_tickets::config::{DispatcherConfig, RepoRoute, Routing};
 use aidp_tickets::model::{Autopilot, IssueType, Phase, Priority, Source, Status, Ticket};
 use aidp_tickets::models::constants::lane::BUG_TAG;
-use aidp_tickets::plan::{plan_with_lanes, BudgetGate, LaneLoad, PlanSkipReason, TemplateCatalog};
+use aidp_tickets::models::plan_inputs::PlanInputs;
+use aidp_tickets::plan::{BudgetGate, LaneLoad, PlanSkipReason, TemplateCatalog};
 
 fn ticket(key: &str, phase: Phase, status: Status, age_minutes: i64) -> Ticket {
     let now = Utc::now();
@@ -69,14 +70,14 @@ fn plan(
     test_flows: &[(&str, usize)],
 ) -> aidp_tickets::plan::DispatchPlan {
     let routing = routing();
-    plan_with_lanes(
-        tickets,
-        &[],
-        &BudgetGate::unconstrained(),
-        &TemplateCatalog::empty(),
+    aidp_tickets::plan::plan(&PlanInputs {
+        candidates: tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
         cfg,
-        &HashMap::new(),
-        &LaneLoad {
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             dev_flows,
             test_flows: test_flows
@@ -84,8 +85,8 @@ fn plan(
                 .map(|(project, count)| (project.to_string(), *count))
                 .collect(),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 fn bug(key: &str, phase: Phase, status: Status, age_minutes: i64) -> Ticket {
@@ -141,19 +142,19 @@ fn running_bug_flows_use_the_bug_slots_only() {
         ticket("D-1", Phase::Dev, Status::Todo, 1),
     ];
     let routing = routing();
-    let result = plan_with_lanes(
-        &tickets,
-        &[],
-        &BudgetGate::unconstrained(),
-        &TemplateCatalog::empty(),
-        &config(3, 1),
-        &HashMap::new(),
-        &LaneLoad {
+    let result = aidp_tickets::plan::plan(&PlanInputs {
+        candidates: &tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &config(3, 1),
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             bug_flows: 1,
             ..LaneLoad::default()
-        },
-    );
+        }),
+    });
     let launched: Vec<&str> = result.launches.iter().map(|l| l.key.as_str()).collect();
     assert_eq!(launched, vec!["D-1"]);
     assert_eq!(result.bug_slots_used, 1);
@@ -262,15 +263,15 @@ fn running_dev_flows_use_the_dev_slots() {
 #[test]
 fn a_to_test_ticket_without_a_test_flow_is_skipped() {
     let tickets = [ticket("T-1", Phase::ToTest, Status::InProgress, 5)];
-    let result = plan_with_lanes(
-        &tickets,
-        &[],
-        &BudgetGate::unconstrained(),
-        &TemplateCatalog::empty(),
-        &config(3, 1),
-        &HashMap::new(),
-        &LaneLoad::default(),
-    );
+    let result = aidp_tickets::plan::plan(&PlanInputs {
+        candidates: &tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &config(3, 1),
+        worktree_holders: None,
+        lanes: None,
+    });
     assert!(result.launches.is_empty());
     assert_eq!(result.skipped.len(), 1);
 }
@@ -299,18 +300,18 @@ fn plan_running(
     running: &[aidp_tickets::plan::RunningSlot],
 ) -> aidp_tickets::plan::DispatchPlan {
     let routing = routing();
-    plan_with_lanes(
-        tickets,
+    aidp_tickets::plan::plan(&PlanInputs {
+        candidates: tickets,
         running,
-        &BudgetGate::unconstrained(),
-        &TemplateCatalog::empty(),
-        &config(3, 1),
-        &HashMap::new(),
-        &LaneLoad {
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &config(3, 1),
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 #[test]
@@ -378,19 +379,19 @@ fn plan_with_holders(
         "game".to_string(),
         holders.iter().map(ToString::to_string).collect::<Vec<_>>(),
     )]);
-    plan_with_lanes(
-        tickets,
-        &[],
-        &BudgetGate::unconstrained(),
-        &TemplateCatalog::empty(),
-        &cfg,
-        &holders,
-        &LaneLoad {
+    aidp_tickets::plan::plan(&PlanInputs {
+        candidates: tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &cfg,
+        worktree_holders: Some(&holders),
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             bug_keys: bug_keys.iter().map(ToString::to_string).collect(),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 #[test]

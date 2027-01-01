@@ -1,6 +1,6 @@
 use super::*;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::TempWorkspace;
 
 #[test]
 fn reads_text_under_a_root() {

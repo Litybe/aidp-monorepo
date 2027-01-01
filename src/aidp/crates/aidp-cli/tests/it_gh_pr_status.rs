@@ -1,6 +1,5 @@
 //! `aidp gh pr-status` is a registered verb with its documented flags.
 
-#[path = "../../../tests/common/mod.rs"]
 mod common;
 
 use aidp_integrations::models::constants::gh_args::REPO_FLAG;

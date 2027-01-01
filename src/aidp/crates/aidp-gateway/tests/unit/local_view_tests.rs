@@ -4,8 +4,8 @@ use super::{is_viewable_name, serve};
 use crate::models::constants::local_view::{CONTENT_SECURITY_POLICY, MAX_TOKENS, PAGE_SCRIPT};
 use crate::models::local_views::LocalViews;
 use crate::run_files::RunFilesReply;
-use crate::session_images::{guard_path, Refusal};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_sessions::session_images::{guard_path, Refusal};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const PAGE: &str = "<html><body><p>hi</p></body></html>";

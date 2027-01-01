@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use rusqlite::Connection;
 
 fn fixture(rows: &[(&str, &str, &str, &str, &str)]) -> TempWorkspace {

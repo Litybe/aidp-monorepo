@@ -3,10 +3,14 @@ use std::time::Duration;
 use super::*;
 use aidp_agents::{AgentEvent, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_gateway_base::models::launch::Launch;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::pending_question::PendingQuestion;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_testkit::models::fake_script::FakeScript;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::FakeProvider;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const TEST_NAME: &str = "session-resume";
 const FAKE: &str = "fake";
@@ -155,7 +159,7 @@ fn events_of(boot: &Boot, kind: &str) -> Vec<Value> {
 #[test]
 fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     assert_eq!(first.provider.messages(), vec![PROMPT.to_string()]);
     first.manager.try_shutdown().unwrap();
@@ -172,7 +176,7 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     assert_eq!(update["data"]["resumed"], true);
     drop(first);
 
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
     assert_eq!(second.manager.queue_depth(), 1);
     assert!(second.provider.launched().is_empty());
@@ -225,11 +229,11 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
 #[test]
 fn a_second_restart_orphans_a_session_already_resumed() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     first.manager.try_shutdown().unwrap();
     drop(first);
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     wait_until("the resumed session to run", WAIT, || {
         status_of(&second.manager, &id) == SessionStatus::Idle
@@ -239,7 +243,7 @@ fn a_second_restart_orphans_a_session_already_resumed() {
     assert_eq!(ended.status, SessionStatus::Orphaned);
     assert!(ended.resumed && ended.ended_at.is_some());
     drop(second);
-    let third = boot(&world, FakeProvider::new(script(true)));
+    let third = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     assert_eq!(status_of(&third.manager, &id), SessionStatus::Orphaned);
     assert_eq!(third.manager.queue_depth(), 0);
     third.manager.drain_resumed();
@@ -250,12 +254,15 @@ fn a_second_restart_orphans_a_session_already_resumed() {
 #[test]
 fn a_provider_without_resume_orphans_the_session() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)).without_resume());
+    let first = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(script(true)).without_resume(),
+    );
     let id = started(&world, &first, true);
     first.manager.try_shutdown().unwrap();
     assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
     drop(first);
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
     assert_eq!(second.manager.queue_depth(), 0);
 }
@@ -264,14 +271,14 @@ fn a_provider_without_resume_orphans_the_session() {
 #[test]
 fn a_session_whose_provider_is_no_longer_registered_is_orphaned() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     Arc::make_mut(lock(&first.manager.index).get_mut(&id).unwrap()).provider =
         Some("removed".to_string());
     first.manager.try_shutdown().unwrap();
     assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
     drop(first);
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
     assert_eq!(second.manager.queue_depth(), 0);
 }
@@ -280,7 +287,7 @@ fn a_session_whose_provider_is_no_longer_registered_is_orphaned() {
 #[test]
 fn a_session_without_a_provider_session_id_is_orphaned() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(false)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(false)));
     let id = started(&world, &first, false);
     first.manager.try_shutdown().unwrap();
     assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
@@ -296,7 +303,7 @@ fn a_session_without_a_provider_session_id_is_orphaned() {
 #[test]
 fn a_session_whose_workspace_is_gone_is_orphaned() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     std::fs::remove_dir_all(&world.project_dir).unwrap();
     first.manager.try_shutdown().unwrap();
@@ -307,12 +314,12 @@ fn a_session_whose_workspace_is_gone_is_orphaned() {
 #[test]
 fn a_workspace_lost_before_the_relaunch_fails_the_queued_session() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     first.manager.try_shutdown().unwrap();
     drop(first);
     std::fs::remove_dir_all(&world.project_dir).unwrap();
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     let failed = second.manager.get(&id).unwrap();
     assert_eq!(failed.status, SessionStatus::Failed);
@@ -326,11 +333,11 @@ fn a_workspace_lost_before_the_relaunch_fails_the_queued_session() {
 #[test]
 fn a_busy_workspace_keeps_the_resumed_session_queued_until_it_drains() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     first.manager.try_shutdown().unwrap();
     drop(first);
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let Launch::Started(other) = second.manager.start(request(&world)).unwrap() else {
         panic!("the lane is free: the resumed session is queued, not live");
     };
@@ -355,7 +362,7 @@ fn a_busy_workspace_keeps_the_resumed_session_queued_until_it_drains() {
 #[test]
 fn a_resumed_session_drops_the_question_that_died_with_its_agent() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     let question = PendingQuestion {
         tool_use_id: "tool".to_string(),
@@ -372,11 +379,11 @@ fn a_resumed_session_drops_the_question_that_died_with_its_agent() {
 
 /// Stops a started session cleanly and boots again: the session waits queued under its own id.
 fn requeued(world: &World) -> (Boot, String) {
-    let first = boot(world, FakeProvider::new(script(true)));
+    let first = boot(world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(world, &first, true);
     first.manager.try_shutdown().unwrap();
     drop(first);
-    let second = boot(world, FakeProvider::new(script(true)));
+    let second = boot(world, aidp_testkit::FakeProvider::new(script(true)));
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
     assert_eq!(second.manager.queue_depth(), 1);
     (second, id)
@@ -428,7 +435,7 @@ fn a_delete_of_a_requeued_session_removes_it() {
 fn relaunched(world: &World, first: Boot, id: &str) -> Boot {
     first.manager.try_shutdown().unwrap();
     drop(first);
-    let second = boot(world, FakeProvider::new(script(true)));
+    let second = boot(world, aidp_testkit::FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     wait_until("the resumed session to run", WAIT, || {
         status_of(&second.manager, id) == SessionStatus::Idle
@@ -440,7 +447,7 @@ fn relaunched(world: &World, first: Boot, id: &str) -> Boot {
 #[test]
 fn a_relaunch_passes_the_remaining_budget() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started_with(&world, &first, true, |launch| {
         launch.max_budget_usd = Some(1.0)
     });
@@ -458,7 +465,7 @@ fn a_relaunch_passes_the_remaining_budget() {
 #[test]
 fn a_session_with_no_budget_left_is_orphaned_by_the_stop() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started_with(&world, &first, true, |launch| {
         launch.max_budget_usd = Some(1.0)
     });
@@ -473,7 +480,7 @@ fn a_session_with_no_budget_left_is_orphaned_by_the_stop() {
 #[test]
 fn a_relaunch_skips_the_context_chain() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
     let mut ancestor: SessionRecord = serde_json::from_str(RECORD).unwrap();
     ancestor.id = ANCESTOR.to_string();
@@ -499,7 +506,7 @@ fn a_relaunch_uses_the_effective_permission_mode() {
             tools: json!([]),
         })
         .delay(HOLD);
-    let first = boot(&world, FakeProvider::new(mode_script));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(mode_script));
     let id = started(&world, &first, true);
     wait_until("the effective mode", WAIT, || {
         first
@@ -541,7 +548,10 @@ fn cost_of(boot: &Boot, id: &str) -> f64 {
 #[test]
 fn a_failed_turn_after_a_relaunch_keeps_the_guard() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(turn_script(PRIOR_SPEND, false)));
+    let first = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(turn_script(PRIOR_SPEND, false)),
+    );
     let id = started(&world, &first, true);
     wait_until("the first turn", WAIT, || {
         first.manager.get(&id).unwrap().turns == 1
@@ -550,7 +560,10 @@ fn a_failed_turn_after_a_relaunch_keeps_the_guard() {
     first.manager.try_shutdown().unwrap();
     drop(first);
 
-    let second = boot(&world, FakeProvider::new(turn_script(0.2, true)));
+    let second = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(turn_script(0.2, true)),
+    );
     second.manager.drain_resumed();
     wait_until("the failed turn", WAIT, || {
         second.manager.get(&id).unwrap().turns == 2
@@ -566,7 +579,10 @@ fn a_failed_turn_after_a_relaunch_keeps_the_guard() {
 #[test]
 fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(turn_script(PRIOR_SPEND, false)));
+    let first = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(turn_script(PRIOR_SPEND, false)),
+    );
     let id = started(&world, &first, true);
     wait_until("the first turn", WAIT, || {
         first.manager.get(&id).unwrap().turns == 1
@@ -574,7 +590,10 @@ fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
     first.manager.try_shutdown().unwrap();
     drop(first);
 
-    let second = boot(&world, FakeProvider::new(turn_script(0.2, false)));
+    let second = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(turn_script(0.2, false)),
+    );
     second.manager.drain_resumed();
     wait_until("the turn that clears the guard", WAIT, || {
         let record = second.manager.get(&id).unwrap();
@@ -585,7 +604,10 @@ fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
     drop(second);
 
-    let third = boot(&world, FakeProvider::new(turn_script(0.1, false)));
+    let third = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(turn_script(0.1, false)),
+    );
     third.manager.drain_resumed();
     wait_until("the third process turn", WAIT, || {
         third.manager.get(&id).unwrap().turns == 3
@@ -611,7 +633,7 @@ fn started_with_secret(world: &World, boot: &Boot) -> String {
 #[test]
 fn the_stored_request_is_slim_kept_through_a_relaunch_and_cleared_at_the_end() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started_with_secret(&world, &first);
     let stored = stored_request(&first, &id).unwrap();
     assert!(stored["prompt"].is_null() && stored["inputs"].is_null());
@@ -631,7 +653,10 @@ fn the_stored_request_is_slim_kept_through_a_relaunch_and_cleared_at_the_end() {
 #[test]
 fn an_orphaned_session_keeps_no_stored_request() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)).without_resume());
+    let first = boot(
+        &world,
+        aidp_testkit::FakeProvider::new(script(true)).without_resume(),
+    );
     let id = started_with_secret(&world, &first);
     assert!(stored_request(&first, &id).is_some());
     first.manager.try_shutdown().unwrap();
@@ -643,10 +668,10 @@ fn an_orphaned_session_keeps_no_stored_request() {
 #[test]
 fn a_boot_that_orphans_a_session_drops_its_stored_request() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started_with_secret(&world, &first);
     drop(first);
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
     assert!(stored_request(&second, &id).is_none());
 }
@@ -655,11 +680,11 @@ fn a_boot_that_orphans_a_session_drops_its_stored_request() {
 #[test]
 fn no_public_output_carries_the_stored_request() {
     let world = world();
-    let first = boot(&world, FakeProvider::new(script(true)));
+    let first = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     let id = started_with_secret(&world, &first);
     first.manager.try_shutdown().unwrap();
     drop(first);
-    let second = boot(&world, FakeProvider::new(script(true)));
+    let second = boot(&world, aidp_testkit::FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     wait_until("the resumed session to run", WAIT, || {
         status_of(&second.manager, &id) == SessionStatus::Idle

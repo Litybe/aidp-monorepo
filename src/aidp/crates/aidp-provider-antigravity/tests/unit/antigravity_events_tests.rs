@@ -1,4 +1,4 @@
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 use aidp_provider_stdio::TurnTranslator;
 use serde_json::{json, Value};
 

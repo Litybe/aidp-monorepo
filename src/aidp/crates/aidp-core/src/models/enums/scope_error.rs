@@ -1,6 +1,6 @@
 //! Why a scope cannot be resolved, or refuses a path.
 
-use crate::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScopeError {

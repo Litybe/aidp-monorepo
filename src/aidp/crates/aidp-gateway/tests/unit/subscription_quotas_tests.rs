@@ -1,5 +1,6 @@
 use aidp_agents::{
-    ProviderQuota, QuotaGroup, QuotaReport, QuotaSubscription, QuotaWindow, RateLimitWindow,
+    models::rate_limit_window::RateLimitWindow, ProviderQuota, QuotaGroup, QuotaReport,
+    QuotaSubscription, QuotaWindow,
 };
 
 use super::subscription_quotas;

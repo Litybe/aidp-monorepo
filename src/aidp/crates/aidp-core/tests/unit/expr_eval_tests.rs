@@ -1,5 +1,5 @@
 use super::*;
-use crate::run::RunState;
+use crate::models::run_state::RunState;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -1,11 +1,12 @@
 //! The one place that resolves where the state database lives.
 
-use crate::models::constants::paths::{
-    CARGO_MANIFEST_DIR_ENV, DB_FILE, GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME,
-    HOME_AIDP_DIR, TEST_BINARY_DIR,
-};
+use crate::models::constants::paths::{CARGO_MANIFEST_DIR_ENV, DB_FILE, TEST_BINARY_DIR};
 use crate::state_error::StateError;
 use aidp_util::env::{ALLOW_DEFAULT_STATE_ENV, FORBID_DEFAULT_STATE_ENV};
+use aidp_util::{
+    env::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV},
+    names::{AIDP_DIR as HOME_AIDP_DIR, GATEWAY_DIR_NAME},
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 

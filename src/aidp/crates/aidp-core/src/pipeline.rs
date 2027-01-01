@@ -17,10 +17,7 @@ const STAGE_TYPE_PIPELINE: &str = "pipeline";
 const OUTPUT_NAME_KEY: &str = "name";
 const RESEARCH_NAME_MARKERS: &[&str] = &["discover", "study", "explore", "research"];
 
-pub use crate::models::pipeline::{
-    FanOutSpec, InputSpec, KnowledgeLayer, KnowledgeSpec, MergeFindingsSpec, Pipeline, Placement,
-    PlanTasksSpec, ScopeSpec, Settings, SkillsBy, Stage, ToolsSpec,
-};
+use crate::models::pipeline::{KnowledgeLayer, Pipeline, Placement, Stage};
 
 impl Stage {
     pub fn is_loop(&self) -> bool {

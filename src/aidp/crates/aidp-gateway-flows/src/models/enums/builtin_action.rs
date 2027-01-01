@@ -1,7 +1,10 @@
-use crate::models::constants::flow_actions::{
-    ACTION_APPROVALS_CHECK, ACTION_GH_MERGE, ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH,
-    ACTION_GIT_RESTORE, ACTION_UNITY_READY, ACTION_UNITY_REFRESH, ACTION_UNITY_RESTORE,
-    ACTION_UNITY_SYNC,
+use aidp_flows::models::constants::{
+    manual::PUBLISH_ACTION as ACTION_GIT_PUSH,
+    merge::{MERGE_ACTION as ACTION_GH_MERGE, POLICY_ACTION as ACTION_APPROVALS_CHECK},
+};
+use aidp_gateway_base::models::constants::flow_actions::{
+    ACTION_GIT_CHECKOUT, ACTION_GIT_RESTORE, ACTION_UNITY_READY, ACTION_UNITY_REFRESH,
+    ACTION_UNITY_RESTORE, ACTION_UNITY_SYNC,
 };
 
 /// Actions every registry holds.

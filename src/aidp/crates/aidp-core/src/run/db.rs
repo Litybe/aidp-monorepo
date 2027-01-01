@@ -2,7 +2,7 @@
 
 use super::cold;
 use super::import::ensure_imported;
-use super::{overall_status, RunState, StageState};
+use super::overall_status;
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
 use crate::models::constants::run_cold::{
@@ -15,8 +15,9 @@ use crate::models::enums::run_mode::RunMode;
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use crate::models::run_split::RunSplit;
+use crate::models::run_state::{RunState, StageState};
 use crate::models::run_summary::RunSummary;
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use aidp_util::time::millis_of;
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
@@ -32,7 +33,7 @@ pub fn database_for(
     workspace_root: &Path,
 ) -> anyhow::Result<Arc<StateDb>> {
     let anchor = vault_root.unwrap_or(workspace_root);
-    let (database, _) = aidp_state::resolve_for_vault(anchor)?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(anchor)?;
     ensure_imported(&database, vault_root, workspace_root);
     Ok(database)
 }
@@ -829,7 +830,7 @@ pub fn record_pixellab(
 
 /// Loads a run's persisted state through the database of its vault or workspace.
 pub fn load_in(
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     workspace_root: &Path,
     run_id: &str,
 ) -> anyhow::Result<RunState> {
@@ -851,7 +852,7 @@ pub fn load_from(database: &StateDb, run_id: &str) -> anyhow::Result<RunState> {
 /// The run directory recorded for `run_id`, else, when there is no such run, the legacy path
 /// under the workspace. A state that cannot be read is an error.
 pub fn run_dir_for_in(
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     workspace_root: &Path,
     run_id: &str,
 ) -> anyhow::Result<std::path::PathBuf> {

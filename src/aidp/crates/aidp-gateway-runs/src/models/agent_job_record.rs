@@ -1,8 +1,8 @@
-use crate::models::agent_job::AgentJob;
-use crate::models::agent_session_report::AgentSessionReport;
 use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::AgentJobPhase;
 use crate::models::stored_agent_phase;
+use aidp_gateway_base::models::agent_job::AgentJob;
+use aidp_gateway_base::models::agent_session_report::AgentSessionReport;
 use serde::{Deserialize, Serialize};
 
 /// A job as the board persists it in `agent-jobs/<seq>.json`.

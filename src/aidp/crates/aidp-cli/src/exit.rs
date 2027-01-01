@@ -1,17 +1,17 @@
 use crate::models::command_output::CommandOutput;
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
+use aidp_core::domain_error::DomainError;
 use aidp_core::exit_status::classify_core;
-use aidp_core::models::enums::HasErrorKind;
-use aidp_core::DomainError;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::TypedExit;
-use aidp_gateway::models::enums::api_status::ApiStatus;
 use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
 use aidp_integrations::IntegrationError;
-use aidp_memory::MemoryError;
-use aidp_unity::UnityError;
+use aidp_memory::error::MemoryError;
+use aidp_unity::error::UnityError;
 use aidp_util::carried_error::CarriedError;
+use aidp_util::error_kind::HasErrorKind;
 
 /// Classifies an `anyhow::Error` returned from `real_main` into the
 /// [`ExitStatus`] the process should terminate with.

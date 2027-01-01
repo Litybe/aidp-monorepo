@@ -1,9 +1,10 @@
 use super::vault::collect_vault_status;
-use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
+use crate::ctx::{agents_dir, home_path, provider_layout, Ctx};
 use crate::models::command_output::CommandOutput;
 use aidp_core::hooks::{HookSettings, RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::models::enums::SkillCompat;
-use aidp_core::ExitStatus;
+use aidp_util::{env::SKILL_ROOT_ENV, names::TEMPLATES_DIR};
 use std::path::{Path, PathBuf};
 
 const AIDP_NOT_ON_PATH_DETAIL: &str = "aidp is not on PATH";
@@ -376,7 +377,7 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
 
 /// Legacy ticket notes the one-time import could not read; never blocking, the daemon runs without them.
 fn ticket_import_check(vault_root: &str) -> Option<DoctorCheck> {
-    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(Path::new(vault_root)).ok()?;
     let unreadable = aidp_tickets::note_sync::unreadable_count(&database);
     (unreadable > 0).then(|| {
         DoctorCheck::new(
@@ -408,7 +409,7 @@ fn config_file_check(vault_root: &str) -> Option<DoctorCheck> {
 
 /// A gateway JSON document that exists but cannot be read: blocking, the daemon never rewrites it.
 fn gateway_documents_check() -> Option<DoctorCheck> {
-    let state_dir = aidp_gateway::paths::state_dir().ok()?;
+    let state_dir = aidp_gateway_base::paths::state_dir().ok()?;
     let unreadable = aidp_gateway::unreadable_documents::unreadable_documents(&state_dir);
     (!unreadable.is_empty()).then(|| {
         let details: Vec<&str> = unreadable.iter().map(|d| d.error.as_str()).collect();
@@ -424,7 +425,7 @@ fn gateway_documents_check() -> Option<DoctorCheck> {
 /// Legacy imports given up after failing the same way several times; never blocking, the daemon
 /// runs without them.
 fn import_given_up_check(vault_root: &str) -> Option<DoctorCheck> {
-    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(Path::new(vault_root)).ok()?;
     let given_up = aidp_state::import_state::failures(&database).ok()?;
     (!given_up.is_empty()).then(|| {
         let names: Vec<String> = given_up
@@ -495,7 +496,10 @@ fn external_binaries_check() -> DoctorCheck {
 
 /// Pure core of the providers check; `lookup` returns the version of a program, `None` when absent.
 fn providers_check_from(
-    config: Result<aidp_agents::ProvidersConfig, aidp_agents::AgentError>,
+    config: Result<
+        aidp_agents::ProvidersConfig,
+        aidp_agents::models::enums::agent_error::AgentError,
+    >,
     lookup: &dyn Fn(&str, &str) -> Option<String>,
 ) -> DoctorCheck {
     let config = match config {

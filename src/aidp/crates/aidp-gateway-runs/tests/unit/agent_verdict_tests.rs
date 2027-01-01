@@ -15,7 +15,14 @@ fn dir_with_reply(reply: Option<&str>) -> tempfile::TempDir {
 }
 
 fn verdict(outcome: AgentOutcome, dir: &Path, attempt: u32) -> AgentVerdict {
-    judge(outcome, Some(BOOM), dir, AgentRole::Executor, &[], attempt)
+    judge(
+        outcome,
+        Some(BOOM),
+        dir,
+        aidp_core::models::enums::AgentRole::Executor,
+        &[],
+        attempt,
+    )
 }
 
 #[test]
@@ -103,7 +110,7 @@ fn a_missing_reason_leaves_the_prefix_alone() {
         AgentOutcome::Failed,
         None,
         dir.path(),
-        AgentRole::Executor,
+        aidp_core::models::enums::AgentRole::Executor,
         &[],
         FIRST_ATTEMPT,
     );

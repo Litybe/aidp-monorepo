@@ -1,4 +1,4 @@
-use crate::models::enums::{Source, Via};
+use crate::models::enums::{source::Source, via::Via};
 use serde::{Deserialize, Serialize};
 
 /// A ranked search result.

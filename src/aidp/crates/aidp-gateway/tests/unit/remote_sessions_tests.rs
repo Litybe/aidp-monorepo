@@ -1,7 +1,10 @@
 //! The spawn, run, fail and stop lifecycle of the remote-control servers against scripted children.
 
 use super::*;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use std::io::Cursor;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -146,7 +149,10 @@ impl AgentProvider for ScriptProvider {
             .map(str::to_string)
     }
 
-    fn start(&self, _spec: aidp_agents::AgentSpec) -> Result<aidp_agents::AgentHandle, AgentError> {
+    fn start(
+        &self,
+        _spec: aidp_agents::models::agent_spec::AgentSpec,
+    ) -> Result<aidp_agents::models::agent_handle::AgentHandle, AgentError> {
         Err(AgentError::UnsupportedControl)
     }
 }
@@ -274,11 +280,12 @@ fn list_is_newest_first() {
 
 #[test]
 fn it_production_spawns_claude_remote_control_with_the_name() {
-    let ws = aidp_testkit::TempWorkspace::new("remote-control");
+    let ws = aidp_testkit::temp_workspace::TempWorkspace::new("remote-control");
     let program = ws.child("claude");
     std::fs::write(&program, "").unwrap();
     let program = program.to_string_lossy();
-    let _env = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", Some(program.as_ref()))]);
+    let _env =
+        aidp_testkit::env_guard::EnvGuard::with(&[("AIDP_CLAUDE_BIN", Some(program.as_ref()))]);
     let runner = ScriptedRunner::new(ScriptedBehavior {
         stdout: format!(
             "{URL}
@@ -286,7 +293,7 @@ fn it_production_spawns_claude_remote_control_with_the_name() {
         ),
         ..ScriptedBehavior::default()
     });
-    let provider = crate::builtin_providers::builtin_providers(
+    let provider = aidp_gateway_sessions::builtin_providers::builtin_providers(
         runner.clone(),
         &aidp_agents::ProvidersConfig::default(),
     )["claude"]

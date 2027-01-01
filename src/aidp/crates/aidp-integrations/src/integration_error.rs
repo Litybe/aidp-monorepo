@@ -1,9 +1,9 @@
 //! Failures of the GitHub integration: the shared [`DomainError`], plus the two cases only this crate
 //! has. Callers recover them with `downcast_ref::<IntegrationError>()`.
 
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_core::domain_error::DomainError;
 use aidp_core::tool_client::ToolError;
-use aidp_core::DomainError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 const GH_HTTP_404: &str = "HTTP 404";
 const GH_NOT_FOUND: &str = "Not Found";

@@ -1,4 +1,4 @@
-use crate::models::enums::dequeue_reason::DequeueReason;
+use aidp_gateway_base::models::enums::dequeue_reason::DequeueReason;
 use serde::Serialize;
 
 /// The data of a `session.dequeued` event.

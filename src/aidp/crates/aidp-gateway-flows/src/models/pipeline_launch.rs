@@ -1,7 +1,7 @@
-use crate::models::enums::agent_executor::AgentExecutor;
-use crate::models::enums::engine::Engine;
-use crate::models::mcp_launch_limits::McpLaunchLimits;
-use crate::models::ProjectRef;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits;
+use aidp_gateway_base::models::project_ref::ProjectRef;
 use std::path::PathBuf;
 
 /// One `pipeline` step to run as a session.

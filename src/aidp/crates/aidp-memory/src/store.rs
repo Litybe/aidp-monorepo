@@ -6,7 +6,7 @@ use crate::models::constants::limits::{PRUNE_BATCH, RETIRED_RUN_SOURCE};
 use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
 use crate::models::constants::sessions::JOURNAL_DIR;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::prune_report::PruneReport;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;

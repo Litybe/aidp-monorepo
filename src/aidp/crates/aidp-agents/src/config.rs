@@ -6,8 +6,8 @@ use crate::models::constants::routing::{AUTO_PROVIDER, ROUTING_KEY};
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::provider_origin::ProviderOrigin;
 use crate::models::enums::provider_runner::ProviderRunner;
-pub use crate::models::providers_config::ProvidersConfig;
 use crate::models::routing_config::RoutingConfig;
+use crate::ProvidersConfig;
 
 /// Programs of the built-in providers, by their name on `PATH`.
 pub const CLAUDE_PROGRAM: &str = "claude";

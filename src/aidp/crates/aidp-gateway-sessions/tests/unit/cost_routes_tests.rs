@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
 
 fn stage_session(id: &str, ticket: &str, run: &str, template: &str, tokens: u64) -> SessionRecord {

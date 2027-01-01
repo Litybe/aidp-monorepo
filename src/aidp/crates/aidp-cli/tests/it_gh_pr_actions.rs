@@ -3,18 +3,17 @@
 use crate::common;
 use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;
 use std::process::Output;
 
 const REPO_SLUG: &str = "owner/name";
-const NO_DECISION_PAYLOAD: &str = include_str!(
-    "../../aidp-integrations/src/tests/units/fixtures/pr/graphql_open_no_decision.json"
-);
+const NO_DECISION_PAYLOAD: &str =
+    include_str!("../../aidp-integrations/tests/unit/fixtures/pr/graphql_open_no_decision.json");
 const RULES_ONE_APPROVAL_PAYLOAD: &str =
-    include_str!("../../aidp-integrations/src/tests/units/fixtures/pr/rules_none.json");
+    include_str!("../../aidp-integrations/tests/unit/fixtures/pr/rules_none.json");
 const NEGATIVE_VERDICT_EXIT: i32 = 6;
 const GATE_CLOSED_EXIT: i32 = 4;
 const NEEDLE_GRAPHQL: &str = "graphql";

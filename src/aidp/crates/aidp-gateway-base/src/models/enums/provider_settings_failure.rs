@@ -1,5 +1,5 @@
 use crate::models::constants::general_settings::CODE_INVALID;
-use crate::models::enums::{ApiStatus, SettingsFailure};
+use crate::models::enums::{api_status::ApiStatus, settings_failure::SettingsFailure};
 use crate::models::provider_settings_error_body::ProviderSettingsErrorBody;
 use crate::models::setting_issue::SettingIssue;
 use serde_json::Value;

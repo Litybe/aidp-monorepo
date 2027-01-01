@@ -12,7 +12,8 @@ use crate::models::constants::knowledge_proposals::{
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::{
-    Domain, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope, Source,
+    domain::Domain, note_status::NoteStatus, proposal_action::ProposalAction,
+    proposal_outcome::ProposalOutcome, proposal_scope::ProposalScope, source::Source,
 };
 use crate::models::ingest_report::IngestRejection;
 use crate::models::knowledge_ingest_report::KnowledgeIngestReport;

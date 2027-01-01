@@ -1,8 +1,9 @@
 use aidp_core::clock::{Clock, FixedClock, SystemClock};
-use aidp_core::git::{Git, RecordingGit};
 use aidp_core::id::{FixedIdGen, IdGen, SystemIdGen};
-use aidp_core::process_runner::{
-    ProcessRunner, ProcessSpec, ScriptedOutput, ScriptedProcessRunner,
+use aidp_core::{git::Git, models::git::RecordingGit};
+use aidp_core::{
+    models::process::{ProcessSpec, ScriptedOutput},
+    process_runner::{ProcessRunner, ScriptedProcessRunner},
 };
 use std::io::Read;
 use std::path::Path;

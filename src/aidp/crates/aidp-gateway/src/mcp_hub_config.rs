@@ -1,13 +1,9 @@
 //! Upstream MCP definitions of the user's Hermes and Claude Code configs. Values never leave the process.
 
 use crate::agent_tools::{approved_claude_servers, read_yaml, AgentToolsSources};
-use crate::builtin_providers::layout_of;
 use crate::mcp_entry;
 use crate::models::constants::agent_tools::HERMES_ENV_FILE;
-use crate::models::constants::hermes_home::HERMES_DIR;
-use crate::models::constants::mcp_hub::{
-    HUB_ARGS, HUB_SERVER, INCOMPLETE_DEFINITION, MISSING_VARIABLE,
-};
+use crate::models::constants::mcp_hub::{INCOMPLETE_DEFINITION, MISSING_VARIABLE};
 use crate::models::constants::slash_commands::KEY_MCP_SERVERS_YAML;
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::slash_commands::{read_config, read_json};
@@ -16,9 +12,13 @@ use aidp_agents::models::constants::mcp::ARGS_KEY;
 use aidp_agents::models::constants::mcp::COMMAND_KEY;
 use aidp_agents::models::constants::mcp::ENV_KEY;
 use aidp_agents::models::constants::mcp::HEADERS_KEY;
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as HUB_SERVER;
 use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::{McpServerConfig, McpTransport, ProviderRunner};
+use aidp_gateway_sessions::builtin_providers::layout_of;
+use aidp_gateway_sessions::models::constants::mcp_hub::SUBCOMMAND_ARGS as HUB_ARGS;
 use aidp_util::env;
+use aidp_util::names::HERMES_APP_DIR as HERMES_DIR;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;

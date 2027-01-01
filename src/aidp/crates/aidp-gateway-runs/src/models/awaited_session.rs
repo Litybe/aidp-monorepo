@@ -1,5 +1,5 @@
-use crate::models::enums::PermissionMode;
-use crate::models::SessionRecord;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
+use aidp_gateway_base::models::session_record::SessionRecord;
 
 /// How waiting for one stage session ended.
 pub struct AwaitedSession {

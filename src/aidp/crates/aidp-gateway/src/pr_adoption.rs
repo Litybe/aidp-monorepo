@@ -2,8 +2,8 @@
 
 use crate::models::enums::PrClassification;
 use crate::models::{GhPrView, PrCandidate};
-use crate::prs::TICKET_BRANCH_PREFIXES;
 use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_gateway_flows::prs::TICKET_BRANCH_PREFIXES;
 use aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX;
 use aidp_integrations::models::constants::gh_args::{JSON_FLAG, REPO_FLAG, VIEW_COMMAND};
 use aidp_tickets::model::Pr;
@@ -127,7 +127,7 @@ pub fn view_pr(cwd: &Path, reference: &str) -> Option<GhPrView> {
 pub fn find_for_ticket(cwd: &Path, key: &str) -> Result<Option<PrCandidate>, ToolError> {
     for prefix in TICKET_BRANCH_PREFIXES {
         let branch = format!("{prefix}{key}");
-        let found = crate::changes::pr_for_branch(cwd, &branch)?
+        let found = aidp_gateway_sessions::changes::pr_for_branch(cwd, &branch)?
             .and_then(|value| candidate_from_value(&value, &branch));
         if found.is_some() {
             return Ok(found);

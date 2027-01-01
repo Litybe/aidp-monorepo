@@ -1,11 +1,14 @@
 //! `GET /api/hermes/cron` over an isolated Hermes store, and the session file routes of an unknown session.
 
 use crate::common::config;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_gateway::hermes_cron::install_runner;
+use aidp_core::host_runner::install as install_runner;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_gateway::http::serve_on;
 use aidp_testkit::exit_status::exit_status;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;

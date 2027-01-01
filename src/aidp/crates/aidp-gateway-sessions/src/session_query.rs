@@ -147,8 +147,8 @@ impl SessionManager {
     }
 
     /// A paged, re-readable view of the sessions matching `query`; see [`SessionManager::paged`].
-    pub fn stream(&self, query: SessionQuery) -> crate::models::SessionStream<'_> {
-        crate::models::SessionStream {
+    pub fn stream(&self, query: SessionQuery) -> crate::models::session_stream::SessionStream<'_> {
+        crate::models::session_stream::SessionStream {
             manager: self,
             query,
         }

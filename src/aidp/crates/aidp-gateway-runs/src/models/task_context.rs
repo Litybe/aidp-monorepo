@@ -1,5 +1,5 @@
 use crate::models::isolation_setup::IsolationSetup;
-use aidp_core::exec_plan::StageSpec;
+use aidp_core::models::stage_spec::StageSpec;
 use aidp_core::plan::Schedule;
 use std::path::Path;
 

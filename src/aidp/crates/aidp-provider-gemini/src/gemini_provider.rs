@@ -4,7 +4,11 @@ use aidp_provider_stdio::models::constants::child_process;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentHandle, AgentProvider, InteractiveRequest, ModelChoice};
+use aidp_agents::{
+    models::{agent_handle::AgentHandle, enums::agent_error::AgentError},
+    AgentProvider, InteractiveRequest,
+};
+use aidp_api_types::ModelChoice;
 use aidp_provider_stdio::cli_provider::CliDescriptor;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
 use aidp_provider_stdio::{start_session, SessionSetup};
@@ -20,7 +24,7 @@ use crate::models::constants::gemini_messages::{
 };
 use crate::models::constants::gemini_quota::QUOTA_MARKERS;
 use crate::models::gemini_provider::GeminiCli;
-pub use crate::models::GeminiProvider;
+use crate::models::GeminiProvider;
 
 impl CliDescriptor for GeminiCli {
     const DISPLAY_NAME: &'static str = DISPLAY_NAME;

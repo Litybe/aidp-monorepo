@@ -3,16 +3,16 @@
 use super::agent_board::AgentBoard;
 use super::dispatch::{add_usage, priced_usage};
 use super::state::RunControl;
-use crate::models::agent_job::AgentJob;
-use crate::models::agent_usage_report::AgentUsageReport;
-use crate::models::constants::agent_jobs::{REASON_STALE_JOB, WAKE_SLICE};
-use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::session_outcome::SessionOutcome;
 use crate::models::enums::AgentJobPhase;
 use crate::models::session_run::SessionRun;
-use aidp_core::run::StageUsage;
+use aidp_core::models::run_state::StageUsage;
 use aidp_core::tokens::TokenUsage;
+use aidp_gateway_base::models::agent_job::AgentJob;
+use aidp_gateway_base::models::agent_usage_report::AgentUsageReport;
+use aidp_gateway_base::models::constants::agent_jobs::{REASON_STALE_JOB, WAKE_SLICE};
+use aidp_gateway_base::models::enums::agent_job_kind::AgentJobKind;
 use std::path::Path;
 
 /// What `external_attempts` needs to know about the session it waits for.
@@ -50,13 +50,13 @@ pub fn external_attempts(
     attach_session: &dyn Fn(&str) -> anyhow::Result<()>,
     spec: ExternalSpec<'_>,
 ) -> anyhow::Result<SessionRun> {
-    board.ensure_open(spec.run_dir, crate::time::now_ms())?;
+    board.ensure_open(spec.run_dir, aidp_gateway_base::time::now_ms())?;
     let reply_file = spec.template.io.reply_file.clone();
     let published = board.publish_or_attach(
         spec.label,
         AgentJobKind::Initial,
         spec.template,
-        crate::time::now_ms(),
+        aidp_gateway_base::time::now_ms(),
     )?;
     if published.fresh {
         let _ = std::fs::remove_file(&reply_file);
@@ -68,7 +68,7 @@ pub fn external_attempts(
             board.cancel_all()?;
             return Ok(finish(SessionOutcome::Cancelled, usage));
         }
-        board.sweep(crate::time::now_ms())?;
+        board.sweep(aidp_gateway_base::time::now_ms())?;
         let Some(record) = board.record(&job_id) else {
             return Ok(finish(
                 SessionOutcome::Failed(REASON_STALE_JOB.to_string()),

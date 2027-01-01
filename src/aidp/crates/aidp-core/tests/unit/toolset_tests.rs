@@ -1,5 +1,5 @@
 use super::*;
-use crate::pipeline::Stage;
+use crate::models::pipeline::Stage;
 
 const ENFORCEMENTS: [ToolEnforcement; 2] = [ToolEnforcement::Off, ToolEnforcement::Strict];
 
@@ -172,7 +172,7 @@ fn bare_stage(name: &str) -> Stage {
 
 #[test]
 fn an_unreadable_agent_definition_is_warned_and_an_absent_one_is_not() {
-    let workspace = aidp_testkit::TempWorkspace::new("toolset-unreadable");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("toolset-unreadable");
     let dir = workspace.path();
     assert_eq!(
         crate::captured_logs::logs_of(|| assert!(!registry_has_toolset(dir, "reviewer"))),

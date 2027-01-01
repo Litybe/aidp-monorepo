@@ -1,6 +1,6 @@
 use super::constants::report::REPORT_SCHEMA;
-use super::enums::TestPlatform;
 use super::{TestCounts, TriageOutcome};
+use crate::TestPlatform;
 use serde::{Deserialize, Serialize};
 
 /// The `unity-tests-<platform>.json` file of one platform (schema 1).

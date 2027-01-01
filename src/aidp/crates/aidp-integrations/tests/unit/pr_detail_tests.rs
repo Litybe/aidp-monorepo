@@ -1,8 +1,8 @@
 use super::*;
 use crate::pr::{build_status, BranchRules};
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::process::ScriptedOutput;
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_core::DomainError;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
 

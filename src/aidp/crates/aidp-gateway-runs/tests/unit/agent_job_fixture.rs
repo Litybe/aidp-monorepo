@@ -1,17 +1,16 @@
-use crate::models::agent_job::AgentJob;
-use crate::models::agent_job_agent::AgentJobAgent;
-use crate::models::agent_job_io::AgentJobIo;
-use crate::models::agent_job_permissions::AgentJobPermissions;
-use crate::models::agent_job_reply::AgentJobReply;
-use crate::models::agent_job_tools::AgentJobTools;
-use crate::models::agent_job_workspace::AgentJobWorkspace;
-use crate::models::constants::agent_jobs::{
-    JOB_TIMEOUT_MINUTES, REPLY_LOCATION_FILE, REPLY_SCHEMA_NAME,
-};
-use crate::models::enums::agent_job_kind::AgentJobKind;
-use crate::models::enums::permission_intent::PermissionIntent;
 use crate::native_runs::agent_job_builder::prompt_of;
 use crate::native_runs::reply::REPLY_FILE;
+use aidp_core::models::constants::gateway::DEFAULT_AGENT_JOB_TIMEOUT_MINUTES as JOB_TIMEOUT_MINUTES;
+use aidp_gateway_base::models::agent_job::AgentJob;
+use aidp_gateway_base::models::agent_job_agent::AgentJobAgent;
+use aidp_gateway_base::models::agent_job_io::AgentJobIo;
+use aidp_gateway_base::models::agent_job_permissions::AgentJobPermissions;
+use aidp_gateway_base::models::agent_job_reply::AgentJobReply;
+use aidp_gateway_base::models::agent_job_tools::AgentJobTools;
+use aidp_gateway_base::models::agent_job_workspace::AgentJobWorkspace;
+use aidp_gateway_base::models::constants::agent_jobs::{REPLY_LOCATION_FILE, REPLY_SCHEMA_NAME};
+use aidp_gateway_base::models::enums::agent_job_kind::AgentJobKind;
+use aidp_gateway_base::models::enums::permission_intent::PermissionIntent;
 use std::collections::BTreeMap;
 use std::path::Path;
 

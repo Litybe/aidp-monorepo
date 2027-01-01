@@ -1,23 +1,22 @@
 //! Handler behaviour against a fake `gh`, and the read-only gate on the five action routes.
 
 use super::*;
-use crate::bus::Bus;
 use crate::http::{serve_on, HttpConfig};
-use crate::prs::PrStatusCache;
 use aidp_core::clock::SystemClock;
-use aidp_integrations::gh::{install_runner, GhRunnerGuard};
+use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_flows::prs::PrStatusCache;
 use aidp_integrations::pr::{build_status, BranchRules};
 use aidp_testkit::scripted_runner::ScriptedRunner;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::{Autopilot, IssueType, Pr, Priority, Source};
 use serde_json::json;
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
 
-const GRAPHQL_OPEN: &str = include_str!(
-    "../../../aidp-integrations/src/tests/units/fixtures/pr/graphql_open_pending.json"
-);
+const GRAPHQL_OPEN: &str =
+    include_str!("../../../aidp-integrations/tests/unit/fixtures/pr/graphql_open_pending.json");
 const REPO: &str = "acme/widgets";
 const SERVICE: &str = "widgets";
 const PR_NUMBER: u64 = 42;

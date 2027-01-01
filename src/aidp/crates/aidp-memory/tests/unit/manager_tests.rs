@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::{RefType, Source};
+use crate::models::enums::{ref_type::RefType, source::Source};
 use crate::test_support::{HashEmbedder, FAKE_MODEL};
 use std::sync::{Arc, Mutex};
 
@@ -261,7 +261,7 @@ fn edit_validates_and_updates() {
     manager.add(proposal("Titre", "texte", &[], 0.7)).unwrap();
     let patch = MemoryPatch {
         title: Some("Autre".into()),
-        route: Some(crate::models::enums::Route::Code),
+        route: Some(crate::models::enums::route::Route::Code),
         tags: Some(vec!["physics".into()]),
         ..Default::default()
     };

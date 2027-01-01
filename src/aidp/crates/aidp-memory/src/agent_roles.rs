@@ -3,7 +3,7 @@
 use crate::error::Result;
 use crate::models::agent_role::AgentRole;
 use crate::models::constants::knowledge::{AGENT_PLUGIN_SEPARATOR, AGENT_ROLES};
-use crate::models::enums::{Domain, Route};
+use crate::models::enums::{domain::Domain, route::Route};
 
 /// The agent name without its plugin prefix (`plugin:name`), lowercased.
 pub fn agent_name(agent_type: &str) -> String {

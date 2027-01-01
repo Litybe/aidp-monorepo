@@ -2,16 +2,20 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aidp_agents::{
-    AgentError, AgentProvider, AgentSpec, PermissionMode, ProviderEntry, UnenforcedRules,
+    models::{
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    AgentProvider, ProviderEntry, UnenforcedRules,
 };
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_util::env::HERMES_TRANSPORT_ENV;
 
-use super::HermesProvider;
 use crate::models::constants::hermes_acp::TRANSPORT_ACP;
-use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
+use crate::models::HermesProvider;
+use aidp_util::env::HERMES_BIN_ENV;
 
 const PROVIDER_ID: &str = "hermes";
 const SOURCE_KEY: &str = "HERMES_TEST_SOURCE";
@@ -295,7 +299,7 @@ fn a_launch_with_no_model_uses_the_entry_default() {
         ["-m", "own", "--x"]
     );
     let cataloged = ProviderEntry {
-        catalog: vec![aidp_agents::ModelChoice::new("first", &["low"])],
+        catalog: vec![aidp_api_types::ModelChoice::new("first", &["low"])],
         ..mapped
     };
     assert_eq!(default_model_args(&cataloged, None), ["-m", "first", "--x"]);

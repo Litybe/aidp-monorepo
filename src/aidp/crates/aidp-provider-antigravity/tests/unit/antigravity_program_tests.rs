@@ -1,4 +1,4 @@
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_util::env::ANTIGRAVITY_BIN_ENV;
 
 use super::antigravity_program;

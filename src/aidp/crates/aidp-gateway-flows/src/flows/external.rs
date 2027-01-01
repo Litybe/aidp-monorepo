@@ -3,24 +3,24 @@
 
 use super::executor::Executor;
 use super::lock::workspace_key;
-use super::store::{Runtime, WaitRecord};
-use super::FlowEngineError;
 use crate::flows::merge_policy::merge_authority;
 use crate::models::constants::flow_external::{
     DEFAULT_ERROR_REASON, FLOW_NOT_ACTIVE, KIND_MISMATCH, MAX_RESULT_DIGESTS, UNKNOWN_JOB,
 };
 use crate::models::enums::merge_authority::MergeAuthority;
-use crate::models::enums::{
-    BuiltinAction, BuiltinProbe, ExternalJobKind, ExternalOutcome, FlowExecutorMode,
-};
+use crate::models::enums::{BuiltinAction, BuiltinProbe, ExternalJobKind, ExternalOutcome};
 use crate::models::{
     ActionJob, ExternalApply, ExternalDigest, ExternalJob, ExternalManualEntry, ExternalResult,
 };
+use crate::models::{Runtime, WaitRecord};
 use aidp_flows::models::EffectId;
 use aidp_flows::{
-    effect_id, step_at_cursor, ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind,
-    StepReason, StepStatus, MANUAL_PREFIX,
+    machine::{effect_id, step_at_cursor, MANUAL_PREFIX},
+    models::enums::StepReason,
+    ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind, StepStatus,
 };
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
 use aidp_util::hash::sha256_hex;
 use aidp_util::sync::lock;
 use serde_json::{json, Value};
@@ -213,7 +213,7 @@ impl Executor {
         let targets = self.pending_targets(&state, &runtime);
         let vault = self.store.vault_root();
         let busy = self.ports.lock.is_busy(&workspace_key(vault, &repo, key));
-        let workspace = crate::worktrees::worktree_path(vault, &repo, key);
+        let workspace = aidp_gateway_sessions::worktrees::worktree_path(vault, &repo, key);
         let repo_config = repo_config_of(&workspace);
         let config = aidp_tickets::config::load(vault);
         let local_marker = format!("{}-", config.local.key_prefix);
@@ -328,12 +328,13 @@ impl Executor {
             return Err(conflict(KIND_MISMATCH.to_string()));
         }
         let unapproved_merge = target.kind == ExternalJobKind::Action
-            && target.name == crate::models::constants::flow_actions::ACTION_GH_MERGE
+            && target.name == aidp_flows::models::constants::merge::MERGE_ACTION
             && merge_authority(Some(&state), target.manual) == MergeAuthority::Refused
             && !self.pr_already_merged(key);
         if unapproved_merge {
             return Err(conflict(
-                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+                aidp_gateway_base::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+                    .to_string(),
             ));
         }
         let at = self.now();

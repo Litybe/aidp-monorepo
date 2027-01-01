@@ -1,16 +1,12 @@
 //! `GET /api/unity/status` and `POST /api/unity/lock/release`.
 
 use crate::app_state::App;
-use crate::flows::FlowEngine;
 use crate::models::constants::routes::UNITY_SEGMENT;
 use crate::models::constants::unity_routes::*;
-use crate::models::ApiError;
-use crate::path_segments::api_segments;
-use crate::projects::Project;
 use crate::request_project::resolve_project;
-use crate::unity_lock::resource_key;
-use crate::unity_status::{status, CachedProcesses, SystemProcesses, PROCESS_CACHE_TTL};
+use crate::unity_status::CachedProcesses;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
+use aidp_gateway_base::models::api_error::ApiError;
 use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::RESULT_SEGMENT;
@@ -20,9 +16,17 @@ use aidp_gateway_base::models::constants::http_status::STATUS_CONFLICT;
 use aidp_gateway_base::models::constants::http_status::STATUS_INTERNAL;
 use aidp_gateway_base::models::constants::http_status::STATUS_OK;
 use aidp_gateway_base::models::constants::http_status::STATUS_UNAVAILABLE;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_sessions::projects::Project;
+use aidp_unity::lock::resource_key;
 use aidp_unity::models::constants::batch::FILTER_SEPARATOR;
 use aidp_unity::models::constants::bridge::TEST_REQUESTS_DIR;
 use aidp_unity::models::constants::bridge::TEST_REQUEST_PREFIX;
+use aidp_unity::{
+    models::constants::status::PROCESS_CACHE_TTL,
+    status::{status, SystemProcesses},
+};
 use aidp_util::names::AIDP_DIR;
 use serde_json::{json, Value};
 use std::collections::HashMap;

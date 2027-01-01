@@ -2,7 +2,7 @@
 
 use super::asset_kind::AssetKind;
 use super::{audio::audio_warnings, sprites::pixel_art_warning, ProjectIndex};
-use crate::UnityError;
+use crate::error::UnityError;
 use serde::Serialize;
 use std::path::Path;
 

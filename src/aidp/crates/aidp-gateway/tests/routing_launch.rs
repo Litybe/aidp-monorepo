@@ -6,17 +6,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use aidp_agents::ProvidersConfig;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::routing::{cooldowns_file, decisions_file, load_cooldowns};
-use aidp_gateway::sessions::{
-    Launch, RateLimitInfo, RateLimitWindow, SessionManager, SessionRecord, StartRequest,
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{
+    launch::Launch, rate_limit_info::RateLimitInfo, session_record::SessionRecord,
+    start_request::StartRequest,
 };
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::routing::{cooldowns_file, decisions_file, load_cooldowns};
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::wait::{holds_within, wait_for};
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 use serde_json::Value;
 
 const CONFIG: &str = include_str!("fixtures/routing/config.json");
@@ -233,7 +236,7 @@ fn an_exhausted_subscription_window_skips_claude_but_not_an_alias() {
             seven_day: None,
             observed_at: now_ms(),
         };
-        aidp_gateway::usage::append_rate_limit(state_directory, &info);
+        aidp_gateway_sessions::usage::append_rate_limit(state_directory, &info);
     });
     let mut asked = request(&stack.project_id, AUTO);
     asked.template_id = None;
@@ -516,7 +519,7 @@ fn a_providers_config_the_daemon_cannot_read_refuses_auto_and_alias_launches_lou
         &state_directory,
         Arc::new(Bus::new()),
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .unwrap();
     assert!(manager.providers_error().unwrap().contains("unknown_key"));

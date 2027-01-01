@@ -39,7 +39,7 @@ fn fake_daemon(
 }
 
 fn run_pr_fix(
-    ws: &aidp_testkit::TempWorkspace,
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
     address: &str,
     extra: &[&str],
     stdin: Option<&str>,

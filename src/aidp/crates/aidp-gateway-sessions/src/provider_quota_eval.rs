@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aidp_agents::{
-    AgentProvider, ProviderEntry, ProviderQuota, ProvidersConfig, QuotaUsage, QuotaWindow,
-    RateLimitWindow, RateWindowSignal,
+    models::rate_limit_window::RateLimitWindow, AgentProvider, ProviderEntry, ProviderQuota,
+    ProvidersConfig, QuotaUsage, QuotaWindow, RateWindowSignal,
 };
 use aidp_tickets::budget::WindowKind;
 use aidp_util::time::MILLIS_PER_SECOND;
@@ -18,7 +18,7 @@ use crate::models::constants::quota_eval::{
     WEEKLY_NEEDLES, WINDOW_MONTHLY,
 };
 use crate::models::evaluated_provider_quota::EvaluatedProviderQuota;
-use crate::models::RateLimitInfo;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 /// The account the quota of `provider` is read from, compared without case; `None` when it has a
 /// source of its own.

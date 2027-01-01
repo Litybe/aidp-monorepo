@@ -13,7 +13,7 @@ use crate::graphql_reply::graphql_reply;
 use crate::models::checks_summary::ChecksSummary;
 use crate::models::constants::gh_flow as flow;
 use crate::models::constants::pr_checks::{NO_CHECKS_GRACE, NO_CHECKS_REPORTED, WATCH_TIMEOUT};
-use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM};
+use crate::models::constants::process::GH_NOT_FOUND;
 use crate::models::enums::addressed::Addressed;
 use crate::models::enums::last_by::LastBy;
 use crate::models::raw_thread_comment::RawThreadComment;
@@ -26,6 +26,7 @@ use crate::pr::ChecksVerdict;
 use crate::IntegrationError;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::tool_client::ToolClient;
+use aidp_util::programs::GH_PROGRAM;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -67,8 +68,6 @@ pub fn with_runner<R>(runner: Arc<dyn ProcessRunner>, work: impl FnOnce() -> R) 
     let _restore = RunnerRestore { previous };
     work()
 }
-
-pub use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
 
 /// The runner of the active [`with_runner`] on this thread, else the installed one.
 pub fn injected_runner() -> Option<Arc<dyn ProcessRunner>> {
@@ -113,7 +112,7 @@ fn resolve_configured(logical: &str) -> Option<PathBuf> {
     if Path::new(&configured).is_absolute() {
         return Some(PathBuf::from(configured));
     }
-    crate::resolve_program(&configured)
+    aidp_core::program::resolve_program(&configured)
 }
 
 fn resolve_program_for_run(logical: &str, not_found: &str) -> anyhow::Result<String> {

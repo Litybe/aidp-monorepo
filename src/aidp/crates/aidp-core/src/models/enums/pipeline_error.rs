@@ -1,6 +1,6 @@
 //! Why a pipeline cannot be read, or lacks what the caller asked of it.
 
-use crate::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]

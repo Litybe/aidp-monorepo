@@ -1,8 +1,11 @@
 use super::register;
-use crate::flows::registry::{ActionContext, FlowAction, Registry, SubprocessAction};
-use crate::models::constants::flow_actions::*;
+use crate::flows::registry::{FlowAction, Registry, SubprocessAction};
 use crate::models::enums::BuiltinAction;
+use aidp_flows::models::constants::merge::OUTPUT_CONFLICT;
+use aidp_flows::models::constants::merge::OUTPUT_MERGED;
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::flow_actions::*;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::strings::strings;
 use serde_json::{json, Value};

@@ -1,4 +1,4 @@
-use super::constants::aidp::AIDP_PROGRAM;
+use aidp_core::aidp_binary::AIDP_PROGRAM_NAME as AIDP_PROGRAM;
 use aidp_core::Format;
 use std::fmt;
 use std::path::Path;

@@ -65,7 +65,7 @@ fn symlinked_cache_ancestor_outside_workspace_is_refused() {
 }
 
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 fn tmp_ws(label: &str) -> TempWorkspace {
     TempWorkspace::new(label)

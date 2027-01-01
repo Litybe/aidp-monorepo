@@ -21,7 +21,6 @@ pub mod store;
 pub mod swr_cache;
 pub mod threads;
 pub mod time;
-pub mod unity_lock;
 
 #[cfg(test)]
 #[path = "../tests/unit/enum_labels_tests.rs"]

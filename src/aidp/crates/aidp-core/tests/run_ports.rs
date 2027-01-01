@@ -1,11 +1,14 @@
 use aidp_core::clock::FixedClock;
 use aidp_core::cost::PriceTable;
-use aidp_core::git::RecordingGit;
 use aidp_core::id::FixedIdGen;
 use aidp_core::models::enums::run_error::RunError;
-use aidp_core::run::{init_with, reconcile_with, RunPorts, RunState};
-use aidp_core::usage_reader::NoUsage;
-use aidp_testkit::FakeGit;
+use aidp_core::models::git::RecordingGit;
+use aidp_core::models::no_usage::NoUsage;
+use aidp_core::{
+    models::run_state::{RunPorts, RunState},
+    run::{init_with, reconcile_with},
+};
+use aidp_testkit::fake_git::FakeGit;
 use std::sync::atomic::Ordering;
 
 const FIXED_RUN_ID: &str = "FIXED-0001";
@@ -26,7 +29,7 @@ fn workspace_dir(label: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("aidp-run-ports-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let isolated = aidp_state::IsolatedState::bind(&dir).unwrap();
+    let isolated = aidp_state::vault_binding::IsolatedState::bind(&dir).unwrap();
     Box::leak(Box::new(isolated));
     dir
 }

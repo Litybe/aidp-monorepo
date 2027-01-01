@@ -8,7 +8,10 @@ use crate::models::constants::knowledge_proposals::{
 };
 use crate::models::constants::paths::{MARKDOWN_EXT, SEPARATOR};
 use crate::models::enums::open_label::OpenLabel;
-use crate::models::enums::{Domain, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope};
+use crate::models::enums::{
+    domain::Domain, note_status::NoteStatus, proposal_action::ProposalAction,
+    proposal_outcome::ProposalOutcome, proposal_scope::ProposalScope,
+};
 use crate::models::inbox_decision::InboxDecision;
 use crate::models::inbox_entry::InboxEntry;
 use crate::models::inbox_frontmatter::InboxFrontmatter;

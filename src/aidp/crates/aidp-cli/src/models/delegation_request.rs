@@ -1,4 +1,4 @@
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use std::path::Path;
 
 /// What one delegated task asks of its provider.

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use crate::config::ProvidersConfig;
 use crate::models::constants::routing::GENERIC_QUOTA_MARKERS;
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::route_kind::RouteKind;
@@ -11,6 +10,7 @@ use crate::models::route_request::RouteRequest;
 use crate::routing::{
     has_quota_marker, resolve_routed, resolve_screened, route, route_screened, select_chain,
 };
+use crate::ProvidersConfig;
 
 const FIXTURE: &str = include_str!("../fixtures/routing/config.json");
 const NOW_MS: i64 = 1_000_000;

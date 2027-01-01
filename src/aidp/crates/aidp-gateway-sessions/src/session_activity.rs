@@ -193,17 +193,6 @@ pub fn tag_active_subagent_count(session: &mut Value, count: usize) {
     }
 }
 
-/// Adds `activeSubagents` to a serialized session when `events` (in-memory, live sessions only)
-/// show open sub-agents; the key is absent otherwise.
-pub fn tag_active_subagents(session: &mut Value, events: Option<Vec<Value>>) {
-    let count = events.map_or(0, |events| {
-        activity_from_events(&events, &ModelMap::default)
-            .subagents
-            .len()
-    });
-    tag_active_subagent_count(session, count);
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/session_activity_tests.rs"]
 mod tests;

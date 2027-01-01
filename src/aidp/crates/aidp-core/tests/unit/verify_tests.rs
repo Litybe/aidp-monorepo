@@ -1,5 +1,5 @@
 use super::*;
-use crate::run::StageStatus;
+use crate::models::run_state::StageStatus;
 
 use std::collections::BTreeMap;
 

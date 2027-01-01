@@ -1,5 +1,5 @@
+use crate::models::mcp_configuration::McpConfiguration;
 use crate::redact::mcp_secret_values;
-use crate::McpConfiguration;
 use std::collections::BTreeMap;
 
 use super::{redact_event, redact_text, secret_values};

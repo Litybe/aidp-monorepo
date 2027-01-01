@@ -18,8 +18,8 @@
 
 use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle, MAX_BODY_BYTES};
-use aidp_gateway::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};

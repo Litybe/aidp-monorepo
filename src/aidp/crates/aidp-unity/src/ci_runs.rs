@@ -2,8 +2,8 @@
 
 use crate::ci_fold::fold_progress;
 use crate::models::constants::ci_tests::*;
-use crate::models::enums::{CiRunState, TestPlatform};
 use crate::models::{CiPlatformFold, CiRunInfo, CiRunView, CiTestsReport};
+use crate::{models::enums::CiRunState, TestPlatform};
 use aidp_util::time::{iso_of_millis, millis_of};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -4,8 +4,8 @@ use aidp_tickets::config::BudgetConfig;
 
 use super::{budget_holds, evaluate_multi_budget, to_budget_state};
 use crate::models::provider_budget_input::ProviderBudgetInput;
-use crate::models::RateLimitInfo;
-use aidp_agents::RateLimitWindow;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 const NOW_MS: i64 = 1_798_190_000_000;
 const NOW_SECS: i64 = NOW_MS / 1000;

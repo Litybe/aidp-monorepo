@@ -1,6 +1,6 @@
-use crate::models::constants::settings::{MODEL_STAGES, MODEL_TIERS};
 use aidp_core::model_policy::ModelPolicy;
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_gateway_base::models::constants::settings::{MODEL_STAGES, MODEL_TIERS};
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
 use serde::Serialize;
 
 /// Body of `GET /api/settings/models`: the policy and the words it may use.

@@ -1,9 +1,9 @@
 use super::*;
 use crate::indexer::Indexer;
-use crate::models::constants::embedding::DEFAULT_MODEL_NAME;
 use crate::models::index_options::IndexOptions;
 use crate::models::model_chunks::ModelChunks;
 use crate::test_support::{fixture_project, HashEmbedder, FAKE_DIM};
+use aidp_core::models::constants::settings_agents::DEFAULT_EMBEDDING_MODEL as DEFAULT_MODEL_NAME;
 
 fn write_model_files(gateway: &Path) {
     let dir = model_dir(gateway);

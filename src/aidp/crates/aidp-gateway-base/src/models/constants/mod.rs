@@ -1,7 +1,6 @@
 //! The named constants more than one layer of the gateway shares, one file per concept.
 
 pub mod agent_jobs;
-pub mod aidp;
 pub mod bus_events;
 pub mod doctor;
 pub mod engine;

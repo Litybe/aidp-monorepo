@@ -2,23 +2,24 @@
 //! the old generators wrote. Anything not provably legacy stays.
 
 use super::notes;
-use crate::models::constants::flow_sql::{
-    FLOW_DIR, LEGACY_INDEX_DIR, LEGACY_INDEX_FILE, LEGACY_JOURNAL_FILE, LEGACY_RUNTIME_FILE,
-    LEGACY_STATE_FILE, PIPELINES_DIR,
-};
 use crate::models::constants::legacy_archive::*;
-use crate::models::constants::session_sql::SESSION_EXISTS;
 use crate::models::enums::ArchiveCategory;
 use crate::models::{LegacyArchiveEntry, LegacyArchiveIssue, LegacyArchivePlan};
 use aidp_core::models::constants::run_sql::{
     IMPORT_MAX_DEPTH, LEGACY_NATIVE_RUN_FILE, LEGACY_RUN_STATE_FILE, RUN_EXISTS,
 };
 use aidp_core::models::constants::vault::NOTE_PREFIX;
+use aidp_gateway_base::models::constants::flow_sql::{
+    FLOW_DIR, LEGACY_INDEX_DIR, LEGACY_INDEX_FILE, LEGACY_JOURNAL_FILE, LEGACY_RUNTIME_FILE,
+    LEGACY_STATE_FILE,
+};
+use aidp_gateway_base::models::constants::session_sql::SESSION_EXISTS;
 use aidp_memory::models::constants::paths::MEMORY_DIR;
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use aidp_tickets::models::constants::state_keys::{
     LEGACY_DISPATCHER_FILE, LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
 };
+use aidp_util::names::PIPELINES_DIR;
 use rusqlite::OptionalExtension;
 use std::fs;
 use std::path::{Path, PathBuf};

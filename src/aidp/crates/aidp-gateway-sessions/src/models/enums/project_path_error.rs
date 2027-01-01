@@ -1,6 +1,6 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
-use super::store_error::StoreError;
+use aidp_gateway_base::models::enums::store_error::StoreError;
 
 /// Why a project path was not changed.
 #[derive(Debug, thiserror::Error)]

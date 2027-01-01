@@ -10,7 +10,7 @@ use crate::common::config;
 use aidp_gateway::crypto::hmac_sha256_hex;
 use aidp_gateway::http::{serve_on, serve_on_with_environment, HttpConfig, ServeHandle};
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -101,12 +101,12 @@ const INITIAL_CONFIG: &str = "dispatcher:\n  slots: 1\n  paused: false\n";
 fn vault_with_config(tag: &str) -> (PathBuf, PathBuf) {
     let ws = Box::leak(Box::new(TempWorkspace::new(tag)));
     let root = ws.path().to_path_buf();
-    let cfg = aidp_tickets::config::config_file(&root).unwrap();
+    let cfg = aidp_tickets::state_access::config_file(&root).unwrap();
     (root, cfg)
 }
 
 fn write_initial_config(vault: &Path) -> PathBuf {
-    let cfg = aidp_tickets::config::config_file(vault).unwrap();
+    let cfg = aidp_tickets::state_access::config_file(vault).unwrap();
     fs::write(&cfg, INITIAL_CONFIG).unwrap();
     cfg
 }
@@ -489,7 +489,7 @@ fn lan_static_front_is_public_and_api_is_not() {
 #[test]
 fn provider_quotas_refresh_enforces_cors_and_returns_report() {
     let home_ws = TempWorkspace::new("ag-quotas-home");
-    let _env = aidp_testkit::EnvGuard::with(&[
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
         ("HOME", Some(home_ws.path().to_str().unwrap())),
         ("USERPROFILE", Some(home_ws.path().to_str().unwrap())),
     ]);

@@ -2,7 +2,7 @@ use crate::args::project::ProjectOp;
 use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
 use crate::models::project_stack::ProjectStack;
-use aidp_core::{DomainError, Format};
+use aidp_core::{domain_error::DomainError, Format};
 use std::path::PathBuf;
 
 const MISSING_DIRECTORY: &str = "project directory not found";

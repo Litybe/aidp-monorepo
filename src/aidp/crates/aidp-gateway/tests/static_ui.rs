@@ -4,7 +4,7 @@
 use crate::common::config;
 use aidp_gateway::http::{serve_on_with_environment, HttpConfig, ServeHandle};
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};

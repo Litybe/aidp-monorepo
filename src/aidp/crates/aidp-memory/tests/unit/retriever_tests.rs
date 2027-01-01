@@ -1,6 +1,6 @@
 use super::*;
 use crate::indexer::insert_chunks;
-use crate::models::enums::ChunkKind;
+use crate::models::enums::chunk_kind::ChunkKind;
 use crate::models::raw_chunk::RawChunk;
 use crate::test_support::{indexed_store, PROJECT};
 use rusqlite::params;

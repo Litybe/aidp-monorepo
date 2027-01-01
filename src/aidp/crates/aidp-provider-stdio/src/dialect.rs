@@ -1,7 +1,7 @@
 //! What a provider brings to the shared session.
 
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
-use aidp_agents::{AgentEvent, AgentSpec};
+use aidp_agents::{models::agent_spec::AgentSpec, AgentEvent};
 use aidp_util::text::strip_bom;
 use serde::de::DeserializeOwned;
 use serde_json::Value;

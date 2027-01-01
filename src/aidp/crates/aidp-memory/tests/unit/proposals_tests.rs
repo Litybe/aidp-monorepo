@@ -3,8 +3,8 @@ use crate::models::constants::limits::{
     MAX_ACTIVE_MEMORIES_PER_PROJECT, TEXT_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use crate::models::constants::proposal_fields::TRUNCATION_MARK;
-use crate::models::enums::MemoryKind;
-use crate::models::enums::Route;
+use crate::models::enums::memory_kind::MemoryKind;
+use crate::models::enums::route::Route;
 use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
 

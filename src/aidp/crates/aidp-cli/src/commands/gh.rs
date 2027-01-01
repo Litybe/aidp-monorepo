@@ -9,7 +9,7 @@ use crate::models::pr_policy_report::PrPolicyReport;
 use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
-use aidp_core::{ExitStatus, Format, TypedExit};
+use aidp_core::{models::enums::exit_status::ExitStatus, Format, TypedExit};
 use aidp_flows::models::constants::policy::{TITLE_NO_POLICY, TITLE_POLICY_REFUSED};
 use aidp_flows::models::enums::PolicyCheck;
 use aidp_flows::models::PolicyDecision;
@@ -34,7 +34,7 @@ use aidp_integrations::models::thread_result::ThreadResult;
 use aidp_integrations::models::workflow_run_request::WorkflowRunRequest;
 use aidp_integrations::{
     gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_tests, pr_writes,
-    review_post, squad, workflow_run, IntegrationError,
+    review_post, workflow_run, IntegrationError,
 };
 use aidp_unity::models::{PrTestRun, PrTestsInput};
 use aidp_util::time::SECONDS_PER_MINUTE;
@@ -49,7 +49,7 @@ const CLASSIFIER_SEPARATOR: char = '=';
 const BAD_CLASSIFIER: &str = "--classifier takes NAME=VALUE, got";
 
 fn upstream_failure(message: String) -> anyhow::Error {
-    aidp_core::DomainError::Upstream(format!("upstream: {message}")).into()
+    aidp_core::domain_error::DomainError::Upstream(format!("upstream: {message}")).into()
 }
 
 /// The state directory holds the repos cache.
@@ -57,9 +57,9 @@ fn squad_repos_output(
     ctx: &Ctx,
     state_dir: &Path,
 ) -> (SquadConfig, Vec<String>, Vec<SquadDegraded>) {
-    let (config, invalid) = squad::load_config_or_degraded();
+    let (config, invalid) = aidp_integrations::squad::config::load_config_or_degraded();
     let runner = OsGhRunner::new();
-    let (repos, mut degraded) = squad::squad_repos(
+    let (repos, mut degraded) = aidp_integrations::squad::repos::squad_repos(
         &config,
         NO_FALLBACK_REPOS,
         state_dir,
@@ -71,7 +71,7 @@ fn squad_repos_output(
 }
 
 fn squad_repos_command(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
-    let state_dir = aidp_gateway::paths::state_dir()?;
+    let state_dir = aidp_gateway_base::paths::state_dir()?;
     let (_, repos, degraded) = squad_repos_output(ctx, &state_dir);
     Ok(compact(serde_json::to_value(SquadReposEnvelope {
         repos,
@@ -91,29 +91,31 @@ fn squad_prs_command(
     bots: BotsFilter,
 ) -> anyhow::Result<CommandOutput> {
     let runner = OsGhRunner::new();
-    let me = squad::me_login(&runner).map_err(|error| upstream_failure(error.to_string()))?;
-    let state_dir = aidp_gateway::paths::state_dir()?;
+    let me = aidp_integrations::squad::fetch::me_login(&runner)
+        .map_err(|error| upstream_failure(error.to_string()))?;
+    let state_dir = aidp_gateway_base::paths::state_dir()?;
     let (config, mut repos, mut degraded) = squad_repos_output(ctx, &state_dir);
     if let Some(only) = &repo {
         repos.retain(|candidate| candidate.eq_ignore_ascii_case(only));
     }
-    let fetched = squad::squad_prs(&repos, &me, &runner, ctx.clock.as_ref(), None);
+    let fetched =
+        aidp_integrations::squad::fetch::squad_prs(&repos, &me, &runner, ctx.clock.as_ref(), None);
     degraded.extend(fetched.degraded);
     let marks = aidp_gateway::pr_marks::PrMarks::new(&state_dir).all();
     let prs = fetched
         .prs
         .into_iter()
         .filter(|pr| author_matches(author.as_deref(), &pr.author))
-        .filter(|pr| squad::accepts(bots, pr, &config))
+        .filter(|pr| aidp_integrations::squad::bots::accepts(bots, pr, &config))
         .filter_map(|pr| {
-            let mark = marks.get(&squad::pr_key(&pr.repo, pr.number));
-            let lanes = squad::classify(&pr, &me, mark);
+            let mark = marks.get(&aidp_integrations::squad::lane::pr_key(&pr.repo, pr.number));
+            let lanes = aidp_integrations::squad::lane::classify(&pr, &me, mark);
             if lanes.is_empty() {
                 return None;
             }
             Some(SquadPrRow {
                 lanes,
-                my_review_state: squad::my_review_state(&pr, &me),
+                my_review_state: aidp_integrations::squad::review_state::my_review_state(&pr, &me),
                 pr,
             })
         })
@@ -129,7 +131,7 @@ fn squad_prs_command(
 
 /// Thread ids already handed to a run for this PR; empty when nothing is stored.
 fn handed_threads(resolved: &ResolvedPr) -> HashSet<String> {
-    let (Some(slug), Ok(dir)) = (&resolved.repo, aidp_gateway::paths::state_dir()) else {
+    let (Some(slug), Ok(dir)) = (&resolved.repo, aidp_gateway_base::paths::state_dir()) else {
         return HashSet::new();
     };
     aidp_gateway::pr_comment_state::load(&dir, slug, resolved.number)
@@ -150,8 +152,12 @@ fn review_threads_command(
 }
 
 fn pr_comments_command(pr: u64, repo: Option<&str>) -> anyhow::Result<CommandOutput> {
-    let comments = pr_comments::pr_comments(repo, pr, &squad::load_config_or_warn().bot_authors)
-        .map_err(|error| upstream_failure(error.to_string()))?;
+    let comments = pr_comments::pr_comments(
+        repo,
+        pr,
+        &aidp_integrations::squad::config::load_config_or_warn().bot_authors,
+    )
+    .map_err(|error| upstream_failure(error.to_string()))?;
     rendered(comments)
 }
 
@@ -569,7 +575,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             ctx.runner.as_ref(),
             &repo,
             number,
-            &squad::load_config_or_warn().bot_authors,
+            &aidp_integrations::squad::config::load_config_or_warn().bot_authors,
         )?)?,
         Op::PrFiles {
             repo,

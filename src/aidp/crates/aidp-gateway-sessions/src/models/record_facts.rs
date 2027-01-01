@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use aidp_agents::{AgentProvider, AgentSpec};
+use aidp_agents::{models::agent_spec::AgentSpec, AgentProvider};
 
-use crate::models::{Origin, Workspace};
 use crate::projects::Project;
+use aidp_gateway_base::models::{origin::Origin, workspace::Workspace};
 
 /// What the record of a new session holds that its request does not.
 pub struct RecordFacts<'a> {

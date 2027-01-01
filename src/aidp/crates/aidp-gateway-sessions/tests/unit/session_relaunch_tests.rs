@@ -3,10 +3,13 @@ use std::time::Duration;
 use super::*;
 use aidp_agents::{AgentEvent, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_gateway_base::models::launch::Launch;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_testkit::models::fake_script::FakeScript;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::FakeProvider;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const TEST_NAME: &str = "session-relaunch";
 const FAKE: &str = "fake";
@@ -97,7 +100,7 @@ fn world(provider: FakeProvider) -> World {
 }
 
 fn holding() -> FakeProvider {
-    FakeProvider::new(
+    aidp_testkit::FakeProvider::new(
         FakeScript::new()
             .emit(started_event())
             .text("hi")
@@ -197,7 +200,7 @@ fn a_tool_cut_by_the_relaunch_does_not_stay_running() {
             input: json!({ "description": "look" }),
         })
         .delay(HOLD);
-    let world = world(FakeProvider::new(script));
+    let world = world(aidp_testkit::FakeProvider::new(script));
     wait_until("the running tool", WAIT, || {
         world.texts(SessionEventKind::ToolUse) == 1
     });
@@ -238,7 +241,7 @@ fn a_relaunch_without_a_message_waits_idle() {
 #[test]
 fn a_relaunch_keeps_the_restrictions_of_the_change() {
     let world = world(holding());
-    let limits = crate::models::mcp_launch_limits::McpLaunchLimits {
+    let limits = aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
         strict_mcp_config: Some(true),
         denied_shell_commands: vec![DENIED_COMMAND.to_string()],
         denied_mcp_tools: [(DENIED_SERVER.to_string(), vec![DENIED_TOOL.to_string()])].into(),

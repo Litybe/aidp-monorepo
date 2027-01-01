@@ -1,4 +1,7 @@
 use super::*;
+use crate::models::pipeline::InputSpec;
+use crate::models::pipeline::Settings;
+use crate::models::pipeline::SkillsBy;
 
 const DEFAULT_PIPELINE_KIND: &str = "pipeline";
 
@@ -244,6 +247,8 @@ fn new_stage_keys_survive_a_serde_round_trip() {
 
 mod validate_inputs {
     use super::*;
+    use crate::models::pipeline::InputSpec;
+    use crate::models::pipeline::Settings;
 
     fn pipe_with_inputs(inputs: BTreeMap<String, InputSpec>) -> Pipeline {
         Pipeline {

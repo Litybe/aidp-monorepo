@@ -10,7 +10,9 @@ use crate::models::constants::sessions::{
     DIGEST_RECENCY_WEIGHT, DIGEST_USES_CAP, DIGEST_USES_WEIGHT, PROMPT_MIN_COSINE,
     PROMPT_MIN_SHARED_WORDS, PROMPT_RECALL_BUDGET, PROMPT_RECALL_MAX, SESSION_DIGEST_BUDGET,
 };
-use crate::models::enums::{MemoryKind, MemoryStatus, Source, Via};
+use crate::models::enums::{
+    memory_kind::MemoryKind, memory_status::MemoryStatus, source::Source, via::Via,
+};
 use crate::models::hit::Hit;
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;

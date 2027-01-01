@@ -4,7 +4,7 @@
 
 use aidp_integrations::github_issues::issue_from_json;
 use aidp_integrations::mock::{handle, State};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::github_sync::{comment_ticket, label_ticket, sync, SyncOptions};
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_issue::{GithubIssue, IssueDependency};

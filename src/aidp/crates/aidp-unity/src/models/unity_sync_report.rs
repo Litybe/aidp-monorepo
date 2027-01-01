@@ -1,5 +1,5 @@
 use super::editor_refresh_report::EditorRefreshReport;
-use super::enums::UnitySyncMode;
+use crate::UnitySyncMode;
 use serde::Serialize;
 
 /// What `sync_project` found and did; `blocked` lists the files that stopped it.

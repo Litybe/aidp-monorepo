@@ -1,50 +1,52 @@
 //! `POST /api/prs/fix`: starts an autonomous session that fixes the selected review threads.
 
 use crate::app_state::App;
-use crate::bus::Bus;
 use crate::models::admitted_fix::AdmittedFix;
-use crate::models::constants::pr_fix::PR_FIX_EVENT;
 use crate::models::constants::pr_fix_limits::{TAIL_LINE_SEPARATOR, TRANSCRIPT_TAIL_BYTES};
 use crate::models::constants::pr_fix_messages::{
     BAD_REPO_MESSAGE, BUSY_MESSAGE_PREFIX, SESSION_LIMIT_MESSAGE,
 };
 use crate::models::constants::pr_fix_permissions::PR_FIX_BASE_ALLOWED_TOOLS;
-use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
 use crate::models::enums::pr_fix_phase::PrFixPhase;
 use crate::models::enums::pr_fix_reply_check::PrFixReplyCheck;
-use crate::models::enums::pr_refusal_reason::PrRefusalReason;
-use crate::models::enums::{
-    ApiStatus, Engine, OriginKind, PermissionMode, QueueReason, WorkspaceKind,
-};
 use crate::models::fix_tracking::FixTracking;
 use crate::models::fix_workspace::FixWorkspace;
-pub use crate::models::pr_fix_ports::PrFixPorts;
-pub use crate::models::pr_fix_pull::PrFixPull;
+use crate::models::pr_fix_ports::PrFixPorts;
+use crate::models::pr_fix_pull::PrFixPull;
 use crate::models::pr_fix_recipe_input::PrFixRecipeInput;
 use crate::models::pr_fix_request::PrFixRequest;
 use crate::models::pr_fix_response::PrFixResponse;
 use crate::models::pr_fix_session_event::PrFixSessionEvent;
 use crate::models::pr_fix_summary::PrFixSummary;
 use crate::models::pr_fix_thread_input::PrFixThreadInput;
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::selection_point::SelectionPoint;
-pub use crate::models::session_outcome::SessionOutcome;
-pub use crate::models::started_session::StartedSession;
-use crate::models::worktree_create_request::WorktreeCreateRequest;
-use crate::models::worktree_create_response::WorktreeCreateResponse;
-use crate::models::worktree_pr_target::WorktreePrTarget;
-use crate::models::ApiError;
+use crate::models::session_outcome::SessionOutcome;
+use crate::models::started_session::StartedSession;
 use crate::pr_fix_recipe::{load_recipe, parse_summary, render};
 use crate::pr_fix_tracking::PrFixTrackings;
-use crate::pr_workspace_holder;
-use crate::prs::{ticket_key_of_branch, PrRouteError};
-use crate::sessions::{Origin, StartRequest, ALLOWED_PUSH_BRANCH_ENV};
-use crate::worktrees::{self, EnsureError};
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::models::session_event_view::SessionEventView;
 use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_error::ApiError;
 use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_EVENT;
+use aidp_gateway_base::models::constants::session_profile::AUTONOMOUS_ENABLED;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, engine::Engine, origin_kind::OriginKind, queue_reason::QueueReason,
+    workspace_kind::WorkspaceKind,
+};
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::worktree_create_request::WorktreeCreateRequest;
+use aidp_gateway_base::models::worktree_create_response::WorktreeCreateResponse;
+use aidp_gateway_base::models::worktree_pr_target::WorktreePrTarget;
+use aidp_gateway_base::models::{origin::Origin, start_request::StartRequest};
+use aidp_gateway_flows::prs::{ticket_key_of_branch, PrRouteError};
+use aidp_gateway_runs::pr_workspace_holder;
+use aidp_gateway_sessions::worktrees::{self, EnsureError};
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_integrations::gh::pr_review_threads;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
@@ -53,6 +55,8 @@ use aidp_integrations::models::review_threads::ReviewThreads;
 use aidp_integrations::pr::{pr_status, PrState};
 use aidp_integrations::squad::lane::pr_key;
 use aidp_integrations::IntegrationError;
+use aidp_util::env::ALLOWED_PUSH_BRANCH_ENV;
+use aidp_util::env::AUTONOMOUS_ENV;
 use aidp_util::repo_slug::REPO_SEPARATOR;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -115,7 +119,7 @@ impl PrFixGithub for GhFixGithub {
 }
 
 struct SessionsHost {
-    sessions: Arc<crate::sessions::SessionManager>,
+    sessions: Arc<aidp_gateway_sessions::sessions::SessionManager>,
 }
 
 impl PrFixHost for SessionsHost {
@@ -134,10 +138,10 @@ impl PrFixHost for SessionsHost {
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession> {
         let launch = self.sessions.start(request)?;
         let queued = match &launch {
-            crate::sessions::Launch::Queued(entry) => {
+            aidp_gateway_base::models::launch::Launch::Queued(entry) => {
                 Some(entry.reason.unwrap_or(QueueReason::WorkspaceBusy))
             }
-            crate::sessions::Launch::Started(_) => None,
+            aidp_gateway_base::models::launch::Launch::Started(_) => None,
         };
         Ok(StartedSession {
             id: launch.id().to_string(),
@@ -160,7 +164,8 @@ impl PrFixHost for SessionsHost {
         self.sessions.on_end(
             session_id,
             Box::new(move |record| {
-                let succeeded = record.status == crate::models::enums::SessionStatus::Done;
+                let succeeded = record.status
+                    == aidp_gateway_base::models::enums::session_status::SessionStatus::Done;
                 let error = (!succeeded).then(|| {
                     record
                         .last_text
@@ -437,7 +442,7 @@ fn prepare_workspace(
 fn project_for_repo<'a>(
     app: &'a App,
     repo: &str,
-) -> Result<(crate::projects::Project, &'a Path), PrRouteError> {
+) -> Result<(aidp_gateway_sessions::projects::Project, &'a Path), PrRouteError> {
     let (_, name) = repo
         .split_once(REPO_SEPARATOR)
         .ok_or_else(|| PrRouteError::refused(ApiStatus::BadRequest, BAD_REPO_MESSAGE))?;
@@ -732,7 +737,7 @@ fn claim_workspace(
     head_branch: &str,
 ) -> Result<FixWorkspace, PrRouteError> {
     let workspace = plan_workspace(ports, number, head_branch);
-    let workspace_key = worktrees::normalize_path(&workspace.path);
+    let workspace_key = aidp_gateway_base::paths::normalize_path(&workspace.path);
     if let Some(holder) = busy_holder_of(ports, number, &workspace_key) {
         return Err(PrRouteError::refused(
             ApiStatus::Conflict,

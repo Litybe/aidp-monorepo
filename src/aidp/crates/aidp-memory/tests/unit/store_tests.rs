@@ -98,9 +98,9 @@ fn purge_refuses_a_key_holding_memories() {
     let store = MemoryStore::open_in_memory().unwrap();
     add_indexed_file(&store, KEPT_KEY);
     crate::manager::MemoryManager::new(&store)
-        .add(crate::NewMemory::proposal(
+        .add(crate::models::new_memory::NewMemory::proposal(
             KEPT_KEY.to_string(),
-            crate::MemoryKind::Fact,
+            crate::models::enums::memory_kind::MemoryKind::Fact,
             "Titre".to_string(),
             "Texte".to_string(),
         ))

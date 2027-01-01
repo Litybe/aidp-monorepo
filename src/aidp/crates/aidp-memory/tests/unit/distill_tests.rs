@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::constants::limits::{TEXT_MAX_CHARS, TITLE_MAX_CHARS};
-use crate::models::enums::{MemoryKind, Route};
+use crate::models::enums::{memory_kind::MemoryKind, route::Route};
 use serde_json::json;
 
 const SESSION: &str = "abcdef12";

@@ -91,7 +91,9 @@ fn human_needs_force_to_leave_in_progress() {
     assert!(msg.contains("force"), "message should mention force: {msg}");
     assert!(msg.contains("in-progress"));
     assert!(
-        refused.downcast_ref::<aidp_core::DomainError>().is_some(),
+        refused
+            .downcast_ref::<aidp_core::domain_error::DomainError>()
+            .is_some(),
         "the --force refusal must downcast to DomainError, got: {refused:?}"
     );
 

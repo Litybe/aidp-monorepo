@@ -1,6 +1,6 @@
 use super::prefab_nodes::PREFAB_EXT;
 use super::units::{invalid, safe_asset, CLASS_PREFAB_INSTANCE, HEADER_RE};
-use crate::UnityError;
+use crate::error::UnityError;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;

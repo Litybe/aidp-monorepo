@@ -7,8 +7,8 @@ pub struct WorktreeRefused {
     pub detail: String,
 }
 
-impl aidp_core::models::enums::HasErrorKind for WorktreeRefused {
-    fn kind(&self) -> aidp_core::models::enums::ErrorKind {
-        aidp_core::models::enums::ErrorKind::Conflict
+impl aidp_util::error_kind::HasErrorKind for WorktreeRefused {
+    fn kind(&self) -> aidp_util::error_kind::ErrorKind {
+        aidp_util::error_kind::ErrorKind::Conflict
     }
 }

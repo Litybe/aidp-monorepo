@@ -3,9 +3,9 @@
 use super::sessions::{live_sharing_cwd, resume_request};
 use super::*;
 use crate::lenient_body::lenient_body;
-use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::resume_request_body::ResumeBody;
 use crate::models::session_model_request::SessionModelRequest;
+use aidp_gateway_base::models::constants::session_checkpoints as ckpt;
 
 pub(super) fn set_mode(app: &Arc<App>, id: &str, body: Value) -> anyhow::Result<Reply> {
     Ok(match app.sessions.get(id) {
@@ -19,12 +19,15 @@ pub(super) fn set_mode(app: &Arc<App>, id: &str, body: Value) -> anyhow::Result<
                 Err(error) => return Ok(api_err(error)),
             };
             let target = match req.mode.trim() {
-                "plan" => aidp_agents::PermissionMode::Plan,
-                "build" => aidp_agents::PermissionMode::AcceptEdits,
-                other => match aidp_agents::PermissionMode::parse(other) {
-                    Some(mode) => mode,
-                    None => return Ok(err(STATUS_BAD_REQUEST, "mode attendu : plan ou build")),
-                },
+                "plan" => aidp_agents::models::enums::permission_mode::PermissionMode::Plan,
+                "build" => aidp_agents::models::enums::permission_mode::PermissionMode::AcceptEdits,
+                other => {
+                    match aidp_agents::models::enums::permission_mode::PermissionMode::parse(other)
+                    {
+                        Some(mode) => mode,
+                        None => return Ok(err(STATUS_BAD_REQUEST, "mode attendu : plan ou build")),
+                    }
+                }
             };
             let runner = crate::provider_settings::current_view(app)
                 .and_then(|view| {
@@ -33,7 +36,7 @@ pub(super) fn set_mode(app: &Arc<App>, id: &str, body: Value) -> anyhow::Result<
                         .find(|p| Some(p.id.as_str()) == rec.provider.as_deref())
                 })
                 .and_then(|p| p.runner);
-            if target == aidp_agents::PermissionMode::Plan
+            if target == aidp_agents::models::enums::permission_mode::PermissionMode::Plan
                 && !crate::launch_defaults::supports_plan(runner)
             {
                 return Ok(err(
@@ -57,7 +60,7 @@ pub(super) fn set_mode(app: &Arc<App>, id: &str, body: Value) -> anyhow::Result<
                 return Ok(err(STATUS_CONFLICT, "Impossible de changer de mode en cours de session : aucun identifiant de reprise fournisseur disponible."));
             }
             let prompt = custom_prompt.unwrap_or_else(|| {
-                if target == aidp_agents::PermissionMode::Plan {
+                if target == aidp_agents::models::enums::permission_mode::PermissionMode::Plan {
                     ckpt::MODE_PROMPT_PLAN.to_string()
                 } else {
                     ckpt::MODE_PROMPT_BUILD.to_string()
@@ -76,7 +79,9 @@ pub(super) fn set_mode(app: &Arc<App>, id: &str, body: Value) -> anyhow::Result<
                         permission_mode: target.as_wire_str().to_string(),
                         switched: true,
                         note: Some(
-                            if target == aidp_agents::PermissionMode::Plan {
+                            if target
+                                == aidp_agents::models::enums::permission_mode::PermissionMode::Plan
+                            {
                                 "Session reprise en mode Plan."
                             } else {
                                 "Session reprise en mode Build."
@@ -179,17 +184,19 @@ pub(super) fn fork_session(app: &Arc<App>, id: &str, body: Value) -> anyhow::Res
                 max_budget_usd: rec.max_budget_usd,
                 resume_from: Some(rec.id.clone()),
                 fork_session: true,
-                workspace: Some(crate::models::WorkspaceRequest {
-                    kind: crate::models::enums::WorkspaceKind::Path,
-                    ticket: None,
-                    name: None,
-                    path: Some(rec.cwd.clone()),
-                }),
+                workspace: Some(
+                    aidp_gateway_base::models::workspace_request::WorkspaceRequest {
+                        kind: aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind::Path,
+                        ticket: None,
+                        name: None,
+                        path: Some(rec.cwd.clone()),
+                    },
+                ),
                 origin: Some(Origin::new(OriginKind::Ui.as_str())),
                 auto_close: Some(false),
                 title: Some(format!("{base_title} {}", ckpt::FORK_TITLE_SUFFIX)),
                 provider: rec.provider.clone(),
-                limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
                     mcp_config_id: rec.mcp_config_id.clone(),
                     ..Default::default()
                 },
@@ -217,9 +224,9 @@ pub(super) fn list_checkpoints(app: &Arc<App>, id: &str) -> anyhow::Result<Reply
         None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         Some(rec) => {
             let cwd = std::path::Path::new(&rec.cwd);
-            let (is_worktree, root) = crate::changes::worktree_info(cwd);
-            let guard = crate::session_checkpoints::rewind_guard(
-                crate::models::rewind_state::RewindState {
+            let (is_worktree, root) = aidp_gateway_sessions::changes::worktree_info(cwd);
+            let guard = aidp_gateway_sessions::session_checkpoints::rewind_guard(
+                aidp_gateway_sessions::models::rewind_state::RewindState {
                     in_git_repo: root.is_some(),
                     is_worktree,
                     is_live: rec.status.is_live(),
@@ -237,7 +244,7 @@ pub(super) fn list_checkpoints(app: &Arc<App>, id: &str) -> anyhow::Result<Reply
                 None
             };
             let provider_supports_conversation_rewind = can_fork;
-            let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
+            let checkpoints = aidp_gateway_sessions::session_checkpoints::list_checkpoints(cwd, id);
             Reply::Json(
                 STATUS_OK,
                 serde_json::to_value(aidp_api_types::SessionCheckpointsResponse {
@@ -262,24 +269,24 @@ pub(super) fn rewind_session(app: &Arc<App>, id: &str, body: Value) -> anyhow::R
                 Err(error) => return Ok(api_err(error)),
             };
             let cwd = std::path::Path::new(&rec.cwd);
-            let (is_worktree, root) = crate::changes::worktree_info(cwd);
-            if let Err(reason) =
-                crate::session_checkpoints::rewind_guard(crate::models::rewind_state::RewindState {
+            let (is_worktree, root) = aidp_gateway_sessions::changes::worktree_info(cwd);
+            if let Err(reason) = aidp_gateway_sessions::session_checkpoints::rewind_guard(
+                aidp_gateway_sessions::models::rewind_state::RewindState {
                     in_git_repo: root.is_some(),
                     is_worktree,
                     is_live: rec.status.is_live(),
-                })
-            {
+                },
+            ) {
                 return Ok(err(STATUS_CONFLICT, reason));
             }
             if live_sharing_cwd(app, id, &rec.cwd) {
                 return Ok(err(STATUS_CONFLICT, "Une autre session active partage ce dossier : terminez-la avant de rembobiner ou bifurquer."));
             }
-            let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
+            let checkpoints = aidp_gateway_sessions::session_checkpoints::list_checkpoints(cwd, id);
             let Some(ckpt_found) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
                 return Ok(err(STATUS_NOT_FOUND, "checkpoint introuvable pour ce tour"));
             };
-            if let Err(error) = crate::session_checkpoints::create_checkpoint(
+            if let Err(error) = aidp_gateway_sessions::session_checkpoints::create_checkpoint(
                 cwd,
                 id,
                 ckpt::SAFETY_TURN,
@@ -287,7 +294,9 @@ pub(super) fn rewind_session(app: &Arc<App>, id: &str, body: Value) -> anyhow::R
             ) {
                 return Ok(api_err(error));
             }
-            if let Err(error) = crate::session_checkpoints::restore_worktree(cwd, &ckpt_found.sha) {
+            if let Err(error) =
+                aidp_gateway_sessions::session_checkpoints::restore_worktree(cwd, &ckpt_found.sha)
+            {
                 return Ok(api_err(error));
             }
             let (conversation_rewound, note) = match req.mode {
@@ -334,7 +343,8 @@ pub(super) fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     };
     if parent.engine == ENGINE_PROMPT && !parent.is_automatic() {
         if !parent.status.is_final() {
-            let reason = crate::models::constants::session_resume::RELAUNCH_NOT_ENDED;
+            let reason =
+                aidp_gateway_sessions::models::constants::session_resume::RELAUNCH_NOT_ENDED;
             return err(STATUS_CONFLICT, reason);
         }
         let asked: ResumeBody = lenient_body(body);

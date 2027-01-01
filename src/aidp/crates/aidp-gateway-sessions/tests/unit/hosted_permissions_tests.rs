@@ -1,13 +1,14 @@
 use super::*;
 use crate::models::constants::hosted_permission;
-use crate::models::HostedPermissionWording;
-use aidp_agents::AgentHandle;
+use crate::models::hosted_permission_wording::HostedPermissionWording;
+use aidp_agents::models::agent_handle::AgentHandle;
 use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_gateway_base::models::pending_question::PendingQuestion;
 use aidp_provider_claude::models::claude_control::ClaudeControl;
 use aidp_provider_claude::models::question_cell::QuestionCell;
+use aidp_testkit::recording_writer::RecordingWriter;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::holds_within;
-use aidp_testkit::RecordingWriter;
-use aidp_testkit::TempWorkspace;
 
 const PROVIDER_LABEL: &str = "Claude";
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
@@ -38,7 +39,7 @@ const DENY_BEHAVIOR: &str = "deny";
 #[test]
 fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
     let workspace = TempWorkspace::new(TEST_NAME);
-    let _environment = aidp_testkit::EnvGuard::with(&[
+    let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
         (HOME_ENV, Some(workspace.path().to_str().unwrap())),
         (USERPROFILE_ENV, Some(workspace.path().to_str().unwrap())),
         (VAULT_ENV, Some(VAULT_DISABLED)),
@@ -75,7 +76,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         handle: Mutex::new(Some(
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -212,7 +213,7 @@ const MULTI_FRUITS: &str = "Which fruits: apple, pear, plum?";
 /// line written on stdin.
 fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     let workspace = TempWorkspace::new(TEST_NAME);
-    let _environment = aidp_testkit::EnvGuard::with(&[
+    let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
         (HOME_ENV, Some(workspace.path().to_str().unwrap())),
         (USERPROFILE_ENV, Some(workspace.path().to_str().unwrap())),
         (VAULT_ENV, Some(VAULT_DISABLED)),
@@ -246,7 +247,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         handle: Mutex::new(Some(
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),
@@ -261,7 +262,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
     let mut normalizer =
-        aidp_provider_claude::claude_stream::ClaudeStreamNormalizer::with_questions(questions);
+        aidp_provider_claude::models::claude_stream_normalizer::ClaudeStreamNormalizer::with_questions(questions);
     for line in stream.lines() {
         for event in normalizer.events_for_line(line) {
             match event {
@@ -333,7 +334,7 @@ fn multi_question_batches_send_one_string_per_question() {
 fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
     for shutting_down in [false, true] {
         let workspace = TempWorkspace::new(TEST_NAME);
-        let _environment = aidp_testkit::EnvGuard::with(&[
+        let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
             (HOME_ENV, Some(workspace.path().to_str().unwrap())),
             (USERPROFILE_ENV, Some(workspace.path().to_str().unwrap())),
             (VAULT_ENV, Some(VAULT_DISABLED)),
@@ -373,7 +374,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
             handle: Mutex::new(Some(
                 AgentHandle::new(receiver, Box::new(control)).split().1,
             )),
-            events: Mutex::new(crate::models::EventWindow::default()),
+            events: Mutex::new(crate::models::event_window::EventWindow::default()),
             log: Mutex::new(crate::models::event_log::EventLog::new(
                 std::path::PathBuf::new(),
             )),
@@ -439,13 +440,13 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
 /// A running session with a live Claude control, and the folders that keep it alive.
 fn running_session() -> (
     TempWorkspace,
-    aidp_testkit::EnvGuard,
+    aidp_testkit::env_guard::EnvGuard,
     Arc<SessionManager>,
     String,
     Arc<Live>,
 ) {
     let workspace = TempWorkspace::new(TEST_NAME);
-    let environment = aidp_testkit::EnvGuard::with(&[
+    let environment = aidp_testkit::env_guard::EnvGuard::with(&[
         (HOME_ENV, Some(workspace.path().to_str().unwrap())),
         (USERPROFILE_ENV, Some(workspace.path().to_str().unwrap())),
         (VAULT_ENV, Some(VAULT_DISABLED)),
@@ -477,7 +478,7 @@ fn running_session() -> (
         handle: Mutex::new(Some(
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
-        events: Mutex::new(crate::models::EventWindow::default()),
+        events: Mutex::new(crate::models::event_window::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
             std::path::PathBuf::new(),
         )),

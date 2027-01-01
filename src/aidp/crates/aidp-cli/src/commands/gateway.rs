@@ -41,7 +41,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             // The daemon and the sessions it starts read the vault from `AIDP_VAULT`.
             let vault = ctx.vault_flag().map(|vault| ctx.absolute(vault));
             if let Some(vault) = serve_vault(ctx.globals.no_vault, vault) {
-                std::env::set_var(aidp_core::vault::VAULT_ENV_VAR, vault);
+                std::env::set_var(aidp_util::env::VAULT_ENV, vault);
             }
             cli_api::serve(bind, port, state_dir, ui_dir)?;
             Ok(CommandOutput::empty())

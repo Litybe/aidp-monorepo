@@ -6,8 +6,8 @@ use crate::models::constants::state_keys::{
 };
 use crate::models::list_filter::ListFilter;
 use crate::store::TicketStore;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::write_file::write_file;
-use aidp_testkit::TempWorkspace;
 use std::fs;
 use std::sync::Arc;
 
@@ -229,7 +229,7 @@ const LEGACY_INSERT_TICKET: &str = "INSERT INTO tickets (key, service, status, s
 /// A state database of an earlier build: migrations 1 to 8 applied by hand, the notes imported
 /// with their hash recorded in the version 8 table (keyed by ticket key).
 fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::path::PathBuf {
-    let file = aidp_state::db_path(&workspace.path().join("state"));
+    let file = aidp_state::paths::db_path(&workspace.path().join("state"));
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let mut connection = rusqlite::Connection::open(&file).unwrap();
     for script in aidp_state::models::constants::schema::MIGRATIONS

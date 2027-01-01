@@ -2,7 +2,7 @@ use serde_json::json;
 
 #[test]
 fn a_report_with_a_subscription_becomes_a_rate_limit_snapshot() {
-    let window = aidp_agents::RateLimitWindow {
+    let window = aidp_agents::models::rate_limit_window::RateLimitWindow {
         utilization: 0.66,
         resets_at: 10,
     };
@@ -39,7 +39,10 @@ fn hermes_profiles_on_one_account_are_queried_once() {
             "hermes-claude": {"runner": "hermes", "args": ["--provider", "anthropic"]}
     }))
     .expect("config");
-    let mut all = super::builtin_providers(super::production_runner(), &config);
+    let mut all = aidp_gateway_sessions::builtin_providers::builtin_providers(
+        aidp_gateway_sessions::builtin_providers::production_runner(),
+        &config,
+    );
     all.retain(|id, _| config.entries.contains_key(id));
     let kept: Vec<&str> = super::distinct_sources(&all)
         .into_iter()
@@ -139,7 +142,7 @@ fn keep_last_known_returns_fetched_without_previous() {
 
 #[test]
 fn subscription_snapshot_ignores_errored_reports() {
-    let window = aidp_agents::RateLimitWindow {
+    let window = aidp_agents::models::rate_limit_window::RateLimitWindow {
         utilization: 0.66,
         resets_at: 10,
     };

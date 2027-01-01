@@ -1,5 +1,5 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use aidp_state::migration_error::MigrationError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use aidp_util::unknown_variant::UnknownVariant;
 use thiserror::Error;
 

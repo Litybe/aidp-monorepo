@@ -2,20 +2,20 @@
 //! and the ticketless `POST /api/runs/start`.
 
 use crate::launch_gates::TEMPLATE_FIELD;
-use crate::models::constants::http_api::{QUERY_PROJECT, RUNS_SEGMENT};
-use crate::models::constants::http_status::STATUS_ACCEPTED;
 use crate::models::dispatch_report::DispatchReport;
-use crate::models::enums::{ApiStatus, OriginKind};
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::ApiError;
-use crate::native_runs::NativeRunManager;
-use crate::path_segments::api_segments;
-use crate::projects::Project;
-use crate::sessions::Origin;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::constants::run_inputs::INPUT_TRACK;
 use aidp_core::models::enums::pipeline_kind::PipelineKind;
 use aidp_core::pipeline;
-use aidp_core::DomainError;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::http_api::{QUERY_PROJECT, RUNS_SEGMENT};
+use aidp_gateway_base::models::constants::http_status::STATUS_ACCEPTED;
+use aidp_gateway_base::models::enums::{api_status::ApiStatus, origin_kind::OriginKind};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_gateway_runs::native_runs::NativeRunManager;
+use aidp_gateway_sessions::projects::Project;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::store::TicketStore;
 use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
@@ -36,7 +36,7 @@ fn bad_request(message: impl ToString) -> (u16, Value) {
 /// Refuses a `flow` override that is not a flow of the catalogue.
 pub(crate) fn check_flow(skill_root: Option<PathBuf>, flow: &str) -> anyhow::Result<()> {
     let root = skill_root.ok_or_else(|| anyhow::anyhow!("unknown flow `{flow}`: no catalogue"))?;
-    match crate::catalog::PipelineCatalog::new(root).flow(flow) {
+    match crate::models::pipeline_catalog::PipelineCatalog::new(root).flow(flow) {
         Ok(_) => Ok(()),
         Err(error)
             if matches!(

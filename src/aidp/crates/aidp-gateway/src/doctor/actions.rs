@@ -6,32 +6,35 @@ use crate::doctor::actions_git;
 use crate::doctor::converge::{self, Git};
 use crate::doctor::ports::{DoctorRuns, HarnessRepos, UnityModals, UnityProbe};
 use crate::doctor::preconditions;
-use crate::flows::executor::step_at_cursor;
-use crate::flows::facts;
-use crate::flows::registry::{FlowAction, SubprocessAction};
-use crate::flows::FlowEngine;
 use crate::lenient_body::lenient_body;
 use crate::models::bug_reading::BugReading;
-use crate::models::constants::doctor::{
-    DOCTOR_ACTOR, GH_PROGRAM, GH_REPO_FLAG, GH_UPDATE_BRANCH, HARNESS_AUTHOR, HARNESS_BASE,
-    HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP, HARNESS_REPO_SKILL, PARAM_CRITERION,
-    PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_STEP, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY,
-    STATE_TO_TEST,
-};
-use crate::models::constants::flow_actions::{
-    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_TICKET, VERB_TICKET_LABEL, WITH_ALLOW_EXTRA,
-};
 use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use crate::models::rearm_reading::RearmReading;
-use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
-use crate::unity_lock::resource_key;
+use crate::models::{DoctorDiagnosis, DoctorIncident};
 use aidp_core::bounded_process::finish_within;
+use aidp_core::models::constants::git::ORIGIN_REMOTE as HARNESS_REMOTE;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
+use aidp_flows::machine::step_at_cursor;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
 use aidp_flows::{ActionOutcome, StepStatus};
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::doctor::{
+    DOCTOR_ACTOR, GH_UPDATE_BRANCH, HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX,
+    HARNESS_REPO_AIDP, HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE,
+    PARAM_STEP, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST,
+};
+use aidp_gateway_base::models::constants::flow_actions::{
+    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_TICKET, VERB_TICKET_LABEL, WITH_ALLOW_EXTRA,
+};
+use aidp_gateway_flows::flows::facts;
+use aidp_gateway_flows::flows::registry::{FlowAction, SubprocessAction};
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG as GH_REPO_FLAG;
 use aidp_tickets::config::DoctorConfig;
+use aidp_unity::lock::resource_key;
+use aidp_util::programs::GH_PROGRAM;
 use aidp_util::repo_slug::RepoSlug;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -497,7 +500,7 @@ fn create_bug_ticket(target: &ActionTarget<'_>) -> DoctorActionResult {
         workspace: None,
         runner: runner.as_ref(),
     };
-    match crate::flows::actions::BugCreateAction.run(&context, &with) {
+    match aidp_gateway_flows::flows::actions::BugCreateAction.run(&context, &with) {
         ActionOutcome::Ok(outputs) => {
             let reading: BugReading =
                 lenient_body(&serde_json::to_value(outputs).unwrap_or_default());

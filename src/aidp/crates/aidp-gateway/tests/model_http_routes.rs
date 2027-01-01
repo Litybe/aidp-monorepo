@@ -2,12 +2,12 @@
 
 use crate::common::config;
 use crate::common::daemon::reply;
+use aidp_core::models::constants::settings_agents::DEFAULT_EMBEDDING_MODEL as DEFAULT_MODEL_NAME;
 use aidp_gateway::http::{serve_on_with_environment, HttpConfig, ServeHandle};
-use aidp_gateway::model_service::ModelLoader;
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
-use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
-use aidp_memory::Embedder;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_gateway_runs::model_service::ModelLoader;
+use aidp_memory::embedder::Embedder;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -33,7 +33,7 @@ impl Embedder for FakeEmbedder {
         FAKE_DIM
     }
 
-    fn embed(&self, texts: &[&str]) -> aidp_memory::Result<Vec<Vec<f32>>> {
+    fn embed(&self, texts: &[&str]) -> aidp_memory::error::Result<Vec<Vec<f32>>> {
         Ok(texts
             .iter()
             .map(|text| vec![text.len() as f32, 1.0, 0.0])

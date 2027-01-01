@@ -4,8 +4,8 @@ use crate::args::common::DaemonUrl;
 use crate::args::parsers::parse_key_value;
 use crate::models::enums::engine_arg::EngineArg;
 use aidp_agents::models::constants::permission_mode::PERMISSION_MODE_HELP;
-use aidp_gateway::models::enums::WorkspaceKind;
-use aidp_gateway::models::WorkspaceRequest;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
 use clap::Subcommand;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -52,7 +52,10 @@ pub fn parse_workspace_spec(spec: &str) -> Result<WorkspaceRequest, String> {
 }
 
 #[derive(Subcommand, Debug)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "parsed once per process, boxing the large variant buys nothing"
+)]
 pub enum Op {
     /// Run the gateway daemon (sessions, automations, HTTP API + SSE).
     Serve {

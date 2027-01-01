@@ -12,6 +12,7 @@ workspace = true
 ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-gateway-runs/ts", "aidp-flows/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-api-types/ts"]
 
 [dependencies]
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-util = { path = "../aidp-util" }
 aidp-gateway-base = { path = "../aidp-gateway-base" }

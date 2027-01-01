@@ -1,9 +1,12 @@
 //! Folds the JSONL events of one platform into its progress. Pure.
 
 use crate::models::constants::ci_tests::STALE_MILLIS;
-use crate::models::enums::{CiProgressEvent, CiTestStatus, TestPlatform};
 use crate::models::{
     CiCurrentTest, CiListedTest, CiPlatformFold, CiPlatformProgress, CiTestProgress,
+};
+use crate::{
+    models::enums::{CiProgressEvent, CiTestStatus},
+    TestPlatform,
 };
 use aidp_util::time::{iso_of_millis, MILLIS_PER_SECOND};
 use std::collections::{HashMap, HashSet};

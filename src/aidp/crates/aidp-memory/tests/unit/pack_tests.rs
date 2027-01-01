@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::Via;
+use crate::models::enums::via::Via;
 
 fn hit(id: &str, text: &str) -> Hit {
     Hit {

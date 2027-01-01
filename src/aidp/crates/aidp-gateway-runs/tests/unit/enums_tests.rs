@@ -1,5 +1,6 @@
-use super::{Engine, SessionEvent, SessionStatus};
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_gateway_base::models::enums::{engine::Engine, session_status::SessionStatus};
+use aidp_gateway_sessions::models::enums::session_event::SessionEvent;
 use serde_json::json;
 
 #[test]

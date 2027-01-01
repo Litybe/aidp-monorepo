@@ -1,8 +1,8 @@
 //! `POST /api/tickets/<key>/force` moves a ticket to any column, whatever its status.
 
 use crate::common::daemon::TestDaemon;
-use aidp_gateway::flows::store::FlowStore;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_gateway_flows::flows::store::FlowStore;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Phase, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};

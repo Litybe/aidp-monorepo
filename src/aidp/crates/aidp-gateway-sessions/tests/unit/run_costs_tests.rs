@@ -1,8 +1,9 @@
 use super::*;
-use aidp_core::run::{
-    ComplexityBucket, RunState, StageState, StageStatus, StageUsage, UsageSource,
+use aidp_core::models::{
+    enums::{complexity_bucket::ComplexityBucket, usage_source::UsageSource},
+    run_state::{RunState, StageState, StageStatus, StageUsage},
 };
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::PathBuf;
 
 const KEY: &str = "GH-9";
@@ -44,7 +45,7 @@ fn seed(vault: &Path, repo: &str, run_id: &str, pipeline: &str, route: Option<&s
     if let Some(route) = route {
         state.inputs.insert("route".into(), route.into());
     }
-    let (database, _) = aidp_state::resolve_for_vault(vault).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(vault).unwrap();
     aidp_core::run::save_in(&database, &state, None).unwrap();
 }
 

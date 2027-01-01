@@ -1,7 +1,5 @@
 //! Limits of the remote-control servers and the repo cloning constants.
 
-pub use aidp_util::names::GIT_DIR;
-
 /// How often an exit is looked for while the session URL is awaited.
 pub const STARTING_EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(15);
 /// The same once the URL is known, for the rest of the life of the server.

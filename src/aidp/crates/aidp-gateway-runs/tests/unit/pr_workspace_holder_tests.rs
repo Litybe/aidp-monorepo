@@ -1,7 +1,8 @@
 use super::*;
-use crate::models::constants::pr_workspace_holder::HOLDER_FILE_NAME;
-use crate::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET};
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::constants::run_inputs::INPUT_TARGET;
+use aidp_gateway_base::models::constants::pr_workspace_holder::HOLDER_FILE_NAME;
+use aidp_gateway_base::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_PR_NUMBER};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 

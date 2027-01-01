@@ -1,8 +1,8 @@
 //! Control routes of one session: `POST /api/sessions/:id/<verb>`.
 
-use crate::sessions::SessionManager;
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 use aidp_gateway_base::models::constants::http_api::CANCEL_VERB;
+use aidp_gateway_sessions::sessions::SessionManager;
 use serde_json::Value;
 use tiny_http::Method;
 

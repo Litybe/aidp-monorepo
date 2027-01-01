@@ -2,21 +2,24 @@
 //! right before an action runs, and the tests need no daemon.
 
 use crate::lenient_body::lenient_body;
-use crate::models::constants::doctor::{
-    GIT_UNMERGED_BOTH_ADDED, GIT_UNMERGED_MARKERS, META_EXTENSION, VERDICT_STEP_FRAGMENTS,
-};
-use crate::models::constants::flow_actions::{ACTION_GH_MERGE, ACTION_UNITY_REFRESH};
 use crate::models::heartbeat_reading::HeartbeatReading;
 use aidp_api_types::models::unity_status::UnityStatus;
-use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepReason, StepState, StepStatus};
+use aidp_flows::models::constants::merge::MERGE_ACTION as ACTION_GH_MERGE;
+use aidp_flows::models::enums::StepReason;
+use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepState, StepStatus};
+use aidp_gateway_base::models::constants::doctor::{
+    GIT_UNMERGED_BOTH_ADDED, GIT_UNMERGED_MARKERS, VERDICT_STEP_FRAGMENTS,
+};
+use aidp_gateway_base::models::constants::flow_actions::ACTION_UNITY_REFRESH;
 use aidp_integrations::pr::{Mergeable, PrStatus};
+use aidp_unity::models::constants::diff::META_SUFFIX as META_EXTENSION;
 use aidp_util::time::{MILLIS_PER_HOUR, SECONDS_PER_MINUTE};
 use serde::Deserialize;
 use serde_json::Value;
 
 /// The definition and the state of `step`, when it is the current step of the flow.
 fn current<'a>(state: &'a FlowState, step: &str) -> Result<(Step, &'a StepState), String> {
-    let definition = crate::flows::executor::step_at_cursor(state);
+    let definition = aidp_flows::machine::step_at_cursor(state);
     let row = state.steps.get(step);
     match (state.current.as_deref() == Some(step), definition, row) {
         (true, Some(definition), Some(row)) => Ok((definition, row)),

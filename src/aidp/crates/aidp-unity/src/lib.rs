@@ -34,15 +34,15 @@ pub mod sync;
 pub mod triage;
 pub mod wait_extensions;
 
-pub use error::UnityError;
-pub use models::enums::{TestMode, TestPlatform, UnitySyncMode};
-pub use models::{
-    EditorRefreshReport, PlatformReport, TestRunRequest, TestRunSummary, UnityReadyReport,
-    UnityReadyRequest, UnitySyncReport, UnitySyncRequest,
+pub use crate::models::enums::{
+    test_mode::TestMode, test_platform::TestPlatform, unity_sync_mode::UnitySyncMode,
 };
-pub use ready::ensure_ready;
-pub use runner::run_tests;
-pub use sync::sync_project;
+pub use crate::models::{
+    editor_refresh_report::EditorRefreshReport, platform_report::PlatformReport,
+    test_run_request::TestRunRequest, test_run_summary::TestRunSummary,
+    unity_ready_report::UnityReadyReport, unity_ready_request::UnityReadyRequest,
+    unity_sync_report::UnitySyncReport, unity_sync_request::UnitySyncRequest,
+};
 
 #[cfg(test)]
 #[path = "../tests/unit/enum_labels_tests.rs"]

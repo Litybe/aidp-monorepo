@@ -1,15 +1,15 @@
 //! Launch queue: at most one session runs per workspace, extra launches wait here as `queued`
 //! sessions. `SessionManager` launches them once the running session ends.
 
-use crate::bus::Bus;
-use crate::models::constants::bus_events::SESSION_DEQUEUED_EVENT;
-use crate::models::enums::dequeue_reason::DequeueReason;
-use crate::models::enums::queue_reason::QueueReason;
 use crate::models::lane_request::LaneRequest;
-pub use crate::models::queued_launch::QueuedLaunch;
 use crate::models::session_dequeued::SessionDequeued;
-use crate::sessions::SessionRecord;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::bus_events::SESSION_DEQUEUED_EVENT;
+use aidp_gateway_base::models::enums::dequeue_reason::DequeueReason;
+use aidp_gateway_base::models::enums::queue_reason::QueueReason;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use aidp_util::sync::lock;
 use serde_json::json;
 use std::path::Path;
@@ -104,7 +104,7 @@ fn queued_instant(entry: &QueuedLaunch) -> i64 {
 }
 
 pub struct Queue {
-    database: Arc<aidp_state::StateDb>,
+    database: Arc<aidp_state::db::StateDb>,
     list: Mutex<Vec<QueuedLaunch>>,
     bus: Arc<Bus>,
 }
@@ -116,7 +116,7 @@ pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
 
 impl Queue {
     /// The queue stored in the `session_queue` table of `database`.
-    pub fn load(database: Arc<aidp_state::StateDb>, bus: Arc<Bus>) -> Self {
+    pub fn load(database: Arc<aidp_state::db::StateDb>, bus: Arc<Bus>) -> Self {
         let list = crate::session_db::queued_launches(&database).unwrap_or_else(|error| {
             tracing::error!(%error, "queue not loaded");
             Vec::new()
@@ -219,18 +219,6 @@ impl Queue {
     pub fn take(&self, id: &str) -> Option<QueuedLaunch> {
         let mut l = lock(&self.list);
         let pos = l.iter().position(|e| e.id == id)?;
-        Some(l.remove(pos))
-    }
-
-    /// Unlists and returns the first entry waiting on `workspace_key`, in dispatch order.
-    /// Emits nothing; the caller emits `session.dequeued`.
-    pub fn take_next(&self, workspace_key: &str) -> Option<QueuedLaunch> {
-        let mut l = lock(&self.list);
-        let sorted = Self::sorted(l.clone());
-        let next = sorted
-            .into_iter()
-            .find(|e| e.admission_key() == workspace_key)?;
-        let pos = l.iter().position(|e| e.id == next.id)?;
         Some(l.remove(pos))
     }
 }

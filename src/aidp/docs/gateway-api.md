@@ -1437,7 +1437,7 @@ The report footer of the cost contract is built from this report by
 `aidp_gateway::ticket_cost::ticket_footer(&TicketCost) -> String`
 (`Coût : 1,2 M tokens (in 0,3 M / out 0,1 M / cache 0,8 M), 4 % de la fenêtre 5 h`; thousands
 instead of millions below one million tokens; the window clause is left out when `windowShare.fiveHour`
-is `null`), and for one run by `aidp_gateway::ticket_cost::run_footer(&[StageRow], Option<f64>)`.
+is `null`).
 `aidp cost ticket <key> --format footer` prints it.
 
 ### `GET /api/tickets/costs[?keys=GH-1,GH-2]`

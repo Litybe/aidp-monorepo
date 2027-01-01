@@ -1,7 +1,7 @@
 //! `{{ path }}` placeholders in the `with` of a step, read from the same context as `when`
 //! (`steps.<id>.outputs.<key>`, `inputs.*`, `ticket.*`, `settings.*`).
 
-use crate::expr::Context;
+use crate::Context;
 use serde_json::Value;
 use std::collections::BTreeMap;
 

@@ -13,7 +13,7 @@ use crate::models::constants::notes::{
     NOTE_DEFAULT_KIND, NOTE_FILE_ID_PATTERN, NOTE_REF_SEPARATOR, NO_ROUTE_DIR, SLUG_MAX_CHARS,
 };
 use crate::models::constants::paths::MARKDOWN_EXT;
-use crate::models::enums::{MemoryStatus, RefType};
+use crate::models::enums::{memory_status::MemoryStatus, ref_type::RefType};
 use crate::models::ingest_report::IngestRejection;
 use crate::models::memory::Memory;
 use crate::models::memory_note::MemoryNote;

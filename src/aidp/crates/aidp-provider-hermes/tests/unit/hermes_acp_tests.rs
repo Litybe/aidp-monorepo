@@ -8,22 +8,32 @@ use std::time::{Duration, Instant};
 
 use aidp_agents::models::constants::mcp::HUB_SERVER_NAME;
 use aidp_agents::{
-    AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider, AgentSpec,
-    ExitReason, McpConfiguration, McpServerConfig, McpTransport, ModelChoice, PermissionMode,
+    models::{
+        agent_handle::AgentHandle,
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+        mcp_configuration::McpConfiguration,
+    },
+    AgentAnswer, AgentEvent, AgentImage, AgentProvider, ExitReason, McpServerConfig, McpTransport,
     ProviderEntry,
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_api_types::ModelChoice;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_testkit::turn_runner::failed_turn;
 use aidp_testkit::wait::{drain_until, holds_within, wait_for, wait_until};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_util::env::HERMES_HOME_ENV;
 use serde_json::{json, Value};
 
-use crate::hermes_provider::HermesProvider;
 use crate::models::constants::hermes_acp::{JOINED_NOTICE, YOLO_ENV, YOLO_ENV_VALUE};
-use crate::models::constants::hermes_launch::{HERMES_BIN_ENV, HERMES_EFFORTS};
+use crate::models::constants::hermes_launch::HERMES_EFFORTS;
 use crate::models::constants::hermes_messages::{IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE};
 use crate::models::enums::HermesTransport;
+use crate::models::HermesProvider;
+use aidp_util::env::HERMES_BIN_ENV;
 use aidp_util::env::HERMES_TRANSPORT_ENV;
 
 const TOOL_CALL: &str = include_str!("../fixtures/hermes_acp/tool_call.jsonl");

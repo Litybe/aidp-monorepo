@@ -1,4 +1,4 @@
-use crate::models::enums::{ActionOutcome, ManualRequest, PipelineRunStatus};
+use crate::{ActionOutcome, ManualRequest, PipelineRunStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

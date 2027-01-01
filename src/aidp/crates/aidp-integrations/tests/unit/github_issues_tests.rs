@@ -1,6 +1,6 @@
 use super::*;
-use aidp_core::models::enums::HasErrorKind;
 use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_util::error_kind::HasErrorKind;
 use std::sync::Arc;
 
 fn port(runner: &Arc<ScriptedRunner>) -> GhIssuePort {
@@ -130,7 +130,7 @@ fn a_gh_not_found_is_typed_and_stays_an_upstream_failure() {
     };
     let absent = failed("gh: Not Found (HTTP 404)");
     assert!(matches!(absent, IntegrationError::Absent(_)));
-    assert_eq!(absent.kind(), aidp_core::models::enums::ErrorKind::Upstream);
+    assert_eq!(absent.kind(), aidp_util::error_kind::ErrorKind::Upstream);
     assert_eq!(absent.to_string(), "gh: Not Found (HTTP 404)");
     assert!(matches!(failed("HTTP 502"), IntegrationError::Domain(_)));
 }

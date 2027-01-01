@@ -2,12 +2,9 @@
 //! fetch, per-request filters, and the marks route.
 
 use crate::attention::signals;
-use crate::bus::Bus;
-use crate::flows::FlowEngine;
 use crate::models::attention_context::AttentionContext;
 use crate::models::attention_event::AttentionEvent;
 use crate::models::attention_facts::AttentionFacts;
-use crate::models::enums::ApiStatus;
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::models::pr_flow_ref::PrFlowRef;
@@ -19,10 +16,13 @@ use crate::models::squad_prs_query::SquadPrsQuery;
 use crate::models::squad_prs_response::SquadPrsResponse;
 use crate::pr_attention::PrAttention;
 use crate::pr_marks::PrMarks;
-use crate::projects::Projects;
-use crate::prs::{ticket_key_of_branch, PrRouteError, PrStatusCache};
-use crate::store::{ensure_dir, read_json, write_json};
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::store::{ensure_dir, read_json, write_json};
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::prs::{ticket_key_of_branch, PrRouteError, PrStatusCache};
+use aidp_gateway_sessions::projects::Projects;
 use aidp_integrations::gh::{in_dir, repo_slug};
 use aidp_integrations::gh_runner::OsGhRunner;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
@@ -38,8 +38,12 @@ use aidp_integrations::pr::{
 };
 use aidp_integrations::squad::lane::checks_verdict_of;
 use aidp_integrations::squad::{
-    classify, is_bot, load_config_or_degraded, load_config_or_warn, me_login, my_review_state,
-    pr_key, squad_prs, squad_repos,
+    bots::is_bot,
+    config::{load_config_or_degraded, load_config_or_warn},
+    fetch::{me_login, squad_prs},
+    lane::{classify, pr_key},
+    repos::squad_repos,
+    review_state::my_review_state,
 };
 use aidp_util::sync::{lock, try_lock};
 use serde_json::Value;
@@ -587,7 +591,7 @@ pub fn process_attention(
             }
         })
         .collect();
-    let created = store.record(data, &pulls, &crate::time::now_iso());
+    let created = store.record(data, &pulls, &aidp_gateway_base::time::now_iso());
     for record in created.iter().filter(|record| record.notified) {
         publish_attention(bus, record);
     }
@@ -608,7 +612,7 @@ fn apply_seen(mark: &mut PrMark, seen: Option<bool>, head_sha: Option<String>) {
     match (seen, head_sha) {
         (Some(true), Some(sha)) => {
             mark.seen_sha = Some(sha);
-            mark.seen_at = Some(crate::time::now_iso());
+            mark.seen_at = Some(aidp_gateway_base::time::now_iso());
         }
         (Some(false), _) => {
             mark.seen_sha = None;

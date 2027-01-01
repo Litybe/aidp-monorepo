@@ -22,7 +22,7 @@ use crate::tool_client::{ToolClient, ToolError};
 use aidp_util::paths::to_forward_slashes;
 
 #[cfg(any(test, feature = "testing"))]
-pub use crate::models::git::{GitCallCounts, RecordingGit};
+use crate::models::git::RecordingGit;
 
 /// Every git read this crate's production code needs, behind one port.
 pub trait Git: SharedPort {

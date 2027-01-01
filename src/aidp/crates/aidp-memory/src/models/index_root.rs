@@ -1,4 +1,4 @@
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use std::path::PathBuf;
 
 /// A directory outside the project (vault runs, tickets, knowledge) feeding one source.

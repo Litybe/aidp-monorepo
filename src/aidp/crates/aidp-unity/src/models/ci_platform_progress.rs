@@ -1,5 +1,5 @@
-use super::enums::TestPlatform;
 use super::{CiCurrentTest, CiTestProgress};
+use crate::TestPlatform;
 use serde::{Deserialize, Serialize};
 
 /// Progress of one test platform.

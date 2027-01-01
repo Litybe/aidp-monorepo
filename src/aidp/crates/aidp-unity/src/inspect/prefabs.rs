@@ -6,7 +6,7 @@ use super::prefab_nodes::{
 };
 use super::units::invalid;
 use super::ProjectIndex;
-use crate::UnityError;
+use crate::error::UnityError;
 use rayon::prelude::*;
 use std::path::Path;
 

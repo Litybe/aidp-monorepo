@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::enums::ProviderSettingsFailure;
-use crate::models::setting_issue::SettingIssue;
+use aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure;
+use aidp_gateway_base::models::setting_issue::SettingIssue;
 
 const CURRENT: &str = include_str!("../fixtures/provider_settings/current.json");
 const REQUEST_VALID: &str = include_str!("../fixtures/provider_settings/request_valid.json");

@@ -47,15 +47,15 @@ fn run_plan(candidates: &[Ticket]) -> DispatchPlan {
         slots: SLOTS,
         ..Default::default()
     };
-    plan_with_lanes(
+    plan(&PlanInputs {
         candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog(),
-        &cfg,
-        &HashMap::new(),
-        &LaneLoad::default(),
-    )
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: None,
+        lanes: None,
+    })
 }
 
 /// An open blocker skips the ticket, which stays to-do.
@@ -151,15 +151,15 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
         launch: DispatcherLaunch::Flow,
         ..Default::default()
     };
-    let result = plan_with_lanes(
-        &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog(),
-        &cfg,
-        &HashMap::new(),
-        &LaneLoad::default(),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: None,
+        lanes: None,
+    });
     assert!(result.launches.is_empty());
     assert_eq!(
         result.skipped,
@@ -199,21 +199,21 @@ fn run_local(blockers: &[&str], statuses: &[(&str, Status)]) -> DispatchPlan {
         slots: SLOTS,
         ..Default::default()
     };
-    plan_with_lanes(
-        &[local_ticket(blockers)],
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog(),
-        &cfg,
-        &HashMap::new(),
-        &LaneLoad {
+    plan(&PlanInputs {
+        candidates: &[local_ticket(blockers)],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             statuses: statuses
                 .iter()
                 .map(|(key, status)| (key.to_string(), *status))
                 .collect(),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 /// A local blocker that is not done holds the ticket back.
@@ -257,15 +257,15 @@ fn launches_of_one_pass_fill_the_worktree_cap() {
         .collect();
     let service = candidates[0].service.clone();
     let holders = HashMap::from([(service, vec!["GH-8".to_string(), "GH-9".to_string()])]);
-    let result = plan_with_lanes(
-        &candidates,
-        &[],
-        &BudgetGate::unconstrained(),
-        &catalog(),
-        &cfg,
-        &holders,
-        &LaneLoad::default(),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: Some(&holders),
+        lanes: None,
+    });
     assert_eq!(result.launches.len(), 1);
     let full = PlanSkipReason::WorktreeCap(vec![
         "GH-8".to_string(),

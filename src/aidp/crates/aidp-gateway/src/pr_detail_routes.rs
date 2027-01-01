@@ -1,10 +1,7 @@
 //! Pull-request page routes: reads, comment and review writes, drafts and viewed marks.
 //! Every write re-reads the PR state, writes through `pr_writes`, then refreshes caches and the bus.
 
-use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::pr_detail_events::PR_COMMENT_CREATED;
-use crate::models::enums::pr_refusal_reason::PrRefusalReason;
-use crate::models::enums::ApiStatus;
 use crate::models::file_blob::FileBlob;
 use crate::models::line_target::LineTarget;
 use crate::models::pr_comment_event::PrCommentEvent;
@@ -22,9 +19,12 @@ use crate::models::pr_review_submitted_event::PrReviewSubmittedEvent;
 use crate::models::pr_viewed_request::PrViewedRequest;
 use crate::models::pr_write_state::PrWriteState;
 use crate::models::viewed_file_state::ViewedFileState;
-use crate::prs::{handle_status, PrRouteError};
 use aidp_api_types::{DiffFile, StructuredDiff};
 use aidp_gateway_base::models::constants::http_api::PATH_REQUIRED_MESSAGE;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_flows::prs::{handle_status, PrRouteError};
+use aidp_gateway_sessions::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use aidp_integrations::models::constants::review_post::{
     FILES_PER_PAGE, FIRST_PAGE, MAX_FILE_PAGES,
 };
@@ -622,5 +622,5 @@ pub fn handle_viewed(
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_detail_routes_tests.rs"]
+#[path = "../tests/unit/pr_detail_routes_tests.rs"]
 mod pr_detail_routes_tests;

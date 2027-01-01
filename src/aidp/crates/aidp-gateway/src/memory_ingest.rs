@@ -2,30 +2,31 @@
 //! ingestion of `memory-proposals.json` at the end of a run, and the bus listener that
 //! triggers both. Failures here are logged, never raised to the run or the flow.
 
-use crate::bus::Bus;
-use crate::model_service::ModelService;
-use crate::models::constants::model_service::{
-    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, WARM_UP_THREAD,
-};
 use crate::models::constants::ticket_text::{
     EVENT_DISPATCHER_TICK, TICKET_TEXT_BATCH, TICKET_TEXT_MAX_ROUNDS,
 };
 use crate::models::enums::reindex_kind::ReindexKind;
 use crate::models::enums::reindex_trigger::ReindexTrigger;
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
-use crate::models::native_run_view::NativeRunView;
 use crate::models::reindex_failure::ReindexFailure;
 use crate::models::reindex_report::ReindexReport;
-use crate::native_runs::state::stored_view;
-use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
-use crate::projects::{Project, Projects};
-use crate::store::{document_error_of, read_json_checked, write_text, UnreadableDocument};
 use crate::ticket_text_feed;
 use aidp_core::knowledge::is_ticket_key;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::model_service::{
+    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, WARM_UP_THREAD,
+};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::store::{
+    document_error_of, read_json_checked, write_text, UnreadableDocument,
+};
+use aidp_gateway_runs::model_service::ModelService;
+use aidp_gateway_runs::native_runs::state::stored_view;
+use aidp_gateway_runs::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
+use aidp_gateway_sessions::projects::{Project, Projects};
 use aidp_memory::embedding_index::{
     chunk_projects, coverage_generation, embed_projects, vector_counts,
 };
-use aidp_memory::models::constants::knowledge::KNOWLEDGE_DIR;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
 };
@@ -41,13 +42,24 @@ use aidp_memory::roots;
 use aidp_memory::ticket_text::index_ticket_texts;
 use aidp_memory::vector_cache::matrix_for;
 use aidp_memory::{
-    build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
-    Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
-    Retriever, SharedEmbedder, Source,
+    embedder::Embedder,
+    error::MemoryError,
+    indexer::Indexer,
+    knowledge_ingest::KnowledgeIngestor,
+    manager::MemoryManager,
+    models::{
+        enums::source::Source, index_options::IndexOptions, index_report::IndexReport,
+        index_root::IndexRoot, memory::Memory, project_ref::ProjectRef,
+        shared_embedder::SharedEmbedder,
+    },
+    retriever::Retriever,
+    retriever_factory::{build_retriever, install_vault_glossary},
+    store::MemoryStore,
 };
 use aidp_tickets::models::constants::github::DEFAULT_MIRROR_KEY_START;
 use aidp_util::hash::sha256_hex;
 use aidp_util::names::GIT_DIR;
+use aidp_util::names::KNOWLEDGE_DIR;
 use aidp_util::paths::{non_empty, path_key, same_path, to_forward_slashes};
 use aidp_util::sync::lock;
 use chrono::{DateTime, Duration, Utc};
@@ -58,7 +70,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-pub use crate::models::constants::flow_actions::EVENT_FLOW_MERGED;
+use aidp_gateway_base::models::constants::flow_actions::EVENT_FLOW_MERGED;
 /// A proposal reached the store (ingestion of a run, or `POST /api/memory`).
 pub const EVENT_MEMORY_PROPOSED: &str = "memory.proposed";
 /// A re-index finished (or failed).
@@ -465,7 +477,8 @@ impl MemoryHub {
                     }
                 }
             };
-            let outcome = crate::threads::guarded(REINDEX_THREAD, || self.run_reindex(&job));
+            let outcome =
+                aidp_gateway_base::threads::guarded(REINDEX_THREAD, || self.run_reindex(&job));
             let payload = match outcome {
                 Some(Ok(report)) => reindex_payload(&job, &report),
                 Some(Err(error)) => failure_payload(&job, &error.to_string()),
@@ -521,8 +534,8 @@ impl MemoryHub {
     }
 
     /// The state database of the vault, `None` when the daemon serves no vault.
-    fn ticket_database(&self) -> Option<Arc<aidp_state::StateDb>> {
-        aidp_state::resolve_for_vault(self.vault_root.as_deref()?)
+    fn ticket_database(&self) -> Option<Arc<aidp_state::db::StateDb>> {
+        aidp_state::vault_binding::resolve_for_vault(self.vault_root.as_deref()?)
             .ok()
             .map(|(database, _)| database)
     }
@@ -771,7 +784,11 @@ impl MemoryHub {
         outcome
     }
 
-    fn ticket_route(&self, repo: &str, issue: &str) -> Option<aidp_memory::Route> {
+    fn ticket_route(
+        &self,
+        repo: &str,
+        issue: &str,
+    ) -> Option<aidp_memory::models::enums::route::Route> {
         let vault = self.vault_root.as_deref()?;
         let issue = aidp_memory::context::safe_issue(issue)?;
         let mirror = aidp_tickets::store::TicketStore::open(vault)
@@ -890,7 +907,7 @@ impl MemoryHub {
         for registered in projects.list() {
             let project = Self::project_ref(&registered);
             let repo = aidp_core::vault::repo_segment(&project.root);
-            let Some(database) = aidp_state::resolve_for_vault(vault)
+            let Some(database) = aidp_state::vault_binding::resolve_for_vault(vault)
                 .ok()
                 .map(|(database, _)| database)
             else {
@@ -936,7 +953,7 @@ impl MemoryHub {
         let spawned = std::thread::Builder::new()
             .name(CATCH_UP_THREAD.to_string())
             .spawn(move || {
-                crate::threads::guarded(CATCH_UP_THREAD, || {
+                aidp_gateway_base::threads::guarded(CATCH_UP_THREAD, || {
                     let report = hub.catch_up(&projects);
                     tracing::info!(
                         projects = report.projects,
@@ -971,7 +988,9 @@ impl MemoryHub {
         let events = self.bus.subscribe();
         let hub = self.clone();
         let spawned = spawn_relay(events, move |event| {
-            crate::threads::guarded(INGEST_THREAD, || hub.on_event(&event, &runs, &projects));
+            aidp_gateway_base::threads::guarded(INGEST_THREAD, || {
+                hub.on_event(&event, &runs, &projects)
+            });
         });
         if let Err(error) = spawned {
             tracing::warn!(%error, "memory listener not started");
@@ -1064,7 +1083,7 @@ fn walkdir_files(dir: &Path, name: &str) -> Vec<PathBuf> {
 
 /// The facts of a run, read from its record.
 fn facts_of(view: &NativeRunView) -> RunFacts {
-    let pr = crate::pr_workspace_holder::pr_number_of(&view.request.inputs);
+    let pr = aidp_gateway_runs::pr_workspace_holder::pr_number_of(&view.request.inputs);
     let pr_as_key = pr.map(|number| format!("{DEFAULT_MIRROR_KEY_START}{number}"));
     let issue = view
         .request
@@ -1088,7 +1107,7 @@ fn facts_of(view: &NativeRunView) -> RunFacts {
 
 /// The native runs of `repo` that ended after `since`, newest first, at most 200: one indexed query.
 fn ended_runs(
-    database: &aidp_state::StateDb,
+    database: &aidp_state::db::StateDb,
     repo: &str,
     since: DateTime<Utc>,
 ) -> Vec<NativeRunView> {

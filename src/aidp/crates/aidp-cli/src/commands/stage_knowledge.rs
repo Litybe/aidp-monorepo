@@ -2,8 +2,8 @@
 
 use crate::ctx::Ctx;
 use aidp_core::models::knowledge_settings::KnowledgeSettings;
-use aidp_core::run::RunState;
-use aidp_memory::KnowledgeContextProvider;
+use aidp_core::models::run_state::RunState;
+use aidp_memory::stage_context::KnowledgeContextProvider;
 
 /// Fills `run_state.stage_knowledge` when the pipeline enables `settings.knowledge`.
 ///
@@ -16,7 +16,7 @@ pub fn freeze(ctx: &Ctx, run_state: &mut RunState) -> anyhow::Result<()> {
     if !KnowledgeSettings::from_settings(&pipe.settings).enabled {
         return Ok(());
     }
-    let gateway = match aidp_gateway::paths::state_dir() {
+    let gateway = match aidp_gateway_base::paths::state_dir() {
         Ok(gateway) => gateway,
         Err(error) => {
             tracing::warn!(%error, "knowledge block skipped: no gateway directory");

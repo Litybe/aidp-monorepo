@@ -1,7 +1,7 @@
 use super::*;
 use crate::flows::import::import_vault;
 use aidp_flows::{FlowDef, Step, StepKind};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
 
 const REPO: &str = "game";
@@ -191,7 +191,7 @@ fn legacy_flows(root: &TempWorkspace, keys: &[&str]) {
     }
 }
 
-fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
+fn run_sql(database: &aidp_state::db::StateDb, sql: &'static str) {
     database
         .write(|transaction| Ok(transaction.execute_batch(sql)?))
         .unwrap();
@@ -201,7 +201,7 @@ fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
 fn a_resumed_flow_import_reports_every_flow_it_brought_in() {
     let root = TempWorkspace::new("flow-import-resume");
     legacy_flows(&root, &["GH-1", "GH-2", "GH-3", "GH-4", "GH-5"]);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     let vault = root.child("vault");
     let state_dir = root.child("state");
     let interrupted =
@@ -219,7 +219,7 @@ fn a_resumed_flow_import_reports_every_flow_it_brought_in() {
 fn a_flow_row_that_cannot_be_written_is_counted_and_skipped_and_the_batch_commits() {
     let root = TempWorkspace::new("flow-import-bad-row");
     legacy_flows(&root, &["GH-1", "GH-2", "GH-3"]);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     run_sql(
         &database,
         "CREATE TRIGGER refuse BEFORE INSERT ON flows WHEN new.key = 'GH-2' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
@@ -239,7 +239,7 @@ fn a_flow_row_that_cannot_be_written_is_counted_and_skipped_and_the_batch_commit
 fn a_flow_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
     let root = TempWorkspace::new("flow-import-give-up");
     legacy_flows(&root, &["GH-1"]);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     run_sql(
         &database,
         "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key LIKE 'flows_imported:%' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
@@ -380,7 +380,7 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
     let root = TempWorkspace::new("flow-store-old-shape");
     let saved = defined_state(KEY, "delivery", 3);
     let old_text = serde_json::to_string(&saved).unwrap();
-    let path = aidp_state::db_path(&root.child("state"));
+    let path = aidp_state::paths::db_path(&root.child("state"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -423,7 +423,7 @@ const BEFORE_SESSION_COLD: usize = 11;
 fn a_corrupt_row_does_not_block_the_cold_migrations_and_only_fails_its_own_load() {
     let root = TempWorkspace::new("flow-store-corrupt-row");
     let saved = defined_state(KEY, "delivery", 3);
-    let path = aidp_state::db_path(&root.child("state"));
+    let path = aidp_state::paths::db_path(&root.child("state"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -627,6 +627,6 @@ fn an_unreadable_database_is_an_error_not_an_empty_answer() {
     assert!(store.read_journal(REPO, KEY).is_err());
     assert!(store.detail_purged(KEY).is_err());
     let unreadable = anyhow::Error::from(store.read_state(KEY).unwrap_err());
-    let answer = crate::models::ApiError::from(&unreadable);
+    let answer = aidp_gateway_base::models::api_error::ApiError::from(&unreadable);
     assert_eq!(answer.status.status(), 500);
 }

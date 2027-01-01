@@ -1,4 +1,4 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use std::io;
 use std::path::PathBuf;
 

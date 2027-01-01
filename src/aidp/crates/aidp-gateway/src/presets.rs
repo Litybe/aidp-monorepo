@@ -1,20 +1,20 @@
 //! Launch presets: saved session-start configurations replayed by the CLI or the viewer.
 //! File plumbing mirrors `projects.rs`; upsert semantics mirror `automations.rs::upsert`.
 
-use crate::bus::Bus;
-use crate::ids::new_id;
-use crate::launcher::RunLauncher;
 use crate::lenient_body::lenient_body;
-use crate::models::enums::engine::Engine;
-use crate::models::enums::OriginKind;
-use crate::models::launched_run::LaunchedRun;
 use crate::models::preset_input::PresetInput;
-use crate::sessions::{Origin, StartRequest};
-use crate::store::{
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::ids::new_id;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::models::{origin::Origin, start_request::StartRequest};
+use aidp_gateway_base::store::{
     document_error_of, ensure_writable, load_list, save_document, UnreadableDocument,
 };
-use crate::time::now_iso;
-use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::time::now_iso;
+use aidp_gateway_runs::launcher::RunLauncher;
 use aidp_util::carried_error::CarriedError;
 use aidp_util::sync::lock;
 use anyhow::anyhow;
@@ -190,9 +190,9 @@ impl Presets {
 
     /// Starts a preset through the launcher: native unless its engine names the legacy path.
     pub fn start(&self, launcher: &RunLauncher, id: &str) -> anyhow::Result<LaunchedRun> {
-        let preset = self
-            .get(id)
-            .ok_or_else(|| aidp_core::DomainError::NotFound(NOT_FOUND_MESSAGE.to_string()))?;
+        let preset = self.get(id).ok_or_else(|| {
+            aidp_core::domain_error::DomainError::NotFound(NOT_FOUND_MESSAGE.to_string())
+        })?;
         launcher.launch(Self::start_request(&preset), preset.autonomous)
     }
 }

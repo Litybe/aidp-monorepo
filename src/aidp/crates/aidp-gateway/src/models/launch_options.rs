@@ -1,4 +1,4 @@
-use crate::models::enums::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use serde::{Deserialize, Serialize};
 
 /// What a `launch` and a `prompt` action both say about the session they start.

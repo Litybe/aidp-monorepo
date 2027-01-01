@@ -3,9 +3,9 @@
 use crate::embedder::Embedder;
 use crate::glossary;
 use crate::hybrid::HybridRetriever;
-use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::retriever::{Bm25Retriever, Retriever};
 use crate::store::MemoryStore;
+use aidp_util::names::KNOWLEDGE_DIR;
 use std::path::{Path, PathBuf};
 
 /// Hybrid retrieval when an embedder is given, BM25 and graph otherwise.

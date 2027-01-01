@@ -1,6 +1,6 @@
 //! Why a stored run cannot be read or written.
 
-use crate::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {

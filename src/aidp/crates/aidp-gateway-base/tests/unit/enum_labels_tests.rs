@@ -1,7 +1,8 @@
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::{
-    FlowTicketReason, FlowVerb, ImageMediaType, InboxAction, InboxKind, OriginKind, SessionStatus,
-    WorkspaceKind,
+    flow_ticket_reason::FlowTicketReason, flow_verb::FlowVerb, image_media_type::ImageMediaType,
+    inbox_action::InboxAction, inbox_kind::InboxKind, origin_kind::OriginKind,
+    session_status::SessionStatus, workspace_kind::WorkspaceKind,
 };
 
 #[test]

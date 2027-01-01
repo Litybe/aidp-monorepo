@@ -1,4 +1,4 @@
-use crate::models::enums::{MemoryKind, Route};
+use crate::models::enums::{memory_kind::MemoryKind, route::Route};
 
 /// Fields `memory edit` may change; `None` leaves a field as is.
 #[derive(Debug, Clone, Default)]

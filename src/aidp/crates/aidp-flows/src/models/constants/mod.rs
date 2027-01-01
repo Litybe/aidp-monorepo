@@ -2,7 +2,7 @@ pub mod ai_reviewer;
 pub mod effect;
 pub mod effort;
 pub mod entry;
-pub mod failure;
+pub(crate) mod failure;
 pub mod human;
 pub mod manual;
 pub mod merge;

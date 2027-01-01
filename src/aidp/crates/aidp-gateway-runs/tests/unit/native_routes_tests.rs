@@ -1,10 +1,10 @@
 use super::*;
-use crate::bus::Bus;
-use crate::models::budget_guard::AlwaysAllow;
-use crate::models::LocalLock;
 use crate::native_runs::NativeDeps;
-use crate::projects::Projects;
-use crate::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use serde::Serialize;
 
 const BAD_REQUEST: u16 = 400;
@@ -40,7 +40,7 @@ fn unavailable_mcp_configuration_is_rejected_without_creating_a_run() {
     let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
-        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
             mcp_config_id: Some(MISSING_MCP_CONFIGURATION.to_string()),
             ..Default::default()
         },
@@ -59,7 +59,7 @@ fn unsupported_mcp_definitions_are_rejected_without_creating_a_run() {
     let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
-        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
             mcp_servers: Some(vec![Value::String(UNSUPPORTED_MCP_DEFINITION.to_string())]),
             ..Default::default()
         },
@@ -78,7 +78,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
         template_id: TEMPLATE_DEV.to_string(),
         client_request_id: Some(CLIENT_REQUEST_ID.to_string()),
         permission_mode: Some(
-            crate::models::enums::PermissionMode::DontAsk
+            aidp_agents::models::enums::permission_mode::PermissionMode::DontAsk
                 .as_wire_str()
                 .to_string(),
         ),
@@ -92,7 +92,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
     );
     assert_eq!(
         request.permission_mode.as_deref(),
-        Some(crate::models::enums::PermissionMode::DontAsk.as_wire_str())
+        Some(aidp_agents::models::enums::permission_mode::PermissionMode::DontAsk.as_wire_str())
     );
 }
 
@@ -137,12 +137,12 @@ fn manager(dir: &std::path::Path) -> Arc<NativeRunManager> {
 }
 
 fn manager_over(dir: &std::path::Path, state_dir: &std::path::Path) -> Arc<NativeRunManager> {
-    let _environment = aidp_testkit::EnvGuard::with(&[
+    let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
         (HOME_ENV, Some(dir.to_str().unwrap())),
         (USERPROFILE_ENV, Some(dir.to_str().unwrap())),
         (
-            crate::models::constants::flow_execution::VAULT_ENV,
-            Some(crate::models::constants::flow_execution::VAULT_DISABLED),
+            aidp_util::env::VAULT_ENV,
+            Some(aidp_core::vault::VAULT_DISABLED),
         ),
     ]);
     let bus = Arc::new(Bus::new());
@@ -151,7 +151,7 @@ fn manager_over(dir: &std::path::Path, state_dir: &std::path::Path) -> Arc<Nativ
         dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     NativeRunManager::new(NativeDeps::new(
         sessions,
@@ -291,9 +291,10 @@ fn a_headless_launch_survives_parsing_and_persistence() {
 fn a_body_cannot_set_the_fields_of_the_daemon() {
     let mut body = body_of(PROJECT_ID, TEMPLATE_DEV);
     body["ticket"] = "LOC-1".into();
-    body["agentExecutor"] =
-        serde_json::to_value(crate::models::enums::agent_executor::AgentExecutor::External)
-            .unwrap();
+    body["agentExecutor"] = serde_json::to_value(
+        aidp_gateway_base::models::enums::agent_executor::AgentExecutor::External,
+    )
+    .unwrap();
     let request = parse_request(&body).unwrap();
     assert_eq!(request.ticket, None);
     assert!(request.agent_executor.is_internal());
@@ -306,7 +307,7 @@ fn seeded_run(
     run_id: &str,
     started_at: &str,
 ) -> crate::native_runs::state::RunStore {
-    let state = aidp_core::run::RunState {
+    let state = aidp_core::models::run_state::RunState {
         run_id: run_id.into(),
         pipeline_id: TEMPLATE_DEV.into(),
         workspace_root: dir.join("workspace"),
@@ -315,14 +316,14 @@ fn seeded_run(
         repo: Some("repo".into()),
         plan: vec![vec!["plan".into()], vec!["build".into()]],
         stages: ["plan", "build"]
-            .map(|name| aidp_core::run::StageState {
+            .map(|name| aidp_core::models::run_state::StageState {
                 name: name.into(),
                 ..Default::default()
             })
             .to_vec(),
         ..Default::default()
     };
-    let request = crate::models::native_run_start::StartNativeRun {
+    let request = aidp_gateway_base::models::native_run_start::StartNativeRun {
         project_id: PROJECT_ID.into(),
         template_id: TEMPLATE_DEV.into(),
         target: Some("LOC-1".into()),

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
-use aidp_agents::{AgentError, CompletionRequest};
+use aidp_agents::{models::enums::agent_error::AgentError, CompletionRequest};
 use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::spawn_owned;
 

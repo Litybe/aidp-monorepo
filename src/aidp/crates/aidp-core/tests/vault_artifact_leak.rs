@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 
 use aidp_core::git::{Git, GitRunner};
-use aidp_core::run::{RunState, StageState, StageStatus};
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_core::models::run_state::{RunState, StageState, StageStatus};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 
 use crate::common::ports::reconcile_in;
 

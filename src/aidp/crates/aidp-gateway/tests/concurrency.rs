@@ -5,13 +5,15 @@
 
 use crate::common::config;
 use aidp_core::host_runner::{install, RunnerGuard};
-use aidp_gateway::bus::{Bus, SUBSCRIBER_CAPACITY};
 use aidp_gateway::http::{
     serve_on, HttpConfig, ServeHandle, SSE_OVERFLOW_EVENT, TOO_MANY_REQUESTS_MESSAGE,
     TOO_MANY_STREAMS_MESSAGE,
 };
+use aidp_gateway_base::bus::{Bus, SUBSCRIBER_CAPACITY};
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, HeldAgentRunner, TempWorkspace};
+use aidp_testkit::{
+    env_guard::EnvGuard, held_agent_runner::HeldAgentRunner, temp_workspace::TempWorkspace,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -573,8 +575,9 @@ fn scenario_5_bus_subscriber_queue_is_bounded() {
 }
 
 fn session_file_status(state_dir: &Path, id: &str) -> Option<String> {
-    let database = aidp_state::StateDb::open_in(state_dir).ok()?;
-    aidp_gateway::session_db::get(&database, id).map(|record| record.status.as_str().to_string())
+    let database = aidp_state::db::StateDb::open_in(state_dir).ok()?;
+    aidp_gateway_sessions::session_db::get(&database, id)
+        .map(|record| record.status.as_str().to_string())
 }
 
 #[test]

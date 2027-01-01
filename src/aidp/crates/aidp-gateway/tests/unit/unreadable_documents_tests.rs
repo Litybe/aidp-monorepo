@@ -2,7 +2,11 @@ use std::path::{Path, PathBuf};
 
 /// What a module calls when it owns a JSON document it must not save over.
 const STORE_MARKERS: [&str; 2] = ["JsonStore<", "load_list("];
-const SOURCE_DIRS: [&str; 2] = ["src", "../aidp-gateway-sessions/src"];
+/// Each source directory with the crate name the report uses for its modules.
+const SOURCE_DIRS: [(&str, &str); 2] = [
+    ("src", "crate"),
+    ("../aidp-gateway-sessions/src", "aidp_gateway_sessions"),
+];
 const REPORT: &str = include_str!("../../src/unreadable_documents.rs");
 
 fn modules_holding_a_store(root: &Path, dir: &Path, found: &mut Vec<String>) {
@@ -25,16 +29,18 @@ fn modules_holding_a_store(root: &Path, dir: &Path, found: &mut Vec<String>) {
 fn every_module_holding_a_store_reports_its_unreadable_document() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut modules = Vec::new();
-    for dir in SOURCE_DIRS {
+    for (dir, krate) in SOURCE_DIRS {
         let root = manifest.join(dir);
-        modules_holding_a_store(&root, &root, &mut modules);
+        let mut found = Vec::new();
+        modules_holding_a_store(&root, &root, &mut found);
+        modules.extend(found.iter().map(|module| format!("{krate}::{module}")));
     }
     assert!(
-        modules.contains(&"mcp_hub_store".to_string()),
+        modules.contains(&"aidp_gateway_sessions::mcp_hub_store".to_string()),
         "{modules:?}"
     );
     for module in modules {
-        let call = format!("crate::{module}::document_error(");
+        let call = format!("{module}::document_error(");
         assert!(REPORT.contains(&call), "{call} is missing");
     }
 }

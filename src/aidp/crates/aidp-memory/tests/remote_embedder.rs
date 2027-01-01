@@ -6,7 +6,7 @@ use aidp_memory::models::embed_response::EmbedResponse;
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_chunks::ModelChunks;
 use aidp_memory::models::model_status_body::ModelStatusBody;
-use aidp_memory::{Embedder, RemoteEmbedder};
+use aidp_memory::{embedder::Embedder, remote_embedder::RemoteEmbedder};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;

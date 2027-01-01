@@ -10,24 +10,6 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
-pub use aidp_gateway_base::{
-    bus, hermes_home, ids, observability, path_segments, paths, purge_paths, retention, routes,
-    shutdown, store, swr_cache, threads, time, unity_lock,
-};
-pub use aidp_gateway_flows::{flows, prs};
-pub use aidp_gateway_runs::{
-    agent_job_machine, launcher, model_service, native_run_machine, native_runs,
-    native_stage_machine, pr_workspace_holder,
-};
-pub use aidp_gateway_sessions::{
-    aidp_bin, attachments, builtin_providers, changes, cost_routes, diff_parser, general_settings,
-    issue_cost, mcp_configurations, mcp_hub_store, mcp_workflow, multi_budget, pixellab_usage,
-    projects, provider_config_file, provider_quota_eval, queue, routing, run_costs, runs,
-    session_activity, session_checkpoints, session_context, session_db, session_images,
-    session_machine, session_recost, session_resume, sessions, ticket_ceiling, ticket_cost, usage,
-    workflow_progress, workspace_resolver, worktrees,
-};
-
 #[cfg(test)]
 extern crate self as aidp_gateway;
 #[cfg(test)]
@@ -77,6 +59,8 @@ pub mod model_routes;
 pub mod model_update;
 pub mod models;
 pub mod net;
+#[cfg(test)]
+use aidp_gateway_sessions::{projects, sessions};
 pub mod owned_sessions;
 pub mod pr_actions;
 pub mod pr_adoption;

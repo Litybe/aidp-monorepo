@@ -1,5 +1,5 @@
 use super::*;
-use crate::process_runner::{ScriptedOutput, ScriptedProcessRunner};
+use crate::{models::process::ScriptedOutput, process_runner::ScriptedProcessRunner};
 use std::cell::Cell;
 
 #[test]

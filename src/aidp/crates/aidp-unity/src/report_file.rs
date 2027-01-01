@@ -3,8 +3,8 @@
 use crate::error::UnityError;
 use crate::models::constants::bridge::JSON_EXTENSION;
 use crate::models::constants::report::REPORT_FILE_PREFIX;
-use crate::models::enums::TestPlatform;
-use crate::models::PlatformReport;
+use crate::PlatformReport;
+use crate::TestPlatform;
 use std::path::{Path, PathBuf};
 
 pub fn report_path(out_dir: &Path, platform: TestPlatform) -> PathBuf {

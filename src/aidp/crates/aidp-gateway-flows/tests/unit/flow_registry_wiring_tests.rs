@@ -1,7 +1,8 @@
 use super::*;
-use crate::models::enums::agent_executor::AgentExecutor;
 use aidp_core::clock::SystemClock;
 use aidp_flows::FAILURE_REASON_OUTPUT;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const ANY_KEY: &str = "KEY-1";
@@ -36,13 +37,13 @@ fn builtin_registry_hands_probes_the_null_source() {
 fn claude_is_blocked_by_the_subscription_window() {
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path();
-    let now = crate::time::now_ms();
-    crate::usage::append_rate_limit(
+    let now = aidp_gateway_base::time::now_ms();
+    aidp_gateway_sessions::usage::append_rate_limit(
         state,
-        &crate::sessions::RateLimitInfo {
+        &aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
             status: REJECTED_RATE_STATUS.to_string(),
             is_using_overage: false,
-            five_hour: Some(crate::sessions::RateLimitWindow {
+            five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                 utilization: 1.0,
                 resets_at: now / 1000 + 3600,
             }),
@@ -52,8 +53,8 @@ fn claude_is_blocked_by_the_subscription_window() {
     );
     let sessions = SessionManager::load_with_runner(
         state,
-        Arc::new(crate::bus::Bus::new()),
-        Arc::new(crate::projects::Projects::load(state)),
+        Arc::new(aidp_gateway_base::bus::Bus::new()),
+        Arc::new(aidp_gateway_sessions::projects::Projects::load(state)),
         Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
     );
     let guard = RateLimitGuard::new(sessions, state.join(VAULT_DIRECTORY), Arc::new(SystemClock));
@@ -64,7 +65,7 @@ fn claude_is_blocked_by_the_subscription_window() {
 fn rate_limit_guard_allows_when_fallback_provider_has_headroom() {
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path();
-    let now = crate::time::now_ms();
+    let now = aidp_gateway_base::time::now_ms();
     let config = aidp_agents::ProvidersConfig::from_config_json(&json!({
         "providers": {
             "default": "auto",
@@ -76,17 +77,17 @@ fn rate_limit_guard_allows_when_fallback_provider_has_headroom() {
     .expect("multi-provider config");
     let sessions = SessionManager::load_with_runner(
         state,
-        Arc::new(crate::bus::Bus::new()),
-        Arc::new(crate::projects::Projects::load(state)),
+        Arc::new(aidp_gateway_base::bus::Bus::new()),
+        Arc::new(aidp_gateway_sessions::projects::Projects::load(state)),
         Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
     )
     .with_providers_config(config);
     sessions.note_provider_rate_limit(
         "hermes-claude",
-        &crate::sessions::RateLimitInfo {
+        &aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
             status: REJECTED_RATE_STATUS.to_string(),
             is_using_overage: false,
-            five_hour: Some(crate::sessions::RateLimitWindow {
+            five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                 utilization: 0.98,
                 resets_at: now / 1000 + 3600,
             }),
@@ -96,10 +97,10 @@ fn rate_limit_guard_allows_when_fallback_provider_has_headroom() {
     );
     sessions.note_provider_rate_limit(
         "hermes-agy",
-        &crate::sessions::RateLimitInfo {
+        &aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
             status: "ok".to_string(),
             is_using_overage: false,
-            five_hour: Some(crate::sessions::RateLimitWindow {
+            five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                 utilization: 0.40,
                 resets_at: now / 1000 + 3600,
             }),
@@ -116,10 +117,10 @@ fn rate_limit_guard_allows_when_fallback_provider_has_headroom() {
 
     sessions.note_provider_rate_limit(
         "hermes-agy",
-        &crate::sessions::RateLimitInfo {
+        &aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
             status: REJECTED_RATE_STATUS.to_string(),
             is_using_overage: false,
-            five_hour: Some(crate::sessions::RateLimitWindow {
+            five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                 utilization: 0.96,
                 resets_at: now / 1000 + 3600,
             }),
@@ -143,10 +144,10 @@ fn pipeline_launch(autonomous: bool) -> PipelineLaunch {
         ticket_key: LAUNCH_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        limits: crate::models::mcp_launch_limits::McpLaunchLimits::default(),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits::default(),
         step: LAUNCH_STEP.to_string(),
         template: LAUNCH_TEMPLATE.to_string(),
-        project: crate::models::ProjectRef {
+        project: aidp_gateway_base::models::project_ref::ProjectRef {
             id: LAUNCH_PROJECT_ID.to_string(),
             path: PathBuf::from(LAUNCH_REPO),
             repo: LAUNCH_REPO.to_string(),
@@ -416,11 +417,11 @@ impl aidp_core::process_runner::ProcessRunner for HeldRunner {
 fn rate_limit_guard_counts_the_live_dispatcher_session() {
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path();
-    let projects = Arc::new(crate::projects::Projects::load(state));
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(state));
     let project = projects.add(state.to_str().unwrap());
     let sessions = SessionManager::load_with_runner(
         state,
-        Arc::new(crate::bus::Bus::new()),
+        Arc::new(aidp_gateway_base::bus::Bus::new()),
         projects,
         Arc::new(HeldRunner(Default::default())),
     );
@@ -456,30 +457,32 @@ const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
 /// The reconcile adopts only the live step session of its own execution, never a cancelling one.
 #[test]
 fn manager_sessions_adopt_only_the_live_step_session_of_the_execution() {
-    let _vault_off = aidp_testkit::EnvGuard::set("AIDP_VAULT", "off");
+    let _vault_off = aidp_testkit::env_guard::EnvGuard::set("AIDP_VAULT", "off");
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path();
     let worktree = state
         .join(EXECUTION_KEY)
-        .join(crate::worktrees::WORKTREE_DIR);
+        .join(aidp_gateway_sessions::worktrees::WORKTREE_DIR);
     std::fs::create_dir_all(&worktree).unwrap();
-    let projects = Arc::new(crate::projects::Projects::load(state));
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(state));
     let project = projects.add(state.to_str().unwrap());
     let sessions = SessionManager::load_with_runner(
         state,
-        Arc::new(crate::bus::Bus::new()),
+        Arc::new(aidp_gateway_base::bus::Bus::new()),
         projects.clone(),
         Arc::new(HeldRunner(Default::default())),
     );
-    let native = crate::native_runs::NativeRunManager::new(crate::native_runs::NativeDeps::new(
-        sessions.clone(),
-        projects.clone(),
-        Arc::new(crate::bus::Bus::new()),
-        Arc::new(AlwaysAllow),
-        Arc::new(crate::models::LocalLock::default()),
-        state,
-        None,
-    ));
+    let native = aidp_gateway_runs::native_runs::NativeRunManager::new(
+        aidp_gateway_runs::native_runs::NativeDeps::new(
+            sessions.clone(),
+            projects.clone(),
+            Arc::new(aidp_gateway_base::bus::Bus::new()),
+            Arc::new(AlwaysAllow),
+            Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
+            state,
+            None,
+        ),
+    );
     let launcher = Arc::new(RunLauncher::new(sessions.clone(), native));
     let port = ManagerSessions::new(sessions.clone(), projects, launcher);
     let record = sessions
@@ -492,7 +495,9 @@ fn manager_sessions_adopt_only_the_live_step_session_of_the_execution() {
                 r#ref: Some(LAUNCH_KEY.to_string()),
                 label: Some(LAUNCH_STEP.to_string()),
             }),
-            workspace: Some(crate::worktrees::path_workspace_request(&worktree)),
+            workspace: Some(aidp_gateway_sessions::worktrees::path_workspace_request(
+                &worktree,
+            )),
             ..StartRequest::default()
         })
         .expect("the session starts");

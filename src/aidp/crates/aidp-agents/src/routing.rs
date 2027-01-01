@@ -1,7 +1,6 @@
 use aidp_util::time::MILLIS_PER_SECOND;
 use std::cell::OnceCell;
 
-use crate::config::{ProvidersConfig, CLAUDE_PROVIDER};
 use crate::models::constants::routing::{
     AUTO_PROVIDER, DEFAULT_RULE_NAME, REASON_BUDGET, REASON_COOLDOWN, REASON_WINDOW,
 };
@@ -15,6 +14,7 @@ use crate::models::routing_conditions::RoutingConditions;
 use crate::models::routing_decision::RoutingDecision;
 use crate::resolve::resolve_provider;
 use crate::tier::canonical_tier;
+use crate::{config::CLAUDE_PROVIDER, ProvidersConfig};
 
 fn any_equal(wanted: &[String], actual: &str) -> bool {
     wanted.iter().any(|item| item.eq_ignore_ascii_case(actual))

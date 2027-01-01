@@ -3,10 +3,11 @@
 use crate::models::constants::skills::{
     CLAUDE_DIRECTORY, GRAPHIFY_CONTEXT_SKILL, INSTALLED_SKILL_DIRECTORY_PREFIX,
     INSTALLED_SKILL_GENERATIONS, SKILL_DROPPED_WARNING_PREFIX, SKILL_DROPPED_WARNING_SEPARATOR,
-    SKILL_DROPPED_WARNING_STAGE_TEXT, SKILL_ROOT_ENV,
+    SKILL_DROPPED_WARNING_STAGE_TEXT,
 };
+use crate::models::pipeline::{Pipeline, Stage};
 use crate::models::skill_entry::SkillEntry;
-use crate::pipeline::{Pipeline, Stage};
+use aidp_util::env::SKILL_ROOT_ENV;
 use aidp_util::names::{SKILLS_DIR, SKILL_MANIFEST};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};

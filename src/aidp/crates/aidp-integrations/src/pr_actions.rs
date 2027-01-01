@@ -15,7 +15,7 @@ use crate::models::thread_result::ThreadResult;
 use crate::models::update_outcome::UpdateOutcome;
 use crate::pr::{lowercase_enum, pr_status, Gate, GateItemId, Mergeable, PrState};
 use crate::IntegrationError;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 

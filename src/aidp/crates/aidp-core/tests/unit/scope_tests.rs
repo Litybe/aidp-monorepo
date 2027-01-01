@@ -170,7 +170,7 @@ fn base_run_state(
     base_sha: Option<String>,
     stage_name: &str,
 ) -> RunState {
-    crate::run::RunState {
+    crate::models::run_state::RunState {
         run_id: run_id.into(),
         pipeline_path,
         pipeline_id: "test".into(),
@@ -178,7 +178,7 @@ fn base_run_state(
         workspace_root,
         started_at: "t".into(),
         base_sha,
-        stages: vec![crate::run::StageState {
+        stages: vec![crate::models::run_state::StageState {
             name: stage_name.into(),
             status: StageStatus::Success,
             stage_dir: PathBuf::from("/unused"),
@@ -292,7 +292,7 @@ fn it_scope_json_returns_the_five_keys_and_creates_no_file() {
     assert_eq!(v.stage, "code");
     assert_eq!(v.mode, "repo_wide");
 
-    let scope_dir = state.stage_dir("code", crate::pipeline::Placement::Run);
+    let scope_dir = state.stage_dir("code", crate::models::pipeline::Placement::Run);
     assert!(
         !scope_dir.join("scope.json").exists(),
         "scope_json must not write scope.json"
@@ -366,7 +366,7 @@ fn a_stage_whose_rules_cannot_be_read_is_named_uninspected() {
         "code",
     );
 
-    let report = verify_run_report_with(&state, &crate::git::RecordingGit::new()).unwrap();
+    let report = verify_run_report_with(&state, &crate::models::git::RecordingGit::new()).unwrap();
 
     assert_eq!(report.uninspected_stages.len(), 1);
     assert!(

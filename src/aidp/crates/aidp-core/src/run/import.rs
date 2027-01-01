@@ -2,20 +2,21 @@
 //! state database. Never deletes or modifies a legacy file.
 
 use super::db::write_run_at;
-use super::RunState;
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::run_sql::*;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::run_import_progress::RunImportProgress;
 use crate::models::run_import_report::{RunImportFailure, RunImportReport};
 use crate::models::run_record::NativeColumns;
+use crate::models::run_state::RunState;
 use aidp_state::batched_import::{finish_import, read_document, run_import, write_batches};
 use aidp_state::models::batched_import::BatchedImport;
+use aidp_state::models::constants::plain_path::META_RUNS_REPORT_PREFIX;
 use aidp_state::models::constants::plain_path::{
     IMPORT_KIND_RUNS, META_RUNS_IMPORTED_PREFIX, META_RUNS_PROGRESS_PREFIX,
 };
 use aidp_state::models::import_batches::ImportBatches;
-use aidp_state::{import_state, StateDb};
+use aidp_state::{db::StateDb, import_state};
 use aidp_util::sync::lock;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,7 @@ pub(super) fn ensure_imported(
 ) {
     let mut trees = Vec::new();
     if let Some(vault) = vault_root {
-        trees.push(vault.join(crate::vault::PIPELINES_DIR));
+        trees.push(vault.join(aidp_util::names::PIPELINES_DIR));
     }
     trees.push(workspace_root.join(aidp_util::names::LEGACY_PIPELINES_DIR));
     for tree in trees {
@@ -340,7 +341,7 @@ fn use_plain_paths(state: &mut RunState) {
 
 /// The vault a `Pipelines` tree belongs to; `None` for any other tree.
 fn vault_of_tree(tree: &Path) -> Option<&Path> {
-    (tree.file_name() == Some(std::ffi::OsStr::new(crate::vault::PIPELINES_DIR)))
+    (tree.file_name() == Some(std::ffi::OsStr::new(aidp_util::names::PIPELINES_DIR)))
         .then(|| tree.parent())
         .flatten()
 }

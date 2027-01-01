@@ -1,7 +1,7 @@
 //! Claude Code provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
 use aidp_agents::config::CLAUDE_HOME_DIR;
-pub(crate) use aidp_agents::config::CLAUDE_PROGRAM;
+use aidp_agents::config::CLAUDE_PROGRAM;
 use aidp_agents::config::CLAUDE_PROVIDER;
 use aidp_util::env::CLAUDE_PROJECTS_DIR_ENV;
 use std::collections::BTreeMap;
@@ -16,13 +16,17 @@ use std::thread;
 
 use aidp_agents::models::constants::child_process::{NO_STDOUT_MESSAGE, PERSONA_SEPARATOR};
 use aidp_agents::{
-    AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
-    AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
-    PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout, QuotaReport, QuotaSubscription,
-    VoiceSetupReport, VoiceSupport,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentAnswer, AgentControl, AgentEvent, AgentImage, AgentProvider, Capabilities,
+    CompletionRequest, ExitReason, ExternalSession, ExternalSessionSummary, InteractiveCommand,
+    InteractiveRequest, OwnedSession, PermissionPolicy, ProbeCommand, ProviderEntry,
+    ProviderLayout, QuotaReport, QuotaSubscription, VoiceSetupReport, VoiceSupport,
 };
-use aidp_core::process_runner::{for_each_line, wait_for_child, ProcessRunner, ProcessSpec};
+use aidp_api_types::ModelChoice;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{for_each_line, wait_for_child, ProcessRunner},
+};
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use aidp_provider_stdio::streams::closed_input;
 use aidp_provider_stdio::ExitSignal;
@@ -31,9 +35,9 @@ use serde_json::Value;
 
 use crate::claude_paths;
 use crate::claude_stdin_lines;
-use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::child_cell::ChildCell;
 use crate::models::claude_control::ClaudeControl;
+use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
 use crate::models::constants::claude_oneshot::MODEL_FLAG;
@@ -51,7 +55,7 @@ use crate::models::question_cell::QuestionCell;
 use crate::models::stdin_cell::StdinCell;
 use crate::models::stream_tool_input::StreamToolInput;
 use crate::models::tool_rules::ToolRules;
-pub use crate::models::ClaudeCodeProvider;
+use crate::models::ClaudeCodeProvider;
 use crate::models::{
     ContentBlock, ImageBlock, ImageSource, InterruptRequestBody, InterruptRequestLine,
     PermissionDecision, QuestionAnswersInput, ReplyContent, TextBlock, ToolResultBlock,
@@ -674,7 +678,9 @@ impl AgentProvider for ClaudeCodeProvider {
                 .collect()
         };
         let entry = self.alias.clone().unwrap_or_default();
-        aidp_agents::entry_catalog(&entry, built_in, |model| ModelChoice::new(model, &[]))
+        aidp_agents::model_catalog::entry_catalog(&entry, built_in, |model| {
+            ModelChoice::new(model, &[])
+        })
     }
 
     fn on_subscription(&self) -> bool {
@@ -697,7 +703,7 @@ impl AgentProvider for ClaudeCodeProvider {
     fn cost_usd(
         &self,
         model: Option<&str>,
-        usage: &aidp_agents::TokenUsage,
+        usage: &aidp_agents::models::token_usage::TokenUsage,
         reported: Option<f64>,
     ) -> Option<f64> {
         let endpoint_entry = self.alias.as_ref().filter(|_| self.own_endpoint());
@@ -798,9 +804,11 @@ impl AgentProvider for ClaudeCodeProvider {
         if let Some(model) = model {
             args.extend([MODEL_FLAG.to_string(), model.to_string()]);
         }
-        if let Some(effort) =
-            aidp_agents::accepted_effort(&self.models(), model, request.effort.as_deref())
-        {
+        if let Some(effort) = aidp_agents::model_catalog::accepted_effort(
+            &self.models(),
+            model,
+            request.effort.as_deref(),
+        ) {
             args.extend([EFFORT_FLAG.to_string(), effort.to_string()]);
         }
         args.extend(request.extra_args.iter().cloned());

@@ -1,7 +1,7 @@
 use super::*;
 use crate::fake_ports::FakeRunner;
 use crate::git::{Git, GitRunner};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const MAIN_BRANCH: &str = "main";
 const SEED_FILE: &str = "a.txt";

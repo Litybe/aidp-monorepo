@@ -1,9 +1,9 @@
-use crate::config::ProvidersConfig;
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::provider_origin::ProviderOrigin;
 use crate::models::resolve_request::ResolveRequest;
-pub use crate::models::resolved::Resolved;
 use crate::tier::{canonical_tier, claude_alias};
+use crate::ProvidersConfig;
+use crate::Resolved;
 
 /// Picks the provider: stage, then template settings, then launch override, then config default.
 pub fn resolve_provider(

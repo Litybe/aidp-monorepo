@@ -1,10 +1,10 @@
 //! Per-stage usage and run-level cost rollup.
 
-use super::{RunState, StageState};
 use crate::models::constants::cost::UNKNOWN_LABEL;
 use crate::models::enums::complexity_bucket::ComplexityBucket;
 use crate::models::enums::usage_source::UsageSource;
 use crate::models::run_state::{RunCost, RunPorts, StageUsage};
+use crate::models::run_state::{RunState, StageState};
 use std::collections::BTreeMap;
 
 /// Attach per-stage [`StageUsage`] and a run-level [`RunCost`] rollup from the transcript

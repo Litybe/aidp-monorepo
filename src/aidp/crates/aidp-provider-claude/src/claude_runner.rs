@@ -5,9 +5,12 @@ use aidp_util::env::CLAUDE_BIN_ENV;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use aidp_agents::AgentError;
-use aidp_core::models::constants::skills::SKILL_ROOT_ENV;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_agents::models::enums::agent_error::AgentError;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{OsProcessRunner, ProcessRunner, SpawnedChild},
+};
+use aidp_util::env::SKILL_ROOT_ENV;
 
 const SPAWN_ERROR_PREFIX: &str = "cannot start claude";
 
@@ -72,7 +75,7 @@ pub fn claude_command_removing(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(crate::models::constants::process::CREATE_NO_WINDOW);
+        cmd.creation_flags(aidp_util::programs::CREATE_NO_WINDOW);
     }
     Ok(cmd)
 }

@@ -3,11 +3,14 @@
 
 use crate::models::enums::expression_kind::ExpressionKind;
 use crate::models::run_state::RunState;
-use crate::pipeline::{self, Pipeline, Placement, Stage};
+use crate::{
+    models::pipeline::{Pipeline, Placement, Stage},
+    pipeline,
+};
 use aidp_util::truth::is_truthy;
 use serde_json::Value as Json;
 
-pub use crate::models::expr::EvalCtx;
+use crate::models::expr::EvalCtx;
 
 /// Evaluate a stage's `when:`; absent or unparseable means run (fail open).
 /// Discards the unparsed warning; use `eval_when_collect` to keep it.

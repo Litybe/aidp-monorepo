@@ -3,8 +3,8 @@
 use crate::common::config;
 use crate::common::daemon::reply;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_memory::{import_graphify, MemoryStore};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_memory::{code_graph::import_graphify, store::MemoryStore};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;

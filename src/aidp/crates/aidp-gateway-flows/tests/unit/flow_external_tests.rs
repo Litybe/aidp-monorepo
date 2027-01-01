@@ -1,26 +1,32 @@
 //! External executor: jobs derived from the run, results mapped to machine events.
 
-use crate::bus::Bus;
 use crate::flows::agent_sessions_fake::{self, AgentSessions};
-use crate::flows::executor::Ports;
 use crate::flows::http_routes::handle;
-use crate::flows::lock::{workspace_key, LocalLock, WorkspaceLock};
-use crate::flows::registry::{
-    ActionContext, AlwaysAllow, FlowAction, ProbeContext, ProbeOutcome, Registry, WaitProbe,
+use crate::flows::lock::workspace_key;
+use crate::flows::{read_ticket_flow, start_ticket_flow, FlowEngine};
+use crate::models::enums::ExternalJobKind;
+use crate::models::ExternalResult;
+use crate::models::Ports;
+use crate::{
+    flows::registry::{FlowAction, Registry, WaitProbe},
+    models::{ProbeContext, ProbeOutcome},
 };
-use crate::flows::{
-    read_ticket_flow, start_ticket_flow, FlowEngine, FlowEngineConfig, FlowEngineError,
-};
-use crate::models::enums::{ExternalJobKind, FlowExecutorMode};
-use crate::models::flow_execution_policy::FlowExecutionPolicy;
-use crate::models::{ExternalResult, TicketFlowRequest};
-use crate::routes::FLOWS;
 use aidp_core::clock::Clock;
 use aidp_core::id::IdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::{ActionOutcome, FlowDef, FlowStatus, ManualRequest, Step, StepKind, StepStatus};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
+use aidp_gateway_base::models::flow_execution_policy::FlowExecutionPolicy;
+use aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest;
+use aidp_gateway_base::models::{action_context::ActionContext, budget_guard::AlwaysAllow};
+use aidp_gateway_base::models::{
+    enums::flow_engine_error::FlowEngineError, flow_engine_config::FlowEngineConfig,
+};
+use aidp_gateway_base::models::{local_lock::LocalLock, workspace_lock::WorkspaceLock};
+use aidp_gateway_base::routes::FLOWS;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::TempWorkspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -761,7 +767,7 @@ fn a_paused_flow_lists_no_agent_job_but_still_takes_its_heartbeat_and_result() {
     let beat = rig.engine.agent_heartbeat(
         TICKET,
         &agent_sessions_fake::job_id(),
-        &crate::models::agent_heartbeat_request::AgentHeartbeatRequest {
+        &aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest {
             claim_token: claim.claim_token,
         },
     );
@@ -769,7 +775,7 @@ fn a_paused_flow_lists_no_agent_job_but_still_takes_its_heartbeat_and_result() {
     let ack = rig.engine.agent_result(
         TICKET,
         &agent_sessions_fake::job_id(),
-        &crate::models::agent_job_result::AgentJobResult::default(),
+        &aidp_gateway_base::models::agent_job_result::AgentJobResult::default(),
     );
     assert!(ack.unwrap().accepted);
 }
@@ -816,7 +822,7 @@ fn a_claimed_agent_job_leaves_the_listing_and_holds_back_writer_manual_actions()
         .agent_result(
             TICKET,
             &agent_sessions_fake::job_id(),
-            &crate::models::agent_job_result::AgentJobResult::default(),
+            &aidp_gateway_base::models::agent_job_result::AgentJobResult::default(),
         )
         .unwrap();
     assert_eq!(manual_jobs(&rig).len(), 1);

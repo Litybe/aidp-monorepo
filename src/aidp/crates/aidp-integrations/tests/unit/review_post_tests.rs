@@ -1,7 +1,7 @@
 use super::*;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::models::process::ScriptedOutput;
-use aidp_core::DomainError;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use std::cell::{Cell, RefCell};
 

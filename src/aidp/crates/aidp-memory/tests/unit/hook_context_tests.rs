@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
 use crate::test_support::HashEmbedder;

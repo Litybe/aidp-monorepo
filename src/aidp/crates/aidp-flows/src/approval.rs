@@ -1,12 +1,12 @@
 //! The approval a merge needs: a `human` step of the run answered `approve`, or the approvals
 //! policy of the repository allowing the merge of the commit it read.
 
-use crate::model::{leaf_id, FlowDef, FlowState, StepKind, StepStatus};
 use crate::models::constants::merge::{
     DEFAULT_BRANCH_NAMES, GITHUB_BASE_BRANCH, OUTPUT_AUTO_MERGE, OUTPUT_DECISION, OUTPUT_HEAD_SHA,
     POLICY_ACTION, TICKET_GITHUB,
 };
-use crate::models::enums::HumanDecision;
+use crate::HumanDecision;
+use crate::{model::leaf_id, FlowDef, FlowState, StepKind, StepStatus};
 use serde_json::Value;
 use std::collections::BTreeSet;
 

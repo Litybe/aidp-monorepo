@@ -1,5 +1,5 @@
 use super::*;
-use crate::changes::parse_ahead_behind;
+use aidp_gateway_sessions::changes::parse_ahead_behind;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 
 #[test]

@@ -42,7 +42,7 @@ fn lock_events(harness: &Harness) -> Vec<Value> {
         .bus
         .recent(500, 0)
         .into_iter()
-        .filter(|event| event["type"] == crate::unity_lock::EVENT_LOCK_CHANGED)
+        .filter(|event| event["type"] == aidp_unity::lock::EVENT_LOCK_CHANGED)
         .collect()
 }
 
@@ -286,7 +286,7 @@ fn project_gate_never_runs_a_checkout_unlocked_when_the_run_state_is_unreadable(
         key: "GONE-1".to_string(),
         repo: REPO.to_string(),
         effect_id: "checkout:0:run_action".to_string(),
-        name: crate::models::constants::flow_actions::ACTION_GIT_CHECKOUT.to_string(),
+        name: aidp_gateway_base::models::constants::flow_actions::ACTION_GIT_CHECKOUT.to_string(),
         with: BTreeMap::new(),
     };
 

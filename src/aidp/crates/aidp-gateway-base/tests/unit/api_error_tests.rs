@@ -1,11 +1,11 @@
 use crate::models::api_error::ApiError;
+use crate::models::enums::api_status::ApiStatus;
 use crate::models::enums::flow_engine_error::FlowEngineError;
 use crate::models::enums::store_error::StoreError;
-use crate::models::enums::ApiStatus;
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 use aidp_state::state_error::StateError;
-use aidp_tickets::models::enums::TicketError;
-use aidp_unity::UnityError;
+use aidp_tickets::models::enums::ticket_error::TicketError;
+use aidp_unity::error::UnityError;
 
 fn reply<E: std::error::Error + Send + Sync + 'static>(error: E) -> (ApiStatus, String) {
     let api = ApiError::from(anyhow::Error::new(error));

@@ -10,26 +10,29 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_agents::{
-    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentProvider, Capabilities, ProvidersConfig,
 };
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::escalation::Escalation;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::registry::AlwaysAllow;
-use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
-use aidp_gateway::models::enums::{PermissionMode, RunMachineEvent, SessionStatus};
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::workspace_lock::WorkspaceLock;
-use aidp_gateway::models::LocalLock;
-use aidp_gateway::native_runs::state::RunStore;
-use aidp_gateway::native_runs::{http_routes, NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
+use aidp_gateway_runs::models::enums::RunMachineEvent;
+use aidp_gateway_runs::native_runs::state::RunStore;
+use aidp_gateway_runs::native_runs::{http_routes, NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use fake_provider::{Behaviour, Call, Refusal, ScriptedProvider, BLOCKING_SIGNAL, PROVIDER_ID};
 use serde_json::Value;
 use tiny_http::Method;
@@ -146,8 +149,10 @@ fn client_request_id_reuses_one_run_concurrently_after_restart_and_completion() 
     different.autonomous = true;
     let error = restarted.manager.start(different).unwrap_err();
     assert_eq!(
-        aidp_gateway::models::ApiError::from(&error).status.status(),
-        aidp_gateway::models::enums::ApiStatus::Conflict.status()
+        aidp_gateway_base::models::api_error::ApiError::from(&error)
+            .status
+            .status(),
+        aidp_gateway_base::models::enums::api_status::ApiStatus::Conflict.status()
     );
     assert_eq!(restarted.manager.list().len(), 1);
 }
@@ -412,12 +417,12 @@ fn state_keys(state: &Value) -> BTreeSet<String> {
 
 fn workflow_state(harness: &Harness) -> Value {
     let vault = aidp_core::vault::resolve_global();
-    let ports = aidp_core::run::RunPorts {
+    let ports = aidp_core::models::run_state::RunPorts {
         clock: &aidp_core::clock::SystemClock,
         ids: &aidp_core::id::SystemIdGen,
         git: harness.git.as_ref(),
         prices: &aidp_core::cost::PriceTable::from_env_or_embedded(),
-        usage: &aidp_core::usage_reader::NoUsage,
+        usage: &aidp_core::models::no_usage::NoUsage,
         runner: harness.git.as_ref(),
     };
     let state = aidp_core::run::init_with(
@@ -1160,7 +1165,7 @@ fn permissions_explicit_refusal_never_relaunches_with_fallback() {
         .reason
         .as_deref()
         .unwrap_or_default()
-        .contains(aidp_gateway::models::constants::native_permissions::REFUSED_OVERRIDE));
+        .contains(aidp_gateway_runs::models::constants::native_permissions::REFUSED_OVERRIDE));
 }
 
 #[test]
@@ -1307,7 +1312,7 @@ fn step_outputs_template() -> PathBuf {
 
 fn merged_outputs(view: &NativeRunView) -> BTreeMap<String, Value> {
     let mut outputs = BTreeMap::new();
-    aidp_gateway::flows::step_outputs::merge_stage_outputs(&mut outputs, view);
+    aidp_gateway_flows::flows::step_outputs::merge_stage_outputs(&mut outputs, view);
     outputs
 }
 

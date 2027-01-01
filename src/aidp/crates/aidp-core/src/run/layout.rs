@@ -2,7 +2,7 @@
 
 use crate::feature_key::feature_key;
 use crate::models::constants::run_inputs::{INPUT_FEATURE, NO_TICKET_SEGMENT};
-use crate::pipeline::Pipeline;
+use crate::models::pipeline::Pipeline;
 use std::collections::BTreeMap;
 
 /// Filesystem-safe grouping segment for a run's shared root.

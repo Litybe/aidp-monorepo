@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::claude_argv_recorder::*;
-use crate::sessions::StartRequest;
+use aidp_gateway_base::models::start_request::StartRequest;
 
 const PR_FIX_FIXTURE: &str = "tests/fixtures/claude_argv/pr_fix.json";
 const PR_FIX_BRANCH: &str = "fix/pr-7";

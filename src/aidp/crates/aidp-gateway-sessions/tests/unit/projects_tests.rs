@@ -1,5 +1,5 @@
 use super::Projects;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::PathBuf;
 
 const GIT_DIR: &str = ".git";

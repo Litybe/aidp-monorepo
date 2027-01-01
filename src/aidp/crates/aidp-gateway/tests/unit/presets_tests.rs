@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::constants::engine::{ENGINE_V7_ALIAS, ENGINE_WORKFLOW};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::constants::engine::{ENGINE_V7_ALIAS, ENGINE_WORKFLOW};
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 fn temp_dir(tag: &str) -> TempWorkspace {
     TempWorkspace::new(&format!("presets-test-{tag}"))

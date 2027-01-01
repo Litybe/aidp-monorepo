@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const CONFIG: &str = include_str!("../fixtures/settings/config.yaml");
@@ -768,12 +768,12 @@ fn an_embedding_model_change_requires_a_reload() {
 #[test]
 fn a_state_database_without_a_directory_fails_instead_of_reading_the_working_directory() {
     let vault = TempWorkspace::new("settings-no-directory");
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
-    aidp_state::bind_vault(vault.path(), std::sync::Arc::new(database));
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
+    aidp_state::vault_binding::bind_vault(vault.path(), std::sync::Arc::new(database));
 
     let outcome = read(Some(vault.path()), SettingsSection::Budget);
 
-    aidp_state::unbind_vault(vault.path());
+    aidp_state::vault_binding::unbind_vault(vault.path());
     match outcome {
         Err(SettingsFailure::Api(ApiStatus::Internal, message)) => assert_eq!(
             message,

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
+use aidp_gateway_base::models::constants::session_profile::AUTONOMOUS_ENABLED;
+use aidp_util::env::AUTONOMOUS_ENV;
 
 /// How a session talks to its human: it may ask questions, or it decides alone.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

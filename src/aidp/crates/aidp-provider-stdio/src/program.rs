@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
 
 /// The executable of `program`: the variable `override_env` first unless the entry `pinned` its own
 /// `program`, else `program`. An absolute `program` is kept, one with a separator is taken from the

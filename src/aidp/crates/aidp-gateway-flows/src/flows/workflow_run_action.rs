@@ -1,9 +1,10 @@
 //! `gh.workflow_run`: `aidp gh workflow-run` as a flow action.
 
 use super::placeholders;
-use super::registry::{ActionContext, FlowAction, SubprocessAction};
-use crate::models::constants::flow_actions::*;
+use super::registry::{FlowAction, SubprocessAction};
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::flow_actions::*;
 use aidp_util::time::SECONDS_PER_MINUTE;
 use serde_json::Value;
 use std::collections::BTreeMap;

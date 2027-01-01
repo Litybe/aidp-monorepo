@@ -1,8 +1,8 @@
 //! Fix sessions whose end is still to be handled, persisted in `pr-fix-tracking.json`.
 
-use crate::json_store::JsonStore;
 use crate::models::fix_tracking::FixTracking;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use std::collections::BTreeMap;
 use std::path::Path;
 use tracing::warn;

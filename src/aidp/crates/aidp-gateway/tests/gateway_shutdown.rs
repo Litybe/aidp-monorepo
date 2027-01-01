@@ -5,7 +5,7 @@ use crate::common::config;
 use aidp_gateway::app_state::shutdown_peer_allowed;
 use aidp_gateway::http::ServeHandle;
 use aidp_gateway::http::{serve_on, serve_on_authenticated, HttpConfig};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::PathBuf;

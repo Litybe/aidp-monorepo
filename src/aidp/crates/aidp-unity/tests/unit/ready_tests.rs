@@ -1,6 +1,6 @@
 use super::*;
 use crate::bridge_file::write_atomic;
-use aidp_testkit::FakeGit;
+use aidp_testkit::fake_git::FakeGit;
 use chrono::Duration as ChronoDuration;
 
 const POLL_MILLIS: u64 = 10;

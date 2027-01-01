@@ -1,7 +1,7 @@
 use super::*;
-use aidp_memory::models::enums::Via;
+use aidp_memory::models::enums::via::Via;
 use aidp_testkit::fake_embedder::FakeEmbedder;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const PROPOSALS: &str = r#"{ "proposals": [
@@ -406,7 +406,7 @@ fn write_native_run(
         "started_at": "2026-01-01T00:00:00+00:00", "repo": repo, "feature": "feature",
         "stages": []
     });
-    let state: aidp_core::run::RunState = serde_json::from_value(state).unwrap();
+    let state: aidp_core::models::run_state::RunState = serde_json::from_value(state).unwrap();
     let status = if ended.is_some() { "done" } else { "running" };
     aidp_core::run::testing::seed_native(
         vault.path(),
@@ -490,7 +490,7 @@ fn the_hub_retriever_follows_the_embedder_and_the_lexical_flag() {
     while hub.reindexing() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let query = aidp_memory::SearchQuery::new("demo", "dash cooldown");
+    let query = aidp_memory::models::search_query::SearchQuery::new("demo", "dash cooldown");
     let hybrid = hub.retriever(&store, None, false).search(&query).unwrap();
     let lexical = hub.retriever(&store, None, true).search(&query).unwrap();
     assert!(
@@ -615,7 +615,7 @@ fn ticket_hits(hub: &Arc<MemoryHub>, words: &str) -> Vec<String> {
     let store = hub.store().unwrap();
     let mut query = aidp_memory::models::search_query::SearchQuery::new("demo", words);
     query.sources = vec![Source::Ticket];
-    aidp_memory::Bm25Retriever::new(&store, None)
+    aidp_memory::retriever::Bm25Retriever::new(&store, None)
         .search(&query)
         .unwrap()
         .into_iter()
@@ -627,7 +627,7 @@ fn ticket_hits(hub: &Arc<MemoryHub>, words: &str) -> Vec<String> {
 fn a_ticket_text_reaches_the_index_after_the_next_tick_and_a_change_replaces_it() {
     let state = TempWorkspace::new("mem-state");
     let vault = TempWorkspace::new("mem-vault");
-    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let hub = vault_hub(&state, &vault, true);
     let events = hub.bus.subscribe();
     save_ticket(&vault, "LOC-1", "Le dash traverse les ennemis.");
@@ -637,7 +637,9 @@ fn a_ticket_text_reaches_the_index_after_the_next_tick_and_a_change_replaces_it(
     assert_eq!(data["ok"], true);
     assert_eq!(data["trigger"], "ticket-text");
     assert_eq!(ticket_hits(&hub, "traverse"), ["tickets/LOC-1.md"]);
-    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    let database = aidp_state::vault_binding::resolve_for_vault(vault.path())
+        .unwrap()
+        .0;
     assert!(!ticket_text_feed::has_pending(&database));
 
     hub.on_tick();
@@ -654,7 +656,7 @@ fn a_ticket_text_reaches_the_index_after_the_next_tick_and_a_change_replaces_it(
 fn without_the_model_nothing_is_queued_and_the_texts_keep_waiting() {
     let state = TempWorkspace::new("mem-state");
     let vault = TempWorkspace::new("mem-vault");
-    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let hub = vault_hub(&state, &vault, false);
     save_ticket(&vault, "LOC-1", "Le dash traverse les ennemis.");
 
@@ -662,7 +664,9 @@ fn without_the_model_nothing_is_queued_and_the_texts_keep_waiting() {
 
     assert!(!hub.reindexing());
     assert!(!state.path().join("memory").join("memory.db").exists());
-    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    let database = aidp_state::vault_binding::resolve_for_vault(vault.path())
+        .unwrap()
+        .0;
     assert!(ticket_text_feed::has_pending(&database));
 }
 
@@ -670,11 +674,13 @@ fn without_the_model_nothing_is_queued_and_the_texts_keep_waiting() {
 fn the_first_start_queues_every_existing_ticket_text_once() {
     let state = TempWorkspace::new("mem-state");
     let vault = TempWorkspace::new("mem-vault");
-    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let hub = vault_hub(&state, &vault, false);
     save_ticket(&vault, "LOC-1", "Texte un.");
     save_ticket(&vault, "LOC-2", "Texte deux.");
-    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    let database = aidp_state::vault_binding::resolve_for_vault(vault.path())
+        .unwrap()
+        .0;
     let pending = ticket_text_feed::read_batch(&database, 10).unwrap();
     ticket_text_feed::clear(&database, &pending).unwrap();
 
@@ -693,10 +699,12 @@ fn the_first_start_queues_every_existing_ticket_text_once() {
 fn an_unreadable_ticket_text_queue_is_not_reported_as_an_embedding_failure() {
     let state = TempWorkspace::new("mem-state");
     let vault = TempWorkspace::new("mem-vault");
-    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(vault.path()).unwrap();
     let hub = vault_hub(&state, &vault, true);
     let events = hub.bus.subscribe();
-    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    let database = aidp_state::vault_binding::resolve_for_vault(vault.path())
+        .unwrap()
+        .0;
     database
         .write(|transaction| {
             transaction.execute("DROP TABLE ticket_text_dirty", [])?;
@@ -758,13 +766,13 @@ fn memory_notes_are_exported_under_the_project_key_not_the_repo_name() {
     let workspace = TempWorkspace::new("mem-notes");
     let project = project_in(&workspace);
     let hub = vault_hub(&state, &vault, false);
-    let mut new = aidp_memory::NewMemory::proposal(
+    let mut new = aidp_memory::models::new_memory::NewMemory::proposal(
         "demo",
-        aidp_memory::MemoryKind::Lesson,
+        aidp_memory::models::enums::memory_kind::MemoryKind::Lesson,
         "Une regle",
         "Un texte.",
     );
-    new.status = aidp_memory::MemoryStatus::Active;
+    new.status = aidp_memory::models::enums::memory_status::MemoryStatus::Active;
     MemoryManager::new(&hub.store().unwrap()).add(new).unwrap();
     hub.sync_notes(&project);
     assert!(vault.path().join("Knowledge/demo/_memories").is_dir());
@@ -799,7 +807,7 @@ fn a_slow_handling_never_drops_an_event_of_the_bus() {
     })
     .unwrap();
 
-    let total = crate::bus::SUBSCRIBER_CAPACITY + 200;
+    let total = aidp_gateway_base::bus::SUBSCRIBER_CAPACITY + 200;
     for index in 0..total {
         hub.bus.emit(EVENT_FLOW_MERGED, json!({}));
         if index % 100 == 0 {

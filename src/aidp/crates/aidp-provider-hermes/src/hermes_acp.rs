@@ -18,8 +18,14 @@ use aidp_agents::models::constants::child_process::NO_STDOUT_MESSAGE;
 use aidp_agents::models::constants::mcp::HUB_SERVER_NAME;
 use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{
-    AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentSpec,
-    ExitReason, McpConfiguration, McpServerConfig, McpTransport, PermissionMode, TokenUsage,
+    models::{
+        agent_handle::AgentHandle,
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+        mcp_configuration::McpConfiguration,
+        token_usage::TokenUsage,
+    },
+    AgentAnswer, AgentControl, AgentEvent, AgentImage, ExitReason, McpServerConfig, McpTransport,
 };
 use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_denied_mcp_note};
 use aidp_provider_stdio::models::constants::child_process::{EXIT_GRACE, INTERRUPTED_RESULT};

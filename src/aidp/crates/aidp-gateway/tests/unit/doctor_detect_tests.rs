@@ -1,7 +1,7 @@
 use super::*;
-use crate::models::native_run_start::StartNativeRun;
 use aidp_core::models::constants::settings_doctor::DEFAULT_WAITING_EXTERNAL_MINUTES as WAITING_EXTERNAL_MINUTES;
 use aidp_flows::{FlowDef, FlowState, Frame, FrameKind};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -95,9 +95,9 @@ fn run(run_id: &str, template: &str, status: RunStatus) -> NativeRunView {
         started_at: LONG_AGO.to_string(),
         ended_at: Some(LONG_AGO.to_string()),
         plan: Vec::new(),
-        stages: vec![crate::models::native_stage_view::NativeStageView::pending(
-            IMPLEMENT,
-        )],
+        stages: vec![
+            aidp_gateway_base::models::native_stage_view::NativeStageView::pending(IMPLEMENT),
+        ],
         autonomous: true,
         assumptions: Vec::new(),
         escalations: Vec::new(),

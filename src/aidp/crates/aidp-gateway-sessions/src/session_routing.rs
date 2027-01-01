@@ -1,10 +1,10 @@
 //! The routing side of the session manager: signals, decisions, cooldowns and the quota outcome of a session.
 
 use super::*;
-use crate::models::enums::OriginKind;
-use crate::models::routing_status::RoutingStatus;
 use aidp_agents::routing::unavailable_reason;
 use aidp_agents::{ProviderSignals, RouteRequest, RoutingDecision};
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::routing_status::RoutingStatus;
 
 impl SessionManager {
     /// The ids of the registered providers that draw on a subscription.
@@ -76,7 +76,7 @@ impl SessionManager {
 
     /// The decision the matrix would take for `request` now; nothing is logged or remembered.
     pub fn preview_route(&self, request: &RouteRequest) -> RoutingDecision {
-        aidp_agents::route(
+        aidp_agents::routing::route(
             request,
             &lock(&self.providers_config),
             &self.routing_signals(),
@@ -96,9 +96,9 @@ impl SessionManager {
         let signals = self.launch_signals(autonomous);
         let decision = match pinned {
             Some(provider) => {
-                aidp_agents::route_pinned(provider, request, &config, &signals, &|_| None)
+                aidp_agents::routing::route_pinned(provider, request, &config, &signals, &|_| None)
             }
-            None => aidp_agents::route(request, &config, &signals),
+            None => aidp_agents::routing::route(request, &config, &signals),
         };
         self.record_decision(&new_id(), request, &decision, None, run_id);
         decision

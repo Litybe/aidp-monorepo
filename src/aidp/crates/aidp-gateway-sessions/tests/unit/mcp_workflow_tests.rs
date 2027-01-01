@@ -1,6 +1,7 @@
 use super::*;
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
 use aidp_agents::models::constants::mcp::RAG_SERVER_NAME;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const ART_FLOW: &str = "game-art-goal";
 const AUDIO_PIPELINE: &str = "audio-produce-goal";

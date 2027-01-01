@@ -22,7 +22,7 @@ pub(crate) fn github_mirrors(
 pub(crate) fn github_of(store: &TicketStore, key: &str) -> anyhow::Result<(Ticket, GithubMeta)> {
     let (ticket, _, _) = store.get(key)?;
     let meta = ticket.github.clone().ok_or_else(|| {
-        aidp_core::DomainError::Conflict(format!(
+        aidp_core::domain_error::DomainError::Conflict(format!(
             "`{key}` is not a GitHub mirror (source: {})",
             ticket.source
         ))

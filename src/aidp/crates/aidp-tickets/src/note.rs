@@ -17,7 +17,6 @@
 use crate::model::Ticket;
 use crate::models::constants::github::NOTES_LOCALES_HEADING;
 use crate::models::enums::note_error::NoteError;
-use crate::safe_name;
 use aidp_util::text::split_frontmatter;
 use chrono::{DateTime, SecondsFormat, Utc};
 
@@ -81,7 +80,7 @@ pub struct ParsedNote {
 /// closed, if it doesn't parse as a YAML mapping, if its `aidp` key is
 /// anything other than the literal string `ticket` (including absent), or
 /// if the projected `Ticket`'s `key` or `service` is not a single safe path
-/// component ([`safe_name::check`]) — these are all reported as a clear
+/// component ([`aidp_core::safe_name::check`]) — these are all reported as a clear
 /// `anyhow` error, never a panic.
 ///
 /// That last check is what closes the path-traversal hole a hand-edited
@@ -130,8 +129,8 @@ pub fn parse(text: &str) -> anyhow::Result<ParsedNote> {
     let ticket: Ticket =
         serde_yaml::from_value(serde_yaml::Value::Mapping(known)).map_err(NoteError::Fields)?;
 
-    safe_name::check("key", &ticket.key)?;
-    safe_name::check("service", &ticket.service)?;
+    aidp_core::safe_name::check("key", &ticket.key)?;
+    aidp_core::safe_name::check("service", &ticket.service)?;
 
     Ok(ParsedNote {
         ticket,

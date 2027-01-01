@@ -5,10 +5,13 @@ use crate::models::constants::remote_sessions::{
 };
 use crate::models::enums::remote_session_status::RemoteSessionStatus;
 use crate::models::remote_session::RemoteSession;
-use crate::projects::Project;
-use crate::time::now_iso;
-use aidp_agents::{AgentError, AgentProvider};
-use aidp_core::process_runner::{for_each_line, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_agents::{models::enums::agent_error::AgentError, AgentProvider};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{for_each_line, ProcessRunner, SpawnedChild},
+};
+use aidp_gateway_base::time::now_iso;
+use aidp_gateway_sessions::projects::Project;
 use aidp_util::sync::lock;
 use std::collections::VecDeque;
 use std::io::Read;
@@ -108,7 +111,7 @@ impl RemoteSessions {
             .unwrap_or(&project.name)
             .to_string();
         let mut session = RemoteSession {
-            id: crate::ids::new_id(),
+            id: aidp_gateway_base::ids::new_id(),
             project_id: project.id.clone(),
             project_name: project.name.clone(),
             cwd: project.path.clone(),
@@ -254,5 +257,5 @@ fn kill_entry(entry: &Entry) {
 }
 
 #[cfg(test)]
-#[path = "tests/units/remote_sessions_tests.rs"]
+#[path = "../tests/unit/remote_sessions_tests.rs"]
 mod tests;

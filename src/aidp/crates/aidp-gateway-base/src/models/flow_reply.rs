@@ -1,5 +1,5 @@
+use crate::models::api_error::ApiError;
 use crate::models::constants::http_status::STATUS_OK;
-use crate::models::ApiError;
 use serde_json::Value;
 
 /// A status and a JSON body, handed to the HTTP layer to send.

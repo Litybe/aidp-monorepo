@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(concat!(

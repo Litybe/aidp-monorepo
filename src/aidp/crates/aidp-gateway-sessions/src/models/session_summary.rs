@@ -1,5 +1,6 @@
-use crate::models::enums::{SessionKind, SessionStatus};
-use crate::models::{AgentTask, ContextUsage, Origin};
+use aidp_agents::AgentTask;
+use aidp_gateway_base::models::enums::{session_kind::SessionKind, session_status::SessionStatus};
+use aidp_gateway_base::models::{context_usage::ContextUsage, origin::Origin};
 use serde::Serialize;
 
 /// A session as its bus events describe it.

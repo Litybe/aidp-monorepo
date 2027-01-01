@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::constants::mcp_configuration::{INVALID_ID, UNKNOWN_REFERENCE};
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_gateway_base::models::constants::mcp_configuration::{INVALID_ID, UNKNOWN_REFERENCE};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use std::collections::BTreeMap;
 
 const CONFIGURATION_ID: &str = "ada";

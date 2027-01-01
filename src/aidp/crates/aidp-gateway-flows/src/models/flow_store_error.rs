@@ -1,5 +1,5 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use aidp_util::carried_error::CarriedError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 /// A stored flow row that could not be read or decoded.
 #[derive(Debug)]

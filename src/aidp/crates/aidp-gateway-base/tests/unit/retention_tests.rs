@@ -1,6 +1,6 @@
 use super::*;
 use aidp_core::models::system_settings::SystemSettings;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::{Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 

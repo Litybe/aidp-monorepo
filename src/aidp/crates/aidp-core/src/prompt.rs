@@ -1,7 +1,6 @@
 //! Render the Task prompt for a stage.
 //! Rule: paths only, never inline upstream artifact bodies.
 
-use crate::expr::{self, EvalCtx};
 use crate::models::constants::knowledge_context::{
     KNOWLEDGE_BLOCK_HEADING, SETTINGS_KNOWLEDGE_KEY,
 };
@@ -13,8 +12,12 @@ use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::AgentRole;
 use crate::models::prompt_form::PromptForm;
 use crate::models::run_state::RunState;
-use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};
 use crate::skills;
+use crate::{expr, models::expr::EvalCtx};
+use crate::{
+    models::pipeline::{KnowledgeLayer, Pipeline, Placement, Stage},
+    pipeline,
+};
 use aidp_util::env::{AGENT_SESSION_ENV, RUN_ENV, STAGE_ENV};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

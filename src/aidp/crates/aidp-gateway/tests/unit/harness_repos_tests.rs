@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 
 fn clone_with_origin(git: &FakeGit, ws: &TempWorkspace, name: &str, origin: &str) -> PathBuf {
     let dir = ws.child(name);

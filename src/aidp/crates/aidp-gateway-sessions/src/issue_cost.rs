@@ -5,13 +5,14 @@
 
 use crate::models::constants::pixellab::MAX_RUNS_PER_TICKET;
 use crate::pixellab_usage::RunPixellabUsage;
-use crate::sessions::SessionRecord;
-use crate::ticket_cost::{session_tokens, ticket_of, TokenTotals};
+use crate::ticket_cost::{session_tokens, ticket_of};
 use crate::vault_database::database_of_vault;
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::{RunState, StageUsage};
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_gateway_base::models::token_totals::TokenTotals;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;

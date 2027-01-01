@@ -1,17 +1,15 @@
 use super::*;
-use crate::gh::{install_runner, GhRunnerGuard};
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
 use std::sync::{Mutex, MutexGuard};
 
-const VIEW_DRAFT: &str = include_str!("../../src/tests/units/fixtures/pr_actions_view.json");
-const REPO_ALLOWS_SQUASH: &str =
-    include_str!("../../src/tests/units/fixtures/pr_actions_repo.json");
+const VIEW_DRAFT: &str = include_str!("fixtures/pr_actions_view.json");
+const REPO_ALLOWS_SQUASH: &str = include_str!("fixtures/pr_actions_repo.json");
 const REPO_DENIES_SQUASH: &str = r#"{"allow_squash_merge":false,"allow_merge_commit":true}"#;
-const GRAPHQL_OPEN: &str =
-    include_str!("../../src/tests/units/fixtures/pr/graphql_open_pending.json");
-const RULES_NONE: &str = include_str!("../../src/tests/units/fixtures/pr/rules_none.json");
+const GRAPHQL_OPEN: &str = include_str!("fixtures/pr/graphql_open_pending.json");
+const RULES_NONE: &str = include_str!("fixtures/pr/rules_none.json");
 
 const REPO: &str = "o/r";
 const PR_NUMBER: u64 = 123;

@@ -1,5 +1,8 @@
 use crate::model::{Actor, Phase, Priority, Source, Status};
-use crate::models::enums::{AdoptionReason, BudgetRoute, IssueState, LaunchDetail, PrState};
+use crate::models::enums::{
+    adoption_reason::AdoptionReason, budget_route::BudgetRoute, issue_state::IssueState,
+    launch_detail::LaunchDetail, pr_state::PrState,
+};
 use crate::models::track::Track;
 
 #[test]

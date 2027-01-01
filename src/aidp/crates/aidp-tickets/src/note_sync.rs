@@ -13,8 +13,8 @@ use crate::models::constants::state_keys::{
 use crate::models::note_issue::NoteIssue;
 use crate::models::note_sync::NoteSync;
 use crate::ticket_rows;
+use aidp_state::db::StateDb;
 use aidp_state::meta::{meta_get, meta_set};
-use aidp_state::StateDb;
 use aidp_util::hash::sha256_hex;
 use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
 use anyhow::Context;

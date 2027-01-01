@@ -3,7 +3,7 @@
 use crate::error::Result;
 use crate::models::constants::embedding::{BYTES_PER_COMPONENT, MIN_COSINE, SCAN_PRUNE_FACTOR};
 use crate::models::constants::vector_cache::SWEEP_INTERVAL;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::retriever::project_scope;
 use crate::store::MemoryStore;
 use crate::vectors::{cosine_row, extend_vector, norm};

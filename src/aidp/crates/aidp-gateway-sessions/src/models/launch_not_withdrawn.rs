@@ -1,4 +1,4 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 /// A queued launch its caller could not take back: it may still start.
 #[derive(Debug, thiserror::Error)]

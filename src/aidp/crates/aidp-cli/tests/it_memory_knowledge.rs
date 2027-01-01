@@ -9,7 +9,7 @@ const EXISTING_NOTE: &str = "---\ntype: note\ndomain: unity\ntags: [jump]\nagent
 const EXISTING_BODY: &str =
     "Le coyote window laisse sauter juste apres avoir quitte le bord de la plateforme.";
 
-fn prepared() -> (aidp_testkit::TempWorkspace, String) {
+fn prepared() -> (aidp_testkit::temp_workspace::TempWorkspace, String) {
     let ws = workspace();
     let project = ws.child(PROJECT_DIR);
     std::fs::create_dir_all(&project).unwrap();
@@ -40,7 +40,10 @@ fn proposal(overrides: Value) -> Value {
     base
 }
 
-fn proposals_file(ws: &aidp_testkit::TempWorkspace, proposals: Vec<Value>) -> String {
+fn proposals_file(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    proposals: Vec<Value>,
+) -> String {
     let file = write_file(
         ws.path(),
         "knowledge-proposals.json",
@@ -49,7 +52,11 @@ fn proposals_file(ws: &aidp_testkit::TempWorkspace, proposals: Vec<Value>) -> St
     file.to_string_lossy().to_string()
 }
 
-fn run(ws: &aidp_testkit::TempWorkspace, project: &str, args: &[&str]) -> std::process::Output {
+fn run(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    project: &str,
+    args: &[&str],
+) -> std::process::Output {
     isolated(ws)
         .args(["--format", "json", "memory"])
         .args(args)
@@ -59,7 +66,11 @@ fn run(ws: &aidp_testkit::TempWorkspace, project: &str, args: &[&str]) -> std::p
         .unwrap()
 }
 
-fn search_paths(ws: &aidp_testkit::TempWorkspace, project: &str, query: &str) -> Vec<String> {
+fn search_paths(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    project: &str,
+    query: &str,
+) -> Vec<String> {
     let output = isolated(ws)
         .args(["--format", "json", "rag", "search", query, "--project"])
         .arg(project)
@@ -77,7 +88,7 @@ fn search_paths(ws: &aidp_testkit::TempWorkspace, project: &str, query: &str) ->
     paths
 }
 
-fn note(ws: &aidp_testkit::TempWorkspace, rel: &str) -> String {
+fn note(ws: &aidp_testkit::temp_workspace::TempWorkspace, rel: &str) -> String {
     std::fs::read_to_string(ws.child("vault").join(rel)).unwrap()
 }
 

@@ -1,5 +1,5 @@
-use crate::models::enums::FlowStatus;
-use crate::models::{FlowDef, Frame, StepState};
+use crate::FlowStatus;
+use crate::{FlowDef, Frame, StepState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

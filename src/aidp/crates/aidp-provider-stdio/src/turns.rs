@@ -11,7 +11,10 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use aidp_agents::redact::redact_event;
-use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, ExitReason};
+use aidp_agents::{
+    models::{agent_handle::AgentHandle, enums::agent_error::AgentError},
+    AgentControl, AgentEvent, AgentImage, ExitReason,
+};
 use aidp_core::process_runner::wait_for_child;
 use aidp_util::sync::{lock, recover};
 use aidp_util::text::strip_bom;

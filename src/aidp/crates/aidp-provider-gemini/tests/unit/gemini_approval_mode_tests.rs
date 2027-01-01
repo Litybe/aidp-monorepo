@@ -1,4 +1,4 @@
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 
 use super::GeminiApprovalMode;
 

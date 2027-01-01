@@ -15,28 +15,35 @@ use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::automations::AutomationEngine;
-use aidp_gateway::bus::Bus;
 use aidp_gateway::dispatcher::Dispatcher;
-use aidp_gateway::flows::registry::{
-    AlwaysAllow, ManagerSessions, SessionPort, SessionStart, SessionState,
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::{budget_guard::AlwaysAllow, enums::session_state::SessionState};
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_base::models::{local_lock::LocalLock, project_ref::ProjectRef};
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_flows::models::PipelineLaunch;
+use aidp_gateway_flows::{
+    flows::registry::{ManagerSessions, SessionPort},
+    models::enums::SessionStart,
 };
-use aidp_gateway::launcher::RunLauncher;
-use aidp_gateway::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
-use aidp_gateway::models::enums::agent_executor::AgentExecutor;
-use aidp_gateway::models::launched_run::LaunchedRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::{LocalLock, PipelineLaunch, ProjectRef};
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
-use aidp_gateway::shutdown::Shutdown;
-use aidp_gateway::worktrees::worktree_path;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_gateway_sessions::worktrees::worktree_path;
 use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, FakeGit, HeldAgentRunner, TempWorkspace};
-use aidp_tickets::lifecycle::{self, PrState};
+use aidp_testkit::{
+    env_guard::EnvGuard, fake_git::FakeGit, held_agent_runner::HeldAgentRunner,
+    temp_workspace::TempWorkspace,
+};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_tickets::{lifecycle, models::enums::pr_state::PrState};
 use fake_provider::{Behaviour, ScriptedProvider, PROVIDER_ID};
 use serde_json::{json, Value};
 
@@ -525,7 +532,7 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         .mcp_configurations()
         .upsert(
             MCP_CONFIGURATION_ID.to_string(),
-            aidp_agents::McpConfiguration {
+            aidp_agents::models::mcp_configuration::McpConfiguration {
                 servers: Vec::new(),
                 environment: BTreeMap::from([(
                     MCP_ENVIRONMENT_KEY.to_string(),
@@ -550,7 +557,7 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         ticket_key: FLOW_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        limits: aidp_gateway::models::mcp_launch_limits::McpLaunchLimits {
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
             strict_mcp_config: None,
             mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
             mcp_servers: None,

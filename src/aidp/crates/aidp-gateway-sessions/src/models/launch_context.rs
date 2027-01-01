@@ -1,7 +1,7 @@
 use aidp_agents::{AgentImage, RouteRequest};
 
-use crate::models::SessionRecord;
 use crate::projects::Project;
+use aidp_gateway_base::models::session_record::SessionRecord;
 
 /// What the request of a launch resolves to before a provider is chosen.
 pub struct LaunchContext {

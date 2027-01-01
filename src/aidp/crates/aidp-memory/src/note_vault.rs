@@ -2,17 +2,17 @@
 
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
-use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::knowledge_proposals::{
     HISTORY_DIR, HISTORY_NAME_SEPARATOR, KEY_SOURCE, KEY_STATUS, KEY_SUPERSEDED_BY, KEY_UPDATED,
 };
 use crate::models::constants::paths::{INBOX_DIR, MARKDOWN_EXT, SEPARATOR};
-use crate::models::enums::NoteStatus;
+use crate::models::enums::note_status::NoteStatus;
 use crate::note_paths::{absolute, free_path, knowledge_rel_path, wikilink};
 use crate::note_text::{
     append_evidence, body_of, evidence_has_source, evidence_of, render_body, replace_body,
     set_field, without_evidence,
 };
+use aidp_util::names::KNOWLEDGE_DIR;
 use aidp_util::paths::file_stem_string;
 use std::path::{Path, PathBuf};
 

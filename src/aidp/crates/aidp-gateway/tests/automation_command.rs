@@ -1,17 +1,20 @@
 //! A command automation runs through the process runner port: exit codes, output, env, no templating.
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_gateway::automation_command::install_runner;
+use aidp_core::host_runner::install as install_runner;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_gateway::automations::AutomationEngine;
-use aidp_gateway::bus::Bus;
 use aidp_gateway::models::constants::automation_command::{
     exit_code_error, timeout_error, OUTPUT_TAIL_CHARS,
 };
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
-use aidp_gateway::shutdown::Shutdown;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_testkit::wait::holds_within;
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::io::{Cursor, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -2,9 +2,11 @@
 
 use crate::models::constants::hermes_cron::*;
 use crate::models::enums::hermes_cron_error::HermesCronError;
+use aidp_agents::config::HERMES_PROGRAM;
 use aidp_api_types::HermesCronJob;
 use aidp_core::bounded_process::run_bounded;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
+use aidp_util::env::HERMES_BIN_ENV;
 use aidp_util::identifier::{is_identifier_character, is_path_segment};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -12,11 +14,9 @@ use std::process::Command;
 use std::time::Duration;
 use tracing::warn;
 
-pub use aidp_core::host_runner::install as install_runner;
-
 /// `$HERMES_HOME/cron/jobs.json`, `%LOCALAPPDATA%/hermes/cron/jobs.json`, else `~/.hermes/cron/jobs.json`.
 pub fn jobs_path() -> Option<PathBuf> {
-    crate::hermes_home::find_file(&PathBuf::from(CRON_DIR).join(JOBS_FILE))
+    aidp_gateway_base::hermes_home::find_file(&PathBuf::from(CRON_DIR).join(JOBS_FILE))
 }
 
 fn text(job: &Value, key: &str) -> Option<String> {

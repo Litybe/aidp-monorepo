@@ -12,11 +12,11 @@ use crate::terminals::StartTerminalRequest;
 
 /// The registry rows of `provider`; empty when the state database cannot be read.
 pub fn rows_of(state_dir: &Path, provider: &str) -> Vec<OwnedSession> {
-    let file = aidp_state::db_path(state_dir);
+    let file = aidp_state::paths::db_path(state_dir);
     if !file.is_file() {
         return Vec::new();
     }
-    let listed = aidp_state::StateDb::shared(&file)
+    let listed = aidp_state::db::StateDb::shared(&file)
         .and_then(|database| aidp_state::owned_sessions::list(&database, provider));
     match listed {
         Ok(rows) => rows
@@ -43,7 +43,7 @@ pub fn record(
     cwd: &str,
     title: &str,
 ) -> anyhow::Result<()> {
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(state_dir))?;
+    let database = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(state_dir))?;
     aidp_state::owned_sessions::record(
         &database,
         &OwnedSessionRow {
@@ -51,7 +51,7 @@ pub fn record(
             session_id: session_id.to_string(),
             cwd: cwd.to_string(),
             title: title.to_string(),
-            started_at_ms: crate::time::now_ms(),
+            started_at_ms: aidp_gateway_base::time::now_ms(),
         },
     )
 }
@@ -117,7 +117,10 @@ pub fn resolve_command(
     request.provider_session_id = command.session_id.clone();
     request.claude_session_id = command.session_id;
     request.env_remove = command.env_remove;
-    for name in crate::builtin_providers::inherited_foreign_env(providers, provider.as_ref()) {
+    for name in aidp_gateway_sessions::builtin_providers::inherited_foreign_env(
+        providers,
+        provider.as_ref(),
+    ) {
         if !command.env.contains_key(&name) && !request.env_remove.contains(&name) {
             request.env_remove.push(name);
         }

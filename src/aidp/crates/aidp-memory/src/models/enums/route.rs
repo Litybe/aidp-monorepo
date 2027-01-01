@@ -1,4 +1,4 @@
-use aidp_core::models::enums::knowledge_route::KnowledgeRoute;
+use aidp_core::models::enums::KnowledgeRoute;
 
 aidp_util::string_enum! {
     /// The kind of work a memory or a context block is for.
@@ -17,18 +17,18 @@ impl Route {
     /// The route memories are filed under for a knowledge route; none for audio.
     pub fn of(route: KnowledgeRoute) -> Option<Self> {
         match route {
-            KnowledgeRoute::Code => Some(Route::Code),
-            KnowledgeRoute::Art => Some(Route::Art),
-            KnowledgeRoute::Map => Some(Route::Map),
-            KnowledgeRoute::Doc => Some(Route::Doc),
-            KnowledgeRoute::Tooling => Some(Route::Tooling),
-            KnowledgeRoute::Audio => None,
+            aidp_core::models::enums::KnowledgeRoute::Code => Some(Route::Code),
+            aidp_core::models::enums::KnowledgeRoute::Art => Some(Route::Art),
+            aidp_core::models::enums::KnowledgeRoute::Map => Some(Route::Map),
+            aidp_core::models::enums::KnowledgeRoute::Doc => Some(Route::Doc),
+            aidp_core::models::enums::KnowledgeRoute::Tooling => Some(Route::Tooling),
+            aidp_core::models::enums::KnowledgeRoute::Audio => None,
         }
     }
 
     /// Sources worth searching for this route.
-    pub fn sources(self) -> &'static [crate::models::enums::Source] {
-        use crate::models::enums::Source;
+    pub fn sources(self) -> &'static [crate::models::enums::source::Source] {
+        use crate::models::enums::source::Source;
         match self {
             Route::Code => &[Source::Code, Source::Doc, Source::Knowledge, Source::Bible],
             Route::Art => &[Source::Bible, Source::Doc, Source::Knowledge],
@@ -39,8 +39,8 @@ impl Route {
     }
 
     /// Domains an agent without a specific role reads for this route.
-    pub fn domains(self) -> &'static [crate::models::enums::Domain] {
-        use crate::models::enums::Domain;
+    pub fn domains(self) -> &'static [crate::models::enums::domain::Domain] {
+        use crate::models::enums::domain::Domain;
         match self {
             Route::Code => &[
                 Domain::Unity,

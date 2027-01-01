@@ -53,7 +53,7 @@ fn responder(
 
 fn request(project: &Path) -> TestRunRequest {
     let mut request = TestRunRequest::new(
-        crate::models::enums::TestMode::Editor,
+        crate::TestMode::Editor,
         TestPlatform::EditMode,
         project.to_path_buf(),
         project.join("out"),

@@ -36,7 +36,7 @@ fn import(
     force: bool,
 ) -> anyhow::Result<CommandOutput> {
     let (state_dir, file) = existing_state_db(state_dir)?;
-    let database = aidp_state::StateDb::shared(&file)?;
+    let database = aidp_state::db::StateDb::shared(&file)?;
     let given_up = aidp_state::import_state::failures(&database)?;
     let mut outcome = ImportOutcome {
         given_up,
@@ -66,7 +66,7 @@ fn rebind(
         .ok_or_else(|| anyhow::anyhow!(VAULT_REQUIRED))?;
     let (state_dir, file) = existing_state_db(state_dir)?;
     let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
-    let database = aidp_state::StateDb::shared(&file)?;
+    let database = aidp_state::db::StateDb::shared(&file)?;
     let report = aidp_gateway::state_rebind::rebind(&database, &vault.root)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&report)?))
 }
@@ -81,7 +81,7 @@ struct VacuumOutcome {
 fn vacuum(state_dir: Option<std::path::PathBuf>, force: bool) -> anyhow::Result<CommandOutput> {
     let (state_dir, file) = existing_state_db(state_dir)?;
     let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
-    let database = aidp_state::StateDb::shared(&file)?;
+    let database = aidp_state::db::StateDb::shared(&file)?;
     let bytes_before = std::fs::metadata(&file)?.len();
     database.compact()?;
     let outcome = VacuumOutcome {

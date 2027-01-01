@@ -1,8 +1,10 @@
-use aidp_core::run::*;
+use aidp_core::models::run_state::RunState;
+use aidp_core::models::run_state::StageState;
+use aidp_core::models::run_state::StageStatus;
 use std::path::PathBuf;
 
 use aidp_core::git::{Git, GitRunner};
-use aidp_testkit::FakeGit;
+use aidp_testkit::fake_git::FakeGit;
 
 use crate::common;
 use common::ports::reconcile_in;
@@ -147,7 +149,7 @@ fn reconcile_skips_git_anchoring_and_scope_verify_on_a_paused_result() {
         started_at: "t".into(),
         base_sha: Some(base_sha.clone()),
         head_sha_end: Some(sentinel_head.clone()),
-        scope_violations: vec![aidp_core::scope::Violation {
+        scope_violations: vec![aidp_core::models::scope::Violation {
             path: "src/Sentinel.cs".into(),
             reason: "sentinel — must survive a paused reconcile untouched".into(),
         }],

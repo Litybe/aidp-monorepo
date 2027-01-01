@@ -1,4 +1,4 @@
-use super::SessionRecord;
+use aidp_gateway_base::models::session_record::SessionRecord;
 use serde::{Deserialize, Serialize};
 
 /// One row of `GET /api/sessions/unified`: a provider transcript on disk or a daemon session.

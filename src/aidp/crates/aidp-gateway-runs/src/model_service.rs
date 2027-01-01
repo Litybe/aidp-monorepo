@@ -2,18 +2,20 @@
 //!
 //! Every other process embeds through `POST /api/embed`; dropping the model frees its memory.
 
-use crate::bus::Bus;
-use crate::models::constants::model_service::{
+use crate::models::model_settings_file::ModelSettingsFile;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::model_service::{
     COVERAGE_POLL_SECS, COVERAGE_THREAD, DEFAULT_IDLE_UNLOAD_MINUTES, EVENT_MEMORY_MODEL,
     IDLE_CHECK_SECS, IDLE_THREAD, MODEL_LOAD_THREAD, RELOAD_POLL_MILLIS,
 };
-use crate::models::model_settings_file::ModelSettingsFile;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, MODEL_SETTINGS_FILE};
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_chunks::ModelChunks;
 use aidp_memory::models::model_status_body::ModelStatusBody;
 use aidp_memory::{
-    model_dir, model_weights_bytes, resolve_model, Embedder, MemoryError, Model2VecEmbedder,
+    embedder::{Embedder, Model2VecEmbedder},
+    error::MemoryError,
+    model_resolver::{model_dir, model_weights_bytes, resolve_model},
 };
 use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
@@ -207,7 +209,7 @@ impl ModelService {
     /// [`ModelService::embedder`], waiting up to `wait` for a model that is loading or reloading
     /// after an idle unload; for background jobs. A model stopped on purpose is `None` at once.
     pub fn embedder_waiting(&self, wait: Duration) -> Option<Arc<dyn Embedder>> {
-        let deadline = crate::swr_cache::deadline_after(wait);
+        let deadline = aidp_gateway_base::swr_cache::deadline_after(wait);
         loop {
             if let Some(embedder) = self.embedder() {
                 return Some(embedder);
@@ -293,7 +295,7 @@ impl ModelService {
         let spawned = std::thread::Builder::new()
             .name(MODEL_LOAD_THREAD.to_string())
             .spawn(move || {
-                let outcome = crate::threads::guarded(MODEL_LOAD_THREAD, || {
+                let outcome = aidp_gateway_base::threads::guarded(MODEL_LOAD_THREAD, || {
                     service.loader.load(&service.gateway_dir)
                 })
                 .unwrap_or_else(|| Err("the model load panicked".to_string()));

@@ -1,14 +1,15 @@
 //! Which live sessions a clean daemon stop leaves queued, so the next start relaunches them.
 
 use crate::models::constants::session_resume::{RESUME_MISSING, RESUME_UNSUPPORTED};
-use crate::models::enums::SessionStatus;
-use crate::models::queued_launch::QueuedLaunch;
 use crate::projects::Projects;
-use crate::sessions::{workspace_key_of, SessionRecord, StartRequest};
-use crate::time::now_iso;
+use crate::sessions::workspace_key_of;
 use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::AgentProvider;
-use aidp_state::StateDb;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::{session_record::SessionRecord, start_request::StartRequest};
+use aidp_gateway_base::time::now_iso;
+use aidp_state::db::StateDb;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

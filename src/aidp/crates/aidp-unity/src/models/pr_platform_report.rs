@@ -1,5 +1,5 @@
-use super::enums::TestPlatform;
 use super::PrTestFailure;
+use crate::TestPlatform;
 use serde::Serialize;
 
 /// The results of one test platform.

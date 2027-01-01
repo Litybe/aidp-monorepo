@@ -8,11 +8,11 @@ use crate::models::constants::session_search::{
 use crate::models::search_facet_counts::SearchFacetCounts;
 use crate::models::session_scan::SessionScan;
 use crate::models::UnifiedSession;
-use crate::projects::Project;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_api_types::{
     SessionSearchGroup, SessionSearchHit, SessionSearchResponse, SessionSearchRole,
 };
+use aidp_gateway_sessions::projects::Project;
 use aidp_util::paths::{path_key, path_under};
 use aidp_util::text::comma_list;
 use chrono::{DateTime, Duration, Utc};

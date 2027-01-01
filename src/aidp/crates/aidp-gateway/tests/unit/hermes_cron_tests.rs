@@ -1,5 +1,6 @@
 use super::*;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
+use aidp_util::env::HERMES_BIN_ENV;
 use std::fs;
 
 const STORE: &str = r#"{"jobs":[
@@ -31,19 +32,13 @@ fn reads_the_store_under_the_isolated_app_data_folder() {
     let local_text = local.to_string_lossy().into_owned();
     let home_text = home.path().to_string_lossy().into_owned();
     let _env = EnvGuard::with(&[
-        (crate::models::constants::hermes_home::HERMES_HOME_ENV, None),
+        (aidp_util::env::HERMES_HOME_ENV, None),
         (
-            crate::models::constants::hermes_home::LOCAL_APP_DATA_ENV,
+            aidp_util::env::LOCAL_APP_DATA_ENV,
             Some(local_text.as_str()),
         ),
-        (
-            crate::models::constants::hermes_home::USER_PROFILE_ENV,
-            Some(home_text.as_str()),
-        ),
-        (
-            crate::models::constants::hermes_home::HOME_ENV,
-            Some(home_text.as_str()),
-        ),
+        (aidp_util::env::USER_PROFILE_ENV, Some(home_text.as_str())),
+        (aidp_util::env::HOME_ENV, Some(home_text.as_str())),
     ]);
     assert_eq!(list_jobs().len(), 2);
     fs::remove_file(local.join("hermes").join("cron").join("jobs.json")).unwrap();
@@ -86,10 +81,7 @@ fn the_host_runner_runs_the_binary_aidp_hermes_bin_names() {
     let home_text = home.path().to_string_lossy().into_owned();
     let binary_text = binary.to_string_lossy().into_owned();
     let _env = EnvGuard::with(&[
-        (
-            crate::models::constants::hermes_home::HERMES_HOME_ENV,
-            Some(home_text.as_str()),
-        ),
+        (aidp_util::env::HERMES_HOME_ENV, Some(home_text.as_str())),
         (HERMES_BIN_ENV, Some(binary_text.as_str())),
     ]);
     let runner = aidp_testkit::scripted_runner::ScriptedRunner::new();

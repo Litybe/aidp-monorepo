@@ -16,9 +16,12 @@
 use chrono::Utc;
 
 use aidp_tickets::config::DispatcherConfig;
-use aidp_tickets::lifecycle::{self, PrInfo, PrState, SessionOutcome};
 use aidp_tickets::model::{Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::models::event::Event;
+use aidp_tickets::{
+    lifecycle::{self, PrInfo, SessionOutcome},
+    models::enums::pr_state::PrState,
+};
 
 const PR_URL: &str = "https://github.com/example/aidp-viewer/pull/42";
 
@@ -535,7 +538,7 @@ fn done_with_pr_while_blocked_lands_in_review() {
 
 #[test]
 fn illegal_transition_error_downcasts_to_conflict() {
-    use aidp_core::DomainError;
+    use aidp_core::domain_error::DomainError;
     use aidp_tickets::model::guard;
 
     let err = guard(Status::Todo, Status::Done, Actor::Human, true).unwrap_err();

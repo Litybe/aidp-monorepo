@@ -1,4 +1,4 @@
-use aidp_integrations::ErrorKind;
+use aidp_util::error_kind::ErrorKind;
 
 /// The status/code pair an HTTP reply carries for a failure. `Io` and
 /// `Internal` share HTTP 500, and `Config` and `ShuttingDown` share 503 - the

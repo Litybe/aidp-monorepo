@@ -5,7 +5,7 @@ use std::ops::Deref;
 /// A temporary fixture directory that owns a TempWorkspace guard.
 /// This wrapper ensures the directory is cleaned up even on panic.
 struct FixtureDir {
-    workspace: aidp_testkit::TempWorkspace,
+    workspace: aidp_testkit::temp_workspace::TempWorkspace,
 }
 
 impl Deref for FixtureDir {
@@ -17,7 +17,7 @@ impl Deref for FixtureDir {
 }
 
 fn fixture(name: &str) -> FixtureDir {
-    let workspace = aidp_testkit::TempWorkspace::new(&format!("knowledge-{name}"));
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new(&format!("knowledge-{name}"));
     std::fs::create_dir_all(features_dir(workspace.path())).unwrap();
     FixtureDir { workspace }
 }
@@ -575,7 +575,7 @@ fn aidp_guard_off_silences_the_pattern_scan_but_not_the_size_gate() {
 #[test]
 #[should_panic]
 fn drop_probe() {
-    let workspace = aidp_testkit::TempWorkspace::new("drop-probe");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("drop-probe");
     let path = workspace.path().to_path_buf();
 
     // Record the path so it can be checked for cleanup after panic

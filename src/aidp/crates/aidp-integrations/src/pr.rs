@@ -1119,5 +1119,5 @@ pub fn pr_status(
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_tests.rs"]
+#[path = "../tests/unit/pr_tests.rs"]
 mod tests;

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::mcp_launch_limits::McpLaunchLimits;
-use crate::models::Origin;
+use crate::models::origin::Origin;
 
 /// What it takes to start a native run, and the body of `POST /api/runs`, where `origin`, `ticket`
 /// and `agent_executor` are the daemon's to set.

@@ -17,13 +17,15 @@ use std::collections::HashMap;
 
 use crate::automations::AutomationRun;
 use crate::models::enums::automation_run_status::AutomationRunStatus;
-use crate::models::enums::{InboxAction, InboxKind, SessionStatus};
-pub use crate::models::inbox_entry::InboxEntry;
 use crate::models::pr_attention_record::PrAttentionRecord;
-use crate::sessions::SessionRecord;
 use aidp_gateway_base::models::constants::inbox_urgency::{
     ATTENTION_URGENCY, FAILURE_URGENCY, PROPOSAL_URGENCY, RUNNING_URGENCY, WAITING_URGENCY,
 };
+use aidp_gateway_base::models::enums::{
+    inbox_action::InboxAction, inbox_kind::InboxKind, session_status::SessionStatus,
+};
+use aidp_gateway_base::models::inbox_entry::InboxEntry;
+use aidp_gateway_base::models::session_record::SessionRecord;
 
 fn session_title(s: &SessionRecord) -> String {
     s.display_title(None).unwrap_or(&s.id).to_string()

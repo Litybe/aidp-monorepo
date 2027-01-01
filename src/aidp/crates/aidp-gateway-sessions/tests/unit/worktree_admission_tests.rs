@@ -5,16 +5,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::bus::Bus;
-use crate::models::enums::WorkspaceKind;
 use crate::projects::Projects;
-use crate::sessions::{
-    Launch, Origin, OriginKind, SessionManager, StartRequest, WorktreeRefused,
-    EVENT_WORKTREE_CREATED,
+use crate::sessions::{SessionManager, EVENT_WORKTREE_CREATED};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::{
+    enums::origin_kind::OriginKind, launch::Launch, origin::Origin, start_request::StartRequest,
+    worktree_refused::WorktreeRefused,
+};
+use aidp_testkit::fake_git::FakeGit;
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::FakeGit;
 
 const KEY: &str = "LOC-62";
 const TAKEN_KEY: &str = "LOC-63";
@@ -104,7 +108,7 @@ impl ProcessRunner for HeldSessionRunner {
 
 struct Fixture {
     _root: tempfile::TempDir,
-    _vault_env: aidp_testkit::EnvGuard,
+    _vault_env: aidp_testkit::env_guard::EnvGuard,
     manager: Arc<SessionManager>,
     runner: Arc<HeldSessionRunner>,
     bus: Arc<Bus>,
@@ -135,7 +139,7 @@ fn fixture_with_vault(vault_enabled: bool) -> Fixture {
     } else {
         "off"
     };
-    let vault_env = aidp_testkit::EnvGuard::set("AIDP_VAULT", vault_setting);
+    let vault_env = aidp_testkit::env_guard::EnvGuard::set("AIDP_VAULT", vault_setting);
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());

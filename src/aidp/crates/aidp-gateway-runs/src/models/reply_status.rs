@@ -1,4 +1,4 @@
-use aidp_core::run::EnvelopeStatus;
+use aidp_core::models::enums::envelope_status::EnvelopeStatus;
 use serde::{Deserialize, Serialize};
 
 /// The status of a reply: how the run reads it, and the text the agent wrote, unknown ones included.

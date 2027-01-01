@@ -1,4 +1,4 @@
-use super::{Origin, WorkspaceRequest};
+use aidp_gateway_base::models::{origin::Origin, workspace_request::WorkspaceRequest};
 use serde::Serialize;
 use serde_json::{Map, Value};
 

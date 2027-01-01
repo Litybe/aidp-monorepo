@@ -1,6 +1,6 @@
 use super::*;
 use aidp_testkit::captured_logs::captured_logs;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const PROPOSAL_FIXTURE: &str = include_str!("../fixtures/model_update/proposal.json");
 

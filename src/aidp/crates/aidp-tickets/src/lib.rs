@@ -32,7 +32,6 @@ pub mod note_sync;
 pub mod order;
 pub mod plan;
 pub mod routing;
-pub mod safe_name;
 pub mod state_access;
 pub mod state_labels;
 pub mod store;
@@ -42,10 +41,6 @@ pub mod ticket_purge;
 pub mod ticket_route;
 mod ticket_rows;
 pub mod transition;
-
-pub use aidp_core::Format as Fmt;
-pub use cli::{BodySource, ListQuery, NewTicket, PlanOutput, TicketEdit};
-pub use models::track::Track;
 
 #[cfg(test)]
 #[path = "../tests/unit/enum_labels_tests.rs"]

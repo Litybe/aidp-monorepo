@@ -1,4 +1,4 @@
-use crate::models::enums::EffectKind;
+use crate::EffectKind;
 use serde::{Deserialize, Serialize};
 
 /// An effect with its deterministic id: `<step>:<iteration>:<kind>` or

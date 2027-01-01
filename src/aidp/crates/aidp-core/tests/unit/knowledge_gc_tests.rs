@@ -4,7 +4,7 @@ use std::ops::Deref;
 /// A temporary fixture directory that owns a TempWorkspace guard.
 /// This wrapper ensures the directory is cleaned up even on panic.
 struct FixtureDir {
-    workspace: aidp_testkit::TempWorkspace,
+    workspace: aidp_testkit::temp_workspace::TempWorkspace,
 }
 
 impl Deref for FixtureDir {
@@ -16,7 +16,8 @@ impl Deref for FixtureDir {
 }
 
 fn fixture(name: &str) -> FixtureDir {
-    let workspace = aidp_testkit::TempWorkspace::new(&format!("knowledge-gc-{name}"));
+    let workspace =
+        aidp_testkit::temp_workspace::TempWorkspace::new(&format!("knowledge-gc-{name}"));
     std::fs::create_dir_all(crate::knowledge::features_dir(workspace.path())).unwrap();
     FixtureDir { workspace }
 }

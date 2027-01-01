@@ -1,7 +1,8 @@
 //! The quota of an `agy` install: `agy usage --json` run once and parsed.
 
 use aidp_agents::models::constants::child_process::{MAX_ERROR_CHARS, USAGE_TIMEOUT};
-use aidp_agents::{parse_reset_time, QuotaGroup, QuotaReport, QuotaWindow, UsageLevel};
+use aidp_agents::{parse_reset_time, QuotaGroup, QuotaReport, QuotaWindow};
+use aidp_api_types::UsageLevel;
 use aidp_provider_stdio::models::enums::usage_error::UsageError;
 use aidp_provider_stdio::streams::run_usage;
 use aidp_util::text::first_line;

@@ -1,4 +1,4 @@
-mod acquire;
+pub(crate) mod acquire;
 mod checkout_rule;
 mod ci_progress_event;
 mod ci_run_state;
@@ -9,9 +9,9 @@ mod heartbeat_state;
 mod nunit_result;
 mod ready_block;
 mod refresh_status;
-mod test_mode;
-mod test_platform;
-mod unity_sync_mode;
+pub(crate) mod test_mode;
+pub(crate) mod test_platform;
+pub(crate) mod unity_sync_mode;
 
 pub use acquire::Acquire;
 pub use checkout_rule::CheckoutRule;
@@ -24,6 +24,3 @@ pub use heartbeat_state::HeartbeatState;
 pub use nunit_result::NunitResult;
 pub use ready_block::ReadyBlock;
 pub use refresh_status::RefreshStatus;
-pub use test_mode::TestMode;
-pub use test_platform::TestPlatform;
-pub use unity_sync_mode::UnitySyncMode;

@@ -1,6 +1,6 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
-use crate::models::constants::mcp_configuration::{INVALID_ID, UNKNOWN_REFERENCE};
+use aidp_gateway_base::models::constants::mcp_configuration::{INVALID_ID, UNKNOWN_REFERENCE};
 
 /// Why an MCP configuration was refused.
 #[derive(Debug, thiserror::Error)]

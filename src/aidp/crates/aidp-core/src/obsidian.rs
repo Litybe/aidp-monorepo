@@ -66,8 +66,8 @@ pub fn refresh_knowledge_of_run(state: &crate::models::run_state::RunState) {
 /// Write the knowledge index on its own — used by `aidp vault init` (a fresh vault has no
 /// knowledge yet).
 pub fn ensure_knowledge_index(vault_root: &Path) {
-    let _ = std::fs::create_dir_all(vault_root.join(vault::PIPELINES_DIR));
-    let _ = std::fs::create_dir_all(vault_root.join(vault::KNOWLEDGE_DIR));
+    let _ = std::fs::create_dir_all(vault_root.join(aidp_util::names::PIPELINES_DIR));
+    let _ = std::fs::create_dir_all(vault_root.join(aidp_util::names::KNOWLEDGE_DIR));
     report_write_failure(write_knowledge_index(vault_root, &[], &SystemClock));
 }
 
@@ -79,7 +79,7 @@ pub fn ensure_knowledge_index(vault_root: &Path) {
 /// it in the index, without waiting for the next run to call [`refresh`].
 /// Returns the number of projects reindexed.
 pub fn refresh_knowledge(vault_root: &Path) -> usize {
-    let root = vault_root.join(vault::KNOWLEDGE_DIR);
+    let root = vault_root.join(aidp_util::names::KNOWLEDGE_DIR);
     let mut listed = Vec::new();
     for dir in child_dirs(&root) {
         let Some(repo) = dir.file_name().and_then(|s| s.to_str()) else {
@@ -203,7 +203,7 @@ fn write_knowledge_project_note(
         "Runs de ce repo : {}\n\n",
         link_or_text(
             vault_root,
-            &vault::index_note(&vault_root.join(vault::PIPELINES_DIR).join(repo)),
+            &vault::index_note(&vault_root.join(aidp_util::names::PIPELINES_DIR).join(repo)),
             repo
         )
     ));
@@ -363,7 +363,7 @@ fn write_knowledge_index(
     listed: &[(PathBuf, usize)],
     clock: &dyn Clock,
 ) -> Result<(), String> {
-    let root = vault_root.join(vault::KNOWLEDGE_DIR);
+    let root = vault_root.join(aidp_util::names::KNOWLEDGE_DIR);
     let path = vault::index_note(&root);
     let projects = child_dirs(&root);
 

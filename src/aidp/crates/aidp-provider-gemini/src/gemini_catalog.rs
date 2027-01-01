@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use aidp_agents::{ModelChoice, ProviderEntry};
+use aidp_agents::ProviderEntry;
+use aidp_api_types::ModelChoice;
 use aidp_provider_stdio::models::constants::child_process::LIST_MODELS_TIMEOUT;
 use aidp_provider_stdio::streams::run_listing;
 
@@ -28,9 +29,9 @@ pub fn gemini_catalog(entry: &ProviderEntry, listed: &[String]) -> Vec<ModelChoi
         .chain(listed.iter().cloned())
         .map(|model| ModelChoice::new(&model, &[]))
         .collect();
-    aidp_agents::entry_catalog(
+    aidp_agents::model_catalog::entry_catalog(
         entry,
-        aidp_agents::merge_choices(Vec::new(), built_in),
+        aidp_agents::model_catalog::merge_choices(Vec::new(), built_in),
         |model| ModelChoice::new(model, &[]),
     )
 }

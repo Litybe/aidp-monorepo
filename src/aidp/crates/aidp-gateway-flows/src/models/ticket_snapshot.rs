@@ -1,7 +1,7 @@
 use super::github_snapshot::GithubSnapshot;
 use super::lenient::lenient;
 use aidp_tickets::model::Source;
-use aidp_tickets::Track;
+use aidp_tickets::models::track::Track;
 use serde::Deserialize;
 use serde_json::Value;
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
-use aidp_testkit::TempWorkspace;
+use aidp_core::Format as Fmt;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use chrono::Utc;
 use std::fs;
 
@@ -105,7 +106,7 @@ fn end_to_end_new_list_show_edit_status() {
 fn unrouted_vault(workspace: &TempWorkspace, status: Status) -> TicketStore {
     let vault = viewer_vault(workspace);
     fs::write(
-        crate::config::routing_file(vault).unwrap(),
+        crate::state_access::routing_file(vault).unwrap(),
         "rules:\n  - { match: { label: dev }, service: aidp-viewer }\n",
     )
     .unwrap();
@@ -194,7 +195,7 @@ fn archive_archives_old_done_tickets_only() {
     let workspace = TempWorkspace::new("archive-sweep");
     let vault = viewer_vault(&workspace);
     fs::write(
-        crate::config::config_file(vault).unwrap(),
+        crate::state_access::config_file(vault).unwrap(),
         "local:\n  archive_after_days: 1\n",
     )
     .unwrap();
@@ -389,7 +390,7 @@ fn three_concurrent_editors_lose_no_edit() {
     let state = workspace.path().join("state");
     let seed = TicketStore::open_with(
         &vault,
-        std::sync::Arc::new(aidp_state::StateDb::open_in(&state).unwrap()),
+        std::sync::Arc::new(aidp_state::db::StateDb::open_in(&state).unwrap()),
     )
     .unwrap();
     for number in 0..TICKETS {
@@ -402,7 +403,8 @@ fn three_concurrent_editors_lose_no_edit() {
         .map(|worker| {
             let (vault, state, barrier) = (vault.clone(), state.clone(), barrier.clone());
             std::thread::spawn(move || {
-                let database = std::sync::Arc::new(aidp_state::StateDb::open_in(&state).unwrap());
+                let database =
+                    std::sync::Arc::new(aidp_state::db::StateDb::open_in(&state).unwrap());
                 let store = TicketStore::open_with(&vault, database).unwrap();
                 barrier.wait();
                 for number in 0..TICKETS {

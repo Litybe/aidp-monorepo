@@ -1,7 +1,5 @@
 //! Names and separators used to resolve and report a stage's skills.
 
-pub use aidp_util::env::SKILL_ROOT_ENV;
-
 /// Separator between a plan stage name and its task id in a result key.
 pub const PLAN_TASK_SEPARATOR: char = '#';
 /// Skill that only has a purpose when the run carries a knowledge graph.

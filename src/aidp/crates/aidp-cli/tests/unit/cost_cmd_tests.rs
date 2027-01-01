@@ -36,21 +36,21 @@ fn identical_costs_flag_nothing_because_the_mad_is_zero() {
 
 #[test]
 fn cost_points_read_the_costs_stored_for_a_repo_oldest_first() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let mut costs = Vec::new();
     for (run_id, total) in [
         ("20260102-000000-aaaa", Some(2.0)),
         ("20260101-000000-bbbb", Some(1.0)),
         ("20260103-000000-cccc", None),
     ] {
-        let state = aidp_core::run::RunState {
+        let state = aidp_core::models::run_state::RunState {
             run_id: run_id.into(),
             pipeline_id: "dev".into(),
             workspace_root: dir.path().to_path_buf(),
             run_dir: dir.path().join(run_id),
             started_at: "2026-01-01T00:00:00+00:00".into(),
             repo: Some("repo".into()),
-            cost: total.map(|total_usd| aidp_core::run::RunCost {
+            cost: total.map(|total_usd| aidp_core::models::run_state::RunCost {
                 total_usd: Some(total_usd),
                 tokens_billable: 0,
                 pricing_version: None,
@@ -132,8 +132,8 @@ fn ledger_summary_keeps_its_text() {
 
 #[test]
 fn cost_points_report_a_database_that_cannot_be_read() {
-    let dir = aidp_testkit::bound_tempdir();
-    let (database, _) = aidp_state::resolve_for_vault(dir.path()).unwrap();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(dir.path()).unwrap();
     database
         .write(|connection| Ok(connection.execute_batch("DROP TABLE runs")?))
         .unwrap();

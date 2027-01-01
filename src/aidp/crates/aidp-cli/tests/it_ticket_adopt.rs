@@ -1,7 +1,7 @@
 //! `aidp ticket adopt` help and the epic block appended by `aidp ticket render`.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::Source;
 use common::*;
 

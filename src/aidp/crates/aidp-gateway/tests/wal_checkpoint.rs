@@ -2,7 +2,7 @@
 
 use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,8 @@ fn a_clean_stop_leaves_no_write_ahead_log() {
     )
     .expect("serve");
 
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&state_dir)).unwrap();
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&state_dir)).unwrap();
     database
         .write(|transaction| {
             transaction.execute(INSERT_META, ["wal-probe", "1"])?;
@@ -48,7 +49,7 @@ fn a_clean_stop_leaves_no_write_ahead_log() {
         .write(|transaction| {
             transaction
                 .execute(INSERT_FILE, ["a.md"])
-                .map_err(aidp_memory::MemoryError::from)?;
+                .map_err(aidp_memory::error::MemoryError::from)?;
             Ok(())
         })
         .expect("memory write");

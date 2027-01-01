@@ -1,6 +1,5 @@
 //! Program, flags, environment, exit codes and timeouts of an `agy` launch.
 
-pub use aidp_agents::config::ANTIGRAVITY_PROGRAM;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
 
 use crate::models::constants::antigravity_messages::{

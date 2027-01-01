@@ -1,5 +1,5 @@
 use super::*;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;

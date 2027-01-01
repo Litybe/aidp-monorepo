@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{fixtures, EnvGuard};
+use aidp_testkit::{env_guard::EnvGuard, fixtures};
 
 const GATEWAY_DIR_ENV: &str = "AIDP_GATEWAY_DIR";
 const TEMPLATE_ID: &str = "dev-exemple";

@@ -5,6 +5,8 @@ use crate::models::enums::session_error::SessionError;
 use crate::models::launch_not_withdrawn::LaunchNotWithdrawn;
 use crate::models::queued_lane::QueuedLane;
 use crate::models::session_dequeued::SessionDequeued;
+use aidp_gateway_base::models::launch::Launch;
+use aidp_gateway_base::models::start_request::StartRequest;
 use aidp_util::carried_error::CarriedError;
 use serde::Deserialize;
 
@@ -305,7 +307,7 @@ impl SessionManager {
 }
 
 /// The launch that `dequeue_next` would take: one waiting on the workspace, else on the project.
-fn next_queued<'a>(
+pub(super) fn next_queued<'a>(
     waiting: &'a [QueuedLaunch],
     workspace_key: &str,
     project_id: &str,
@@ -319,12 +321,12 @@ fn next_queued<'a>(
 /// the file `queue.json.imported`. An unreadable file is left in place and reported by
 /// `unreadable_documents`.
 pub(super) fn import_queue_file(
-    database: &aidp_state::StateDb,
+    database: &aidp_state::db::StateDb,
     state_dir: &Path,
     projects: &Projects,
 ) {
     let file = state_dir.join(crate::queue::QUEUE_FILE);
-    let entries = match crate::store::read_json_checked::<Vec<QueuedLaunch>>(&file) {
+    let entries = match aidp_gateway_base::store::read_json_checked::<Vec<QueuedLaunch>>(&file) {
         Ok(Some(entries)) => entries,
         Ok(None) => return,
         Err(error) => {

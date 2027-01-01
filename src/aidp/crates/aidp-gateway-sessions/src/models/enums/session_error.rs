@@ -1,4 +1,4 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 /// A session failure that code decides on.
 #[derive(Debug, thiserror::Error)]

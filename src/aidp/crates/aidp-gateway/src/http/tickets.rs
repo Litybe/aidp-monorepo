@@ -7,18 +7,18 @@ use crate::models::new_ticket_request::NewTicketRequest;
 use crate::models::start_ticket_request::StartTicketRequest;
 use crate::models::ticket_cancel_request::TicketCancelRequest;
 use crate::models::ticket_complexity_request::TicketComplexityRequest;
-use crate::models::ticket_flow_request::TicketFlowRequest;
 use crate::models::ticket_route_request::TicketRouteRequest;
 use crate::models::ticket_status_request::TicketStatusRequest;
 use crate::models::ticket_terminal_response::TicketTerminalResponse;
 use aidp_gateway_base::models::constants::http_api::QUERY_SERVICE;
 use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest;
 use aidp_tickets::models::constants::cli::DEFAULT_CANCEL_REASON;
 use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::models::local_ticket::LocalTicket;
+use aidp_tickets::models::track::Track;
 use aidp_tickets::transition::transition;
-use aidp_tickets::Track;
 use serde::Deserialize;
 
 const DEFAULT_TICKETS_LIMIT: usize = 200;
@@ -46,13 +46,15 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         ..
     } = request;
     Ok(match (method.clone(), segs) {
-        (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => ticket_costs(app, q)?,
-        (Method::Get, ["tickets", key, crate::routes::TICKET_COST_SEGMENT]) => {
+        (Method::Get, ["tickets", aidp_gateway_base::routes::TICKET_COSTS_SEGMENT]) => {
+            ticket_costs(app, q)?
+        }
+        (Method::Get, ["tickets", key, aidp_gateway_base::routes::TICKET_COST_SEGMENT]) => {
             ticket_cost(app, key)
         }
         (
             Method::Get,
-            ["tickets", key, crate::routes::TICKET_COST_SEGMENT, crate::issue_cost::DETAIL_SEGMENT],
+            ["tickets", key, aidp_gateway_base::routes::TICKET_COST_SEGMENT, aidp_gateway_sessions::issue_cost::DETAIL_SEGMENT],
         ) => ticket_cost_detail(app, key),
         (Method::Get, ["tickets"]) => list_tickets(app, q)?,
         (Method::Post, ["tickets", "sync"]) => sync_tickets(app, q)?,
@@ -60,14 +62,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["tickets", key, "pr"]) => ticket_pr(app, key, q)?,
         (Method::Get, ["tickets", key, "worktree"]) => get_ticket_worktree(app, key)?,
         (Method::Post, ["tickets", key, "terminal"]) => open_ticket_terminal(app, key)?,
-        (Method::Post, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
+        (Method::Post, ["tickets", key, aidp_gateway_base::routes::TICKET_FLOW_SEGMENT]) => {
             post_ticket_flow(app, key, body)?
         }
-        (Method::Get, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
+        (Method::Get, ["tickets", key, aidp_gateway_base::routes::TICKET_FLOW_SEGMENT]) => {
             get_ticket_flow(app, key)?
         }
         (Method::Get, ["tickets", key]) => get_ticket(app, key)?,
-        (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
+        (Method::Put, ["tickets", key, aidp_gateway_base::routes::TICKET_LINKS_SEGMENT]) => {
             put_ticket_links(app, key, body)?
         }
         (Method::Post, ["tickets", key, "start"]) => start_ticket(app, key, body)?,
@@ -92,20 +94,25 @@ fn ticket_costs(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Result<R
     if keys.as_ref().is_some_and(Vec::is_empty) {
         return Ok(Reply::Json(STATUS_OK, json!({})));
     }
-    let all = app.sessions.stream(crate::models::SessionQuery {
-        tickets: keys.clone(),
-        with_ticket: true,
-        ..Default::default()
-    });
-    let report =
-        crate::cost_routes::ticket_costs_report(&all, app.vault_root.as_deref(), keys.as_deref());
+    let all = app
+        .sessions
+        .stream(aidp_gateway_base::models::session_query::SessionQuery {
+            tickets: keys.clone(),
+            with_ticket: true,
+            ..Default::default()
+        });
+    let report = aidp_gateway_sessions::cost_routes::ticket_costs_report(
+        &all,
+        app.vault_root.as_deref(),
+        keys.as_deref(),
+    );
     Ok(Reply::Json(STATUS_OK, json!(report)))
 }
 
 fn ticket_cost(app: &Arc<App>, key: &str) -> Reply {
     let all = app.sessions.ticket_window_records(key);
     let rate_limit = app.sessions.rate_limit();
-    match crate::cost_routes::ticket_cost_report(
+    match aidp_gateway_sessions::cost_routes::ticket_cost_report(
         key,
         &all,
         app.vault_root.as_deref(),
@@ -117,13 +124,15 @@ fn ticket_cost(app: &Arc<App>, key: &str) -> Reply {
 }
 
 fn ticket_cost_detail(app: &Arc<App>, key: &str) -> Reply {
-    let all = app.sessions.query(&crate::models::SessionQuery {
-        ticket: Some(key.to_string()),
-        ..Default::default()
-    });
+    let all = app
+        .sessions
+        .query(&aidp_gateway_base::models::session_query::SessionQuery {
+            ticket: Some(key.to_string()),
+            ..Default::default()
+        });
     Reply::Json(
         STATUS_OK,
-        json!(crate::issue_cost::issue_cost_report(
+        json!(aidp_gateway_sessions::issue_cost::issue_cost_report(
             app.vault_root.as_deref(),
             key,
             &all
@@ -211,7 +220,7 @@ fn ticket_pr(app: &Arc<App>, key: &str, q: &HashMap<String, String>) -> anyhow::
     };
     let project_dir = PathBuf::from(project.path);
     let refresh = flag_param(q, QUERY_REFRESH, false);
-    Ok(pr_reply(crate::prs::handle_ticket_pr_cached(
+    Ok(pr_reply(aidp_gateway_flows::prs::handle_ticket_pr_cached(
         &app.pr_status,
         &ticket,
         key,
@@ -261,7 +270,7 @@ fn post_ticket_flow(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Re
         Ok(request) => request,
         Err(error) => return Ok(api_err(error)),
     };
-    let reply = crate::flows::start_ticket_flow(engine, ticket, request);
+    let reply = aidp_gateway_flows::flows::start_ticket_flow(engine, ticket, request);
     Ok(Reply::Json(reply.status, reply.body))
 }
 
@@ -269,7 +278,7 @@ fn get_ticket_flow(app: &Arc<App>, key: &str) -> anyhow::Result<Reply> {
     let Some(engine) = app.flows.as_ref() else {
         return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
     };
-    let reply = crate::flows::read_ticket_flow(engine, key);
+    let reply = aidp_gateway_flows::flows::read_ticket_flow(engine, key);
     Ok(Reply::Json(reply.status, reply.body))
 }
 
@@ -295,8 +304,10 @@ fn put_ticket_links(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Re
     };
     Ok(match crate::ticket_links::put(&store, key, request) {
         Ok(view) => Reply::Json(STATUS_OK, view),
-        Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::LinksError>() {
-            Some(aidp_tickets::models::enums::LinksError::Cycle) => err(STATUS_CONFLICT, e),
+        Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::links_error::LinksError>() {
+            Some(aidp_tickets::models::enums::links_error::LinksError::Cycle) => {
+                err(STATUS_CONFLICT, e)
+            }
             Some(_) => err(STATUS_BAD_REQUEST, e),
             None => api_err(&e),
         },
@@ -472,11 +483,13 @@ pub(super) fn ticket_worktree(app: &App, store: &TicketStore, ticket: &Ticket) -
         .get(&ticket.service)
         .map(|project| aidp_core::vault::repo_segment(Path::new(&project.path)))
         .unwrap_or_else(|| ticket.service.clone());
-    let path = crate::worktrees::worktree_path(store.vault_root(), &repo, &ticket.key);
-    let (exists, modified) = crate::worktrees::state_of(&*aidp_core::host_runner::current(), &path);
+    let path =
+        aidp_gateway_sessions::worktrees::worktree_path(store.vault_root(), &repo, &ticket.key);
+    let (exists, modified) =
+        aidp_gateway_sessions::worktrees::state_of(&*aidp_core::host_runner::current(), &path);
     TicketWorktree {
         path: path.display().to_string(),
-        branch: crate::worktrees::branch_for(&ticket.key),
+        branch: aidp_gateway_sessions::worktrees::branch_for(&ticket.key),
         exists,
         modified,
     }
@@ -492,7 +505,7 @@ pub(super) fn ticket_terminal(
     let (project, repo) = ticket_project(app, store, &ticket.key)?;
     info!(key = %ticket.key, elapsed_ms = started.elapsed().as_millis() as u64, "terminal: project resolved");
     let step = Instant::now();
-    let reused = crate::worktrees::reuse_existing(
+    let reused = aidp_gateway_sessions::worktrees::reuse_existing(
         &*aidp_core::host_runner::current(),
         store.vault_root(),
         &repo,
@@ -500,7 +513,7 @@ pub(super) fn ticket_terminal(
     );
     info!(key = %ticket.key, found = reused.is_some(), elapsed_ms = step.elapsed().as_millis() as u64, "terminal: reuse check");
     if let Some(ensured) = reused {
-        crate::worktrees::complete_preparation(
+        aidp_gateway_sessions::worktrees::complete_preparation(
             &*aidp_core::host_runner::current(),
             Path::new(&project.path),
             &ensured.workspace.path,
@@ -509,7 +522,7 @@ pub(super) fn ticket_terminal(
         .map_err(ApiError::from)?;
         return Ok(TicketTerminalResponse {
             path: ensured.workspace.path.display().to_string(),
-            branch: crate::worktrees::branch_for(&ticket.key),
+            branch: aidp_gateway_sessions::worktrees::branch_for(&ticket.key),
             created: false,
             opened: false,
         });
@@ -525,7 +538,7 @@ pub(super) fn ticket_terminal(
     };
     Ok(TicketTerminalResponse {
         path,
-        branch: crate::worktrees::branch_for(&ticket.key),
+        branch: aidp_gateway_sessions::worktrees::branch_for(&ticket.key),
         created: !ensured.reused,
         opened: false,
     })
@@ -636,7 +649,7 @@ pub(super) fn transition_ticket_http(
 pub(super) fn cancel_ticket_http(
     store: &TicketStore,
     bus: &Bus,
-    flows: Option<&Arc<crate::flows::FlowEngine>>,
+    flows: Option<&Arc<aidp_gateway_flows::flows::FlowEngine>>,
     key: &str,
     reason: String,
 ) -> anyhow::Result<Value> {

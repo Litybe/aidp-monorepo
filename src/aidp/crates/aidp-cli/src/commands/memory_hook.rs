@@ -8,7 +8,7 @@ use crate::ctx::Ctx;
 use crate::models::command_output::CommandOutput;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR,
-    ENV_DISTILLING_VALUE, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
+    ENV_DISTILLING_VALUE, GENERIC_AGENT_TYPE, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
     NO_PROVIDER, TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
@@ -23,16 +23,17 @@ use aidp_core::Format;
 use aidp_memory::agent_knowledge::agent_knowledge;
 use aidp_memory::context::route_in_text;
 use aidp_memory::distill::{distill_prompt, proposals_from_reply, should_distill};
+use aidp_memory::manager::MemoryManager;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, PROPOSALS_FILE};
 use aidp_memory::models::constants::sessions::JOURNAL_DIR;
-use aidp_memory::models::enums::DistillTrigger;
+use aidp_memory::models::enums::distill_trigger::DistillTrigger;
 use aidp_memory::models::session_journal::SessionJournal;
 use aidp_memory::models::transcript_cursor::TranscriptCursor;
 use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
-use aidp_memory::MemoryManager;
 use aidp_util::env::{MEMORY_DISTILLING_ENV, RUN_ENV};
 use aidp_util::fs::write_atomic;
+use aidp_util::names::GIT_DIR;
 use anyhow::Context;
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
@@ -198,7 +199,7 @@ fn prune_stale_cursors(dir: &Path) {
 }
 
 fn memory_dir() -> anyhow::Result<PathBuf> {
-    Ok(aidp_gateway::paths::state_dir()?.join(MEMORY_DIR))
+    Ok(aidp_gateway_base::paths::state_dir()?.join(MEMORY_DIR))
 }
 
 fn launch_distill_if_due(
@@ -394,7 +395,8 @@ fn distill_inner(
 }
 
 fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
-    let provider = aidp_gateway::builtin_providers::default_provider().context(NO_PROVIDER)?;
+    let provider =
+        aidp_gateway_sessions::builtin_providers::default_provider().context(NO_PROVIDER)?;
     let settings = aidp_core::settings::current();
     let request = CompletionRequest {
         prompt: prompt.to_string(),

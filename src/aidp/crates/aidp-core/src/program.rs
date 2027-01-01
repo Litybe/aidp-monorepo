@@ -2,10 +2,9 @@
 //! `aidp-core` so crates that cannot depend on `aidp-integrations` share one
 //! implementation; `aidp-integrations` re-exports it unchanged.
 
-use crate::models::constants::settings_programs::{
-    PROGRAM_GH, PROGRAM_GIT, PROGRAM_POWERSHELL, PROGRAM_POWERSHELL_EXE,
-};
+use crate::models::constants::settings_programs::{PROGRAM_POWERSHELL, PROGRAM_POWERSHELL_EXE};
 use crate::models::programs_settings::ProgramsSettings;
+use aidp_util::programs::{GH_PROGRAM as PROGRAM_GH, GIT_PROGRAM as PROGRAM_GIT};
 
 /// Map a logical program name (`git`, `gh`, `powershell`, `powershell.exe`) to
 /// the configured executable; other names and a default setting pass through.

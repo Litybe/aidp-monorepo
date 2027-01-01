@@ -1,5 +1,5 @@
+use crate::error::UnityError;
 use crate::inspect::palette_colors::parse_palette_colors;
-use crate::UnityError;
 
 pub(in crate::inspect) const DEFAULT_MAX_SPRITES: usize = 200;
 

@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 fn engine(tag: &str) -> (Arc<AutomationEngine>, TempWorkspace) {
     let workspace = TempWorkspace::new(tag);
@@ -11,7 +11,7 @@ fn engine(tag: &str) -> (Arc<AutomationEngine>, TempWorkspace) {
         dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     let engine = AutomationEngine::load(dir, sessions, projects, bus);
     (engine, workspace)
@@ -450,7 +450,7 @@ fn a_corrupt_automations_file_is_never_overwritten_by_a_save() {
         dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     let engine = AutomationEngine::load(dir, sessions, projects, bus);
     assert!(engine.upsert(noop_automation("created")).is_err());
@@ -932,7 +932,7 @@ fn a_restored_run_seen_waiting_delivers_when_it_ends() {
     let _env = EnvGuard::with(&[("AIDP_VAULT", Some("off"))]);
     let (eng, workspace) = engine("restart-delivery");
     let project = eng.projects.add(&workspace.path().to_string_lossy());
-    let key = crate::paths::normalize_path(Path::new(&project.path));
+    let key = aidp_gateway_base::paths::normalize_path(Path::new(&project.path));
     assert!(eng.sessions.try_hold_workspace(&key));
     let launch = eng.sessions.start(StartRequest {
         project_id: project.id,

@@ -32,7 +32,7 @@ fn log_lists_the_files_of_each_commit_with_name_only() {
 
 #[test]
 fn a_clone_switches_to_a_remote_branch_and_hides_a_skip_worktree_file() {
-    let workspace = crate::TempWorkspace::new("fake-git-clone");
+    let workspace = crate::temp_workspace::TempWorkspace::new("fake-git-clone");
     let (source, clone) = (workspace.child("source"), workspace.child("clone"));
     let fake = FakeGit::new();
     fake.seed(&source, None, "main", &[("a.txt", "a")]);
@@ -94,8 +94,14 @@ fn a_binary_diff_of_a_worktree_applies_to_another_and_ls_files_names_the_untrack
     assert!(fake.unsupported().is_empty(), "{:?}", fake.unsupported());
 }
 
-fn seeded(tag: &str) -> (crate::TempWorkspace, std::path::PathBuf, FakeGit) {
-    let root = crate::TempWorkspace::new(tag);
+fn seeded(
+    tag: &str,
+) -> (
+    crate::temp_workspace::TempWorkspace,
+    std::path::PathBuf,
+    FakeGit,
+) {
+    let root = crate::temp_workspace::TempWorkspace::new(tag);
     let workspace = root.child("work");
     std::fs::create_dir_all(&workspace).unwrap();
     let fake = FakeGit::new();

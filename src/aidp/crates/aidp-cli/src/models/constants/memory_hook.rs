@@ -1,4 +1,3 @@
-pub use aidp_util::names::GIT_DIR;
 use std::time::Duration;
 
 /// Value of `AIDP_MEMORY_DISTILLING` on the extraction process.

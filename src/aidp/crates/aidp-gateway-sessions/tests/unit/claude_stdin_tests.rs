@@ -8,12 +8,16 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::bus::Bus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use crate::sessions::SessionManager;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
 use aidp_testkit::wait::wait_until;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

@@ -1,6 +1,6 @@
 use super::refused_reply;
-use crate::models::ApiError;
-use aidp_agents::AgentError;
+use aidp_agents::models::enums::agent_error::AgentError;
+use aidp_gateway_base::models::api_error::ApiError;
 
 #[test]
 fn a_reply_to_an_unknown_question_is_a_bad_request_with_the_provider_words() {

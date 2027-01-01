@@ -134,7 +134,7 @@ pub fn guard_with_reason(
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        return Err(aidp_core::DomainError::Conflict(
+        return Err(aidp_core::domain_error::DomainError::Conflict(
             crate::models::constants::messages::illegal_transition(
                 &from.to_string(),
                 &to.to_string(),
@@ -144,7 +144,7 @@ pub fn guard_with_reason(
         .into());
     }
     if actor == Actor::Human && from == Status::InProgress && !force {
-        return Err(aidp_core::DomainError::Conflict(
+        return Err(aidp_core::domain_error::DomainError::Conflict(
             crate::models::constants::messages::force_required(
                 &from.to_string(),
                 &to.to_string(),

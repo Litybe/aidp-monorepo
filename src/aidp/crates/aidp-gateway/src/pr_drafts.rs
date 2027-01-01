@@ -1,8 +1,8 @@
 //! Local review drafts per pull request, persisted in `pr-drafts.json`.
 
-use crate::json_store::JsonStore;
 use crate::models::pr_drafts_file::PrDraftsFile;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use aidp_integrations::models::review_draft::ReviewDraft;
 use aidp_integrations::squad::lane::pr_key;
 use std::path::Path;
@@ -54,5 +54,5 @@ impl PrDrafts {
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_drafts_tests.rs"]
+#[path = "../tests/unit/pr_drafts_tests.rs"]
 mod pr_drafts_tests;

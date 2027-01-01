@@ -1,7 +1,7 @@
 use super::*;
 use crate::claude_provider::claude_tail;
 use crate::models::constants::claude_profile::DENY_RULES;
-use aidp_agents::AgentSpec;
+use aidp_agents::models::agent_spec::AgentSpec;
 use serde::Deserialize;
 
 const AUTONOMOUS_FIXTURE: &str = include_str!("../fixtures/claude_argv/autonomous_session.json");

@@ -2,8 +2,17 @@ use aidp_memory::models::chunk_meta::ChunkMeta;
 use aidp_memory::models::glossary::Glossary;
 use aidp_memory::text::match_expression_with;
 use aidp_memory::{
-    Bm25Retriever, Domain, HybridRetriever, IndexOptions, IndexRoot, Indexer, MemoryStore,
-    ProjectRef, Retriever, SearchQuery, Source,
+    hybrid::HybridRetriever,
+    indexer::Indexer,
+    models::{
+        enums::{domain::Domain, source::Source},
+        index_options::IndexOptions,
+        index_root::IndexRoot,
+        project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    retriever::{Bm25Retriever, Retriever},
+    store::MemoryStore,
 };
 use aidp_testkit::copy_tree::copy_tree;
 use aidp_testkit::fake_embedder::FakeEmbedder;
@@ -86,13 +95,13 @@ fn indexed_paths(store: &MemoryStore, project: &str) -> BTreeSet<String> {
         .unwrap()
 }
 
-fn search(setup: &Setup, text: &str) -> Vec<aidp_memory::Hit> {
+fn search(setup: &Setup, text: &str) -> Vec<aidp_memory::models::hit::Hit> {
     Bm25Retriever::new(&setup.store, None)
         .search(&SearchQuery::new(PROJECT, text))
         .unwrap()
 }
 
-fn paths(hits: &[aidp_memory::Hit]) -> Vec<&str> {
+fn paths(hits: &[aidp_memory::models::hit::Hit]) -> Vec<&str> {
     hits.iter().map(|hit| hit.path.as_str()).collect()
 }
 

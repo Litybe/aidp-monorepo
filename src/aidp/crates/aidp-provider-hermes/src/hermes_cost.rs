@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use aidp_agents::models::model_price::price_of;
-use aidp_agents::{ModelPrice, TokenUsage};
+use aidp_agents::models::{model_price::ModelPrice, token_usage::TokenUsage};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::models::constants::hermes_cost::{

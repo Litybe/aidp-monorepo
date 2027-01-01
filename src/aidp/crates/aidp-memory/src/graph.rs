@@ -3,7 +3,7 @@
 use crate::code_graph::check_index_size;
 use crate::error::MemoryError;
 use crate::models::constants::paths::GRAPH_FILE;
-use crate::models::enums::{GraphEdgeKind, GraphSourceKind};
+use crate::models::enums::{graph_edge_kind::GraphEdgeKind, graph_source_kind::GraphSourceKind};
 use aidp_util::paths::to_forward_slashes;
 use serde::Deserialize;
 use std::collections::HashMap;

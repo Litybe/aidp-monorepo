@@ -7,7 +7,10 @@ use aidp_agents::models::constants::json_rpc::CODE_METHOD_NOT_FOUND;
 use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
 use aidp_agents::models::json_rpc_error::JsonRpcError;
 use aidp_agents::{McpServerConfig, McpTransport};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_util::http::APPLICATION_JSON;
 use aidp_util::http::CONTENT_TYPE;
 use aidp_util::http::EVENT_STREAM;

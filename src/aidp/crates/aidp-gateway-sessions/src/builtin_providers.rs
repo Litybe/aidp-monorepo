@@ -8,12 +8,14 @@ use aidp_agents::config::HERMES_PROGRAM;
 use aidp_agents::{AgentProvider, ProviderEntry, ProviderLayout, ProviderRunner, ProvidersConfig};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::usage_reader::UsageReader;
-use aidp_provider_antigravity::antigravity_provider::{antigravity_layout, AntigravityProvider};
-use aidp_provider_claude::claude_provider::{ClaudeCodeProvider, CLAUDE_PROVIDER_ID};
+use aidp_provider_antigravity::{
+    antigravity_provider::antigravity_layout, models::AntigravityProvider,
+};
 use aidp_provider_claude::claude_runner::ClaudeProcessRunner;
 use aidp_provider_claude::models::ClaudeUsageReader;
-use aidp_provider_gemini::gemini_provider::GeminiProvider;
-use aidp_provider_hermes::hermes_provider::{hermes_layout, HermesProvider};
+use aidp_provider_claude::{claude_provider::CLAUDE_PROVIDER_ID, models::ClaudeCodeProvider};
+use aidp_provider_gemini::models::GeminiProvider;
+use aidp_provider_hermes::{hermes_provider::hermes_layout, models::HermesProvider};
 
 /// One provider per runnable id: `claude`, then every config entry declaring a runner. An alias
 /// reports its own id and launches with its entry's program, args and environment.

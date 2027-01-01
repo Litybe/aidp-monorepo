@@ -5,8 +5,7 @@
 
 use crate::models::command_output::CommandOutput;
 use aidp_core::aidp_binary::AIDP_PROGRAM_NAME;
-use aidp_core::ExitStatus;
-use aidp_gateway::models::constants::launch_policy;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use clap::{CommandFactory, FromArgMatches};
 pub use models::embedded_command_result::EmbeddedCommandResult;
 
@@ -71,7 +70,7 @@ fn run() -> std::process::ExitCode {
             };
         }
     };
-    if std::env::var_os(launch_policy::HEADLESS_SESSION_ENV).is_some()
+    if std::env::var_os(aidp_util::env::HEADLESS_SESSION_ENV).is_some()
         && headless_session_refuses(&command)
     {
         eprintln!("Error: refused in a headless session: only the flow publishes, merges or launches sessions");
@@ -81,7 +80,7 @@ fn run() -> std::process::ExitCode {
     let _log_guard = logging::init_logging(globals.verbose, gateway_log_dir(&cmd).as_deref());
     tracing::info!(target: LOG_TARGET, command = command.as_str(), "{}", COMMAND_STARTED);
     let outcome = Ctx::new(globals).and_then(|ctx| execute(&ctx, cmd));
-    if let Err(error) = aidp_state::checkpoint_written_databases(CHECKPOINT_WAIT) {
+    if let Err(error) = aidp_state::db::checkpoint_written_databases(CHECKPOINT_WAIT) {
         tracing::warn!(target: LOG_TARGET, %error, "state database not checkpointed");
     }
     match outcome {
@@ -100,7 +99,7 @@ fn gateway_log_dir(cmd: &Cmd) -> Option<PathBuf> {
             op: GatewayOp::Serve { state_dir, .. },
         } => state_dir
             .clone()
-            .or_else(|| aidp_gateway::paths::state_dir().ok()),
+            .or_else(|| aidp_gateway_base::paths::state_dir().ok()),
         _ => None,
     }
 }
@@ -113,7 +112,7 @@ fn parse_cli() -> Result<(Cli, String), clap::Error> {
 /// True when `command`, a subcommand path, is a verb that only the flow may run, never a headless session.
 fn headless_session_refuses(command: &str) -> bool {
     let invoked = format!("{AIDP_PROGRAM_NAME} {command} ");
-    launch_policy::HEADLESS_DENIED_COMMANDS
+    aidp_agents::models::constants::launch_policy::HEADLESS_DENIED_COMMANDS
         .iter()
         .any(|prefix| invoked.starts_with(&format!("{prefix} ")))
 }
@@ -158,7 +157,7 @@ fn split_globals(cli: Cli) -> (GlobalFlags, Cmd) {
         vault: cli.vault,
         no_vault: cli.no_vault,
         no_knowledge: cli.no_knowledge,
-        footer: cli.format == Some(crate::models::FormatArg::Footer),
+        footer: cli.format == Some(crate::models::format_arg::FormatArg::Footer),
         format: cli.format.map(Into::into),
         verbose: cli.verbose,
     };

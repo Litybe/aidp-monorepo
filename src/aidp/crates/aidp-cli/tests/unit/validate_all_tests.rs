@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 #[test]
 fn validate_pipeline_file_ok_for_minimal_valid_pipeline() {

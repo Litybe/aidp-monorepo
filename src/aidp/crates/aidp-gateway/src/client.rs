@@ -1,21 +1,24 @@
 //! One-shot CLI verbs: thin HTTP clients for the running daemon.
 
-use crate::flows::http_routes::{FlowVerb, BODY_OK, BODY_REPORT, BODY_TICKET, STEPS_SEGMENT};
-use crate::models::constants::http_status::STATUS_UNAUTHORIZED;
-use crate::models::enums::{Engine, OriginKind, PrReference};
+use crate::models::enums::PrReference;
 use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
 use crate::models::model_patch_body::ModelPatchBody;
 use crate::models::project_path_body::ProjectPathBody;
 use crate::models::text_view::TextView;
-use crate::models::{AdoptRequest, Origin, StartBody, WorkspaceRequest};
-use crate::projects::Project;
-use crate::routes::{
-    DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, FLOWS, MEMORY_MODEL, PROJECTS, TICKETS,
-};
+use crate::models::{AdoptRequest, StartBody};
 use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::http_status::STATUS_UNAUTHORIZED;
+use aidp_gateway_base::models::enums::flow_verb::FlowVerb;
+use aidp_gateway_base::models::enums::{engine::Engine, origin_kind::OriginKind};
 use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_gateway_base::models::{origin::Origin, workspace_request::WorkspaceRequest};
+use aidp_gateway_base::routes::{
+    DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, FLOWS, MEMORY_MODEL, PROJECTS, TICKETS,
+};
+use aidp_gateway_flows::flows::http_routes::{BODY_OK, BODY_REPORT, BODY_TICKET, STEPS_SEGMENT};
+use aidp_gateway_sessions::projects::Project;
 use aidp_util::env::{ui_token, ENV_UI_TOKEN, HOOK_TOKEN_ENV};
 use aidp_util::text::head;
 use anyhow::anyhow;
@@ -491,7 +494,10 @@ pub fn dispatcher_budget(url: &Option<String>) -> anyhow::Result<Value> {
 pub fn ticket_cost(url: &Option<String>, key: &str) -> anyhow::Result<Value> {
     get(
         url,
-        &format!("{TICKETS}/{key}/{}", crate::routes::TICKET_COST_SEGMENT),
+        &format!(
+            "{TICKETS}/{key}/{}",
+            aidp_gateway_base::routes::TICKET_COST_SEGMENT
+        ),
     )
 }
 

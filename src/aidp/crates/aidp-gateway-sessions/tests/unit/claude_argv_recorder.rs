@@ -4,12 +4,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crate::bus::Bus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use crate::sessions::SessionManager;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
 use aidp_testkit::scripted_child::ScriptedChild;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde::{Deserialize, Serialize};
 
 pub(super) const UPDATE_ENV: &str = "UPDATE_GOLDEN";

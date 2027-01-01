@@ -13,5 +13,4 @@ pub const CHECKS_NONE_GRACE_MS: i64 = 2 * 60 * 1000;
 pub const WITH_HEAD_SHA: &str = "head_sha";
 pub const OUTPUT_PASSED: &str = "passed";
 pub const OUTPUT_FAILING: &str = "failing";
-pub const OUTPUT_HEAD_SHA: &str = aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 pub const OUTPUT_PENDING: &str = "pending";

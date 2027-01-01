@@ -1,6 +1,14 @@
 use aidp_memory::{
-    Embedder, HybridRetriever, IndexOptions, Indexer, MemoryStore, ProjectRef, Result, Retriever,
-    SearchQuery, Source,
+    embedder::Embedder,
+    error::Result,
+    hybrid::HybridRetriever,
+    indexer::Indexer,
+    models::{
+        enums::source::Source, index_options::IndexOptions, project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    retriever::Retriever,
+    store::MemoryStore,
 };
 use aidp_testkit::copy_tree::copy_tree;
 use std::path::Path;
@@ -86,7 +94,7 @@ fn hybrid_search_finds_by_meaning_what_bm25_misses() {
         .unwrap();
     assert_eq!(report.embedded, report.chunks);
     let query = SearchQuery::new(PROJECT, "bondir");
-    assert!(aidp_memory::Bm25Retriever::new(&store, None)
+    assert!(aidp_memory::retriever::Bm25Retriever::new(&store, None)
         .search(&query)
         .unwrap()
         .is_empty());

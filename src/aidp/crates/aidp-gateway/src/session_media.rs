@@ -1,10 +1,10 @@
 //! Files a session route serves: images, audio and video inline, any safe file as a download.
 
 use crate::models::constants::session_media::*;
-use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT};
 use crate::models::static_file::StaticFile;
-use crate::session_images::{guard_path, image_mime, Refusal, MAX_IMAGE_BYTES};
 use crate::session_text_files::is_denied_name;
+use aidp_gateway_base::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT};
+use aidp_gateway_sessions::session_images::{guard_path, image_mime, Refusal, MAX_IMAGE_BYTES};
 use std::path::{Path, PathBuf};
 
 /// The byte span a `Range` header asks for, inclusive on both ends.

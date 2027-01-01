@@ -21,6 +21,7 @@ use crate::models::enums::state_label::StateLabel;
 use crate::models::github_issue::GithubIssue;
 use crate::models::github_meta::GithubMeta;
 use crate::models::github_port::GithubPort;
+use crate::models::new_bug::NewBug;
 use crate::store::TicketStore;
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
@@ -165,15 +166,6 @@ struct ParentBugs {
     open: Option<(u64, String)>,
 }
 
-/// What the bug issue to raise says, and under which parent.
-struct NewBug<'a> {
-    parent_key: &'a str,
-    base: &'a str,
-    summary: &'a str,
-    written: &'a str,
-    report: &'a str,
-}
-
 /// Route family a bug inherits from its parent: `code` unless it is `art` or `map`.
 fn route_family(route: Option<&str>) -> BudgetRoute {
     match route.and_then(BudgetRoute::from_label) {
@@ -196,13 +188,9 @@ fn is_bug(labels: &[String]) -> bool {
 pub fn create(
     store: &TicketStore,
     port: &dyn GithubPort,
-    parent_key: &str,
-    base: &str,
-    summary: &str,
-    written: &str,
-    report: &str,
+    bug: &NewBug<'_>,
 ) -> anyhow::Result<BugOutcome> {
-    create_allowing(store, port, parent_key, base, summary, written, report, 0)
+    create_allowing(store, port, bug, 0)
 }
 
 /// The re-arm recorded in the frontmatter extras of a parent's note, if any.
@@ -214,17 +202,15 @@ fn rearm_of(extra: &serde_yaml::Mapping) -> Option<BugRearm> {
 
 /// [`create`] with `extra_bugs` bugs allowed past the cap: the doctor's one more bug for a cause it
 /// proved. Bugs forgiven by a re-arm do not count.
-#[allow(clippy::too_many_arguments)]
 pub fn create_allowing(
     store: &TicketStore,
     port: &dyn GithubPort,
-    parent_key: &str,
-    base: &str,
-    summary: &str,
-    written: &str,
-    report: &str,
+    bug: &NewBug<'_>,
     extra_bugs: usize,
 ) -> anyhow::Result<BugOutcome> {
+    let NewBug {
+        parent_key, base, ..
+    } = *bug;
     let (parent, meta) = github_of(store, parent_key)?;
     let ParentBugs { count, open } = bugs_of_parent(store, port, parent_key, &meta)?;
     let cfg = &store.config().github;
@@ -253,14 +239,7 @@ pub fn create_allowing(
         });
     }
 
-    let bug = NewBug {
-        parent_key,
-        base,
-        summary,
-        written,
-        report,
-    };
-    raise_bug(store, port, &parent, &meta, &bug, count)
+    raise_bug(store, port, &parent, &meta, bug, count)
 }
 
 /// The bugs `parent_key` holds, on GitHub and in the store, the forgiven closed ones left out.

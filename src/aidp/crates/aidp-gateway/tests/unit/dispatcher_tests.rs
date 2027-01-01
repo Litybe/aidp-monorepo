@@ -1,8 +1,8 @@
 use super::*;
-use crate::models::enums::SessionStatus;
-use crate::queue::QueuedLaunch;
-use crate::sessions::SessionRecord;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const TEST_PAUSE_ACTOR: &str = "tester";
 const PAUSED_STATE_KEY: &str = "paused";
@@ -17,9 +17,9 @@ const AT_KEY: &str = "at";
 /// so a test that launches a session sees it running without depending
 /// on a real `claude` on the host PATH.
 /// Hold both returned values for the whole test.
-fn stub_claude_bin() -> (tempfile::TempDir, aidp_testkit::EnvGuard) {
+fn stub_claude_bin() -> (tempfile::TempDir, aidp_testkit::env_guard::EnvGuard) {
     let (dir, bin) = stub_claude_script();
-    let guard = aidp_testkit::EnvGuard::with(&[
+    let guard = aidp_testkit::env_guard::EnvGuard::with(&[
         ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
         ("AIDP_VAULT", Some("off")),
     ]);
@@ -150,7 +150,7 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     let dispatcher = Dispatcher {
         vault_root: None,
@@ -406,11 +406,11 @@ fn rate_limit_snapshot(
     status: &str,
     five_hour_utilization: f64,
     resets_in_secs: i64,
-) -> crate::sessions::RateLimitInfo {
-    crate::sessions::RateLimitInfo {
+) -> aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
+    aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
         status: status.to_string(),
         is_using_overage: false,
-        five_hour: Some(crate::sessions::RateLimitWindow {
+        five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
             utilization: five_hour_utilization,
             resets_at: now_ms() / 1000 + resets_in_secs,
         }),
@@ -435,7 +435,7 @@ fn rate_limit_snapshot(
 /// as long as they are needed.
 fn dispatcher_with_snapshot(
     tag: &str,
-    snapshot: Option<crate::sessions::RateLimitInfo>,
+    snapshot: Option<aidp_gateway_base::models::rate_limit_info::RateLimitInfo>,
 ) -> (Dispatcher, Arc<Bus>, TempWorkspace, TempWorkspace) {
     let vault_ws = TempWorkspace::new(&format!("dispatcher-budget-vault-{tag}"));
     let state_ws = TempWorkspace::new(&format!("dispatcher-budget-state-{tag}"));
@@ -443,7 +443,7 @@ fn dispatcher_with_snapshot(
     let state_dir = state_ws.path();
 
     if let Some(info) = &snapshot {
-        crate::usage::append_rate_limit(state_dir, info);
+        aidp_gateway_sessions::usage::append_rate_limit(state_dir, info);
     }
 
     let bus = Arc::new(Bus::new());
@@ -452,7 +452,7 @@ fn dispatcher_with_snapshot(
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
 
     let d = Dispatcher {
@@ -683,7 +683,7 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 
     assert!(outcome);
     let config_text =
-        std::fs::read_to_string(aidp_tickets::config::config_file(vault_ws.path()).unwrap())
+        std::fs::read_to_string(aidp_tickets::state_access::config_file(vault_ws.path()).unwrap())
             .unwrap();
     assert!(
         config_text.contains(PAUSED_CONFIG_LINE),
@@ -731,7 +731,7 @@ fn set_paused_waits_for_a_settings_write_of_config_yaml() {
 #[test]
 fn set_paused_keeps_the_comments_of_config_yaml() {
     let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-comments", None);
-    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
+    let path = aidp_tickets::state_access::config_file(vault_ws.path()).unwrap();
     let original = "# header comment kept
 dispatcher:
   # why paused
@@ -758,7 +758,7 @@ dispatcher:
 #[test]
 fn set_paused_refuses_an_invalid_config_and_leaves_the_file_untouched() {
     let (d, bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-invalid", None);
-    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
+    let path = aidp_tickets::state_access::config_file(vault_ws.path()).unwrap();
     let broken = b"\xEF\xBB\xBFdispatcher:\n  paused: [unclosed\n";
     std::fs::write(&path, broken).unwrap();
 
@@ -902,7 +902,7 @@ fn dispatcher_waiting_with_template(
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::HeldAgentRunner::default()),
+        Arc::new(aidp_testkit::held_agent_runner::HeldAgentRunner::default()),
     );
 
     let state = DispatcherState {
@@ -1458,15 +1458,15 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
 }
 
 mod run_correlation {
-    use crate::bus::Bus;
     use crate::dispatcher::Dispatcher;
-    use crate::projects::Projects;
-    use crate::runs::resolve_run;
-    use crate::sessions::SessionManager;
     use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+    use aidp_gateway_base::bus::Bus;
+    use aidp_gateway_sessions::projects::Projects;
+    use aidp_gateway_sessions::runs::resolve_run;
+    use aidp_gateway_sessions::sessions::SessionManager;
     use aidp_testkit::shared_logs::{install_shared_subscriber, shared_log_lines};
     use aidp_testkit::wait::wait_for;
-    use aidp_testkit::{EnvGuard, TempWorkspace};
+    use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
     use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
     use aidp_tickets::store::TicketStore;
     use serde_json::{json, Value};
@@ -1750,7 +1750,7 @@ const STATE_DB_PREFIX: &str = "state.db";
 fn files_stamps(
     dir: &Path,
 ) -> std::collections::BTreeMap<String, (u64, Option<std::time::SystemTime>)> {
-    let mut stamps = aidp_testkit::tree_stamps(dir);
+    let mut stamps = aidp_testkit::snapshot_tree::tree_stamps(dir);
     stamps.retain(|name, _| !name.starts_with(STATE_DB_PREFIX));
     stamps
 }
@@ -1759,8 +1759,11 @@ fn files_stamps(
 fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
     let (dispatcher, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("idle-tick", None);
     dispatcher.tick("warm-up");
-    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
-    let sessions = aidp_state::StateDb::shared(&aidp_state::db_path(state_ws.path())).unwrap();
+    let tickets = aidp_state::vault_binding::resolve_for_vault(vault_ws.path())
+        .unwrap()
+        .0;
+    let sessions =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(state_ws.path())).unwrap();
     let files_before = (
         files_stamps(vault_ws.path()),
         files_stamps(vault_ws.state_dir()),
@@ -1793,7 +1796,9 @@ fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
 fn a_plan_built_from_a_shared_in_progress_list_does_not_read_it_again() {
     let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("shared-list", None);
     let store = TicketStore::open(vault_ws.path()).unwrap();
-    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
+    let tickets = aidp_state::vault_binding::resolve_for_vault(vault_ws.path())
+        .unwrap()
+        .0;
     dispatcher.build_plan(&store, None);
 
     let before = tickets.io_counts();
@@ -1880,8 +1885,8 @@ const QUEUE_PAUSED_CEILING_TWO: &str =
 fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
     let previous = aidp_core::settings::current();
     let (mut d, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("queue-pause", None);
-    let provider = Arc::new(aidp_testkit::fake_provider::FakeProvider::new(
-        aidp_testkit::fake_provider_script::FakeScript::new()
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(
+        aidp_testkit::models::fake_script::FakeScript::new()
             .delay(QUEUE_TEST_HOLD)
             .exit_code(0),
     ));
@@ -1889,7 +1894,7 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
         state_ws.path(),
         d.bus.clone(),
         d.projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .with_provider(QUEUE_TEST_PROVIDER, provider)
     .with_providers_config(aidp_agents::ProvidersConfig {
@@ -1903,7 +1908,7 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
         std::fs::create_dir_all(&dir).unwrap();
         let project = d.projects.add(dir.to_str().unwrap());
         d.sessions
-            .start(crate::sessions::StartRequest {
+            .start(aidp_gateway_base::models::start_request::StartRequest {
                 project_id: project.id,
                 engine: Some("prompt".to_string()),
                 prompt: Some("hello".to_string()),
@@ -1911,8 +1916,14 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
             })
             .unwrap()
     };
-    assert!(matches!(launch("one"), crate::sessions::Launch::Started(_)));
-    assert!(matches!(launch("two"), crate::sessions::Launch::Queued(_)));
+    assert!(matches!(
+        launch("one"),
+        aidp_gateway_base::models::launch::Launch::Started(_)
+    ));
+    assert!(matches!(
+        launch("two"),
+        aidp_gateway_base::models::launch::Launch::Queued(_)
+    ));
     assert_eq!(d.sessions.queue_depth(), 1);
 
     aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_TWO);
@@ -1950,9 +1961,14 @@ impl aidp_agents::AgentProvider for StubSubscriptionProvider {
 
     fn start(
         &self,
-        _spec: aidp_agents::AgentSpec,
-    ) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
-        Err(aidp_agents::AgentError::Config("stub provider".to_string()))
+        _spec: aidp_agents::models::agent_spec::AgentSpec,
+    ) -> Result<
+        aidp_agents::models::agent_handle::AgentHandle,
+        aidp_agents::models::enums::agent_error::AgentError,
+    > {
+        Err(aidp_agents::models::enums::agent_error::AgentError::Config(
+            "stub provider".to_string(),
+        ))
     }
 }
 
@@ -1993,7 +2009,7 @@ fn multi_provider_dispatcher(
         state_ws.path(),
         bus.clone(),
         d.projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .with_providers_config(config.clone())
     .with_provider(
@@ -2020,11 +2036,11 @@ fn sample_anthropic_quota(used_5h: f64, reset_in_secs: i64) -> aidp_agents::Prov
         runner: aidp_agents::ProviderRunner::Hermes,
         report: aidp_agents::QuotaReport {
             subscription: Some(aidp_agents::QuotaSubscription {
-                five_hour: Some(aidp_agents::RateLimitWindow {
+                five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                     utilization: used_5h,
                     resets_at,
                 }),
-                seven_day: Some(aidp_agents::RateLimitWindow {
+                seven_day: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                     utilization: 0.25,
                     resets_at: resets_at + 86_400,
                 }),
@@ -2306,8 +2322,8 @@ fn a_forced_start_during_pause_does_not_count_a_bug_in_the_dev_slots() {
 }
 
 /// No vault, so a launch stays in the checkout; the sessions' `claude` is held in memory.
-fn vault_off() -> aidp_testkit::EnvGuard {
-    aidp_testkit::EnvGuard::set("AIDP_VAULT", "off")
+fn vault_off() -> aidp_testkit::env_guard::EnvGuard {
+    aidp_testkit::env_guard::EnvGuard::set("AIDP_VAULT", "off")
 }
 
 /// A ticket in progress naming `named`, beside a live dispatcher session started for it.

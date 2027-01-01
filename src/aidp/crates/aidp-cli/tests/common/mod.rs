@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use aidp_testkit::exit_status::exit_status;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -201,8 +201,8 @@ pub fn workspace() -> TempWorkspace {
 /// default one under its HOME, so a test seeds and reads what the child sees.
 pub fn bind_child_state(ws: &TempWorkspace, root: &std::path::Path) {
     let state = ws.child("home").join(".aidp").join("gateway");
-    if let Ok(database) = aidp_state::StateDb::shared(&aidp_state::db_path(&state)) {
-        aidp_state::bind_vault(root, database);
+    if let Ok(database) = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&state)) {
+        aidp_state::vault_binding::bind_vault(root, database);
     }
 }
 
@@ -231,7 +231,7 @@ pub fn aidp(ws: &TempWorkspace) -> AidpCall {
     // Build the in-process call
     let mut cmd = AidpCall::new();
     cmd.current_dir(ws.path());
-    cmd.git(Box::new(aidp_testkit::FakeGit::new()));
+    cmd.git(Box::new(aidp_testkit::fake_git::FakeGit::new()));
     for name in aidp_testkit::hermetic::inherited_aidp_variables() {
         cmd.env_remove(name);
     }
@@ -285,7 +285,7 @@ pub fn aidp(ws: &TempWorkspace) -> AidpCall {
 
 /// Normalize command output to make it portable between Windows and Linux.
 ///
-/// This function calls `aidp_testkit::normalize()` to replace workspace paths,
+/// This function calls `aidp_testkit::normalize::normalize()` to replace workspace paths,
 /// run IDs, and backslashes, then normalizes the binary name token so that
 /// both `aidp.exe` and `aidp` variants resolve to `<BIN>`.
 ///
@@ -294,7 +294,7 @@ pub fn aidp(ws: &TempWorkspace) -> AidpCall {
 /// binary prints `Usage: aidp.exe ...` on Windows and `Usage: aidp ...` on Linux.
 pub fn normalize_output(raw: &str, ws: &TempWorkspace) -> String {
     // First apply the testkit's standard normalization
-    let normalized = aidp_testkit::normalize(raw, ws);
+    let normalized = aidp_testkit::normalize::normalize(raw, ws);
 
     // Then normalize the binary name token
     normalize_binary_name(&normalized)
@@ -687,9 +687,9 @@ pub fn gateway_dir(ws: &TempWorkspace) -> PathBuf {
 
 /// The ticket store of `ws`'s vault, on the database the `aidp` child uses.
 pub fn ticket_store(ws: &TempWorkspace) -> aidp_tickets::store::TicketStore {
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&gateway_dir(ws)))
+    let database = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&gateway_dir(ws)))
         .expect("open the state database");
-    aidp_state::bind_vault(&ws.child("vault"), database.clone());
+    aidp_state::vault_binding::bind_vault(&ws.child("vault"), database.clone());
     aidp_tickets::store::TicketStore::open_with(&ws.child("vault"), database)
         .expect("open the ticket store")
 }
@@ -753,7 +753,7 @@ pub fn run_gh(
 }
 
 /// Runs one fake `git` command in `dir`, which must succeed.
-pub fn git_in(fake: &aidp_testkit::FakeGit, dir: &Path, args: &[&str]) {
+pub fn git_in(fake: &aidp_testkit::fake_git::FakeGit, dir: &Path, args: &[&str]) {
     fake.run(dir, args)
         .unwrap_or_else(|err| panic!("fake git {args:?} failed in {dir:?}: {err}"));
 }

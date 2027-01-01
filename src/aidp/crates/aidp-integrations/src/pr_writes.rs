@@ -240,5 +240,5 @@ pub fn comment_author(
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_writes_tests.rs"]
+#[path = "../tests/unit/pr_writes_tests.rs"]
 mod pr_writes_tests;

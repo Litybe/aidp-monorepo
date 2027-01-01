@@ -1,5 +1,14 @@
 use super::*;
 use crate::models::enums::StepReason;
+use crate::FlowDef;
+use crate::FlowError;
+use crate::FlowState;
+use crate::FlowStatus;
+use crate::OnError;
+use crate::Step;
+use crate::StepKind;
+use crate::StepState;
+use crate::StepStatus;
 use serde_json::json;
 
 const BASIC: &str = include_str!("../fixtures/basic.yaml");
@@ -120,7 +129,7 @@ fn all_steps_walks_the_blocks_and_the_loop_bodies() {
 
 #[test]
 fn an_effect_id_splits_back_into_the_parts_it_was_built_from() {
-    let id = crate::effect_id("ci@dev/check", 2, "run_action");
+    let id = crate::machine::effect_id("ci@dev/check", 2, "run_action");
     assert_eq!(id, "ci@dev/check:2:run_action");
     assert_eq!(
         crate::models::EffectId::parse(&id),

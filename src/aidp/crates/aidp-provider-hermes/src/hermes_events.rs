@@ -2,7 +2,7 @@
 //! Checked against Hermes Agent 0.23.5: `init` carries no session id, the `result` carries it.
 
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 use aidp_provider_stdio::models::enums::exit_turn::ExitTurn;
 use aidp_provider_stdio::models::reply_state::ReplyState;
 use aidp_provider_stdio::turn_events::{turn_ended, with_detail};

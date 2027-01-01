@@ -1,5 +1,5 @@
 use crate::models::enums::open_label::OpenLabel;
-use crate::models::enums::{Domain, ProposalAction};
+use crate::models::enums::{domain::Domain, proposal_action::ProposalAction};
 use serde::{Deserialize, Serialize};
 
 /// One note waiting for review in the inbox.

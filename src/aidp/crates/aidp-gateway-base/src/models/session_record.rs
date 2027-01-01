@@ -1,6 +1,12 @@
-use super::{AgentTask, ContextUsage, Origin, PendingQuestion, TokenTotals, Workspace};
 use crate::models::constants::engine::ENGINE_PROMPT;
-use crate::models::enums::{OriginKind, SessionKind, SessionStatus};
+use crate::models::enums::{
+    origin_kind::OriginKind, session_kind::SessionKind, session_status::SessionStatus,
+};
+use crate::models::{
+    context_usage::ContextUsage, origin::Origin, pending_question::PendingQuestion,
+    token_totals::TokenTotals, workspace::Workspace,
+};
+use aidp_agents::AgentTask;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

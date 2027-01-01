@@ -5,11 +5,11 @@
 //! string values rewritten. Everything runs in one transaction.
 
 use crate::models::state_rebind_report::StateRebindReport;
+use aidp_state::db::StateDb;
 use aidp_state::meta::{meta_get, meta_set};
+use aidp_state::models::constants::plain_path::META_VAULT_ROOT;
 use aidp_state::models::enums::rewrite_mode::RewriteMode;
 use aidp_state::path_rewrite::rewrite_stored_paths;
-use aidp_state::StateDb;
-use aidp_tickets::models::constants::state_keys::META_VAULT_ROOT;
 use aidp_util::paths::{path_under, plain_path_str, repair_stored_path, trim_separators};
 use anyhow::bail;
 use rusqlite::Connection;

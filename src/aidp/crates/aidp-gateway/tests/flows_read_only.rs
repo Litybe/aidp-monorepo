@@ -2,7 +2,7 @@
 
 use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
 use std::net::TcpListener;
 use std::path::PathBuf;

@@ -4,8 +4,12 @@ use crate::mcp_hub_store::{server_denied, server_restricted};
 use crate::models::constants::mcp_hub::*;
 use crate::models::mcp_session_choice::McpSessionChoice;
 use crate::rag_mcp::aidp_stdio_server;
-use crate::sessions::StartRequest;
-use aidp_agents::{McpConfiguration, McpServerConfig, PermissionMode};
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
+use aidp_agents::{
+    models::{enums::permission_mode::PermissionMode, mcp_configuration::McpConfiguration},
+    McpServerConfig,
+};
+use aidp_gateway_base::models::start_request::StartRequest;
 use std::collections::BTreeMap;
 use std::path::Path;
 

@@ -1,4 +1,5 @@
-use super::{classify_core, ExitStatus, RunError, ScopeError, TypedExit};
+use super::{classify_core, RunError, ScopeError};
+use crate::{models::enums::exit_status::ExitStatus, TypedExit};
 
 #[test]
 fn classify_core_maps_not_found() {

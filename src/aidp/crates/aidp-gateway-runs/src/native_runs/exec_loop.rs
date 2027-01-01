@@ -11,12 +11,10 @@ use super::task_isolation::{self, IsolatedTask};
 use super::{
     NativeDeps, EVENT_RUN_ENDED, EVENT_RUN_STAGE_CHANGED, EVENT_RUN_STARTED, EVENT_RUN_WAITING_GATE,
 };
-use crate::models::constants::general_settings::DEFAULT_MAX_PARALLEL;
 use crate::models::constants::plan_task_prompt::SERIALIZED_HEADING;
 use crate::models::enums::apply_verdict::ApplyVerdict;
 use crate::models::enums::gate_state::GateState;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::session_outcome::SessionOutcome;
 use crate::models::enums::task_tree::TaskTree;
 use crate::models::enums::RunMachineEvent;
@@ -31,20 +29,32 @@ use crate::models::task_outcome::TaskOutcome;
 use crate::models::task_worktree::TaskWorktree;
 use crate::models::task_write_baseline::TaskWriteBaseline;
 use aidp_core::exec_plan::refs::parse_stage_signal;
-use aidp_core::exec_plan::{
-    compile_exec_plan, ContractFlag, FanoutItems, PassEnd, SkipReason, StageSpec, Step,
-};
 use aidp_core::expr;
 use aidp_core::findings::{self, MergeInput};
+use aidp_core::models::enums::envelope_status::EnvelopeStatus;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::enums::task_kind::TaskKind;
 use aidp_core::models::enums::{AgentRole, ItemFailurePolicy};
-use aidp_core::pipeline::{self, Pipeline, Settings};
+use aidp_core::models::workflow_emit::DiskPlanSource;
 use aidp_core::plan::{self, Schedule, ScheduledTask, Serialization, TaskStatus};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::run::row::{is_row_of, row_name, split_row};
-use aidp_core::run::EnvelopeStatus;
-use aidp_core::workflow_emit::DiskPlanSource;
+use aidp_core::{
+    exec_plan::compile_exec_plan,
+    models::{
+        enums::{
+            contract_flag::ContractFlag, fanout_items::FanoutItems, pass_end::PassEnd,
+            skip_reason::SkipReason, step::Step,
+        },
+        stage_spec::StageSpec,
+    },
+};
+use aidp_core::{
+    models::pipeline::{Pipeline, Settings},
+    pipeline,
+};
+use aidp_gateway_base::models::constants::general_settings::DEFAULT_MAX_PARALLEL;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
 use aidp_util::sync::{lock, recover};
 use serde_json::Value;
 use std::path::Path;
@@ -127,8 +137,10 @@ pub fn max_parallel(settings: &Settings) -> usize {
         .max_parallel()
         .map_or_else(
             || {
-                crate::general_settings::max_parallel(&crate::general_settings::stored())
-                    .unwrap_or(DEFAULT_MAX_PARALLEL as usize)
+                aidp_gateway_sessions::general_settings::max_parallel(
+                    &aidp_gateway_sessions::general_settings::stored(),
+                )
+                .unwrap_or(DEFAULT_MAX_PARALLEL as usize)
             },
             |count| count as usize,
         )
@@ -324,7 +336,7 @@ pub fn run_bounded<T: Sync>(
                 let Some(item) = items.get(index) else {
                     break;
                 };
-                let result = crate::threads::guarded(what, || run(item))
+                let result = aidp_gateway_base::threads::guarded(what, || run(item))
                     .unwrap_or_else(|| Err(anyhow::anyhow!("a {what} thread panicked")));
                 if stops(&result) {
                     stopped.store(true, Ordering::SeqCst);
@@ -1737,7 +1749,7 @@ impl RunExec {
             let row = stage.and_then(|name| view.stage(name));
             NativeRunEvent {
                 run_id: view.run_id.clone(),
-                ticket_key: crate::runs::ticket_key_of_run_dir(&view.run_dir),
+                ticket_key: aidp_gateway_sessions::runs::ticket_key_of_run_dir(&view.run_dir),
                 template_id: view.template_id.clone(),
                 status: view.status,
                 stage: stage.map(str::to_string),

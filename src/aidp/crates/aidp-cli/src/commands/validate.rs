@@ -4,7 +4,7 @@ use crate::models::pipeline_validation_failure::PipelineValidationFailure;
 use crate::models::validate_all_summary::ValidateAllSummary;
 use crate::pipelines::{discover_pipelines, resolve_pipeline_ref, validate_pipeline_file};
 use aidp_agents::ProvidersConfig;
-use aidp_core::pipeline::Pipeline;
+use aidp_core::models::pipeline::Pipeline;
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 
