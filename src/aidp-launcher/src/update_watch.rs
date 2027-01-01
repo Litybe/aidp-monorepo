@@ -7,17 +7,19 @@ use crate::graceful;
 use crate::jobs::{log, Msg, Tx};
 use crate::services::{lock, Kind, Services};
 use crate::swap::{self, Undo};
+use aidp_api_types::models::constants::update_package::{
+    APPLY_FILE, LAST_ERROR_FILE, MANIFEST_FILE, UPDATES_DIR,
+};
+use aidp_api_types::models::enums::package_error::PackageError;
+use aidp_api_types::update_package::{parse_manifest, verify_files};
 use aidp_api_types::{UpdateApplyFile, UpdateWhen};
+use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const UPDATES_DIR: &str = "updates";
-const APPLY_FILE: &str = "apply.json";
-const LAST_ERROR_FILE: &str = "last-error.json";
 const AIDP_EXE: &str = "aidp.exe";
 const DESK_EXE: &str = "aidp-desk.exe";
 const LAUNCHER_EXE: &str = "aidp-launcher.exe";
@@ -29,7 +31,6 @@ const HEALTH_STEP: Duration = Duration::from_secs(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const INTERRUPTED: &str =
     "mise à jour interrompue (le launcher s'est arrêté pendant l'installation)";
-const MANIFEST_FILE: &str = "manifest.json";
 const OUTSIDE_UPDATES: &str = "le paquet est hors du dossier des mises à jour";
 const VERSION_DIFFERS: &str = "version différente de la demande";
 const UNSAFE_PATH: &str = "chemin du manifest hors du paquet";
@@ -91,17 +92,14 @@ pub fn read_apply(updates: &Path) -> Option<UpdateApplyFile> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
 
-#[derive(Deserialize)]
-struct Manifest {
-    version: String,
-    files: Vec<ManifestFile>,
-}
-
-#[derive(Deserialize)]
-struct ManifestFile {
-    path: String,
-    sha256: String,
-    size: u64,
+fn package_error(error: PackageError) -> String {
+    match error {
+        PackageError::Manifest(error) => format!("{MANIFEST_FILE}: {error}"),
+        PackageError::UnsafePath(path) => format!("{UNSAFE_PATH}: {path}"),
+        PackageError::Unreadable { path, source } => format!("{path}: {source}"),
+        PackageError::Size { path, .. } => format!("{path}: {SIZE_DIFFERS}"),
+        PackageError::Sha(path) => format!("{path}: {SHA_DIFFERS}"),
+    }
 }
 
 /// The package folder of `apply`, only when it lies under `updates` and its manifest (version,
@@ -116,28 +114,11 @@ pub fn checked_package(updates: &Path, apply: &UpdateApplyFile) -> Result<PathBu
     }
     let text = std::fs::read_to_string(package.join(MANIFEST_FILE))
         .map_err(|error| format!("{MANIFEST_FILE}: {error}"))?;
-    let manifest: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|error| format!("{MANIFEST_FILE}: {error}"))?;
+    let manifest = parse_manifest(&text).map_err(package_error)?;
     if manifest.version != apply.version {
         return Err(format!("{MANIFEST_FILE}: {VERSION_DIFFERS}"));
     }
-    for file in &manifest.files {
-        let relative = Path::new(&file.path);
-        if !relative
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
-        {
-            return Err(format!("{UNSAFE_PATH}: {}", file.path));
-        }
-        let bytes = std::fs::read(package.join(relative))
-            .map_err(|error| format!("{}: {error}", file.path))?;
-        if bytes.len() as u64 != file.size {
-            return Err(format!("{}: {SIZE_DIFFERS}", file.path));
-        }
-        if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&file.sha256) {
-            return Err(format!("{}: {SHA_DIFFERS}", file.path));
-        }
-    }
+    verify_files(&package, &manifest).map_err(package_error)?;
     Ok(package)
 }
 
@@ -196,8 +177,7 @@ pub fn changes(package: &Path, cfg: &Config) -> Changes {
 
 fn daemon_update(cfg: &Config) -> Option<DaemonUpdate> {
     let port = graceful::port_of(&cfg.daemon_url)?;
-    let mut call =
-        ureq::get(&format!("http://127.0.0.1:{port}/api/update")).timeout(REQUEST_TIMEOUT);
+    let mut call = ureq::get(&loopback_url(port, UPDATE_PATH)).timeout(REQUEST_TIMEOUT);
     let token = cfg
         .lan_access
         .then(|| {
@@ -207,7 +187,7 @@ fn daemon_update(cfg: &Config) -> Option<DaemonUpdate> {
         })
         .flatten();
     if let Some(token) = &token {
-        call = call.set(graceful::TOKEN_HEADER, token);
+        call = call.set(TOKEN_HEADER, token);
     }
     let text = call.call().ok()?.into_string().ok()?;
     serde_json::from_str(&text).ok()
@@ -467,6 +447,8 @@ mod tests {
     fn idle_keeps_waiting_for_a_running_daemon_that_does_not_answer() {
         assert!(!ready_to_apply(UpdateWhen::Idle, None, true));
     }
+
+    use sha2::{Digest, Sha256};
 
     const FILE_BODY: &[u8] = b"binary";
 

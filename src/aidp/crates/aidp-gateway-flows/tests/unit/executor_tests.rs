@@ -2,7 +2,7 @@
 //! A restart is a second engine over the same directories and sessions.
 
 use crate::bus::Bus;
-use crate::flows::executor::{ascii_json, ticket_status_of, Executor, Ports};
+use crate::flows::executor::{ticket_status_of, Executor, Ports};
 use crate::flows::lock::{workspace_key, LocalLock, WorkspaceLock};
 use crate::flows::recovery::resume_all;
 use crate::flows::registry::{
@@ -978,13 +978,6 @@ fn pipeline_step_explicit_false_stays_not_autonomous() {
 }
 
 #[test]
-fn ascii_json_escapes_astral_characters_as_surrogate_pairs() {
-    let text = ascii_json(&json!({ "emoji": "\u{1F600}" }));
-    assert!(text.is_ascii());
-    assert!(text.contains("\\ud83d\\ude00"));
-}
-
-#[test]
 fn it_second_start_for_the_same_ticket_conflicts_with_the_existing_run() {
     let harness = Harness::new("flows_single_run");
     let engine = harness.engine();
@@ -1135,7 +1128,7 @@ fn it_a_flow_ended_over_the_retention_keeps_its_row_and_refuses_further_events()
             .get(PURGE_KEY)
             .is_ok_and(|state| state.status == FlowStatus::Done && !state.def.steps.is_empty())
     });
-    assert!(!engine.executor().store().detail_purged(PURGE_KEY));
+    assert!(!engine.executor().store().detail_purged(PURGE_KEY).unwrap());
 }
 
 #[test]
@@ -1504,7 +1497,8 @@ fn it_state_is_written_before_effects_and_list_filters_by_status() {
         .join("LOC-19");
     wait_for("state and journal rows", || {
         let store = engine.executor().store();
-        store.load_state(REPO, "LOC-19").is_some() && !store.read_journal(REPO, "LOC-19").is_empty()
+        store.load_state(REPO, "LOC-19").is_some()
+            && !store.read_journal(REPO, "LOC-19").unwrap().is_empty()
     });
     assert!(!ticket_dir.join("flow/state.json").exists());
     assert!(!ticket_dir.join("flow/journal.jsonl").exists());

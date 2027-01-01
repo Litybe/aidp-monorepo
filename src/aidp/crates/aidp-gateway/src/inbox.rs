@@ -25,22 +25,7 @@ use crate::sessions::SessionRecord;
 const ATTENTION_URGENCY: u8 = 1;
 
 fn session_title(s: &SessionRecord) -> String {
-    if let Some(t) = &s.title {
-        if !t.is_empty() {
-            return t.clone();
-        }
-    }
-    if let Some(t) = &s.target {
-        if !t.is_empty() {
-            return t.clone();
-        }
-    }
-    if let Some(t) = &s.template_id {
-        if !t.is_empty() {
-            return t.clone();
-        }
-    }
-    s.id.clone()
+    s.display_title(None).unwrap_or(&s.id).to_string()
 }
 
 /// Subtract 24h from `now` (RFC-3339) and format back to RFC-3339. Returns

@@ -5,14 +5,16 @@
 use crate::models::constants::update::*;
 use crate::models::update_apply_request::UpdateApplyRequest;
 use crate::models::update_last_error::UpdateLastError;
-use crate::models::update_manifest::UpdateManifest;
+use crate::models::ApiError;
+use crate::path_segments::api_segments;
 use crate::update_source::ReleaseSource;
+use aidp_api_types::models::constants::update_package::*;
+use aidp_api_types::models::update_manifest::UpdateManifest;
+use aidp_api_types::update_package::{parse_manifest, verify_files};
 use aidp_api_types::{UpdateApplyFile, UpdateState, UpdateStatus, UpdateWhen};
-use aidp_util::hash::hex;
 use aidp_util::sync::lock;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
@@ -40,39 +42,11 @@ pub fn is_idle(running: usize, queued: usize) -> bool {
     running == 0 && queued == 0
 }
 
-fn sha256_hex(path: &Path) -> std::io::Result<String> {
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
-    Ok(hex(&hasher.finalize()))
-}
-
 /// Reads `manifest.json` of `dir` and checks every listed file exists with the listed size and sha256.
 pub fn verify_package(dir: &Path) -> anyhow::Result<UpdateManifest> {
     let text = aidp_util::text::read_text_file(dir.join(MANIFEST_FILE))?;
-    let manifest: UpdateManifest = serde_json::from_str(&text)?;
-    for file in &manifest.files {
-        let relative = Path::new(&file.path);
-        let safe = relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)));
-        anyhow::ensure!(safe, "{UNSAFE_PATH_MESSAGE}: {}", file.path);
-        let path = dir.join(relative);
-        let size = std::fs::metadata(&path)
-            .map_err(|error| anyhow::anyhow!("{}: {error}", file.path))?
-            .len();
-        anyhow::ensure!(
-            size == file.size,
-            "{}: size {size}, expected {}",
-            file.path,
-            file.size
-        );
-        let digest = sha256_hex(&path)?;
-        anyhow::ensure!(
-            digest.eq_ignore_ascii_case(&file.sha256),
-            "{}: sha256 mismatch",
-            file.path
-        );
-    }
+    let manifest = parse_manifest(&text)?;
+    verify_files(dir, &manifest)?;
     Ok(manifest)
 }
 
@@ -308,10 +282,6 @@ impl Updater {
     }
 }
 
-fn error_reply(status: u16, message: impl ToString) -> (u16, Value) {
-    (status, json!({ "error": message.to_string() }))
-}
-
 /// Answers `/api/update[...]`; `None` for any other route. The two POSTs accept loopback peers only.
 pub fn handle(
     app: &crate::http::App,
@@ -320,29 +290,26 @@ pub fn handle(
     body: &Value,
     peer: Option<std::net::IpAddr>,
 ) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let idle = || is_idle(app.sessions.running_count(), app.sessions.queue_depth());
     let status = |code: u16| (code, json!(app.updater.status(idle())));
     match (method, segments.as_slice()) {
         (Method::Get, [SEGMENT_UPDATE]) => Some(status(STATUS_OK)),
         (Method::Post, [SEGMENT_UPDATE, action @ (SEGMENT_DOWNLOAD | SEGMENT_APPLY)]) => {
             if !crate::http::shutdown_peer_allowed(peer) {
-                return Some(error_reply(STATUS_FORBIDDEN, NOT_LOOPBACK_MESSAGE));
+                return Some(ApiError::refused(STATUS_FORBIDDEN, NOT_LOOPBACK_MESSAGE));
             }
             if *action == SEGMENT_DOWNLOAD {
                 app.updater.spawn_refresh_if_stale(true);
                 return Some(status(STATUS_ACCEPTED));
             }
             let Ok(request) = serde_json::from_value::<UpdateApplyRequest>(body.clone()) else {
-                return Some(error_reply(STATUS_BAD_REQUEST, BAD_BODY_MESSAGE));
+                return Some(ApiError::refused(STATUS_BAD_REQUEST, BAD_BODY_MESSAGE));
             };
             Some(match app.updater.request_apply(request.when) {
                 Ok(()) => status(STATUS_OK),
-                Err(error) => error_reply(STATUS_CONFLICT, error),
+                Err(error) => ApiError::refused(STATUS_CONFLICT, error),
             })
         }
         _ => None,

@@ -37,9 +37,19 @@ pub(crate) fn configuration(
     environment: &[(String, String)],
     project: &str,
 ) -> Option<McpConfiguration> {
-    let binary = variable(environment, AIDP_BIN_ENV)?;
     let mut args: Vec<String> = SUBCOMMAND_ARGS.iter().map(|arg| arg.to_string()).collect();
     args.extend([PROJECT_FLAG.to_string(), project.to_string()]);
+    aidp_stdio_server(SERVER_NAME, args, environment)
+}
+
+/// The stdio server `name` running `aidp args`, pointed at the session's daemon; `None` without an
+/// aidp binary.
+pub(crate) fn aidp_stdio_server(
+    name: &str,
+    mut args: Vec<String>,
+    environment: &[(String, String)],
+) -> Option<McpConfiguration> {
+    let binary = variable(environment, AIDP_BIN_ENV)?;
     if let Some(url) = variable(environment, GATEWAY_URL_ENV) {
         args.extend([DAEMON_URL_FLAG.to_string(), url.to_string()]);
     }
@@ -49,7 +59,7 @@ pub(crate) fn configuration(
         .collect();
     Some(McpConfiguration {
         servers: vec![McpServerConfig {
-            name: SERVER_NAME.to_string(),
+            name: name.to_string(),
             transport: McpTransport::Stdio,
             url: None,
             headers: BTreeMap::new(),

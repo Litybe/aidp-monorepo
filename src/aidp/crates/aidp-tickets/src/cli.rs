@@ -2,7 +2,7 @@
 //! Each takes an open [`TicketStore`] and returns the value the verb reports.
 
 use crate::ledger::{self, Event};
-use crate::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
+use crate::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use crate::models::constants::cli::{
     APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, DEFAULT_CANCEL_REASON, DETAIL_PURGED_FIELD,
     ERRORS_FIELD, FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD, LEFT_FIELD,
@@ -10,16 +10,17 @@ use crate::models::constants::cli::{
     TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
 };
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
+use crate::models::local_ticket::LocalTicket;
 use crate::models::track::Track;
 use crate::note;
 use crate::plan;
 use crate::routing;
 use crate::store::{ListFilter, TicketStore};
+use crate::transition::transition;
 pub use aidp_core::render_value;
 use aidp_core::DomainError;
 pub use aidp_core::Format;
 pub use aidp_core::Format as Fmt;
-use chrono::Utc;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -109,56 +110,22 @@ pub fn new_ticket(store: &TicketStore, params: NewTicket) -> anyhow::Result<serd
     } = params;
     TicketStore::check_service(store.vault_root(), &service, allow_unknown_service)?;
 
-    let issue_type = issue_type.unwrap_or(IssueType::Task);
-    let priority = priority.unwrap_or(Priority::Medium);
-
-    let key = store.allocate_key()?;
-
-    let template = template.or_else(|| store.routing().template_for(&service).map(str::to_string));
-
-    let raw_body = read_body(&body, &key, &summary)?;
-    let body = note::normalise_body(&raw_body);
-
-    let now = Utc::now();
-    let mut ticket = Ticket {
-        key: key.clone(),
-        source: Source::Local,
-        r#type: issue_type,
-        summary,
-        status: Status::Todo,
-        priority,
-        priority_rank: 0,
+    let body = match body {
+        BodySource::Template => None,
+        source => Some(read_body(&source, "", &summary)?),
+    };
+    let draft = LocalTicket {
         service,
+        summary,
+        issue_type: issue_type.unwrap_or(IssueType::Task),
+        priority: priority.unwrap_or(Priority::Medium),
+        labels: labels.map(|s| split_csv(&s)).unwrap_or_default(),
         template,
         track,
-        labels: labels.map(|s| split_csv(&s)).unwrap_or_default(),
-        components: Vec::new(),
         epic,
-        assignee: None,
-        created: now,
-        updated: now,
-        github: None,
-        route: None,
-        flow: None,
-        milestone: None,
-        autopilot: Autopilot::default(),
-        tags: Vec::new(),
+        body,
     };
-
-    store.save(&mut ticket, &body, &serde_yaml::Mapping::new())?;
-
-    ledger::append(
-        store.vault_root(),
-        &Event {
-            ts: Utc::now(),
-            key: key.clone(),
-            from: None,
-            to: Status::Todo,
-            actor: Actor::Cli,
-            reason: None,
-            session_id: None,
-        },
-    );
+    let key = store.create_local(draft, Actor::Cli)?;
 
     Ok(serde_json::json!({ KEY_FIELD: key }))
 }
@@ -463,15 +430,7 @@ fn apply_unrouted_route(
     }
     ledger::append(
         store.vault_root(),
-        &Event {
-            ts: Utc::now(),
-            key: key.to_string(),
-            from: Some(from),
-            to: Status::Todo,
-            actor: Actor::Cli,
-            reason: None,
-            session_id: None,
-        },
+        &Event::new(key, Some(from), Status::Todo, Actor::Cli),
     );
 
     Ok(())
@@ -485,7 +444,7 @@ pub fn status(
     reason: Option<String>,
     force: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    transition(store, key, to, reason, Actor::Human, force)
+    human_transition(store, key, to, reason, force)
 }
 
 /// `cancel` is `status <KEY> cancelled` as a human, and always forces the transition.
@@ -496,46 +455,18 @@ pub fn cancel(
     reason: Option<String>,
 ) -> anyhow::Result<serde_json::Value> {
     let reason = reason.unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
-    transition(
-        store,
-        key,
-        Status::Cancelled,
-        Some(reason),
-        Actor::Human,
-        true,
-    )
+    human_transition(store, key, Status::Cancelled, Some(reason), true)
 }
 
-/// Guard, apply and journal one status transition.
-/// A refusal leaves the ticket and the journal untouched.
-fn transition(
+/// One human transition, reported as `{key, from, to}`.
+fn human_transition(
     store: &TicketStore,
     key: &str,
     to: Status,
     reason: Option<String>,
-    actor: Actor,
     force: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    let from = store.update(key, |ticket, _, _| {
-        let from = ticket.status;
-        model::guard(from, to, actor, force)?;
-        ticket.status = to;
-        Ok(from)
-    })?;
-
-    ledger::append(
-        store.vault_root(),
-        &Event {
-            ts: Utc::now(),
-            key: key.to_string(),
-            from: Some(from),
-            to,
-            actor,
-            reason,
-            session_id: None,
-        },
-    );
-
+    let from = transition(store, key, to, reason, Actor::Human, force)?;
     Ok(serde_json::json!({
         KEY_FIELD: key,
         FROM_FIELD: from.as_str(),

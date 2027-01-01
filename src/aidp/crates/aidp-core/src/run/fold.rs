@@ -1,7 +1,7 @@
 //! Pure fold of a Workflow result object into a run state.
 
 use super::{RunState, StageStatus};
-use crate::models::constants::skills::{PLAN_TASK_SEPARATOR, SIGNALS_KEY, SKILLS_NOT_LOADED_KEY};
+use crate::models::constants::skills::{SIGNALS_KEY, SKILLS_NOT_LOADED_KEY};
 use crate::models::constants::workflow_result::{
     DURATION_MS_KEY, FOLLOW_UPS_KEY, GUARD_FINDINGS_KEY, METRICS_KEY, OUTPUTS_KEY, RESULTS_KEY,
     STATUS_KEY, SUMMARY_KEY, TOKENS_USED_KEY,
@@ -9,6 +9,7 @@ use crate::models::constants::workflow_result::{
 use crate::models::enums::envelope_status::EnvelopeStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::plan::TaskStatus;
+use crate::run::row::row_name;
 use std::path::PathBuf;
 
 type ResultMap = serde_json::Map<String, serde_json::Value>;
@@ -105,7 +106,7 @@ fn fold_stage_outcomes(
 fn fold_plan_task_outcomes(state: &mut RunState, results: Option<&ResultMap>, finished: bool) {
     for sched in state.plan_schedules.values_mut() {
         for t in sched.tasks.iter_mut() {
-            let key = format!("{}#{}", sched.stage, t.id);
+            let key = row_name(&sched.stage, &t.id);
             let Some(env) = results.and_then(|m| m.get(&key)) else {
                 if finished && t.status == TaskStatus::Pending {
                     t.status = TaskStatus::Skipped;
@@ -193,7 +194,7 @@ fn missing_skills(
     stage_name: &str,
 ) -> Vec<String> {
     let mut missing = skills_from_envelope(env);
-    let prefix = format!("{stage_name}{PLAN_TASK_SEPARATOR}");
+    let prefix = row_name(stage_name, "");
     for (key, task_env) in results.into_iter().flatten() {
         let Some(task_id) = key.strip_prefix(&prefix) else {
             continue;

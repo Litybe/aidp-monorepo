@@ -15,10 +15,10 @@ use crate::models::constants::doctor::{
     HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP,
     HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_FILES,
     PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO, PARAM_RESOURCE, PARAM_STEP, PARAM_SUMMARY,
-    REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST, WORKTREES_DIR,
+    REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST,
 };
 use crate::models::constants::flow_actions::{
-    ACTION_GH_MERGE, PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
+    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
 };
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
@@ -27,8 +27,9 @@ use aidp_core::bounded_process::finish_within;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
-use aidp_flows::{ActionOutcome, StepKind, StepStatus};
+use aidp_flows::{ActionOutcome, StepStatus};
 use aidp_tickets::config::DoctorConfig;
+use aidp_util::repo_slug::RepoSlug;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -127,22 +128,10 @@ pub(super) fn retry_step(target: &ActionTarget<'_>) -> DoctorActionResult {
         return Refused(format!("`{step}` is not the current step of `{key}`"));
     }
     let definition = step_at_cursor(&state);
-    if definition
-        .as_ref()
-        .is_some_and(|definition| definition.kind == StepKind::Human)
-    {
-        return Refused(format!(
-            "`{step}` is a human step: the doctor never decides one"
-        ));
-    }
-    if definition
-        .as_ref()
-        .and_then(|definition| definition.use_.as_deref())
-        == Some(ACTION_GH_MERGE)
-    {
-        return Refused(format!(
-            "`{step}` merges a pull request: the doctor never merges"
-        ));
+    if let Some(definition) = &definition {
+        if let Err(reason) = preconditions::refuse_human_and_merge(definition, &step) {
+            return Refused(reason);
+        }
     }
     if state.steps.get(&step).map(|row| row.status) == Some(StepStatus::Running) {
         if let Err(error) = executor.reconcile(key) {
@@ -156,7 +145,7 @@ pub(super) fn retry_step(target: &ActionTarget<'_>) -> DoctorActionResult {
             return Failed(format!("`{step}` is still running after a reconcile"));
         }
         if after.current.as_deref() != Some(step.as_str())
-            || !matches!(status, Some(StepStatus::Failed | StepStatus::Escalated))
+            || !status.is_some_and(StepStatus::is_failed)
         {
             return Done(format!("reconciled `{key}`: `{step}` is {status:?} now"));
         }
@@ -282,17 +271,8 @@ fn update_pr_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
 
 /// Whether `value` is `owner/name` with only `[A-Za-z0-9._-]` and no leading `-`.
 pub(crate) fn is_repo_slug(value: &str) -> bool {
-    let mut parts = value.split('/');
-    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
-    };
-    [owner, name].iter().all(|part| {
-        !part.is_empty()
-            && !part.starts_with('-')
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    })
+    RepoSlug::parse(value)
+        .is_some_and(|slug| !slug.owner().starts_with('-') && !slug.name().starts_with('-'))
 }
 
 fn run_command(target: &ActionTarget<'_>, spec: &ProcessSpec) -> std::io::Result<i32> {
@@ -587,60 +567,33 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         }
     }
     let name = format!("{}-infra", crate::doctor::bundle_name(&candidate.id));
-    let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(&name);
-    let outcome = push_restoration(
-        target,
-        &clone,
-        &worktree,
-        &Restoration {
-            branch: &branch,
-            base: &base,
-            remote_tip: &remote_tip,
-            files: &wanted,
-        },
-    );
-    let _ = run_in(
-        target,
-        &clone,
-        "git",
-        &["worktree", "remove", "--force", &worktree.to_string_lossy()],
-    );
-    let _ = std::fs::remove_dir_all(&worktree);
-    outcome
+    let restoration = Restoration {
+        branch: &branch,
+        base: &base,
+        files: &wanted,
+    };
+    actions_git::in_temporary_worktree(target, &clone, &name, &remote_tip, None, |worktree| {
+        push_restoration(target, worktree, &restoration)
+    })
 }
 
 /// The branch to repair, the ref the files come from, and the files.
 struct Restoration<'a> {
     branch: &'a str,
     base: &'a str,
-    remote_tip: &'a str,
     files: &'a [String],
 }
 
 fn push_restoration(
     target: &ActionTarget<'_>,
-    clone: &Path,
     worktree: &Path,
     restoration: &Restoration<'_>,
 ) -> DoctorActionResult {
     let Restoration {
         branch,
         base,
-        remote_tip,
         files,
     } = restoration;
-    if let Some(parent) = worktree.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tree = worktree.to_string_lossy().to_string();
-    if let Err(error) = run_in(
-        target,
-        clone,
-        "git",
-        &["worktree", "add", "--detach", &tree, remote_tip],
-    ) {
-        return Failed(error);
-    }
     let mut checkout = vec!["checkout", base, "--"];
     checkout.extend(files.iter().map(String::as_str));
     if let Err(error) = run_in(target, worktree, "git", &checkout) {
@@ -668,13 +621,7 @@ fn push_restoration(
     if let Err(error) = committed {
         return Failed(error);
     }
-    let destination = format!("HEAD:refs/heads/{branch}");
-    if let Err(error) = run_in(
-        target,
-        worktree,
-        "git",
-        &["push", HARNESS_REMOTE, &destination],
-    ) {
+    if let Err(error) = actions_git::push_head(target, worktree, branch) {
         return Failed(error);
     }
     Done(format!(
@@ -877,50 +824,24 @@ fn open_harness_pr(target: &ActionTarget<'_>) -> DoctorActionResult {
     if let Err(reason) = actions_git::refuse_protected(&branch) {
         return Refused(reason);
     }
-    let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(&name);
     let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
-    let outcome = push_patch(target, &clone, &worktree, &branch, &base, &repo, patch);
-    // The temporary worktree never outlives the action.
-    let _ = run_in(
-        target,
-        &clone,
-        "git",
-        &["worktree", "remove", "--force", &worktree.to_string_lossy()],
-    );
-    let _ = std::fs::remove_dir_all(&worktree);
-    let _ = run_in(target, &clone, "git", &["branch", "-D", &branch]);
-    outcome
+    let fetch = ["fetch", HARNESS_REMOTE, HARNESS_BASE];
+    if let Err(error) = run_in(target, &clone, "git", &fetch) {
+        return Failed(error);
+    }
+    actions_git::in_temporary_worktree(target, &clone, &name, &base, Some(&branch), |worktree| {
+        push_patch(target, worktree, &branch, &base, &repo, patch)
+    })
 }
 
 fn push_patch(
     target: &ActionTarget<'_>,
-    clone: &Path,
     worktree: &Path,
     branch: &str,
     base: &str,
     repo: &str,
     patch: &str,
 ) -> DoctorActionResult {
-    if let Some(parent) = worktree.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tree = worktree.to_string_lossy().to_string();
-    if let Err(error) = run_in(
-        target,
-        clone,
-        "git",
-        &["fetch", HARNESS_REMOTE, HARNESS_BASE],
-    ) {
-        return Failed(error);
-    }
-    if let Err(error) = run_in(
-        target,
-        clone,
-        "git",
-        &["worktree", "add", "-b", branch, &tree, base],
-    ) {
-        return Failed(error);
-    }
     let patch_file = worktree.with_extension("patch");
     if std::fs::write(&patch_file, format!("{patch}\n")).is_err() {
         return Failed("the patch file was not written".to_string());

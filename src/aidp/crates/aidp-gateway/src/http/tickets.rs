@@ -6,6 +6,8 @@ use crate::models::ticket_terminal_response::TicketTerminalResponse;
 use aidp_tickets::models::constants::cli::DETAIL_PURGED_FIELD;
 use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
+use aidp_tickets::models::local_ticket::LocalTicket;
+use aidp_tickets::transition::transition;
 use aidp_tickets::Track;
 
 pub(super) const NO_PROJECT_MESSAGE_PREFIX: &str = "no project for service ";
@@ -111,12 +113,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 archived: false,
                 updated_since_ms: None,
             };
-            let names_finished = filter
-                .status
-                .iter()
-                .any(|status| matches!(status, Status::Done | Status::Cancelled));
-            let include_done =
-                qs(QUERY_INCLUDE_DONE).is_some_and(|v| aidp_util::env::is_enabled(&v));
+            let names_finished = filter.status.iter().any(|status| status.is_finished());
+            let include_done = flag_param(q, QUERY_INCLUDE_DONE, false);
             let mut tickets = if include_done || names_finished {
                 store.list(&filter)
             } else {
@@ -139,7 +137,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 source: qs(QUERY_SOURCE),
                 repo: qs("repo"),
                 limit: qs("limit").and_then(|v| v.parse().ok()),
-                dry_run: qs("dry_run").is_some_and(|v| aidp_util::env::is_enabled(&v)),
+                dry_run: flag_param(q, "dry_run", false),
             };
             match crate::ticket_sync::handle(&store, &request) {
                 Ok(report) => Reply::Json(STATUS_OK, report),
@@ -172,7 +170,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 ));
             };
             let project_dir = PathBuf::from(project.path);
-            let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+            let refresh = flag_param(q, QUERY_REFRESH, false);
             pr_reply(crate::prs::handle_ticket_pr_cached(
                 &app.pr_status,
                 &ticket,
@@ -244,9 +242,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
             let store = ticket_store_or_503!(app);
-            let request = match serde_json::from_value(body) {
+            let request = match parse_body(body) {
                 Ok(request) => request,
-                Err(e) => return Ok(err(STATUS_BAD_REQUEST, e)),
+                Err(error) => return Ok(api_err(error)),
             };
             match crate::ticket_links::put(&store, key, request) {
                 Ok(view) => Reply::Json(STATUS_OK, view),
@@ -383,9 +381,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 
         (Method::Post, ["tickets", key, "force"]) => {
             let store = ticket_store_or_503!(app);
-            let request: crate::models::TicketForceRequest = match serde_json::from_value(body) {
+            let request: crate::models::TicketForceRequest = match parse_body(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(api_err(error)),
             };
             match crate::ticket_force::force_ticket(
                 &store,
@@ -421,12 +419,7 @@ pub(super) fn ticket_worktree(app: &App, store: &TicketStore, ticket: &Ticket) -
         .map(|project| aidp_core::vault::repo_segment(Path::new(&project.path)))
         .unwrap_or_else(|| ticket.service.clone());
     let path = crate::worktrees::worktree_path(store.vault_root(), &repo, &ticket.key);
-    let exists = path.exists();
-    let modified = if exists {
-        crate::worktrees::modified_count(&*aidp_core::host_runner::current(), &path)
-    } else {
-        0
-    };
+    let (exists, modified) = crate::worktrees::state_of(&*aidp_core::host_runner::current(), &path);
     TicketWorktree {
         path: path.display().to_string(),
         branch: crate::worktrees::branch_for(&ticket.key),
@@ -459,7 +452,7 @@ pub(super) fn ticket_terminal(
             &ensured.workspace.path,
             &worktree_copy(app)?,
         )
-        .map_err(ensure_error)?;
+        .map_err(ApiError::from)?;
         return Ok(TicketTerminalResponse {
             path: ensured.workspace.path.display().to_string(),
             branch: crate::worktrees::branch_for(&ticket.key),
@@ -514,11 +507,7 @@ pub(super) fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::
         .map(str::parse::<Track>)
         .transpose()?;
 
-    let key = store.allocate_key()?;
-    let template = body["template"]
-        .as_str()
-        .map(str::to_string)
-        .or_else(|| store.routing().template_for(service).map(str::to_string));
+    let template = body["template"].as_str().map(str::to_string);
     let epic = body["epic"].as_str().map(str::to_string);
     let labels: Vec<String> = body["labels"]
         .as_array()
@@ -529,51 +518,18 @@ pub(super) fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::
         })
         .unwrap_or_default();
 
-    let raw_body = body["body"]
-        .as_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| note::default_body(&key, summary));
-    let ticket_body = note::normalise_body(&raw_body);
-
-    let now = SystemClock.now_utc();
-    let mut ticket = Ticket {
-        key: key.clone(),
-        source: Source::Local,
-        r#type: issue_type,
-        summary: summary.to_string(),
-        status: Status::Todo,
-        priority,
-        priority_rank: 0,
+    let draft = LocalTicket {
         service: service.to_string(),
+        summary: summary.to_string(),
+        issue_type,
+        priority,
+        labels,
         template,
         track,
-        labels,
-        components: Vec::new(),
         epic,
-        assignee: None,
-        created: now,
-        updated: now,
-        github: None,
-        route: None,
-        flow: None,
-        milestone: None,
-        autopilot: Autopilot::default(),
-        tags: Vec::new(),
+        body: body["body"].as_str().map(str::to_string),
     };
-
-    store.save(&mut ticket, &ticket_body, &serde_yaml::Mapping::new())?;
-    ledger::append(
-        store.vault_root(),
-        &Event {
-            ts: SystemClock.now_utc(),
-            key: key.clone(),
-            from: None,
-            to: Status::Todo,
-            actor: Actor::Cli,
-            reason: None,
-            session_id: None,
-        },
-    );
+    let key = store.create_local(draft, Actor::Human)?;
 
     Ok(json!({ "key": key }))
 }
@@ -597,8 +553,7 @@ pub(super) fn route_ticket_http(
     Ok(json!({ "key": key }))
 }
 
-/// Guards, applies and journals one status transition as `Actor::Human`, mirroring
-/// `aidp-tickets::cli`.
+/// One human status transition, published on the bus.
 pub(super) fn transition_ticket_http(
     store: &TicketStore,
     bus: &Bus,
@@ -607,24 +562,7 @@ pub(super) fn transition_ticket_http(
     reason: Option<String>,
     force: bool,
 ) -> anyhow::Result<Value> {
-    let from = store.update(key, |ticket, _, _| {
-        let from = ticket.status;
-        model::guard(from, to, Actor::Human, force)?;
-        ticket.status = to;
-        Ok(from)
-    })?;
-    ledger::append(
-        store.vault_root(),
-        &Event {
-            ts: SystemClock.now_utc(),
-            key: key.to_string(),
-            from: Some(from),
-            to,
-            actor: Actor::Human,
-            reason: reason.clone(),
-            session_id: None,
-        },
-    );
+    let from = transition(store, key, to, reason.clone(), Actor::Human, force)?;
     let event = crate::models::ticket_transition_event::TicketTransitionEvent {
         key,
         status: to.as_str(),
@@ -808,15 +746,8 @@ pub(super) fn manual_start_ticket(
     if let Some(from) = queue_for_manual_start(store, key, force, overrides)? {
         ledger::append(
             store.vault_root(),
-            &Event {
-                ts: SystemClock.now_utc(),
-                key: key.to_string(),
-                from: Some(from),
-                to: Status::Queued,
-                actor: Actor::Human,
-                reason: Some(MANUAL_START_REASON.to_string()),
-                session_id: None,
-            },
+            &Event::new(key, Some(from), Status::Queued, Actor::Human)
+                .with_reason(MANUAL_START_REASON.to_string()),
         );
     }
     let report = if force {

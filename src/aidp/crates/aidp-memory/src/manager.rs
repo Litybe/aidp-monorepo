@@ -90,7 +90,9 @@ impl<'a> MemoryManager<'a> {
             };
             if new.status == MemoryStatus::Proposed {
                 let by_vector = match &verdict {
-                    DuplicateVerdict::Same(id) => load(connection, &new.project, parse_id(id)?).ok(),
+                    DuplicateVerdict::Same(id) => {
+                        load(connection, &new.project, parse_id(id)?).ok()
+                    }
                     _ => None,
                 };
                 if let Some(mut existing) = find_duplicate(connection, &new)?.or(by_vector) {
@@ -98,8 +100,7 @@ impl<'a> MemoryManager<'a> {
                     existing.confidence = existing.confidence.max(new.confidence);
                     merge_refs(&mut existing.refs, &new.refs);
                     existing.updated_at = now.clone();
-                    let activated =
-                        maybe_activate(connection, &mut existing, new.auto_activate)?;
+                    let activated = maybe_activate(connection, &mut existing, new.auto_activate)?;
                     save(connection, &existing)?;
                     sync_chunks(connection, &existing.project)?;
                     return Ok(AddOutcome {
@@ -110,25 +111,24 @@ impl<'a> MemoryManager<'a> {
                     });
                 }
             }
-            let scope = serde_json::to_string(&new.scope)?;
-            let refs = serde_json::to_string(&new.refs)?;
-            connection.execute(
-                "INSERT INTO memories (project, kind, title, text, scope, refs, confidence, evidence, status, supersedes, created_at, updated_at, uses) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, ?10, 0)",
-                params![
-                    new.project,
-                    new.kind.as_str(),
-                    new.title,
-                    new.text,
-                    scope,
-                    refs,
-                    new.confidence,
-                    new.status.as_str(),
-                    supersedes,
-                    now
-                ],
-            )?;
-            let number = connection.last_insert_rowid();
+            let draft = Memory {
+                id: String::new(),
+                project: new.project.clone(),
+                kind: new.kind,
+                title: new.title.clone(),
+                text: new.text.clone(),
+                scope: new.scope.clone(),
+                refs: new.refs.clone(),
+                confidence: new.confidence,
+                evidence: 1,
+                status: new.status,
+                supersedes: supersedes.map(format_id),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                last_used_at: None,
+                uses: 0,
+            };
+            let number = insert_memory(connection, None, &draft)?;
             let mut memory = load(connection, &new.project, number)?;
             index_fts(connection, &memory)?;
             if new.auto_activate && maybe_activate(connection, &mut memory, true)? {
@@ -449,6 +449,35 @@ pub(crate) fn load(connection: &Connection, project: &str, number: i64) -> Resul
             )),
             other => other.into(),
         })
+}
+
+/// Inserts `memory` under `number`, or the next free one; its id and last use are not read.
+pub(crate) fn insert_memory(
+    connection: &Connection,
+    number: Option<i64>,
+    memory: &Memory,
+) -> Result<i64> {
+    let supersedes = memory.supersedes.as_deref().map(parse_id).transpose()?;
+    connection.execute(
+        "INSERT INTO memories (num, project, kind, title, text, scope, refs, confidence, evidence, status, supersedes, created_at, updated_at, uses) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)",
+        params![
+            number,
+            memory.project,
+            memory.kind.as_str(),
+            memory.title,
+            memory.text,
+            serde_json::to_string(&memory.scope)?,
+            serde_json::to_string(&memory.refs)?,
+            memory.confidence,
+            memory.evidence,
+            memory.status.as_str(),
+            supersedes,
+            memory.created_at,
+            memory.updated_at,
+        ],
+    )?;
+    Ok(connection.last_insert_rowid())
 }
 
 pub(crate) fn save(connection: &Connection, memory: &Memory) -> Result<()> {

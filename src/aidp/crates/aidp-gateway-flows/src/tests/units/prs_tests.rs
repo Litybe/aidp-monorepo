@@ -291,15 +291,6 @@ fn no_pr_error_carries_a_stable_reason() {
 }
 
 #[test]
-fn pr_url_number_is_parsed() {
-    assert_eq!(
-        number_from_pr_url("https://github.com/a/b/pull/42"),
-        Some(42)
-    );
-    assert_eq!(number_from_pr_url("https://github.com/a/b/pull/x"), None);
-}
-
-#[test]
 fn the_status_ttl_comes_from_the_settings() {
     let mut settings = aidp_core::models::system_settings::SystemSettings::default();
     settings.caches.pr_status_ttl_ms = 60_000;

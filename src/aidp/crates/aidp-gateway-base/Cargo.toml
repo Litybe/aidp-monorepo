@@ -13,6 +13,7 @@ ts = ["dep:ts-rs", "aidp-core/ts"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }

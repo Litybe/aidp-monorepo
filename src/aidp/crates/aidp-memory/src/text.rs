@@ -237,12 +237,8 @@ pub fn word_set(text: &str) -> HashSet<String> {
 
 /// Jaccard similarity of two word sets; zero when both are empty.
 pub fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
-    if left.is_empty() || right.is_empty() {
-        return 0.0;
-    }
-    let shared = left.intersection(right).count() as f64;
-    let total = (left.len() + right.len()) as f64 - shared;
-    shared / total
+    let shared = left.intersection(right).count();
+    aidp_util::jaccard::jaccard(shared, left.len(), right.len())
 }
 
 const SHORT_HASH_CHARS: usize = 16;

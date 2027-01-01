@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn validate_fanout(pipe: &Pipeline) -> anyhow::Result<()> {
     for st in pipeline::flat_stages(pipe) {
         let Some(fo) = &st.fan_out else { continue };
-        if st.is_loop() || st.is_composite() {
+        if !st.is_plain_agent() {
             anyhow::bail!("stage `{}`: fan_out is only supported on plain agent stages, not loop/pipeline containers", st.name);
         }
         match (fo.items.is_empty(), fo.from.is_none()) {
@@ -72,7 +72,7 @@ pub(super) fn validate_plan_tasks(pipe: &Pipeline) -> anyhow::Result<()> {
             }
         }
         let Some(pt) = &st.plan_tasks else { continue };
-        if st.is_loop() || st.is_composite() {
+        if !st.is_plain_agent() {
             anyhow::bail!(
                 "stage `{}`: plan_tasks is only supported on plain agent stages, not loop/pipeline containers",
                 st.name
@@ -238,7 +238,7 @@ pub(super) fn validate_merge_findings(pipe: &Pipeline) -> anyhow::Result<()> {
         if st.merge_findings.is_none() {
             continue;
         }
-        if st.is_loop() || st.is_composite() || st.fan_out.is_some() || st.plan_tasks.is_some() {
+        if !st.is_plain_agent() || st.fan_out.is_some() || st.plan_tasks.is_some() {
             anyhow::bail!(
                 "stage `{}`: merge_findings is only supported on a plain sequential agent stage, not loop/pipeline/fan_out/plan_tasks",
                 st.name

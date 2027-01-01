@@ -43,8 +43,8 @@ pub const BLOCKER_SENTENCE_PATTERN: &str =
 /// Pattern of one issue reference: `#12` or `owner/name#12`.
 pub const ISSUE_REFERENCE_PATTERN: &str = r"(?:([\w.-]+/[\w.-]+))?#(\d+)\b";
 
-/// Pattern of a closing keyword for issue `{n}` in a pull request body.
-pub const CLOSING_KEYWORD_PATTERN: &str = r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#{n}\b";
+/// Pattern of a closing keyword up to the `#` of the issue number it closes in a pull request body.
+pub const CLOSING_KEYWORD_PREFIX: &str = r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#";
 
 /// Closing line appended to a pull request body that does not close its issue yet.
 pub const CLOSES_PREFIX: &str = "Closes #";

@@ -6,11 +6,12 @@ use crate::model::Ticket;
 use crate::models::bad_fragment::BadFragment;
 use crate::models::constants::sql::{
     COUNT_TICKETS, RECORD_IMPORTED_NOTE, SELECT_TICKET_ARCHIVED, SELECT_TICKET_REVISION,
-    TICKET_EXISTS, UPSERT_META,
+    TICKET_EXISTS,
 };
 use crate::models::constants::state_keys::*;
 use crate::note;
 use crate::ticket_rows;
+use aidp_state::meta::{meta_get, meta_set};
 use aidp_util::hash::sha256_hex;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -74,7 +75,7 @@ pub(crate) fn run(
         ..ImportReport::default()
     };
     if report.found {
-        let retry = crate::state_access::meta_get(transaction, META_IMPORT_REPORT)?.is_some();
+        let retry = meta_get(transaction, META_IMPORT_REPORT)?.is_some();
         import_notes(transaction, &todo, &mut report)?;
         import_events(transaction, &todo, retry, &mut report)?;
         import_documents(transaction, &todo, retry, &mut report)?;
@@ -89,19 +90,18 @@ pub(crate) fn run(
             report.failures.len()
         );
     }
-    transaction.execute(
-        UPSERT_META,
-        [META_IMPORT_REPORT, &serde_json::to_string(&report)?],
+    meta_set(
+        transaction,
+        META_IMPORT_REPORT,
+        &serde_json::to_string(&report)?,
     )?;
     if report.incomplete {
         return Ok(());
     }
-    transaction.execute(
-        UPSERT_META,
-        [
-            META_TICKETS_IMPORTED,
-            &aidp_util::time::iso_millis(chrono::Utc::now()),
-        ],
+    meta_set(
+        transaction,
+        META_TICKETS_IMPORTED,
+        &aidp_util::time::iso_millis(chrono::Utc::now()),
     )?;
     if report.found {
         mark_journal_repaired(transaction)?;
@@ -110,12 +110,10 @@ pub(crate) fn run(
 }
 
 fn mark_journal_repaired(transaction: &Connection) -> anyhow::Result<()> {
-    transaction.execute(
-        UPSERT_META,
-        [
-            META_JOURNAL_REPAIRED,
-            &aidp_util::time::iso_millis(chrono::Utc::now()),
-        ],
+    meta_set(
+        transaction,
+        META_JOURNAL_REPAIRED,
+        &aidp_util::time::iso_millis(chrono::Utc::now()),
     )?;
     Ok(())
 }
@@ -142,7 +140,7 @@ pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> any
         }
         Err(error) => return Err(error),
     };
-    if let Some(text) = crate::state_access::meta_get(transaction, META_IMPORT_REPORT)? {
+    if let Some(text) = meta_get(transaction, META_IMPORT_REPORT)? {
         if let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text) {
             let events = report["events"].as_u64().unwrap_or(0) + outcome.inserted as u64;
             report["events"] = events.into();
@@ -150,7 +148,7 @@ pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> any
             report["recovered_events"] = outcome.recovered.into();
             report["bad_events"] = outcome.fragments.len().into();
             report["bad_fragments"] = serde_json::to_value(&outcome.fragments)?;
-            transaction.execute(UPSERT_META, [META_IMPORT_REPORT, &report.to_string()])?;
+            meta_set(transaction, META_IMPORT_REPORT, &report.to_string())?;
         }
     }
     tracing::info!(
@@ -182,12 +180,10 @@ pub(crate) fn recover_hashes(transaction: &Connection, vault_root: &Path) -> any
         record_hash(transaction, &ticket.key, &path, &text, archived)?;
         recovered += 1;
     }
-    transaction.execute(
-        UPSERT_META,
-        [
-            META_NOTE_HASHES_RECOVERED,
-            &aidp_util::time::iso_millis(chrono::Utc::now()),
-        ],
+    meta_set(
+        transaction,
+        META_NOTE_HASHES_RECOVERED,
+        &aidp_util::time::iso_millis(chrono::Utc::now()),
     )?;
     tracing::info!("recovered the import hash of {recovered} legacy note(s)");
     Ok(())
@@ -473,9 +469,8 @@ fn import_documents(
 ) -> anyhow::Result<()> {
     let state = todo.join(LEGACY_STATE_DIR);
     let counter = state.join(LEGACY_COUNTER_FILE);
-    let imported = |key: &str| -> anyhow::Result<bool> {
-        Ok(retry && crate::state_access::meta_get(transaction, key)?.is_some())
-    };
+    let imported =
+        |key: &str| -> anyhow::Result<bool> { Ok(retry && meta_get(transaction, key)?.is_some()) };
     let text = match imported(META_COUNTER)? {
         true => None,
         false => legacy_text(&counter, report),
@@ -483,7 +478,7 @@ fn import_documents(
     if let Some(text) = text {
         match serde_json::from_str::<LegacyCounter>(&text).ok() {
             Some(LegacyCounter { last }) => {
-                transaction.execute(UPSERT_META, [META_COUNTER, &last.to_string()])?;
+                meta_set(transaction, META_COUNTER, &last.to_string())?;
                 report.files.push(counter.display().to_string());
             }
             None => report.failures.push(ImportFailure {
@@ -505,7 +500,7 @@ fn import_documents(
             continue;
         };
         if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
-            transaction.execute(UPSERT_META, [key, text.as_str()])?;
+            meta_set(transaction, key, text.as_str())?;
             report.files.push(path.display().to_string());
         } else {
             report.failures.push(ImportFailure {

@@ -164,7 +164,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 match aidp_integrations::github_asset::signed_attachment_url(
                     &url,
                     &repo,
-                    &aidp_integrations::squad::OsGhRunner,
+                    &aidp_integrations::gh_runner::OsGhRunner::new(),
                 ) {
                     Ok(signed) => signed,
                     Err(message) => return Ok(err(ApiStatus::Upstream.status(), message)),
@@ -183,7 +183,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Get, ["github", "rate-limit"]) => {
-            let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+            let refresh = flag_param(q, QUERY_REFRESH, false);
             match app.github_rate_limit.get(refresh) {
                 Ok(limits) => Reply::Json(STATUS_OK, serde_json::to_value(limits)?),
                 Err(message) => err(ApiStatus::Upstream.status(), message),
@@ -203,28 +203,13 @@ pub(super) fn list_claude_sessions(
     if crate::session_visibility::hidden_session_cwd(project_path, vault) {
         return Reply::Json(STATUS_OK, json!([]));
     }
-    if aidp_util::paths::home_dir().is_none() {
-        return api_err(ApiError {
-            status: ApiStatus::Config,
-            message: HOME_NOT_FOUND.to_string(),
-        });
-    }
-    let providers = sessions.providers();
-    let rows = provider_rows(&providers, state_dir);
-    let listed: Vec<_> = providers
-        .iter()
-        .zip(&rows)
-        .flat_map(|(provider, (_, owned))| {
-            provider
-                .list_external_sessions(project_path, owned)
-                .into_iter()
-                .map(|session| (provider.id().to_string(), session))
-        })
-        .collect();
-    let listed = crate::owned_sessions::keep_owners(
-        listed,
+    match super::sessions::external_sessions(
+        sessions,
+        state_dir,
+        |provider, owned| provider.list_external_sessions(project_path, owned),
         |session| session.id.as_str(),
-        &crate::owned_sessions::owner_pairs(&rows),
-    );
-    Reply::Json(STATUS_OK, tag_provider(listed))
+    ) {
+        Ok(listed) => Reply::Json(STATUS_OK, tag_provider(listed)),
+        Err(error) => api_err(error),
+    }
 }

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
@@ -15,6 +15,7 @@ use aidp_agents::{
     resolve_provider, AgentEvent, AgentProvider, AgentSpec, PermissionMode, ProvidersConfig,
     ResolveRequest, RouteKind, RouteRequest, RoutingDecision,
 };
+use aidp_core::gateway_state_dir;
 use aidp_util::text::split_frontmatter;
 
 pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
@@ -29,8 +30,7 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             prompt_file,
             timeout_secs,
         } => {
-            let home = ctx.home.as_deref().context("no home directory")?;
-            let config = ProvidersConfig::load(home)?;
+            let config = ctx.providers_config()?;
             let role = agent.clone().unwrap_or_else(|| DEFAULT_ROLE.to_string());
             let persona = agent.map(|name| read_persona(ctx, &name)).transpose()?;
             let task = read_task(prompt, prompt_file.as_deref())?;
@@ -44,8 +44,12 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
                     headless: true,
                     ..AgentSpec::default()
                 };
+                let providers = aidp_gateway::builtin_providers::builtin_providers(
+                    aidp_gateway::builtin_providers::production_runner(),
+                    &config,
+                );
                 let refuses = |id: &str| {
-                    aidp_gateway::builtin_providers::provider_for(&config, id).and_then(|other| {
+                    providers.get(id).and_then(|other| {
                         other
                             .validate_spec(&screen)
                             .err()
@@ -90,10 +94,7 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             prompt,
             prompt_file,
         } => {
-            let config = match &ctx.home {
-                Some(home) => ProvidersConfig::load(home)?,
-                None => ProvidersConfig::default(),
-            };
+            let config = ctx.providers_config()?;
             let text = match (prompt, prompt_file.as_deref()) {
                 (Some(text), _) => text,
                 (None, Some(path)) => std::fs::read_to_string(path)
@@ -119,11 +120,6 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             )?))
         }
     }
-}
-
-/// The state dir of the gateway, when this machine has one.
-fn gateway_state_dir() -> Option<PathBuf> {
-    aidp_gateway::paths::state_dir().ok()
 }
 
 /// The matrix input of a launch described by its role, tier, kind, scope and text.
@@ -211,9 +207,11 @@ pub(crate) fn delegated_launch(
         ..ResolveRequest::default()
     };
     let resolved = resolve_provider(&request, config)?;
-    let Some(agent_provider) =
-        aidp_gateway::builtin_providers::provider_for(config, &resolved.provider)
-    else {
+    let providers = aidp_gateway::builtin_providers::builtin_providers(
+        aidp_gateway::builtin_providers::production_runner(),
+        config,
+    );
+    let Some(agent_provider) = providers.get(&resolved.provider).cloned() else {
         bail!(
             "provider `{}` has no runner: declare `runner` in its entry",
             resolved.provider
@@ -221,13 +219,7 @@ pub(crate) fn delegated_launch(
     };
     let mode = PermissionMode::parse(permission_mode)
         .with_context(|| format!("unknown permission mode `{permission_mode}`"))?;
-    let all: Vec<std::sync::Arc<dyn AgentProvider>> =
-        aidp_gateway::builtin_providers::builtin_providers(
-            aidp_gateway::builtin_providers::production_runner(),
-            config,
-        )
-        .into_values()
-        .collect();
+    let all: Vec<std::sync::Arc<dyn AgentProvider>> = providers.into_values().collect();
     let spec = AgentSpec {
         env_remove: aidp_gateway::builtin_providers::inherited_foreign_env(
             &all,

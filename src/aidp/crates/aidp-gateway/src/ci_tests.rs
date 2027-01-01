@@ -5,7 +5,6 @@ use crate::http::App;
 use crate::models::ci_tests_changed_event::CiTestsChangedEvent;
 use crate::models::constants::ci_tests::*;
 use crate::models::constants::http_status::STATUS_OK;
-use crate::models::constants::static_ui::API_PREFIX;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_unity::ci_runs::{default_root, latest_report, progress_sizes, read_info};
 use serde_json::Value;
@@ -18,10 +17,7 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
     if *method != Method::Get {
         return None;
     }
-    let segments = crate::path_segments::split(
-        path.trim_start_matches(API_PREFIX)
-            .trim_matches(PATH_SEPARATOR),
-    );
+    let segments = crate::path_segments::split(crate::path_segments::route_path(path));
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let [FLOWS_SEGMENT, key, CI_TESTS_SEGMENT] = segments.as_slice() else {
         return None;

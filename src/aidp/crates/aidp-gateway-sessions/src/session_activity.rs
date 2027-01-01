@@ -30,12 +30,25 @@ fn task_label(input: &Value) -> String {
 /// A workflow run: id, label, latest status of each agent, last progress line.
 type Run = (String, String, HashMap<String, String>, Option<String>);
 
+/// The `toolUseId` that opened `subagent`; a delegate entry appends `#<task index>` to it.
+fn tool_use_of(subagent: &SessionSubagent) -> &str {
+    subagent
+        .id
+        .rsplit_once('#')
+        .filter(|_| subagent.kind == "delegate")
+        .map_or(subagent.id.as_str(), |(call, _)| call)
+}
+
 /// Sub-agents still open (no `tool_result` for their `tool_use`) and workflow runs with an agent
 /// still `started`, in event order.
 pub fn activity_from_events(events: &[Value]) -> SessionActivity {
     let mut subagents: Vec<SessionSubagent> = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
+    let mut open = HashMap::new();
     for event in events {
+        if track_open_subagent(&mut open, event) {
+            subagents.retain(|s| open.contains_key(tool_use_of(s)));
+        }
         let started_at = event.get("ts").and_then(Value::as_u64);
         match str_of(event, "kind") {
             "tool_use" => {
@@ -80,11 +93,6 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                     }
                     _ => {}
                 }
-            }
-            "tool_result" => {
-                let id = str_of(event, "toolUseId");
-                let prefix = format!("{id}#");
-                subagents.retain(|s| s.id != id && !s.id.starts_with(&prefix));
             }
             "workflow_progress" => {
                 let run_id = str_of(event, "runId");

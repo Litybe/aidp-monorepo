@@ -41,12 +41,6 @@ pub const PR_FILE_BRANCH_KEYS: &[&str] = &["branch", "head"];
 pub const PR_FILE_SHA_KEYS: &[&str] = &["commit_sha", "head_sha", "commit"];
 /// `pr.json` key of a nested pull request object (`{pr: {number, url}}`).
 pub const PR_FILE_NESTED_KEY: &str = "pr";
-/// Marker of a pull request path in its URL, before the number.
-pub const PULL_URL_MARKER: &str = "/pull/";
-/// Host prefix of a GitHub URL, before `owner/name`.
-pub const GITHUB_URL_HOST: &str = "github.com/";
-/// Separator of the `owner/name` repository.
-pub const REPO_SEPARATOR: char = '/';
 /// Flow view key listing the session or native run of each pipeline effect.
 pub const VIEW_SESSIONS: &str = "sessions";
 /// Flow view key carrying the pull request the run opened.

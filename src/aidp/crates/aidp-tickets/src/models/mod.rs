@@ -11,6 +11,7 @@ pub mod enums;
 pub mod github_issue;
 pub mod github_meta;
 pub mod github_port;
+pub mod local_ticket;
 pub mod milestone;
 pub mod note_issue;
 pub mod note_sync;

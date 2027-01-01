@@ -2,6 +2,7 @@
 //! environment variable (when set) > config.json > built-in default. The call sites of the
 //! daemon read through [`stored`] and the typed readers below.
 
+use aidp_gateway_base::path_segments::api_segments;
 use std::path::Path;
 
 use aidp_agents::PermissionMode;
@@ -264,11 +265,8 @@ fn real_env(name: &str) -> Option<String> {
 
 /// Answers `/api/settings/general`; `None` for any other route.
 pub fn handle(method: &Method, path: &str, body: &Value) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     if segments != [SETTINGS_SEGMENT, SEGMENT_GENERAL] {
         return None;
     }

@@ -1,42 +1,5 @@
 use serde_json::json;
 
-use super::map_free_usage;
-
-#[test]
-fn free_usage_maps_month_totals_and_unlimited_caps() {
-    let usage = map_free_usage(&json!({
-        "object": "usage", "month": "2026-12", "resetsAt": "2027-01-01T00:00:00.000Z",
-        "requests": 14, "tokens": 56697,
-        "byKey": [
-            {"requests": 4, "tokens": 10, "requestCap": null, "tokenCap": null},
-            {"requests": 10, "tokens": 20, "requestCap": 100, "tokenCap": null}
-        ]
-    }))
-    .expect("usage");
-    assert_eq!(usage.period, "2026-12");
-    assert_eq!(usage.requests, 14);
-    assert_eq!(usage.tokens, 56697);
-    assert_eq!(usage.reset_at.as_deref(), Some("2027-01-01T00:00:00.000Z"));
-    assert_eq!(usage.request_cap, None);
-    assert_eq!(usage.token_cap, None);
-}
-
-#[test]
-fn free_usage_sums_caps_when_every_key_has_one() {
-    let usage = map_free_usage(&json!({
-        "month": "2026-12", "requests": 1, "tokens": 2,
-        "byKey": [{"requestCap": 100, "tokenCap": 5}, {"requestCap": 50, "tokenCap": 7}]
-    }))
-    .expect("usage");
-    assert_eq!(usage.request_cap, Some(150));
-    assert_eq!(usage.token_cap, Some(12));
-}
-
-#[test]
-fn body_without_month_is_not_usage() {
-    assert_eq!(map_free_usage(&json!({"error": "not found"})), None);
-}
-
 #[test]
 fn a_report_with_a_subscription_becomes_a_rate_limit_snapshot() {
     let window = aidp_agents::RateLimitWindow {
@@ -45,7 +8,7 @@ fn a_report_with_a_subscription_becomes_a_rate_limit_snapshot() {
     };
     let quota = |subscription| aidp_agents::ProviderQuota {
         provider: "p".to_string(),
-        runner: "hermes".to_string(),
+        runner: aidp_agents::ProviderRunner::Hermes,
         report: aidp_agents::QuotaReport {
             subscription,
             ..Default::default()
@@ -71,21 +34,22 @@ fn hermes_profiles_on_one_account_are_queried_once() {
             "agy": {"runner": "antigravity"},
             "hermes": {"runner": "hermes"},
             "hermes-agy": {"runner": "hermes", "args": ["--profile=a", "--provider", "antigravity"]},
-            "hermes-art-agy": {"runner": "hermes", "args": ["--profile=b", "--provider=antigravity"]},
+            "hermes-art-agy": {"runner": "hermes", "args": ["--profile=b", "--provider=Antigravity"]},
             "hermes-art-claude": {"runner": "hermes", "args": ["--provider", "anthropic"]},
             "hermes-claude": {"runner": "hermes", "args": ["--provider", "anthropic"]}
     }))
     .expect("config");
-    let ids: Vec<String> = config.entries.keys().cloned().collect();
-    let kept: Vec<&str> = super::distinct_sources(&config, ids.iter())
+    let mut all = super::builtin_providers(super::production_runner(), &config);
+    all.retain(|id, _| config.entries.contains_key(id));
+    let kept: Vec<&str> = super::distinct_sources(&all)
         .into_iter()
-        .map(String::as_str)
+        .map(|(id, _)| id.as_str())
         .collect();
     assert_eq!(kept, ["agy", "hermes", "hermes-agy", "hermes-art-claude"]);
 }
 
 const PROVIDER_ID: &str = "hermes-agy";
-const RUNNER_NAME: &str = "hermes";
+const RUNNER: aidp_agents::ProviderRunner = aidp_agents::ProviderRunner::Hermes;
 const GROUP_NAME: &str = "Antigravity";
 const WINDOW_ID: &str = "5h";
 const FETCHED_AT_FIRST: &str = "2026-12-21T10:00:00Z";
@@ -96,7 +60,7 @@ const ERROR_SECOND: &str = "exit 1";
 fn sample_quota(remaining_fraction: f64, fetched_at: &str) -> aidp_agents::ProviderQuota {
     aidp_agents::ProviderQuota {
         provider: PROVIDER_ID.to_string(),
-        runner: RUNNER_NAME.to_string(),
+        runner: RUNNER,
         report: aidp_agents::QuotaReport {
             groups: vec![aidp_agents::QuotaGroup {
                 name: GROUP_NAME.to_string(),
@@ -118,7 +82,7 @@ fn sample_quota(remaining_fraction: f64, fetched_at: &str) -> aidp_agents::Provi
 fn failed_entry(message: &str) -> aidp_agents::ProviderQuota {
     aidp_agents::ProviderQuota {
         provider: PROVIDER_ID.to_string(),
-        runner: RUNNER_NAME.to_string(),
+        runner: RUNNER,
         report: aidp_agents::QuotaReport::failed(message),
         fetched_at: FETCHED_AT_SECOND.to_string(),
     }
@@ -181,7 +145,7 @@ fn subscription_snapshot_ignores_errored_reports() {
     };
     let quota = aidp_agents::ProviderQuota {
         provider: PROVIDER_ID.to_string(),
-        runner: RUNNER_NAME.to_string(),
+        runner: RUNNER,
         report: aidp_agents::QuotaReport {
             subscription: Some(aidp_agents::QuotaSubscription {
                 five_hour: Some(window),
@@ -272,7 +236,7 @@ fn an_expired_quota_is_shown_at_once_and_read_again_behind() {
     let expired = std::time::Instant::now()
         .checked_sub(super::CACHE_TTL)
         .expect("uptime over the cache TTL");
-    super::lock(super::cache()).insert(key.to_string(), (expired, Some(old.clone())));
+    super::cache().store_at(key.to_string(), Some(old.clone()), expired);
     let (release, held) = std::sync::mpsc::channel::<()>();
     let (done, read) = std::sync::mpsc::channel();
     let new = sample_quota(0.2, "2026-01-01T00:01:00Z");

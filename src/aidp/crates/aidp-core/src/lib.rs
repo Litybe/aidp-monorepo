@@ -22,11 +22,16 @@ pub mod exit_status;
 pub mod expr;
 pub mod findings;
 pub mod git;
+pub mod git_retry;
 pub mod gitlog;
+pub(crate) mod globs;
+pub(crate) mod graph;
 pub mod guard;
 pub mod hooks;
 pub mod host_runner;
+pub mod hunk_header;
 pub mod id;
+pub mod json_schema;
 pub mod kg;
 pub mod knowledge;
 pub mod knowledge_gc;
@@ -85,6 +90,11 @@ impl std::str::FromStr for Format {
             format!("invalid format: {s}; expected json-compact, json-pretty, ndjson, or text")
         })
     }
+}
+
+/// The daemon's state directory; `None` when unresolved, or inherited by a guarded process.
+pub fn gateway_state_dir() -> Option<std::path::PathBuf> {
+    aidp_state::paths::state_dir().ok()
 }
 
 #[cfg(test)]

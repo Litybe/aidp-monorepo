@@ -18,7 +18,3 @@ pub const DEFAULT_MONTHLY_SECS: i64 = 30 * 86_400;
 pub const MILLIS_PER_SECOND: i64 = 1000;
 /// Model family tokens matched between configured models and multi-family quota windows.
 pub const MODEL_FAMILY_TOKENS: [&str; 3] = ["gemini", "claude", "gpt"];
-/// Flag naming the backend provider in Hermes entry arguments.
-pub const HERMES_PROVIDER_FLAG: &str = "--provider";
-/// Inline prefix naming the backend provider in Hermes entry arguments.
-pub const HERMES_PROVIDER_FLAG_PREFIX: &str = "--provider=";

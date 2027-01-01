@@ -1,6 +1,7 @@
 //! Mutating pull request actions, shelling out to `gh`.
 
 use crate::gh::{gh, repo_slug};
+use crate::graphql_args::GraphqlArgs;
 use crate::models::merge_outcome::MergeOutcome;
 use crate::models::pr_view_fields::PrViewFields;
 use crate::models::ready_outcome::ReadyOutcome;
@@ -319,14 +320,12 @@ pub fn pr_merge_polling(
 }
 
 fn run_mutation(query: &str, thread_id: &str, body: Option<&str>) -> anyhow::Result<()> {
-    let query_arg = format!("query={query}");
-    let id_arg = format!("id={thread_id}");
-    let mut args = vec!["api", "graphql", "-f", &query_arg, "-f", &id_arg];
-    let body_arg = body.map(|text| format!("body={text}"));
-    if let Some(arg) = &body_arg {
-        args.extend(["-f", arg]);
+    let mut args = GraphqlArgs::new(query).string("id", thread_id);
+    if let Some(text) = body {
+        args = args.string("body", text);
     }
-    gh(&args, None).map(|_| ())
+    let args = args.into_vec();
+    gh(&args.iter().map(String::as_str).collect::<Vec<_>>(), None).map(|_| ())
 }
 
 /// Posts a reply on a review thread.

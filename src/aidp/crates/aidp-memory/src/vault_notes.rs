@@ -4,8 +4,8 @@
 
 use crate::error::{MemoryError, Result};
 use crate::manager::{
-    format_id, load, merge_refs, parse_id, row_to_memory, save, supersede_previous, sync_chunks,
-    validate_text, MemoryManager, MEMORY_COLUMNS,
+    format_id, insert_memory, load, merge_refs, parse_id, row_to_memory, save, supersede_previous,
+    sync_chunks, validate_text, MemoryManager, MEMORY_COLUMNS,
 };
 use crate::models::constants::limits::DEFAULT_CONFIDENCE;
 use crate::models::constants::notes::{
@@ -338,26 +338,24 @@ fn insert_note(
     let kind = note.front.kind.unwrap_or(NOTE_DEFAULT_KIND);
     let status = note.front.status.unwrap_or(MemoryStatus::Active);
     let supersedes = note.front.supersedes.as_deref().map(parse_id).transpose()?;
-    connection.execute(
-        "INSERT INTO memories (num, project, kind, title, text, scope, refs, confidence, evidence, status, supersedes, created_at, updated_at, uses) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)",
-        params![
-            wanted,
-            project,
-            kind.as_str(),
-            note.title,
-            note.text,
-            serde_json::to_string(&scope_of(&note.front))?,
-            serde_json::to_string(&refs)?,
-            note.front.confidence.unwrap_or(DEFAULT_CONFIDENCE),
-            note.front.evidence.unwrap_or(1),
-            status.as_str(),
-            supersedes,
-            note.front.created.as_deref().unwrap_or(now),
-            note.front.updated.as_deref().unwrap_or(now),
-        ],
-    )?;
-    let number = connection.last_insert_rowid();
+    let memory = Memory {
+        id: String::new(),
+        project: project.to_string(),
+        kind,
+        title: note.title.clone(),
+        text: note.text.clone(),
+        scope: scope_of(&note.front),
+        refs,
+        confidence: note.front.confidence.unwrap_or(DEFAULT_CONFIDENCE),
+        evidence: note.front.evidence.unwrap_or(1),
+        status,
+        supersedes: supersedes.map(format_id),
+        created_at: note.front.created.as_deref().unwrap_or(now).to_string(),
+        updated_at: note.front.updated.as_deref().unwrap_or(now).to_string(),
+        last_used_at: None,
+        uses: 0,
+    };
+    let number = insert_memory(connection, wanted, &memory)?;
     save(connection, &load(connection, project, number)?)?;
     Ok(number)
 }
@@ -485,31 +483,8 @@ fn note_path(notes_dir: &Path, memory: &Memory) -> PathBuf {
     folder.join(format!(
         "{}{SLUG_SEPARATOR}{}.{MARKDOWN_EXT}",
         memory.id,
-        slug(&memory.title)
+        aidp_util::slug::slug(&fold(&memory.title), SLUG_MAX_CHARS)
     ))
-}
-
-fn slug(title: &str) -> String {
-    let separated: String = fold(title)
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                SLUG_SEPARATOR
-            }
-        })
-        .collect();
-    separated
-        .split(SLUG_SEPARATOR)
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(&SLUG_SEPARATOR.to_string())
-        .chars()
-        .take(SLUG_MAX_CHARS)
-        .collect::<String>()
-        .trim_end_matches(SLUG_SEPARATOR)
-        .to_string()
 }
 
 fn render_note(memory: &Memory) -> Result<String> {

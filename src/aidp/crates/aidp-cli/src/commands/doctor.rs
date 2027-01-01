@@ -4,7 +4,6 @@ use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TE
 use aidp_core::hooks::{HookSettings, RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
 use aidp_core::models::enums::SkillCompat;
 use aidp_core::ExitStatus;
-use aidp_util::programs::GIT_PROGRAM;
 use std::path::{Path, PathBuf};
 
 const AIDP_NOT_ON_PATH_DETAIL: &str = "aidp is not on PATH";
@@ -122,7 +121,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> anyhow::Result<CommandOutput> {
     checks.extend(vault_checks(&workspace));
     checks.push(external_binaries_check());
     checks.push(check_agent_toolsets(ctx, &workspace));
-    checks.push(providers_check());
+    checks.push(providers_check(ctx));
     checks.extend(git_longpaths_check(ctx));
 
     let all_ok = checks.iter().all(|c| c.ok);
@@ -533,11 +532,8 @@ fn providers_check_from(
 }
 
 /// Every configured agent provider must resolve to a runnable binary.
-fn providers_check() -> DoctorCheck {
-    let config = match aidp_util::paths::home_dir() {
-        Some(home) => aidp_agents::ProvidersConfig::load(&home),
-        None => Ok(aidp_agents::ProvidersConfig::default()),
-    };
+fn providers_check(ctx: &Ctx) -> DoctorCheck {
+    let config = ctx.providers_config();
     let probed = config.as_ref().map(Clone::clone).unwrap_or_default();
     providers_check_from(config, &|id, program| {
         aidp_gateway::health::probe_provider_version(&probed, id, program, PROVIDER_VERSION_LIMIT)
@@ -546,12 +542,9 @@ fn providers_check() -> DoctorCheck {
 
 /// Reads the global `core.longpaths` value through the process port; `None` when unset or unreadable.
 fn read_git_longpaths(ctx: &Ctx) -> Option<String> {
-    let spec = aidp_core::models::process::ProcessSpec::new(GIT_PROGRAM).args(GIT_LONGPATHS_ARGS);
-    let output = ctx.runner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    aidp_core::tool_client::ToolClient::git(&*ctx.runner, &ctx.cwd)
+        .text(&GIT_LONGPATHS_ARGS)
+        .ok()
 }
 
 /// Windows-only, non-blocking check on the global git `core.longpaths` setting.

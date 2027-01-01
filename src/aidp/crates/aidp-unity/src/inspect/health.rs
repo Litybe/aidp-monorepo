@@ -1,5 +1,6 @@
 //! P6: project health (missing scripts, broken GUIDs, import settings, unused assets) and GUID dependencies.
 
+use super::kinds::{AUDIO_EXTS, TEXTURE_EXTS};
 use super::{audio::audio_warnings, sprites::pixel_art_warning, ProjectIndex};
 use crate::UnityError;
 use serde::Serialize;
@@ -7,8 +8,6 @@ use std::path::Path;
 
 /// Most `unused_asset` issues returned; `unused_total` keeps the real count.
 const MAX_UNUSED: usize = 200;
-const TEXTURE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "tga", "webp"];
-const AUDIO_EXTS: [&str; 4] = ["wav", "ogg", "mp3", "aiff"];
 const UNUSED_EXTS: [&str; 2] = ["prefab", "mat"];
 const UNUSED_EXCLUDED_PREFIXES: [&str; 3] = [
     "Assets/Resources/",

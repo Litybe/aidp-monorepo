@@ -6,6 +6,7 @@ mod dispatcher;
 mod projects;
 mod prs;
 mod sessions;
+mod sse_sink;
 mod system;
 mod tickets;
 mod usage;
@@ -27,15 +28,18 @@ use crate::models::pr_detail_context::PrDetailContext;
 use crate::models::worktree_ensure_response::WorktreeEnsureResponse;
 use crate::models::{AdoptRequest, ApiError};
 use crate::observability::loggable_path;
+use crate::path_segments::api_segments;
 use crate::paths::{skill_root, state_dir};
 use crate::presets::Presets;
 use crate::projects::{Project, Projects};
 use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_daemon_client::TOKEN_HEADER;
+use aidp_gateway_base::query_params::{flag_param, number_param};
+use aidp_gateway_base::request_body::{invalid_body, parse_body};
 use aidp_tickets::ledger::{self, Event};
-use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
-use aidp_tickets::note;
+use aidp_tickets::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::{ListFilter, TicketStore};
 use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
 use aidp_util::sync::lock;
@@ -43,6 +47,7 @@ use aidp_util::url::decode_query;
 use anyhow::anyhow;
 use serde::Serialize;
 use serde_json::{json, Value};
+use sse_sink::sse_reader;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, TcpListener};
@@ -74,12 +79,10 @@ const NOSNIFF: &str = "nosniff";
 const HEADER_ORIGIN: &str = "Origin";
 const HEADER_VARY: &str = "Vary";
 const HEADER_AUTHORIZATION: &str = "Authorization";
-const HEADER_AIDP_TOKEN: &str = "X-Aidp-Token";
 const HEADER_HUB_SIGNATURE: &str = "X-Hub-Signature-256";
 const HEADER_GITHUB_EVENT: &str = "X-GitHub-Event";
 const QUERY_REPO: &str = "repo";
 const QUERY_REFRESH: &str = "refresh";
-const QUERY_REFRESH_ON: &str = "1";
 const HEADER_ALLOW_ORIGIN: &str = "Access-Control-Allow-Origin";
 const HEADER_ALLOW_HEADERS: &str = "Access-Control-Allow-Headers";
 const HEADER_ALLOW_METHODS: &str = "Access-Control-Allow-Methods";
@@ -280,6 +283,8 @@ const SSE_PING_INTERVAL_PRESSURED: Duration = Duration::from_secs(2);
 
 /// How often an idle SSE forwarder re-evaluates whether a ping is due.
 const SSE_PING_POLL: Duration = Duration::from_millis(500);
+/// How often a session stream looks for new events.
+const SSE_SESSION_POLL: Duration = Duration::from_millis(250);
 
 /// Numerator and denominator of the open-stream fraction of the budget that switches to the
 /// pressured ping interval.
@@ -316,42 +321,30 @@ fn max_inflight_requests_from_env() -> usize {
     parse_max_inflight_requests(std::env::var(MAX_INFLIGHT_REQUESTS_ENV).ok().as_deref())
 }
 
-/// One taken request slot; dropping it, panic included, releases the slot.
-struct InflightSlot {
+/// One taken slot of a bounded counter; dropping it, panic included, releases the slot.
+struct CounterSlot {
     counter: Arc<AtomicUsize>,
 }
 
-impl InflightSlot {
+impl CounterSlot {
     fn acquire(counter: &Arc<AtomicUsize>) -> Self {
         counter.fetch_add(1, Ordering::SeqCst);
-        InflightSlot {
+        CounterSlot {
             counter: Arc::clone(counter),
         }
     }
-}
 
-impl Drop for InflightSlot {
-    fn drop(&mut self) {
-        self.counter.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// One open stream slot; dropping it, panic included, releases the slot.
-struct StreamSlot {
-    counter: Arc<AtomicUsize>,
-}
-
-impl StreamSlot {
+    /// A slot only while fewer than `max` are taken.
     fn try_acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
         let previous = counter.fetch_add(1, Ordering::SeqCst);
-        let slot = StreamSlot {
+        let slot = CounterSlot {
             counter: Arc::clone(counter),
         };
         (previous < max).then_some(slot)
     }
 }
 
-impl Drop for StreamSlot {
+impl Drop for CounterSlot {
     fn drop(&mut self) {
         self.counter.fetch_sub(1, Ordering::SeqCst);
     }
@@ -392,7 +385,7 @@ fn refuse_from_accept_thread(
         return;
     }
     let previous = refusals.fetch_add(1, Ordering::SeqCst);
-    let guard = InflightSlot {
+    let guard = CounterSlot {
         counter: Arc::clone(refusals),
     };
     if previous >= MAX_REFUSAL_THREADS {
@@ -431,7 +424,9 @@ fn refuse_saturated(request: Request) {
 fn refuse_unavailable(request: Request, message: &str) {
     let logged_path = loggable_path(request.url());
     warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: {message}");
-    let body = json!({ "error": message }).to_string();
+    let body = ApiError::refused(SERVICE_UNAVAILABLE, message)
+        .1
+        .to_string();
     let mut response =
         Response::from_string(body).with_status_code(StatusCode(SERVICE_UNAVAILABLE));
     response.add_header(hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON));
@@ -615,11 +610,8 @@ impl From<crate::run_files::RunFilesReply> for Reply {
 }
 
 fn err(code: u16, msg: impl ToString) -> Reply {
-    let status = ApiStatus::from_status(code);
-    Reply::Json(
-        code,
-        json!({ "error": msg.to_string(), "code": status.code() }),
-    )
+    let (code, body) = ApiError::refused(code, msg);
+    Reply::Json(code, body)
 }
 
 fn ok() -> Reply {
@@ -702,10 +694,8 @@ fn tag_provider<T: serde::Serialize>(listed: Vec<(String, T)>) -> Value {
 
 fn api_err(e: impl Into<ApiError>) -> Reply {
     let api_error: ApiError = e.into();
-    Reply::Json(
-        api_error.status.status(),
-        json!({ "error": api_error.message, "code": api_error.status.code() }),
-    )
+    let (status, body) = api_error.reply();
+    Reply::Json(status, body)
 }
 
 pub fn serve_on(listener: TcpListener, config: HttpConfig) -> anyhow::Result<ServeHandle> {
@@ -1025,7 +1015,7 @@ fn serve_locked(
                 refuse_from_accept_thread(request, &refusals, &overflow);
                 continue;
             }
-            let slot = InflightSlot::acquire(&app.inflight_requests);
+            let slot = CounterSlot::acquire(&app.inflight_requests);
             let app = app.clone();
             thread::spawn(move || {
                 handle(app, request, slot);
@@ -1665,17 +1655,20 @@ struct ReqAuth<'a> {
     peer: Option<std::net::IpAddr>,
 }
 
+/// The bearer token: `Authorization: Bearer`, else `X-Aidp-Token`. Never the query string.
+fn bearer_token(auth: &str, xtoken: &str) -> String {
+    auth.strip_prefix(BEARER_PREFIX)
+        .unwrap_or(xtoken)
+        .to_string()
+}
+
 impl ReqAuth<'_> {
-    /// The bearer token: `Authorization: Bearer`, else `X-Aidp-Token`. Never the query string.
     fn bearer(&self) -> String {
-        self.auth
-            .strip_prefix(BEARER_PREFIX)
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| self.xtoken.to_string())
+        bearer_token(self.auth, self.xtoken)
     }
 }
 
-fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
+fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     let started = Instant::now();
     let method = req.method().clone();
     let url = req.url().to_string();
@@ -1691,7 +1684,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
         None => (url.clone(), String::new()),
     };
     let auth = header_value(&req, HEADER_AUTHORIZATION);
-    let xtoken = header_value(&req, HEADER_AIDP_TOKEN);
+    let xtoken = header_value(&req, TOKEN_HEADER);
     let origin_hdr = header_value(&req, HEADER_ORIGIN);
     let hub_sig = header_value(&req, HEADER_HUB_SIGNATURE);
     let github_event = header_value(&req, HEADER_GITHUB_EVENT);
@@ -1711,17 +1704,10 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
         .map(|a| a.ip().is_loopback() && !app.require_loopback_token)
         .unwrap_or(false)
         && loopback_host_trusted(&host_hdr, &app.allowed_origins);
-    let p_for_gate = path.trim_start_matches("/api").trim_matches('/');
-    let segs_for_gate: Vec<&str> = if p_for_gate.is_empty() {
-        vec![]
-    } else {
-        p_for_gate.split('/').collect()
-    };
+    let gate_names = api_segments(&path);
+    let segs_for_gate: Vec<&str> = gate_names.iter().map(String::as_str).collect();
     let query_for_gate = parse_query(&query);
-    let mut given = auth
-        .strip_prefix(BEARER_PREFIX)
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| xtoken.to_string());
+    let mut given = bearer_token(&auth, &xtoken);
     let mut es_invalid = false;
     if method == Method::Get && segs_for_gate.as_slice() == [SEGMENT_EVENTS] {
         if let Some(es) = query_for_gate.get(QUERY_ES).filter(|v| !v.is_empty()) {
@@ -1937,7 +1923,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
         }
         Reply::Stream(reader) => {
             let stream_ceiling = aidp_core::settings::current().gateway.max_open_streams();
-            let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, stream_ceiling)
+            let Some(_stream_slot) = CounterSlot::try_acquire(&app.open_streams, stream_ceiling)
             else {
                 drop(reader);
                 drop(slot);
@@ -2070,6 +2056,16 @@ fn pad_sse_batch(batch: &mut Vec<u8>) {
     batch.push(b':');
     batch.resize(target - 2, b' ');
     batch.extend_from_slice(b"\n\n");
+}
+
+impl ChanReader {
+    fn new(rx: Receiver<Vec<u8>>) -> Self {
+        ChanReader {
+            rx,
+            buf: Vec::new(),
+            pos: 0,
+        }
+    }
 }
 
 impl Read for ChanReader {
@@ -2237,19 +2233,6 @@ fn held_worktrees(project: &Project, vault: &Path) -> usize {
     .count()
 }
 
-fn ensure_error(error: crate::worktrees::EnsureError) -> ApiError {
-    let status = match error {
-        crate::worktrees::EnsureError::BranchCheckedOutElsewhere { .. } => ApiStatus::Conflict,
-        crate::worktrees::EnsureError::InvalidKey(_) => ApiStatus::BadRequest,
-        crate::worktrees::EnsureError::Git(_) => ApiStatus::Upstream,
-        crate::worktrees::EnsureError::Io(_) => ApiStatus::Io,
-    };
-    ApiError {
-        status,
-        message: error.to_string(),
-    }
-}
-
 /// The local files a ticket worktree receives.
 fn worktree_copy(app: &App) -> Result<Vec<String>, ApiError> {
     let provider = app.sessions.default_provider().map_err(|error| ApiError {
@@ -2297,7 +2280,7 @@ fn ensure_worktree(
         &copy,
         base.as_deref(),
     )
-    .map_err(ensure_error)?;
+    .map_err(ApiError::from)?;
     let base_sha = crate::worktrees::base_sha_from(
         &*aidp_core::host_runner::current(),
         project_path,
@@ -2338,13 +2321,6 @@ fn workspace_files(
 /// A query parameter that is present and not empty.
 fn text_param(q: &HashMap<String, String>, key: &str) -> Option<String> {
     q.get(key).cloned().filter(|value| !value.is_empty())
-}
-
-/// A numeric query parameter, else `default`.
-fn number_param(q: &HashMap<String, String>, key: &str, default: usize) -> usize {
-    q.get(key)
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default)
 }
 
 /// One request, as the module of its first path segment receives it.
@@ -2407,12 +2383,8 @@ fn route(
     body: Value,
     creds: &ReqAuth<'_>,
 ) -> anyhow::Result<Reply> {
-    let p = path.trim_start_matches("/api").trim_matches('/');
-    let segs: Vec<&str> = if p.is_empty() {
-        vec![]
-    } else {
-        p.split('/').collect()
-    };
+    let names = api_segments(path);
+    let segs: Vec<&str> = names.iter().map(String::as_str).collect();
     let q = parse_query(query);
     if *m == Method::Options {
         return Ok(Reply::Empty(STATUS_NO_CONTENT));

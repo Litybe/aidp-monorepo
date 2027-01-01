@@ -12,6 +12,7 @@ use models::constants::embedded_command::{
 pub use models::embedded_command_result::EmbeddedCommandResult;
 
 mod args;
+mod args_io;
 mod commands;
 mod cost_footer;
 mod ctx;
@@ -20,6 +21,7 @@ mod logging;
 mod models;
 mod output;
 mod pipelines;
+mod state_db;
 
 /// How long a finished command waits for another process to release the write-ahead log.
 const CHECKPOINT_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
@@ -388,7 +390,7 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
         Cmd::Run { op } => commands::run::run(ctx, op),
         Cmd::Scope { op } => commands::scope::run(ctx, op),
         Cmd::Agents { op } => commands::agents::run(ctx, op),
-        Cmd::Skills { op } => commands::skills::run(ctx, op),
+        Cmd::Skills { op } => commands::skills::run(op),
         Cmd::SkillRules { op } => commands::skill_rules::run(ctx, op),
         Cmd::Topo { pipeline } => commands::topo::run(ctx, commands::topo::TopoArgs { pipeline }),
         Cmd::Progress { run } => commands::progress::run(

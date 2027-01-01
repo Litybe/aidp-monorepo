@@ -1,4 +1,5 @@
 use crate::models::constants::http_status::STATUS_OK;
+use crate::models::ApiError;
 use serde_json::Value;
 
 /// A status and a JSON body, handed to the HTTP layer to send.
@@ -15,5 +16,12 @@ impl FlowReply {
             status: STATUS_OK,
             body,
         }
+    }
+}
+
+impl From<ApiError> for FlowReply {
+    fn from(error: ApiError) -> Self {
+        let (status, body) = error.reply();
+        FlowReply { status, body }
     }
 }

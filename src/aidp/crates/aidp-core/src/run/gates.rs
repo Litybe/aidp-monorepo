@@ -1,11 +1,10 @@
 //! Run status verdict, resume anchors and gate approval.
 
 use super::db::update_state;
+use super::system_ports::SystemPorts;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::{Clock, SystemClock};
-use crate::cost::PriceTable;
 use crate::git::GitCli;
-use crate::id::SystemIdGen;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::{GateDecision, RunPorts};
@@ -89,18 +88,9 @@ pub fn record_resume(
     pending_gate: Option<String>,
     crossed_boundary: Option<String>,
 ) -> anyhow::Result<()> {
-    let clock = SystemClock;
-    let ids = SystemIdGen;
-    let git = GitCli;
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = RunPorts {
-        clock: &clock,
-        ids: &ids,
-        git: &git,
-        prices: &prices,
-        usage: &NoUsage,
-        runner: &*crate::host_runner::current(),
-    };
+    let system = SystemPorts::default();
+    let runner = crate::host_runner::current();
+    let ports = system.ports(&GitCli, &NoUsage, &*runner);
     record_resume_with(
         state,
         workflow_run_id,
@@ -298,16 +288,6 @@ pub fn anchor_not_persisted(state: &RunState) -> bool {
     )
 }
 
-/// A stage DECLARES a gate when `gate:` is present and neither `false` nor `null`.
-fn declares_gate(stage: &crate::pipeline::Stage) -> bool {
-    match &stage.gate {
-        None => false,
-        Some(serde_yaml::Value::Bool(b)) => *b,
-        Some(serde_yaml::Value::Null) => false,
-        Some(_) => true,
-    }
-}
-
 /// Resolve `--approve-gate` values (repeatable, `*` accepted) against the pipeline's DECLARED
 /// gates — a stage whose `gate:` key is present and neither `false` nor `null`.
 pub fn resolve_approve_gates(
@@ -316,7 +296,7 @@ pub fn resolve_approve_gates(
 ) -> (Vec<String>, Vec<String>) {
     let declared: Vec<String> = crate::pipeline::flat_stages(pipe)
         .into_iter()
-        .filter(|s| declares_gate(s))
+        .filter(|s| s.declares_gate())
         .map(|s| s.name.clone())
         .collect();
 

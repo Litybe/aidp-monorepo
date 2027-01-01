@@ -16,6 +16,13 @@ fn entry() -> ProviderEntry {
 }
 
 #[test]
+fn a_provider_prefix_and_an_effort_suffix_are_not_part_of_the_price_key() {
+    for model in ["vendor/m", "m-high", "vendor/m-low"] {
+        assert_eq!(priced_by_entry(&entry(), Some(model), &USAGE), Some(3.0));
+    }
+}
+
+#[test]
 fn prices_tokens_per_million_and_skips_a_missing_cache_rate() {
     assert_eq!(priced_by_entry(&entry(), Some("m"), &USAGE), Some(3.0));
 }

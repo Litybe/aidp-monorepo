@@ -79,6 +79,7 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
         .map(|name| (name, Some(home_path.as_str())))
         .to_vec();
     env.extend(APP_DATA_ENVS.map(|name| (name, Some(app_data.as_str()))));
+    env.push(("AIDP_CLAUDE_PROJECTS_DIR", None));
     let _env = EnvGuard::with(&env);
     fs::write(state.path().join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -153,7 +154,10 @@ fn provider_session_history_serves_neutral_events() {
     let body = "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"yo\"}]}}\n";
     write_transcript(home.path(), &project, "abc", body, OLD_SECONDS);
     let home_path = home.path().to_string_lossy().to_string();
-    let env = HOME_ENVS.map(|name| (name, Some(home_path.as_str())));
+    let mut env = HOME_ENVS
+        .map(|name| (name, Some(home_path.as_str())))
+        .to_vec();
+    env.push(("AIDP_CLAUDE_PROJECTS_DIR", None));
     let _env = EnvGuard::with(&env);
     fs::write(state.path().join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();

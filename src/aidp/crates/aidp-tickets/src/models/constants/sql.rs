@@ -56,10 +56,6 @@ pub const INSERT_EVENT_IF_ABSENT: &str = "INSERT INTO ticket_events (at_ms, tick
 pub const SELECT_EVENTS: &str = "SELECT at_ms, ticket_key, from_status, to_status, actor, reason, session_id FROM ticket_events ORDER BY at_ms DESC, id DESC LIMIT ?1";
 /// The newest events of one ticket (`?1`), by instant (ties by insertion), newest first.
 pub const SELECT_EVENTS_OF: &str = "SELECT at_ms, ticket_key, from_status, to_status, actor, reason, session_id FROM ticket_events WHERE ticket_key = ?1 ORDER BY at_ms DESC, id DESC LIMIT ?2";
-/// Reads one `meta` row.
-pub const SELECT_META: &str = "SELECT value FROM meta WHERE key = ?1";
-/// Writes one `meta` row.
-pub const UPSERT_META: &str = "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
 /// Keys of the live bug tickets.
 pub const SELECT_BUG_KEYS: &str =
     "SELECT key FROM tickets WHERE issue_type = 'Bug' AND archived = 0";

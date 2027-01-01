@@ -8,7 +8,7 @@ use aidp_core::safe_name;
 
 use crate::models::enums::ApiStatus;
 use crate::models::{ApiError, ProjectRef, WorkspaceRequest};
-use crate::worktrees::{self, EnsureError, Workspace, WorkspaceKind};
+use crate::worktrees::{self, Workspace, WorkspaceKind};
 
 /// Longest scratch name accepted, in characters.
 pub const SCRATCH_NAME_MAX_LEN: usize = 41;
@@ -81,16 +81,6 @@ pub fn check_path(raw: &str) -> Result<PathBuf, ApiError> {
         .ok_or_else(|| failure(ApiStatus::BadRequest, MISSING_DIR_MESSAGE))
 }
 
-fn ensure_failure(error: EnsureError) -> ApiError {
-    let status = match error {
-        EnsureError::BranchCheckedOutElsewhere { .. } => ApiStatus::Conflict,
-        EnsureError::InvalidKey(_) => ApiStatus::BadRequest,
-        EnsureError::Git(_) => ApiStatus::Upstream,
-        EnsureError::Io(_) => ApiStatus::Io,
-    };
-    failure(status, error.to_string())
-}
-
 fn resolve_ticket(
     runner: &dyn ProcessRunner,
     key: &str,
@@ -127,7 +117,7 @@ fn resolve_scratch(
     let vault = vault.ok_or_else(|| failure(ApiStatus::Config, NO_VAULT_MESSAGE))?;
     worktrees::ensure_scratch(runner, &project.path, vault, &project.repo, name)
         .map(|ensured| ensured.workspace)
-        .map_err(ensure_failure)
+        .map_err(ApiError::from)
 }
 
 fn resolve_path(raw: &str) -> Result<Workspace, ApiError> {

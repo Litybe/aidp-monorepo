@@ -16,6 +16,7 @@ use crate::models::enums::{CowHydrateAction, CowInterlockStatus};
 use crate::models::{
     CowDoctorReport, CowGoldenMeta, CowHydrateReport, CowProbeReport, CowSeedReport,
 };
+use crate::project::editor_version;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,23 +50,7 @@ pub fn resolve_git_common_dir(
     runner: &dyn ProcessRunner,
     project: &Path,
 ) -> Result<PathBuf, UnityError> {
-    let spec = ProcessSpec::new(GIT_PROGRAM).args([
-        GIT_CHANGE_DIR,
-        &project.to_string_lossy(),
-        "rev-parse",
-        "--git-common-dir",
-    ]);
-    let output = runner.output(&spec).map_err(|source| UnityError::Spawn {
-        program: GIT_PROGRAM.to_string(),
-        source,
-    })?;
-    if !output.status.success() {
-        return Err(UnityError::Git {
-            command: "rev-parse --git-common-dir".to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let raw = crate::git::git(runner, project, &["rev-parse", "--git-common-dir"])?;
     let path = PathBuf::from(raw);
     if path.is_absolute() {
         Ok(path)
@@ -571,21 +556,6 @@ fn write_index_file(index_path: &Path, copied_files: &[(u64, PathBuf)]) -> Resul
     Ok(())
 }
 
-fn read_unity_version(project: &Path) -> Option<String> {
-    let text =
-        fs::read_to_string(project.join(crate::models::constants::project::UNITY_PROJECT_MARKER))
-            .ok()?;
-    for line in text.lines() {
-        if let Some(version) = line.strip_prefix("m_EditorVersion:") {
-            let trimmed = version.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
 fn run_robocopy_clone(
     runner: &dyn ProcessRunner,
     src: &Path,
@@ -657,7 +627,7 @@ pub fn seed(
     write_index_file(&index_path, &clone.files)?;
     let meta = CowGoldenMeta {
         commit: head_commit(runner, project),
-        unity_version: read_unity_version(project),
+        unity_version: editor_version(project),
         source: Some(project.display().to_string()),
         created_at: Some(aidp_util::time::iso_millis(chrono::Utc::now())),
         files: clone.files.len() as u64,

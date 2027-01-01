@@ -2,7 +2,7 @@
 
 use serde::de::DeserializeOwned;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A request id unique to the millisecond-resolution clock.
 pub fn unique_id(prefix: &str) -> String {
@@ -26,3 +26,31 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     let text = aidp_util::text::read_text_file(path).ok()?;
     serde_json::from_str(&text).ok()
 }
+
+/// Writes `body` to `request` and polls `result`; `None` once `timeout` passed or `abort` said so.
+/// `Err` only when the request cannot be written.
+pub fn request_and_wait<T: DeserializeOwned>(
+    request: &Path,
+    result: &Path,
+    body: &str,
+    timeout: Duration,
+    poll: Duration,
+    pause: &dyn Fn(Duration),
+    abort: &mut dyn FnMut() -> bool,
+) -> std::io::Result<Option<T>> {
+    write_atomic(request, body)?;
+    let started = Instant::now();
+    loop {
+        if let Some(answer) = read_json(result) {
+            return Ok(Some(answer));
+        }
+        if abort() || started.elapsed() >= timeout {
+            return Ok(None);
+        }
+        pause(poll);
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/bridge_file_tests.rs"]
+mod tests;

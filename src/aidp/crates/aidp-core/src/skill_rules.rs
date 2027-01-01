@@ -1,12 +1,12 @@
 //! Pure checker of the added lines of a unified diff against the skill rule catalogue.
 
 use crate::findings::{Check, CheckStatus, Finding, Findings, Severity, SeverityCounts};
+use crate::hunk_header::new_start;
 use crate::models::constants::skill_rules::{
     ADDED_PREFIX, CHECK_ID_PREFIX, CONTEXT_PREFIX, DEV_NULL_PATH, DOC_COMMENT_CHARS,
     FILE_HEADER_PREFIX, FINDING_CATEGORY, FINDING_ID_PREFIX, GENERATED_ITERATION,
-    GENERATED_SCHEMA_VERSION, HUNK_NEW_RANGE_PREFIX, HUNK_PREFIX, HUNK_RANGE_SEPARATOR,
-    LINE_COMMENT_MARKER, NEW_FILE_PREFIX, REMOVED_PREFIX, TICKET_PATTERN, TITLE_SKILL_END,
-    TITLE_SKILL_SEPARATOR,
+    GENERATED_SCHEMA_VERSION, HUNK_PREFIX, LINE_COMMENT_MARKER, NEW_FILE_PREFIX, REMOVED_PREFIX,
+    TICKET_PATTERN, TITLE_SKILL_END, TITLE_SKILL_SEPARATOR,
 };
 use crate::models::enums::skill_rule::SkillRule;
 use crate::models::rule_violation::RuleViolation;
@@ -31,15 +31,6 @@ fn rule_fires(rule: SkillRule, text: &str) -> bool {
     }
 }
 
-/// Start line of the new-file range of a hunk header, if it parses.
-fn hunk_new_start(header: &str) -> Option<u32> {
-    let range = header
-        .split_whitespace()
-        .find(|token| token.starts_with(HUNK_NEW_RANGE_PREFIX))?;
-    let start = range.trim_start_matches(HUNK_NEW_RANGE_PREFIX);
-    start.split(HUNK_RANGE_SEPARATOR).next()?.parse().ok()
-}
-
 /// Violations of the rules owned by `skills` (all rules when empty) on the added lines of `diff`.
 pub fn scan_diff(diff: &str, skills: &[String]) -> Vec<RuleViolation> {
     let rules: Vec<SkillRule> = SkillRule::all()
@@ -62,7 +53,7 @@ pub fn scan_diff(diff: &str, skills: &[String]) -> Vec<RuleViolation> {
             continue;
         }
         if diff_line.starts_with(HUNK_PREFIX) {
-            line_number = hunk_new_start(diff_line).unwrap_or(0);
+            line_number = new_start(diff_line).unwrap_or(0);
             continue;
         }
         if diff_line.starts_with(REMOVED_PREFIX) {

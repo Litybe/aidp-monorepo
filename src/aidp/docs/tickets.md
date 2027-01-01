@@ -315,7 +315,7 @@ looks for a PR on `feat/<KEY>`, then falls back to a `gh pr list` search by key 
 closed without merging is ignored.
 
 Every transition is journalled to `.state/ticket-events.jsonl` as `{ts, key, from, to, actor, reason,
-session_id?}`. Four actors are written today: `flow` (see below), `human` (`aidp ticket status`, `aidp ticket cancel`), `cli`
+session_id?}`. Four actors are written today: `flow` (see below), `human` (`aidp ticket status`, `aidp ticket cancel`, creation over HTTP), `cli`
 (every other verb that changes status — `new`, `route`, `edit` when it moves service), and
 `dispatcher` (every transition in the table above, plus `todo → queued → in-progress` on launch).
 The actor `sync` is the GitHub sync.
@@ -736,7 +736,7 @@ Since the decision of 2026-11-08 a flow-driven game ticket has a **phase**, `aut
 - A manual or forced start, and any flow launch, is no longer short-circuited by the adoption of an open PR: a ticket in
   the dev lane stays there until it is `to-test`.
 - `aidp:to-test` is a phase label (`github.phase_labels`): the sync keeps it on an `in-progress` ticket, and reads it on
-  an issue as "send to the test lane".
+  an issue as "send to the test lane". It reads `aidp:testing` as phase `testing`.
 
 `aidp gateway serve` runs a dispatcher loop that ticks every `dispatcher.tick_seconds` and on
 session events (start, end, gate question, gate answer). The timer tick also probes the PRs of

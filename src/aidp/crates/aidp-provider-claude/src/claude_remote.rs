@@ -17,7 +17,6 @@ pub fn remote_control_command(
 ) -> Result<Command, AgentError> {
     let args = [REMOTE_CONTROL_ARG, NAME_FLAG, name].map(str::to_string);
     claude_command(program, &args, work_dir, &[])
-        .map_err(|error| AgentError::Spawn(error.to_string()))
 }
 
 /// Whether the host of `url` is `claude.ai` or one of its subdomains.

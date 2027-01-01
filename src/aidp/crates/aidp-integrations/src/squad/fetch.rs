@@ -1,8 +1,9 @@
 //! Reading the open pull requests of the squad repositories through `gh`.
 
+use crate::gh_runner::GhRunner;
+use crate::graphql_args::GraphqlArgs;
 use crate::models::constants::squad::{
-    ALIAS_PREFIX, DETAIL_BATCH_SIZE, GH_API, GH_FIELD_FLAG, GH_GRAPHQL, GH_JQ_FLAG,
-    GH_PAGINATE_FLAG, GH_SLURP_FLAG, GH_TYPED_FIELD_FLAG, GH_USER_LOGIN_JQ, GH_USER_PATH,
+    ALIAS_PREFIX, DETAIL_BATCH_SIZE, GH_API, GH_JQ_FLAG, GH_USER_LOGIN_JQ, GH_USER_PATH,
     KEY_BASE_REF, KEY_BODY, KEY_CREATED_AT, KEY_HEAD_OID, KEY_HEAD_REF, KEY_ID, KEY_IS_DRAFT,
     KEY_IS_RESOLVED, KEY_MERGEABLE, KEY_NAME, KEY_NUMBER, KEY_REVIEW_DECISION, KEY_STATE,
     KEY_SUBMITTED_AT, KEY_TITLE, KEY_UPDATED_AT, KEY_URL, LIST_BATCH_SIZE, LIST_FIELDS,
@@ -12,9 +13,8 @@ use crate::models::constants::squad::{
     PTR_MORE_PRS, PTR_MORE_THREADS, PTR_PAGE_PULL_REQUEST, PTR_PR_NODES, PTR_PULL_REQUEST,
     PTR_RECENT_COMMENT_NODES, PTR_RECENT_THREAD_NODES, PTR_REQUESTED_LOGIN, PTR_REQUESTED_SLUG,
     PTR_REQUEST_NODES, PTR_REVIEW_COMMIT, PTR_REVIEW_NODES, PTR_ROLLUP_STATE,
-    PTR_THREAD_COMMENT_NODES, PTR_THREAD_NODES, QUERY_ARG_PREFIX, SLUG_EXTRA_CHARS, SLUG_SEPARATOR,
-    THREAD_STATES_QUERY, TRANSIENT_HTTP_STATUSES, VARIABLE_ME, VARIABLE_NAME_PREFIX,
-    VARIABLE_NUMBER_PREFIX, VARIABLE_OWNER_PREFIX,
+    PTR_THREAD_COMMENT_NODES, PTR_THREAD_NODES, THREAD_STATES_QUERY, TRANSIENT_HTTP_STATUSES,
+    VARIABLE_ME, VARIABLE_NAME_PREFIX, VARIABLE_NUMBER_PREFIX, VARIABLE_OWNER_PREFIX,
 };
 use crate::models::enums::squad_degraded_kind::SquadDegradedKind;
 use crate::models::squad_comment::SquadComment;
@@ -26,25 +26,10 @@ use crate::models::squad_review::SquadReview;
 use crate::pr::{Mergeable, ReviewState, StatusContextState};
 use crate::pr_comments::SUMMARY_MARKER;
 use aidp_core::clock::Clock;
+use aidp_util::repo_slug::RepoSlug;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-/// Runs `gh` with the given arguments and returns its stdout, or a failure message.
-/// `Sync`: independent calls run on several threads at once.
-pub trait GhRunner: Sync {
-    fn run(&self, args: &[String]) -> Result<String, String>;
-}
-
-/// The real runner: spawns `gh` through the shared helper.
-pub struct OsGhRunner;
-
-impl GhRunner for OsGhRunner {
-    fn run(&self, args: &[String]) -> Result<String, String> {
-        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-        crate::gh::gh_stdout(GH_API, &borrowed).map_err(|error| error.to_string())
-    }
-}
 
 /// Login of the authenticated GitHub user.
 pub fn me_login(runner: &dyn GhRunner) -> Result<String, String> {
@@ -59,14 +44,7 @@ pub fn me_login(runner: &dyn GhRunner) -> Result<String, String> {
 
 /// Splits `owner/name`, accepting only characters a GitHub slug can hold.
 fn split_repo(slug: &str) -> Option<(&str, &str)> {
-    let (owner, name) = slug.split_once(SLUG_SEPARATOR)?;
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || SLUG_EXTRA_CHARS.contains(&c))
-    };
-    (valid(owner) && valid(name)).then_some((owner, name))
+    RepoSlug::parse(slug).and_then(|_| slug.split_once('/'))
 }
 
 fn alias_of(index: usize) -> String {
@@ -114,55 +92,27 @@ fn detail_query(count: usize) -> String {
     format!("query(${VARIABLE_ME}:String!,{variables}){{ {selections} }}")
 }
 
-fn push_field(args: &mut Vec<String>, flag: &str, value: String) {
-    args.push(flag.to_string());
-    args.push(value);
-}
-
-fn graphql_args(query: String) -> Vec<String> {
-    let mut args: Vec<String> = vec![GH_API.into(), GH_GRAPHQL.into()];
-    push_field(
-        &mut args,
-        GH_FIELD_FLAG,
-        format!("{QUERY_ARG_PREFIX}{query}"),
-    );
-    args
-}
-
-fn push_repo(args: &mut Vec<String>, index: usize, owner: &str, name: &str) {
-    push_field(
-        args,
-        GH_FIELD_FLAG,
-        format!("{VARIABLE_OWNER_PREFIX}{index}={owner}"),
-    );
-    push_field(
-        args,
-        GH_FIELD_FLAG,
-        format!("{VARIABLE_NAME_PREFIX}{index}={name}"),
-    );
+fn repo_fields(args: GraphqlArgs, index: usize, owner: &str, name: &str) -> GraphqlArgs {
+    args.string(&format!("{VARIABLE_OWNER_PREFIX}{index}"), owner)
+        .string(&format!("{VARIABLE_NAME_PREFIX}{index}"), name)
 }
 
 fn list_args(batch: &[(&str, &str)]) -> Vec<String> {
-    let mut args = graphql_args(list_query(batch.len()));
+    let mut args = GraphqlArgs::new(&list_query(batch.len()));
     for (index, (owner, name)) in batch.iter().enumerate() {
-        push_repo(&mut args, index, owner, name);
+        args = repo_fields(args, index, owner, name);
     }
-    args
+    args.into_vec()
 }
 
 /// Detail arguments; the numbers go through `-F` so GraphQL receives them as `Int`.
 fn detail_args(targets: &[(&str, &str, u64)], me: &str) -> Vec<String> {
-    let mut args = graphql_args(detail_query(targets.len()));
-    push_field(&mut args, GH_FIELD_FLAG, format!("{VARIABLE_ME}={me}"));
+    let mut args = GraphqlArgs::new(&detail_query(targets.len())).string(VARIABLE_ME, me);
     for (index, (owner, name, number)) in targets.iter().enumerate() {
-        push_repo(&mut args, index, owner, name);
-        push_field(
-            &mut args,
-            GH_TYPED_FIELD_FLAG,
-            format!("{VARIABLE_NUMBER_PREFIX}{index}={number}"),
-        );
+        args = repo_fields(args, index, owner, name)
+            .typed(&format!("{VARIABLE_NUMBER_PREFIX}{index}"), number);
     }
-    args
+    args.into_vec()
 }
 
 fn is_transient(message: &str) -> bool {
@@ -382,12 +332,12 @@ fn is_true_at(node: &Value, pointer: &str) -> bool {
 /// Unresolved threads of one pull request, over every page of them.
 fn all_unresolved(runner: &dyn GhRunner, slug: &str, number: u64) -> Result<u64, String> {
     let (owner, name) = split_repo(slug).ok_or_else(|| MESSAGE_INVALID_REPO.to_string())?;
-    let mut args = graphql_args(THREAD_STATES_QUERY.to_string());
-    args.push(GH_PAGINATE_FLAG.to_string());
-    args.push(GH_SLURP_FLAG.to_string());
-    push_field(&mut args, GH_FIELD_FLAG, format!("owner={owner}"));
-    push_field(&mut args, GH_FIELD_FLAG, format!("name={name}"));
-    push_field(&mut args, GH_TYPED_FIELD_FLAG, format!("number={number}"));
+    let args = GraphqlArgs::new(THREAD_STATES_QUERY)
+        .paginated()
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number)
+        .into_vec();
     let pages: Vec<Value> =
         serde_json::from_str(&runner.run(&args)?).map_err(|_| MESSAGE_NO_DATA.to_string())?;
     pages.iter().try_fold(0, |total, page| {

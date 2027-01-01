@@ -18,6 +18,14 @@ aidp_util::string_enum! {
 }
 
 impl FlowStatus {
+    /// True while the run advances or waits for someone.
+    pub fn is_going(self) -> bool {
+        matches!(
+            self,
+            FlowStatus::Running | FlowStatus::WaitingExternal | FlowStatus::WaitingHuman
+        )
+    }
+
     /// True once the run stopped by itself or by decision.
     pub fn is_terminal(self) -> bool {
         matches!(

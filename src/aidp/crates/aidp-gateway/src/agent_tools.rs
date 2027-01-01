@@ -1,6 +1,7 @@
 //! MCP servers, skills and commands of the coding agents of this machine, read from their files.
 //! Nothing is started, and no `env`, `headers` or secret value leaves this module.
 
+use crate::mcp_entry;
 use crate::models::agent_command::AgentCommand;
 use crate::models::agent_mcp_server::AgentMcpServer;
 use crate::models::agent_mcp_status::AgentMcpStatus;
@@ -8,12 +9,11 @@ use crate::models::agent_skill::AgentSkill;
 use crate::models::agent_tools::AgentTools;
 use crate::models::constants::agent_tools::*;
 use crate::models::constants::hermes_home::HERMES_DIR;
-use crate::models::constants::mcp_servers::{
-    KEY_ARGS, KEY_COMMAND, KEY_DISABLED, KEY_ENV, KEY_TYPE, KEY_URL,
-};
+use crate::models::constants::mcp_servers::{KEY_ARGS, KEY_COMMAND, KEY_DISABLED, KEY_ENV};
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::agent_kind::AgentKind;
 use crate::models::enums::agent_mcp_state::AgentMcpState;
+use crate::skill_discovery::{self, field};
 use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config, read_json};
 use aidp_agents::{McpServerConfig, McpTransport};
 use aidp_util::env;
@@ -179,19 +179,17 @@ impl Merged {
 }
 
 fn transport_and_target(entry: &Value) -> (McpTransport, String) {
-    let text = |key: &str| entry.get(key).and_then(Value::as_str);
-    let url = text(KEY_URL).or_else(|| text(KEY_SERVER_URL));
-    let http = match text(KEY_TYPE) {
-        Some(kind) => kind != "stdio",
-        None => url.is_some(),
-    };
-    if http {
-        return (McpTransport::Http, shown_url(url.unwrap_or_default()));
+    let transport = mcp_entry::transport(entry);
+    if transport == McpTransport::Http {
+        let url = mcp_entry::url(entry).and_then(Value::as_str);
+        return (transport, shown_url(url.unwrap_or_default()));
     }
-    let words = text(KEY_COMMAND)
+    let words = entry
+        .get(KEY_COMMAND)
+        .and_then(Value::as_str)
         .into_iter()
         .chain(strings(Some(entry), KEY_ARGS));
-    (McpTransport::Stdio, shown_command(words))
+    (transport, shown_command(words))
 }
 
 /// A name made of path or package characters only: nothing with a space, `=`, `:` or a quote.
@@ -286,11 +284,6 @@ fn missing_variables(
     (!names.is_empty()).then(|| format!("{MISSING_VARIABLE} {}", names.join(", ")))
 }
 
-pub(crate) fn is_off(entry: &Value) -> bool {
-    entry.get(KEY_ENABLED).and_then(Value::as_bool) == Some(false)
-        || entry.get(KEY_DISABLED).and_then(Value::as_bool) == Some(true)
-}
-
 fn add_servers(
     merged: &mut Merged,
     sources: &AgentToolsSources,
@@ -299,7 +292,7 @@ fn add_servers(
     variables: &BTreeSet<String>,
 ) {
     for (name, entry) in servers.into_iter().flatten() {
-        if !is_off(entry) {
+        if !mcp_entry::is_off(entry) {
             let reason = missing_variables(sources, entry, variables);
             merged.add(agent, name, entry, reason);
         }
@@ -437,43 +430,11 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
         .collect()
 }
 
-/// The `SKILL.md` files under `root`; a skill folder is not searched further, hidden folders never.
-fn skill_manifests(root: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut pending = vec![(root.to_path_buf(), 0usize)];
-    let mut visited = 0;
-    while let Some((directory, depth)) = pending.pop() {
-        let manifest = directory.join(SKILL_MANIFEST);
-        if depth > 0 && manifest.is_file() {
-            found.push(manifest);
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let hidden = entry.file_name().to_string_lossy().starts_with('.');
-            if !hidden && depth < MAX_SKILL_DEPTH && visited < MAX_ENTRIES && entry.path().is_dir()
-            {
-                visited += 1;
-                pending.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
 fn expand_directory(sources: &AgentToolsSources, raw: &str) -> Option<PathBuf> {
     match raw.strip_prefix(HOME_PREFIX) {
         Some(rest) => Some(sources.home?.join(rest.trim_start_matches(['/', '\\']))),
         None => Some(PathBuf::from(raw)),
     }
-}
-
-fn field(meta: Option<&serde_yaml::Value>, key: &str) -> Option<String> {
-    let text = meta?.get(key)?.as_str()?.trim();
-    (!text.is_empty()).then(|| text.to_string())
 }
 
 fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
@@ -509,15 +470,8 @@ fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
     }
     let mut merged: BTreeMap<String, (Option<String>, BTreeSet<AgentKind>)> = BTreeMap::new();
     for (agent, root) in roots {
-        for path in skill_manifests(&root) {
-            let Some(content) = read_bounded(&path) else {
-                continue;
-            };
-            let meta = frontmatter(&content);
-            let folder = path.parent().and_then(Path::file_name);
-            let Some(name) = field(meta.as_ref(), FRONTMATTER_NAME)
-                .or_else(|| Some(folder?.to_string_lossy().into_owned()))
-            else {
+        for path in skill_discovery::manifests(&root, MAX_SKILL_DEPTH) {
+            let Some((name, description)) = skill_discovery::describe(&path) else {
                 continue;
             };
             if agent == AgentKind::Hermes && hidden_from_hermes.contains(&name) {
@@ -525,7 +479,7 @@ fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
             }
             let slot = merged.entry(name).or_default();
             if slot.0.is_none() {
-                slot.0 = field(meta.as_ref(), FRONTMATTER_DESCRIPTION);
+                slot.0 = description;
             }
             slot.1.insert(agent);
         }

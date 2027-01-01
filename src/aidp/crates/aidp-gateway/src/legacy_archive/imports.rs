@@ -4,10 +4,10 @@ use crate::models::constants::flow_sql::PIPELINES_DIR;
 use crate::models::constants::legacy_archive::*;
 use crate::models::enums::ArchiveCategory;
 use crate::models::LegacyArchiveIssue;
+use aidp_state::meta::meta_get;
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::LEGACY_STATE_DIR;
 use anyhow::Context;
-use rusqlite::OptionalExtension;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -214,13 +214,7 @@ fn issue(category: ArchiveCategory, path: String, reason: String) -> LegacyArchi
 }
 
 fn meta_value(database: &StateDb, key: &str) -> anyhow::Result<Option<String>> {
-    database.read(|connection| {
-        Ok(connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?)
-    })
+    database.read(|connection| Ok(meta_get(connection, key)?))
 }
 
 fn ticket_failures(database: &StateDb) -> anyhow::Result<Vec<LegacyArchiveIssue>> {

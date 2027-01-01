@@ -1,7 +1,9 @@
 //! Plain data describing processes for [`crate::process_runner::ProcessRunner`].
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use crate::models::constants::process::DEFAULT_PROCESS_TIMEOUT;
@@ -75,6 +77,25 @@ impl ProcessSpec {
     pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
         self.cwd = Some(cwd.into());
         self
+    }
+}
+
+/// The program, arguments, directory and environment of `command`; stdio is left to the caller.
+impl From<&Command> for ProcessSpec {
+    fn from(command: &Command) -> Self {
+        let text = |value: &OsStr| value.to_string_lossy().into_owned();
+        let mut spec =
+            ProcessSpec::new(text(command.get_program())).args(command.get_args().map(text));
+        spec.cwd = command.get_current_dir().map(PathBuf::from);
+        for (name, value) in command.get_envs() {
+            match value {
+                Some(value) => {
+                    spec.envs.insert(text(name), text(value));
+                }
+                None => spec.env_remove.push(text(name)),
+            }
+        }
+        spec
     }
 }
 

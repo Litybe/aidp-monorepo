@@ -1,4 +1,6 @@
 use super::*;
+use crate::indexer::insert_chunks;
+use crate::models::raw_chunk::RawChunk;
 use crate::test_support::{indexed_store, PROJECT};
 use rusqlite::params;
 
@@ -188,4 +190,29 @@ fn an_out_of_range_source_weight_is_bounded() {
         via: String::new(),
     };
     assert_eq!(source_weight(&hit), 1000.0);
+}
+
+#[test]
+fn equal_scores_are_ordered_by_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, project) = indexed_store(dir.path());
+    let chunk = [RawChunk {
+        title: "Tie".into(),
+        text: "quetzalcoatl".into(),
+        line_start: 1,
+        line_end: 1,
+        kind: "section",
+        symbol: None,
+    }];
+    store
+        .write(|transaction| {
+            for path in ["Docs/z.md", "Docs/a.md"] {
+                insert_chunks(transaction, &project, Source::Doc, path, 0, &chunk, None)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let hits = search(&store, None, "quetzalcoatl");
+    let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert_eq!(paths, ["Docs/a.md", "Docs/z.md"]);
 }

@@ -1,14 +1,13 @@
 //! Upstream MCP definitions of the user's Hermes and Claude Code configs. Values never leave the process.
 
-use crate::agent_tools::{approved_claude_servers, is_off, read_yaml, AgentToolsSources};
-use crate::models::constants::agent_tools::{HERMES_ENV_FILE, KEY_SERVER_URL};
+use crate::agent_tools::{approved_claude_servers, read_yaml, AgentToolsSources};
+use crate::mcp_entry;
+use crate::models::constants::agent_tools::HERMES_ENV_FILE;
 use crate::models::constants::hermes_home::HERMES_DIR;
 use crate::models::constants::mcp_hub::{
-    HUB_ARGS, HUB_SERVER, INCOMPLETE_DEFINITION, MISSING_VARIABLE, STDIO_TYPE,
+    HUB_ARGS, HUB_SERVER, INCOMPLETE_DEFINITION, MISSING_VARIABLE,
 };
-use crate::models::constants::mcp_servers::{
-    KEY_ARGS, KEY_COMMAND, KEY_ENV, KEY_HEADERS, KEY_TYPE, KEY_URL,
-};
+use crate::models::constants::mcp_servers::{KEY_ARGS, KEY_COMMAND, KEY_ENV, KEY_HEADERS};
 use crate::models::constants::slash_commands::{
     CLAUDE_JSON_FILE, HERMES_CONFIG_FILE, KEY_MCP_SERVERS, KEY_MCP_SERVERS_YAML,
 };
@@ -37,7 +36,7 @@ pub fn load(
     let lookup = |name: &str| variable(name).or_else(|| dotenv.get(name).cloned());
     let mut definitions = BTreeMap::new();
     let mut add = |name: &str, entry: &Value| {
-        if !is_off(entry) && (name == HUB_SERVER || !is_hub(entry)) {
+        if !mcp_entry::is_off(entry) && (name == HUB_SERVER || !is_hub(entry)) {
             definitions
                 .entry(name.to_string())
                 .or_insert_with(|| definition(name, entry, &lookup));
@@ -89,10 +88,7 @@ fn definition(
             })
         })
     };
-    let url = entry
-        .get(KEY_URL)
-        .or_else(|| entry.get(KEY_SERVER_URL))
-        .and_then(&mut text);
+    let url = mcp_entry::url(entry).and_then(&mut text);
     let command = entry.get(KEY_COMMAND).and_then(&mut text);
     let args = entry
         .get(KEY_ARGS)
@@ -111,11 +107,8 @@ fn definition(
             .collect()
     };
     let (headers, env) = (map(KEY_HEADERS), map(KEY_ENV));
-    let http = match entry.get(KEY_TYPE).and_then(Value::as_str) {
-        Some(kind) => kind != STDIO_TYPE,
-        None => url.is_some(),
-    };
-    let complete = if http {
+    let transport = mcp_entry::transport(entry);
+    let complete = if transport == McpTransport::Http {
         url.is_some()
     } else {
         command.is_some()
@@ -128,11 +121,7 @@ fn definition(
     McpHubDefinition {
         config: McpServerConfig {
             name: name.to_string(),
-            transport: if http {
-                McpTransport::Http
-            } else {
-                McpTransport::Stdio
-            },
+            transport,
             url,
             headers,
             command,

@@ -10,6 +10,7 @@ pub mod gateway;
 pub mod gh;
 pub mod git;
 pub mod knowledge;
+pub mod mcp;
 pub mod mcp_control;
 pub mod mcp_hub;
 pub mod mcp_hub_daemon;

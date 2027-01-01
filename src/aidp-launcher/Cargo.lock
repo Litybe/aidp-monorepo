@@ -41,13 +41,20 @@ name = "aidp-api-types"
 version = "8.9.0"
 dependencies = [
  "serde",
+ "serde_json",
+ "sha2",
 ]
+
+[[package]]
+name = "aidp-daemon-client"
+version = "8.9.0"
 
 [[package]]
 name = "aidp-launcher"
 version = "8.9.0"
 dependencies = [
  "aidp-api-types",
+ "aidp-daemon-client",
  "eframe",
  "egui",
  "libc",

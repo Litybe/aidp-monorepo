@@ -32,7 +32,7 @@ use crate::model::{guard, Actor, Autopilot, IssueType, Phase, Priority, Source, 
 use crate::models::blocker_link::BlockerLink;
 use crate::models::constants::github::{
     ACCEPTANCE_CRITERION_PATTERN, BUG_LABEL, CLOSED_REASON, CLOSED_UNDONE_REASON, CLOSES_PREFIX,
-    CLOSING_KEYWORD_PATTERN, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
+    CLOSING_KEYWORD_PREFIX, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOTES_LOCALES_HEADING, NOT_READY_REASON,
     PRIORITY_LABEL_PREFIX, SKIP_REASON, VALID_REGEX,
 };
@@ -434,7 +434,7 @@ fn issue_type_of(labels: &[String]) -> IssueType {
 
 /// `body` ending with a closing keyword for issue `number`: unchanged when it already closes it.
 pub fn with_closing_line(body: &str, number: u64) -> String {
-    let pattern = CLOSING_KEYWORD_PATTERN.replace("{n}", &number.to_string());
+    let pattern = format!(r"{CLOSING_KEYWORD_PREFIX}{number}\b");
     if Regex::new(&pattern).is_ok_and(|re| re.is_match(body)) {
         return body.to_string();
     }
@@ -563,12 +563,7 @@ fn event(
 ) -> Event {
     Event {
         ts,
-        key: key.to_string(),
-        from,
-        to,
-        actor: Actor::Sync,
-        reason,
-        session_id: None,
+        ..Event::new(key, from, to, Actor::Sync).with_reason(reason)
     }
 }
 
@@ -625,23 +620,12 @@ fn journal_reason(label_changed: bool, label: Option<&str>, reason: Option<&str>
     format!("{GATE_REASON_PREFIX} {}", reason.unwrap_or("ready"))
 }
 
-/// The to-test label puts the mirror in that phase; any other intent takes it out of it.
-fn apply_phase_of_intent(ticket: &mut Ticket, intent: &LabelIntent, now: DateTime<Utc>) {
-    if *intent == LabelIntent::ToTest {
-        ticket.autopilot.set_phase(Phase::ToTest, now);
-    } else {
-        leave_to_test(ticket);
-    }
-}
-
-/// Drops the to-test phase; true when the ticket was in it.
-fn leave_to_test(ticket: &mut Ticket) -> bool {
-    let was_to_test = ticket.autopilot.phase() == Phase::ToTest;
-    if was_to_test {
+/// Drops the to-test phase.
+fn leave_to_test(ticket: &mut Ticket) {
+    if ticket.autopilot.phase() == Phase::ToTest {
         ticket.autopilot.phase = None;
         ticket.autopilot.phase_at = None;
     }
-    was_to_test
 }
 
 /// Creates or updates the mirror of one open issue.
@@ -690,22 +674,14 @@ fn apply_issue(
     if !store.contains(&key) {
         let (status, reason) = decide(None, true, &intent, gates, cfg);
         let mut ticket = Ticket {
-            key: key.clone(),
-            source: Source::Github,
             r#type: issue_type,
-            summary: issue.title.clone(),
             status,
             priority: priority_of(&issue.labels),
-            priority_rank: 0,
-            service: repo.service(),
             template: routed.as_ref().and_then(|r| r.template.clone()),
             track: routed.as_ref().and_then(|r| r.track),
             route: routed.as_ref().map(|r| r.route.clone()),
             flow: routed.as_ref().and_then(|r| r.flow.clone()),
             labels: issue.labels.clone(),
-            components: Vec::new(),
-            epic: None,
-            assignee: None,
             milestone: issue.milestone.clone(),
             created: issue.created_at.unwrap_or(now),
             updated: issue.updated_at.unwrap_or(now),
@@ -714,9 +690,15 @@ fn apply_issue(
                 blocked_reason: reason.clone(),
                 ..Autopilot::default()
             },
-            tags: Vec::new(),
+            ..Ticket::new(
+                key.clone(),
+                Source::Github,
+                issue.title.clone(),
+                repo.service(),
+                now,
+            )
         };
-        apply_phase_of_intent(&mut ticket, &intent, now);
+        apply_phase_of_label(&mut ticket, label.as_deref(), cfg, now);
         report.created += 1;
         if !gates.routed {
             report.unrouted += 1;
@@ -791,7 +773,7 @@ fn apply_issue(
             let held_by_label = is_editable(&old)
                 || (old.status == Status::InProgress && old.autopilot.session_id.is_none());
             if held_by_label {
-                apply_phase_of_intent(&mut ticket, &intent, now);
+                apply_phase_of_label(&mut ticket, label.as_deref(), cfg, now);
             }
         }
 
@@ -850,9 +832,7 @@ fn settle_absent(
         if !meta.repo.eq_ignore_ascii_case(&repo.repo) || open.contains(&meta.number) {
             continue;
         }
-        if matches!(ticket.status, Status::Done | Status::Cancelled)
-            && meta.state == IssueState::Closed
-        {
+        if ticket.status.is_finished() && meta.state == IssueState::Closed {
             continue;
         }
         let number = meta.number;
@@ -1039,20 +1019,23 @@ pub(crate) fn github_of(store: &TicketStore, key: &str) -> anyhow::Result<(Ticke
 }
 
 /// The label `to-test` puts the ticket in the `to-test` phase, `testing` in `testing`; any other
-/// label only takes it out of `to-test`. True when the ticket changed.
-fn set_phase_of_label(ticket: &mut Ticket, label: &str, cfg: &GithubConfig) -> bool {
-    let phase = if label.eq_ignore_ascii_case(&StateLabel::ToTest.label(&cfg.label_prefix)) {
-        Phase::ToTest
-    } else if label.eq_ignore_ascii_case(&StateLabel::Testing.label(&cfg.label_prefix)) {
-        Phase::Testing
-    } else {
-        return leave_to_test(ticket);
+/// label, or none, only takes it out of `to-test`.
+fn apply_phase_of_label(
+    ticket: &mut Ticket,
+    label: Option<&str>,
+    cfg: &GithubConfig,
+    now: DateTime<Utc>,
+) {
+    let is = |state: StateLabel| {
+        label.is_some_and(|label| label.eq_ignore_ascii_case(&state.label(&cfg.label_prefix)))
     };
-    if ticket.autopilot.phase() == phase && ticket.autopilot.phase.is_some() {
-        return false;
+    if is(StateLabel::ToTest) {
+        ticket.autopilot.set_phase(Phase::ToTest, now);
+    } else if is(StateLabel::Testing) {
+        ticket.autopilot.set_phase(Phase::Testing, now);
+    } else {
+        leave_to_test(ticket);
     }
-    ticket.autopilot.set_phase(phase, Utc::now());
-    true
 }
 
 /// Sets the single state label `state` (a suffix such as `review`, or a full label) on the
@@ -1078,7 +1061,7 @@ pub fn label_ticket(
     let change = state_labels::edit(&current, &WantedLabel::Exactly(label.clone()), cfg);
     let Some(change) = change else {
         store.update(key, |fresh, _, _| {
-            set_phase_of_label(fresh, &label, cfg);
+            apply_phase_of_label(fresh, Some(&label), cfg, Utc::now());
             Ok(())
         })?;
         return Ok(LabelOutcome {
@@ -1091,7 +1074,7 @@ pub fn label_ticket(
     port.edit_labels(&meta.repo, meta.number, &change.add, &change.remove)?;
     store.update(key, |fresh, _, _| {
         fresh.labels = state_labels::apply(&current, &change);
-        set_phase_of_label(fresh, &label, cfg);
+        apply_phase_of_label(fresh, Some(&label), cfg, Utc::now());
         Ok(())
     })?;
     Ok(LabelOutcome {

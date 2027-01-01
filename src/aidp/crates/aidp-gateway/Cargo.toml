@@ -14,6 +14,7 @@ ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-gat
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 aidp-gateway-base = { path = "../aidp-gateway-base" }
 aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
 aidp-gateway-runs = { path = "../aidp-gateway-runs" }

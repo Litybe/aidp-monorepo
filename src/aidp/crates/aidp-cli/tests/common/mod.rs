@@ -200,26 +200,6 @@ pub const RUN_FLAG: &str = "--run";
 pub const OUT_FLAG: &str = "--out";
 pub const STATE_ARG: &str = "state";
 pub const PLAN_STATUS_ARG: &str = "plan-status";
-const RUN_ID_DATE_LEN: usize = 8;
-const RUN_ID_TIME_LEN: usize = 6;
-const RUN_ID_PARTS: usize = 3;
-const RUN_ID_MIN_LEN: usize = 15;
-
-/// Tells whether a line has the `YYYYMMDD-HHMMSS-suffix` shape of a run id.
-pub fn is_run_id(line: &str) -> bool {
-    let parts: Vec<&str> = line.split('-').collect();
-    line.len() >= RUN_ID_MIN_LEN
-        && parts.len() == RUN_ID_PARTS
-        && parts[0].len() == RUN_ID_DATE_LEN
-        && parts[0].chars().all(|c| c.is_ascii_digit())
-        && parts[1].len() == RUN_ID_TIME_LEN
-        && parts[1].chars().all(|c| c.is_ascii_digit())
-        && !parts[2].is_empty()
-        && parts[2]
-            .chars()
-            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
-}
-
 /// Creates a new temporary workspace for testing.
 ///
 /// This thin wrapper around `TempWorkspace::new("cli-surface")` provides a

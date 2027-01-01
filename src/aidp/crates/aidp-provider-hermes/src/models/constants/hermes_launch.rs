@@ -1,9 +1,16 @@
 //! Program, flags, environment, exit codes and timeouts of a `hermes` launch.
 
 pub use aidp_agents::config::HERMES_PROGRAM;
+use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
 pub use aidp_util::env::HERMES_BIN_ENV;
 use aidp_util::env::{AUTO_APPROVE_GATES_ENV, RUN_ENV};
 use std::time::Duration;
+
+use crate::models::constants::hermes_messages::{
+    ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE, DENIED_MCP_RULE, MCP_DROPPED_NOTICE,
+    UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL, UNSUPPORTED_DENY_RULES_MESSAGE,
+    UNSUPPORTED_MCP_MESSAGE,
+};
 
 pub const CHAT_COMMAND: &str = "chat";
 pub const ONESHOT_FLAG: &str = "--oneshot";
@@ -50,3 +57,17 @@ pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
 /// Longest Hermes session id accepted: `local-` and 64 hex digits fit, with room.
 pub const SESSION_ID_MAX_LENGTH: usize = 128;
+/// What `hermes` cannot honour at launch.
+pub const LAUNCH_POLICY: LaunchPolicy = LaunchPolicy {
+    unsupported_mcp: UNSUPPORTED_MCP_MESSAGE,
+    unsupported_deny_rules: UNSUPPORTED_DENY_RULES_MESSAGE,
+    refusal_head: UNENFORCED_REFUSAL_HEAD,
+    refusal_tail: UNENFORCED_REFUSAL_TAIL,
+    budget_rule: BUDGET_RULE,
+    allowed_tools_rule: ALLOWED_TOOLS_RULE,
+    autonomous_rule: AUTONOMOUS_PROFILE_RULE,
+    mcp_dropped_notice: MCP_DROPPED_NOTICE,
+    auto_mode_rule: None,
+    refused_push_branch_prefix: None,
+    denied_mcp_note: Some(DENIED_MCP_RULE),
+};

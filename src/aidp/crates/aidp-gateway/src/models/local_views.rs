@@ -36,7 +36,7 @@ impl LocalViews {
                 entries.remove(&oldest);
             }
         }
-        let token = crate::ids::new_id().replace('-', "");
+        let token = crate::ids::new_token();
         entries.insert(
             token.clone(),
             LocalViewEntry {

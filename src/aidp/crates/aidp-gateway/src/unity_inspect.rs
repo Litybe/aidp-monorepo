@@ -9,26 +9,30 @@ use crate::models::constants::http_status::{
     STATUS_BAD_REQUEST, STATUS_CREATED, STATUS_INTERNAL, STATUS_NOT_FOUND, STATUS_OK,
     STATUS_TOO_LARGE,
 };
-use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::static_ui::CACHE_REVALIDATE;
+use crate::models::enums::ApiStatus;
 use crate::models::static_file::StaticFile;
+use crate::models::ApiError;
+use crate::path_segments::api_segments;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
 use crate::unity_routes::resolve_project;
+use aidp_unity::assets::{resolve_asset, ASSETS_DIR};
 use aidp_unity::inspect::{
     append_profiler_snapshot, inspect_anim, inspect_animator_with_index, inspect_audio_with_index,
     inspect_build_with_index, inspect_dependencies_with_index, inspect_health_with_index,
     inspect_palette_with_index, inspect_prefab, inspect_scenes_with_index,
     inspect_scriptable_table_with_index, inspect_sprites_with_index, list_animators_with_index,
     list_anims, list_prefabs, list_scriptable_types_with_index, load_profiler_snapshots,
-    parse_palette_colors, patch_prefab, patch_scriptable, BuildResponse, IndexCache,
-    PaletteOptions, PrefabFieldPatch, PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
+    patch_prefab, patch_scriptable, BuildResponse, IndexCache, PaletteOptions, PrefabFieldPatch,
+    PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
+use aidp_util::file_names::file_safe;
 use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
@@ -37,7 +41,6 @@ const UNITY_SEGMENT: &str = "unity";
 const QUERY_PROJECT: &str = "project";
 const QUERY_PATH: &str = "path";
 const QUERY_SCRIPT: &str = "script";
-const ASSETS_DIR: &str = "Assets";
 const QUERY_PALETTE: &str = "palette";
 const QUERY_PALETTE_FILE: &str = "palette_file";
 const QUERY_TOLERANCE: &str = "tolerance";
@@ -121,36 +124,6 @@ pub(crate) fn warm_indexes(roots: &[PathBuf]) {
     }
 }
 
-/// The regular file `rel` (`Assets/...`) names under `project`, `None` when it is not a plain relative
-/// path inside `Assets/`, crosses a symbolic link or escapes the folder.
-pub(crate) fn resolve_asset(project: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.contains('\0') || rel.contains('\\') {
-        return None;
-    }
-    let relative = Path::new(rel);
-    let mut parts = relative.components();
-    if !matches!(parts.next(), Some(Component::Normal(first)) if first == ASSETS_DIR)
-        || !parts.all(|c| matches!(c, Component::Normal(_)))
-        || relative.components().count() < 2
-    {
-        return None;
-    }
-    let mut current = project.to_path_buf();
-    for part in relative.components() {
-        current.push(part);
-        if std::fs::symlink_metadata(&current)
-            .ok()?
-            .file_type()
-            .is_symlink()
-        {
-            return None;
-        }
-    }
-    let assets = project.join(ASSETS_DIR).canonicalize().ok()?;
-    let resolved = current.canonicalize().ok()?;
-    (resolved.starts_with(assets) && resolved.is_file()).then_some(resolved)
-}
-
 fn read_asset(project: &Path, rel: &str) -> RunFilesReply {
     let Some(file) = resolve_asset(project, rel) else {
         return RunFilesReply::Error(STATUS_NOT_FOUND, NO_FILE);
@@ -183,11 +156,11 @@ fn json_reply<T: Serialize>(result: Result<T, UnityError>) -> RunFilesReply {
         Ok(value) => RunFilesReply::Json(STATUS_OK, json!(value)),
         Err(error) => {
             let status = if matches!(error, UnityError::InvalidValue { .. }) {
-                STATUS_BAD_REQUEST
+                ApiStatus::BadRequest
             } else {
-                STATUS_INTERNAL
+                ApiStatus::Internal
             };
-            RunFilesReply::Json(status, json!({ "error": error.to_string() }))
+            RunFilesReply::Json(status.status(), ApiError::new(status, error).body())
         }
     }
 }
@@ -205,9 +178,7 @@ type Patcher = fn(&Path, &str, &[PrefabFieldPatch], bool) -> Result<PrefabPatchR
 fn patch_reply(root: &Path, body: &Value, patcher: Patcher) -> RunFilesReply {
     let request: PatchBody = match serde_json::from_value(body.clone()) {
         Ok(request) => request,
-        Err(error) => {
-            return RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": error.to_string() }))
-        }
+        Err(error) => return bad_request(error.to_string()),
     };
     let result = patcher(root, &request.path, &request.patches, request.dry_run);
     if matches!(&result, Ok(done) if !request.dry_run && done.applied > 0) {
@@ -228,20 +199,12 @@ struct SnapshotBody {
 }
 
 fn bad_request(message: String) -> RunFilesReply {
-    RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": message }))
+    let (status, body) = ApiError::refused(STATUS_BAD_REQUEST, message);
+    RunFilesReply::Json(status, body)
 }
 
 fn profiler_file(app: &App, project_id: &str) -> PathBuf {
-    let safe: String = project_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let safe = file_safe(project_id, "_.");
     app.state_dir
         .join(PROFILER_DIR)
         .join(format!("{safe}.json"))
@@ -267,19 +230,21 @@ fn snapshot_reply(file: &Path, body: &Value) -> RunFilesReply {
     };
     match append_profiler_snapshot(file, snapshot.clone()) {
         Ok(()) => RunFilesReply::Json(STATUS_CREATED, json!(snapshot)),
-        Err(error) => RunFilesReply::Json(STATUS_INTERNAL, json!({ "error": error.to_string() })),
+        Err(error) => {
+            let (status, body) = ApiError::refused(STATUS_INTERNAL, error);
+            RunFilesReply::Json(status, body)
+        }
     }
 }
 
 fn palette_options(query: &HashMap<String, String>) -> Result<PaletteOptions, UnityError> {
-    let mut options = PaletteOptions::default();
-    if let Some(text) = query.get(QUERY_PALETTE).filter(|t| !t.is_empty()) {
-        options.custom_palette = Some(parse_palette_colors(text)?);
-    }
-    options.palette_file = query
-        .get(QUERY_PALETTE_FILE)
-        .filter(|f| !f.is_empty())
-        .cloned();
+    let mut options = PaletteOptions::from_text(
+        query.get(QUERY_PALETTE).map(String::as_str),
+        query
+            .get(QUERY_PALETTE_FILE)
+            .filter(|f| !f.is_empty())
+            .cloned(),
+    )?;
     if let Some(text) = query.get(QUERY_TOLERANCE) {
         options.tolerance = text.parse().map_err(|_| UnityError::InvalidValue {
             name: QUERY_TOLERANCE,
@@ -329,11 +294,8 @@ pub fn handle(
     query: &HashMap<String, String>,
     body: &Value,
 ) -> Option<RunFilesReply> {
-    let rest = path
-        .strip_prefix(API_PREFIX)
-        .unwrap_or(path)
-        .trim_matches('/');
-    let segments: Vec<&str> = rest.split('/').collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     if !is_inspect_route(&segments) {
         return None;
     }

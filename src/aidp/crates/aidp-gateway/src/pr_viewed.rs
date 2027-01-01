@@ -4,8 +4,8 @@ use crate::json_store::JsonStore;
 use crate::models::file_blob::FileBlob;
 use crate::models::pr_viewed_file::PrViewedFile;
 use crate::models::viewed_file_state::ViewedFileState;
-use crate::pr_drafts::draft_key;
 use crate::store::{document_error_of, UnreadableDocument};
+use aidp_integrations::squad::lane::pr_key;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -80,7 +80,7 @@ impl PrViewed {
             .store
             .read()
             .0
-            .remove(&draft_key(repo, number))
+            .remove(&pr_key(repo, number))
             .unwrap_or_default();
         let states = now
             .iter()
@@ -107,7 +107,7 @@ impl PrViewed {
         number: u64,
         edit: impl FnOnce(&mut BTreeMap<String, String>),
     ) -> anyhow::Result<()> {
-        let key = draft_key(repo, number);
+        let key = pr_key(repo, number);
         self.store.update(|stored| {
             let paths = stored.0.entry(key.clone()).or_default();
             edit(paths);

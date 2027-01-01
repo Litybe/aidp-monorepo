@@ -81,6 +81,17 @@ pub struct Settings {
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_yaml::Value>,
 }
+impl Settings {
+    /// The scalar `{{ settings.key }}` reads, `None` when the pipeline does not set it.
+    pub fn value(&self, key: &str) -> Option<serde_yaml::Value> {
+        match key {
+            "max_correction_iterations" => Some(self.max_correction_iterations.into()),
+            "max_total_stages" => self.max_total_stages.map(Into::into),
+            other => self.extra.get(other).cloned(),
+        }
+    }
+}
+
 fn default_max_iter() -> u32 {
     2
 }

@@ -184,10 +184,6 @@ fn to_value(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-fn issue(path: impl Into<String>, message: impl Into<String>) -> SettingIssue {
-    SettingIssue::new(path, message)
-}
-
 fn drop_empty_claude(providers: &mut ProvidersConfig) {
     if providers.entries.get(CLAUDE_PROVIDER) == Some(&ProviderEntry::default()) {
         providers.entries.remove(CLAUDE_PROVIDER);
@@ -218,13 +214,16 @@ fn build_entry(
         None
     };
     if let Some(message) = refusal {
-        issues.push(issue(format!("{prefix}.id"), message));
+        issues.push(SettingIssue::new(format!("{prefix}.id"), message));
     }
     let runner = build_runner(id, input.runner.as_deref(), &prefix, issues);
     let env = build_env(id, input, current, &prefix, issues);
     for (tier, model) in &input.models {
         if tier.trim().is_empty() || model.trim().is_empty() {
-            issues.push(issue(format!("{prefix}.models.{tier}"), MESSAGE_BLANK));
+            issues.push(SettingIssue::new(
+                format!("{prefix}.models.{tier}"),
+                MESSAGE_BLANK,
+            ));
         }
     }
     let program = input
@@ -255,12 +254,14 @@ fn stored_field<T: serde::de::DeserializeOwned + Default>(
     id: &str,
     key: &str,
 ) -> T {
-    current
-        .get(PROVIDERS_KEY)
-        .and_then(|providers| providers.get(id))
-        .and_then(|entry| entry.get(key))
+    stored_value(current, id, key)
         .and_then(|stored| serde_json::from_value(stored.clone()).ok())
         .unwrap_or_default()
+}
+
+/// What the stored document holds at `providers[id][key]`.
+fn stored_value<'a>(current: &'a Value, id: &str, key: &str) -> Option<&'a Value> {
+    current.get(PROVIDERS_KEY)?.get(id)?.get(key)
 }
 
 /// The value of the body; one left out keeps the stored value, so a page that does not know the key keeps it.
@@ -272,18 +273,13 @@ fn build_unenforced_rules(
     issues: &mut Vec<SettingIssue>,
 ) -> UnenforcedRules {
     let Some(named) = input.unenforced_rules.as_deref() else {
-        return current
-            .get(PROVIDERS_KEY)
-            .and_then(|providers| providers.get(id))
-            .and_then(|entry| entry.get(UNENFORCED_RULES_FILE_KEY))
-            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
-            .unwrap_or_default();
+        return stored_field(current, id, UNENFORCED_RULES_FILE_KEY);
     };
     UnenforcedRules::ALL
         .into_iter()
         .find(|candidate| candidate.as_str() == named)
         .unwrap_or_else(|| {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{prefix}.{UNENFORCED_RULES_KEY}"),
                 MESSAGE_UNENFORCED_RULES,
             ));
@@ -301,12 +297,12 @@ fn build_runner(
     let path = format!("{prefix}.runner");
     if id == CLAUDE_PROVIDER {
         if named.is_some_and(|name| name != ProviderRunner::Claude.as_str()) {
-            issues.push(issue(path, MESSAGE_CLAUDE_RUNNER));
+            issues.push(SettingIssue::new(path, MESSAGE_CLAUDE_RUNNER));
         }
         return None;
     }
     let Some(name) = named else {
-        issues.push(issue(path, MESSAGE_RUNNER_REQUIRED));
+        issues.push(SettingIssue::new(path, MESSAGE_RUNNER_REQUIRED));
         return None;
     };
     let found = ProviderRunner::ALL
@@ -314,21 +310,12 @@ fn build_runner(
         .find(|candidate| candidate.as_str() == name);
     if found.is_none() {
         let known: Vec<&str> = ProviderRunner::ALL.iter().map(|r| r.as_str()).collect();
-        issues.push(issue(
+        issues.push(SettingIssue::new(
             path,
             format!("unknown runner, use {}", known.join(" or ")),
         ));
     }
     found
-}
-
-fn stored_value<'a>(current: &'a Value, id: &str, name: &str) -> Option<&'a str> {
-    current
-        .get(PROVIDERS_KEY)?
-        .get(id)?
-        .get(ENV_KEY)?
-        .get(name)?
-        .as_str()
 }
 
 fn valid_env_name(name: &str) -> bool {
@@ -350,22 +337,25 @@ fn build_env(
         let name = item.name.trim();
         let path = format!("{prefix}.{ENV_KEY}.{name}");
         if !valid_env_name(name) {
-            issues.push(issue(path, MESSAGE_BAD_ENV_NAME));
+            issues.push(SettingIssue::new(path, MESSAGE_BAD_ENV_NAME));
         } else if env.contains_key(name) {
-            issues.push(issue(path, MESSAGE_DUPLICATE_ENV));
+            issues.push(SettingIssue::new(path, MESSAGE_DUPLICATE_ENV));
         } else {
             match (&item.value, item.keep) {
-                (Some(_), true) => issues.push(issue(path, MESSAGE_VALUE_AND_KEEP)),
+                (Some(_), true) => issues.push(SettingIssue::new(path, MESSAGE_VALUE_AND_KEEP)),
                 (Some(value), false) => {
                     env.insert(name.to_string(), value.clone());
                 }
-                (None, true) => match stored_value(current, id, name) {
+                (None, true) => match stored_value(current, id, ENV_KEY)
+                    .and_then(|env| env.get(name))
+                    .and_then(Value::as_str)
+                {
                     Some(value) => {
                         env.insert(name.to_string(), value.to_string());
                     }
-                    None => issues.push(issue(path, MESSAGE_NO_STORED_SECRET)),
+                    None => issues.push(SettingIssue::new(path, MESSAGE_NO_STORED_SECRET)),
                 },
-                (None, false) => issues.push(issue(path, MESSAGE_NO_VALUE)),
+                (None, false) => issues.push(SettingIssue::new(path, MESSAGE_NO_VALUE)),
             }
         }
     }
@@ -381,24 +371,19 @@ fn build_env_from(
     issues: &mut Vec<SettingIssue>,
 ) -> BTreeMap<String, String> {
     let Some(links) = input.env_from.as_deref() else {
-        return current
-            .get(PROVIDERS_KEY)
-            .and_then(|providers| providers.get(id))
-            .and_then(|entry| entry.get(ENV_FROM_FILE_KEY))
-            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
-            .unwrap_or_default();
+        return stored_field(current, id, ENV_FROM_FILE_KEY);
     };
     let mut env_from = BTreeMap::new();
     for ProviderEnvFromInput { name, source } in links {
         let (name, source) = (name.trim(), source.trim());
         let path = format!("{prefix}.{ENV_FROM_KEY}.{name}");
         if !valid_env_name(name) || !valid_env_name(source) {
-            issues.push(issue(path, MESSAGE_BAD_ENV_NAME));
+            issues.push(SettingIssue::new(path, MESSAGE_BAD_ENV_NAME));
         } else if env_from
             .insert(name.to_string(), source.to_string())
             .is_some()
         {
-            issues.push(issue(path, MESSAGE_DUPLICATE_ENV));
+            issues.push(SettingIssue::new(path, MESSAGE_DUPLICATE_ENV));
         }
     }
     env_from
@@ -407,7 +392,7 @@ fn build_env_from(
 fn build_routing(input: &RoutingInput, issues: &mut Vec<SettingIssue>) -> RoutingConfig {
     let cooldown = match input.cooldown_minutes {
         Some(minutes) if minutes < 0 => {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{ROUTING_KEY}.cooldownMinutes"),
                 MESSAGE_COOLDOWN,
             ));
@@ -432,7 +417,7 @@ fn build_routing(input: &RoutingInput, issues: &mut Vec<SettingIssue>) -> Routin
 fn build_rule(index: usize, input: &RuleInput, issues: &mut Vec<SettingIssue>) -> RoutingRule {
     let prefix = format!("{ROUTING_KEY}.rules.{index}");
     if input.name.trim().is_empty() {
-        issues.push(issue(format!("{prefix}.name"), MESSAGE_BLANK));
+        issues.push(SettingIssue::new(format!("{prefix}.name"), MESSAGE_BLANK));
     }
     RoutingRule {
         name: input.name.clone(),
@@ -453,7 +438,7 @@ fn build_conditions(
             Ok(_) => {
                 accepted.insert(key.clone(), value.clone());
             }
-            Err(error) => issues.push(issue(
+            Err(error) => issues.push(SettingIssue::new(
                 format!("{prefix}.when.{key}"),
                 format!(
                     "{MESSAGE_BAD_CONDITION}: {}",

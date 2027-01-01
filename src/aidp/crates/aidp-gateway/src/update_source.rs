@@ -1,6 +1,7 @@
 //! Where the updater reads releases from: GitHub through the authenticated `gh` CLI.
 
 use crate::models::constants::update::*;
+use aidp_api_types::models::constants::update_package::MANIFEST_FILE;
 use aidp_core::bounded_process::run_bounded;
 use anyhow::{anyhow, ensure, Context};
 use std::path::{Path, PathBuf};

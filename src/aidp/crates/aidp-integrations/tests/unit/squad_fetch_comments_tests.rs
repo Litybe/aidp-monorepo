@@ -1,5 +1,6 @@
+use crate::gh_runner::GhRunner;
 use crate::models::squad_pr::SquadPr;
-use crate::squad::{squad_prs, GhRunner};
+use crate::squad::squad_prs;
 use aidp_core::clock::FixedClock;
 
 const DETAIL: &str = include_str!("../fixtures/squad_recent_comments.json");

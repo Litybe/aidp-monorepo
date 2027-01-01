@@ -7,10 +7,6 @@ pub const MARKER_RUN_KEY: &str = "run";
 pub const MARKER_PASS_KEY: &str = "pass";
 pub const MARKER_ASSIGN: char = '=';
 
-pub const HUNK_PREFIX: &str = "@@ -";
-pub const HUNK_END: &str = " @@";
-pub const HUNK_RIGHT_SEPARATOR: &str = " +";
-pub const HUNK_RANGE_SEPARATOR: char = ',';
 pub const DIFF_ADDED: char = '+';
 pub const DIFF_REMOVED: char = '-';
 pub const DIFF_NO_NEWLINE: char = '\\';

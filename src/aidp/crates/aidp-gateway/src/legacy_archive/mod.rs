@@ -13,6 +13,7 @@ use crate::models::{
     LegacyArchiveEntry, LegacyArchiveIssue, LegacyArchiveOptions, LegacyArchiveReport,
     LegacyArchiveTotal,
 };
+use aidp_util::first_free::first_free;
 use anyhow::Context;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -83,13 +84,10 @@ fn totals_of(entries: &[LegacyArchiveEntry]) -> Vec<LegacyArchiveTotal> {
 fn fresh_archive_dir(state_dir: &Path) -> PathBuf {
     let stamp = chrono::Utc::now().format(TIMESTAMP_FORMAT).to_string();
     let base = state_dir.join(ARCHIVE_DIR);
-    let mut candidate = base.join(&stamp);
-    let mut attempt = 1;
-    while candidate.exists() {
-        attempt += 1;
-        candidate = base.join(format!("{stamp}-{attempt}"));
-    }
-    candidate
+    first_free(|attempt| match attempt {
+        1 => base.join(&stamp),
+        _ => base.join(format!("{stamp}-{attempt}")),
+    })
 }
 
 /// The incomplete archive folder (an interrupted or failed apply left it) whose manifest is the
@@ -119,12 +117,8 @@ fn keep_previous_manifest(archive_dir: &Path) -> anyhow::Result<()> {
     if !current.is_file() {
         return Ok(());
     }
-    let mut number = 1;
-    let mut kept = archive_dir.join(format!("{PREVIOUS_MANIFEST_PREFIX}{number}.json"));
-    while kept.exists() {
-        number += 1;
-        kept = archive_dir.join(format!("{PREVIOUS_MANIFEST_PREFIX}{number}.json"));
-    }
+    let kept =
+        first_free(|number| archive_dir.join(format!("{PREVIOUS_MANIFEST_PREFIX}{number}.json")));
     std::fs::copy(&current, &kept)
         .with_context(|| format!("keeping the earlier manifest as {}", kept.display()))?;
     Ok(())

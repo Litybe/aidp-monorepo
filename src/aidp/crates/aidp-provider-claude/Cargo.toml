@@ -13,13 +13,16 @@ workspace = true
 aidp-util = { path = "../aidp-util" }
 aidp-api-types = { path = "../aidp-api-types" }
 aidp-agents = { path = "../aidp-agents" }
+aidp-provider-stdio = { path = "../aidp-provider-stdio" }
 aidp-core = { path = "../aidp-core" }
 serde.workspace = true
 serde_json.workspace = true
 tracing = { workspace = true }
 anyhow.workspace = true
+thiserror.workspace = true
 chrono.workspace = true
 regex.workspace = true
+ureq.workspace = true
 uuid.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 

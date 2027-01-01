@@ -101,7 +101,7 @@ fn catalogue_collection_limits_stop_at_exact_budget_and_file_count() {
         catalog.templates().unwrap_err().to_string(),
         COLLECTION_TOO_LARGE
     );
-    let path = format!("{API_PREFIX}/{TEMPLATES}");
+    let path = format!("{CATALOG_PREFIX}/{TEMPLATES}");
     assert_eq!(
         handle(
             Some(root.path().to_path_buf()),
@@ -138,7 +138,7 @@ fn catalogue_collection_limits_stop_at_exact_budget_and_file_count() {
 #[test]
 fn catalog_routes_return_exact_not_found_conflict_and_bad_request_statuses() {
     let (root, _catalog) = catalog();
-    let templates_path = format!("{API_PREFIX}/{TEMPLATES}");
+    let templates_path = format!("{CATALOG_PREFIX}/{TEMPLATES}");
     let template_path = format!("{templates_path}/{TEMPLATE_ID}");
     let root = || Some(root.path().to_path_buf());
     assert_eq!(

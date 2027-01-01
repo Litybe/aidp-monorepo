@@ -6,7 +6,7 @@ use crate::models::constants::plain_path::*;
 fn put(database: &StateDb, key: &str, value: &str) {
     database
         .write(|transaction| {
-            transaction.execute(UPSERT_META, [key, value])?;
+            meta_set(transaction, key, value)?;
             Ok(())
         })
         .unwrap();
@@ -14,11 +14,7 @@ fn put(database: &StateDb, key: &str, value: &str) {
 
 fn get(database: &StateDb, key: &str) -> Option<String> {
     database
-        .read(|connection| {
-            Ok(connection
-                .query_row(SELECT_MARKER, [key], |row| row.get::<_, String>(0))
-                .optional()?)
-        })
+        .read(|connection| Ok(meta_get(connection, key)?))
         .unwrap()
 }
 

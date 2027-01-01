@@ -5,7 +5,6 @@ pub use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
 pub const SUBCOMMAND_ARGS: [&str; 2] = ["mcp", "hub"];
 pub const SESSION_FLAG: &str = "--session";
 pub const CWD_FLAG: &str = "--cwd";
-pub const DAEMON_URL_FLAG: &str = "--daemon-url";
 /// With the hub itself, the only server active without being asked for.
 pub const DEFAULT_ACTIVE_SERVER: &str = "aidp-rag";
 pub const ALLOWED_TOOLS: [&str; 3] = [

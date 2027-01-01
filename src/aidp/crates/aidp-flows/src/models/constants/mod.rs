@@ -1,4 +1,5 @@
 pub mod ai_reviewer;
+pub mod effect;
 pub mod effort;
 pub mod entry;
 pub mod failure;

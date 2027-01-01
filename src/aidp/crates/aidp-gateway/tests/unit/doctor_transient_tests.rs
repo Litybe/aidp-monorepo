@@ -137,6 +137,18 @@ fn an_overloaded_or_rate_limited_api_is_recognised() {
 }
 
 #[test]
+fn a_spent_quota_is_an_overload_too() {
+    for text in [
+        "You've hit your limit",
+        "quota exceeded",
+        "RESOURCE_EXHAUSTED",
+        "error 429",
+    ] {
+        assert_eq!(classify(text), Some(Transient::ApiOverload), "{text}");
+    }
+}
+
+#[test]
 fn a_real_failure_is_not_a_passing_fault() {
     for text in [
         "implement: needs_review",

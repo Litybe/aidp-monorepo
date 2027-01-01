@@ -8,15 +8,16 @@
 
 use crate::config;
 use crate::import;
-use crate::models::constants::sql::{COUNT_IMPORTED_NOTES, SELECT_META, UPSERT_META};
+use crate::models::constants::sql::COUNT_IMPORTED_NOTES;
 use crate::models::constants::state_keys::{
     CONFIG_FILE, IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED,
     META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
 };
+use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::{import_state, StateDb};
 use aidp_util::sync::lock;
 use anyhow::Context;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -80,7 +81,7 @@ pub fn prepare(
     if needs_record || needs_import || needs_repair || needs_recovery {
         let outcome = database.write(|transaction| {
             if needs_record && meta_get(transaction, META_VAULT_ROOT)?.is_none() {
-                transaction.execute(UPSERT_META, [META_VAULT_ROOT, expected.as_str()])?;
+                meta_set(transaction, META_VAULT_ROOT, expected.as_str())?;
             }
             if needs_import && meta_get(transaction, META_TICKETS_IMPORTED)?.is_none() {
                 import::run(transaction, vault_root, config_dir.as_deref())?;
@@ -215,18 +216,6 @@ pub fn state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
     ready(vault_root)?
         .config_dir
         .context("this state database has no directory for config files")
-}
-
-/// Reads one `meta` row.
-pub fn meta_get(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
-    connection
-        .query_row(SELECT_META, [key], |row| row.get(0))
-        .optional()
-}
-
-/// Writes one `meta` row.
-pub fn meta_set(connection: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
-    connection.execute(UPSERT_META, [key, value]).map(|_| ())
 }
 
 /// Loads the JSON document kept under `key`; absent, unreadable or invalid yields `None`.

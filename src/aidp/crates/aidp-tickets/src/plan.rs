@@ -435,35 +435,15 @@ impl TemplateCatalog {
 /// alternative, and this crate's own review history already flags that
 /// drift as a recurring problem.
 pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, SkipReason> {
-    if t.service.is_empty() || t.service == "unrouted" {
-        return Err(SkipReason::NeedsRouting);
-    }
+    ensure_routed(t)?;
 
-    let issue = t
-        .github
-        .as_ref()
-        .filter(|_| t.source == Source::Github)
-        .map(|github| github.number);
-    let track = t.track.unwrap_or(Track::Standard).as_str().to_string();
+    let issue = issue_of(t);
     if let Some(flow) = t.flow.as_deref().filter(|flow| !flow.is_empty()) {
         // A routed flow chooses its pipelines itself: no template is needed.
-        let demand = match issue {
-            Some(number) => Demand::Issue { number },
-            None => Demand::Prompt {
-                prompt: String::new(),
-                feature: t.key.clone(),
-            },
-        };
+        let template = t.template.clone().unwrap_or_default();
         return Ok(Launch {
-            key: t.key.clone(),
-            service: t.service.clone(),
-            template: t.template.clone().unwrap_or_default(),
-            track,
-            demand,
-            manual: t.autopilot.manual_priority == Some(true),
-            detail: None,
             flow: Some(flow.to_string()),
-            test: false,
+            ..launch_for(t, template, demand_for(t, issue))
         });
     }
 
@@ -478,27 +458,56 @@ pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, S
         return Err(SkipReason::TemplateWithoutDemandMode);
     }
 
-    let demand = match issue_usable {
+    // Without a usable issue mode, the check above guarantees a prompt mode.
+    Ok(launch_for(
+        t,
+        template.to_string(),
+        demand_for(t, issue_usable),
+    ))
+}
+
+fn ensure_routed(t: &Ticket) -> Result<(), SkipReason> {
+    if t.service.is_empty() || t.service == "unrouted" {
+        return Err(SkipReason::NeedsRouting);
+    }
+    Ok(())
+}
+
+/// The issue number of a GitHub mirror.
+fn issue_of(t: &Ticket) -> Option<u64> {
+    t.github
+        .as_ref()
+        .filter(|_| t.source == Source::Github)
+        .map(|github| github.number)
+}
+
+fn demand_for(t: &Ticket, issue: Option<u64>) -> Demand {
+    match issue {
         Some(number) => Demand::Issue { number },
-        // `prompt_usable` is guaranteed true here: the check above only let
-        // this candidate through when it has an issue mode or a prompt mode.
         None => Demand::Prompt {
             prompt: String::new(),
             feature: t.key.clone(),
         },
-    };
+    }
+}
 
-    Ok(Launch {
+/// A dev-lane launch without a flow; callers override what differs.
+fn launch_for(t: &Ticket, template: String, demand: Demand) -> Launch {
+    Launch {
         key: t.key.clone(),
         service: t.service.clone(),
-        template: template.to_string(),
-        track,
+        template,
+        track: t.track.unwrap_or(Track::Standard).as_str().to_string(),
         demand,
         manual: t.autopilot.manual_priority == Some(true),
         detail: None,
         flow: None,
         test: false,
-    })
+    }
+}
+
+fn budget_skip(budget: &Verdict) -> SkipReason {
+    SkipReason::Budget(budget.reason.clone().unwrap_or_default())
 }
 
 /// [`build_launch`] under `mode`: with `flow`, a routed ticket naming no flow is refused.
@@ -521,9 +530,7 @@ pub fn build_test_launch(
     t: &Ticket,
     routing: Option<&crate::config::Routing>,
 ) -> Result<Launch, SkipReason> {
-    if t.service.is_empty() || t.service == "unrouted" {
-        return Err(SkipReason::NeedsRouting);
-    }
+    ensure_routed(t)?;
     // The note may already carry a test flow (written by an earlier test launch): use it as is.
     let flow = t
         .flow
@@ -537,25 +544,11 @@ pub fn build_test_launch(
                 .or_else(|| routing.test_flow_for(flow, t.route.as_deref()))
         })
         .ok_or(SkipReason::NoTemplate)?;
-    let demand = match t.github.as_ref().filter(|_| t.source == Source::Github) {
-        Some(github) => Demand::Issue {
-            number: github.number,
-        },
-        None => Demand::Prompt {
-            prompt: String::new(),
-            feature: t.key.clone(),
-        },
-    };
+    let template = t.template.clone().unwrap_or_default();
     Ok(Launch {
-        key: t.key.clone(),
-        service: t.service.clone(),
-        template: t.template.clone().unwrap_or_default(),
-        track: t.track.unwrap_or(Track::Standard).as_str().to_string(),
-        demand,
-        manual: t.autopilot.manual_priority == Some(true),
-        detail: None,
         flow: Some(flow.to_string()),
         test: true,
+        ..launch_for(t, template, demand_for(t, issue_of(t)))
     })
 }
 
@@ -754,8 +747,7 @@ pub fn plan_with_lanes(
             continue;
         }
         if budget_left == 0 {
-            let reason = budget.reason.clone().unwrap_or_default();
-            skipped.push((t.key.clone(), SkipReason::Budget(reason)));
+            skipped.push((t.key.clone(), budget_skip(budget)));
             continue;
         }
         budget_left = budget_left.saturating_sub(1);
@@ -831,8 +823,7 @@ pub fn plan_with_lanes(
         let lane_free = if t.is_bug() { bug_free } else { free };
         if lane_free == 0 || budget_left == 0 {
             if budget_left == 0 {
-                let reason = budget.reason.clone().unwrap_or_default();
-                skipped.push((t.key.clone(), SkipReason::Budget(reason)));
+                skipped.push((t.key.clone(), budget_skip(budget)));
             } else {
                 skipped.push((t.key.clone(), SkipReason::NoSlot));
             }

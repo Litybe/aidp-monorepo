@@ -236,3 +236,15 @@ fn a_panicking_refresh_leaves_the_key_refreshable() {
     }
     assert_eq!(value, Ok(2));
 }
+
+#[test]
+fn a_read_newer_than_an_instant_recomputes_from_the_held_value() {
+    let cache: SwrCache<&str, u32> = SwrCache::new(LONG_TTL);
+    assert_eq!(cache.get_since(KEY, None, |_| 1), 1);
+    assert_eq!(cache.get_since(KEY, None, |_| 2), 1);
+    std::thread::sleep(POLL);
+    let asked = Instant::now();
+    std::thread::sleep(POLL);
+    let next = cache.get_since(KEY, Some(asked), |held| held.map_or(0, |value| value + 10));
+    assert_eq!(next, 11);
+}

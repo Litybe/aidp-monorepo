@@ -541,3 +541,42 @@ fn a_local_change_that_stops_the_fast_forward_is_reported_as_a_dirty_checkout() 
         Payload::Text(ref text) if text.contains("\"blocked_reason\":\"dirty-checkout\"")
     ));
 }
+
+#[test]
+fn git_branch_takes_a_remote_branch_of_a_main_repository_without_origin_head_ref() {
+    let origin = repo(true);
+    let clone = clone_of(&origin);
+    push_branch_with(&origin, "feat/GH-20", "Assets/work.txt");
+
+    git_branch(&clone.ctx, "GH-20").unwrap();
+
+    assert_eq!(clone.git(&["branch", "--show-current"]), "feat/GH-20");
+}
+
+#[test]
+fn an_editor_version_that_cannot_be_written_back_fails_the_checkout() {
+    let repo = repo(true);
+    let file = repo.dir.join(UNITY_PROJECT_MARKER);
+
+    let result = keeping_editor_version(&repo.ctx, true, || {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        Ok(())
+    });
+
+    let message = result.unwrap_err().to_string();
+    assert!(message.starts_with("cannot restore "), "{message}");
+}
+
+#[test]
+fn a_missing_editor_version_file_still_loses_its_skip_worktree_flag() {
+    let repo = repo(true);
+    repo.git(&["update-index", "--skip-worktree", UNITY_PROJECT_MARKER]);
+    std::fs::remove_file(repo.dir.join(UNITY_PROJECT_MARKER)).unwrap();
+
+    keeping_editor_version(&repo.ctx, true, || Ok(())).unwrap();
+
+    assert!(!repo
+        .git(&["ls-files", "-v"])
+        .contains("S ProjectSettings/ProjectVersion.txt"));
+}

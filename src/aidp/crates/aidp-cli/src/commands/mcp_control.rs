@@ -1,23 +1,21 @@
 //! `aidp mcp control`: the daemon's read and launch routes as a stdio MCP server, so an agent can drive AIDP.
 
-use super::mcp_rag::{
-    daemon_base_url, non_empty_env, respond_line, serve, text_result, LineHandler,
-};
+use super::mcp::stdio::{serve, text_result, McpToolServer};
 use super::CommandOutput;
 use crate::models::constants::mcp_control::*;
 use crate::models::control_arguments::ControlArguments;
 use crate::models::control_request::ControlRequest;
 use crate::models::http_failure::HttpFailure;
 use crate::models::json_rpc_response::JsonRpcResponse;
-use crate::models::tool_call_params::ToolCallParams;
-use aidp_memory::models::constants::remote::{BEARER_PREFIX, ENV_UI_TOKEN};
+use crate::models::tool_spec::ToolSpec;
+use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION, HEALTH_PATH, UPDATE_PATH};
+use aidp_util::env::ui_token;
 use aidp_util::identifier::{is_identifier_character, is_path_segment};
 use aidp_util::paths::path_key;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::Duration;
 
-const AUTHORIZATION: &str = "Authorization";
 const CODE_INVALID_PARAMS: i32 = crate::models::constants::mcp_rag::CODE_INVALID_PARAMS;
 
 /// Where the tools send their HTTP calls.
@@ -44,8 +42,8 @@ impl ControlBackend for HttpBackend {
         for (key, value) in &request.query {
             call = call.query(key, value);
         }
-        if let Some(token) = &self.token {
-            call = call.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}"));
+        if let Some(value) = self.token.as_deref().and_then(bearer) {
+            call = call.set(AUTHORIZATION, &value);
         }
         let outcome = match &request.body {
             Some(body) => call.send_json(body),
@@ -83,43 +81,34 @@ pub struct McpControlServer<'a> {
     pub backend: &'a dyn ControlBackend,
 }
 
-impl LineHandler for McpControlServer<'_> {
-    fn handle_line(&self, line: &str) -> Option<String> {
-        respond_line(line, SERVER_NAME, &tools_list_result(), &|id, params| {
-            self.call_tool(id, params)
-        })
-    }
-}
+impl McpToolServer for McpControlServer<'_> {
+    const NAME: &'static str = SERVER_NAME;
+    const TOOLS: &'static [ToolSpec] = &TOOLS;
 
-impl McpControlServer<'_> {
-    fn call_tool(&self, id: Value, params: Value) -> JsonRpcResponse {
-        let call: ToolCallParams = match serde_json::from_value(params) {
-            Ok(call) => call,
+    fn call_tool(&self, id: Value, name: String, arguments: Value) -> JsonRpcResponse {
+        if !TOOLS.iter().any(|tool| tool.name == name) {
+            return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, UNKNOWN_TOOL);
+        }
+        let arguments = if arguments.is_null() {
+            json!({})
+        } else {
+            arguments
+        };
+        let arguments: ControlArguments = match serde_json::from_value(arguments) {
+            Ok(arguments) => arguments,
             Err(error) => {
                 return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, error.to_string())
             }
         };
-        if !TOOLS.iter().any(|tool| tool.name == call.name) {
-            return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, UNKNOWN_TOOL);
-        }
-        let arguments: ControlArguments =
-            match serde_json::from_value(if call.arguments.is_null() {
-                json!({})
-            } else {
-                call.arguments
-            }) {
-                Ok(arguments) => arguments,
-                Err(error) => {
-                    return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, error.to_string())
-                }
-            };
-        let (text, is_error) = match self.run_tool(&call.name, &arguments) {
+        let (text, is_error) = match self.run_tool(&name, &arguments) {
             Ok(value) => (truncate(&value), false),
             Err(message) => (message, true),
         };
         text_result(id, text, is_error)
     }
+}
 
+impl McpControlServer<'_> {
     fn fetch(&self, request: ControlRequest) -> Result<Value, String> {
         self.backend
             .call(&request)
@@ -381,25 +370,11 @@ fn truncate(value: &Value) -> String {
     aidp_util::text::ellipsize(&text, MAX_TEXT_CHARS, &mark)
 }
 
-fn tools_list_result() -> Value {
-    let tools: Vec<Value> = TOOLS
-        .iter()
-        .map(|tool| {
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "inputSchema": serde_json::from_str::<Value>(tool.schema).unwrap_or(Value::Null),
-            })
-        })
-        .collect();
-    json!({ "tools": tools })
-}
-
 /// Runs `aidp mcp control` until stdin closes.
 pub fn run(daemon_url: Option<String>) -> anyhow::Result<CommandOutput> {
     let backend = HttpBackend {
-        base_url: daemon_base_url(daemon_url),
-        token: non_empty_env(ENV_UI_TOKEN),
+        base_url: gateway_url(daemon_url.as_deref()),
+        token: ui_token(),
     };
     let server = McpControlServer { backend: &backend };
     serve(std::io::stdin().lock(), std::io::stdout().lock(), &server)?;

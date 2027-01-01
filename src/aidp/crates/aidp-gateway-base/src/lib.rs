@@ -12,6 +12,8 @@ pub mod observability;
 pub mod path_segments;
 pub mod paths;
 pub mod purge_paths;
+pub mod query_params;
+pub mod request_body;
 pub mod retention;
 pub mod routes;
 pub mod shutdown;

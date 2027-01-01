@@ -52,13 +52,14 @@ pub(super) fn fetched_tips(git: &Git<'_>, branch: &str) -> Result<(String, Strin
     Ok((remote_tip, base))
 }
 
-/// Runs `work` in a temporary detached worktree of `clone` cut from `start`; the worktree is
-/// removed afterwards whatever `work` returned.
-fn in_temporary_worktree(
+/// Runs `work` in a temporary worktree of `clone` cut from `start`, detached or on `new_branch`;
+/// the worktree and that branch are removed afterwards, whatever happened.
+pub(super) fn in_temporary_worktree(
     target: &ActionTarget<'_>,
     clone: &Path,
     name: &str,
     start: &str,
+    new_branch: Option<&str>,
     work: impl FnOnce(&Path) -> DoctorActionResult,
 ) -> DoctorActionResult {
     let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(name);
@@ -66,15 +67,14 @@ fn in_temporary_worktree(
         let _ = std::fs::create_dir_all(parent);
     }
     let tree = worktree.to_string_lossy().to_string();
-    if let Err(error) = run_in(
-        target,
-        clone,
-        GIT,
-        &["worktree", "add", "--detach", &tree, start],
-    ) {
-        return Failed(error);
-    }
-    let outcome = work(&worktree);
+    let add = match new_branch {
+        Some(branch) => ["worktree", "add", "-b", branch, &tree, start].to_vec(),
+        None => ["worktree", "add", "--detach", &tree, start].to_vec(),
+    };
+    let outcome = match run_in(target, clone, GIT, &add) {
+        Ok(_) => work(&worktree),
+        Err(error) => Failed(error),
+    };
     let _ = run_in(
         target,
         clone,
@@ -82,7 +82,21 @@ fn in_temporary_worktree(
         &["worktree", "remove", "--force", &tree],
     );
     let _ = std::fs::remove_dir_all(&worktree);
+    if let Some(branch) = new_branch {
+        let _ = run_in(target, clone, GIT, &["branch", "-D", branch]);
+    }
     outcome
+}
+
+/// Pushes the `HEAD` of `worktree` to `branch` on the remote, never forced.
+pub(super) fn push_head(
+    target: &ActionTarget<'_>,
+    worktree: &Path,
+    branch: &str,
+) -> Result<(), String> {
+    let destination = format!("HEAD:refs/heads/{branch}");
+    let args = ["push", HARNESS_REMOTE, &destination];
+    run_in(target, worktree, GIT, &args).map(drop)
 }
 
 /// Removes the worktrees of the flows of the project that are over for more than
@@ -172,7 +186,7 @@ pub(super) fn resolve_meta_conflict(target: &ActionTarget<'_>) -> DoctorActionRe
         Err(reason) => return Refused(reason),
     };
     let name = format!("{}-meta", crate::doctor::bundle_name(&candidate.id));
-    in_temporary_worktree(target, &clone, &name, &remote_tip, |worktree| {
+    in_temporary_worktree(target, &clone, &name, &remote_tip, None, |worktree| {
         merge_keeping_main_meta(target, worktree, &branch, &base)
     })
 }
@@ -229,13 +243,7 @@ fn merge_keeping_main_meta(
     if let Err(error) = run_in(target, worktree, GIT, &commit) {
         return Failed(error);
     }
-    let destination = format!("HEAD:refs/heads/{branch}");
-    if let Err(error) = run_in(
-        target,
-        worktree,
-        GIT,
-        &["push", HARNESS_REMOTE, &destination],
-    ) {
+    if let Err(error) = push_head(target, worktree, branch) {
         return Failed(error);
     }
     Done(format!(
@@ -286,7 +294,7 @@ pub(super) fn rebuild_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
         ));
     }
     let work_name = format!("{name}-rebuild");
-    in_temporary_worktree(target, &clone, &work_name, &base, |worktree| {
+    in_temporary_worktree(target, &clone, &work_name, &base, None, |worktree| {
         for sha in &commits {
             let mut pick = HARNESS_AUTHOR.to_vec();
             pick.extend(["cherry-pick", sha.as_str()]);
@@ -295,14 +303,8 @@ pub(super) fn rebuild_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
                 return Refused(format!("commit {sha} does not apply on {base}: {error}"));
             }
         }
-        let destination = format!("HEAD:refs/heads/{rebuilt}");
-        match run_in(
-            target,
-            worktree,
-            GIT,
-            &["push", HARNESS_REMOTE, &destination],
-        ) {
-            Ok(_) => Done(format!(
+        match push_head(target, worktree, &rebuilt) {
+            Ok(()) => Done(format!(
                 "{} commit(s) of {branch} replayed on {base} and pushed to {rebuilt}",
                 commits.len()
             )),

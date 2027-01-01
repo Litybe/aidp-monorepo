@@ -13,14 +13,12 @@ use aidp_memory::{
 };
 use std::path::{Path, PathBuf};
 
-const NO_VAULT: &str =
-    "no vault resolved; pass --vault <path> or set AIDP_VAULT (knowledge notes live in the vault)";
 const NO_NOTE: &str = "Aucune note en attente.";
 
 fn vault_root(ctx: &Ctx) -> anyhow::Result<PathBuf> {
-    ctx.vault_override()
+    ctx.require_vault()
         .map(|vault| vault.root)
-        .ok_or_else(|| MemoryError::NotFound(NO_VAULT.to_string()).into())
+        .map_err(|error| MemoryError::NotFound(error.to_string()).into())
 }
 
 fn repo_of(opened: &Opened) -> String {

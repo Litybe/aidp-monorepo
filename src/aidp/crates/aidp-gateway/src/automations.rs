@@ -12,7 +12,9 @@ use crate::models::constants::automation_runs::{
     MAX_CONCURRENT_RUNS, MAX_EVENT_CHAIN_DEPTH, SKIPPED_ALREADY_RUNNING, SKIPPED_CHAIN_TOO_DEEP,
     SKIPPED_TOO_MANY_RUNS,
 };
-use crate::models::enums::{ApiStatus, HttpMethod, PermissionMode, SessionStatus};
+use crate::models::delivery_decision::DeliveryDecision;
+use crate::models::enums::{ApiStatus, HttpMethod, SessionStatus};
+use crate::models::launch_options::LaunchOptions;
 use crate::models::launched_run::LaunchedRun;
 use crate::models::ApiRefusal;
 use crate::native_runs::dispatch::autonomous_env;
@@ -22,7 +24,9 @@ use crate::sessions::{
     Launch, Origin, SessionManager, SessionRecord, StartRequest, EVENT_SESSION_ENDED,
     SESSION_RELAUNCHING_KEY,
 };
-use crate::store::{append_jsonl, read_json_checked, read_jsonl, write_json, UnreadableDocument};
+use crate::store::{
+    append_jsonl, document_error_of, read_json_checked, read_jsonl, write_json, UnreadableDocument,
+};
 use crate::template::{render, render_map};
 use crate::time::now_iso;
 use aidp_core::clock::{Clock, SystemClock};
@@ -90,25 +94,8 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         inputs: Option<BTreeMap<String, String>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        permission_mode: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        effort: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        provider: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        max_budget_usd: Option<f64>,
-        /// Skip launching when the 5h window is at/above this ratio (0-1). Default AIDP_MAX_UTILIZATION or 0.9.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        max_utilization: Option<f64>,
+        #[serde(flatten)]
+        options: LaunchOptions,
         /// Gateway session id whose vault-run artefacts feed the launched session's prompt.
         /// Rendered like the other fields; not offered on `Action::Prompt`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,24 +108,8 @@ pub enum Action {
     Prompt {
         project_id: String,
         prompt: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        permission_mode: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        effort: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        provider: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        max_budget_usd: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        max_utilization: Option<f64>,
+        #[serde(flatten)]
+        options: LaunchOptions,
     },
     /// No shell, no templating (payloads are untrusted): the child gets `AIDP_AUTOMATION_ID`,
     /// `AIDP_AUTOMATION_RUN_ID` and `AIDP_AUTOMATION_CONTEXT` as environment variables.
@@ -366,54 +337,43 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
     }
 }
 
-/// The delivery step (planned or skipped), mirroring the early returns of `deliver`.
+/// The rules `deliver` applies and the trace reports.
+fn delivery_decision<'a>(delivery: Option<&'a Delivery>, outcome: &str) -> DeliveryDecision<'a> {
+    let Some(d) = delivery else {
+        return DeliveryDecision::Skip("no delivery configured".to_string());
+    };
+    if d.kind != DELIVERY_KIND_WEBHOOK {
+        return DeliveryDecision::Skip(format!("delivery kind \"{}\" not applicable", d.kind));
+    }
+    let Some(url) = d.url.as_deref().filter(|u| !u.is_empty()) else {
+        return DeliveryDecision::Skip("no delivery url configured".to_string());
+    };
+    match &d.on {
+        Some(on) if !on.iter().any(|o| o == outcome) => {
+            DeliveryDecision::Skip(format!("outcome \"{outcome}\" not in delivery.on"))
+        }
+        _ => DeliveryDecision::Send(url),
+    }
+}
+
+/// The delivery step, planned or skipped.
 /// `hypothetical_detail` set marks the delivery as not actually sent (dry-run).
 fn delivery_trace(
     delivery: &Option<Delivery>,
     outcome: &str,
     hypothetical_detail: Option<&str>,
 ) -> TraceStep {
-    let Some(d) = delivery else {
-        return trace_step(
+    match delivery_decision(delivery.as_ref(), outcome) {
+        DeliveryDecision::Send(url) => trace_step(
             STEP_DELIVERY,
-            OUTCOME_SKIPPED,
-            Some("no delivery configured".to_string()),
-            Value::Null,
-        );
-    };
-    if d.kind != DELIVERY_KIND_WEBHOOK {
-        return trace_step(
-            STEP_DELIVERY,
-            OUTCOME_SKIPPED,
-            Some(format!("delivery kind \"{}\" not applicable", d.kind)),
-            Value::Null,
-        );
-    }
-    let has_url = d.url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
-    if !has_url {
-        return trace_step(
-            STEP_DELIVERY,
-            OUTCOME_SKIPPED,
-            Some("no delivery url configured".to_string()),
-            Value::Null,
-        );
-    }
-    if let Some(on) = &d.on {
-        if !on.iter().any(|o| o == outcome) {
-            return trace_step(
-                STEP_DELIVERY,
-                OUTCOME_SKIPPED,
-                Some(format!("outcome \"{outcome}\" not in delivery.on")),
-                Value::Null,
-            );
+            OUTCOME_PLANNED,
+            hypothetical_detail.map(|s| s.to_string()),
+            json!({ "url": aidp_integrations::redact_url(url), "outcome": outcome }),
+        ),
+        DeliveryDecision::Skip(why) => {
+            trace_step(STEP_DELIVERY, OUTCOME_SKIPPED, Some(why), Value::Null)
         }
     }
-    trace_step(
-        STEP_DELIVERY,
-        OUTCOME_PLANNED,
-        hypothetical_detail.map(|s| s.to_string()),
-        json!({ "url": d.url.as_deref().map(aidp_integrations::redact_url), "outcome": outcome }),
-    )
 }
 
 /// Most recent runs scanned to find the one a native run belongs to.
@@ -709,12 +669,7 @@ fn next_for(t: &Trigger, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
 
 /// The unreadable-document report of `automations.json` under `state_dir`, when it is one.
 pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
-    read_json_checked::<Vec<Automation>>(&state_dir.join(AUTOMATIONS_FILE))
-        .err()
-        .map(|error| UnreadableDocument {
-            file: AUTOMATIONS_FILE.to_string(),
-            error: format!("{AUTOMATIONS_FILE}: {error}"),
-        })
+    document_error_of::<Vec<Automation>>(state_dir, AUTOMATIONS_FILE)
 }
 
 impl AutomationEngine {
@@ -1489,16 +1444,10 @@ impl AutomationEngine {
         rctx: &Value,
         run: &mut AutomationRun,
     ) -> anyhow::Result<()> {
-        let (Action::Launch {
-            max_utilization, ..
-        }
-        | Action::Prompt {
-            max_utilization, ..
-        }) = &a.action
-        else {
+        let (Action::Launch { options, .. } | Action::Prompt { options, .. }) = &a.action else {
             return Ok(());
         };
-        if let Some(why) = self.utilization_block(*max_utilization) {
+        if let Some(why) = self.utilization_block(options.max_utilization) {
             run.status = OUTCOME_SKIPPED.to_string();
             run.note = Some(why.clone());
             run.ended_at = Some(now_iso());
@@ -1610,13 +1559,8 @@ impl AutomationEngine {
         }
 
         match &a.action {
-            Action::Launch {
-                max_utilization, ..
-            }
-            | Action::Prompt {
-                max_utilization, ..
-            } => {
-                if let Some(why) = self.utilization_block(*max_utilization) {
+            Action::Launch { options, .. } | Action::Prompt { options, .. } => {
+                if let Some(why) = self.utilization_block(options.max_utilization) {
                     trace.push(trace_step(
                         STEP_GUARDRAIL,
                         OUTCOME_BLOCKED,
@@ -1674,18 +1618,9 @@ impl AutomationEngine {
         session: Option<&SessionRecord>,
         outcome: &str,
     ) {
-        let Some(d) = &a.delivery else { return };
-        if d.kind != DELIVERY_KIND_WEBHOOK {
-            return;
-        }
-        let Some(url) = d.url.as_deref().filter(|u| !u.is_empty()) else {
+        let DeliveryDecision::Send(url) = delivery_decision(a.delivery.as_ref(), outcome) else {
             return;
         };
-        if let Some(on) = &d.on {
-            if !on.iter().any(|o| o == outcome) {
-                return;
-            }
-        }
         let text = match session {
             Some(s) => {
                 let mut t = format!(
@@ -1698,10 +1633,7 @@ impl AutomationEngine {
                     outcome
                 );
                 if let Some(u) = &s.usage {
-                    t.push_str(&format!(
-                        " ({}k tokens)",
-                        (u.input + u.output + u.cache_read + u.cache_create) / 1000
-                    ));
+                    t.push_str(&format!(" ({}k tokens)", u.total() / 1000));
                 }
                 if outcome == OUTCOME_QUESTION {
                     if let Some(q) = &s.pending_question {
@@ -1914,13 +1846,8 @@ fn action_request(action: &Action, rctx: &Value) -> Option<(StartRequest, bool)>
             template_id,
             target,
             inputs,
-            permission_mode,
-            model,
-            effort,
-            provider,
-            max_budget_usd,
+            options,
             context_from,
-            ..
         } => {
             let pid = render(project_id, rctx);
             let request = StartRequest {
@@ -1933,15 +1860,11 @@ fn action_request(action: &Action, rctx: &Value) -> Option<(StartRequest, bool)>
                 template_id: Some(render(template_id, rctx)),
                 target: target.as_ref().map(|t| render(t, rctx)),
                 inputs: render_map(inputs, rctx),
-                permission_mode: Some(
-                    permission_mode
-                        .clone()
-                        .unwrap_or_else(|| PermissionMode::AcceptEdits.as_wire_str().to_string()),
-                ),
-                model: model.clone(),
-                effort: effort.clone(),
-                provider: provider.clone(),
-                max_budget_usd: *max_budget_usd,
+                permission_mode: Some(options.permission_mode()),
+                model: options.model.clone(),
+                effort: options.effort.clone(),
+                provider: options.provider.clone(),
+                max_budget_usd: options.max_budget_usd,
                 context_from: context_from
                     .as_ref()
                     .map(|c| render(c, rctx))
@@ -1953,26 +1876,17 @@ fn action_request(action: &Action, rctx: &Value) -> Option<(StartRequest, bool)>
         Action::Prompt {
             project_id,
             prompt,
-            permission_mode,
-            model,
-            effort,
-            provider,
-            max_budget_usd,
-            ..
+            options,
         } => Some((
             StartRequest {
                 project_id: project_id.clone(),
                 engine: Some(ENGINE_PROMPT.to_string()),
                 prompt: Some(render(prompt, rctx)),
-                permission_mode: Some(
-                    permission_mode
-                        .clone()
-                        .unwrap_or_else(|| PermissionMode::AcceptEdits.as_wire_str().to_string()),
-                ),
-                model: model.clone(),
-                effort: effort.clone(),
-                provider: provider.clone(),
-                max_budget_usd: *max_budget_usd,
+                permission_mode: Some(options.permission_mode()),
+                model: options.model.clone(),
+                effort: options.effort.clone(),
+                provider: options.provider.clone(),
+                max_budget_usd: options.max_budget_usd,
                 ..Default::default()
             },
             false,

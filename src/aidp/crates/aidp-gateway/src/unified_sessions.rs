@@ -1,10 +1,9 @@
 //! The merged session list served by `GET /api/sessions/unified`: transcripts on disk and daemon chats.
 
-use crate::models::constants::unified_sessions::{
-    ARCHIVE_IDLE_DAYS, DEFAULT_PROVIDER, ORIGIN_EXTERNAL, STUDIO_CHAT,
-};
+use crate::models::constants::unified_sessions::{ARCHIVE_IDLE_DAYS, ORIGIN_EXTERNAL, STUDIO_CHAT};
 use crate::models::enums::OriginKind;
 use crate::models::{SessionRecord, UnifiedSession};
+use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::ExternalSessionSummary;
 use aidp_core::vault::{checked_out_branch, is_linked_worktree};
 use std::collections::{HashMap, HashSet};
@@ -99,7 +98,7 @@ fn from_record(mut record: SessionRecord) -> UnifiedSession {
         provider: record
             .provider
             .clone()
-            .unwrap_or_else(|| DEFAULT_PROVIDER.to_string()),
+            .unwrap_or_else(|| LEGACY_PROVIDER.to_string()),
         origin: record.origin.kind.clone(),
         cwd: record.cwd.clone(),
         git_branch: branch,

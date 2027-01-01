@@ -13,7 +13,6 @@ use aidp_util::sync::lock;
 use std::collections::VecDeque;
 use std::io::Read;
 use std::ops::ControlFlow;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -127,23 +126,7 @@ impl RemoteSessions {
                 other => anyhow::anyhow!(other),
             })
             .and_then(|command| {
-                let mut spec = ProcessSpec::new(command.get_program().to_string_lossy()).args(
-                    command
-                        .get_args()
-                        .map(|arg| arg.to_string_lossy().into_owned()),
-                );
-                if let Some(dir) = command.get_current_dir() {
-                    spec.cwd = Some(PathBuf::from(dir));
-                }
-                for (name, value) in command.get_envs() {
-                    let name = name.to_string_lossy().into_owned();
-                    match value {
-                        Some(value) => {
-                            spec.envs.insert(name, value.to_string_lossy().into_owned());
-                        }
-                        None => spec.env_remove.push(name),
-                    }
-                }
+                let mut spec = ProcessSpec::from(&command);
                 spec.piped_stdin = true;
                 spec.piped_stdout = true;
                 spec.piped_stderr = true;

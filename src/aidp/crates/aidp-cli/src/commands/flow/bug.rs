@@ -2,7 +2,7 @@
 
 use super::{branch_of, report_output};
 use crate::commands::CommandOutput;
-use crate::ctx::Ctx;
+use crate::ctx::{require_vault_at, Ctx};
 use aidp_core::{ExitStatus, TypedExit};
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::models::constants::github::EXTRA_BUGS_AFTER_CAP;
@@ -10,7 +10,15 @@ use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::TicketStore;
 use std::path::Path;
 
-const NO_VAULT_MESSAGE: &str = "no vault: cannot read the ticket";
+/// The ticket store of the vault; no vault exits as a missing resource.
+fn open_store(ctx: &Ctx) -> anyhow::Result<TicketStore> {
+    let vault =
+        require_vault_at(ctx.vault_flag(), &ctx.workspace()).map_err(|error| TypedExit {
+            status: ExitStatus::NotFound,
+            message: error.to_string(),
+        })?;
+    TicketStore::open(&vault.root)
+}
 
 /// Raises the bug issue of ticket `key`, whose failure report is in `report_file`.
 pub(super) fn bug_create(
@@ -21,12 +29,7 @@ pub(super) fn bug_create(
     summary: &str,
     allow_extra: bool,
 ) -> anyhow::Result<CommandOutput> {
-    let vault =
-        aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace()).ok_or_else(|| TypedExit {
-            status: ExitStatus::NotFound,
-            message: NO_VAULT_MESSAGE.to_string(),
-        })?;
-    let store = TicketStore::open(&vault.root)?;
+    let store = open_store(ctx)?;
     create_with(
         &store,
         &GhIssuePort::new(),
@@ -70,12 +73,7 @@ pub(crate) fn create_with(
 
 /// Re-arms the bug cap of ticket `key`: its closed bugs stop counting, once per guard window.
 pub(super) fn bug_rearm(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
-    let vault =
-        aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace()).ok_or_else(|| TypedExit {
-            status: ExitStatus::NotFound,
-            message: NO_VAULT_MESSAGE.to_string(),
-        })?;
-    let store = TicketStore::open(&vault.root)?;
+    let store = open_store(ctx)?;
     rearm_with(&store, &GhIssuePort::new(), key)
 }
 

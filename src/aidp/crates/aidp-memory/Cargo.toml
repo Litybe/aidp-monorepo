@@ -14,8 +14,10 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 ts-rs = { workspace = true, optional = true }
 aidp-core = { path = "../aidp-core" }
+aidp-state = { path = "../aidp-state" }
 aidp-tickets = { path = "../aidp-tickets" }
 rusqlite.workspace = true
 serde.workspace = true

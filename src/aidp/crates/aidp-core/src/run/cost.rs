@@ -92,10 +92,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
         let mut last_ts: Option<String> = None;
 
         for a in &matches {
-            u.input += a.usage.input_tokens;
-            u.output += a.usage.output_tokens;
-            u.cache_creation += a.usage.cache_creation_input_tokens;
-            u.cache_read += a.usage.cache_read_input_tokens;
+            u.add_transcript(&a.usage);
             if u.model.is_none() {
                 u.model = a.model.clone();
             }
@@ -135,10 +132,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
                     cost_usd: Some(0.0),
                     ..Default::default()
                 });
-            entry.input += a.usage.input_tokens;
-            entry.output += a.usage.output_tokens;
-            entry.cache_creation += a.usage.cache_creation_input_tokens;
-            entry.cache_read += a.usage.cache_read_input_tokens;
+            entry.add_transcript(&a.usage);
             entry.cost_usd = Some(entry.cost_usd.unwrap_or(0.0) + cost_here);
         }
 
@@ -160,7 +154,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
 
         total_usd += stage_cost;
         any_cost = true;
-        tokens_billable += u.input + u.output + u.cache_creation + u.cache_read;
+        tokens_billable += u.billable();
         stage.usage = Some(u);
     }
 

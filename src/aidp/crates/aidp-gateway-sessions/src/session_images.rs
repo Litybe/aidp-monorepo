@@ -1,6 +1,8 @@
 //! Images shown inline in a session chat: inline MCP image blocks written to disk, local image
 //! paths cited in a text, and the confined route that serves them.
 
+use aidp_agents::AgentImage;
+use aidp_util::confined_file::confined_file;
 use aidp_util::hash::sha256_hex;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -11,24 +13,7 @@ use std::path::{Component, Path, PathBuf};
 pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// Most images one text can raise.
 const MAX_REFS: usize = 8;
-const PLACEHOLDER: &str = "[image]";
 const NOT_AN_IMAGE: &str = "not an image file";
-
-/// An image the provider sent inline.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InlineImage {
-    pub media_type: String,
-    pub data_base64: String,
-}
-
-impl From<&aidp_agents::AgentImage> for InlineImage {
-    fn from(image: &aidp_agents::AgentImage) -> Self {
-        Self {
-            media_type: image.media_type.clone(),
-            data_base64: image.data_base64.clone(),
-        }
-    }
-}
 
 /// The content type of an image extension; `None` when it is not a served image type.
 pub fn image_mime(extension: &str) -> Option<&'static str> {
@@ -55,44 +40,9 @@ fn path_mime(path: &str) -> Option<&'static str> {
     path.rsplit_once('.').and_then(|(_, ext)| image_mime(ext))
 }
 
-/// The image block of a tool output, in MCP (`data`+`mimeType`) or Claude (`source.data`) shape.
-fn inline_of(block: &Value) -> Option<InlineImage> {
-    if block["type"] != "image" {
-        return None;
-    }
-    let source = block.get("source").unwrap_or(block);
-    let data = source["data"].as_str()?;
-    let media = source["media_type"]
-        .as_str()
-        .or_else(|| source["mimeType"].as_str())?;
-    Some(InlineImage {
-        media_type: media.to_string(),
-        data_base64: data.to_string(),
-    })
-}
-
-/// A tool output without its image blocks (each replaced by a text `[image]`) and those images.
-pub fn split_images(output: &Value) -> (Value, Vec<InlineImage>) {
-    let Some(blocks) = output.as_array() else {
-        return (output.clone(), Vec::new());
-    };
-    let mut images = Vec::new();
-    let kept = blocks
-        .iter()
-        .map(|block| match inline_of(block) {
-            Some(image) => {
-                images.push(image);
-                json!({"type": "text", "text": PLACEHOLDER})
-            }
-            None => block.clone(),
-        })
-        .collect();
-    (Value::Array(kept), images)
-}
-
 /// Writes `image` under `dir` as `<sha256>.<ext>` (same bytes, same file); `None` on a bad
 /// payload, an unknown type or an oversized image.
-pub fn save_inline(dir: &Path, image: &InlineImage) -> Option<PathBuf> {
+pub fn save_inline(dir: &Path, image: &AgentImage) -> Option<PathBuf> {
     let ext = extension_of(&image.media_type)?;
     if image.data_base64.len() as u64 > MAX_IMAGE_BYTES / 3 * 4 + 4 {
         return None;
@@ -204,13 +154,7 @@ pub fn guard_path(
     let plain = aidp_util::paths::plain_path(&resolved);
     let inside = roots
         .iter()
-        .filter_map(|root| std::fs::canonicalize(root).ok())
-        .any(|root| {
-            crate::workspace_resolver::is_inside_root(
-                &plain.to_string_lossy(),
-                &root.to_string_lossy(),
-            )
-        });
+        .any(|root| confined_file(root, path, true).is_some());
     if !inside {
         return Err(Refusal::Forbidden("path is outside the allowed roots"));
     }
@@ -240,7 +184,7 @@ pub fn image_roots(allowed: &[PathBuf], images_dir: PathBuf, cwd: &str) -> Vec<P
 pub fn image_events(
     images_dir: &Path,
     tool_use_id: Option<&str>,
-    inline: &[InlineImage],
+    inline: &[AgentImage],
     text: &str,
     roots: &[PathBuf],
     seen: &mut HashSet<String>,

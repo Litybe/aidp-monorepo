@@ -76,7 +76,9 @@ impl SessionManager {
             bail!(crate::models::constants::launch_policy::IMAGES_UNSUPPORTED);
         }
         let resume_session_id = match &resuming {
-            Some(record) => Some(Self::own_session_id(&provider, record)?),
+            Some(record) => Some(crate::session_resume::resumable_session_id(
+                record, &provider,
+            )?),
             None => self.resume_session_id(&provider, &req, &project)?,
         };
 
@@ -87,11 +89,8 @@ impl SessionManager {
         }
 
         let chain = self.chain_to_parent(&id, &req)?;
-        let generation = self
-            .runtime_environment()
-            .get(SKILL_ROOT_ENV)
-            .map(|root| crate::paths::configured_skill_generation(Path::new(root)))
-            .unwrap_or_else(skill_generation);
+        let root = self.configured_skill_root().unwrap_or_default();
+        let generation = crate::paths::configured_skill_generation(&root);
         let prompt = build_prompt(&req, &engine, &generation);
         let prompt = if chain.block.is_empty() {
             prompt
@@ -692,9 +691,7 @@ impl SessionManager {
         if let Err(error) = sent {
             self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("{INITIAL_PROMPT_FAILED}: {error}") }));
         } else if !images.is_empty() {
-            let inline: Vec<crate::session_images::InlineImage> =
-                images.iter().map(Into::into).collect();
-            self.push_images(id, live, None, None, &inline, "");
+            self.push_images(id, live, None, None, images, "");
         }
     }
 
@@ -715,15 +712,15 @@ impl SessionManager {
         if !provider.capabilities().resume {
             bail!(crate::models::constants::session_resume::RESUME_UNSUPPORTED);
         }
-        let session_id = if external {
-            provider
-                .find_session(&project.path, resume_from)
-                .map_err(session_error)?
-        } else {
-            self.snapshot(resume_from)
-                .and_then(|record| record.session_id_for_resume())
-                .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?
-        };
+        if !external {
+            let record = self
+                .snapshot(resume_from)
+                .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?;
+            return crate::session_resume::resumable_session_id(&record, provider).map(Some);
+        }
+        let session_id = provider
+            .find_session(&project.path, resume_from)
+            .map_err(session_error)?;
         provider
             .validate_session_id(&session_id)
             .map_err(session_error)?;

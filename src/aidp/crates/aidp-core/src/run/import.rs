@@ -8,9 +8,11 @@ use crate::models::constants::run_sql::*;
 use crate::models::run_import_progress::RunImportProgress;
 use crate::models::run_import_report::{RunImportFailure, RunImportReport};
 use crate::models::run_record::NativeColumns;
+use aidp_state::batched_import::{finish_import, read_document, run_import, write_batches};
+use aidp_state::models::batched_import::BatchedImport;
+use aidp_state::models::import_batches::ImportBatches;
 use aidp_state::{import_state, StateDb};
 use aidp_util::sync::lock;
-use rusqlite::OptionalExtension;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -89,44 +91,20 @@ pub(super) fn import_tree_in_batches(
         return Ok(None);
     }
     let marker = marker_of(tree);
-    if marker_present(database, &marker)? {
-        return Ok(None);
-    }
     let kind = format!("{IMPORT_KIND_RUNS}{}", marker_suffix(&marker));
-    if import_state::failure(database, &kind)?.is_some() {
-        tracing::debug!(tree = %tree.display(), "the legacy run import was given up; `aidp state import --retry` retries it");
-        return Ok(None);
-    }
-    match import_pass(database, tree, &marker, batch_size, stop_after) {
-        Ok(report) => {
-            import_state::note_success(database, &kind)?;
-            Ok(report)
-        }
-        Err(error) => {
-            let text = format!("{error:#}");
-            if import_state::note_failure(database, &kind, &text, &[tree.display().to_string()])? {
-                tracing::warn!(tree = %tree.display(), "legacy run import given up: {text}");
-            }
-            Err(error)
-        }
-    }
+    let import = BatchedImport {
+        label: "run",
+        marker: &marker,
+        kind: &kind,
+        source: tree,
+    };
+    run_import(database, &import, || {
+        import_pass(database, tree, &marker, batch_size, stop_after)
+    })
 }
 
 fn progress_key(marker: &str) -> String {
     format!("{META_RUNS_PROGRESS_PREFIX}{}", marker_suffix(marker))
-}
-
-fn read_progress(database: &StateDb, key: &str) -> anyhow::Result<RunImportProgress> {
-    let text = database.read(|connection| {
-        Ok(connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?)
-    })?;
-    Ok(text
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default())
 }
 
 fn import_pass(
@@ -137,33 +115,42 @@ fn import_pass(
     stop_after: Option<usize>,
 ) -> anyhow::Result<Option<RunImportReport>> {
     let progress_key = progress_key(marker);
-    let progress = read_progress(database, &progress_key)?;
-    let mut report = progress.report;
-    report.tree = tree.display().to_string();
-    let through = progress.through;
+    let mut progress: RunImportProgress =
+        read_document(database, &progress_key)?.unwrap_or_default();
+    progress.report.tree = tree.display().to_string();
+    let through = progress.through.clone();
     let current_vault = vault_of_tree(tree);
     let mut found = Vec::new();
     collect_run_dirs(tree, 0, &mut found);
     let now_ms = SystemClock.now_ms();
-    for (index, batch) in found.chunks(batch_size.max(1)).enumerate() {
-        if stop_after.is_some_and(|limit| index >= limit) {
-            return Ok(None);
-        }
-        let mut parsed = Vec::new();
-        for run_dir in batch {
-            let counted = !through.is_empty() && run_dir.display().to_string() <= through;
-            match read_run(run_dir, current_vault) {
-                Ok(entry) => parsed.push((counted, run_dir.clone(), entry)),
-                Err(error) => note_unreadable(
-                    &mut report,
-                    run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
-                    format!("{error:#}"),
-                ),
+    let batches = ImportBatches {
+        progress_key: &progress_key,
+        size: batch_size,
+        stop_after,
+    };
+    let finished = write_batches(
+        database,
+        &batches,
+        &found,
+        &mut progress,
+        |batch, progress| {
+            let mut parsed = Vec::new();
+            for run_dir in batch {
+                let counted = !through.is_empty() && run_dir.display().to_string() <= through;
+                match read_run(run_dir, current_vault) {
+                    Ok(entry) => parsed.push((counted, run_dir.clone(), entry)),
+                    Err(error) => note_unreadable(
+                        &mut progress.report,
+                        run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
+                        format!("{error:#}"),
+                    ),
+                }
             }
-        }
-        let last_dir = batch.last().map(|dir| dir.display().to_string());
-        database.write(|transaction| {
-            for (counted, run_dir, (state, native, updated_at_ms, documents)) in &parsed {
+            parsed
+        },
+        |transaction, batch, parsed, progress| {
+            let report = &mut progress.report;
+            for (counted, run_dir, (state, native, updated_at_ms, documents)) in parsed {
                 let present: i64 =
                     transaction.query_row(RUN_EXISTS, [&state.run_id], |row| row.get(0))?;
                 if present > 0 {
@@ -189,48 +176,30 @@ fn import_pass(
                         report.with_native_view += usize::from(native.is_some());
                     }
                     Err(error) => note_unreadable(
-                        &mut report,
+                        report,
                         run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
                         error,
                     ),
                 }
             }
-            if let Some(last) = &last_dir {
-                let saved = RunImportProgress {
-                    report: report.clone(),
-                    through: last.clone(),
-                };
-                transaction.execute(
-                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-                    [&progress_key, &serde_json::to_string(&saved)?],
-                )?;
+            if let Some(last) = batch.last() {
+                progress.through = last.display().to_string();
             }
             Ok(())
-        })?;
+        },
+    )?;
+    if !finished {
+        return Ok(None);
     }
-    database.write(|transaction| {
-        let marked: Option<String> = transaction
-            .query_row("SELECT value FROM meta WHERE key = ?1", [marker], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if marked.is_some() {
-            return Ok(());
-        }
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [marker, &SystemClock.now_rfc3339()],
-        )?;
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [
-                format!("{META_RUNS_REPORT_PREFIX}{}", marker_suffix(marker)),
-                serde_json::to_string(&report)?,
-            ],
-        )?;
-        transaction.execute("DELETE FROM meta WHERE key = ?1", [&progress_key])?;
-        Ok(())
-    })?;
+    let report = progress.report;
+    finish_import(
+        database,
+        marker,
+        &SystemClock.now_rfc3339(),
+        &format!("{META_RUNS_REPORT_PREFIX}{}", marker_suffix(marker)),
+        &report,
+        &progress_key,
+    )?;
     if report.runs > 0 || !report.unreadable.is_empty() {
         tracing::info!(
             "imported {} legacy run(s) from {} ({} unreadable)",
@@ -249,17 +218,6 @@ fn note_unreadable(report: &mut RunImportReport, path: String, error: String) {
     }
 }
 
-fn marker_present(database: &StateDb, marker: &str) -> anyhow::Result<bool> {
-    database.read(|connection| {
-        Ok(connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [marker], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?
-            .is_some())
-    })
-}
-
 fn marker_suffix(marker: &str) -> &str {
     marker
         .strip_prefix(META_RUNS_IMPORTED_PREFIX)
@@ -272,14 +230,7 @@ pub fn import_report(database: &StateDb, tree: &Path) -> anyhow::Result<Option<R
         "{META_RUNS_REPORT_PREFIX}{}",
         marker_suffix(&marker_of(tree))
     );
-    let text = database.read(|connection| {
-        Ok(connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [&key], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?)
-    })?;
-    Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+    read_document(database, &key)
 }
 
 fn collect_run_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {

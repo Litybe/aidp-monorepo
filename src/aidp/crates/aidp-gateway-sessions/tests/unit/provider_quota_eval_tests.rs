@@ -64,7 +64,7 @@ fn antigravity_windows_filter_by_configured_model_family_and_fan_out_to_shared_p
     let config = antigravity_config();
     let quota = ProviderQuota {
         provider: "hermes-agy".to_string(),
-        runner: "hermes".to_string(),
+        runner: ProviderRunner::Hermes,
         report: QuotaReport {
             groups: vec![QuotaGroup {
                 name: "Antigravity subscription".to_string(),
@@ -97,7 +97,7 @@ fn windows_without_reset_timestamp_receive_nominal_future_resets() {
     let config = antigravity_config();
     let quota = ProviderQuota {
         provider: "hermes-agy".to_string(),
-        runner: "hermes".to_string(),
+        runner: ProviderRunner::Hermes,
         report: QuotaReport {
             groups: vec![QuotaGroup {
                 name: "Antigravity subscription".to_string(),
@@ -133,7 +133,7 @@ fn subscription_reports_preserve_exact_windows_and_mark_shared() {
     };
     let quota = ProviderQuota {
         provider: "hermes-claude".to_string(),
-        runner: "hermes".to_string(),
+        runner: ProviderRunner::Hermes,
         report: QuotaReport {
             subscription: Some(QuotaSubscription {
                 five_hour: Some(window.clone()),
@@ -157,7 +157,7 @@ fn subscription_reports_preserve_exact_windows_and_mark_shared() {
 fn monthly_caps_use_worst_ratio_and_ignore_unlimited_usage() {
     let capped = ProviderQuota {
         provider: "free".to_string(),
-        runner: "claude".to_string(),
+        runner: ProviderRunner::Claude,
         report: QuotaReport {
             usage: Some(QuotaUsage {
                 period: "2026-12".to_string(),
@@ -173,7 +173,7 @@ fn monthly_caps_use_worst_ratio_and_ignore_unlimited_usage() {
     };
     let unlimited = ProviderQuota {
         provider: "free-unlimited".to_string(),
-        runner: "claude".to_string(),
+        runner: ProviderRunner::Claude,
         report: QuotaReport {
             usage: Some(QuotaUsage {
                 period: "2026-12".to_string(),
@@ -200,7 +200,7 @@ fn monthly_caps_use_worst_ratio_and_ignore_unlimited_usage() {
 fn errored_reports_are_ignored() {
     let failed = ProviderQuota {
         provider: "hermes-agy".to_string(),
-        runner: "hermes".to_string(),
+        runner: ProviderRunner::Hermes,
         report: QuotaReport::failed("timeout"),
         fetched_at: String::new(),
     };

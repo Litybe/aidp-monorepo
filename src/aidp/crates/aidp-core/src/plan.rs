@@ -26,11 +26,15 @@
 //! what ran.
 
 use crate::clock::{Clock, SystemClock};
+use crate::graph;
+use crate::json_schema::CompiledSchema;
+use crate::models::enums::schema_compile_error::SchemaCompileError;
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use aidp_util::paths::to_forward_slashes;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Contract marker written by the planner (and validated when present).
 pub const PLAN_SCHEMA_ID: &str = "aidp-plan.v1";
@@ -136,15 +140,12 @@ pub fn parse(text: &str) -> anyhow::Result<Plan> {
 }
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
-    let schema: serde_json::Value = serde_json::from_str(SCHEMA)?;
-    let compiled = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
+    static COMPILED: LazyLock<Result<CompiledSchema, SchemaCompileError>> =
+        LazyLock::new(|| CompiledSchema::draft7(SCHEMA));
+    let compiled = COMPILED
+        .as_ref()
         .map_err(|e| anyhow::anyhow!("plan schema compile: {e}"))?;
-    if let Err(errors) = compiled.validate(instance) {
-        let msgs: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
+    if let Err(msgs) = compiled.violations(instance) {
         anyhow::bail!(
             "plan violates schema/plan.schema.json:\n  {}",
             msgs.join("\n  ")
@@ -196,30 +197,16 @@ fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
         .enumerate()
         .map(|(i, t)| (t.id.as_str(), i))
         .collect();
-    let mut indeg = vec![0usize; plan.tasks.len()];
-    for t in &plan.tasks {
-        indeg[idx[t.id.as_str()]] += t.needs.iter().collect::<BTreeSet<_>>().len();
-    }
-    let mut queue: Vec<usize> = (0..plan.tasks.len()).filter(|i| indeg[*i] == 0).collect();
-    let mut placed = 0usize;
-    while let Some(i) = queue.pop() {
-        placed += 1;
-        for (j, t) in plan.tasks.iter().enumerate() {
-            if t.needs.iter().any(|d| idx[d.as_str()] == i) {
-                indeg[j] -= 1;
-                if indeg[j] == 0 {
-                    queue.push(j);
-                }
-            }
-        }
-    }
-    if placed != plan.tasks.len() {
-        let stuck: Vec<&str> = plan
-            .tasks
+    let deps: Vec<Vec<usize>> = plan
+        .tasks
+        .iter()
+        .map(|t| t.needs.iter().map(|d| idx[d.as_str()]).collect())
+        .collect();
+    if let Err(cycle) = graph::layers(&deps) {
+        let stuck: Vec<&str> = cycle
+            .stuck
             .iter()
-            .enumerate()
-            .filter(|(i, _)| indeg[*i] > 0)
-            .map(|(_, t)| t.id.as_str())
+            .map(|&i| plan.tasks[i].id.as_str())
             .collect();
         anyhow::bail!("cycle in task `needs` among: {stuck:?}");
     }
@@ -283,10 +270,21 @@ pub struct Schedule {
     pub shared_files: Vec<String>,
 }
 
+fn effective_parallel(max_parallel: u32, width: usize) -> usize {
+    (max_parallel as usize).min(width.max(1))
+}
+
+impl ScheduleState {
+    /// [`Schedule::effective_parallel`] of the persisted slice.
+    pub(crate) fn effective_parallel(&self) -> usize {
+        effective_parallel(self.max_parallel, self.width)
+    }
+}
+
 impl Schedule {
     /// Concurrency actually achievable: the cap, bounded by the graph's width.
     pub fn effective_parallel(&self) -> usize {
-        (self.max_parallel as usize).min(self.width.max(1))
+        effective_parallel(self.max_parallel, self.width)
     }
 
     pub fn task(&self, id: &str) -> Option<&ScheduledTask> {

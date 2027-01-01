@@ -26,7 +26,7 @@ fn current<'a>(state: &'a FlowState, step: &str) -> Result<(Step, &'a StepState)
     }
 }
 
-fn refuse_human_and_merge(definition: &Step, step: &str) -> Result<(), String> {
+pub(super) fn refuse_human_and_merge(definition: &Step, step: &str) -> Result<(), String> {
     if definition.kind == StepKind::Human {
         return Err(format!(
             "`{step}` is a human step: the doctor never decides one"
@@ -38,10 +38,6 @@ fn refuse_human_and_merge(definition: &Step, step: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-fn failed(row: &StepState) -> bool {
-    matches!(row.status, StepStatus::Failed | StepStatus::Escalated)
 }
 
 fn rejected_by_a_human(row: &StepState) -> bool {
@@ -71,7 +67,7 @@ pub fn mark_passed(
 ) -> Result<(), String> {
     let (definition, row) = current(state, step)?;
     refuse_human_and_merge(&definition, step)?;
-    if !failed(row) || rejected_by_a_human(row) {
+    if !row.status.is_failed() || rejected_by_a_human(row) {
         return Err(format!("`{step}` did not fail on its own"));
     }
     if !is_verdict_step(&definition) {
@@ -94,7 +90,7 @@ pub fn skip_optional(state: &FlowState, step: &str) -> Result<(), String> {
         return Err(format!("`{step}` is not marked `optional` in the template"));
     }
     let waiting = row.status == StepStatus::WaitingExternal;
-    if !(failed(row) || waiting) || rejected_by_a_human(row) {
+    if !(row.status.is_failed() || waiting) || rejected_by_a_human(row) {
         return Err(format!("`{step}` is neither failed nor waiting"));
     }
     Ok(())
@@ -120,7 +116,7 @@ pub fn retry_merge(state: &FlowState, step: &str, mergeable: bool) -> Result<(),
         return Err(format!("`{step}` is not a `{ACTION_GH_MERGE}` step"));
     }
     let waiting = row.status == StepStatus::WaitingExternal;
-    if !(failed(row) || waiting) {
+    if !(row.status.is_failed() || waiting) {
         return Err(format!("`{step}` is neither failed nor waiting"));
     }
     if !holds_approval(state) {
@@ -160,7 +156,7 @@ pub fn extend_wait(state: &FlowState, step: &str) -> Result<(), String> {
     if definition.use_.as_deref() != Some(ACTION_UNITY_REFRESH) {
         return Err(format!("`{step}` is not a `{ACTION_UNITY_REFRESH}` step"));
     }
-    if failed(row) || row.status == StepStatus::WaitingExternal {
+    if row.status.is_failed() || row.status == StepStatus::WaitingExternal {
         Ok(())
     } else {
         Err(format!("`{step}` is neither failed nor waiting"))

@@ -1,8 +1,10 @@
 //! The control side of the session manager: reply, interrupt, cancel, delete and shutdown.
 
 use super::*;
+use crate::bounded_base64::{decode_base64_bounded, Base64Refusal};
 use crate::models::constants::uploads::MAX_UPLOAD_BYTES;
 use aidp_core::DomainError;
+use aidp_util::first_free::first_free;
 
 const IMAGES_LABEL: &str = "images";
 
@@ -126,8 +128,7 @@ impl SessionManager {
                 text: text.unwrap_or_default().to_string(),
                 attachments: images.len(),
             };
-            let inline: Vec<crate::session_images::InlineImage> =
-                images.iter().map(Into::into).collect();
+            let inline = images.clone();
             if rec.status == SessionStatus::Idle {
                 self.checkpoint_turn(&rec, text.unwrap_or(IMAGES_LABEL));
             }
@@ -264,23 +265,20 @@ impl SessionManager {
         filename: &str,
         data_base64: &str,
     ) -> anyhow::Result<PathBuf> {
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data_base64.as_bytes())
-            .map_err(|_| anyhow!("dataBase64 is not valid base64"))?;
-        anyhow::ensure!(
-            bytes.len() <= MAX_UPLOAD_BYTES,
-            "file exceeds {MAX_UPLOAD_BYTES} bytes"
-        );
+        let bytes =
+            decode_base64_bounded(data_base64, MAX_UPLOAD_BYTES).map_err(
+                |refusal| match refusal {
+                    Base64Refusal::Invalid => anyhow!(refusal),
+                    Base64Refusal::TooLarge => anyhow!("file exceeds {MAX_UPLOAD_BYTES} bytes"),
+                },
+            )?;
         let dir = self.uploads_dir(id);
         std::fs::create_dir_all(&dir)?;
         let name = sanitize_filename(filename);
-        let mut path = dir.join(&name);
-        let mut copy = 1;
-        while path.exists() {
-            copy += 1;
-            path = dir.join(format!("{copy}-{name}"));
-        }
+        let path = first_free(|copy| match copy {
+            1 => dir.join(&name),
+            _ => dir.join(format!("{copy}-{name}")),
+        });
         std::fs::write(&path, bytes)?;
         Ok(path)
     }

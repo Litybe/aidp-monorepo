@@ -78,7 +78,7 @@ outside a flow is resumed the same way.
 | MCP server did not connect | `mcp_connect_timeout` | `CONNECT_TIMEOUT`, `MCP server … connection timed out` |
 | Unity compile gate | `unity_compile_timeout` | `compile` + `gate` or `unity` + `timed out` / `timeout` |
 | Agent session lost | `session_lost` | `session lost`, `session expired`, `session not found`, `no conversation found` |
-| Provider overloaded or rate limited | `api_overloaded` | `overloaded`, `rate limit`, `usage limit`, `too many requests`, `HTTP 429` |
+| Provider overloaded or rate limited | `api_overloaded` | `overloaded`, `rate limit`, `usage limit`, `hit your limit`, `status 529`, and the [generic quota phrases](providers.md) (`too many requests`, `quota exceeded`, `HTTP 429`...) |
 
 The wait grows between two resumptions: none before the first, 2 min before the second, doubling
 after. At most 2 resumptions per incident; the incident then climbs the escalation below. These

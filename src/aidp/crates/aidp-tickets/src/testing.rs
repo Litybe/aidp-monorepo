@@ -1,7 +1,7 @@
 //! Helpers for the tests of this crate and of its dependents: seeding tickets and writing the
 //! hand-edited config files of a vault's state directory, always through the store.
 
-use crate::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
+use crate::model::{Source, Ticket};
 use crate::store::TicketStore;
 use std::path::Path;
 
@@ -10,31 +10,13 @@ pub const DEFAULT_BODY: &str = "# body\n";
 
 /// A local `todo` ticket of `service` with `key`, created now.
 pub fn sample_ticket(key: &str, service: &str) -> Ticket {
-    let now = chrono::Utc::now();
-    Ticket {
-        key: key.to_string(),
-        source: Source::Local,
-        r#type: IssueType::Task,
-        summary: format!("Ticket {key}"),
-        status: Status::Todo,
-        priority: Priority::Medium,
-        priority_rank: 0,
-        service: service.to_string(),
-        template: None,
-        track: None,
-        labels: Vec::new(),
-        components: Vec::new(),
-        epic: None,
-        assignee: None,
-        created: now,
-        updated: now,
-        github: None,
-        route: None,
-        flow: None,
-        milestone: None,
-        autopilot: Autopilot::default(),
-        tags: Vec::new(),
-    }
+    Ticket::new(
+        key,
+        Source::Local,
+        format!("Ticket {key}"),
+        service,
+        chrono::Utc::now(),
+    )
 }
 
 /// Writes `ticket` and `body` into the store of `vault_root` exactly as given (`updated` included).

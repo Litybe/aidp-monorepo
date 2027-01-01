@@ -1,7 +1,7 @@
+use crate::gh_runner::GhRunner;
 use crate::models::squad_pr::SquadPr;
 use crate::models::squad_review::SquadReview;
 use crate::pr::{Mergeable, ReviewDecision, ReviewState, StatusContextState};
-use crate::squad::fetch::GhRunner;
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 

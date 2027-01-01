@@ -2,9 +2,11 @@
 
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use once_cell::sync::Lazy;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::graph;
+use crate::json_schema::CompiledSchema;
 use crate::models::enums::AgentRole;
 
 const STAGE_TYPE_LOOP: &str = "loop";
@@ -37,10 +39,24 @@ impl Stage {
         self.r#type.as_deref() == Some(STAGE_TYPE_PIPELINE)
     }
 
+    /// Neither a loop nor a composite: a stage an agent runs by itself.
+    pub fn is_plain_agent(&self) -> bool {
+        !self.is_loop() && !self.is_composite()
+    }
+
+    /// True when `gate:` is present and neither `false` nor `null`.
+    pub fn declares_gate(&self) -> bool {
+        match &self.gate {
+            None | Some(serde_yaml::Value::Null) => false,
+            Some(serde_yaml::Value::Bool(declared)) => *declared,
+            Some(_) => true,
+        }
+    }
+
     /// A read-only research stage, detected by agent `analyzer` or a
     /// discover/study/explore/research name. Containers never qualify.
     pub fn is_research(&self) -> bool {
-        if self.is_loop() || self.is_composite() {
+        if !self.is_plain_agent() {
             return false;
         }
         if self.agent_role() == AgentRole::Analyzer {
@@ -55,7 +71,7 @@ impl Stage {
     /// The knowledge layer this stage curates, or `None` when it documents no
     /// project knowledge at all. Containers never qualify.
     pub fn knowledge_layer(&self) -> Option<KnowledgeLayer> {
-        if self.is_loop() || self.is_composite() {
+        if !self.is_plain_agent() {
             return None;
         }
         self.knowledge.as_ref().and_then(|k| k.layer())
@@ -172,22 +188,14 @@ fn check_defaults_allowed(p: &Pipeline) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Compiled schema, built at most once per process (`jsonschema::JSONSchema`
-/// compilation is the expensive part of every [`load`] call).
-static COMPILED_SCHEMA: Lazy<jsonschema::JSONSchema> = Lazy::new(|| {
-    let schema: serde_json::Value =
-        serde_json::from_str(SCHEMA).expect("pipeline.schema.json must parse as JSON");
-    jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
-        .unwrap_or_else(|e| panic!("pipeline schema compile: {e}"))
+/// Compiled schema, built at most once per process (compilation is the expensive part of every
+/// [`load`] call).
+static COMPILED_SCHEMA: Lazy<CompiledSchema> = Lazy::new(|| {
+    CompiledSchema::draft7(SCHEMA).unwrap_or_else(|e| panic!("pipeline schema compile: {e}"))
 });
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
-    if let Err(errors) = COMPILED_SCHEMA.validate(instance) {
-        let msgs: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
+    if let Err(msgs) = COMPILED_SCHEMA.violations(instance) {
         anyhow::bail!("schema violations:\n  {}", msgs.join("\n  "));
     }
     Ok(())
@@ -211,92 +219,63 @@ pub fn flat_stages(p: &Pipeline) -> Vec<&Stage> {
 /// Topo-sort returning parallel layers, each runnable concurrently.
 /// Also checks every loop stage's `body` graph for cycles and unresolved deps.
 pub fn topo_sort(p: &Pipeline) -> anyhow::Result<Vec<Vec<String>>> {
-    let stages: Vec<&Stage> = p.stages.iter().collect();
-    let mut layers = vec![];
-    let mut placed = std::collections::HashSet::new();
-    while placed.len() < stages.len() {
-        let layer: Vec<String> = stages
-            .iter()
-            .filter(|s| !placed.contains(&s.name) && s.needs.iter().all(|n| placed.contains(n)))
-            .map(|s| s.name.clone())
-            .collect();
-        if layer.is_empty() {
-            anyhow::bail!(
-                "cycle or unresolved dep among: {:?}",
-                stages
-                    .iter()
-                    .filter(|s| !placed.contains(&s.name))
-                    .map(|s| &s.name)
-                    .collect::<Vec<_>>()
-            );
-        }
-        for n in &layer {
-            placed.insert(n.clone());
-        }
-        layers.push(layer);
+    let layers = stage_layers(&p.stages, &HashSet::new())
+        .map_err(|stuck| anyhow::anyhow!("cycle or unresolved dep among: {stuck:?}"))?;
+    let top_level: HashSet<&str> = p.stages.iter().map(|s| s.name.as_str()).collect();
+    for stage in p.stages.iter().filter(|s| s.is_loop()) {
+        stage_layers(&stage.body, &top_level).map_err(|stuck| {
+            anyhow::anyhow!(
+                "loop {}: cycle or unresolved dep among: {stuck:?}",
+                stage.name
+            )
+        })?;
     }
-    for s in &stages {
-        if s.is_loop() {
-            topo_sort_loop_body(s, &placed)?;
-        }
-    }
-    Ok(layers)
+    Ok(layers
+        .iter()
+        .map(|layer| layer.iter().map(|&i| p.stages[i].name.clone()).collect())
+        .collect())
 }
 
-/// Topo-sorts one loop stage's `body`, rejecting a cycle or an unresolved
-/// `needs`. Errors are prefixed with the loop name.
-fn topo_sort_loop_body(
-    loop_stage: &Stage,
-    top_level: &std::collections::HashSet<String>,
-) -> anyhow::Result<()> {
-    let body_names: std::collections::HashSet<&str> =
-        loop_stage.body.iter().map(|b| b.name.as_str()).collect();
-    let mut placed: std::collections::HashSet<String> = std::collections::HashSet::new();
-    while placed.len() < loop_stage.body.len() {
-        let layer: Vec<&str> = loop_stage
-            .body
-            .iter()
-            .filter(|b| {
-                !placed.contains(&b.name)
-                    && b.needs.iter().all(|n| {
-                        placed.contains(n)
-                            || (top_level.contains(n) && !body_names.contains(n.as_str()))
-                    })
-            })
-            .map(|b| b.name.as_str())
-            .collect();
-        if layer.is_empty() {
-            let remaining: Vec<&str> = loop_stage
-                .body
-                .iter()
-                .filter(|b| !placed.contains(&b.name))
-                .map(|b| b.name.as_str())
-                .collect();
-            anyhow::bail!(
-                "loop {}: cycle or unresolved dep among: {:?}",
-                loop_stage.name,
-                remaining
-            );
-        }
-        for n in &layer {
-            placed.insert((*n).to_string());
-        }
+/// Layers `stages` by `needs`, `outer` names being already done. The error names the stages no
+/// layer can hold, a repeated name among them.
+fn stage_layers<'a>(
+    stages: &'a [Stage],
+    outer: &HashSet<&str>,
+) -> Result<Vec<Vec<usize>>, Vec<&'a str>> {
+    let never = stages.len();
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    for (i, stage) in stages.iter().enumerate() {
+        index.entry(stage.name.as_str()).or_insert(i);
     }
-    Ok(())
+    let deps: Vec<Vec<usize>> = stages
+        .iter()
+        .enumerate()
+        .map(|(i, stage)| {
+            if index.get(stage.name.as_str()) != Some(&i) {
+                return vec![never];
+            }
+            stage
+                .needs
+                .iter()
+                .filter_map(|need| match index.get(need.as_str()) {
+                    Some(&dep) => Some(dep),
+                    None if outer.contains(need.as_str()) => None,
+                    None => Some(never),
+                })
+                .collect()
+        })
+        .collect();
+    graph::layers(&deps).map_err(|cycle| {
+        cycle
+            .stuck
+            .iter()
+            .map(|&i| stages[i].name.as_str())
+            .collect()
+    })
 }
 
 pub fn find_stage<'a>(p: &'a Pipeline, name: &str) -> Option<&'a Stage> {
-    for s in &p.stages {
-        if s.name == name {
-            return Some(s);
-        }
-        for b in &s.body {
-            if b.name == name {
-                return Some(b);
-            }
-        }
-    }
-    None
+    flat_stages(p).into_iter().find(|stage| stage.name == name)
 }
 
 /// Search roots used to resolve a composite stage's `uses:` reference,
@@ -308,8 +287,8 @@ pub fn discovery_roots(workspace_root: &Path, pipeline_path: &Path) -> Vec<PathB
             roots.push(parent.to_path_buf());
         }
     }
-    if let Ok(r) = std::env::var("AIDP_SKILL_ROOT") {
-        roots.push(PathBuf::from(r).join("templates"));
+    if let Some(root) = crate::skills::skill_root() {
+        roots.push(root.join("templates"));
     }
     roots.push(workspace_root.join(".aidp/pipeline/flow"));
     roots

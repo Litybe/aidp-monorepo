@@ -10,8 +10,8 @@ pub mod review_state;
 
 pub use bots::{accepts, is_bot};
 pub use config::{load_config, load_config_from};
-pub use fetch::{me_login, squad_prs, GhRunner, OsGhRunner};
-pub use lane::{classify, mark_key};
+pub use fetch::{me_login, squad_prs};
+pub use lane::{classify, pr_key};
 pub use repos::squad_repos;
 pub use review_state::my_review_state;
 

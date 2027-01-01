@@ -1,6 +1,6 @@
 //! Bounds of the event log a running session keeps in memory, and how it is paged out.
 
-use crate::models::enums::SessionEventKind;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 
 /// Events in which the user or the agent says something: they date the last activity of a session.
 pub const ACTIVITY_KINDS: [SessionEventKind; 5] = [

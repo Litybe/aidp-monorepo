@@ -1,13 +1,9 @@
 //! Names of the Claude Code transcript layout and of the prompt markers usage is attributed by.
 
-pub const HOME_ENV_PRIMARY: &str = "USERPROFILE";
-pub const HOME_ENV_FALLBACK: &str = "HOME";
 pub const SUBAGENTS_DIR: &str = "subagents";
 pub const WORKFLOWS_DIR: &str = "workflows";
 pub const AGENT_FILE_PREFIX: &str = "agent-";
-pub const JSONL_EXTENSION: &str = "jsonl";
 pub const META_EXTENSION: &str = "meta.json";
-pub const AGENT_TYPE_FIELD: &str = "agentType";
 pub const RUN_MARKER: &str = "AIDP_RUN=";
 pub const STAGE_MARKER: &str = "AIDP_STAGE=";
 pub const STAGE_HEADER_PATTERN: &str = r"(?m)^# Stage `([^`]+)`";

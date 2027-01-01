@@ -20,7 +20,10 @@ pub fn database_path(home: &Path) -> PathBuf {
 
 /// Every conversation, newest first; a missing or unreadable file gives an empty list.
 pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
-    read(&database_path(home)).unwrap_or_default()
+    read(&database_path(home)).unwrap_or_else(|error| {
+        tracing::warn!(%error, "cannot read the Antigravity conversations");
+        Vec::new()
+    })
 }
 
 /// The conversations of `project_path`, newest first.

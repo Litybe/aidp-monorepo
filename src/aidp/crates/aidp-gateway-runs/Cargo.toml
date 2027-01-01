@@ -28,7 +28,6 @@ anyhow.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 tracing = { workspace = true }
-jsonschema.workspace = true
 tiny_http.workspace = true
 uuid.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }

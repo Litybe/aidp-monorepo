@@ -1,6 +1,6 @@
 //! Per-subscription aggregate of the provider quota reports: Claude and Antigravity, five-hour and weekly windows.
 
-use aidp_agents::{ProviderQuota, QuotaWindow, RateLimitWindow};
+use aidp_agents::{ProviderQuota, ProviderRunner, QuotaWindow, RateLimitWindow};
 use aidp_api_types::{SubscriptionQuota, SubscriptionWindow, UsageLevel};
 
 use crate::models::constants::subscription_quotas::{
@@ -12,7 +12,7 @@ const WEEKLY_LABEL: &str = "weekly";
 const PERCENT: f64 = 100.0;
 
 fn is_antigravity(quota: &ProviderQuota) -> bool {
-    quota.runner == SUBSCRIPTION_ANTIGRAVITY
+    quota.runner == ProviderRunner::Antigravity
         || quota
             .report
             .groups

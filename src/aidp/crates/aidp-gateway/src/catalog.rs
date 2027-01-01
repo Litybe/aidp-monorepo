@@ -6,7 +6,6 @@ use crate::models::catalog_template::CatalogTemplate;
 use crate::models::catalog_validation::CatalogValidation;
 use crate::models::catalog_write_request::CatalogWriteRequest;
 use crate::models::constants::catalog::*;
-use crate::models::native_error_body::NativeErrorBody;
 pub use crate::models::pipeline_catalog::PipelineCatalog;
 use crate::models::{ApiError, FlowReply};
 use crate::swr_cache::SwrCache;
@@ -278,7 +277,7 @@ pub fn handle(
     path: &str,
     body: &Value,
 ) -> Option<FlowReply> {
-    let suffix = path.strip_prefix(API_PREFIX)?;
+    let suffix = path.strip_prefix(CATALOG_PREFIX)?;
     if !suffix.starts_with('/') {
         return None;
     }
@@ -318,17 +317,7 @@ pub fn handle(
         });
     match result {
         Ok(reply) => reply,
-        Err(error) => {
-            let api = ApiError::from(&error);
-            reply(
-                api.status.status(),
-                &NativeErrorBody {
-                    error: api.message,
-                    code: api.status.code(),
-                },
-            )
-            .ok()
-        }
+        Err(error) => Some(ApiError::from(&error).into()),
     }
 }
 

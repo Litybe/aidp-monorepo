@@ -41,6 +41,7 @@ pub mod run_split;
 pub mod run_state;
 pub mod run_summary;
 pub mod scope;
+pub mod skill_entry;
 pub mod skill_frontmatter;
 pub mod source_weights;
 pub mod stack_inputs;

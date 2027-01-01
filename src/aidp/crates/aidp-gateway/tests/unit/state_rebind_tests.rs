@@ -427,7 +427,8 @@ fn verbatim_spellings_inside_escaped_json_are_rewritten_and_read_back_as_values(
     let mapping = Mapping::new("D:\\AIDP\\Vault", "E:\\Moved");
     let text =
         r#"{"run_dir":"\\\\?\\D:\\AIDP\\Vault\\Pipelines\\x","other":"D:\\AIDP\\Vault2\\y"}"#;
-    let moved = mapping.json_text(text).expect("the verbatim value moves");
+    let moved = aidp_state::path_rewrite::rewrite_json(text, &|value| mapping.value(value))
+        .expect("the verbatim value moves");
     assert!(
         !moved.contains("E:\\Moved\\Pipelines"),
         "raw text holds escaped backslashes: {moved}"

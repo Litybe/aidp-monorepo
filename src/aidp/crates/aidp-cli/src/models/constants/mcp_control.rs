@@ -37,8 +37,6 @@ pub const UNKNOWN_TOOL: &str = "unknown tool";
 
 pub const METHOD_GET: &str = "GET";
 pub const METHOD_POST: &str = "POST";
-pub const HEALTH_PATH: &str = "/api/health";
-pub const UPDATE_PATH: &str = "/api/update";
 pub const UPDATE_APPLY_PATH: &str = "/api/update/apply";
 pub const SESSIONS_PATH: &str = "/api/sessions";
 pub const PROJECTS_PATH: &str = "/api/projects";

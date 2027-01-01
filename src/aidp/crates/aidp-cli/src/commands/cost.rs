@@ -1,7 +1,9 @@
 use super::run_loader::load_run;
 use super::CommandOutput;
+use crate::args::common::{DaemonUrl, StateDirArgs};
 use crate::args::CostOp;
 use crate::ctx::{home_path, provider_layout, Ctx};
+use crate::state_db::existing_state_db;
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::{
     reprice_usage, ALL_BASELINES_SELECTOR, BASELINE_LABEL_PREFIX, COUNTERFACTUAL_BASELINES,
@@ -27,14 +29,16 @@ const COST_ONLY_WARNING: &str =
 pub fn run(ctx: &Ctx, op: CostOp) -> anyhow::Result<CommandOutput> {
     match op {
         CostOp::Show { run } => show(ctx, &run),
-        CostOp::Ticket { key, url } => ticket(ctx, &key, &url),
+        CostOp::Ticket {
+            key,
+            url: DaemonUrl { url },
+        } => ticket(ctx, &key, &url),
         CostOp::Ledger { run, out } => ledger(ctx, &run, out),
         CostOp::Counterfactual { run, baseline } => counterfactual(ctx, &run, &baseline),
         CostOp::RecostSessions {
             apply,
-            state_dir,
-            force,
-        } => recost_sessions(apply, state_dir, force),
+            state: StateDirArgs { state_dir, force },
+        } => recost_sessions(ctx, apply, state_dir, force),
         CostOp::Anomaly {
             repo,
             template,
@@ -45,26 +49,15 @@ pub fn run(ctx: &Ctx, op: CostOp) -> anyhow::Result<CommandOutput> {
 
 /// `aidp cost recost-sessions`: old -> new stored cost per provider, written only with `--apply`.
 fn recost_sessions(
+    ctx: &Ctx,
     apply: bool,
     state_dir: Option<PathBuf>,
     force: bool,
 ) -> anyhow::Result<CommandOutput> {
-    let state_dir = match state_dir {
-        Some(dir) => dir,
-        None => aidp_state::state_dir()?,
-    };
-    let file = aidp_state::db_path(&state_dir);
-    anyhow::ensure!(
-        file.is_file(),
-        "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR)",
-        state_dir.display()
-    );
+    let (state_dir, file) = existing_state_db(state_dir)?;
     let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
     let database = aidp_state::StateDb::shared(&file)?;
-    let config = aidp_util::paths::home_dir()
-        .map(|home| aidp_agents::ProvidersConfig::load(&home))
-        .transpose()?
-        .unwrap_or_default();
+    let config = ctx.providers_config()?;
     let providers = aidp_gateway::builtin_providers::builtin_providers(
         aidp_gateway::builtin_providers::production_runner(),
         &config,

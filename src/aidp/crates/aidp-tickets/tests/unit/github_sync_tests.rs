@@ -538,6 +538,18 @@ fn a_new_mirror_of_a_to_test_issue_enters_the_test_lane() {
 }
 
 #[test]
+fn a_testing_label_seen_by_the_sync_puts_the_mirror_in_the_testing_phase() {
+    let workspace = vault("gh-sync-testing");
+    let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1", &["dev", "aidp:to-test"])]);
+    run(&workspace, &port);
+    port.set_labels(1, &["dev", "aidp:testing"]);
+
+    run(&workspace, &port);
+
+    assert_eq!(get(&workspace, "GH-1").0.autopilot.phase(), Phase::Testing);
+}
+
+#[test]
 fn labelling_a_to_test_ticket_ready_leaves_the_test_lane() {
     let workspace = vault("gh-leave-test");
     let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1", &["dev", "aidp:to-test"])]);

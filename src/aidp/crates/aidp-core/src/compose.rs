@@ -319,7 +319,7 @@ fn expand_inner(
             .iter()
             .map(|e| format!("{}{SEP}{}", s.name, e))
             .collect();
-        let gate_truthy = gate_is_truthy(&s.gate);
+        let gate_truthy = s.declares_gate();
         for st in &mut inlined {
             // LOC-51: the composite's `when:` reaches EVERY inlined stage, not
             // just the entries — a skipped `needs` does not skip its successor,
@@ -557,14 +557,9 @@ fn as_operand(value: &str) -> Option<String> {
 }
 
 /// Resolve `settings.<k>` against the child pipeline's own settings to a scalar
-/// literal. Known fields always resolve (they carry serde defaults); unknown
-/// keys fall through to `extra`, then to `None` (→ resolved against the parent).
+/// literal; `None` leaves the reference to the parent.
 fn child_setting_literal(settings: &pipeline::Settings, k: &str) -> Option<String> {
-    match k {
-        "max_correction_iterations" => Some(settings.max_correction_iterations.to_string()),
-        "max_total_stages" => settings.max_total_stages.map(|n| n.to_string()),
-        other => settings.extra.get(other).map(yaml_scalar_to_string),
-    }
+    settings.value(k).map(|value| yaml_scalar_to_string(&value))
 }
 
 /// Rewrite a sibling reference to a composite stage's aliased output, e.g.
@@ -602,7 +597,7 @@ fn alias_expr_rewrite(
 ///     - `needs`
 ///     - `merge_findings.from`
 ///   encoding "handlebars span"  (`{{ stages.<name>.* }}`, namespaced in
-///                                `apply_templates` via `rewrite_str`)
+///                                `apply_templates` via `expr::rewrite_spans`)
 ///     - `fan_out.from`
 ///     - `plan_tasks.from`
 ///
@@ -664,14 +659,14 @@ fn apply_templates(s: &mut Stage, f: &Rewriter) {
     // namespaced along with the producer stage, or the emitter can't resolve it.
     if let Some(fo) = &mut s.fan_out {
         if let Some(from) = fo.from.take() {
-            fo.from = Some(rewrite_str(&from, f));
+            fo.from = Some(crate::expr::rewrite_spans(&from, f));
         }
     }
     // Same for a plan-driven stage's `from: {{ stages.<planner>.outputs.<name> }}`:
     // the producer is namespaced by composition, so the ref must follow or the
     // emitter cannot locate plan.json.
     if let Some(pt) = &mut s.plan_tasks {
-        pt.from = rewrite_str(&pt.from, f);
+        pt.from = crate::expr::rewrite_spans(&pt.from, f);
     }
     if let Some(sc) = &mut s.scope {
         sc.allowed = rewrite_str_vec(&sc.allowed, f);
@@ -690,13 +685,13 @@ fn rewrite_condition(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
 }
 
 fn rewrite_str_vec(v: &[String], f: &Rewriter) -> Vec<String> {
-    v.iter().map(|s| rewrite_str(s, f)).collect()
+    v.iter().map(|s| crate::expr::rewrite_spans(s, f)).collect()
 }
 
 /// Recursively rewrite template spans inside a YAML value.
 fn rewrite_value(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
     match v {
-        serde_yaml::Value::String(s) => serde_yaml::Value::String(rewrite_str(s, f)),
+        serde_yaml::Value::String(s) => serde_yaml::Value::String(crate::expr::rewrite_spans(s, f)),
         serde_yaml::Value::Sequence(seq) => {
             serde_yaml::Value::Sequence(seq.iter().map(|e| rewrite_value(e, f)).collect())
         }
@@ -709,32 +704,6 @@ fn rewrite_value(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
         }
         other => other.clone(),
     }
-}
-
-/// Walk `{{ ... }}` spans in a string (same grammar as `prompt::substitute`),
-/// replacing each via `f` when it returns `Some`.
-fn rewrite_str(s: &str, f: &Rewriter) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find("{{") {
-        let Some(end) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let raw = &rest[start + 2..start + 2 + end];
-        let expr = raw.trim();
-        match f(expr) {
-            Some(replacement) => out.push_str(&replacement),
-            None => {
-                out.push_str("{{");
-                out.push_str(raw);
-                out.push_str("}}");
-            }
-        }
-        rest = &rest[start + 2 + end + 2..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Terminal top-level stages of a child pipeline (no other top-level stage
@@ -918,15 +887,6 @@ fn find_declaring_stage(
             "ambiguous output '{output_name}' declared by multiple inner stages: {}",
             hits.join(", ")
         ),
-    }
-}
-
-fn gate_is_truthy(gate: &Option<serde_yaml::Value>) -> bool {
-    match gate {
-        None => false,
-        Some(serde_yaml::Value::Bool(b)) => *b,
-        Some(serde_yaml::Value::Null) => false,
-        Some(_) => true,
     }
 }
 

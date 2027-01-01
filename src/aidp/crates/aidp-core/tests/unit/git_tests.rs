@@ -37,3 +37,23 @@ fn a_porcelain_rename_carries_its_origin_and_paths_stay_as_written() {
         ]
     );
 }
+
+#[test]
+fn a_detached_head_is_no_branch_but_the_port_still_says_head() {
+    use crate::process_runner::{ScriptedOutput, ScriptedProcessRunner};
+    let detached = || {
+        ScriptedProcessRunner::new().with_output(ScriptedOutput {
+            status_code: 0,
+            stdout: "HEAD\n".into(),
+            stderr: "".into(),
+        })
+    };
+    let runner = detached();
+    let git = ToolClient::git(&runner, Path::new("."));
+    assert_eq!(current_branch(&git).unwrap(), None);
+    let runner = detached();
+    assert_eq!(
+        GitRunner(&runner).branch(Path::new(".")),
+        Some("HEAD".to_string())
+    );
+}

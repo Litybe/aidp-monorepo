@@ -1,4 +1,5 @@
 use super::*;
+use crate::bridge_file::write_atomic;
 use aidp_testkit::FakeGit;
 use chrono::Duration as ChronoDuration;
 

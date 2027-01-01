@@ -588,3 +588,18 @@ fn drop_probe() {
     // Panic — the guard should still clean up
     panic!("Intentional panic to test TempWorkspace cleanup");
 }
+
+#[test]
+fn entries_leave_out_what_a_run_stage_wrote() {
+    let dir = fixture("entries-residue");
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
+    for file in [
+        "scope.json",
+        "prompt.md",
+        "notes/scope.json",
+        "notes/real.md",
+    ] {
+        std::fs::write(dir.join(file), "x").unwrap();
+    }
+    assert_eq!(entries(&dir), vec!["notes/real.md"]);
+}

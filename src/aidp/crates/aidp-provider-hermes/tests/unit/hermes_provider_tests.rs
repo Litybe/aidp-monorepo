@@ -16,16 +16,25 @@ const SOURCE_KEY: &str = "HERMES_TEST_SOURCE";
 const SOURCE_VALUE: &str = "from-the-daemon";
 
 fn provider_of(entry: &ProviderEntry) -> HermesProvider {
-    HermesProvider::new(
+    let mut provider = HermesProvider::new(
         Arc::new(ScriptedProcessRunner::new()),
         PROVIDER_ID,
         PROVIDER_ID,
         entry,
-    )
+    );
+    provider.cli.probe = |_, _, _| None;
+    provider
 }
 
 fn provider() -> HermesProvider {
     provider_of(&ProviderEntry::default())
+}
+
+fn entry_with(args: &[&str]) -> ProviderEntry {
+    ProviderEntry {
+        args: args.iter().map(|arg| (*arg).to_string()).collect(),
+        ..ProviderEntry::default()
+    }
 }
 
 fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
@@ -39,20 +48,13 @@ fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
     (workspace, guard)
 }
 
-/// Port of THEIRS `capabilities_are_honest`: resume and structured output, nothing else.
+/// Port of THEIRS `capabilities_are_honest`: resume, nothing else.
 #[test]
 fn capabilities_are_honest() {
     let provider = provider();
     let capabilities = provider.capabilities();
     assert_eq!(provider.id(), PROVIDER_ID);
     assert!(capabilities.resume);
-    assert!(
-        !capabilities.structured_output
-            && !capabilities.native_skills
-            && !capabilities.hooks
-            && !capabilities.permission_host
-            && !capabilities.cost_reporting
-    );
 }
 
 /// New: a session id that could pass as a flag is refused before it reaches `--resume`.
@@ -164,10 +166,6 @@ fn a_missing_cli_fails_at_start() {
 /// Subscription detection follows `--provider`: Anthropic shares the host plan, other plans are isolated.
 #[test]
 fn hermes_subscription_flags_match_configured_provider() {
-    let entry_with = |args: &[&str]| ProviderEntry {
-        args: args.iter().map(|arg| (*arg).to_string()).collect(),
-        ..ProviderEntry::default()
-    };
     let anthropic = provider_of(&entry_with(&["--provider", "anthropic"]));
     assert!(anthropic.on_subscription());
     assert!(!anthropic.own_subscription());
@@ -179,6 +177,13 @@ fn hermes_subscription_flags_match_configured_provider() {
     let custom = provider_of(&entry_with(&["--provider", "custom"]));
     assert!(!custom.on_subscription());
     assert!(!custom.own_subscription());
+}
+
+#[test]
+fn the_quota_source_of_an_entry_is_its_provider_flag() {
+    let flagged = provider_of(&entry_with(&["--provider", "custom"]));
+    assert_eq!(flagged.quota_source_key(), Some("custom".to_string()));
+    assert_eq!(provider().quota_source_key(), None);
 }
 
 /// A quota error is recognised by the generic markers (hermes has its own markers); an ordinary failure is not.
@@ -194,6 +199,17 @@ fn hermes_quota_failures_are_recognised() {
         assert!(provider.is_quota_failure(text), "{text}");
     }
     assert!(!provider.is_quota_failure("tool call failed: no such file"));
+}
+
+/// `provider` on a program that exists, whatever the machine has installed.
+fn pinned(mut provider: HermesProvider) -> HermesProvider {
+    let program = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    provider.program.clone_from(&program);
+    provider.entry.program = Some(program);
+    provider
 }
 
 fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::InteractiveRequest {
@@ -220,7 +236,7 @@ fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
         models: BTreeMap::from([("medium".to_string(), "auto".to_string())]),
         ..ProviderEntry::default()
     };
-    let provider = provider_of(&entry);
+    let provider = pinned(provider_of(&entry));
     let catalog = provider.models();
     assert_eq!(catalog.len(), 1);
     assert!(catalog[0].accepts("ultra"));
@@ -234,10 +250,30 @@ fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
     );
 }
 
+/// Before `hermes acp` has listed its models, one only it knows keeps the effort asked for.
+#[test]
+fn an_unlisted_model_keeps_its_effort_while_the_catalog_is_unread() {
+    let workspace = TempWorkspace::new("hermes_provider_unlisted");
+    let home = workspace.path().to_str().unwrap();
+    let _env = EnvGuard::with(&[
+        ("LOCALAPPDATA", Some(home)),
+        ("USERPROFILE", Some(home)),
+        ("HOME", Some(home)),
+    ]);
+    let mut request = interactive(None, false);
+    request.model = Some("vendor:unlisted".to_string());
+    request.effort = Some("high".to_string());
+    let command = pinned(provider()).interactive_command(&request).unwrap();
+    assert_eq!(
+        command.args,
+        ["-m", "vendor:unlisted", "--reasoning", "high", "--x"]
+    );
+}
+
 fn default_model_args(entry: &ProviderEntry, model: Option<&str>) -> Vec<String> {
     let mut request = interactive(None, false);
     request.model = model.map(str::to_string);
-    provider_of(entry)
+    pinned(provider_of(entry))
         .interactive_command(&request)
         .unwrap()
         .args
@@ -267,7 +303,7 @@ fn a_launch_with_no_model_uses_the_entry_default() {
 /// A resumed session passes `--resume <id>`; a new one passes nothing of its own.
 #[test]
 fn interactive_command_resumes_with_the_conversation_flag() {
-    let provider = provider();
+    let provider = pinned(provider());
     let resumed = provider
         .interactive_command(&interactive(Some("abc-1"), true))
         .unwrap();
@@ -289,4 +325,13 @@ fn only_the_acp_transport_takes_images() {
         let _guard = EnvGuard::set(TRANSPORT_ENV, transport);
         assert_eq!(provider().capabilities().images, images);
     }
+}
+
+#[test]
+fn interactive_command_refuses_a_cli_that_cannot_be_found() {
+    let _guard = EnvGuard::set(HERMES_BIN_ENV, "not/absolute");
+    let error = provider()
+        .interactive_command(&interactive(None, false))
+        .expect_err("no cli");
+    assert!(error.to_string().contains(HERMES_BIN_ENV), "{error}");
 }

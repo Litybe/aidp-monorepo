@@ -7,6 +7,7 @@ use crate::models::constants::pixellab::MAX_RUNS_PER_TICKET;
 use crate::pixellab_usage::RunPixellabUsage;
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of, TokenTotals};
+use crate::vault_database::database_of_vault;
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
 use aidp_core::models::run_record::RunFilter;
@@ -41,10 +42,7 @@ impl CostAmount {
     }
 
     fn add(&mut self, other: &CostAmount) {
-        self.tokens.input += other.tokens.input;
-        self.tokens.output += other.tokens.output;
-        self.tokens.cache_read += other.tokens.cache_read;
-        self.tokens.cache_create += other.tokens.cache_create;
+        self.tokens.add(&other.tokens);
         self.total_tokens = self.tokens.total();
         self.cost_usd += other.cost_usd;
     }
@@ -241,9 +239,8 @@ pub fn issue_cost_report(vault: &Path, key: &str, records: &[SessionRecord]) -> 
     let found = if vault.as_os_str().is_empty() {
         Vec::new()
     } else {
-        aidp_state::resolve_for_vault(vault)
-            .ok()
-            .and_then(|(database, _)| {
+        database_of_vault(vault)
+            .and_then(|database| {
                 aidp_core::run::list(
                     &database,
                     &RunFilter {

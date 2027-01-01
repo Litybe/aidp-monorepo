@@ -129,12 +129,7 @@ pub fn force_ticket(
         store.vault_root(),
         &Event {
             ts: now,
-            key: key.to_string(),
-            from: Some(from),
-            to,
-            actor: Actor::Human,
-            reason: Some(reason.clone()),
-            session_id: None,
+            ..Event::new(key, Some(from), to, Actor::Human).with_reason(reason.clone())
         },
     );
     let event = TicketTransitionEvent {

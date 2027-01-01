@@ -440,7 +440,7 @@ writes there (worktrees stay under the project path). Because the editor rewrite
 `git.checkout` and `git.restore` never report `blocked: dirty-checkout` on it: they use `git switch --force` (local
 changes are discarded, untracked `.meta` files in the way are removed) and keep the editor's
 `ProjectSettings/ProjectVersion.txt` (saved before, written back after, then `git update-index --skip-worktree`) so the
-editor asks for no migration. A project without `testCheckout` keeps the dirty-checkout check.
+editor asks for no migration. When that file cannot be read or written back, the command fails (exit 1). A project without `testCheckout` keeps the dirty-checkout check.
 
 Ticket phase (`autopilot.phase`, exposed as `phase` and `branch` by `GET /api/tickets`): `dev` (default), `to-test`,
 `testing` (set when the test flow starts). The label `aidp:to-test` and the phase go together: the flow action

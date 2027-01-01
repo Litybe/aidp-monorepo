@@ -181,12 +181,7 @@ fn the_report_counts_what_was_imported_and_what_failed() {
 
     let text = store
         .database()
-        .read(|connection| {
-            Ok(crate::state_access::meta_get(
-                connection,
-                META_IMPORT_REPORT,
-            )?)
-        })
+        .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_IMPORT_REPORT)?))
         .unwrap()
         .unwrap();
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -263,12 +258,7 @@ fn journal_events(vault: &Path) -> usize {
 fn stored_report(store: &TicketStore) -> serde_json::Value {
     let text = store
         .database()
-        .read(|connection| {
-            Ok(crate::state_access::meta_get(
-                connection,
-                META_IMPORT_REPORT,
-            )?)
-        })
+        .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_IMPORT_REPORT)?))
         .unwrap()
         .unwrap();
     serde_json::from_str(&text).unwrap()
@@ -385,7 +375,7 @@ fn the_repair_adds_only_the_missing_events_once() {
     let marker = store
         .database()
         .read(|connection| {
-            Ok(crate::state_access::meta_get(
+            Ok(aidp_state::meta::meta_get(
                 connection,
                 META_JOURNAL_REPAIRED,
             )?)

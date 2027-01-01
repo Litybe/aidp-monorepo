@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use aidp_agents::models::model_price::price_of;
 use aidp_agents::{ModelPrice, TokenUsage};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::models::constants::hermes_cost::{
-    BUSY_TIMEOUT, FREE_BILLING_PROVIDER, PRICE_EFFORT_SUFFIXES, SESSION_ARCHIVED_QUERY,
-    SESSION_TREE_QUERY, STATE_DB_FILE, SUBAGENT_USAGES_QUERY,
+    BUSY_TIMEOUT, FREE_BILLING_PROVIDER, SESSION_ARCHIVED_QUERY, SESSION_TREE_QUERY, STATE_DB_FILE,
+    SUBAGENT_USAGES_QUERY,
 };
 use crate::models::{HermesSessionCostRow, HermesSubagentUsage};
 
@@ -21,18 +22,6 @@ pub(crate) fn hermes_home(lookup: impl Fn(&str) -> Option<String>) -> Option<Pat
 
 pub fn state_db_path(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(hermes_home(lookup)?.join(STATE_DB_FILE))
-}
-
-/// The price of `model` in `prices`: exact name, without its `provider/` prefix, then without its effort suffix.
-fn price_of<'a>(prices: &'a BTreeMap<String, ModelPrice>, model: &str) -> Option<&'a ModelPrice> {
-    let bare = model.rsplit('/').next().unwrap_or(model);
-    let unsuffixed = PRICE_EFFORT_SUFFIXES
-        .iter()
-        .find_map(|suffix| bare.strip_suffix(suffix))
-        .unwrap_or(bare);
-    [model, bare, unsuffixed]
-        .into_iter()
-        .find_map(|name| prices.get(name))
 }
 
 impl HermesSessionCostRow {

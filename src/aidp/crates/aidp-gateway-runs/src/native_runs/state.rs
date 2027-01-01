@@ -3,6 +3,7 @@
 
 use super::agent_board::AgentBoard;
 use super::autonomy::{reply_assumptions, reply_escalations};
+use super::scope_guard;
 use crate::models::constants::native_shutdown::SUSPENDED_STORE;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_stage_status::NativeStageStatus;
@@ -140,6 +141,11 @@ fn columns_of(view: &NativeRunView) -> anyhow::Result<NativeColumns> {
     })
 }
 
+/// The view persisted in `runs.native`, as stored; `None` when there is none or it does not parse.
+pub fn stored_view(native: Option<&str>) -> Option<NativeRunView> {
+    serde_json::from_str(native?).ok()
+}
+
 /// The stored view of a run, with the autonomy fields read from the state it belongs to.
 fn view_of(text: Option<&str>, state: &RunState, run_id: &str) -> anyhow::Result<NativeRunView> {
     let text = text.ok_or_else(|| anyhow::anyhow!("run `{run_id}` has no daemon view"))?;
@@ -224,6 +230,13 @@ impl RunStore {
                 view,
             }),
         })
+    }
+
+    /// The folder the write guard leaves alone in the run's workspace.
+    pub fn write_exemption(&self) -> Option<String> {
+        let view = self.view();
+        let vault_root = self.state().vault_root;
+        scope_guard::write_exemption(&view.workspace, &view.run_dir, vault_root.as_deref())
     }
 
     /// Loads a run from the database; an error when it holds no daemon view of `run_id`.
@@ -914,8 +927,14 @@ fn add_usage_to(state: &mut RunState, view: &mut NativeRunView, stage: &str, usa
         add_row_cost(row, usage);
     }
     if let Some(found) = state_stage(state, stage) {
-        found.usage = Some(merge_usage(found.usage.take(), usage));
+        charge(found, usage);
     }
+}
+
+/// Counts one more session on a stage: its output tokens and its usage.
+fn charge(stage: &mut run::StageState, used: &StageUsage) {
+    stage.tokens_used = Some(stage.tokens_used.unwrap_or(0) + used.output);
+    stage.usage = Some(merge_usage(stage.usage.take(), used));
 }
 
 fn apply_envelope(
@@ -943,8 +962,7 @@ fn apply_envelope(
         stage.follow_ups = envelope.follow_ups.clone();
     }
     if let Some(used) = usage {
-        stage.tokens_used = Some(stage.tokens_used.unwrap_or(0) + used.output);
-        stage.usage = Some(merge_usage(stage.usage.take(), used));
+        charge(stage, used);
     }
 }
 
@@ -958,10 +976,7 @@ pub(super) fn merge_usage(previous: Option<StageUsage>, added: &StageUsage) -> S
     if total.pricing_version.is_none() {
         total.pricing_version = added.pricing_version.clone();
     }
-    total.input += added.input;
-    total.output += added.output;
-    total.cache_creation += added.cache_creation;
-    total.cache_read += added.cache_read;
+    total.add(added);
     total.cost_usd = match (total.cost_usd, added.cost_usd) {
         (None, None) => None,
         (left, right) => Some(left.unwrap_or(0.0) + right.unwrap_or(0.0)),
@@ -974,7 +989,7 @@ fn rollup_cost(state: &RunState, prices: &PriceTable) -> RunCost {
     let mut total_usd: Option<f64> = None;
     let mut tokens_billable = 0;
     for usage in state.stages.iter().filter_map(|stage| stage.usage.as_ref()) {
-        tokens_billable += usage.input + usage.output + usage.cache_creation + usage.cache_read;
+        tokens_billable += usage.billable();
         if let Some(cost) = usage.cost_usd {
             total_usd = Some(total_usd.unwrap_or(0.0) + cost);
         }

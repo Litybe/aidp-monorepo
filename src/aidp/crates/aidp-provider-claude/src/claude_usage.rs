@@ -1,28 +1,30 @@
 //! Reads run usage from Claude Code transcripts: where they live and how their JSONL is shaped.
 
+use crate::claude_paths::project_slug;
+use crate::models::agent_meta::AgentMeta;
 use crate::models::claude_usage_reader::ClaudeUsageReader;
 use crate::models::constants::claude_usage::*;
-use crate::models::constants::claude_workspace::{HOME_TRANSCRIPTS_DIR, TRANSCRIPTS_ENV};
-use crate::models::usage_block::UsageBlock;
+use crate::models::constants::claude_workspace::TRANSCRIPT_EXT;
+use crate::models::enums::claude_error::ClaudeError;
+use crate::models::usage_accumulator::UsageAccumulator;
 use crate::models::usage_line::UsageLine;
-use crate::models::usage_root_line::UsageRootLine;
 use aidp_core::tokens::{AgentUsage, TokenUsage};
 use aidp_core::usage_reader::UsageReader;
 use aidp_util::paths::same_path;
 use regex::Regex;
-use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Aggregates a transcript's token usage, the last line of each `message.id` winning:
-/// streaming replays an id with growing output while input and cache stay frozen.
-pub fn extract_from_agent_jsonl(jsonl_path: &Path) -> anyhow::Result<TokenUsage> {
-    let file = std::fs::File::open(jsonl_path)
-        .map_err(|e| anyhow::anyhow!("open {}: {e}", jsonl_path.display()))?;
+/// A transcript's token usage, summed by [`UsageAccumulator`].
+pub fn extract_from_agent_jsonl(jsonl_path: &Path) -> Result<TokenUsage, ClaudeError> {
+    let file = std::fs::File::open(jsonl_path).map_err(|error| ClaudeError::Open {
+        path: jsonl_path.to_path_buf(),
+        error,
+    })?;
     let reader = std::io::BufReader::new(file);
 
-    let mut by_id: BTreeMap<String, UsageBlock> = BTreeMap::new();
+    let mut usage = UsageAccumulator::default();
 
     for (idx, line) in reader.lines().enumerate() {
         let line = line?;
@@ -34,44 +36,25 @@ pub fn extract_from_agent_jsonl(jsonl_path: &Path) -> anyhow::Result<TokenUsage>
         };
         let Some(msg) = parsed.message else { continue };
         let Some(u) = msg.usage else { continue };
-        let key = msg
-            .id
-            .unwrap_or_else(|| format!("{UNIDENTIFIED_MESSAGE_PREFIX}{idx}"));
-        by_id.insert(key, u);
+        usage.insert(idx, msg.id, u);
     }
 
-    let mut usage = TokenUsage::default();
-    for u in by_id.values() {
-        usage.input_tokens += u.input_tokens;
-        usage.output_tokens += u.output_tokens;
-        usage.cache_creation_input_tokens += u.cache_creation_input_tokens;
-        usage.cache_read_input_tokens += u.cache_read_input_tokens;
-        if let Some(cc) = &u.cache_creation {
-            usage.cache_creation_5m_tokens += cc.ephemeral_5m_input_tokens;
-            usage.cache_creation_1h_tokens += cc.ephemeral_1h_input_tokens;
-        }
-    }
-
-    usage.total_tokens = usage.input_tokens + usage.output_tokens;
-    usage.billable_total = usage.input_tokens
-        + usage.output_tokens
-        + usage.cache_creation_input_tokens
-        + usage.cache_read_input_tokens;
-    Ok(usage)
+    Ok(usage.total())
 }
 
 pub fn find_agent_jsonl(
     claude_projects_dir: &Path,
     session_id: &str,
     agent_id: &str,
-) -> anyhow::Result<std::path::PathBuf> {
-    for entry in std::fs::read_dir(claude_projects_dir)
-        .map_err(|e| anyhow::anyhow!("read {}: {e}", claude_projects_dir.display()))?
-    {
+) -> Result<std::path::PathBuf, ClaudeError> {
+    for entry in std::fs::read_dir(claude_projects_dir).map_err(|error| ClaudeError::ReadDir {
+        path: claude_projects_dir.to_path_buf(),
+        error,
+    })? {
         let entry = entry?;
         let subagent_dir = entry.path().join(session_id).join(SUBAGENTS_DIR);
 
-        let flat = subagent_dir.join(format!("{AGENT_FILE_PREFIX}{agent_id}.{JSONL_EXTENSION}"));
+        let flat = subagent_dir.join(format!("{AGENT_FILE_PREFIX}{agent_id}.{TRANSCRIPT_EXT}"));
         if flat.exists() {
             return Ok(flat);
         }
@@ -81,33 +64,18 @@ pub fn find_agent_jsonl(
             for wf in wf_entries.flatten() {
                 let candidate = wf
                     .path()
-                    .join(format!("{AGENT_FILE_PREFIX}{agent_id}.{JSONL_EXTENSION}"));
+                    .join(format!("{AGENT_FILE_PREFIX}{agent_id}.{TRANSCRIPT_EXT}"));
                 if candidate.exists() {
                     return Ok(candidate);
                 }
             }
         }
     }
-    anyhow::bail!(
-        "agent JSONL not found for session={session_id} agent={agent_id} in {}",
-        claude_projects_dir.display()
-    )
-}
-
-/// Encodes a path as Claude Code names its project directory: each character outside
-/// `[A-Za-z0-9-]` becomes `-`. Not injective, so a match is confirmed through the `cwd` field.
-fn encode_workspace_path(workspace_root: &Path) -> String {
-    workspace_root
-        .to_string_lossy()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect()
+    Err(ClaudeError::AgentTranscriptNotFound {
+        session_id: session_id.to_string(),
+        agent_id: agent_id.to_string(),
+        projects_dir: claude_projects_dir.to_path_buf(),
+    })
 }
 
 fn header_regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -135,12 +103,14 @@ fn parse_agent_file(
     path: &Path,
     agent_id: &str,
     expected_run_id: &str,
-) -> anyhow::Result<Option<AgentUsage>> {
-    let file =
-        std::fs::File::open(path).map_err(|e| anyhow::anyhow!("open {}: {e}", path.display()))?;
+) -> Result<Option<AgentUsage>, ClaudeError> {
+    let file = std::fs::File::open(path).map_err(|error| ClaudeError::Open {
+        path: path.to_path_buf(),
+        error,
+    })?;
     let reader = std::io::BufReader::new(file);
 
-    let mut by_id: BTreeMap<String, UsageBlock> = BTreeMap::new();
+    let mut usage = UsageAccumulator::default();
     let mut session_id: Option<String> = None;
     let mut model: Option<String> = None;
     let mut stage: Option<String> = None;
@@ -155,7 +125,7 @@ fn parse_agent_file(
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(parsed) = serde_json::from_str::<UsageRootLine>(&line) else {
+        let Ok(parsed) = serde_json::from_str::<UsageLine>(&line) else {
             continue;
         };
 
@@ -202,10 +172,7 @@ fn parse_agent_file(
                 model = msg.model.clone();
             }
             if let Some(u) = msg.usage {
-                let key = msg
-                    .id
-                    .unwrap_or_else(|| format!("{UNIDENTIFIED_MESSAGE_PREFIX}{idx}"));
-                by_id.insert(key, u);
+                usage.insert(idx, msg.id, u);
             }
         }
     }
@@ -217,32 +184,11 @@ fn parse_agent_file(
         return Ok(None);
     }
 
-    let mut usage = TokenUsage::default();
-    for u in by_id.values() {
-        usage.input_tokens += u.input_tokens;
-        usage.output_tokens += u.output_tokens;
-        usage.cache_creation_input_tokens += u.cache_creation_input_tokens;
-        usage.cache_read_input_tokens += u.cache_read_input_tokens;
-        if let Some(cc) = &u.cache_creation {
-            usage.cache_creation_5m_tokens += cc.ephemeral_5m_input_tokens;
-            usage.cache_creation_1h_tokens += cc.ephemeral_1h_input_tokens;
-        }
-    }
-    usage.total_tokens = usage.input_tokens + usage.output_tokens;
-    usage.billable_total = usage.input_tokens
-        + usage.output_tokens
-        + usage.cache_creation_input_tokens
-        + usage.cache_read_input_tokens;
-
     let agent_type =
         std::fs::read_to_string(path.with_extension("").with_extension(META_EXTENSION))
             .ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|v| {
-                v.get(AGENT_TYPE_FIELD)
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string())
-            });
+            .and_then(|meta| crate::claude_stream::read::<AgentMeta>(&meta).agent_type);
 
     Ok(Some(AgentUsage {
         agent_id: agent_id.to_string(),
@@ -252,7 +198,7 @@ fn parse_agent_file(
         task_id,
         model,
         agent_type,
-        usage,
+        usage: usage.total(),
         messages,
         first_ts,
         last_ts,
@@ -286,7 +232,7 @@ pub fn scan_run_agents_since(
         .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
         .map(|dt| dt.with_timezone(&chrono::Utc).into());
     let mut out = Vec::new();
-    let encoded = encode_workspace_path(workspace_root);
+    let encoded = project_slug(&workspace_root.to_string_lossy());
     let workspace_str = workspace_root.to_string_lossy().to_string();
 
     let Ok(entries) = std::fs::read_dir(projects_dir) else {
@@ -319,7 +265,7 @@ pub fn scan_run_agents_since(
             if let Ok(flat) = std::fs::read_dir(&subagents_dir) {
                 for f in flat.flatten() {
                     let p = f.path();
-                    if p.extension().is_some_and(|e| e == JSONL_EXTENSION)
+                    if p.extension().is_some_and(|e| e == TRANSCRIPT_EXT)
                         && p.file_name()
                             .is_some_and(|n| n.to_string_lossy().starts_with(AGENT_FILE_PREFIX))
                     {
@@ -333,7 +279,7 @@ pub fn scan_run_agents_since(
                     if let Ok(files) = std::fs::read_dir(wf.path()) {
                         for f in files.flatten() {
                             let p = f.path();
-                            if p.extension().is_some_and(|e| e == JSONL_EXTENSION)
+                            if p.extension().is_some_and(|e| e == TRANSCRIPT_EXT)
                                 && p.file_name().is_some_and(|n| {
                                     n.to_string_lossy().starts_with(AGENT_FILE_PREFIX)
                                 })
@@ -421,20 +367,12 @@ impl ClaudeUsageReader {
         Self { projects_dir }
     }
 
-    /// The configured directory, else the env override, else the home one; the latter two must exist.
+    /// The configured directory, else where Claude Code keeps transcripts, which must exist.
     fn resolve_dir(&self) -> Option<PathBuf> {
         if let Some(dir) = &self.projects_dir {
             return Some(dir.clone());
         }
-        if let Ok(overridden) = std::env::var(TRANSCRIPTS_ENV) {
-            let dir = PathBuf::from(overridden);
-            return dir.is_dir().then_some(dir);
-        }
-        let home = std::env::var(HOME_ENV_PRIMARY)
-            .or_else(|_| std::env::var(HOME_ENV_FALLBACK))
-            .ok()?;
-        let dir = PathBuf::from(home).join(HOME_TRANSCRIPTS_DIR);
-        dir.is_dir().then_some(dir)
+        crate::claude_paths::projects_dir().filter(|dir| dir.is_dir())
     }
 }
 
@@ -455,10 +393,9 @@ impl UsageReader for ClaudeUsageReader {
     }
 
     fn agent_tokens(&self, session_id: &str, agent_id: &str) -> anyhow::Result<TokenUsage> {
-        let dir = self
-            .resolve_dir()
-            .ok_or_else(|| anyhow::anyhow!("cannot determine the transcripts directory"))?;
-        extract_from_agent_jsonl(&find_agent_jsonl(&dir, session_id, agent_id)?)
+        let dir = self.resolve_dir().ok_or(ClaudeError::NoTranscriptsDir)?;
+        let transcript = find_agent_jsonl(&dir, session_id, agent_id)?;
+        Ok(extract_from_agent_jsonl(&transcript)?)
     }
 }
 

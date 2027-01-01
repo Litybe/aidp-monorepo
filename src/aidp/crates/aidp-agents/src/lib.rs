@@ -12,6 +12,8 @@ pub mod provider;
 pub mod redact;
 pub mod resolve;
 pub mod routing;
+pub mod session_event;
+mod session_id_message;
 pub mod tier;
 
 pub use aidp_api_types::{ModelChoice, UsageLevel};

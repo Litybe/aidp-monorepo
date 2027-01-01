@@ -20,11 +20,11 @@ pub fn chunk_markdown(text: &str, fallback_title: &str) -> Vec<RawChunk> {
     let mut title = fallback_title.to_string();
     let mut in_fence = false;
     for (index, line) in lines.iter().enumerate().skip(first_line) {
-        let trimmed = line.trim_start();
-        if CODE_FENCES.iter().any(|fence| trimmed.starts_with(fence)) {
-            in_fence = !in_fence;
-        }
-        let heading = if in_fence { None } else { parse_heading(line) };
+        let heading = if fenced(line, &mut in_fence) {
+            None
+        } else {
+            parse_heading(line)
+        };
         if let Some((level, name)) = heading {
             flush_section(&section, &title, &mut chunks);
             section.clear();
@@ -48,13 +48,7 @@ pub fn chunk_markdown(text: &str, fallback_title: &str) -> Vec<RawChunk> {
 pub fn title_of_note(body: &str) -> Option<String> {
     let mut in_fence = false;
     for line in body.lines() {
-        if CODE_FENCES
-            .iter()
-            .any(|fence| line.trim_start().starts_with(fence))
-        {
-            in_fence = !in_fence;
-        }
-        if in_fence {
+        if fenced(line, &mut in_fence) {
             continue;
         }
         if let Some((1, name)) = parse_heading(line) {
@@ -62,6 +56,15 @@ pub fn title_of_note(body: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Opens or closes a code block on a fence line; true while the line is inside one.
+fn fenced(line: &str, in_fence: &mut bool) -> bool {
+    let trimmed = line.trim_start();
+    if CODE_FENCES.iter().any(|fence| trimmed.starts_with(fence)) {
+        *in_fence = !*in_fence;
+    }
+    *in_fence
 }
 
 /// Lines of the opening frontmatter; `0` past [`FRONTMATTER_MAX_LINES`], where `---` is a mere rule.
@@ -107,14 +110,7 @@ fn flush_section(section: &[(usize, &str)], title: &str, chunks: &mut Vec<RawChu
         if heading_only {
             continue;
         }
-        chunks.push(RawChunk {
-            title: title.to_string(),
-            text: piece.text,
-            line_start: piece.line_start,
-            line_end: piece.line_end,
-            kind: KIND_SECTION,
-            symbol: None,
-        });
+        chunks.push(RawChunk::from_piece(piece, title, KIND_SECTION, None));
     }
 }
 

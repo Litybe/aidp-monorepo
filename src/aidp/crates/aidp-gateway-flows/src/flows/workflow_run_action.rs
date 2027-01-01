@@ -1,5 +1,6 @@
 //! `gh.workflow_run`: `aidp gh workflow-run` as a flow action.
 
+use super::placeholders;
 use super::registry::{ActionContext, FlowAction, SubprocessAction};
 use crate::models::constants::flow_actions::*;
 use aidp_flows::ActionOutcome;
@@ -53,7 +54,7 @@ impl WorkflowRunAction {
             VERB_GH.to_string(),
             VERB_GH_WORKFLOW_RUN.to_string(),
             FLAG_WORKFLOW.to_string(),
-            format!("{{{WITH_WORKFLOW}}}"),
+            placeholders::wrap(WITH_WORKFLOW),
         ];
         let optional = [
             (FLAG_REPO, WITH_REPO),
@@ -65,12 +66,12 @@ impl WorkflowRunAction {
             .find(|key| present(&with, key));
         if let Some(key) = reference {
             args.push(FLAG_REF.to_string());
-            args.push(format!("{{{key}}}"));
+            args.push(placeholders::wrap(key));
         }
         for (flag, key) in optional {
             if present(&with, key) {
                 args.push(flag.to_string());
-                args.push(format!("{{{key}}}"));
+                args.push(placeholders::wrap(key));
             }
         }
         if let Some(Value::Object(inputs)) = with.get(WITH_INPUTS).cloned() {
@@ -81,13 +82,13 @@ impl WorkflowRunAction {
                     Value::String(format!("{name}={}", text_of(value))),
                 );
                 args.push(FLAG_INPUT.to_string());
-                args.push(format!("{{{key}}}"));
+                args.push(placeholders::wrap(&key));
             }
         }
         let minutes = timeout_minutes(&with);
         with.insert(WITH_TIMEOUT_MINUTES.to_string(), Value::from(minutes));
         args.push(FLAG_TIMEOUT_MINUTES.to_string());
-        args.push(format!("{{{WITH_TIMEOUT_MINUTES}}}"));
+        args.push(placeholders::wrap(WITH_TIMEOUT_MINUTES));
         let wait = Duration::from_secs(
             minutes.saturating_mul(SECONDS_PER_MINUTE) + WORKFLOW_RUN_MARGIN_SECONDS,
         );

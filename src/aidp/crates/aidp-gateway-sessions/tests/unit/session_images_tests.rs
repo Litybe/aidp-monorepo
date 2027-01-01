@@ -30,31 +30,16 @@ fn refs_ignore_false_positives() {
 }
 
 #[test]
-fn split_images_replaces_blocks_by_placeholder() {
-    let output = json!([
-        {"type": "text", "text": "ok"},
-        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
-        {"type": "image", "data": "BBBB", "mimeType": "image/gif"}
-    ]);
-    let (stripped, images) = split_images(&output);
-    assert_eq!(images.len(), 2);
-    assert_eq!(images[1].media_type, "image/gif");
-    assert!(!stripped.to_string().contains("AAAA"));
-    assert_eq!(stripped[1]["text"], "[image]");
-    assert_eq!(split_images(&json!("plain")).1.len(), 0);
-}
-
-#[test]
 fn save_inline_dedupes_by_content() {
     let dir = tempfile::tempdir().unwrap();
-    let image = InlineImage {
+    let image = AgentImage {
         media_type: "image/png".into(),
         data_base64: "iVBORw0KGgo=".into(),
     };
     let first = save_inline(dir.path(), &image).unwrap();
     assert_eq!(save_inline(dir.path(), &image), Some(first.clone()));
     assert_eq!(first.extension().unwrap(), "png");
-    let bad = InlineImage {
+    let bad = AgentImage {
         media_type: "text/html".into(),
         ..image
     };
@@ -186,7 +171,7 @@ fn cwd_is_a_root_only_under_an_allowed_root() {
 #[test]
 fn an_oversized_base64_payload_is_refused_before_decoding() {
     let dir = tempfile::tempdir().unwrap();
-    let huge = InlineImage {
+    let huge = AgentImage {
         media_type: "image/png".into(),
         data_base64: "A".repeat((MAX_IMAGE_BYTES / 3 * 4 + 8) as usize),
     };

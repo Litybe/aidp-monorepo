@@ -12,8 +12,10 @@ pub mod facts;
 pub mod http_routes;
 pub mod import;
 pub mod lock;
+mod merge_policy;
 pub mod ownership;
 pub mod pipeline_inputs;
+mod placeholders;
 pub mod probes;
 pub mod process_runner;
 pub mod recovery;
@@ -34,12 +36,14 @@ mod lane_slot_tests;
 
 use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-use crate::models::constants::ticket_flow::{FLOW_ROUTE_MISSING, REPLY_CODE_KEY, REPLY_ERROR_KEY};
+use crate::models::constants::ticket_flow::FLOW_ROUTE_MISSING;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
 use crate::models::inbox_entry::InboxEntry;
 pub use crate::models::FlowEngineConfig;
-use crate::models::{ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest};
+use crate::models::{
+    ApiError, ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest,
+};
 use crate::routes::FLOWS;
 use aidp_flows::{
     validate, Event, FlowDef, FlowError, FlowState, HumanDecision, ManualRequest, RejectReason,
@@ -72,11 +76,7 @@ const KEY_MISSING: &str = "ticket.key is required";
 
 /// Reply of a flow route lookup that found no handler.
 fn route_missing_reply() -> FlowReply {
-    let status = ApiStatus::Internal;
-    FlowReply {
-        status: status.status(),
-        body: json!({ REPLY_ERROR_KEY: FLOW_ROUTE_MISSING, REPLY_CODE_KEY: status.code() }),
-    }
+    ApiError::new(ApiStatus::Internal, FLOW_ROUTE_MISSING).into()
 }
 
 /// Starts the delivery flow of `ticket` through the route of `POST /api/flows`.
@@ -239,7 +239,7 @@ impl FlowEngine {
             return Ok(None);
         };
         aidp_core::safe_name::check(crate::models::constants::flow_execution::EXECUTION_KEY, key)?;
-        let Some(existing) = self.executor.store.index_get(key) else {
+        let Some(existing) = self.executor.store.read_index_entry(key)? else {
             return Ok(None);
         };
         let runtime = self.executor.store.read_runtime(&existing.repo, key)?;
@@ -344,7 +344,7 @@ impl FlowEngine {
             .sessions
             .project_for(&request.ticket)
             .ok_or_else(|| FlowEngineError::Config(format!("no project for ticket `{key}`")))?;
-        if let Some(existing) = self.executor.store.index_get(&key) {
+        if let Some(existing) = self.executor.store.read_index_entry(&key)? {
             if is_active(existing.status) {
                 let view = self.view(&key).ok();
                 return Err(FlowEngineError::Conflict {
@@ -408,7 +408,7 @@ impl FlowEngine {
         view[VIEW_INBOX] = json!(open);
         view[VIEW_SESSIONS] = json!(runtime.sessions);
         view[VIEW_PR] = json!(facts::pull_request(&state));
-        if self.executor.store.detail_purged(key) {
+        if self.executor.store.detail_purged(key)? {
             view[VIEW_DETAIL_PURGED] = json!(true);
         }
         Ok(view)
@@ -508,7 +508,7 @@ impl FlowEngine {
 
     pub fn journal(&self, key: &str) -> anyhow::Result<Vec<JournalLine>> {
         let (repo, _) = self.executor.load(key)?;
-        Ok(self.executor.store.read_journal(&repo, key))
+        Ok(self.executor.store.read_journal(&repo, key)?)
     }
 
     fn control(

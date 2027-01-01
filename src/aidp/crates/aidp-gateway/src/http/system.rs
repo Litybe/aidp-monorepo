@@ -76,13 +76,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 qs(crate::models::constants::mcp_servers::PROJECT_QUERY),
                 |root, scope, source| {
                     let summary = crate::mcp_servers::upsert_server(root, name, request, source)?;
-                    if let Err(error) = crate::mcp_servers::sync_registry(
-                        app.sessions.mcp_configurations(),
-                        scope,
-                        root,
-                    ) {
-                        tracing::warn!(%error, "cannot sync MCP registry");
-                    }
+                    sync_mcp_registry(app, scope, root);
                     Ok(Reply::Json(STATUS_OK, serde_json::to_value(summary)?))
                 },
             )
@@ -100,13 +94,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         crate::models::constants::mcp_servers::UNKNOWN_SERVER,
                     ));
                 }
-                if let Err(error) = crate::mcp_servers::sync_registry(
-                    app.sessions.mcp_configurations(),
-                    scope,
-                    root,
-                ) {
-                    tracing::warn!(%error, "cannot sync MCP registry");
-                }
+                sync_mcp_registry(app, scope, root);
                 Ok(ok())
             },
         ),
@@ -364,9 +352,18 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     })
 }
 
+/// Reloads the MCP configurations of `scope`; the document is already written, so only a warning.
+fn sync_mcp_registry(app: &App, scope: &str, root: &std::path::Path) {
+    if let Err(error) =
+        crate::mcp_servers::sync_registry(app.sessions.mcp_configurations(), scope, root)
+    {
+        tracing::warn!(%error, "cannot sync MCP registry");
+    }
+}
+
 /// Mint a single-use SSE token, evicting expired ones first.
 pub(super) fn mint_sse_token(app: &App) -> Option<String> {
-    let t = crate::ids::new_id().replace('-', "");
+    let t = crate::ids::new_token();
     let mut m = lock(&app.sse_tokens);
     m.retain(|_, at| at.elapsed() <= SSE_TOKEN_TTL);
     if m.len() >= MAX_SSE_TOKENS {
@@ -434,45 +431,30 @@ pub(super) fn not_replayed(ev: &Value, last_replayed: u64) -> bool {
 /// Replays the recent bus events, then follows the bus, sending a connect frame first
 /// so `EventSource` fires `open`.
 pub(super) fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
-    let (tx, rx) = sync_channel::<Vec<u8>>(SSE_CHANNEL_CAPACITY);
     let sub = app.bus.subscribe();
     let recent = app.bus.recent(100, since);
-    let app = app.clone();
-    thread::spawn(move || {
-        let forward = |frame: Vec<u8>| forward_frame(&app, &tx, frame, SSE_STREAM_EVENTS, None);
-        if !forward(b": connected\n\n".to_vec()) {
+    sse_reader(app, SSE_STREAM_EVENTS, None, move |sink| {
+        if !sink.connected() {
             return;
         }
         let last_replayed = recent.last().and_then(|ev| ev["id"].as_u64()).unwrap_or(0);
         for ev in recent {
-            if !forward(sse(&ev)) {
+            if !sink.send(sse(&ev)) {
                 return;
             }
         }
-        let mut last_write = Instant::now();
         loop {
-            let frame = match sub.recv_timeout(SSE_PING_POLL) {
-                Ok(ev) if not_replayed(&ev, last_replayed) => sse(&ev),
-                Ok(_) => continue,
-                Err(RecvTimeoutError::Timeout) => {
-                    if !ping_due(&app, last_write.elapsed()) {
-                        continue;
-                    }
-                    sse_ping()
-                }
+            let open = match sub.recv_timeout(SSE_PING_POLL) {
+                Ok(ev) if not_replayed(&ev, last_replayed) => sink.send(sse(&ev)),
+                Ok(_) => true,
+                Err(RecvTimeoutError::Timeout) => sink.keep_alive(),
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            last_write = Instant::now();
-            if !forward(frame) {
+            if !open {
                 return;
             }
         }
-    });
-    ChanReader {
-        rx,
-        buf: Vec::new(),
-        pos: 0,
-    }
+    })
 }
 
 /// Resolves the `.mcp.json` scope (a project, else the daemon directory) and runs `handle` on it.

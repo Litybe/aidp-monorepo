@@ -39,3 +39,11 @@ fn start_subscribe_resize_and_close() {
     assert!(mgr.close(&info.id));
     assert!(!mgr.close(&info.id));
 }
+
+#[test]
+fn a_size_out_of_bounds_is_brought_back_inside() {
+    let small = clamp_size(0, 0);
+    assert_eq!((small.cols, small.rows), (2, 1));
+    let large = clamp_size(9000, 9000);
+    assert_eq!((large.cols, large.rows), (500, 200));
+}

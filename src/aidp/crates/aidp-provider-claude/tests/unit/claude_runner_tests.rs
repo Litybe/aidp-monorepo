@@ -5,7 +5,9 @@ use std::path::Path;
 
 use aidp_testkit::EnvGuard;
 
-use super::{claude_command, claude_program};
+use aidp_core::process_runner::ProcessSpec;
+
+use super::{claude_command, claude_program, resolved_spec};
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const FIXTURE: &str = "tests/fixtures/claude_argv/command_env.json";
@@ -185,4 +187,22 @@ fn claude_command_removing_keeps_what_it_is_not_told_to_remove() {
     assert_eq!(envs["ANTHROPIC_AUTH_TOKEN"].as_deref(), Some("own"));
     assert_eq!(envs["CLAUDE_CODE_OAUTH_TOKEN"], None);
     assert!(!envs.contains_key("ANTHROPIC_API_KEY"));
+}
+
+/// The spec handed to the system runner: resolved program, cwd untouched, own process group.
+#[test]
+fn resolved_spec_owns_its_group_and_keeps_the_cwd_and_stdio() {
+    let bin = std::env::current_exe().unwrap();
+    let _env = EnvGuard::with(&[
+        (CLAUDE_BIN_KEY, Some(bin.to_str().unwrap())),
+        (SKILL_ROOT_KEY, Some(SKILL_ROOT)),
+    ]);
+    let mut spec = ProcessSpec::new(PROGRAM).cwd(WORK_DIR);
+    spec.piped_stderr = true;
+    let resolved = resolved_spec(&spec).unwrap();
+    assert_eq!(resolved.program, bin.to_str().unwrap());
+    assert_eq!(resolved.cwd.as_deref(), Some(Path::new(WORK_DIR)));
+    assert_eq!(resolved.envs[SKILL_ROOT_KEY], SKILL_ROOT);
+    assert!(resolved.owned_process_group && resolved.piped_stderr);
+    assert!(!resolved.piped_stdin);
 }

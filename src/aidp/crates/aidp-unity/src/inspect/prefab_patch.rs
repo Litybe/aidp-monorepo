@@ -1,18 +1,14 @@
 use super::prefabs::PREFAB_EXT;
-use super::units::{invalid, safe_asset};
+use super::units::{invalid, safe_asset, CLASS_PREFAB_INSTANCE, HEADER_RE};
 use crate::UnityError;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::LazyLock;
 
-const CLASS_PREFAB_INSTANCE: &str = "1001";
 const NO_QUOTE_START: &str = "-?:,[]{}#&*!|>'\"%@`";
 const WORDS: [&str; 8] = ["true", "false", "null", "yes", "no", "on", "off", "~"];
 
-static HEADER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^--- !u!(\d+) &(-?\d+)").unwrap_or_else(|_| unreachable!("static pattern"))
-});
 static NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^-?\d+(\.\d+)?([eE][+-]?\d+)?$").unwrap_or_else(|_| unreachable!("static pattern"))
 });
@@ -41,7 +37,7 @@ pub struct PrefabPatchResult {
 }
 
 struct Block {
-    class: String,
+    class: u32,
     id: String,
     start: usize,
     end: usize,
@@ -55,7 +51,7 @@ fn blocks(lines: &[String]) -> Vec<Block> {
                 last.end = i;
             }
             found.push(Block {
-                class: caps[1].to_string(),
+                class: caps[1].parse().unwrap_or(0),
                 id: caps[2].to_string(),
                 start: i,
                 end: lines.len(),

@@ -1,6 +1,6 @@
 pub use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
 
-pub const API_PREFIX: &str = "/api/catalog";
+pub const CATALOG_PREFIX: &str = "/api/catalog";
 pub const TEMPLATES: &str = "templates";
 pub const FLOWS: &str = "flows";
 pub const VALIDATE: &str = "validate";

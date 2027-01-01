@@ -7,10 +7,6 @@ pub use crate::models::constants::http_status::{
 pub const SEGMENT_UPDATE: &str = "update";
 pub const SEGMENT_DOWNLOAD: &str = "download";
 pub const SEGMENT_APPLY: &str = "apply";
-pub const UPDATES_DIR: &str = "updates";
-pub const MANIFEST_FILE: &str = "manifest.json";
-pub const APPLY_FILE: &str = "apply.json";
-pub const LAST_ERROR_FILE: &str = "last-error.json";
 pub const TEMP_SUFFIX: &str = ".tmp";
 pub const RELEASE_REPO: &str = "Litybe/aidp-monorepo";
 pub const ZIP_PATTERN: &str = "aidp-suite-*-windows-x64.zip";
@@ -37,7 +33,6 @@ pub const NO_RELEASE_MESSAGE: &str = "no release was found yet";
 /// What `gh release view` prints when the repo has no release at all.
 pub const GH_NO_RELEASE_STDERR: &str = "release not found";
 pub const BAD_BODY_MESSAGE: &str = "body must be {\"when\": \"idle\" | \"now\"}";
-pub const UNSAFE_PATH_MESSAGE: &str = "manifest path escapes the package";
 pub const VERSION_MISMATCH_MESSAGE: &str = "manifest version differs from the release";
 pub const NO_ZIP_MESSAGE: &str = "the release carries no package zip";
 pub const TAR_LIST_FLAG: &str = "-tf";

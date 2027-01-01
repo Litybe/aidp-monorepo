@@ -70,13 +70,16 @@ pub fn is_valid_id(id: &str) -> bool {
         && id.chars().all(is_identifier_character)
 }
 
+/// `AIDP_HERMES_BIN` when set; `Some(None)` when it is not an absolute path to a file.
+fn hermes_override() -> Option<Option<PathBuf>> {
+    let path = std::env::var(HERMES_BIN_ENV)
+        .ok()
+        .filter(|path| !path.is_empty())?;
+    Some(Some(PathBuf::from(path)).filter(|p| p.is_absolute() && p.is_file()))
+}
+
 fn hermes_binary() -> Option<PathBuf> {
-    match std::env::var(HERMES_BIN_ENV) {
-        Ok(path) if !path.is_empty() => {
-            Some(PathBuf::from(path)).filter(|p| p.is_absolute() && p.is_file())
-        }
-        _ => aidp_core::program::resolve_program(HERMES_PROGRAM),
-    }
+    hermes_override().unwrap_or_else(|| aidp_core::program::resolve_program(HERMES_PROGRAM))
 }
 
 /// Runs `hermes cron pause|resume <id>` without a shell, bounded by a timeout, then rereads the job.
@@ -89,7 +92,14 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<HermesCronJob, HermesCronE
     }
     let action = if enabled { RESUME_ARG } else { PAUSE_ARG };
     if let Some(runner) = aidp_core::host_runner::installed() {
-        let spec = ProcessSpec::new(HERMES_PROGRAM).args([CRON_ARG, action, id]);
+        let program = match hermes_override() {
+            Some(path) => path
+                .ok_or_else(|| HermesCronError::Unavailable(NO_HERMES_MESSAGE.to_string()))?
+                .to_string_lossy()
+                .into_owned(),
+            None => HERMES_PROGRAM.to_string(),
+        };
+        let spec = ProcessSpec::new(program).args([CRON_ARG, action, id]);
         let output = runner
             .output(&spec)
             .map_err(|error| HermesCronError::Unavailable(error.to_string()))?;

@@ -44,16 +44,14 @@ use crate::pr_workspace_holder;
 use crate::projects::Projects;
 use crate::sessions::SessionManager;
 use crate::threads;
-use aidp_core::clock::SystemClock;
-use aidp_core::cost::PriceTable;
 use aidp_core::git::{Git, GitCli};
-use aidp_core::id::SystemIdGen;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_record::RunFilter;
-use aidp_core::models::run_state::RunPorts;
 use aidp_core::models::run_summary::RunSummary;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::process_runner::ProcessRunner;
+use aidp_core::run::row::is_row_of;
+use aidp_core::run::system_ports::SystemPorts;
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
@@ -61,7 +59,7 @@ use aidp_core::DomainError;
 use aidp_util::names::TEMPLATES_DIR;
 use aidp_util::sync::lock;
 use exec_loop::{run_lock_key, RunExec};
-use state::{RunControl, RunStore};
+use state::{stored_view, RunControl, RunStore};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -329,10 +327,6 @@ impl NativeRunManager {
     }
 }
 
-fn view_of(record: &RunSummary) -> Option<NativeRunView> {
-    serde_json::from_str(record.native.as_deref()?).ok()
-}
-
 fn not_found(message: String) -> anyhow::Error {
     DomainError::NotFound(message).into()
 }
@@ -428,18 +422,9 @@ impl NativeRunManager {
             .unwrap_or_else(|| PathBuf::from(&project.path));
         let template = self.resolve_template(&request.template_id, &workspace)?;
         let vault = run_vault(&request, &workspace, self.deps.default_vault.as_deref());
-        let clock = SystemClock;
-        let ids = SystemIdGen;
         let git = self.deps.git.clone();
-        let prices = PriceTable::from_env_or_embedded();
-        let ports = RunPorts {
-            clock: &clock,
-            ids: &ids,
-            git: git.as_ref(),
-            prices: &prices,
-            usage: &NoUsage,
-            runner: self.deps.runner.as_ref(),
-        };
+        let system = SystemPorts::default();
+        let ports = system.ports(git.as_ref(), &NoUsage, self.deps.runner.as_ref());
         let mut state = run::init_with_mode(
             &template,
             &workspace,
@@ -641,7 +626,7 @@ impl NativeRunManager {
         }
         let database = self.deps.database().ok()?;
         let record = run::find_summary(&database, run_id).ok()??;
-        view_of(&record)
+        stored_view(record.native.as_deref())
     }
 
     /// Every known run, newest first.
@@ -684,7 +669,7 @@ impl NativeRunManager {
         if let Some(found) = lock(&self.live).get(&record.run_id) {
             return Some(found.store.view());
         }
-        view_of(record)
+        stored_view(record.native.as_deref())
     }
 
     /// Waits until the run is no longer executing: done, failed, cancelled, paused or at a gate.
@@ -711,11 +696,7 @@ impl NativeRunManager {
         }
         live.close_agent_jobs();
         live.control.cancel();
-        for session_id in live.control.live_sessions() {
-            if let Err(error) = self.deps.sessions.cancel(&session_id) {
-                tracing::warn!(session = %session_id, %error, "session not cancelled");
-            }
-        }
+        self.cancel_live_sessions(&live);
         if !self.deps.lock.is_busy(&run_lock_key(run_id)) {
             let exec = RunExec::new(
                 self.deps.clone(),
@@ -738,74 +719,61 @@ impl NativeRunManager {
 
     /// Runs the failed or cancelled rows of `stage` and their dependents again, and resumes the run.
     pub fn retry(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
-        let _admission = lock(&self.start_guard);
-        self.require_running()?;
-        let live = self.live_or_load(run_id)?;
-        self.require_paused(&live, run_id)?;
-        let rows: Vec<String> = live
-            .store
-            .view()
-            .stages
-            .iter()
-            .filter(|row| row.name == stage || row.name.starts_with(&format!("{stage}#")))
-            .filter(|row| is_retryable(row))
-            .map(|row| row.name.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(not_found(format!("stage `{stage}` has nothing to retry")));
-        }
-        live.store.reset_and_resume(&rows)?;
-        self.spawn(live)
+        self.with_paused_run(run_id, |live| {
+            let rows: Vec<String> = live
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter(|row| is_row_of(&row.name, stage))
+                .filter(|row| is_retryable(row))
+                .map(|row| row.name.clone())
+                .collect();
+            if rows.is_empty() {
+                return Err(not_found(format!("stage `{stage}` has nothing to retry")));
+            }
+            live.store.reset_and_resume(&rows)
+        })
     }
 
     /// Runs every failed or cancelled row of a paused run again, and resumes it.
     pub fn retry_failed(self: &Arc<Self>, run_id: &str) -> anyhow::Result<()> {
-        let _admission = lock(&self.start_guard);
-        self.require_running()?;
-        let live = self.live_or_load(run_id)?;
-        self.require_paused(&live, run_id)?;
-        let rows: Vec<String> = live
-            .store
-            .view()
-            .stages
-            .iter()
-            .filter(|row| is_retryable(row))
-            .map(|row| row.name.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(not_found(format!("run `{run_id}` has nothing to retry")));
-        }
-        live.store.reset_and_resume(&rows)?;
-        self.spawn(live)
+        self.with_paused_run(run_id, |live| {
+            let rows: Vec<String> = live
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter(|row| is_retryable(row))
+                .map(|row| row.name.clone())
+                .collect();
+            if rows.is_empty() {
+                return Err(not_found(format!("run `{run_id}` has nothing to retry")));
+            }
+            live.store.reset_and_resume(&rows)
+        })
     }
 
     /// Resumes a paused run from `stage`: the rows of that stage and of every later layer of the plan go back to pending.
     pub fn retry_from(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
-        let _admission = lock(&self.start_guard);
-        self.require_running()?;
-        let live = self.live_or_load(run_id)?;
-        self.require_paused(&live, run_id)?;
-        let view = live.store.view();
-        let Some(layer) = view
-            .plan
-            .iter()
-            .position(|names| names.iter().any(|name| name == stage))
-        else {
-            return Err(not_found(format!("stage `{stage}` is not in run {run_id}")));
-        };
-        let from_here = stages_of(&live.pipe, &view.plan[layer..]);
-        let rows: Vec<String> = view
-            .stages
-            .iter()
-            .filter(|row| {
-                from_here
-                    .iter()
-                    .any(|name| row.name == *name || row.name.starts_with(&format!("{name}#")))
-            })
-            .map(|row| row.name.clone())
-            .collect();
-        live.store.restart_and_resume(&rows, &from_here)?;
-        self.spawn(live)
+        self.with_paused_run(run_id, |live| {
+            let view = live.store.view();
+            let Some(layer) = view
+                .plan
+                .iter()
+                .position(|names| names.iter().any(|name| name == stage))
+            else {
+                return Err(not_found(format!("stage `{stage}` is not in run {run_id}")));
+            };
+            let from_here = stages_of(&live.pipe, &view.plan[layer..]);
+            let rows: Vec<String> = view
+                .stages
+                .iter()
+                .filter(|row| from_here.iter().any(|name| is_row_of(&row.name, name)))
+                .map(|row| row.name.clone())
+                .collect();
+            live.store.restart_and_resume(&rows, &from_here)
+        })
     }
 
     /// Sets the model the remaining stages of a run use.
@@ -818,35 +786,50 @@ impl NativeRunManager {
     /// Cancels the live sessions of a run without ending the run; how many were cancelled.
     pub fn cancel_sessions(&self, run_id: &str) -> anyhow::Result<usize> {
         let live = self.live_or_load(run_id)?;
+        Ok(self.cancel_live_sessions(&live))
+    }
+
+    fn cancel_live_sessions(&self, live: &LiveRun) -> usize {
         let sessions = live.control.live_sessions();
         for session_id in &sessions {
             if let Err(error) = self.deps.sessions.cancel(session_id) {
                 tracing::warn!(session = %session_id, %error, "session not cancelled");
             }
         }
-        Ok(sessions.len())
+        sessions.len()
     }
 
     /// Skips `stage` and its unfinished rows, and resumes the run.
     pub fn skip(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
+        self.with_paused_run(run_id, |live| {
+            let rows: Vec<String> = live
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter(|row| is_row_of(&row.name, stage))
+                .filter(|row| !row.status.is_settled())
+                .map(|row| row.name.clone())
+                .collect();
+            if rows.is_empty() {
+                return Err(not_found(format!("stage `{stage}` has nothing to skip")));
+            }
+            live.store
+                .skip_and_resume(&rows, NativeReason::SkippedByUser.as_str())
+        })
+    }
+
+    /// The preamble of a verb that changes a paused run: `change` edits its rows, then it executes again.
+    fn with_paused_run(
+        self: &Arc<Self>,
+        run_id: &str,
+        change: impl FnOnce(&LiveRun) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let _admission = lock(&self.start_guard);
         self.require_running()?;
         let live = self.live_or_load(run_id)?;
         self.require_paused(&live, run_id)?;
-        let rows: Vec<String> = live
-            .store
-            .view()
-            .stages
-            .iter()
-            .filter(|row| row.name == stage || row.name.starts_with(&format!("{stage}#")))
-            .filter(|row| !row.status.is_settled())
-            .map(|row| row.name.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(not_found(format!("stage `{stage}` has nothing to skip")));
-        }
-        live.store
-            .skip_and_resume(&rows, NativeReason::SkippedByUser.as_str())?;
+        change(&live)?;
         self.spawn(live)
     }
 

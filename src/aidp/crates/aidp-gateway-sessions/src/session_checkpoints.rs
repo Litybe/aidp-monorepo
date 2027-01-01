@@ -6,6 +6,7 @@ use crate::models::constants::session_checkpoints::{
 };
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
+use aidp_core::git::head_commit;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
 use anyhow::{anyhow, bail, Context};
@@ -152,7 +153,7 @@ pub fn create_checkpoint_on(
     if !cwd.is_dir() {
         bail!("workspace directory does not exist");
     }
-    let head_sha = run_git_on(runner, cwd, &["rev-parse", "--verify", "HEAD"], &[]).ok();
+    let head_sha = head_commit(&ToolClient::git(runner, cwd)).ok();
     let idx_path = std::env::temp_dir().join(format!(
         "aidp-ckpt-{}-{turn}-{}.idx",
         sanitize_session_id(session_id),

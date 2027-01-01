@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }

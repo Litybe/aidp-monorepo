@@ -92,7 +92,7 @@ impl SessionManager {
             .get(record.provider.as_deref().unwrap_or(LEGACY_PROVIDER))
             .cloned()
             .ok_or_else(|| anyhow!(RESUME_UNSUPPORTED))?;
-        Self::own_session_id(&provider, record)?;
+        crate::session_resume::resumable_session_id(record, &provider)?;
         anyhow::ensure!(Path::new(&record.cwd).is_dir(), RESUME_WORKSPACE_GONE);
         let request = StartRequest {
             project_id: record.project_id.clone(),

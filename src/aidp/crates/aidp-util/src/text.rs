@@ -70,6 +70,12 @@ pub fn ellipsize_trimmed(text: &str, max_chars: usize, mark: &str) -> String {
     format!("{}{mark}", kept.trim_end())
 }
 
+/// The first non-blank line of `text`, trimmed and cut to `max_chars`; `empty` when it has none.
+pub fn first_line(text: &str, empty: &str, max_chars: usize) -> String {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty());
+    head(line.unwrap_or(empty), max_chars).to_string()
+}
+
 /// The parts of a comma-separated list, trimmed, without the empty ones.
 pub fn comma_list(text: &str) -> impl Iterator<Item = &str> {
     text.split(',')

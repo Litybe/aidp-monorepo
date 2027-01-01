@@ -1,7 +1,8 @@
 use super::CommandOutput;
+use crate::args::common::DaemonUrl;
 use crate::args::tickets::Op;
 use crate::args::TicketLoc;
-use crate::ctx::Ctx;
+use crate::ctx::{require_vault_at, Ctx};
 use aidp_core::Format;
 use aidp_tickets::cli as tickets;
 use aidp_tickets::store::TicketStore;
@@ -21,7 +22,7 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
             service,
             template,
             track,
-            url,
+            url: DaemonUrl { url },
         } => {
             let response = aidp_gateway::client::ticket_start(
                 &url,
@@ -35,7 +36,11 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
                 &response,
             )?))
         }
-        Op::Adopt { key, pr, url } => {
+        Op::Adopt {
+            key,
+            pr,
+            url: DaemonUrl { url },
+        } => {
             let response = aidp_gateway::client::adopt_ticket(&url, &key, &pr)?;
             let rendered = match fmt(ctx) {
                 Format::JsonCompact | Format::Ndjson => response.to_string(),
@@ -43,13 +48,18 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
             };
             Ok(CommandOutput::text(rendered))
         }
-        Op::Dispatch { dry_run, url } => {
+        Op::Dispatch {
+            dry_run,
+            url: DaemonUrl { url },
+        } => {
             let response = aidp_gateway::client::dispatcher_tick(&url, dry_run)?;
             Ok(CommandOutput::text(serde_json::to_string_pretty(
                 &response,
             )?))
         }
-        Op::Budget { url } => {
+        Op::Budget {
+            url: DaemonUrl { url },
+        } => {
             let budget = aidp_gateway::client::dispatcher_budget(&url)?;
             let rendered = match fmt(ctx) {
                 Format::JsonPretty => serde_json::to_string_pretty(&budget)?,
@@ -268,12 +278,7 @@ fn check_vault_directory(vault: &std::path::Path, op: &Op) -> anyhow::Result<Opt
 /// Resolve the vault root for `aidp ticket …`.
 fn ticket_vault_root_for(ctx: &Ctx, loc: &TicketLoc) -> anyhow::Result<PathBuf> {
     let workspace = ctx.cwd_or(loc.workspace_root.clone());
-    match aidp_core::vault::resolve(loc.vault.as_deref(), &workspace) {
-        Some(vault) => Ok(vault.root),
-        None => anyhow::bail!(
-            "no vault resolved for `aidp ticket`: pass --vault <path>, set AIDP_VAULT, or run `aidp vault init` — local tickets are never written into .aidp/"
-        ),
-    }
+    Ok(require_vault_at(loc.vault.as_deref(), &workspace)?.root)
 }
 
 /// Budget guard states reported by the dispatcher, serialized in lowercase.

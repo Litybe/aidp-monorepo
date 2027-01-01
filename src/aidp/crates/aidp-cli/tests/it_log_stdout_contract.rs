@@ -1,4 +1,5 @@
 use crate::common;
+use aidp_core::id::is_run_id;
 use aidp_testkit::TempWorkspace;
 use common::*;
 use std::path::Path;

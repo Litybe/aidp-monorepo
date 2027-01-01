@@ -3,6 +3,7 @@ pub const KEY_SERVERS: &str = "mcpServers";
 pub const KEY_TYPE: &str = "type";
 pub const TYPE_HTTP: &str = "http";
 pub const TYPE_SSE: &str = "sse";
+pub const TYPE_STREAMABLE_HTTP: &str = "streamable-http";
 pub const KEY_COMMAND: &str = "command";
 pub const KEY_ARGS: &str = "args";
 pub const KEY_URL: &str = "url";

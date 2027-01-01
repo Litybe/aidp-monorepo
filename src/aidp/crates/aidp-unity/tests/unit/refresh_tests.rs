@@ -2,7 +2,7 @@ use super::*;
 use crate::models::UnityProcess;
 use crate::status::ProcessSource;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PROJECT_VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
 const HEARTBEAT_LIVE: &str =

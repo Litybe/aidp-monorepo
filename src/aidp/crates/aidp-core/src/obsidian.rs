@@ -406,10 +406,7 @@ fn artifact_files(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|s| s.to_str())
-                .map(|n| {
-                    !n.starts_with(vault::NOTE_PREFIX) && !n.starts_with('.') && n != "prompt.md"
-                })
-                .unwrap_or(false)
+                .is_some_and(crate::knowledge::is_note_file)
         })
         .collect();
     out.sort();

@@ -8,6 +8,7 @@ pub mod builtin_probe;
 pub mod external_job_kind;
 pub mod external_outcome;
 pub mod flow_worker;
+pub mod merge_authority;
 pub mod session_start;
 
 pub use action_error_kind::ActionErrorKind;

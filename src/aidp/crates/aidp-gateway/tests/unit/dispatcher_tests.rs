@@ -241,7 +241,7 @@ fn inputs_file_is_ascii_escaped() {
         "feature": "PIXEL-1",
         "track": "standard",
     });
-    write_inputs_file(&path, &value).expect("write_inputs_file must succeed");
+    write_ascii_json(&path, &value).expect("write_ascii_json must succeed");
 
     let text = std::fs::read_to_string(&path).expect("file must exist");
     assert!(
@@ -2022,7 +2022,7 @@ fn sample_anthropic_quota(used_5h: f64, reset_in_secs: i64) -> aidp_agents::Prov
     let resets_at = now_ms() / 1000 + reset_in_secs;
     aidp_agents::ProviderQuota {
         provider: "hermes-claude".to_string(),
-        runner: "hermes".to_string(),
+        runner: aidp_agents::ProviderRunner::Hermes,
         report: aidp_agents::QuotaReport {
             subscription: Some(aidp_agents::QuotaSubscription {
                 five_hour: Some(aidp_agents::RateLimitWindow {
@@ -2048,7 +2048,7 @@ fn sample_agy_quota(
     let reset_at = iso_of_millis(now_ms() + reset_in_secs * 1000);
     aidp_agents::ProviderQuota {
         provider: "hermes-agy".to_string(),
-        runner: "hermes".to_string(),
+        runner: aidp_agents::ProviderRunner::Hermes,
         report: aidp_agents::QuotaReport {
             groups: vec![aidp_agents::QuotaGroup {
                 name: "Antigravity".to_string(),
@@ -2407,4 +2407,20 @@ fn a_failure_after_the_5h_reset_is_not_rate_limited() {
     rec.exit_code = Some(1);
 
     assert!(!d.session_looks_rate_limited(&rec, &aidp_tickets::config::BudgetConfig::default()));
+}
+
+#[test]
+fn a_nested_pr_artifact_is_read_like_the_flows_read_it() {
+    let workspace = TempWorkspace::new("dispatcher-pr-artifact");
+    let file = workspace.path().join(PR_FILE);
+    std::fs::write(
+        &file,
+        r#"{ "pr": { "url": "https://github.com/acme/shop/pull/7" } }"#,
+    )
+    .unwrap();
+
+    let pr = read_pr_json(&file).unwrap();
+
+    assert_eq!(pr.url, "https://github.com/acme/shop/pull/7");
+    assert_eq!(pr.number, Some(7));
 }

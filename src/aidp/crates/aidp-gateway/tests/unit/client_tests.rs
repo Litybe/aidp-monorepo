@@ -110,26 +110,6 @@ fn text_dispatcher_plan_only_shape() {
 }
 
 #[test]
-fn auth_header_value_empty_is_none() {
-    assert_eq!(auth_header_value(""), None);
-}
-
-#[test]
-fn auth_header_value_whitespace_is_none() {
-    assert_eq!(auth_header_value("  "), None);
-}
-
-#[test]
-fn auth_header_value_nonempty_is_bearer() {
-    assert_eq!(auth_header_value("abc"), Some("Bearer abc".to_string()));
-}
-
-#[test]
-fn base_defaults_to_loopback() {
-    assert_eq!(base(&None), "http://127.0.0.1:3001");
-}
-
-#[test]
 fn start_body_includes_context_from() {
     let with_context = start_body(StartBodyArgs {
         pid: "proj-1".to_string(),

@@ -191,12 +191,10 @@ pub fn rules_for(state: &RunState, stage_name: &str) -> anyhow::Result<ScopeRule
 /// Compile every pattern or fail naming the offending one: a glob silently
 /// dropped from `denied` would widen the scope without anyone noticing.
 fn compile_globs(field: &str, patterns: &[String]) -> anyhow::Result<Vec<glob::Pattern>> {
-    patterns
-        .iter()
-        .map(|pattern| {
-            glob::Pattern::new(pattern).map_err(|error| {
-                anyhow::anyhow!("invalid scope.{field} glob \"{pattern}\": {error}")
-            })
+    crate::globs::compile_globs(patterns)
+        .into_iter()
+        .map(|compiled| {
+            compiled.map_err(|invalid| anyhow::anyhow!("invalid scope.{field} glob {invalid}"))
         })
         .collect()
 }

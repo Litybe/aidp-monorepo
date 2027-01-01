@@ -1,20 +1,15 @@
 //! Test run through the file bridge of the open editor: request, poll, flaky reruns, report.
 
-use crate::bridge_file::{read_json, unique_id, write_atomic};
+use crate::bridge_file::{request_and_wait, unique_id};
 use crate::error::UnityError;
 use crate::models::constants::bridge::*;
 use crate::models::enums::TestPlatform;
 use crate::models::{BridgeRequest, BridgeTestResult, PlatformReport, TestRunRequest};
 use crate::triage::triage;
+use aidp_util::join_parts::join_parts;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
-
-fn results_dir(project: &Path) -> PathBuf {
-    TEST_RESULTS_DIR
-        .iter()
-        .fold(project.to_path_buf(), |path, part| path.join(part))
-}
 
 fn file_name(id: &str, platform: TestPlatform) -> String {
     format!(
@@ -32,31 +27,29 @@ pub fn request_run(
     poll: Duration,
 ) -> Result<BridgeTestResult, UnityError> {
     let id = unique_id(TEST_REQUEST_PREFIX);
-    let results = results_dir(project);
+    let results = join_parts(project, &TEST_RESULTS_DIR);
     let body = serde_json::to_string(&BridgeRequest {
         filter: (!filter.is_empty()).then(|| filter.to_vec()),
     })?;
-    write_atomic(
+    let answer = request_and_wait::<BridgeTestResult>(
         &results
             .join(TEST_REQUESTS_DIR)
             .join(file_name(&id, platform)),
+        &results.join(file_name(&id, platform)),
         &body,
+        Duration::from_secs(timeout_seconds),
+        poll,
+        &std::thread::sleep,
+        &mut || false,
     )?;
-    let result_path = results.join(file_name(&id, platform));
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        if let Some(result) = read_json::<BridgeTestResult>(&result_path) {
-            return match result.error {
-                Some(message) if !message.is_empty() => Err(UnityError::Bridge { message }),
-                _ => Ok(result),
-            };
-        }
-        if Instant::now() >= deadline {
-            return Err(UnityError::Timeout {
-                seconds: timeout_seconds,
-            });
-        }
-        std::thread::sleep(poll);
+    let Some(result) = answer else {
+        return Err(UnityError::Timeout {
+            seconds: timeout_seconds,
+        });
+    };
+    match result.error {
+        Some(message) if !message.is_empty() => Err(UnityError::Bridge { message }),
+        _ => Ok(result),
     }
 }
 

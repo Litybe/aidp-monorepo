@@ -2,8 +2,7 @@
 
 use crate::models::constants::agent_jobs::HOST_SESSION_DIR;
 use crate::models::constants::git_lock::{
-    ABSOLUTE_GIT_DIR_FLAG, INDEX_LOCK_FILE, LOCK_ATTEMPTS, LOCK_FILE_MARKER, LOCK_PATH_QUOTE,
-    LOCK_RETRY_DELAY, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
+    ABSOLUTE_GIT_DIR_FLAG, INDEX_LOCK_FILE, LOCK_PATH_QUOTE, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
 };
 use crate::models::constants::task_scope::{
     HEAD_REF, NUL_SEPARATED_FLAG, PORCELAIN_FLAG, REV_PARSE_ARG, STATUS_ARG, UNITY_EDITOR_OWNED,
@@ -13,8 +12,9 @@ use crate::models::scope_baseline::ScopeBaseline;
 use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::task_scope_verdict::TaskScopeVerdict;
 use crate::models::task_write_baseline::TaskWriteBaseline;
-use crate::worktrees::is_lock_contention;
 use aidp_core::git::Git;
+use aidp_core::git_retry::{checked_retrying, is_lock_contention};
+use aidp_core::models::constants::git_lock::LOCK_FILE_MARKER;
 use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
@@ -399,31 +399,23 @@ fn run_checked(
     sleeper: &dyn Fn(Duration),
     spec: &ProcessSpec,
 ) -> anyhow::Result<()> {
-    let mut attempt = 1;
-    loop {
-        let output = runner.output(spec)?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let contended = is_lock_contention(&stderr);
-        if contended && attempt < LOCK_ATTEMPTS {
-            sleeper(LOCK_RETRY_DELAY * attempt);
-            attempt += 1;
-            continue;
-        }
-        if let Some((lock, age)) = contended
-            .then(|| stale_lock(runner, spec, &stderr))
-            .flatten()
-        {
-            let name = lock
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| INDEX_LOCK_FILE.to_string());
-            anyhow::bail!("stale {name} since {}: {}", format_age(age), lock.display());
-        }
-        anyhow::bail!("{} {} failed: {stderr}", spec.program, spec.args.join(" "));
+    let error = match checked_retrying(runner, sleeper, spec) {
+        Ok(_) => return Ok(()),
+        Err(ToolError::NotStarted { source, .. }) => return Err(source.into()),
+        Err(error) => error,
+    };
+    let stderr = error.detail();
+    if let Some((lock, age)) = is_lock_contention(&stderr)
+        .then(|| stale_lock(runner, spec, &stderr))
+        .flatten()
+    {
+        let name = lock
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| INDEX_LOCK_FILE.to_string());
+        anyhow::bail!("stale {name} since {}: {}", format_age(age), lock.display());
     }
+    Err(error.into())
 }
 
 /// The lock git complained about, with its age, when it is older than `STALE_LOCK_AGE`.

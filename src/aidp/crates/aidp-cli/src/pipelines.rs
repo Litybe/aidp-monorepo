@@ -48,12 +48,7 @@ pub fn validate_pipeline_file(
     let effective = aidp_core::compose::expand(&pipe, &refs)?;
     aidp_core::pipeline::topo_sort(&effective)?;
     if let Some(s) = inputs {
-        let provided: serde_json::Value =
-            serde_json::from_str(s).map_err(|e| anyhow::anyhow!("--inputs invalid JSON: {e}"))?;
-        let provided: std::collections::BTreeMap<String, serde_json::Value> = match provided {
-            serde_json::Value::Object(m) => m.into_iter().collect(),
-            _ => anyhow::bail!("--inputs must be a JSON object"),
-        };
+        let provided = crate::args_io::parse_inputs_json(s)?.into_iter().collect();
         aidp_core::pipeline::validate_inputs(&pipe, &provided)?;
     }
     let mut warnings = inert_tools_warnings(&effective);

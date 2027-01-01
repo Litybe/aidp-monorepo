@@ -32,7 +32,7 @@ use aidp_core::models::constants::cost::UNKNOWN_TIER;
 use aidp_core::models::prompt_form::PromptForm;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::prompt::build_prompt_text_with_form;
-use aidp_core::run::{ComplexityBucket, StageUsage, UsageSource};
+use aidp_core::run::{ComplexityBucket, StageState, StageUsage, UsageSource};
 use aidp_core::scope;
 use aidp_core::tokens::TokenUsage;
 use aidp_core::DomainError;
@@ -58,6 +58,24 @@ pub struct Dispatcher {
     store: Arc<RunStore>,
     pipe: Arc<Pipeline>,
     control: Arc<RunControl>,
+}
+
+/// `prompt` closed by the note of a resumed session, added once.
+pub(super) fn with_resume_note(prompt: &str) -> String {
+    if prompt.ends_with(RESUME_INSTRUCTION) {
+        prompt.to_string()
+    } else {
+        format!("{prompt}{RESUME_HEADING}{RESUME_INSTRUCTION}")
+    }
+}
+
+/// The directory the run state gives `stage`, else `<run_dir>/<stage>`.
+pub fn stage_dir(run_dir: &Path, stages: &[StageState], stage: &str) -> PathBuf {
+    stages
+        .iter()
+        .find(|state| state.name == stage)
+        .map(|state| state.stage_dir.clone())
+        .unwrap_or_else(|| run_dir.join(stage))
 }
 
 /// What a scope verdict does to a stage: a read-only stage that completed and whose stray writes
@@ -266,13 +284,7 @@ impl Dispatcher {
 
     /// Directory of the stage in the vault, from the run state.
     pub fn stage_dir(&self, stage: &str) -> PathBuf {
-        self.store
-            .state()
-            .stages
-            .iter()
-            .find(|state| state.name == stage)
-            .map(|state| state.stage_dir.clone())
-            .unwrap_or_else(|| self.store.run_dir().join(stage))
+        stage_dir(&self.store.run_dir(), &self.store.state().stages, stage)
     }
 
     /// Runs the job: launch, wait, validate the reply, relaunch once to repair it, check the scope.
@@ -281,11 +293,7 @@ impl Dispatcher {
         let view = self.store.view();
         let external = view.request.agent_executor == AgentExecutor::External;
         let workspace = view.workspace;
-        let exempt = scope_guard::write_exemption(
-            &workspace,
-            &view.run_dir,
-            self.store.state().vault_root.as_deref(),
-        );
+        let exempt = self.store.write_exemption();
         let baseline = job
             .guard_scope
             .then(|| scope_guard::snapshot(&workspace, self.deps.git.as_ref(), exempt.as_deref()))
@@ -488,7 +496,7 @@ impl Dispatcher {
             .row(&job.label)
             .is_some_and(|row| row.resumed && row.attempts > 0);
         if resumed {
-            format!("{}{RESUME_HEADING}{RESUME_INSTRUCTION}", job.prompt)
+            with_resume_note(&job.prompt)
         } else {
             job.prompt.clone()
         }

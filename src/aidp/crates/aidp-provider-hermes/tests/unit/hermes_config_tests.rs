@@ -27,16 +27,15 @@ fn catalog_lists_providers_and_models_without_secrets() {
 
 #[test]
 fn model_map_resolves_model_and_effort() {
-    let map = parse_model_map(YAML);
+    let (map, default) = parse_model_map(YAML);
     assert_eq!(map[0].name, "lecture");
     assert_eq!(map[0].model.as_deref(), Some("auto"));
     assert_eq!(map[0].effort.as_deref(), Some("low"));
-    assert!(parse_default_map_option(YAML).is_none());
+    assert!(default.is_none());
     assert_eq!(
-        parse_default_map_option(
-            "delegation:\n  backends:\n    model_map:\n      default: lecture\n"
-        )
-        .as_deref(),
+        parse_model_map("delegation:\n  backends:\n    model_map:\n      default: lecture\n")
+            .1
+            .as_deref(),
         Some("lecture")
     );
 }

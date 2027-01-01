@@ -2,16 +2,17 @@
 //! its actions' placeholders take when a step's `with` leaves them out.
 
 use crate::models::constants::flow_facts::{
-    FACT_BODY, FACT_BRANCH, FACT_PR, FACT_PR_BODY, FACT_REPO, FACT_SHA, FACT_URL, GITHUB_URL_HOST,
-    OUTPUT_BRANCH, OUTPUT_PR_ACTION_FILE, OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, PR_FACTS,
-    PR_FILE_BRANCH_KEYS, PR_FILE_NESTED_KEY, PR_FILE_NUMBER_KEYS, PR_FILE_REPO_KEYS,
-    PR_FILE_SHA_KEYS, PR_FILE_URL_KEYS, PULL_URL_MARKER, REPO_SEPARATOR, STEP_BRANCH,
+    FACT_BODY, FACT_BRANCH, FACT_PR, FACT_PR_BODY, FACT_REPO, FACT_SHA, FACT_URL, OUTPUT_BRANCH,
+    OUTPUT_PR_ACTION_FILE, OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, PR_FACTS, PR_FILE_BRANCH_KEYS,
+    PR_FILE_NESTED_KEY, PR_FILE_NUMBER_KEYS, PR_FILE_REPO_KEYS, PR_FILE_SHA_KEYS, PR_FILE_URL_KEYS,
+    STEP_BRANCH,
 };
 use crate::models::constants::pr_status_keys::{KEY_HEAD, KEY_NUMBER, KEY_REPO, KEY_SHA, KEY_URL};
 use crate::models::flow_pull_request::FlowPullRequest;
 use crate::models::pr_artifact::PrArtifact;
 use crate::models::pr_status_source::PrStatusSource;
 use aidp_flows::{FlowState, StepState, OUTPUT_REPORT};
+use aidp_util::pr_reference::pr_reference;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -50,29 +51,16 @@ fn first_number(value: &Value, keys: &[&str]) -> Option<u64> {
     })
 }
 
-/// The number and `owner/name` a GitHub pull request URL names.
-fn from_pull_url(url: &str) -> (Option<u64>, Option<String>) {
-    let Some((head, tail)) = url.split_once(PULL_URL_MARKER) else {
-        return (None, None);
-    };
-    let number = tail
-        .split(|character: char| !character.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse().ok());
-    let repository = head
-        .split_once(GITHUB_URL_HOST)
-        .map(|(_, repository)| repository.trim_matches(REPO_SEPARATOR).to_string())
-        .filter(|repository| repository.contains(REPO_SEPARATOR));
-    (number, repository)
-}
-
 /// A `pr.json` read leniently: no schema governs it, so names, nesting and number types vary.
 pub fn parse_artifact(value: &Value) -> PrArtifact {
     let nested = value.get(PR_FILE_NESTED_KEY).filter(|pr| pr.is_object());
     let layers: Vec<&Value> = std::iter::once(value).chain(nested).collect();
     let text = |keys: &[&str]| layers.iter().find_map(|layer| first_text(layer, keys));
     let url = text(PR_FILE_URL_KEYS);
-    let (url_number, url_repository) = url.as_deref().map(from_pull_url).unwrap_or_default();
+    let (url_repository, url_number) = match url.as_deref().and_then(pr_reference) {
+        Some((repository, number)) => (repository.map(|slug| slug.to_string()), Some(number)),
+        None => (None, None),
+    };
     PrArtifact {
         number: layers
             .iter()

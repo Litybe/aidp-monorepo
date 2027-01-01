@@ -320,8 +320,9 @@ fn start_entry(
         kills: Arc::new(AtomicUsize::new(0)),
         pipes: Mutex::new(None),
     });
-    let provider = HermesProvider::new(runner.clone(), "hermes", "hermes", entry)
+    let mut provider = HermesProvider::new(runner.clone(), "hermes", "hermes", entry)
         .with_timeouts(timeouts.0, timeouts.1);
+    provider.cli.probe = |_, _, _| None;
     let result = provider.start(spec);
     Acp {
         result,
@@ -1281,4 +1282,27 @@ fn an_interrupt_during_the_handshake_ends_the_waiting_turn() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_server_with_no_command_is_refused() {
+    let configuration = McpConfiguration {
+        servers: vec![McpServerConfig {
+            name: "local".to_string(),
+            transport: McpTransport::Stdio,
+            url: None,
+            headers: BTreeMap::new(),
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        }],
+        environment: BTreeMap::new(),
+    };
+    let error = super::acp_servers(&configuration, &BTreeMap::new())
+        .err()
+        .expect("refused");
+    assert_eq!(
+        error.to_string(),
+        "invalid providers config: MCP server `local` has no command"
+    );
 }

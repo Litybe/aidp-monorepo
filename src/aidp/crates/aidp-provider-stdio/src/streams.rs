@@ -1,19 +1,23 @@
 //! The pipes and the exit of a provider's child process.
 
 use std::io::{BufRead, BufReader, Read};
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use aidp_agents::models::constants::child_process::INPUT_CLOSED_MESSAGE;
 use aidp_agents::redact::redact_text;
-use aidp_core::bounded_process::run_bounded;
+use aidp_agents::AgentError;
+use aidp_core::bounded_process::{run_bounded, BoundedOutput};
 use aidp_util::text;
 
 use crate::models::constants::child_process::{
-    PUMP_POLL, STDERR_LINE_BYTES, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
+    EXIT_GRACE, PUMP_POLL, STDERR_LINE_BYTES, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };
+use crate::models::enums::usage_error::UsageError;
 
 /// Keeps the end of the child's stderr, draining it so the child never blocks on it.
 pub fn collect_stderr(
@@ -109,6 +113,47 @@ pub fn read_lines(stdout: Box<dyn Read + Send>, lines: mpsc::Sender<Vec<u8>>) {
     });
 }
 
+/// Hands `on_poll` each line, then `None` and whether the child exited on each silent poll, until
+/// stdout ends, the child has been gone for the grace period (`None`), or `on_poll` breaks.
+pub fn read_until_end<T>(
+    lines: &mpsc::Receiver<Vec<u8>>,
+    mut child_exited: impl FnMut() -> bool,
+    mut on_poll: impl FnMut(Option<&[u8]>, bool) -> ControlFlow<T>,
+) -> Option<T> {
+    let mut exited_at: Option<Instant> = None;
+    loop {
+        let step = match lines.recv_timeout(PUMP_POLL) {
+            Ok(bytes) => on_poll(Some(&bytes), exited_at.is_some()),
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {
+                if exited_at.is_none() && child_exited() {
+                    exited_at = Some(Instant::now());
+                }
+                if exited_at.is_some_and(|at| at.elapsed() >= EXIT_GRACE) {
+                    while let Ok(bytes) = lines.try_recv() {
+                        if let ControlFlow::Break(value) = on_poll(Some(&bytes), true) {
+                            return Some(value);
+                        }
+                    }
+                    return None;
+                }
+                on_poll(None, exited_at.is_some())
+            }
+        };
+        if let ControlFlow::Break(value) = step {
+            return Some(value);
+        }
+    }
+}
+
+/// The error of a write to an agent whose input is closed.
+pub fn closed_input() -> AgentError {
+    AgentError::Io(std::io::Error::new(
+        std::io::ErrorKind::BrokenPipe,
+        INPUT_CLOSED_MESSAGE,
+    ))
+}
+
 /// What `program args` prints with `env`; none when it cannot start or outlasts `timeout`.
 pub fn run_listing(
     program: &Path,
@@ -122,6 +167,31 @@ pub fn run_listing(
         .envs(env.iter().map(|(name, value)| (name, value)));
     let output = run_bounded(&mut command, timeout).ok()?;
     (!output.timed_out()).then(|| output.stdout_text())
+}
+
+/// The stdout of `program args` run with `env` that exited with success within `timeout`.
+pub fn run_usage(
+    program: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Result<String, UsageError> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(env.iter().map(|(name, value)| (name, value)));
+    usage_end(run_bounded(&mut command, timeout).map_err(UsageError::Launch)?)
+}
+
+fn usage_end(output: BoundedOutput) -> Result<String, UsageError> {
+    let stdout = output.stdout_text();
+    if output.timed_out() {
+        return Err(UsageError::TimedOut { stdout });
+    }
+    if !output.success() {
+        return Err(UsageError::Failed { stdout });
+    }
+    Ok(stdout)
 }
 
 /// What the collector gathered, or nothing when a process left behind still holds the pipe after `grace`.

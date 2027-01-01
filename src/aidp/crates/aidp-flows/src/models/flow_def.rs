@@ -31,6 +31,20 @@ pub struct FlowDef {
 }
 
 impl FlowDef {
+    /// Every step of the flow and of its blocks, loop bodies included, in no particular order.
+    pub fn all_steps(&self) -> impl Iterator<Item = &Step> {
+        let mut pending: Vec<&Step> = self
+            .steps
+            .iter()
+            .chain(self.blocks.values().flatten())
+            .collect();
+        std::iter::from_fn(move || {
+            let step = pending.pop()?;
+            pending.extend(&step.body);
+            Some(step)
+        })
+    }
+
     /// Parses a definition from YAML text.
     pub fn from_yaml(text: &str) -> Result<FlowDef, FlowError> {
         serde_yaml::from_str(text).map_err(|error| FlowError::Definition(error.to_string()))

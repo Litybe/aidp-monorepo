@@ -24,6 +24,7 @@ use crate::models::session_run::SessionRun;
 use crate::models::task_outcome::TaskOutcome;
 use crate::models::task_worktree::TaskWorktree;
 use crate::models::task_write_baseline::TaskWriteBaseline;
+use aidp_core::exec_plan::refs::parse_stage_signal;
 use aidp_core::exec_plan::{
     compile_exec_plan, ContractFlag, FanoutItems, PassEnd, SkipReason, StageSpec, Step,
 };
@@ -34,12 +35,13 @@ use aidp_core::models::enums::{AgentRole, ItemFailurePolicy};
 use aidp_core::pipeline::{self, Pipeline, Settings};
 use aidp_core::plan::{self, Schedule, ScheduledTask, Serialization, TaskStatus};
 use aidp_core::process_runner::ProcessRunner;
+use aidp_core::run::row::{is_row_of, row_name, split_row};
 use aidp_core::run::EnvelopeStatus;
 use aidp_core::workflow_emit::DiskPlanSource;
 use aidp_util::sync::{lock, recover};
 use serde_json::Value;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{error, info, warn};
@@ -50,12 +52,9 @@ const MERGE_OUT_REJECTED: &str = "merge output must stay inside the stage direct
 const GATE_POLL: Duration = Duration::from_millis(500);
 const MAX_COMPILE_PASSES: usize = 64;
 const WILDCARD_GATE: &str = "*";
-const ROW_SEPARATOR: char = '#';
 const TASKS_DIR: &str = "tasks";
 const SHARDS_DIR: &str = "shards";
 const SHARD_PREFIX: &str = "shard-";
-const FANOUT_REF_PREFIX: &str = "stages.";
-const FANOUT_SIGNALS_MARKER: &str = ".signals.";
 const FINDINGS_OUTPUT: &str = "findings";
 const LABEL_SEPARATOR: &str = ", ";
 const REPLY_OVERRIDE_HEADING: &str = "\n\n## Reply location\n\n";
@@ -159,11 +158,6 @@ pub fn shard_labels(items: Vec<String>, max: u32, fold: bool) -> Vec<Vec<String>
         }
     }
     shards
-}
-
-/// The `<stage>#<id>` row name of a plan task, shard or other sub-session.
-pub fn row_name(stage: &str, id: &str) -> String {
-    format!("{stage}{ROW_SEPARATOR}{id}")
 }
 
 fn skip_reason_text(reason: SkipReason) -> &'static str {
@@ -312,6 +306,42 @@ fn outcome_of(status: RunStatus, tokens: Option<u64>) -> TaskOutcome {
 /// Concurrency cap of a plan stage: the stage's `max`, bounded by `settings.max_parallel`.
 pub fn plan_cap(stage_max: u32, settings_cap: usize) -> usize {
     (stage_max.max(1) as usize).min(settings_cap.max(1))
+}
+
+/// Runs `run` on `items`, `cap` at once, in order; past the first `cap`, none starts after a result
+/// `stops` accepts. The results keep the item order, the items never started left out.
+pub fn run_bounded<T: Sync>(
+    items: &[T],
+    cap: usize,
+    what: &'static str,
+    stops: &(dyn Fn(&anyhow::Result<RunStatus>) -> bool + Sync),
+    run: &(dyn Fn(&T) -> anyhow::Result<RunStatus> + Sync),
+) -> Vec<anyhow::Result<RunStatus>> {
+    let next = AtomicUsize::new(0);
+    let stopped = AtomicBool::new(false);
+    let results: Mutex<Vec<(usize, anyhow::Result<RunStatus>)>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..cap.max(1).min(items.len()) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                if index >= cap.max(1) && stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Some(item) = items.get(index) else {
+                    break;
+                };
+                let result = crate::threads::guarded(what, || run(item))
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("a {what} thread panicked")));
+                if stops(&result) {
+                    stopped.store(true, Ordering::SeqCst);
+                }
+                lock(&results).push((index, result));
+            });
+        }
+    });
+    let mut collected = recover(results.into_inner());
+    collected.sort_by_key(|(index, _)| *index);
+    collected.into_iter().map(|(_, result)| result).collect()
 }
 
 /// Runs `tasks` on at most `slots.cap()` threads, each started once its dependencies succeeded.
@@ -854,15 +884,20 @@ impl RunExec {
         }
     }
 
-    /// Runs one plain stage: condition, gate, session, reply, pause rules.
-    fn exec_stage(&self, spec: &StageSpec, parallel: bool) -> anyhow::Result<RunStatus> {
+    /// The checks before a stage starts; `Some` is the status that stands in for running it.
+    fn enter_stage(&self, spec: &StageSpec) -> anyhow::Result<Option<RunStatus>> {
         if let Some(status) = self.already_settled(&spec.name)? {
-            return Ok(status);
+            return Ok(Some(status));
         }
         if self.skipped_by_condition(spec)? {
-            return Ok(RunStatus::Running);
+            return Ok(Some(RunStatus::Running));
         }
-        if let Some(status) = self.cross_gate(spec)? {
+        self.cross_gate(spec)
+    }
+
+    /// Runs one plain stage: condition, gate, session, reply, pause rules.
+    fn exec_stage(&self, spec: &StageSpec, parallel: bool) -> anyhow::Result<RunStatus> {
+        if let Some(status) = self.enter_stage(spec)? {
             return Ok(status);
         }
         self.store.begin(&spec.name)?;
@@ -1033,31 +1068,18 @@ impl RunExec {
 
     /// Runs adjacent independent stages, at most `max_parallel` at once.
     fn exec_parallel(&self, stages: &[StageSpec]) -> anyhow::Result<RunStatus> {
-        let cap = max_parallel(&self.pipe.settings);
         let mut outcome = RunStatus::Running;
-        for chunk in stages.chunks(cap) {
-            let results: Vec<anyhow::Result<RunStatus>> = std::thread::scope(|scope| {
-                let handles: Vec<_> = chunk
-                    .iter()
-                    .map(|spec| scope.spawn(move || self.exec_stage(spec, true)))
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| {
-                        handle
-                            .join()
-                            .unwrap_or_else(|_| Err(anyhow::anyhow!("a stage thread panicked")))
-                    })
-                    .collect()
-            });
-            for result in results {
-                let status = result?;
-                if outcome == RunStatus::Running {
-                    outcome = status;
-                }
-            }
-            if outcome != RunStatus::Running {
-                break;
+        let results = run_bounded(
+            stages,
+            max_parallel(&self.pipe.settings),
+            "stage",
+            &|result| !matches!(result, Ok(RunStatus::Running)),
+            &|spec| self.exec_stage(spec, true),
+        );
+        for result in results {
+            let status = result?;
+            if outcome == RunStatus::Running {
+                outcome = status;
             }
         }
         Ok(outcome)
@@ -1162,11 +1184,7 @@ impl RunExec {
             .stages
             .into_iter()
             .map(|row| row.name)
-            .filter(|row| {
-                names
-                    .iter()
-                    .any(|name| row == name || row.starts_with(&format!("{name}{ROW_SEPARATOR}")))
-            })
+            .filter(|row| names.iter().any(|name| is_row_of(row, name)))
             .collect()
     }
 
@@ -1174,15 +1192,12 @@ impl RunExec {
         match items {
             FanoutItems::Static(labels) => labels.clone(),
             FanoutItems::FromSignal(reference) => {
-                let parsed = reference
-                    .strip_prefix(FANOUT_REF_PREFIX)
-                    .and_then(|rest| rest.split_once(FANOUT_SIGNALS_MARKER));
-                let Some((stage, property)) = parsed else {
+                let Some((stage, property)) = parse_stage_signal(reference) else {
                     return Vec::new();
                 };
                 self.store
-                    .signals(stage)
-                    .and_then(|signals| signals.get(property).cloned())
+                    .signals(&stage)
+                    .and_then(|signals| signals.get(&property).cloned())
                     .and_then(|value| value.as_array().cloned())
                     .map(|list| list.iter().map(value_label).collect())
                     .unwrap_or_default()
@@ -1198,13 +1213,7 @@ impl RunExec {
         fold: bool,
         merge_hint: Option<&str>,
     ) -> anyhow::Result<RunStatus> {
-        if let Some(status) = self.already_settled(&spec.name)? {
-            return Ok(status);
-        }
-        if self.skipped_by_condition(spec)? {
-            return Ok(RunStatus::Running);
-        }
-        if let Some(status) = self.cross_gate(spec)? {
+        if let Some(status) = self.enter_stage(spec)? {
             return Ok(status);
         }
         let shards = shard_labels(self.fanout_labels(items), max, fold);
@@ -1233,36 +1242,27 @@ impl RunExec {
                 format!("a shard of `{}` failed", spec.name),
             );
         }
-        let cap = max_parallel(&self.pipe.settings);
-        for chunk in pending.chunks(cap) {
-            let results: Vec<anyhow::Result<RunStatus>> = std::thread::scope(|scope| {
-                let handles: Vec<_> = chunk
-                    .iter()
-                    .map(|(index, labels)| {
-                        let (stage_dir, base) = (&stage_dir, &base);
-                        scope.spawn(move || self.run_shard(spec, *index, labels, stage_dir, base))
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| {
-                        handle
-                            .join()
-                            .unwrap_or_else(|_| Err(anyhow::anyhow!("a shard thread panicked")))
-                    })
-                    .collect()
-            });
-            for result in results {
-                let status = result?;
-                if status == RunStatus::Cancelled {
-                    return Ok(status);
-                }
-                if status != RunStatus::Running && policy == ItemFailurePolicy::Pause {
-                    return self.halt(
-                        RunStatus::Paused,
-                        format!("a shard of `{}` failed", spec.name),
-                    );
-                }
+        let results = run_bounded(
+            &pending,
+            max_parallel(&self.pipe.settings),
+            "shard",
+            &|result| match result {
+                Ok(RunStatus::Running) => false,
+                Ok(RunStatus::Cancelled) | Err(_) => true,
+                Ok(_) => policy == ItemFailurePolicy::Pause,
+            },
+            &|(index, labels)| self.run_shard(spec, *index, labels, &stage_dir, &base),
+        );
+        for result in results {
+            let status = result?;
+            if status == RunStatus::Cancelled {
+                return Ok(status);
+            }
+            if status != RunStatus::Running && policy == ItemFailurePolicy::Pause {
+                return self.halt(
+                    RunStatus::Paused,
+                    format!("a shard of `{}` failed", spec.name),
+                );
             }
         }
         let digest = self.shard_digest(spec, &stage_dir);
@@ -1353,12 +1353,9 @@ impl RunExec {
             .view()
             .stages
             .iter()
-            .filter(|row| {
-                row.name
-                    .starts_with(&format!("{}{ROW_SEPARATOR}{SHARD_PREFIX}", spec.name))
-            })
+            .filter(|row| row.name.starts_with(&row_name(&spec.name, SHARD_PREFIX)))
             .map(|row| {
-                let id = row.name.rsplit(ROW_SEPARATOR).next().unwrap_or_default();
+                let id = split_row(&row.name).map_or("", |(_, id)| id);
                 let dir = stage_dir.join(SHARDS_DIR).join(id);
                 self.digest_line(&row.name, row.status, &dir, spec)
             })
@@ -1417,13 +1414,7 @@ impl RunExec {
         kinds: &[String],
         merge_hint: Option<&str>,
     ) -> anyhow::Result<RunStatus> {
-        if let Some(status) = self.already_settled(&spec.name)? {
-            return Ok(status);
-        }
-        if self.skipped_by_condition(spec)? {
-            return Ok(RunStatus::Running);
-        }
-        if let Some(status) = self.cross_gate(spec)? {
+        if let Some(status) = self.enter_stage(spec)? {
             return Ok(status);
         }
         let document = plan::load(Path::new(plan_path))?;
@@ -1446,11 +1437,7 @@ impl RunExec {
         let alone = schedule.tasks.len() == 1;
         let view = self.store.view();
         let workspace = view.workspace;
-        let exempt = scope_guard::write_exemption(
-            &workspace,
-            &view.run_dir,
-            self.store.state().vault_root.as_deref(),
-        );
+        let exempt = self.store.write_exemption();
         let stage_baseline = scope_guard::capture_task_baseline(
             &workspace,
             self.deps.runner.as_ref(),
@@ -1629,11 +1616,7 @@ impl RunExec {
             .mark_task(&spec.name, id, TaskStatus::Pending, None)?;
         let view = self.store.view();
         let workspace = view.workspace;
-        let exempt = scope_guard::write_exemption(
-            &workspace,
-            &view.run_dir,
-            self.store.state().vault_root.as_deref(),
-        );
+        let exempt = self.store.write_exemption();
         let mut isolated = None;
         if let Some(setup) = isolation {
             let prepared = {

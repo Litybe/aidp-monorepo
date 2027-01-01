@@ -113,3 +113,15 @@ fn tracking_open_subagents_counts_tasks_and_delegates_without_window() {
     assert_eq!(open.values().sum::<usize>(), 0);
     assert!(!track_open_subagent(&mut open, &json!({"kind": "error"})));
 }
+
+#[test]
+fn a_turn_end_or_an_error_closes_the_sub_agents_in_the_activity_view() {
+    for kind in ["turn_end", "error"] {
+        let events = [
+            tool_use("t1", "Task", json!({})),
+            tool_use("d1", "delegate_task", json!({"tasks": [{"goal": "A"}]})),
+            json!({"kind": kind}),
+        ];
+        assert_eq!(activity_from_events(&events).total, 0, "{kind}");
+    }
+}

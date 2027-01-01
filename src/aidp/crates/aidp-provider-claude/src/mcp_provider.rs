@@ -34,7 +34,7 @@ pub(crate) fn claude_configuration(
     let json = serde_json::to_string(
         &crate::models::claude_mcp_configuration::ClaudeMcpConfiguration { servers },
     )
-    .map_err(|_| AgentError::Config(CONFIGURATION_ERROR.to_string()))?;
+    .map_err(|error| AgentError::Config(format!("{CONFIGURATION_ERROR}: {error}")))?;
     Ok((json, environment))
 }
 

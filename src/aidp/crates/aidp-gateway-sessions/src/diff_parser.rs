@@ -1,10 +1,9 @@
 //! Pure unified-diff parser producing structured hunks and lines.
 
 use aidp_api_types::{DiffHunk, DiffLine, DiffLineKind};
+use aidp_core::hunk_header;
+use aidp_core::models::constants::hunk_header::{HUNK_END, HUNK_PREFIX};
 
-const HUNK_PREFIX: &str = "@@ -";
-const HUNK_END: &str = " @@";
-const HUNK_RIGHT_SEP: &str = " +";
 const NO_NEWLINE_PREFIX: char = '\\';
 const BINARY_EXTENSIONS: &[&str] = &[
     "png", "gif", "webp", "jpg", "jpeg", "aseprite", "ase", "psd", "ogg", "wav", "mp3", "mp4",
@@ -37,9 +36,11 @@ fn parse_range(raw: &str) -> Option<(u32, u32)> {
 
 /// Parses `@@ -old[,count] +new[,count] @@...` into `(old_start, old_count, new_start, new_count)`.
 pub fn parse_hunk_header(header: &str) -> Option<(u32, u32, u32, u32)> {
-    let rest = header.strip_prefix(HUNK_PREFIX)?;
-    let end = rest.find(HUNK_END)?;
-    let (left, right) = rest[..end].split_once(HUNK_RIGHT_SEP)?;
+    header
+        .strip_prefix(HUNK_PREFIX)?
+        .contains(HUNK_END)
+        .then_some(())?;
+    let (left, right) = hunk_header::ranges(header)?;
     let (old_start, old_count) = parse_range(left)?;
     let (new_start, new_count) = parse_range(right)?;
     Some((old_start, old_count, new_start, new_count))

@@ -350,19 +350,7 @@ fn resolve_value(v: &serde_yaml::Value, ctx: &EvalCtx) -> String {
 /// `{{ ... }}` substitution delegating each token to the shared expression engine.
 /// Unknown refs pass through unchanged so authoring mistakes stay visible.
 fn substitute(s: &str, ctx: &EvalCtx) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find("{{") {
-        let Some(end) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let expr = rest[start + 2..start + 2 + end].trim();
-        out.push_str(&expr::render_token(expr, ctx));
-        rest = &rest[start + 2 + end + 2..];
-    }
-    out.push_str(rest);
-    out
+    expr::rewrite_spans(s, |token| Some(expr::render_token(token, ctx)))
 }
 
 /// The contract for a stage that WRITES the knowledge base, specialised per layer.

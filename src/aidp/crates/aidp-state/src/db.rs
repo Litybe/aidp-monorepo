@@ -6,6 +6,7 @@ use crate::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use crate::paths::db_path;
 use crate::plain_migration::migrate_plain_paths;
 use crate::session_paths_migration::migrate_session_paths;
+use crate::wal::enable_wal;
 use aidp_util::paths::plain_path;
 use aidp_util::sync::{lock, recover};
 use anyhow::Context;
@@ -15,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::new();
 
@@ -30,6 +31,20 @@ fn register_functions(connection: &Connection) -> rusqlite::Result<()> {
             Ok(text.map(|text| text.to_lowercase()))
         },
     )
+}
+
+/// The settings every connection gets; a throwaway database never waits for the disk.
+fn apply_pragmas(connection: &Connection, throwaway: bool) -> rusqlite::Result<()> {
+    let sync_level = if throwaway {
+        SYNCHRONOUS_OFF
+    } else {
+        SYNCHRONOUS_NORMAL
+    };
+    connection.pragma_update(None, PRAGMA_SYNCHRONOUS, sync_level)?;
+    connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
+    connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
+    connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
+    connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)
 }
 
 /// Handle on the state database; file-backed reads use pooled read-only connections under WAL.
@@ -106,14 +121,8 @@ impl StateDb {
         if throwaway {
             connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_OFF)?;
         }
-        Self::enable_wal(&connection)?;
-        if !throwaway {
-            connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_NORMAL)?;
-        }
-        connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
-        connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
-        connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
-        connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
+        enable_wal(&connection, Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        apply_pragmas(&connection, throwaway)?;
         register_functions(&connection)?;
         migrate(&mut connection)?;
         migrate_plain_paths(&mut connection)?;
@@ -129,23 +138,6 @@ impl StateDb {
             reads: AtomicU64::new(0),
             writes: AtomicU64::new(0),
         })
-    }
-
-    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
-    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
-    fn enable_wal(connection: &Connection) -> anyhow::Result<()> {
-        let deadline = Instant::now() + Duration::from_millis(BUSY_TIMEOUT_MS);
-        loop {
-            match connection.pragma_update(None, PRAGMA_JOURNAL_MODE, JOURNAL_MODE_WAL) {
-                Err(rusqlite::Error::SqliteFailure(error, _))
-                    if error.code == rusqlite::ErrorCode::DatabaseBusy
-                        && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(WAL_RETRY_SLEEP_MS));
-                }
-                other => return Ok(other?),
-            }
-        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -220,16 +212,7 @@ impl StateDb {
         let connection = Connection::open_with_flags(path, flags)
             .with_context(|| format!("opening a read connection on {}", path.display()))?;
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        let sync_level = if self.throwaway {
-            SYNCHRONOUS_OFF
-        } else {
-            SYNCHRONOUS_NORMAL
-        };
-        connection.pragma_update(None, PRAGMA_SYNCHRONOUS, sync_level)?;
-        connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
-        connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
-        connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
-        connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
+        apply_pragmas(&connection, self.throwaway)?;
         connection.pragma_update(None, PRAGMA_QUERY_ONLY, true)?;
         register_functions(&connection)?;
         #[cfg(feature = "statement-trace")]

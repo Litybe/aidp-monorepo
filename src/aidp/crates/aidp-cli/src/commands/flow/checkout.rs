@@ -9,6 +9,7 @@ use super::{
 use crate::models::constants::flow_git::*;
 use aidp_core::ExitStatus;
 use aidp_gateway::native_runs::scope_guard::{is_unity_editor_owned, is_unity_project};
+use aidp_unity::models::constants::project::UNITY_PROJECT_MARKER;
 use aidp_util::paths::path_key;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -30,7 +31,6 @@ const GIT_FORCE_FLAG: &str = "--force";
 const GIT_UPDATE_INDEX: &str = "update-index";
 const SKIP_WORKTREE: &str = "--skip-worktree";
 const NO_SKIP_WORKTREE: &str = "--no-skip-worktree";
-const EDITOR_VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
 const GIT_FF_ONLY: &str = "--ff-only";
 const GIT_MERGE: &str = "merge";
 const FILES_SHOWN: usize = 20;
@@ -168,7 +168,9 @@ fn switch_with(ctx: &Ctx, workspace: &Path, args: &[&str], force: bool) -> anyho
         ));
     }
     for meta in metas {
-        let _ = std::fs::remove_file(workspace.join(meta));
+        if let Err(error) = std::fs::remove_file(workspace.join(&meta)) {
+            tracing::warn!(%meta, %error, "cannot remove the untracked meta file");
+        }
     }
     git_stdout(ctx, workspace, args).map(|_| ())
 }
@@ -226,23 +228,38 @@ fn keeping_editor_version<T>(
         return body();
     }
     let workspace = ctx.workspace();
-    let file = workspace.join(EDITOR_VERSION_FILE);
-    let saved = std::fs::read(&file).ok();
-    let _ = git_output(
-        ctx,
-        &workspace,
-        &[GIT_UPDATE_INDEX, NO_SKIP_WORKTREE, EDITOR_VERSION_FILE],
-    );
+    let file = workspace.join(UNITY_PROJECT_MARKER);
+    let saved = match std::fs::read(&file) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(editor_version_error("read", &file, &error)),
+    };
+    mark_editor_version(ctx, &workspace, NO_SKIP_WORKTREE);
     let result = body();
-    if let Some(bytes) = saved {
-        let _ = std::fs::write(&file, bytes);
-        let _ = git_output(
-            ctx,
-            &workspace,
-            &[GIT_UPDATE_INDEX, SKIP_WORKTREE, EDITOR_VERSION_FILE],
-        );
+    let Some(bytes) = saved else {
+        return result;
+    };
+    if let Err(error) = std::fs::write(&file, bytes) {
+        tracing::warn!(file = %file.display(), %error, "editor version not restored");
+        return result.and(Err(editor_version_error("restore", &file, &error)));
     }
+    mark_editor_version(ctx, &workspace, SKIP_WORKTREE);
     result
+}
+
+fn editor_version_error(action: &str, file: &Path, error: &std::io::Error) -> anyhow::Error {
+    typed(
+        ExitStatus::Internal,
+        format!("cannot {action} {}: {error}", file.display()),
+    )
+}
+
+/// Sets `flag` on the editor version file in the index; a refusal is only logged.
+fn mark_editor_version(ctx: &Ctx, workspace: &Path, flag: &str) {
+    let args = [GIT_UPDATE_INDEX, flag, UNITY_PROJECT_MARKER];
+    if let Err(error) = git_stdout(ctx, workspace, &args) {
+        tracing::warn!(%flag, %error, "cannot mark the editor version file");
+    }
 }
 
 /// Brings the checked-out `branch` to `origin/<branch>`: a fast-forward, else a hard reset in a
@@ -364,22 +381,34 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
     }
     git_stdout(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE, &branch])?;
     let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
-    let base_ref = format!("{EXCLUDE_MARK}{ORIGIN_REMOTE}/{base}");
-    let emails = git_stdout(
-        ctx,
-        &workspace,
-        &[GIT_LOG, &remote_ref, &base_ref, GIT_AUTHOR_EMAIL_FORMAT],
-    )?;
-    let own_email = git_stdout(ctx, &workspace, &[GIT_CONFIG, GIT_USER_EMAIL])?;
-    let foreign = foreign_authors(&emails, &own_email);
-    if !foreign.is_empty() {
-        return Err(typed(
-            ExitStatus::NegativeVerdict,
-            format!("{remote_ref} carries commits from {}", foreign.join(", ")),
-        ));
-    }
+    let base_ref = format!("{ORIGIN_REMOTE}/{base}");
+    refuse_foreign_commits(ctx, &workspace, &remote_ref, &base_ref)?;
     switch_with(ctx, &workspace, &[GIT_SWITCH, &branch], force)?;
     switched(&branch, &base, false)
+}
+
+/// Refuses `remote_ref` when a commit of it outside `base_ref` has another author.
+pub(super) fn refuse_foreign_commits(
+    ctx: &Ctx,
+    workspace: &Path,
+    remote_ref: &str,
+    base_ref: &str,
+) -> anyhow::Result<()> {
+    let excluded_base = format!("{EXCLUDE_MARK}{base_ref}");
+    let emails = git_stdout(
+        ctx,
+        workspace,
+        &[GIT_LOG, remote_ref, &excluded_base, GIT_AUTHOR_EMAIL_FORMAT],
+    )?;
+    let own_email = git_stdout(ctx, workspace, &[GIT_CONFIG, GIT_USER_EMAIL])?;
+    let foreign = foreign_authors(&emails, &own_email);
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    Err(typed(
+        ExitStatus::NegativeVerdict,
+        format!("{remote_ref} carries commits from {}", foreign.join(", ")),
+    ))
 }
 
 /// Gives the main checkout back to the base branch when it is clean. Otherwise it stays as it is

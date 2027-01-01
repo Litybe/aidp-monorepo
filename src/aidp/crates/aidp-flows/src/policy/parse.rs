@@ -48,6 +48,17 @@ fn check_keys(map: &Mapping, allowed: &[&str], at: &str) -> Result<(), PolicyErr
     Ok(())
 }
 
+fn missing(key: &str, at: &str) -> PolicyError {
+    PolicyError::Missing {
+        at: at.to_string(),
+        key: key.to_string(),
+    }
+}
+
+fn required<'a>(map: &'a Mapping, key: &str, at: &str) -> Result<&'a Value, PolicyError> {
+    map.get(key).ok_or_else(|| missing(key, at))
+}
+
 fn has_any(map: &Mapping, keys: &[&str]) -> bool {
     keys.iter().any(|key| map.contains_key(*key))
 }
@@ -142,13 +153,7 @@ fn seat_set(value: &Value, at: &str) -> Result<SeatSet, PolicyError> {
         .and_then(Value::as_u64)
         .filter(|count| (1..=MAX_SEATS).contains(count))
         .ok_or_else(|| invalid(at, format!("`count` is a number from 1 to {MAX_SEATS}")))?;
-    let from = map
-        .get(KEY_FROM)
-        .ok_or_else(|| PolicyError::Missing {
-            at: at.to_string(),
-            key: KEY_FROM.to_string(),
-        })
-        .and_then(|from| text_list(from, at))?;
+    let from = text_list(required(map, KEY_FROM, at)?, at)?;
     if from.iter().all(|item| item.starts_with(NEGATION_PREFIX)) {
         return Err(invalid(at, "`from` needs one entry with no `!`"));
     }
@@ -241,10 +246,7 @@ fn policy_override(value: &Value, at: &str) -> Result<PolicyOverride, PolicyErro
             "an override needs one of verdict, reuse, findings",
         ));
     }
-    let found = map.get(KEY_IF).ok_or_else(|| PolicyError::Missing {
-        at: at.to_string(),
-        key: KEY_IF.to_string(),
-    })?;
+    let found = required(&map, KEY_IF, at)?;
     Ok(PolicyOverride {
         condition: condition(found, at)?,
         verdict: optional_verdict(&map, at)?,
@@ -252,11 +254,7 @@ fn policy_override(value: &Value, at: &str) -> Result<PolicyOverride, PolicyErro
 }
 
 fn paths(map: &Mapping, at: &str) -> Result<Vec<String>, PolicyError> {
-    let found = map.get(KEY_PATHS).ok_or_else(|| PolicyError::Missing {
-        at: at.to_string(),
-        key: KEY_PATHS.to_string(),
-    })?;
-    let patterns = text_list(found, at)?;
+    let patterns = text_list(required(map, KEY_PATHS, at)?, at)?;
     if patterns
         .iter()
         .all(|pattern| pattern.starts_with(NEGATION_PREFIX))
@@ -292,13 +290,7 @@ fn rule(
             "a rule needs one of verdict, advisory, findings, reuse",
         ));
     }
-    let purpose = map
-        .get(KEY_PURPOSE)
-        .ok_or_else(|| PolicyError::Missing {
-            at: at.to_string(),
-            key: KEY_PURPOSE.to_string(),
-        })
-        .and_then(|found| text(found, at))?;
+    let purpose = text(required(&map, KEY_PURPOSE, at)?, at)?;
     let overrides = match map.get(KEY_OVERRIDE) {
         None => Vec::new(),
         Some(found) => found
@@ -347,10 +339,7 @@ fn ai_reviewer(map: &Mapping) -> Result<AiReviewer, PolicyError> {
     let block = mapping(found, KEY_AI_REVIEWER)?;
     check_keys(block, &AI_REVIEWER_KEYS, KEY_AI_REVIEWER)?;
     let at = format!("{KEY_AI_REVIEWER}.{KEY_LOGINS}");
-    let raw = block.get(KEY_LOGINS).ok_or_else(|| PolicyError::Missing {
-        at: KEY_AI_REVIEWER.to_string(),
-        key: KEY_LOGINS.to_string(),
-    })?;
+    let raw = required(block, KEY_LOGINS, KEY_AI_REVIEWER)?;
     let mut logins: Vec<String> = Vec::new();
     for item in text_list(raw, &at)? {
         let login = PolicyAccount::new(&item, false).login;
@@ -403,10 +392,7 @@ pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
         .get(KEY_RULES)
         .and_then(Value::as_sequence)
         .filter(|rules| !rules.is_empty())
-        .ok_or_else(|| PolicyError::Missing {
-            at: ROOT.to_string(),
-            key: KEY_RULES.to_string(),
-        })?
+        .ok_or_else(|| missing(KEY_RULES, ROOT))?
         .iter()
         .enumerate()
         .map(|(index, entry)| rule(entry, locals, file_mode, &format!("{KEY_RULES}[{index}]")))

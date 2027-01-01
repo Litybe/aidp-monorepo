@@ -3,36 +3,53 @@
 
 use std::collections::HashMap;
 
-use aidp_agents::{AgentAnswer, AgentEvent, AgentTask, AgentTaskStatus, TokenUsage};
+use aidp_agents::{AgentAnswer, AgentEvent, AgentTask, TokenUsage};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::lenient::read;
+use crate::models::acp_answer_schema::AcpAnswerSchema;
+use crate::models::acp_chunk::AcpChunk;
+use crate::models::acp_clarify_card::AcpClarifyCard;
+use crate::models::acp_clarify_item::AcpClarifyItem;
+use crate::models::acp_config_option::AcpConfigOption;
+use crate::models::acp_permission_option::AcpPermissionOption;
+use crate::models::acp_plan_entry::AcpPlanEntry;
+use crate::models::acp_prompt_result::AcpPromptResult;
+use crate::models::acp_request_params::AcpRequestParams;
+use crate::models::acp_session_result::AcpSessionResult;
+use crate::models::acp_tool_call::AcpToolCall;
+use crate::models::acp_usage::AcpUsage;
 use crate::models::constants::hermes_acp::{
     ANSI_ESCAPE, CLARIFY_PREFIX, CLARIFY_TOOL, CONTENT_SEPARATOR, CUSTOM_PROVIDER_PREFIX,
-    DELEGATE_TOOL, EDIT_APPROVAL_PREFIX, JOINED_NOTICE, KEY_ANSWER, KEY_AVAILABLE_COMMANDS,
-    KEY_CACHED_READ_TOKENS, KEY_CHOICES, KEY_CONFIG_OPTIONS, KEY_CURRENT_MODE_ID,
-    KEY_CURRENT_VALUE, KEY_ENUM, KEY_INPUT_TOKENS, KEY_ITEMS, KEY_MESSAGE, KEY_MESSAGE_ID,
-    KEY_MULTI_SELECT, KEY_OPTIONS, KEY_OPTION_ID, KEY_OUTPUT_TOKENS, KEY_PROPERTIES, KEY_QUESTION,
-    KEY_QUESTIONS, KEY_REQUESTED_SCHEMA, KEY_REVIEW_SUMMARY, KEY_SESSION_ID, KEY_SESSION_UPDATE,
-    KEY_STOP_REASON, KEY_TOOL_CALL, KEY_TOOL_CALL_ID, KEY_TOTAL_TOKENS, KEY_TYPE, KEY_VALUE,
-    METHOD_ELICITATION, METHOD_REQUEST_PERMISSION, METHOD_SESSION_LOAD, METHOD_SESSION_NEW,
-    METHOD_SESSION_PROMPT, METHOD_SESSION_UPDATE, MODEL_OPTION_ID, MODEL_PROVIDER_JOINER,
-    MULTI_SELECT_SEPARATOR, NOTICE_MODE, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE,
-    OPTION_KIND_ALLOW_PREFIX, OPTION_KIND_REJECT_PREFIX, OPTION_REJECT_ONCE, OPTION_SKIP,
+    DELEGATE_TOOL, EDIT_APPROVAL_PREFIX, JOINED_NOTICE, METHOD_ELICITATION,
+    METHOD_REQUEST_PERMISSION, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
+    METHOD_SESSION_UPDATE, MODEL_OPTION_ID, MODEL_PROVIDER_JOINER, MULTI_SELECT_SEPARATOR,
+    NOTICE_MODE, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE, OPTION_REJECT_ONCE, OPTION_SKIP,
     PROVIDER_SEPARATOR, QUEUED_NOTICE_PREFIX, RECOMMENDED_SUFFIX, REVIEW_MARKER, REVIEW_TOOL,
-    SKILL_LOADING_PREFIX, SKILL_NAME_END, SKILL_VIEW_TOOL, STATUS_COMPLETED, STATUS_FAILED,
-    STOP_CANCELLED, STOP_MAX_TOKENS, STOP_REFUSAL, TITLE_SEPARATOR, TYPE_ARRAY, UPDATE_COMMANDS,
-    UPDATE_CONFIG_OPTION, UPDATE_MESSAGE_CHUNK, UPDATE_MODE, UPDATE_PLAN, UPDATE_THOUGHT_CHUNK,
-    UPDATE_TOOL_CALL, UPDATE_TOOL_CALL_UPDATE, UPDATE_USAGE,
+    SKILL_LOADING_PREFIX, SKILL_NAME_END, SKILL_VIEW_TOOL, TITLE_SEPARATOR, TYPE_ARRAY,
 };
-use crate::models::constants::hermes_stream::{
-    ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, SUCCESS_SUBTYPE,
-};
+use crate::models::enums::acp_permission_kind::AcpPermissionKind;
+use crate::models::enums::acp_session_update::AcpSessionUpdate;
+use crate::models::enums::acp_stop_reason::AcpStopReason;
+use crate::models::enums::acp_tool_status::AcpToolStatus;
 use crate::models::enums::AcpAgentRequest;
 use crate::models::enums::PendingClarifyKind;
+use crate::models::neutral_question::NeutralQuestion;
 use crate::models::{
     cancelled_reply, elicitation_reply, selected_reply, HermesAcpTranslator, ModelResolution,
     PendingClarify, PendingClarifyBatch, PendingClarifyQuestion, PendingPermission,
 };
+use aidp_provider_stdio::models::constants::child_process::{
+    ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, SUCCESS_SUBTYPE,
+};
+
+/// The reply to send; one that cannot be serialized is logged and never sent as `null`.
+fn writable(reply: serde_json::Result<Value>) -> Option<Value> {
+    reply
+        .inspect_err(|error| tracing::warn!(%error, "cannot write a Hermes ACP reply"))
+        .ok()
+}
 
 /// A background self-improvement review line of Hermes (printed on stderr in ACP) as a tool call and its result under `id`; none for any other line.
 pub(crate) fn review_events(line: &str, id: &str) -> Vec<AgentEvent> {
@@ -57,7 +74,7 @@ pub(crate) fn review_events(line: &str, id: &str) -> Vec<AgentEvent> {
         AgentEvent::ToolUse {
             id: id.to_string(),
             name: REVIEW_TOOL.to_string(),
-            input: json!({ KEY_REVIEW_SUMMARY: summary }),
+            input: json!({ "summary": summary }),
         },
         AgentEvent::ToolResult {
             id: id.to_string(),
@@ -85,30 +102,16 @@ pub fn strip_provider(value: &str) -> String {
 }
 
 pub(crate) fn model_of(config_options: &Value) -> Option<String> {
-    config_options
-        .as_array()?
-        .iter()
-        .find(|option| option["id"] == MODEL_OPTION_ID)?[KEY_CURRENT_VALUE]
-        .as_str()
+    AcpConfigOption::find(config_options, MODEL_OPTION_ID)?
+        .current_value
+        .as_deref()
         .map(strip_provider)
 }
 
 /// The values of the model picker in `config_options`.
 fn model_choices_of(config_options: &Value) -> Vec<String> {
-    config_options
-        .as_array()
-        .and_then(|options| {
-            options
-                .iter()
-                .find(|option| option["id"] == MODEL_OPTION_ID)
-        })
-        .and_then(|option| option[KEY_OPTIONS].as_array())
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value[KEY_VALUE].as_str().map(str::to_string))
-                .collect()
-        })
+    AcpConfigOption::find(config_options, MODEL_OPTION_ID)
+        .map(|option| option.values().filter_map(|item| item.value).collect())
         .unwrap_or_default()
 }
 
@@ -211,13 +214,14 @@ fn tool_output(content: &Value) -> Value {
 /// The text of the error of a JSON-RPC reply, when it is one: `data.details`, else `message`.
 pub(crate) fn error_text(frame: &Value) -> Option<String> {
     let error = frame.get("error").filter(|error| !error.is_null())?;
-    Some(
-        error["data"]["details"]
-            .as_str()
-            .or_else(|| error["message"].as_str())
-            .unwrap_or_default()
-            .to_string(),
-    )
+    Some(error_detail(error).unwrap_or_default())
+}
+
+fn error_detail(error: &Value) -> Option<String> {
+    error["data"]["details"]
+        .as_str()
+        .or_else(|| error["message"].as_str())
+        .map(str::to_string)
 }
 
 fn strip_recommended(label: &str) -> &str {
@@ -265,15 +269,6 @@ fn clean_labels(labels: &[String], options: &[String], multi_select: bool) -> Ve
     out
 }
 
-fn question_value(question: &str, labels: &[String], multi_select: bool) -> Value {
-    let options: Vec<Value> = labels.iter().map(|label| json!({"label": label})).collect();
-    json!({
-        KEY_QUESTION: question,
-        KEY_OPTIONS: options,
-        "multiSelect": multi_select,
-    })
-}
-
 fn elicitation_answer_value(
     labels: &[String],
     enum_labels: &[String],
@@ -293,30 +288,28 @@ fn elicitation_answer_value(
     }
 }
 
-fn parse_clarify_batch(update: &Value) -> Option<PendingClarifyBatch> {
-    let tool_call_id = update[KEY_TOOL_CALL_ID].as_str()?.to_string();
-    let parsed: Value = serde_json::from_str(&content_text(&update["content"])).ok()?;
-    let items = parsed[KEY_QUESTIONS].as_array()?;
+fn parse_clarify_batch(update: &AcpToolCall) -> Option<PendingClarifyBatch> {
+    let tool_call_id = update.tool_call_id.clone()?;
+    let parsed: Value = serde_json::from_str(&content_text(&update.content)).ok()?;
+    let items = read::<AcpClarifyCard>(&parsed).questions;
     if items.len() < 2 {
         return None;
     }
     let mut questions = Vec::with_capacity(items.len());
-    for item in items {
-        let question = item[KEY_QUESTION].as_str()?.trim();
+    for item in &items {
+        let item = read::<AcpClarifyItem>(item);
+        let question = item.question.as_deref()?.trim();
         if question.is_empty() {
             return None;
         }
-        let choices = item[KEY_CHOICES]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|choice| choice.as_str().map(str::to_string))
-            .collect();
-        let multi_select = item[KEY_MULTI_SELECT].as_bool().unwrap_or(false);
         questions.push(PendingClarifyQuestion {
             question: question.to_string(),
-            choices,
-            multi_select,
+            choices: item
+                .choices
+                .iter()
+                .filter_map(|choice| choice.as_str().map(str::to_string))
+                .collect(),
+            multi_select: item.multi_select.unwrap_or(false),
         });
     }
     Some(PendingClarifyBatch {
@@ -331,13 +324,13 @@ fn request_id_text(id: &Value) -> String {
     id.as_str().map_or_else(|| id.to_string(), str::to_string)
 }
 
-fn tool_input(update: &Value, name: &str) -> Value {
-    let text = content_text(&update["content"]);
+fn tool_input(update: &AcpToolCall, name: &str) -> Value {
+    let text = content_text(&update.content);
     let mut input = json!({
-        "title": update["title"],
-        "kind": update["kind"],
-        "locations": update["locations"],
-        "content": update["content"],
+        "title": update.title,
+        "kind": update.kind,
+        "locations": update.locations,
+        "content": update.content,
     });
     if name == SKILL_VIEW_TOOL {
         let skill = text
@@ -345,7 +338,7 @@ fn tool_input(update: &Value, name: &str) -> Value {
             .and_then(|(_, rest)| rest.split(SKILL_NAME_END).next());
         input["name"] = json!(skill);
     } else if name == DELEGATE_TOOL {
-        let tasks: Vec<Value> = update["rawInput"]["tasks"]
+        let tasks: Vec<Value> = update.raw_input["tasks"]
             .as_array()
             .filter(|tasks| !tasks.is_empty())
             .cloned()
@@ -381,17 +374,17 @@ pub(crate) fn turn_ended(
 
 fn usage_of(usage: &Value) -> Option<TokenUsage> {
     usage.as_object()?;
-    let count = |key: &str| usage[key].as_u64().unwrap_or(0);
-    let (input, output, cache_read) = (
-        count(KEY_INPUT_TOKENS),
-        count(KEY_OUTPUT_TOKENS),
-        count(KEY_CACHED_READ_TOKENS),
-    );
+    let usage = read::<AcpUsage>(usage);
+    let input = usage.input_tokens.unwrap_or(0);
+    let output = usage.output_tokens.unwrap_or(0);
+    let cache_read = usage.cached_read_tokens.unwrap_or(0);
     Some(TokenUsage {
         input,
         output,
         cache_read,
-        cache_creation: count(KEY_TOTAL_TOKENS)
+        cache_creation: usage
+            .total_tokens
+            .unwrap_or(0)
             .saturating_sub(input)
             .saturating_sub(cache_read)
             .saturating_sub(output),
@@ -411,7 +404,7 @@ impl HermesAcpTranslator {
             self.prompt_id = Some(id);
             self.reset_turn();
         } else if method == METHOD_SESSION_LOAD {
-            self.session_id = frame["params"][KEY_SESSION_ID].as_str().map(str::to_string);
+            self.session_id = read::<AcpSessionResult>(&frame["params"]).session_id;
         }
     }
 
@@ -486,7 +479,7 @@ impl HermesAcpTranslator {
                 };
             let labels = clean_labels(&raw_labels, &enum_labels, multi_select);
             let answer = elicitation_answer_value(&labels, &enum_labels, multi_select);
-            return Some(elicitation_reply(&id, answer));
+            return writable(elicitation_reply(&id, answer));
         }
         let choice = answers
             .first()
@@ -496,7 +489,7 @@ impl HermesAcpTranslator {
             .iter()
             .find(|(id, name)| Some(id.as_str()) == choice_ref || Some(name.as_str()) == choice_ref)
             .map_or(OPTION_SKIP, |(id, _)| id.as_str());
-        Some(selected_reply(&id, option_id))
+        writable(selected_reply(&id, option_id))
     }
 
     /// The reply to a relayed permission request: the allow option, else the reject option, else a cancel.
@@ -511,83 +504,78 @@ impl HermesAcpTranslator {
         } else {
             pending.reject_option_id
         };
-        Some(match option {
+        writable(match option {
             Some(option_id) => selected_reply(&pending.id, &option_id),
             None => cancelled_reply(&pending.id),
         })
     }
 
     fn update(&mut self, update: &Value) -> Vec<AgentEvent> {
-        let kind = update[KEY_SESSION_UPDATE].as_str().unwrap_or_default();
-        if kind == UPDATE_CONFIG_OPTION {
-            self.model = model_of(&update[KEY_CONFIG_OPTIONS]).or(self.model.take());
-            return Vec::new();
-        }
-        if kind == UPDATE_COMMANDS && !self.commands_sent {
-            self.commands_sent = true;
-            return vec![AgentEvent::Capabilities {
-                slash_commands: update[KEY_AVAILABLE_COMMANDS].clone(),
-                skills: Value::Null,
-                mcp_servers: Value::Null,
-                agents: Value::Null,
-            }];
-        }
-        if self.loading() {
-            return Vec::new();
-        }
-        match kind {
-            UPDATE_PLAN => vec![AgentEvent::TasksChanged {
-                tasks: update["entries"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+        let update = AcpSessionUpdate::deserialize(update).unwrap_or(AcpSessionUpdate::Other);
+        match update {
+            AcpSessionUpdate::ConfigOptionUpdate { config_options } => {
+                self.model = model_of(&config_options).or(self.model.take());
+                Vec::new()
+            }
+            AcpSessionUpdate::AvailableCommandsUpdate { available_commands }
+                if !self.commands_sent =>
+            {
+                self.commands_sent = true;
+                vec![AgentEvent::Capabilities {
+                    slash_commands: available_commands,
+                    skills: Value::Null,
+                    mcp_servers: Value::Null,
+                    agents: Value::Null,
+                }]
+            }
+            _ if self.loading() => Vec::new(),
+            AcpSessionUpdate::Plan { entries } => vec![AgentEvent::TasksChanged {
+                tasks: entries
+                    .iter()
                     .enumerate()
-                    .map(|(rank, entry)| AgentTask {
-                        id: (rank + 1).to_string(),
-                        subject: entry["content"].as_str().unwrap_or_default().to_string(),
-                        status: serde_json::from_value::<AgentTaskStatus>(entry["status"].clone())
-                            .unwrap_or_default(),
+                    .map(|(rank, entry)| {
+                        let entry = read::<AcpPlanEntry>(entry);
+                        AgentTask {
+                            id: (rank + 1).to_string(),
+                            subject: entry.content.unwrap_or_default(),
+                            status: entry.status,
+                        }
                     })
                     .collect(),
             }],
-            UPDATE_MODE => update[KEY_CURRENT_MODE_ID]
-                .as_str()
+            AcpSessionUpdate::CurrentModeUpdate { current_mode_id } => current_mode_id
                 .map(|mode| AgentEvent::Notice {
                     subtype: NOTICE_MODE.to_string(),
                     provider_session_id: None,
                     model: None,
-                    permission_mode: Some(mode.to_string()),
+                    permission_mode: Some(mode),
                     tools: Value::Null,
                 })
                 .into_iter()
                 .collect(),
-            UPDATE_MESSAGE_CHUNK => self.message_chunk(update),
-            UPDATE_THOUGHT_CHUNK => update["content"]["text"]
-                .as_str()
-                .map(|text| AgentEvent::Thinking {
-                    text: text.to_string(),
-                })
+            AcpSessionUpdate::AgentMessageChunk(chunk) => self.message_chunk(chunk),
+            AcpSessionUpdate::AgentThoughtChunk(chunk) => chunk
+                .content
+                .and_then(|content| content.text)
+                .map(|text| AgentEvent::Thinking { text })
                 .into_iter()
                 .collect(),
-            UPDATE_TOOL_CALL => {
-                let title = update["title"].as_str().unwrap_or_default();
+            AcpSessionUpdate::ToolCall(call) => {
+                let title = call.title.as_str().unwrap_or_default();
                 let name = title
                     .split_once(TITLE_SEPARATOR)
                     .map_or(title, |(name, _)| name);
                 if name == CLARIFY_TOOL {
-                    self.clarify_batch = parse_clarify_batch(update);
+                    self.clarify_batch = parse_clarify_batch(&call);
                 }
                 vec![AgentEvent::ToolUse {
-                    id: update[KEY_TOOL_CALL_ID]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
+                    id: call.tool_call_id.clone().unwrap_or_default(),
                     name: name.to_string(),
-                    input: tool_input(update, name),
+                    input: tool_input(&call, name),
                 }]
             }
-            UPDATE_TOOL_CALL_UPDATE => {
-                let event = Self::tool_result(update);
+            AcpSessionUpdate::ToolCallUpdate(call) => {
+                let event = Self::tool_result(&call);
                 if let Some(AgentEvent::ToolResult { ref id, .. }) = event {
                     if self
                         .clarify_batch
@@ -599,62 +587,57 @@ impl HermesAcpTranslator {
                 }
                 event.into_iter().collect()
             }
-            UPDATE_USAGE => vec![AgentEvent::ContextUsage {
-                tokens: update["used"].as_u64().unwrap_or(0),
+            AcpSessionUpdate::UsageUpdate { used, size } => vec![AgentEvent::ContextUsage {
+                tokens: used.unwrap_or(0),
                 model: self.model.clone(),
-                window: update["size"].as_u64().filter(|size| *size > 0),
+                window: size.filter(|size| *size > 0),
             }],
-            _ => Vec::new(),
+            AcpSessionUpdate::AvailableCommandsUpdate { .. } | AcpSessionUpdate::Other => {
+                Vec::new()
+            }
         }
     }
 
-    fn message_chunk(&mut self, update: &Value) -> Vec<AgentEvent> {
-        let Some(text) = update["content"]["text"].as_str() else {
+    fn message_chunk(&mut self, chunk: AcpChunk) -> Vec<AgentEvent> {
+        let Some(text) = chunk.content.and_then(|content| content.text) else {
             return Vec::new();
         };
         if text == JOINED_NOTICE || text.starts_with(QUEUED_NOTICE_PREFIX) {
             return Vec::new();
         }
-        let message_id = update[KEY_MESSAGE_ID].as_str().map(str::to_string);
-        if message_id != self.message_id {
-            self.message_id = message_id;
+        if chunk.message_id != self.message_id {
+            self.message_id = chunk.message_id;
             self.message_text.clear();
         }
-        self.message_text.push_str(text);
-        vec![AgentEvent::Text {
-            text: text.to_string(),
-        }]
+        self.message_text.push_str(&text);
+        vec![AgentEvent::Text { text }]
     }
 
-    fn tool_result(update: &Value) -> Option<AgentEvent> {
-        let id = update[KEY_TOOL_CALL_ID].as_str()?;
-        let status = update["status"].as_str()?;
-        if id.starts_with(EDIT_APPROVAL_PREFIX)
-            || (status != STATUS_COMPLETED && status != STATUS_FAILED)
-        {
+    fn tool_result(update: &AcpToolCall) -> Option<AgentEvent> {
+        let id = update.tool_call_id.as_deref()?;
+        let status = update.status?;
+        if id.starts_with(EDIT_APPROVAL_PREFIX) {
             return None;
         }
         Some(AgentEvent::ToolResult {
             id: id.to_string(),
-            output: tool_output(&update["content"]),
-            is_error: status == STATUS_FAILED,
+            output: tool_output(&update.content),
+            is_error: status == AcpToolStatus::Failed,
         })
     }
 
     fn agent_request(&mut self, method: &str, id: &Value, params: &Value) -> Vec<AgentEvent> {
-        let tool_call = &params[KEY_TOOL_CALL];
-        let options = params["options"].as_array().cloned().unwrap_or_default();
-        let allowed = options
-            .iter()
-            .find(|option| option[KEY_OPTION_ID] == OPTION_ALLOW_ONCE)
-            .or_else(|| {
-                options.iter().find(|option| {
-                    option["kind"]
-                        .as_str()
-                        .is_some_and(|kind| kind.starts_with(OPTION_KIND_ALLOW_PREFIX))
-                })
-            })
-            .and_then(|option| option[KEY_OPTION_ID].as_str());
+        let params_read = read::<AcpRequestParams>(params);
+        let tool_call = &params_read.tool_call;
+        let options: Vec<AcpPermissionOption> = params_read.options.iter().map(read).collect();
+        let picked_option = |once: &str, kind: AcpPermissionKind| {
+            options
+                .iter()
+                .find(|option| option.option_id.as_deref() == Some(once))
+                .or_else(|| options.iter().find(|option| option.kind == Some(kind)))
+                .and_then(|option| option.option_id.as_deref())
+        };
+        let allowed = picked_option(OPTION_ALLOW_ONCE, AcpPermissionKind::Allow);
         let unsupported = || AcpAgentRequest::Unsupported {
             id: id.clone(),
             method: method.to_string(),
@@ -666,23 +649,23 @@ impl HermesAcpTranslator {
             self.agent_requests.push(unsupported());
             return Vec::new();
         }
-        if tool_call[KEY_TOOL_CALL_ID]
-            .as_str()
+        if read::<AcpToolCall>(tool_call)
+            .tool_call_id
             .is_some_and(|tool_call_id| tool_call_id.starts_with(CLARIFY_PREFIX))
         {
             let request_id = request_id_text(id);
             let choices: Vec<(String, String)> = options
                 .iter()
                 .map(|option| {
-                    let text = |key: &str| option[key].as_str().unwrap_or_default().to_string();
-                    (text(KEY_OPTION_ID), text("name"))
+                    let text = |field: &Option<String>| field.clone().unwrap_or_default();
+                    (text(&option.option_id), text(&option.name))
                 })
                 .collect();
-            let labels: Vec<Value> = choices
-                .iter()
-                .map(|(_, name)| json!({"label": name}))
-                .collect();
-            let questions = json!([{"question": tool_call["title"], "options": labels}]);
+            let questions = json!([NeutralQuestion::new(
+                tool_call["title"].clone(),
+                choices.iter().map(|(_, name)| name),
+                None,
+            )]);
             self.clarifies.push(PendingClarify {
                 request_id: request_id.clone(),
                 id: id.clone(),
@@ -700,17 +683,7 @@ impl HermesAcpTranslator {
             }];
         }
         if self.ask_permissions {
-            let rejected = options
-                .iter()
-                .find(|option| option[KEY_OPTION_ID] == OPTION_REJECT_ONCE)
-                .or_else(|| {
-                    options.iter().find(|option| {
-                        option["kind"]
-                            .as_str()
-                            .is_some_and(|kind| kind.starts_with(OPTION_KIND_REJECT_PREFIX))
-                    })
-                })
-                .and_then(|option| option[KEY_OPTION_ID].as_str());
+            let rejected = picked_option(OPTION_REJECT_ONCE, AcpPermissionKind::Reject);
             let request_id = request_id_text(id);
             self.permissions.push(PendingPermission {
                 request_id: request_id.clone(),
@@ -732,30 +705,32 @@ impl HermesAcpTranslator {
                 input: tool_call.clone(),
             }];
         }
-        self.agent_requests.push(match allowed {
-            Some(option_id) => AcpAgentRequest::AutoAccept {
-                reply: selected_reply(id, option_id),
-            },
-            None => unsupported(),
-        });
+        let request = match allowed {
+            Some(option_id) => writable(selected_reply(id, option_id))
+                .map(|reply| AcpAgentRequest::AutoAccept { reply }),
+            None => Some(unsupported()),
+        };
+        self.agent_requests.extend(request);
         Vec::new()
     }
 
     fn elicitation(&mut self, id: &Value, params: &Value) -> Vec<AgentEvent> {
-        let schema = &params[KEY_REQUESTED_SCHEMA][KEY_PROPERTIES][KEY_ANSWER];
-        let multi_select = schema[KEY_TYPE] == TYPE_ARRAY;
-        let items = if multi_select {
-            &schema[KEY_ITEMS]
+        let schema = params
+            .pointer("/requestedSchema/properties/answer")
+            .map(read::<AcpAnswerSchema>)
+            .unwrap_or_default();
+        let multi_select = schema.kind.as_deref() == Some(TYPE_ARRAY);
+        let choices = if multi_select {
+            schema.items.map(|items| items.choices).unwrap_or_default()
         } else {
-            schema
+            schema.choices
         };
-        let labels: Vec<String> = items[KEY_ENUM]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let labels: Vec<String> = choices
+            .iter()
             .filter_map(|label| label.as_str().map(str::to_string))
             .collect();
-        let message = params[KEY_MESSAGE].as_str().unwrap_or_default();
+        let message = read::<AcpRequestParams>(params).message.unwrap_or_default();
+        let message = message.as_str();
         let mut grouped_questions: Option<Value> = None;
         if let Some(batch) = self.clarify_batch.as_mut() {
             let matches_batch = batch
@@ -767,9 +742,10 @@ impl HermesAcpTranslator {
                     let cleaned = clean_labels(&saved, &labels, multi_select);
                     if let Some(answer) = elicitation_answer_value(&cleaned, &labels, multi_select)
                     {
-                        self.agent_requests.push(AcpAgentRequest::AutoAccept {
-                            reply: elicitation_reply(id, Some(answer)),
-                        });
+                        self.agent_requests.extend(
+                            writable(elicitation_reply(id, Some(answer)))
+                                .map(|reply| AcpAgentRequest::AutoAccept { reply }),
+                        );
                         return Vec::new();
                     }
                 }
@@ -784,15 +760,20 @@ impl HermesAcpTranslator {
                         } else {
                             (item.choices.as_slice(), item.multi_select)
                         };
-                        question_value(&item.question, item_labels, item_multi)
+                        NeutralQuestion::new(json!(item.question), item_labels, Some(item_multi))
                     })
                     .collect::<Vec<_>>()));
             } else {
                 self.clarify_batch = None;
             }
         }
-        let questions = grouped_questions
-            .unwrap_or_else(|| json!([question_value(message, &labels, multi_select)]));
+        let questions = grouped_questions.unwrap_or_else(|| {
+            json!([NeutralQuestion::new(
+                json!(message),
+                &labels,
+                Some(multi_select)
+            )])
+        });
         let request_id = request_id_text(id);
         self.clarifies.push(PendingClarify {
             request_id: request_id.clone(),
@@ -815,20 +796,16 @@ impl HermesAcpTranslator {
     }
 
     fn reply(&mut self, id: u64, method: &str, frame: &Value) -> Vec<AgentEvent> {
-        let error = &frame["error"];
-        let failure = error["data"]["details"]
-            .as_str()
-            .or_else(|| error["message"].as_str())
-            .map(str::to_string);
+        let failure = error_detail(&frame["error"]);
         if method == METHOD_SESSION_PROMPT {
             return self.prompt_reply(id, failure, &frame["result"]);
         }
         let is_start = method == METHOD_SESSION_NEW || method == METHOD_SESSION_LOAD;
-        let result = &frame["result"];
-        if let Some(model) = model_of(&result[KEY_CONFIG_OPTIONS]) {
+        let result = read::<AcpSessionResult>(&frame["result"]);
+        if let Some(model) = model_of(&result.config_options) {
             self.model = Some(model);
         }
-        let choices = model_choices_of(&result[KEY_CONFIG_OPTIONS]);
+        let choices = model_choices_of(&result.config_options);
         if !choices.is_empty() {
             self.model_choices = choices;
         }
@@ -843,8 +820,8 @@ impl HermesAcpTranslator {
                 line: format!("{method}: {message}"),
             }],
             (None, true) => {
-                if let Some(session_id) = result[KEY_SESSION_ID].as_str() {
-                    self.session_id = Some(session_id.to_string());
+                if let Some(session_id) = result.session_id {
+                    self.session_id = Some(session_id);
                 }
                 vec![AgentEvent::SessionStarted {
                     provider_session_id: self.session_id.clone(),
@@ -881,11 +858,15 @@ impl HermesAcpTranslator {
         if let Some(message) = failure {
             return vec![turn_ended(true, ERROR_SUBTYPE, message, None)];
         }
-        let stop = result[KEY_STOP_REASON].as_str().unwrap_or_default();
-        let is_error = stop == STOP_REFUSAL || stop == STOP_MAX_TOKENS;
+        let result = read::<AcpPromptResult>(result);
+        let stop = result.stop_reason;
+        let is_error = matches!(
+            stop,
+            Some(AcpStopReason::Refusal | AcpStopReason::MaxTokens)
+        );
         let subtype = if is_error {
             ERROR_SUBTYPE
-        } else if stop == STOP_CANCELLED {
+        } else if stop == Some(AcpStopReason::Cancelled) {
             INTERRUPTED_SUBTYPE
         } else {
             SUCCESS_SUBTYPE
@@ -894,7 +875,7 @@ impl HermesAcpTranslator {
             is_error,
             subtype,
             reply,
-            usage_of(&result["usage"]),
+            usage_of(&result.usage),
         )]
     }
 }

@@ -25,6 +25,8 @@
 //! so the decision is made **here**, deterministically, and exposed as
 //! `aidp knowledge resolve` — the agent is told the answer, it does not guess it.
 
+use crate::models::constants::scope::SCOPE_JSON_FILE;
+use crate::models::vault::Vault;
 use crate::obsidian::yaml_str;
 use aidp_util::text::{split_frontmatter, upsert_frontmatter};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,14 @@ pub const FEATURES_DIR: &str = "Features";
 
 /// Knowledge directory used when no vault is resolved.
 pub const LEGACY_KNOWLEDGE_DIR: &str = ".aidp/knowledge";
+
+/// The knowledge base of `workspace`: under `vault` when there is one, else inside the workspace.
+pub fn dir_for(vault: Option<&Vault>, workspace: &Path) -> PathBuf {
+    match vault {
+        Some(vault) => vault.knowledge_dir(&crate::vault::repo_segment(workspace)),
+        None => workspace.join(LEGACY_KNOWLEDGE_DIR),
+    }
+}
 
 /// Folder of the knowledge base holding routing records.
 pub const ROUTING_DIR: &str = "_routing";
@@ -225,7 +235,7 @@ pub fn entries(dir: &Path) -> Vec<String> {
         else {
             continue;
         };
-        if name.starts_with('.') || name.starts_with(crate::vault::NOTE_PREFIX) {
+        if !is_note_file(&name) {
             continue;
         }
         if p.is_file() {
@@ -243,9 +253,7 @@ pub fn entries(dir: &Path) -> Vec<String> {
         let mut files: Vec<String> = inner
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|f| {
-                !f.starts_with('.') && !f.starts_with(crate::vault::NOTE_PREFIX) && f != "prompt.md"
-            })
+            .filter(|f| is_note_file(f))
             .collect();
         files.sort();
         for f in files {
@@ -341,11 +349,7 @@ pub fn list_with_limit(knowledge_dir: &Path, max_note_bytes: usize) -> Vec<Featu
             let Some(n) = p.file_name().and_then(|s| s.to_str()) else {
                 return false;
             };
-            !n.starts_with(crate::vault::NOTE_PREFIX)
-                && !n.starts_with('.')
-                && n != "prompt.md"
-                && n != "scope.json"
-                && p.extension().and_then(|s| s.to_str()) == Some("md")
+            is_note_file(n) && p.extension().and_then(|s| s.to_str()) == Some("md")
         })
         .map(|p| parse_with_limit(&p, max_note_bytes))
         .collect();
@@ -718,12 +722,7 @@ pub fn root_notes(knowledge_dir: &Path) -> Vec<String> {
         .flatten()
         .filter(|e| e.path().is_file())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| {
-            !n.starts_with(crate::vault::NOTE_PREFIX)
-                && !n.starts_with('.')
-                && n != "prompt.md"
-                && n != "scope.json"
-        })
+        .filter(|n| is_note_file(n))
         .collect();
     out.sort();
     out
@@ -928,20 +927,17 @@ pub fn is_ticket_key(s: &str) -> bool {
         && n.chars().all(|c| c.is_ascii_digit())
 }
 
+/// Whether a file of a knowledge base is a note: not hidden, generated, or written by a run stage.
+pub(crate) fn is_note_file(name: &str) -> bool {
+    !name.starts_with('.')
+        && !name.starts_with(crate::vault::NOTE_PREFIX)
+        && name != "prompt.md"
+        && name != SCOPE_JSON_FILE
+}
+
 /// Kebab-case ASCII identity: accents folded, everything else collapsed to `-`.
 pub fn slugify(s: &str) -> String {
-    let n = normalize(s);
-    let mut out = String::with_capacity(n.len());
-    for c in n.chars() {
-        if c == ' ' {
-            if !out.ends_with('-') && !out.is_empty() {
-                out.push('-');
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out.trim_matches('-').to_string()
+    aidp_util::slug::slug(&normalize(s), usize::MAX)
 }
 
 /// Rejects a caller-supplied slug that could escape `features_dir` when

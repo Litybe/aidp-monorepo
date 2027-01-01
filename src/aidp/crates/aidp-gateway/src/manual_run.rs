@@ -3,9 +3,10 @@
 
 use crate::models::constants::http_status::STATUS_ACCEPTED;
 use crate::models::enums::ApiStatus;
-use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_start::StartNativeRun;
+use crate::models::ApiError;
 use crate::native_runs::NativeRunManager;
+use crate::path_segments::api_segments;
 use crate::projects::Project;
 use crate::sessions::Origin;
 use aidp_core::pipeline;
@@ -35,19 +36,8 @@ const FRAGMENT_KIND: &str = "fragment";
 const TEMPLATE_REQUIRED: &str = "template is required";
 const INPUTS_NOT_OBJECT: &str = "inputs must be an object";
 
-fn failure(status: ApiStatus, message: impl ToString) -> (u16, Value) {
-    let body = NativeErrorBody {
-        error: message.to_string(),
-        code: status.code(),
-    };
-    (
-        status.status(),
-        serde_json::to_value(body).unwrap_or(Value::Null),
-    )
-}
-
 fn bad_request(message: impl ToString) -> (u16, Value) {
-    failure(ApiStatus::BadRequest, message)
+    ApiError::new(ApiStatus::BadRequest, message).reply()
 }
 
 /// Refuses a `flow` override that is not a flow of the catalogue.
@@ -161,8 +151,8 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
     match manager.start(request) {
         Ok(run_id) => (STATUS_ACCEPTED, json!({ RUN_ID_FIELD: run_id })),
         Err(error) => {
-            let api = crate::models::ApiError::from(&error);
-            failure(api.status, api.message)
+            let api = ApiError::from(&error);
+            api.reply()
         }
     }
 }
@@ -174,11 +164,8 @@ pub(crate) fn handle(
     path: &str,
     body: &Value,
 ) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     if *method != Method::Post || segments != [RUNS_SEGMENT, START_SEGMENT] {
         return None;
     }

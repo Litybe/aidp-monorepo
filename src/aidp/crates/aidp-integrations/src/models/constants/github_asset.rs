@@ -19,8 +19,6 @@ pub const ATTACHMENTS_PATH_PREFIX: &str = "/user-attachments/";
 pub const REPO_IMAGE_SEGMENTS: [&str; 2] = ["assets", "raw"];
 pub const REPO_IMAGE_SEGMENT_INDEX: usize = 3;
 pub const PATH_SEPARATOR: char = '/';
-pub const SLUG_SEPARATOR: char = '/';
-pub const SLUG_EXTRA_CHARS: [char; 3] = ['-', '_', '.'];
 
 /// Media types served back to the viewer: images, and the videos GitHub accepts as attachments.
 pub const MEDIA_PREFIXES: [&str; 2] = ["image/", "video/"];

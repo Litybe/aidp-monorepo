@@ -1,7 +1,7 @@
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::{
-    FlowTicketReason, FlowVerb, ImageMediaType, InboxAction, InboxKind, OriginKind,
-    SessionEventKind, SessionStatus, WorkspaceKind,
+    FlowTicketReason, FlowVerb, ImageMediaType, InboxAction, InboxKind, OriginKind, SessionStatus,
+    WorkspaceKind,
 };
 
 #[test]
@@ -43,24 +43,6 @@ fn wire_spellings_are_frozen() {
     assert_eq!(
         OriginKind::LABELS,
         ["api", "ui", "ci", "flow", "review", "run", "pr-fix"]
-    );
-    assert_eq!(
-        SessionEventKind::LABELS,
-        [
-            "workflow_progress",
-            "system",
-            "text",
-            "thinking",
-            "question",
-            "tool_use",
-            "tool_result",
-            "turn_end",
-            "raw",
-            "log",
-            "error",
-            "user_reply",
-            "user_message",
-        ]
     );
     assert_eq!(
         SessionStatus::LABELS,

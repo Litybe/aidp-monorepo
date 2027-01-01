@@ -2,10 +2,10 @@
 
 use crate::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
 use crate::models::constants::pr_workspace_holder::{
-    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET, PR_REFERENCE_PREFIX,
-    PULL_URL_SEGMENT,
+    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET, PULL_URL_SEGMENT,
 };
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_util::pr_reference::pr_reference;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,11 +32,12 @@ fn pr_number_from_value(value: &Value) -> Option<u64> {
 
 fn pr_number_from_text(text: &str) -> Option<u64> {
     let trimmed = text.trim().trim_end_matches('/');
-    let digits = match trimmed.rsplit_once(PULL_URL_SEGMENT) {
-        Some((_, tail)) => tail,
-        None => trimmed.strip_prefix(PR_REFERENCE_PREFIX).unwrap_or(trimmed),
-    };
-    digits.parse().ok()
+    match trimmed.rsplit_once(PULL_URL_SEGMENT) {
+        Some((_, tail)) if !tail.bytes().all(|byte| byte.is_ascii_digit()) => None,
+        _ => pr_reference(trimmed)
+            .map(|(_, number)| number)
+            .or_else(|| trimmed.parse().ok()),
+    }
 }
 
 /// `<vault>/Pipelines/<repo>/PR-<number>/workspace-holder.json`.

@@ -2,14 +2,9 @@
 //! handle, then `TerminateProcess` only as a last resort. The decision logic is pure.
 
 use crate::process_handle::TerminateResult;
+use aidp_daemon_client::{loopback_url, SHUTDOWN_PATH, TOKEN_HEADER};
 use std::time::Duration;
 
-/// Path of the daemon's shutdown route.
-pub const SHUTDOWN_PATH: &str = "/api/gateway/shutdown";
-/// Header carrying the UI token.
-pub const TOKEN_HEADER: &str = "X-Aidp-Token";
-/// Host the request always targets: the daemon only accepts loopback callers.
-const LOOPBACK_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 80;
 /// Time given to the shutdown request itself (connect plus answer).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -50,7 +45,7 @@ pub fn build_request(
         .filter(|t| lan_access && !t.is_empty())
         .map(str::to_string);
     Some(ShutdownRequest {
-        url: format!("http://{LOOPBACK_HOST}:{port}{SHUTDOWN_PATH}"),
+        url: loopback_url(port, SHUTDOWN_PATH),
         token,
     })
 }

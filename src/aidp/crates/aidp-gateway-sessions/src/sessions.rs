@@ -15,7 +15,7 @@ pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{PermissionMode, SessionEventKind, SessionStatus};
+use crate::models::enums::{PermissionMode, SessionStatus};
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
 use crate::models::launch_provider::LaunchProvider;
 use crate::models::routing_state::RoutingState;
@@ -26,11 +26,12 @@ use crate::models::{
     ApiRefusal, EventCursor, LogSessionEvent, ProjectRef, UserMessageEvent, WorkspaceRequest,
 };
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
-use crate::paths::{skill_generation, skill_root};
+use crate::paths::skill_root;
 use crate::projects::Projects;
 use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
+use crate::session_resume::session_error;
 use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
 use crate::time::{now_iso, now_ms};
 use crate::workspace_resolver::project_workspace;
@@ -38,6 +39,8 @@ use crate::worktrees;
 use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_agents::session_event::{question_event, session_event, split_images};
 use aidp_agents::{
     resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentImage, AgentProvider,
     AgentSpec, ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
@@ -262,7 +265,7 @@ use session_query::matches_q;
 pub use session_query::render_markdown;
 #[path = "session_agent_events.rs"]
 mod session_agent_events;
-use session_agent_events::{agent_answers, session_error};
+use session_agent_events::agent_answers;
 
 /// The state database of `state_dir`; an error naming the file when it cannot be opened.
 fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {

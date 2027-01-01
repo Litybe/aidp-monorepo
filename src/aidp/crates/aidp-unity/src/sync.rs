@@ -1,26 +1,27 @@
 //! Local editor sync: clears the Editor noise of the main checkout, then puts it on a ref or back
 //! on the base branch and asks the open editor to refresh.
 
-use crate::bridge_file::{read_json, unique_id, write_atomic};
+use crate::bridge_file::{request_and_wait, unique_id};
+use crate::checkout::{checkout_branch, fast_forward, is_editor_noise};
 use crate::error::UnityError;
-use crate::git::{git, git_raw, git_succeeds};
-use crate::models::constants::bridge::{EMPTY_REQUEST_BODY, JSON_EXTENSION};
+use crate::git::{git, git_raw};
+use crate::models::constants::bridge::EMPTY_REQUEST_BODY;
 use crate::models::constants::heartbeat::HEARTBEAT_STALE_SECONDS;
 use crate::models::constants::ready::{
-    COMPILE_REQUESTS_DIR, COMPILE_RESULTS_DIR, GIT_CHECKOUT, GIT_PATH_SEPARATOR, GIT_REMOTE_PREFIX,
-    GIT_REV_PARSE, NUL_SEPARATOR,
+    GIT_CHECKOUT, GIT_PATH_SEPARATOR, GIT_REV_PARSE, NUL_SEPARATOR,
 };
 use crate::models::constants::sync::*;
-use crate::models::enums::UnitySyncMode;
+use crate::models::enums::{CheckoutRule, UnitySyncMode};
 use crate::models::{
     ChangeClasses, CompileResult, EditorRefreshReport, UnitySyncReport, UnitySyncRequest,
 };
-use crate::ready::{heartbeat_is_fresh, join_parts, read_heartbeat};
+use crate::ready::{heartbeat_is_fresh, read_heartbeat};
+use crate::refresh::{request_file, result_file};
 use aidp_core::process_runner::ProcessRunner;
 use chrono::Utc;
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Tracked paths modified (staged or not), untracked files left out.
 pub fn tracked_changes(
@@ -47,11 +48,6 @@ pub fn non_eol_changes(
         .collect())
 }
 
-fn is_settings_asset(path: &str) -> bool {
-    path.strip_prefix(SETTINGS_PREFIX)
-        .is_some_and(|rest| rest.ends_with(SETTINGS_SUFFIX) && !rest.contains(PATH_SLASH))
-}
-
 /// Sorts the changes: noise to discard (settings, lock, EOL-only), orphan `.meta`, the rest.
 pub fn classify_changes(changed: &[String], non_eol_changed: &[String]) -> ChangeClasses {
     let changed_set: HashSet<&str> = changed.iter().map(String::as_str).collect();
@@ -61,11 +57,7 @@ pub fn classify_changes(changed: &[String], non_eol_changed: &[String]) -> Chang
         let parent_changed = path
             .strip_suffix(META_SUFFIX)
             .map(|parent| changed_set.contains(parent));
-        if path == NEVER_COMMIT
-            || path == PACKAGES_LOCK
-            || is_settings_asset(path)
-            || !real.contains(path.as_str())
-        {
+        if is_editor_noise(path, CheckoutRule::Sync) || !real.contains(path.as_str()) {
             classes.discard.push(path.clone());
         } else if parent_changed == Some(false) {
             classes.metas.push(path.clone());
@@ -98,23 +90,6 @@ fn commit_metas(
     Ok(())
 }
 
-fn checkout_target(
-    runner: &dyn ProcessRunner,
-    project: &Path,
-    target: &str,
-) -> Result<(), UnityError> {
-    if git_succeeds(runner, project, &[GIT_CHECKOUT, target]) {
-        return Ok(());
-    }
-    let remote = format!("{GIT_REMOTE_PREFIX}{target}");
-    git(
-        runner,
-        project,
-        &[GIT_CHECKOUT, GIT_CHECKOUT_FORCE_NEW, target, &remote],
-    )
-    .map(|_| ())
-}
-
 /// One compile request through the bridge; never blocks on a closed editor.
 fn request_refresh(
     project: &Path,
@@ -122,7 +97,7 @@ fn request_refresh(
     pause: &dyn Fn(Duration),
 ) -> Result<EditorRefreshReport, UnityError> {
     let alive = heartbeat_is_fresh(
-        &read_heartbeat(project),
+        &read_heartbeat(project).unwrap_or_default(),
         Utc::now(),
         HEARTBEAT_STALE_SECONDS,
     );
@@ -130,31 +105,28 @@ fn request_refresh(
         return Ok(EditorRefreshReport::status(REFRESH_EDITOR_CLOSED));
     }
     let id = unique_id(REFRESH_REQUEST_PREFIX);
-    let file = format!("{id}.{JSON_EXTENSION}");
-    write_atomic(
-        &join_parts(project, &COMPILE_REQUESTS_DIR).join(&file),
+    let answer = request_and_wait::<CompileResult>(
+        &request_file(project, &id),
+        &result_file(project, &id),
         EMPTY_REQUEST_BODY,
+        Duration::from_secs(timeout_seconds),
+        Duration::from_millis(REFRESH_POLL_MILLIS),
+        pause,
+        &mut || false,
     )?;
-    let result_path = join_parts(project, &COMPILE_RESULTS_DIR).join(&file);
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        if let Some(result) = read_json::<CompileResult>(&result_path) {
-            let mut report = EditorRefreshReport::status(if result.ok {
-                REFRESH_OK
-            } else {
-                REFRESH_COMPILE_ERRORS
-            });
-            report.id = Some(id);
-            report.errors = Some(result.errors.len());
-            return Ok(report);
-        }
-        if Instant::now() >= deadline {
-            let mut report = EditorRefreshReport::status(REFRESH_TIMEOUT);
-            report.id = Some(id);
-            return Ok(report);
-        }
-        pause(Duration::from_millis(REFRESH_POLL_MILLIS));
-    }
+    let Some(result) = answer else {
+        let mut report = EditorRefreshReport::status(REFRESH_TIMEOUT);
+        report.id = Some(id);
+        return Ok(report);
+    };
+    let mut report = EditorRefreshReport::status(if result.ok {
+        REFRESH_OK
+    } else {
+        REFRESH_COMPILE_ERRORS
+    });
+    report.id = Some(id);
+    report.errors = Some(result.errors.len());
+    Ok(report)
 }
 
 fn run_sync(
@@ -193,14 +165,9 @@ fn run_sync(
         UnitySyncMode::Checkout => request.target_ref.as_deref().unwrap_or(base),
         UnitySyncMode::Restore => base,
     };
-    checkout_target(runner, project, target)?;
+    checkout_branch(runner, project, target, CheckoutRule::Sync)?;
     if git(runner, project, &GIT_CURRENT_BRANCH)? != DETACHED_HEAD {
-        let remote = format!("{GIT_REMOTE_PREFIX}{target}");
-        git(
-            runner,
-            project,
-            &[GIT_MERGE_FF_ONLY[0], GIT_MERGE_FF_ONLY[1], &remote],
-        )?;
+        fast_forward(runner, project, target)?;
     }
     report.editor_refresh = request_refresh(project, request.refresh_timeout_seconds, pause)?;
     report.passed = true;

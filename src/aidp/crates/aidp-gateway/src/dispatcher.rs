@@ -44,6 +44,7 @@ use aidp_tickets::model::{self, Actor, IssueType, Status};
 use aidp_tickets::models::enums::DispatcherLaunch;
 use aidp_tickets::plan;
 use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_util::ascii_json::write_ascii_json;
 use aidp_util::names::PR_FILE;
 use aidp_util::sync::{lock, try_lock};
 use aidp_util::time::{iso_of_millis, millis_of};
@@ -106,7 +107,6 @@ const PR_STAGE: &str = "pr";
 const PR_DIR: &str = "pr";
 const PR_URL_KEY: &str = "pr_url";
 const URL_KEY: &str = "url";
-const HTML_URL_KEY: &str = "html_url";
 const NUMBER_KEY: &str = "number";
 const STATE_KEY: &str = "state";
 const QUESTIONS_KEY: &str = "questions";
@@ -194,6 +194,24 @@ fn emit_ticket_status(bus: &Bus, key: &str, status: &str) {
         }
         Err(e) => error!("cannot serialize ticket.status for {key}: {e}"),
     }
+}
+
+/// A finished ticket (`done`, `cancelled`, or `blocked: pr-closed`) frees its worktree.
+fn releasable(status: Status, blocked_reason: Option<&str>) -> bool {
+    matches!(status, Status::Done | Status::Cancelled)
+        || (status == Status::Blocked && blocked_reason == Some(BLOCKED_REASON_PR_CLOSED))
+}
+
+/// Shows on `state` whether the config pauses the dispatcher.
+fn apply_pause(state: &mut DispatcherState, paused: bool) {
+    state.paused = paused;
+    state.mode = if paused {
+        DispatcherMode::Paused
+    } else {
+        DispatcherMode::Normal
+    }
+    .as_str()
+    .to_string();
 }
 
 /// The feature branch a ticket's session works on.
@@ -579,49 +597,16 @@ fn guard_and_build_event(
     session_id: Option<String>,
 ) -> Option<Event> {
     match model::guard(from, to, Actor::Dispatcher, false) {
-        Ok(()) => Some(Event {
-            ts: SystemClock.now_utc(),
-            key: key.to_string(),
-            from: Some(from),
-            to,
-            actor: Actor::Dispatcher,
-            reason: Some(reason),
-            session_id,
-        }),
+        Ok(()) => Some(
+            Event::new(key, Some(from), to, Actor::Dispatcher)
+                .with_reason(reason)
+                .with_session(session_id),
+        ),
         Err(e) => {
             warn!("{context} {key}: {e}");
             None
         }
     }
-}
-
-/// Escape every non-ASCII character of JSON `text` as `\uXXXX`, surrogate pairs included.
-/// ASCII bytes, including the JSON structure, are left untouched.
-fn ascii_escape_json(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if ch.is_ascii() {
-            out.push(ch);
-        } else {
-            let mut buf = [0u16; 2];
-            for unit in ch.encode_utf16(&mut buf) {
-                out.push_str(&format!("\\u{unit:04x}"));
-            }
-        }
-    }
-    out
-}
-
-/// Write `value` as ASCII-escaped pretty JSON to `path` atomically.
-/// Accented or emoji ticket bodies are otherwise mangled on the Windows command line.
-fn write_inputs_file(path: &Path, value: &Value) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let text = serde_json::to_string_pretty(value)?;
-    let escaped = ascii_escape_json(&text);
-    aidp_util::fs::write_atomic(path, escaped.as_bytes())?;
-    Ok(())
 }
 
 const PAUSE_SECTION_KEY: &str = "dispatcher";
@@ -656,20 +641,14 @@ fn patched_paused_text(path: &Path, paused: bool) -> Option<String> {
         .then_some(patched)
 }
 
-/// Read `pr.json`, the first hit in the PR search order.
-/// No schema governs it, so `url`, `html_url` and `pr_url` are all accepted.
+/// Read `pr.json`, the first hit in the PR search order, with the lenient parser of the flows.
 fn read_pr_json(path: &Path) -> Option<lifecycle::PrInfo> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = aidp_util::text::read_text_file(path).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    let url = v
-        .get(URL_KEY)
-        .or_else(|| v.get(HTML_URL_KEY))
-        .or_else(|| v.get(PR_URL_KEY))
-        .and_then(Value::as_str)?
-        .to_string();
+    let artifact = crate::flows::facts::parse_artifact(&v);
     Some(lifecycle::PrInfo {
-        url,
-        number: v.get(NUMBER_KEY).and_then(Value::as_u64),
+        url: artifact.url?,
+        number: artifact.number,
         state: v.get(STATE_KEY).and_then(Value::as_str).map(str::to_string),
     })
 }
@@ -1736,12 +1715,32 @@ impl Dispatcher {
             return None;
         }
 
+        let forced = self.run_forced_launch(store, key, FORCED_OVER_BUDGET_REASON);
+        let state = DispatcherState {
+            mode: DispatcherMode::Waiting.as_str().to_string(),
+            paused: false,
+            wait_until: prev.wait_until,
+            slots: prev.slots,
+            budget: prev.budget,
+            ..DispatcherState::default()
+        };
+        Some(self.publish_forced(store, key, reason, forced, state))
+    }
+
+    /// Saves `state` completed with what a forced launch of `key` did, and publishes its tick report.
+    fn publish_forced(
+        &self,
+        store: &TicketStore,
+        key: &str,
+        reason: &str,
+        forced: ForcedLaunch,
+        mut state: DispatcherState,
+    ) -> Value {
         let ForcedLaunch {
             outcome,
             session,
             warning,
-        } = self.run_forced_launch(store, key, FORCED_OVER_BUDGET_REASON);
-
+        } = forced;
         let (launched, skipped) = match outcome {
             LaunchAttemptOutcome::Launched(_session_id) => (vec![key.to_string()], Vec::new()),
             LaunchAttemptOutcome::Skipped { reason, detail } => (
@@ -1756,31 +1755,18 @@ impl Dispatcher {
 
         let mut state_running = self.running_entries();
         let warnings = self.forced_launch_warnings(&mut state_running, session, warning);
-        let state = DispatcherState {
-            mode: DispatcherMode::Waiting.as_str().to_string(),
-            paused: false,
-            wait_until: prev.wait_until.clone(),
-            last_tick_at: now_iso(),
-            last_reason: reason.to_string(),
-            slots: SlotsState {
-                used: state_running.len(),
-                max: prev.slots.max,
-                test_used: prev.slots.test_used,
-                test_max: prev.slots.test_max,
-                bug_used: prev.slots.bug_used,
-                bug_max: prev.slots.bug_max,
-            },
-            running: state_running,
-            last_plan: LastPlan {
-                launched: launched.clone(),
-                skipped: skipped.clone(),
-            },
-            budget: prev.budget,
+        state.last_tick_at = now_iso();
+        state.last_reason = reason.to_string();
+        state.slots.used = state_running.len();
+        state.running = state_running;
+        state.last_plan = LastPlan {
+            launched: launched.clone(),
+            skipped: skipped.clone(),
         };
         self.write_state(store, &state);
         let report = with_warnings(
             json!({
-                FIELD_MODE: DispatcherMode::Waiting.as_str(),
+                FIELD_MODE: state.mode,
                 FIELD_LAUNCHED: launched,
                 FIELD_SKIPPED: skipped,
                 FIELD_SLOTS_USED: state.slots.used,
@@ -1789,7 +1775,7 @@ impl Dispatcher {
             &warnings,
         );
         self.bus.emit(EVENT_DISPATCHER_TICK, report.clone());
-        Some(report)
+        report
     }
 
     /// Record the cap warning of a forced start that did launch, and return it for the report.
@@ -1835,64 +1821,25 @@ impl Dispatcher {
             dev_used >= slots_max
         };
 
-        let ForcedLaunch {
-            outcome,
-            session,
-            warning,
-        } = if lane_full {
+        let forced = if lane_full {
             ForcedLaunch::without_session(skipped(NO_SLOT_REASON))
         } else {
             self.run_forced_launch(store, key, FORCED_OVER_PAUSE_REASON)
         };
-
-        let (launched, skipped) = match outcome {
-            LaunchAttemptOutcome::Launched(_session_id) => (vec![key.to_string()], Vec::new()),
-            LaunchAttemptOutcome::Skipped { reason, detail } => (
-                Vec::new(),
-                vec![SkippedEntry {
-                    key: key.to_string(),
-                    reason: reason.to_string(),
-                    detail,
-                }],
-            ),
-        };
-
-        let mut state_running = self.running_entries();
-        let warnings = self.forced_launch_warnings(&mut state_running, session, warning);
         let state = DispatcherState {
             mode: DispatcherMode::Paused.as_str().to_string(),
             paused: true,
             wait_until: None,
-            last_tick_at: now_iso(),
-            last_reason: reason.to_string(),
             slots: SlotsState {
-                used: state_running.len(),
                 max: slots_max,
-                test_used: 0,
                 test_max: cfg.test_slots as usize,
-                bug_used: 0,
                 bug_max: cfg.bug_slots as usize,
-            },
-            running: state_running,
-            last_plan: LastPlan {
-                launched: launched.clone(),
-                skipped: skipped.clone(),
+                ..SlotsState::default()
             },
             budget: lock(&self.state).budget.clone(),
+            ..DispatcherState::default()
         };
-        self.write_state(store, &state);
-        let report = with_warnings(
-            json!({
-                FIELD_MODE: DispatcherMode::Paused.as_str(),
-                FIELD_LAUNCHED: launched,
-                FIELD_SKIPPED: skipped,
-                FIELD_SLOTS_USED: state.slots.used,
-                FIELD_SLOTS_MAX: state.slots.max,
-            }),
-            &warnings,
-        );
-        self.bus.emit(EVENT_DISPATCHER_TICK, report.clone());
-        Some(report)
+        Some(self.publish_forced(store, key, reason, forced, state))
     }
 
     /// The live native runs the dispatcher started. Their sessions carry the `run` origin, so
@@ -2004,14 +1951,7 @@ impl Dispatcher {
             .dispatcher
             .paused;
         if state.paused != paused {
-            state.paused = paused;
-            state.mode = if paused {
-                DispatcherMode::Paused
-            } else {
-                DispatcherMode::Normal
-            }
-            .as_str()
-            .to_string();
+            apply_pause(&mut state, paused);
         }
         let state = &state;
         *lock(&self.state) = state.clone();
@@ -2115,17 +2055,7 @@ impl Dispatcher {
             None => serde_yaml::to_string(&cfg)?,
         };
         crate::store::write_text(&path, &text)?;
-        {
-            let mut state = lock(&self.state);
-            state.paused = paused;
-            state.mode = if paused {
-                DispatcherMode::Paused
-            } else {
-                DispatcherMode::Normal
-            }
-            .as_str()
-            .to_string();
-        }
+        apply_pause(&mut lock(&self.state), paused);
         let event = DispatcherPausedChangedEvent {
             paused,
             actor: actor.to_string(),
@@ -2253,15 +2183,13 @@ impl Dispatcher {
                 return skipped(aidp_tickets::SkipReason::SaveFailed);
             }
         };
-        let queued_event = Event {
-            ts: SystemClock.now_utc(),
-            key: ticket.key.clone(),
-            from: Some(queued_from),
-            to: Status::Queued,
-            actor: Actor::Dispatcher,
-            reason: Some(reason.to_string()),
-            session_id: None,
-        };
+        let queued_event = Event::new(
+            ticket.key.clone(),
+            Some(queued_from),
+            Status::Queued,
+            Actor::Dispatcher,
+        )
+        .with_reason(reason.to_string());
         ledger::append(store.vault_root(), &queued_event);
         emit_ticket_status(&self.bus, &ticket.key, Status::Queued.as_str());
 
@@ -2276,7 +2204,7 @@ impl Dispatcher {
         let inputs_path = legacy_state_path(store.vault_root())
             .with_file_name(LAUNCH_DIR)
             .join(format!("{}{INPUTS_FILE_SUFFIX}", l.key));
-        if let Err(e) = write_inputs_file(&inputs_path, &inputs_value) {
+        if let Err(e) = write_ascii_json(&inputs_path, &inputs_value) {
             error!("cannot write inputs file for {}: {e}", l.key);
             return skipped(aidp_tickets::SkipReason::InputsFileFailed);
         }
@@ -2421,15 +2349,13 @@ impl Dispatcher {
         if moves {
             ledger::append(
                 store.vault_root(),
-                &Event {
-                    ts: SystemClock.now_utc(),
-                    key: ticket.key.clone(),
-                    from: Some(from),
-                    to: Status::InProgress,
-                    actor: Actor::Flow,
-                    reason: Some(FlowTicketReason::Started.as_str().to_string()),
-                    session_id: None,
-                },
+                &Event::new(
+                    ticket.key.clone(),
+                    Some(from),
+                    Status::InProgress,
+                    Actor::Flow,
+                )
+                .with_reason(FlowTicketReason::Started.as_str().to_string()),
             );
         }
         emit_ticket_status(&self.bus, &ticket.key, ticket.status.as_str());
@@ -2527,30 +2453,41 @@ impl Dispatcher {
             };
             ended_any = true;
             let pr = self.find_pr(&project.path, Some(&run_id), &ticket.key);
-            let cfg = store.config().dispatcher.clone();
-            let (ticket, event) = match store.update_with(&candidate.key, |fresh, _, _| {
-                Ok(lifecycle::on_ended(fresh, outcome, pr.clone(), &cfg))
-            }) {
-                Ok((ticket, Some(event))) => (ticket, event),
-                Ok((_, None)) => continue,
-                Err(e) => {
-                    error!("cannot save {} after native run end: {e}", ticket.key);
-                    continue;
-                }
-            };
-            ledger::append(store.vault_root(), &event);
-            let status = TicketStatusEvent {
-                key: &ticket.key,
-                status: ticket.status.as_str(),
-            };
-            match serde_json::to_value(&status) {
-                Ok(payload) => {
-                    self.bus.emit(EVENT_TICKET_STATUS, payload);
-                }
-                Err(e) => error!("cannot serialize ticket.status for {}: {e}", ticket.key),
+            if let Err(e) = self.end_ticket(store, &candidate.key, outcome, pr, false) {
+                error!("cannot save {} after native run end: {e}", ticket.key);
             }
         }
         (!ended_any).then_some(in_progress)
+    }
+
+    /// Moves the ticket of an ended session or run on, journals it and announces its status;
+    /// `None` when the move is refused. `announce_review` also publishes a PR now in review.
+    fn end_ticket(
+        &self,
+        store: &TicketStore,
+        key: &str,
+        outcome: lifecycle::SessionOutcome,
+        pr: Option<lifecycle::PrInfo>,
+        announce_review: bool,
+    ) -> anyhow::Result<Option<aidp_tickets::model::Ticket>> {
+        let cfg = store.config().dispatcher.clone();
+        let (ticket, event) = store.update_with(key, |fresh, _, _| {
+            Ok(lifecycle::on_ended(fresh, outcome, pr.clone(), &cfg))
+        })?;
+        let Some(event) = event else {
+            return Ok(None);
+        };
+        ledger::append(store.vault_root(), &event);
+        if announce_review && ticket.status == Status::InReview {
+            if let Some(p) = &pr {
+                self.bus.emit(
+                    EVENT_TICKET_REVIEWED,
+                    json!({ FIELD_KEY: key, FIELD_PR: p.url }),
+                );
+            }
+        }
+        emit_ticket_status(&self.bus, key, ticket.status.as_str());
+        Ok(Some(ticket))
     }
 
     /// Adopts the pull request `ticket` already has instead of launching a session.
@@ -2581,27 +2518,15 @@ impl Dispatcher {
                 return Some(skipped(aidp_tickets::SkipReason::SaveFailed));
             }
         };
-        if let Err(e) = self.announce_adoption(&ticket, &event) {
-            error!("cannot announce the adoption of {key}: {e}");
-        }
+        self.announce_adoption(&ticket, &event);
         let reason = event.reason.unwrap_or_default();
         Some(skipped_with_detail(reason, candidate.adopted.pr.url))
     }
 
     /// Journals the adoption transition (already saved) and announces it.
-    fn announce_adoption(
-        &self,
-        ticket: &aidp_tickets::model::Ticket,
-        event: &Event,
-    ) -> anyhow::Result<()> {
+    fn announce_adoption(&self, ticket: &aidp_tickets::model::Ticket, event: &Event) {
         ledger::append(&self.vault_root, event);
-        let payload = TicketStatusEvent {
-            key: &ticket.key,
-            status: ticket.status.as_str(),
-        };
-        self.bus
-            .emit(EVENT_TICKET_STATUS, serde_json::to_value(payload)?);
-        Ok(())
+        emit_ticket_status(&self.bus, &ticket.key, ticket.status.as_str());
     }
 
     /// Adopts the pull request `reference` (url or number) for `key` as a human.
@@ -2640,7 +2565,7 @@ impl Dispatcher {
             ))
         })?;
         let event = adopted.map_err(|e| DomainError::Conflict(e.to_string()))?;
-        self.announce_adoption(&ticket, &event)?;
+        self.announce_adoption(&ticket, &event);
         let (_, body, _) = store.get(key)?;
         Ok(AdoptResponse { ticket, body })
     }
@@ -2689,24 +2614,10 @@ impl Dispatcher {
             let pr = cwd
                 .as_ref()
                 .and_then(|cwd| self.find_pr(cwd, workflow_run_id.as_deref(), &ticket.key));
-            let cfg = store.config().dispatcher.clone();
-            let (ticket, event) = match store.update_with(&candidate.key, |fresh, _, _| {
-                Ok(lifecycle::on_ended(
-                    fresh,
-                    lifecycle::SessionOutcome::Orphaned,
-                    pr,
-                    &cfg,
-                ))
-            }) {
-                Ok((ticket, Some(event))) => (ticket, event),
-                Ok((_, None)) => continue,
-                Err(e) => {
-                    error!("cannot save {} during orphan sweep: {e}", ticket.key);
-                    continue;
-                }
-            };
-            ledger::append(store.vault_root(), &event);
-            emit_ticket_status(&self.bus, &ticket.key, ticket.status.as_str());
+            let orphaned = lifecycle::SessionOutcome::Orphaned;
+            if let Err(e) = self.end_ticket(store, &candidate.key, orphaned, pr, false) {
+                error!("cannot save {} during orphan sweep: {e}", ticket.key);
+            }
         }
     }
 
@@ -2893,8 +2804,7 @@ impl Dispatcher {
         if required.is_some_and(|status| status != ticket.status) {
             return;
         }
-        if only_pr_closed
-            && ticket.autopilot.blocked_reason.as_deref() != Some(BLOCKED_REASON_PR_CLOSED)
+        if only_pr_closed && !releasable(ticket.status, ticket.autopilot.blocked_reason.as_deref())
         {
             return;
         }
@@ -3004,19 +2914,17 @@ impl Dispatcher {
                 let statuses = store.statuses_of(&held_keys);
                 for (repo, key, path) in worktrees {
                     let removable = match statuses.get(&key) {
-                        None | Some(Status::Done) | Some(Status::Cancelled) => true,
+                        None => true,
                         Some(Status::Blocked) => store.get(&key).is_ok_and(|(ticket, _, _)| {
-                            ticket.autopilot.blocked_reason.as_deref()
-                                == Some(BLOCKED_REASON_PR_CLOSED)
+                            let reason = ticket.autopilot.blocked_reason.as_deref();
+                            releasable(Status::Blocked, reason)
                         }),
-                        _ => false,
+                        Some(&status) => releasable(status, None),
                     };
                     if !removable {
                         continue;
                     }
-                    let Some(project) = projects.iter().find(|project| {
-                        aidp_core::vault::repo_segment(Path::new(&project.path)) == repo
-                    }) else {
+                    let Some(project) = self.projects.by_repo(&repo) else {
                         let failure = WorktreeRemoveFailure {
                             key,
                             path: path.to_string_lossy().to_string(),
@@ -3086,12 +2994,9 @@ impl Dispatcher {
                 rate_limited: self.session_looks_rate_limited(&rec, &store.config().budget),
             },
         };
-        let cfg = store.config().dispatcher.clone();
-        let (ticket, event) = match store.update_with(&key, |ticket, _, _| {
-            Ok(lifecycle::on_ended(ticket, outcome, pr.clone(), &cfg))
-        }) {
-            Ok((ticket, Some(event))) => (ticket, event),
-            Ok((_, None)) => {
+        let ticket = match self.end_ticket(&store, &key, outcome, pr, true) {
+            Ok(Some(ticket)) => ticket,
+            Ok(None) => {
                 self.tick(TICK_REASON_SESSION_ENDED);
                 return;
             }
@@ -3100,17 +3005,6 @@ impl Dispatcher {
                 return;
             }
         };
-        ledger::append(store.vault_root(), &event);
-
-        if ticket.status == Status::InReview {
-            if let Some(p) = &pr {
-                self.bus.emit(
-                    EVENT_TICKET_REVIEWED,
-                    json!({ FIELD_KEY: key, FIELD_PR: p.url }),
-                );
-            }
-        }
-        emit_ticket_status(&self.bus, &key, ticket.status.as_str());
 
         self.learn_reserve(&store, &ticket, &rec);
 

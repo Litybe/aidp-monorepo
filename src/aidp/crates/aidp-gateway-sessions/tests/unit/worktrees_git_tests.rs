@@ -304,21 +304,6 @@ fn it_parallel_creations_of_one_project_all_succeed() {
     }
 }
 
-#[test]
-fn it_lock_contention_is_recognised_from_git_stderr() {
-    use crate::worktrees::is_lock_contention;
-    assert!(is_lock_contention(
-        "fatal: Unable to create '/r/.git/index.lock': File exists."
-    ));
-    assert!(is_lock_contention(
-        "error: could not lock config file /r/.git/config.lock: File exists"
-    ));
-    assert!(!is_lock_contention(
-        "fatal: 'x' is a missing but already registered worktree"
-    ));
-    assert!(!is_lock_contention("fatal: not a git repository"));
-}
-
 /// Runs `FakeGit` except for `worktree add`, which fails `failures` times on a held lock.
 struct LockedRunner<'a> {
     git: &'a FakeGit,
@@ -414,7 +399,7 @@ fn it_retry_is_bounded_and_the_error_carries_git_stderr() {
     assert!(error.contains("index.lock"), "{error}");
     assert_eq!(
         runner.adds.load(std::sync::atomic::Ordering::SeqCst),
-        crate::worktrees::LOCK_ATTEMPTS
+        aidp_core::models::constants::git_lock::LOCK_ATTEMPTS
     );
 }
 

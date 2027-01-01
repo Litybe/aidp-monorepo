@@ -1,4 +1,5 @@
 use super::CommandOutput;
+use crate::args::common::DaemonUrl;
 use crate::args::flow::Op;
 use crate::ctx::Ctx;
 use crate::models::constants::flow_git::*;
@@ -89,12 +90,14 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             body_file,
             draft,
         } => pr_create(ctx, &key, branch.as_deref(), &body_file, draft),
-        Op::List { url } => daemon(ctx, aidp_gateway::client::list_flows(&url)),
+        Op::List {
+            url: DaemonUrl { url },
+        } => daemon(ctx, aidp_gateway::client::list_flows(&url)),
         Op::Start {
             ticket,
             flow,
             settings,
-            url,
+            url: DaemonUrl { url },
         } => {
             let settings = parse_settings(&settings)?;
             daemon(
@@ -102,12 +105,15 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
                 aidp_gateway::client::start_flow(&url, &ticket, flow.as_deref(), settings),
             )
         }
-        Op::Status { key, url } => daemon(ctx, aidp_gateway::client::get_flow(&url, &key)),
+        Op::Status {
+            key,
+            url: DaemonUrl { url },
+        } => daemon(ctx, aidp_gateway::client::get_flow(&url, &key)),
         Op::Approve {
             key,
             step,
             reject,
-            url,
+            url: DaemonUrl { url },
         } => {
             let verb = if reject {
                 FlowVerb::Reject
@@ -121,16 +127,33 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             step,
             ok,
             report,
-            url,
+            url: DaemonUrl { url },
         } => daemon(
             ctx,
             aidp_gateway::client::verdict(&url, &key, &step, ok, report.as_deref()),
         ),
-        Op::Retry { key, step, url } => step_verb(ctx, &url, &key, &step, FlowVerb::Retry),
-        Op::Skip { key, step, url } => step_verb(ctx, &url, &key, &step, FlowVerb::Skip),
-        Op::Pause { key, url } => flow_verb(ctx, &url, &key, FlowVerb::Pause),
-        Op::Resume { key, url } => flow_verb(ctx, &url, &key, FlowVerb::Resume),
-        Op::Abort { key, url } => flow_verb(ctx, &url, &key, FlowVerb::Abort),
+        Op::Retry {
+            key,
+            step,
+            url: DaemonUrl { url },
+        } => step_verb(ctx, &url, &key, &step, FlowVerb::Retry),
+        Op::Skip {
+            key,
+            step,
+            url: DaemonUrl { url },
+        } => step_verb(ctx, &url, &key, &step, FlowVerb::Skip),
+        Op::Pause {
+            key,
+            url: DaemonUrl { url },
+        } => flow_verb(ctx, &url, &key, FlowVerb::Pause),
+        Op::Resume {
+            key,
+            url: DaemonUrl { url },
+        } => flow_verb(ctx, &url, &key, FlowVerb::Resume),
+        Op::Abort {
+            key,
+            url: DaemonUrl { url },
+        } => flow_verb(ctx, &url, &key, FlowVerb::Abort),
     }
 }
 
@@ -471,13 +494,7 @@ fn verify_args(reference: &str) -> Vec<&str> {
 
 pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
-    let ticket_key = flow_ticket(ctx, key)
-        .as_ref()
-        .and_then(|ticket| ticket.get(aidp_gateway::models::constants::flow_execution::TICKET_KEY))
-        .and_then(Value::as_str)
-        .unwrap_or(key)
-        .to_string();
-    let branch = branch_of(&ticket_key, issue_type_of(ctx, key)?);
+    let branch = checkout::ticket_branch(ctx, key)?;
     let local_ref = format!("{LOCAL_REF_PREFIX}{branch}");
     if git_succeeds(ctx, &workspace, &verify_args(&local_ref))? {
         return report_output(&FlowBranchReport {
@@ -513,33 +530,21 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
         });
     }
     git_stdout(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE, &branch])?;
-    let has_origin_head = git_succeeds(ctx, &workspace, &verify_args(ORIGIN_HEAD_REF))?;
-    let own_base = ticket_base.map(|own| format!("{ORIGIN_REMOTE}/{own}"));
-    let base = match own_base.as_deref() {
-        Some(own) => own,
-        None if has_origin_head => ORIGIN_HEAD_REF,
-        None => ORIGIN_DEFAULT_REF,
+    let base_ref = match ticket_base {
+        Some(own) => format!("{ORIGIN_REMOTE}/{own}"),
+        None if git_succeeds(ctx, &workspace, &verify_args(ORIGIN_HEAD_REF))? => {
+            ORIGIN_HEAD_REF.to_string()
+        }
+        None if git_succeeds(ctx, &workspace, &verify_args(ORIGIN_DEFAULT_REF))? => {
+            ORIGIN_DEFAULT_REF.to_string()
+        }
+        None => format!(
+            "{ORIGIN_REMOTE}/{}",
+            checkout::base_branch(ctx, &workspace)?
+        ),
     };
     let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
-    let excluded_base = format!("{EXCLUDE_MARK}{base}");
-    let emails = git_stdout(
-        ctx,
-        &workspace,
-        &[
-            GIT_LOG,
-            &remote_ref,
-            &excluded_base,
-            GIT_AUTHOR_EMAIL_FORMAT,
-        ],
-    )?;
-    let own_email = git_stdout(ctx, &workspace, &[GIT_CONFIG, GIT_USER_EMAIL])?;
-    let foreign = foreign_authors(&emails, &own_email);
-    if !foreign.is_empty() {
-        return Err(typed(
-            ExitStatus::NegativeVerdict,
-            format!("{remote_ref} carries commits from {}", foreign.join(", ")),
-        ));
-    }
+    checkout::refuse_foreign_commits(ctx, &workspace, &remote_ref, &base_ref)?;
     git_stdout(ctx, &workspace, &[GIT_SWITCH, &branch])?;
     report_output(&FlowBranchReport {
         branch,

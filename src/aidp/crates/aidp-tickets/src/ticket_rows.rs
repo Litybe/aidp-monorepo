@@ -128,7 +128,7 @@ pub(crate) fn write(
     let Some((num, stored, purged)) = stored else {
         return insert_row(connection, INSERT_TICKET, ticket, body, extra, archived);
     };
-    let finished = matches!(ticket.status, Status::Done | Status::Cancelled);
+    let finished = ticket.status.is_finished();
     if purged && (!finished || !body.is_empty() || !extra.is_empty()) {
         return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
@@ -215,8 +215,11 @@ pub(crate) fn query(
         conditions.push(format!("status IN ({marks})"));
     }
     if live {
-        let finished = [Status::Done, Status::Cancelled]
+        let finished = Status::ALL
+            .into_iter()
+            .filter(|status| status.is_finished())
             .map(Status::as_str)
+            .collect::<Vec<_>>()
             .join("', '");
         conditions.push(format!("status NOT IN ('{finished}')"));
     }

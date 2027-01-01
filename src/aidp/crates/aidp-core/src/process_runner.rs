@@ -87,7 +87,7 @@ fn hide_window(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::models::constants::process_tree::HIDDEN_WINDOW);
+        command.creation_flags(aidp_util::programs::CREATE_NO_WINDOW);
     }
     #[cfg(not(windows))]
     let _ = command;
@@ -267,13 +267,14 @@ fn terminate_owned_tree(process_id: u32) -> std::io::Result<()> {
     use crate::models::constants::process_tree::*;
     #[cfg(windows)]
     {
+        use aidp_util::programs::CREATE_NO_WINDOW;
         use std::os::windows::process::CommandExt;
         let status = Command::new(TASKKILL)
             .args(TASKKILL_FLAGS)
             .arg(process_id.to_string())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(HIDDEN_WINDOW)
+            .creation_flags(CREATE_NO_WINDOW)
             .status()?;
         if status.success() {
             return Ok(());
@@ -283,7 +284,7 @@ fn terminate_owned_tree(process_id: u32) -> std::io::Result<()> {
             .arg(format!("{WINDOWS_DESCENDANTS}{process_id}"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(HIDDEN_WINDOW)
+            .creation_flags(CREATE_NO_WINDOW)
             .status()?;
         if status.success() {
             return Ok(());
@@ -395,20 +396,10 @@ impl ProcessRunner for ScriptedProcessRunner {
     }
 }
 
-/// Kill the whole process tree: on Windows a `.cmd` shim spawns `node`, hence `taskkill /T`.
+/// Kill the whole process tree: a `.cmd` shim spawns `node` on Windows; on Unix the child must
+/// lead its own group.
 pub fn kill_tree(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        use crate::models::constants::process_tree::{HIDDEN_WINDOW, TASKKILL, TASKKILL_FLAGS};
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new(TASKKILL)
-            .args(TASKKILL_FLAGS)
-            .arg(child.id().to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(HIDDEN_WINDOW)
-            .status();
-    }
+    let _ = terminate_owned_tree(child.id());
     let _ = child.kill();
 }
 

@@ -1,11 +1,11 @@
 //! P5: audio clips with their import settings and references.
 
+use super::kinds::AUDIO_EXTS;
 use super::{Asset, ProjectIndex};
 use crate::UnityError;
 use serde::Serialize;
 use std::path::Path;
 
-const AUDIO_EXTS: [&str; 4] = ["wav", "ogg", "mp3", "aiff"];
 const LOAD_DECOMPRESS_ON_LOAD: i64 = 0;
 const LARGE_CLIP_BYTES: u64 = 2 * 1024 * 1024;
 const SFX_CLIP_BYTES: u64 = 300 * 1024;

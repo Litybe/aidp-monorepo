@@ -164,12 +164,7 @@ impl Scanner<'_> {
         }
         let skipped = self
             .database
-            .read(|connection| {
-                Ok(aidp_tickets::state_access::meta_get(
-                    connection,
-                    META_TICKETS_REPORT,
-                )?)
-            })
+            .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_TICKETS_REPORT)?))
             .ok()
             .flatten()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())

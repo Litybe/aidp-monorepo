@@ -499,3 +499,22 @@ fn an_unpriced_session_leaves_the_cost_unknown() {
         super::super::dispatch::add_usage(Some(StageUsage::default()), Some(StageUsage::default()));
     assert_eq!(summed.unwrap().cost_usd, None);
 }
+
+/// A session that only adds usage (failed, plan task, shard) counts in the stage tokens too.
+#[test]
+fn added_usage_counts_in_the_stage_tokens() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.begin(BUILD).unwrap();
+    let used = StageUsage {
+        output: 5,
+        ..StageUsage::default()
+    };
+
+    store.add_usage(BUILD, &used).unwrap();
+    store.add_usage(BUILD, &used).unwrap();
+
+    let state = store.state();
+    let stage = state.stages.iter().find(|stage| stage.name == BUILD);
+    assert_eq!(stage.and_then(|stage| stage.tokens_used), Some(10));
+}

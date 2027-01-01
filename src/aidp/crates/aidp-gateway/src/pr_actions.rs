@@ -10,11 +10,10 @@ use crate::prs::{handle_status, ticket_key_of_branch, PrRouteError};
 use aidp_integrations::models::merge_outcome::MergeOutcome;
 use aidp_integrations::models::ready_outcome::ReadyOutcome;
 use aidp_integrations::models::update_outcome::UpdateOutcome;
-use aidp_integrations::{pr_actions, IntegrationError};
+use aidp_integrations::pr_actions;
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{guard, Actor, Status, Ticket};
 use aidp_tickets::store::TicketStore;
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
 use tracing::error;
@@ -29,10 +28,6 @@ pub const MERGED_FROM_VIEWER_REASON: &str = "merged-from-viewer";
 
 const REPO_SEPARATOR: char = '/';
 const KEEP_BRANCH: bool = false;
-
-fn route_error(error: IntegrationError) -> PrRouteError {
-    PrRouteError::from(error)
-}
 
 fn repo_name(repo: &str) -> &str {
     repo.rsplit(REPO_SEPARATOR).next().unwrap_or(repo)
@@ -84,15 +79,8 @@ fn move_to_done(ctx: &PrActionContext<'_>, store: &TicketStore, key: &str) -> Op
             return None;
         }
     };
-    let event = Event {
-        ts: Utc::now(),
-        key: key.to_string(),
-        from: Some(from),
-        to: Status::Done,
-        actor: Actor::Human,
-        reason: Some(MERGED_FROM_VIEWER_REASON.to_string()),
-        session_id: None,
-    };
+    let event = Event::new(key, Some(from), Status::Done, Actor::Human)
+        .with_reason(MERGED_FROM_VIEWER_REASON.to_string());
     ledger::append(store.vault_root(), &event);
     let payload = TicketStatusEvent {
         key,
@@ -119,8 +107,7 @@ fn finish<T: Serialize>(
         result,
         ticket: ticket.map(|found| found.key.clone()),
     };
-    let value = serde_json::to_value(body)
-        .map_err(|error| route_error(IntegrationError::upstream(error.to_string())))?;
+    let value = serde_json::to_value(body)?;
     ctx.bus.emit(event, value.clone());
     Ok(value)
 }
@@ -132,7 +119,7 @@ pub fn handle_ready(
 ) -> Result<Value, PrRouteError> {
     let outcome: ReadyOutcome =
         pr_actions::pr_ready(request.number, Some(&request.repo), request.draft)
-            .map_err(route_error)?;
+            .map_err(PrRouteError::from)?;
     let store = open_store(ctx);
     let ticket = store
         .as_ref()
@@ -152,8 +139,8 @@ pub fn handle_update_branch(
     ctx: &PrActionContext<'_>,
     request: UpdateBranchRequest,
 ) -> Result<Value, PrRouteError> {
-    let outcome: UpdateOutcome =
-        pr_actions::pr_update_branch(request.number, Some(&request.repo)).map_err(route_error)?;
+    let outcome: UpdateOutcome = pr_actions::pr_update_branch(request.number, Some(&request.repo))
+        .map_err(PrRouteError::from)?;
     let ticket =
         open_store(ctx).and_then(|store| find_ticket(ctx, &store, &request.repo, request.number));
     finish(
@@ -178,7 +165,7 @@ pub fn handle_merge(
         KEEP_BRANCH,
         false,
     )
-    .map_err(route_error)?;
+    .map_err(PrRouteError::from)?;
     let store = open_store(ctx);
     let mut ticket = store
         .as_ref()
@@ -203,7 +190,7 @@ pub fn handle_thread_reply(
     ctx: &PrActionContext<'_>,
     request: ThreadReplyRequest,
 ) -> Result<Value, PrRouteError> {
-    pr_actions::thread_reply(&request.thread_id, &request.body).map_err(route_error)?;
+    pr_actions::thread_reply(&request.thread_id, &request.body).map_err(PrRouteError::from)?;
     let result = ThreadRepliedResult {
         thread_id: request.thread_id,
         replied: true,

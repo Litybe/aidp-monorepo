@@ -5,6 +5,7 @@ use crate::models::constants::skills::{
     INSTALLED_SKILL_GENERATIONS, SKILLS_DIRECTORY, SKILL_DROPPED_WARNING_PREFIX,
     SKILL_DROPPED_WARNING_SEPARATOR, SKILL_DROPPED_WARNING_STAGE_TEXT, SKILL_ROOT_ENV,
 };
+use crate::models::skill_entry::SkillEntry;
 use crate::pipeline::{Pipeline, Stage};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,25 @@ pub fn resolve(name: &str, search_paths: &[&Path]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Every skill of `search_paths` that [`resolve`] finds, symlinked directories included, by name.
+pub fn list(search_paths: &[&Path]) -> Vec<SkillEntry> {
+    let mut found = std::collections::BTreeMap::new();
+    for root in search_paths {
+        for dir in aidp_util::paths::child_dirs(root) {
+            let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if let Some(path) = resolve(name, &[root]) {
+                found.entry(name.to_string()).or_insert(path);
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(name, path)| SkillEntry { name, path })
+        .collect()
 }
 
 pub fn default_search_paths() -> Vec<PathBuf> {

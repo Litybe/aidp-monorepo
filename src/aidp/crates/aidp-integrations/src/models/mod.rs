@@ -68,8 +68,6 @@ pub mod raw_thread_comments;
 pub mod raw_thread_node;
 pub mod raw_user;
 pub mod ready_outcome;
-pub mod rest_comment_page;
-pub mod rest_comment_user;
 pub mod review_comment_payload;
 pub mod review_draft;
 pub mod review_finding;

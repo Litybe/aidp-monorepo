@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
-use aidp_provider_stdio::launch::{process_spec, with_denied_mcp_note};
+use aidp_provider_stdio::launch::{check_launch, process_spec, with_denied_mcp_note};
 
-use super::{antigravity_args, antigravity_prompt, unenforced_restrictions, validate_launch};
+use super::{antigravity_args, antigravity_prompt};
+use crate::models::constants::antigravity_launch::LAUNCH_POLICY;
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const MATRIX_FIXTURE: &str = "tests/fixtures/antigravity_argv/launch_matrix.json";
@@ -24,6 +25,14 @@ fn spec(mode: PermissionMode) -> AgentSpec {
         work_dir: PathBuf::from(WORK_DIR),
         ..AgentSpec::default()
     }
+}
+
+fn validate_launch(spec: &AgentSpec, unenforced: UnenforcedRules) -> Result<(), AgentError> {
+    check_launch(spec, unenforced, &LAUNCH_POLICY)
+}
+
+fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
+    aidp_provider_stdio::launch::unenforced_restrictions(spec, &LAUNCH_POLICY)
 }
 
 fn refusal(spec: &AgentSpec, unenforced: UnenforcedRules) -> String {

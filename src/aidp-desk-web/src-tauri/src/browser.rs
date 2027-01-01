@@ -1,6 +1,7 @@
 //! Session browser: a child webview laid over the Studio page, so sites that forbid iframes
 //! (`X-Frame-Options`) still load. The page owns the rectangle; Rust only mirrors it.
 
+use crate::is_http;
 use tauri::webview::WebviewBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, Window};
 
@@ -15,9 +16,10 @@ pub(crate) fn browser_url(raw: &str) -> Result<Url, String> {
         .trim()
         .parse()
         .map_err(|_| "adresse invalide".to_string())?;
-    match url.scheme() {
-        "http" | "https" => Ok(url),
-        _ => Err("seules les adresses http(s) sont autorisées".into()),
+    if is_http(&url) {
+        Ok(url)
+    } else {
+        Err("seules les adresses http(s) sont autorisées".into())
     }
 }
 
@@ -44,8 +46,7 @@ pub async fn browser_open(
         }
         return Ok(());
     }
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
-        .on_navigation(|u| matches!(u.scheme(), "http" | "https"));
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(url)).on_navigation(is_http);
     window
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
         .map_err(|e| e.to_string())?;

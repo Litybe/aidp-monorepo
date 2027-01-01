@@ -45,10 +45,6 @@ pub const CHECK_ID_PREFIX: &str = "C-SR-";
 pub const NO_LINE_COMMENT_MESSAGE: &str = "line comment in new Rust code; use /// or //! docs";
 /// Message of the ticket reference rule.
 pub const NO_TICKET_REFERENCE_MESSAGE: &str = "ticket reference in new Rust code";
-/// Prefix of the start token of the new-file range in a hunk header.
-pub const HUNK_NEW_RANGE_PREFIX: char = '+';
-/// Separator between the start and the length of a hunk range.
-pub const HUNK_RANGE_SEPARATOR: char = ',';
 /// Text between the rule id and the skill name in a finding title.
 pub const TITLE_SKILL_SEPARATOR: &str = " (skill ";
 /// Text closing a finding title.

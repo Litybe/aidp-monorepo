@@ -5,12 +5,13 @@ use crate::config::Config;
 use crate::graceful;
 use crate::jobs::{log, Tx};
 use crate::update_watch::updates_dir;
+use aidp_api_types::models::constants::update_package::APPLY_FILE;
+use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
 use serde::Deserialize;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-const APPLY_FILE: &str = "apply.json";
 const DAEMON_WAIT: Duration = Duration::from_secs(120);
 const DOWNLOAD_WAIT: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_secs(2);
@@ -137,14 +138,14 @@ impl Http {
             })
             .flatten();
         Some(Self {
-            base: format!("http://127.0.0.1:{port}/api/update"),
+            base: loopback_url(port, UPDATE_PATH),
             token,
         })
     }
 
     fn with_token(&self, call: ureq::Request) -> ureq::Request {
         match &self.token {
-            Some(token) => call.set(graceful::TOKEN_HEADER, token),
+            Some(token) => call.set(TOKEN_HEADER, token),
             None => call,
         }
     }

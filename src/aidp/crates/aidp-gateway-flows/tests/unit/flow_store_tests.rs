@@ -44,7 +44,7 @@ fn state_runtime_and_journal_round_trip_through_the_database() {
     );
     assert_eq!(store.load_state(REPO, KEY).unwrap().key, KEY);
     assert_eq!(store.load_runtime(REPO, KEY), runtime);
-    assert_eq!(store.read_journal(REPO, KEY).len(), 1);
+    assert_eq!(store.read_journal(REPO, KEY).unwrap().len(), 1);
     assert_eq!(store.index_get(KEY).unwrap().repo, REPO);
     assert!(!root.child("vault").exists());
     assert!(!root.child("state").join("flows").exists());
@@ -135,7 +135,7 @@ fn the_legacy_files_are_imported_once_and_left_untouched() {
     let before = std::fs::read(&state_file).unwrap();
     let store = store(&root);
     assert_eq!(store.load_state(REPO, KEY).unwrap().key, KEY);
-    assert_eq!(store.read_journal(REPO, KEY).len(), 2);
+    assert_eq!(store.read_journal(REPO, KEY).unwrap().len(), 2);
     assert!(store
         .write_report(REPO, KEY, "x")
         .unwrap()
@@ -376,7 +376,7 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
     let store = store(&root);
 
     assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
-    assert_eq!(store.read_journal(REPO, KEY).len(), 1);
+    assert_eq!(store.read_journal(REPO, KEY).unwrap().len(), 1);
     assert_eq!(store.index_get(KEY).unwrap().flow, "delivery");
     let exported = store.export(REPO, KEY).unwrap();
     assert!(exported.state.contains("step-2") && exported.state.contains("A ticket"));
@@ -480,16 +480,16 @@ fn only_old_final_flows_lose_their_definition_journal_and_reports() {
         assert_eq!(loaded.def.id, "delivery");
         assert!(loaded.def.steps.is_empty());
         assert_eq!(loaded.ticket["summary"], "A ticket");
-        assert!(store.read_journal(REPO, key).is_empty());
+        assert!(store.read_journal(REPO, key).unwrap().is_empty());
         assert!(!store.flow_dir(REPO, key).join(REPORTS_DIR).exists());
-        assert!(store.detail_purged(key));
+        assert!(store.detail_purged(key).unwrap());
         assert_eq!(store.index_get(key).unwrap().status, store_status(key));
     }
     for key in ["OLD-FAILED", "NEW-DONE"] {
         assert_eq!(store.load_state(REPO, key).unwrap().def.steps.len(), 3);
-        assert_eq!(store.read_journal(REPO, key).len(), 1);
+        assert_eq!(store.read_journal(REPO, key).unwrap().len(), 1);
         assert!(store.flow_dir(REPO, key).join(REPORTS_DIR).exists());
-        assert!(!store.detail_purged(key));
+        assert!(!store.detail_purged(key).unwrap());
     }
     assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
 }
@@ -515,8 +515,8 @@ fn a_flow_without_a_known_time_or_without_a_state_is_never_purged() {
     store.index_get(KEY).unwrap();
 
     assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
-    assert!(!store.detail_purged(KEY));
-    assert!(!store.detail_purged(OTHER_KEY));
+    assert!(!store.detail_purged(KEY).unwrap());
+    assert!(!store.detail_purged(OTHER_KEY).unwrap());
     assert!(!store.index_get(KEY).unwrap().updated_at.is_empty());
 }
 
@@ -557,7 +557,7 @@ fn a_purged_flow_resaved_by_the_daemon_stays_purged_and_a_new_run_brings_its_def
     let mut marked = store.load_state(REPO, KEY).unwrap();
     marked.effects_applied.insert("released".to_string());
     store.save_state(REPO, &marked, RECENT).unwrap();
-    assert!(store.detail_purged(KEY));
+    assert!(store.detail_purged(KEY).unwrap());
     assert_eq!(stored_cold_def(&store, KEY), None);
     assert_eq!(
         store.load_state(REPO, KEY).unwrap().ticket["summary"],
@@ -566,7 +566,7 @@ fn a_purged_flow_resaved_by_the_daemon_stays_purged_and_a_new_run_brings_its_def
 
     let rerun = defined_state(KEY, "delivery", 5);
     store.save_state(REPO, &rerun, RECENT).unwrap();
-    assert!(!store.detail_purged(KEY));
+    assert!(!store.detail_purged(KEY).unwrap());
     assert_eq!(store.load_state(REPO, KEY).unwrap(), rerun);
 }
 
@@ -591,4 +591,15 @@ fn the_active_and_purge_reads_use_their_partial_indexes() {
         })
         .unwrap();
     assert!(active.contains("flows_active"), "{active}");
+}
+
+#[test]
+fn an_unreadable_database_is_an_error_not_an_empty_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    std::fs::write(&state_dir, "not a directory").unwrap();
+    let store = FlowStore::new(dir.path().to_path_buf(), state_dir);
+    assert!(store.read_index_entry(KEY).is_err());
+    assert!(store.read_journal(REPO, KEY).is_err());
+    assert!(store.detail_purged(KEY).is_err());
 }

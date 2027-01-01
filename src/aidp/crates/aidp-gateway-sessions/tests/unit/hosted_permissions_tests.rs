@@ -5,10 +5,8 @@ use aidp_agents::AgentHandle;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_provider_claude::claude_provider::QuestionCell;
 use aidp_provider_claude::models::claude_control::ClaudeControl;
-use aidp_provider_claude::models::exit_signal::ExitSignal;
 use aidp_testkit::RecordingWriter;
 use aidp_testkit::TempWorkspace;
-use std::sync::Condvar;
 
 const PROVIDER_LABEL: &str = "Claude";
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
@@ -63,10 +61,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         child: Arc::new(Mutex::new(None)),
         stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
         cancelled: Arc::new(AtomicBool::new(false)),
-        exit: Arc::new(ExitSignal {
-            reason: Mutex::new(None),
-            ended: Condvar::new(),
-        }),
+        exit: Arc::default(),
         permissions: Arc::new(Mutex::new(BTreeMap::from([
             (REQUEST_ID.to_string(), input.clone()),
             (NEXT_REQUEST_ID.to_string(), input.clone()),
@@ -105,6 +100,16 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
     let pending = manager.get(&session_id).unwrap().pending_question.unwrap();
     assert_eq!(pending.permission_request_id.as_deref(), Some(REQUEST_ID));
     assert_eq!(lock(&live.permission_requests).len(), 2);
+    let announced = manager
+        .bus
+        .recent(usize::MAX, 0)
+        .into_iter()
+        .find(|event| event["type"] == "session.question")
+        .unwrap();
+    assert_eq!(
+        announced["data"]["questions"],
+        serde_json::json!([HostedPermissionWording::new(PROVIDER_LABEL).question()])
+    );
     let mut invalid: Value = serde_json::from_str(REPLY).unwrap();
     invalid[ANSWERS_FIELD].as_object_mut().unwrap().clear();
     assert_eq!(
@@ -230,10 +235,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         child: Arc::new(Mutex::new(None)),
         stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
         cancelled: Arc::new(AtomicBool::new(false)),
-        exit: Arc::new(ExitSignal {
-            reason: Mutex::new(None),
-            ended: Condvar::new(),
-        }),
+        exit: Arc::default(),
         permissions: Arc::new(Mutex::new(BTreeMap::new())),
         questions: questions.clone(),
     };
@@ -355,10 +357,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
             child: Arc::new(Mutex::new(None)),
             stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
             cancelled: Arc::new(AtomicBool::new(false)),
-            exit: Arc::new(ExitSignal {
-                reason: Mutex::new(None),
-                ended: Condvar::new(),
-            }),
+            exit: Arc::default(),
             permissions: Arc::new(Mutex::new(BTreeMap::from([
                 (REQUEST_ID.to_string(), input.clone()),
                 (NEXT_REQUEST_ID.to_string(), input.clone()),
@@ -469,10 +468,7 @@ fn running_session() -> (
         child: Arc::new(Mutex::new(None)),
         stdin: Arc::new(Mutex::new(Some(Box::new(RecordingWriter::default())))),
         cancelled: Arc::new(AtomicBool::new(false)),
-        exit: Arc::new(ExitSignal {
-            reason: Mutex::new(None),
-            ended: Condvar::new(),
-        }),
+        exit: Arc::default(),
         permissions: Arc::default(),
         questions: QuestionCell::default(),
     };

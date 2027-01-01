@@ -1,7 +1,7 @@
 //! Typed execution plan: what one Workflow pass runs, compiled from a pipeline and a run state.
 
 mod builder;
-pub(crate) mod refs;
+pub mod refs;
 
 pub use crate::models::enums::contract_flag::ContractFlag;
 pub use crate::models::enums::fanout_items::FanoutItems;

@@ -20,11 +20,13 @@ pub mod pr_mode;
 pub mod reply_schema_kind;
 pub mod review_axis;
 pub mod run_status;
+pub mod schema_compile_error;
 pub mod skill_compat;
 pub mod skill_rule;
 pub mod skip_reason;
 pub mod stack;
 pub mod step;
+pub(crate) mod vault_setting;
 pub mod workflow_status;
 
 pub use agent_role::AgentRole;

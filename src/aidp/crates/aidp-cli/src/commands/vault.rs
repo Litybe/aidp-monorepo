@@ -1,10 +1,8 @@
 use super::CommandOutput;
 use crate::args::VaultOp;
-use crate::ctx::Ctx;
+use crate::ctx::{require_vault_at, Ctx};
 use aidp_util::names::OBSIDIAN_DIR;
 use std::path::{Path, PathBuf};
-
-const DEFAULT_VAULT_REMEDY: &str = "no vault resolved. Pass --vault <path>, set AIDP_VAULT, or create an Obsidian vault next to your repos (a directory containing .obsidian/).";
 
 pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -176,8 +174,7 @@ fn init(
     no_config: bool,
 ) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.cwd_or(workspace_root);
-    let resolved = aidp_core::vault::resolve(vault.as_deref(), &workspace)
-        .ok_or_else(|| anyhow::anyhow!(DEFAULT_VAULT_REMEDY))?;
+    let resolved = require_vault_at(vault.as_deref(), &workspace)?;
     resolved.ensure_skeleton()?;
     let obsidian = resolved.root.join(OBSIDIAN_DIR);
     let created_vault_marker = !obsidian.exists();
@@ -231,12 +228,10 @@ fn archive_legacy(
     force: bool,
     state_dir: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
-    let vault = ctx
-        .vault_override()
-        .ok_or_else(|| anyhow::anyhow!(DEFAULT_VAULT_REMEDY))?;
+    let vault = ctx.require_vault()?;
     let state_dir = match state_dir {
         Some(dir) => dir,
-        None => aidp_state::state_dir()?,
+        None => aidp_gateway::paths::state_dir()?,
     };
     let options = aidp_gateway::models::LegacyArchiveOptions {
         vault_root: vault.root,

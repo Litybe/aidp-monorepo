@@ -29,15 +29,11 @@ pub const TRANSIENT_HTTP_STATUSES: [&str; 4] = [
 pub const REPOS_CACHE_FILE: &str = "squad-repos.json";
 pub const REPOS_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 pub const SLUG_SEPARATOR: char = '/';
-pub const SLUG_EXTRA_CHARS: [char; 3] = ['-', '_', '.'];
 
 pub const GH_API: &str = "api";
-pub const GH_GRAPHQL: &str = "graphql";
 pub const GH_USER_PATH: &str = "user";
 pub const GH_JQ_FLAG: &str = "--jq";
 pub const GH_PAGINATE_FLAG: &str = "--paginate";
-pub const GH_FIELD_FLAG: &str = "-f";
-pub const GH_TYPED_FIELD_FLAG: &str = "-F";
 pub const GH_USER_LOGIN_JQ: &str = ".login";
 pub const GH_TEAM_REPOS_JQ: &str = ".[] | select(.archived | not) | .full_name";
 pub const TEAM_PATH_ORGS: &str = "orgs";
@@ -49,7 +45,6 @@ pub const VARIABLE_OWNER_PREFIX: &str = "o";
 pub const VARIABLE_NAME_PREFIX: &str = "n";
 pub const VARIABLE_NUMBER_PREFIX: &str = "k";
 pub const ALIAS_PREFIX: &str = "r";
-pub const QUERY_ARG_PREFIX: &str = "query=";
 
 /// Fields the listing reads: what tells a changed pull request apart, and the states
 /// (checks, mergeability, review decision) that move without bumping `updatedAt`.
@@ -78,7 +73,6 @@ pub const MESSAGE_LIST_TRUNCATED: &str =
 
 /// Every thread of one pull request, for those holding more than the inbox reads at once.
 pub const THREAD_STATES_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}}";
-pub const GH_SLURP_FLAG: &str = "--slurp";
 
 pub const PTR_DATA: &str = "/data";
 pub const PTR_PR_NODES: &str = "/pullRequests/nodes";

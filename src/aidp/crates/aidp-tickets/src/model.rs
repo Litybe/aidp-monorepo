@@ -57,6 +57,11 @@ impl Status {
         }
     }
 
+    /// `done` or `cancelled`: the work on the ticket is over.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Status::Done | Status::Cancelled)
+    }
+
     /// Is `from -> to` a legal edge of the matrix?
     ///
     /// `actor` is accepted for signature stability (a future lot may make the
@@ -544,6 +549,40 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// A `todo` task of medium priority created at `now`, every optional field empty.
+    pub fn new(
+        key: impl Into<String>,
+        source: Source,
+        summary: impl Into<String>,
+        service: impl Into<String>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            source,
+            r#type: IssueType::Task,
+            summary: summary.into(),
+            status: Status::Todo,
+            priority: Priority::Medium,
+            priority_rank: 0,
+            service: service.into(),
+            template: None,
+            track: None,
+            route: None,
+            flow: None,
+            labels: Vec::new(),
+            components: Vec::new(),
+            epic: None,
+            assignee: None,
+            milestone: None,
+            created: now,
+            updated: now,
+            github: None,
+            autopilot: Autopilot::default(),
+            tags: Vec::new(),
+        }
+    }
+
     /// Recompute `priority_rank` and `tags` from the ticket's current
     /// `priority`, `status`, `service` and `source`.
     ///

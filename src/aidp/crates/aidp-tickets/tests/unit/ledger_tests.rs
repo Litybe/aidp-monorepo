@@ -102,3 +102,18 @@ fn an_event_inserted_late_with_an_older_instant_is_not_the_newest() {
     assert_eq!(latest, [newer.clone()]);
     assert_eq!(read(vault, None, 10), [older, newer]);
 }
+
+#[test]
+fn a_new_event_carries_a_reason_and_a_session_only_when_given() {
+    let bare = Event::new("LOC-1", None, Status::Todo, Actor::Cli);
+    assert_eq!((bare.reason.clone(), bare.session_id.clone()), (None, None));
+
+    let full = bare
+        .clone()
+        .with_reason("started".to_string())
+        .with_session("s-1".to_string());
+
+    assert_eq!(full.reason.as_deref(), Some("started"));
+    assert_eq!(full.session_id.as_deref(), Some("s-1"));
+    assert_eq!((full.key.as_str(), full.ts), ("LOC-1", bare.ts));
+}

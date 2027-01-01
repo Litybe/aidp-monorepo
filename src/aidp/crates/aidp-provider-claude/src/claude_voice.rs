@@ -12,7 +12,6 @@ pub(crate) const VOICE_KEY: &str = "F5";
 const BINDING_KEY: &str = "f5";
 const ACTION: &str = "voice:pushToTalk";
 const CONTEXT: &str = "Chat";
-const LANGUAGE: &str = "fr";
 const SETTINGS_FILE: &str = ".claude/settings.json";
 const KEYBINDINGS_FILE: &str = ".claude/keybindings.json";
 
@@ -111,7 +110,7 @@ fn enable(settings: &mut Value) -> Result<(), AgentError> {
         .ok_or_else(|| config_error(format!("`voice` of {SETTINGS_FILE} is not an object")))?;
     voice.insert("enabled".to_string(), json!(true));
     voice.entry("mode").or_insert_with(|| json!("tap"));
-    object.entry("language").or_insert_with(|| json!(LANGUAGE));
+    object.entry("language").or_insert_with(|| json!("fr"));
     Ok(())
 }
 

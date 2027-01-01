@@ -1,3 +1,4 @@
+use aidp_core::id::{is_run_id, RUN_ID_LEN};
 use aidp_util::paths::to_forward_slashes;
 
 /// Normalize command output to make it comparable to insta snapshots by replacing
@@ -63,40 +64,8 @@ fn is_run_id_start(bytes: &[u8]) -> bool {
 /// Example: 20260917-121500-a3f1
 /// Returns Some(length) if matched, None otherwise.
 fn try_match_run_id(bytes: &[u8]) -> Option<usize> {
-    if bytes.len() < 20 {
-        // Minimum length: 8 + 1 + 6 + 1 + 4 = 20
-        return None;
-    }
-
-    // Check pattern: DDDDDDDD-DDDDDD-XXXX
-    // Position: 01234567 8 9ABCDE F GHIJ
-
-    // First 8 digits
-    if !bytes[0..8].iter().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-
-    // First hyphen
-    if bytes[8] != b'-' {
-        return None;
-    }
-
-    // Next 6 digits
-    if !bytes[9..15].iter().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-
-    // Second hyphen
-    if bytes[15] != b'-' {
-        return None;
-    }
-
-    // Last 4 hex digits (case-insensitive match)
-    if !bytes[16..20].iter().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-
-    Some(20)
+    let candidate = std::str::from_utf8(bytes.get(..RUN_ID_LEN)?).ok()?;
+    is_run_id(candidate).then_some(RUN_ID_LEN)
 }
 
 #[cfg(test)]

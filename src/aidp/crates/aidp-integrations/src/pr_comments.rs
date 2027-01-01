@@ -28,7 +28,7 @@ fn parse_raw(text: &str) -> Result<Vec<RawComment>, IntegrationError> {
     Ok(pages.into_iter().flatten().collect())
 }
 
-fn attach_ids(comment_id: u64, points: Vec<CommentPoint>) -> Vec<CommentPoint> {
+pub(crate) fn attach_ids(comment_id: u64, points: Vec<CommentPoint>) -> Vec<CommentPoint> {
     points
         .into_iter()
         .map(|point| CommentPoint {
@@ -38,7 +38,11 @@ fn attach_ids(comment_id: u64, points: Vec<CommentPoint>) -> Vec<CommentPoint> {
         .collect()
 }
 
-fn convert(raw: Vec<RawComment>, kind: CommentKind, bot_authors: &[String]) -> Vec<GlobalComment> {
+pub(crate) fn convert(
+    raw: Vec<RawComment>,
+    kind: CommentKind,
+    bot_authors: &[String],
+) -> Vec<GlobalComment> {
     raw.into_iter()
         .filter_map(|comment| {
             let body = comment.body.unwrap_or_default();

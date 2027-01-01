@@ -4,7 +4,8 @@
 //! `TODO/` tree.
 
 use crate::config::{self, Config, Routing};
-use crate::model::{Source, Status, Ticket};
+use crate::ledger::{self, Event};
+use crate::model::{Actor, Source, Status, Ticket};
 use crate::models::constants::cli::UNROUTED_SERVICE;
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
@@ -12,8 +13,10 @@ use crate::models::constants::sql::{
 };
 use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
 use crate::models::enums::StateLabel;
-use crate::state_access::{self, meta_get, meta_set};
-use crate::{safe_name, ticket_rows};
+use crate::models::local_ticket::LocalTicket;
+use crate::state_access;
+use crate::{note, safe_name, ticket_rows};
+use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::StateDb;
 use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use aidp_util::sync::lock;
@@ -382,6 +385,45 @@ impl TicketStore {
         })
     }
 
+    /// Writes a new local `todo` ticket and journals its creation by `actor`; returns its key.
+    /// The service is checked by the caller.
+    pub fn create_local(&self, draft: LocalTicket, actor: Actor) -> anyhow::Result<String> {
+        let key = self.allocate_key()?;
+        let template = draft.template.or_else(|| {
+            self.routing()
+                .template_for(&draft.service)
+                .map(str::to_string)
+        });
+        let raw_body = draft
+            .body
+            .unwrap_or_else(|| note::default_body(&key, &draft.summary));
+        let mut ticket = Ticket {
+            r#type: draft.issue_type,
+            priority: draft.priority,
+            template,
+            track: draft.track,
+            labels: draft.labels,
+            epic: draft.epic,
+            ..Ticket::new(
+                key.clone(),
+                Source::Local,
+                draft.summary,
+                draft.service,
+                chrono::Utc::now(),
+            )
+        };
+        self.save(
+            &mut ticket,
+            &note::normalise_body(&raw_body),
+            &serde_yaml::Mapping::new(),
+        )?;
+        ledger::append(
+            self.vault_root(),
+            &Event::new(key.clone(), None, Status::Todo, actor),
+        );
+        Ok(key)
+    }
+
     /// Moves a ticket to another service: updates `service` and the derived tags.
     ///
     /// `service`'s shape is validated with [`safe_name::check`]; `key` by [`Self::get`].
@@ -392,29 +434,6 @@ impl TicketStore {
             ticket.autopilot.routed_by_hand = service != UNROUTED_SERVICE;
             Ok(())
         })
-    }
-
-    /// Archives the given tickets that are `done`/`cancelled` and last updated more than
-    /// `config.local.archive_after_days` ago; returns how many were newly archived.
-    pub fn archive_entries(&self, tickets: &[Ticket]) -> anyhow::Result<usize> {
-        let cutoff = self.archive_cutoff();
-        let mut archived = 0usize;
-        self.database.write(|transaction| {
-            for ticket in tickets {
-                if safe_name::check("key", &ticket.key).is_err() {
-                    tracing::warn!("skipping entry with unsafe key {}", ticket.key);
-                    continue;
-                }
-                if !matches!(ticket.status, Status::Done | Status::Cancelled)
-                    || ticket.updated >= cutoff
-                {
-                    continue;
-                }
-                archived += transaction.execute(MARK_ARCHIVED, [&ticket.key])?;
-            }
-            Ok(())
-        })?;
-        Ok(archived)
     }
 
     /// Archives every `done`/`cancelled` ticket older than `config.local.archive_after_days`

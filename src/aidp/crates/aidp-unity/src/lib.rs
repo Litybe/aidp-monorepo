@@ -3,9 +3,11 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+pub mod assets;
 pub mod batch;
 pub mod bridge_file;
 pub mod captures;
+pub mod checkout;
 pub mod ci_fold;
 pub mod ci_runs;
 pub mod console;

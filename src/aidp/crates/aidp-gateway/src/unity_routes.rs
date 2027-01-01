@@ -3,7 +3,8 @@
 use crate::flows::FlowEngine;
 use crate::http::App;
 use crate::models::constants::unity_routes::*;
-use crate::models::enums::ApiStatus;
+use crate::models::ApiError;
+use crate::path_segments::api_segments;
 use crate::projects::Project;
 use crate::unity_lock::resource_key;
 use crate::unity_status::{status, CachedProcesses, SystemProcesses, PROCESS_CACHE_TTL};
@@ -24,14 +25,6 @@ pub(crate) fn warm_processes() {
     processes().list();
 }
 
-fn failure(code: u16, message: impl ToString) -> (u16, Value) {
-    let status = ApiStatus::from_status(code);
-    (
-        code,
-        json!({ "error": message.to_string(), "code": status.code() }),
-    )
-}
-
 /// The project asked for (id or name), else the only registered one; several registered and none asked is a 400.
 /// Shared with `memory_routes`.
 pub(crate) fn resolve_project(app: &App, requested: Option<&str>) -> Result<Project, (u16, Value)> {
@@ -42,7 +35,7 @@ pub(crate) fn resolve_project(app: &App, requested: Option<&str>) -> Result<Proj
     };
     if let Some(name) = requested {
         return app.projects.get(name).ok_or_else(|| {
-            failure(
+            ApiError::refused(
                 STATUS_NOT_FOUND,
                 format!("unknown project `{name}`; registered: {}", names()),
             )
@@ -50,8 +43,8 @@ pub(crate) fn resolve_project(app: &App, requested: Option<&str>) -> Result<Proj
     }
     match all.len() {
         1 => Ok(all.remove(0)),
-        0 => Err(failure(STATUS_NOT_FOUND, "no project registered")),
-        _ => Err(failure(
+        0 => Err(ApiError::refused(STATUS_NOT_FOUND, "no project registered")),
+        _ => Err(ApiError::refused(
             STATUS_BAD_REQUEST,
             format!(
                 "several projects registered: pass `project` (one of: {})",
@@ -101,7 +94,7 @@ fn get_console(
 
 fn internal_failure(error: &dyn std::fmt::Display) -> (u16, Value) {
     tracing::error!(%error, "unity route failed");
-    failure(STATUS_INTERNAL, INTERNAL_ERROR_MESSAGE)
+    ApiError::refused(STATUS_INTERNAL, INTERNAL_ERROR_MESSAGE)
 }
 
 /// The body of `GET /api/unity/status` for `project`; shared with the doctor's evidence.
@@ -121,7 +114,7 @@ pub fn project_status(project: &Project, flows: Option<&Arc<FlowEngine>>) -> Val
 
 fn release_lock(app: &App, requested: Option<&str>) -> (u16, Value) {
     let Some(engine) = app.flows.as_ref() else {
-        return failure(STATUS_UNAVAILABLE, "flow engine unavailable");
+        return ApiError::refused(STATUS_UNAVAILABLE, "flow engine unavailable");
     };
     let project = match resolve_project(app, requested) {
         Ok(project) => project,
@@ -189,12 +182,12 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
         .and_then(Value::as_str)
         .filter(|m| MODES.contains(m))
     else {
-        return failure(STATUS_BAD_REQUEST, "`mode` must be EditMode or PlayMode");
+        return ApiError::refused(STATUS_BAD_REQUEST, "`mode` must be EditMode or PlayMode");
     };
     if let Some(engine) = app.flows.as_ref() {
         let key = resource_key(UNITY_EDITOR, &project.id);
         if let (Some(holder), _) = engine.executor().resources().snapshot(&key) {
-            return failure(
+            return ApiError::refused(
                 STATUS_CONFLICT,
                 format!("unity editor locked by {}", holder.ticket_key),
             );
@@ -235,7 +228,7 @@ fn test_result(
     let id = query.get(KEY_ID).map_or("", String::as_str);
     let mode = query.get(KEY_MODE).map_or("", String::as_str);
     if !valid_request_id(id) || !MODES.contains(&mode) {
-        return failure(STATUS_BAD_REQUEST, "`id` or `mode` invalid");
+        return ApiError::refused(STATUS_BAD_REQUEST, "`id` or `mode` invalid");
     }
     let file = test_dir(&project).join(format!("{id}-{mode}.json"));
     match std::fs::read_to_string(file).map(|t| serde_json::from_str::<Value>(&t)) {
@@ -252,11 +245,8 @@ pub fn handle(
     query: &HashMap<String, String>,
     body: &Value,
 ) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let requested = query
         .get(QUERY_PROJECT)
         .map(String::as_str)

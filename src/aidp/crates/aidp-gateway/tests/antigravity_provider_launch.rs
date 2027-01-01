@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::ProvidersConfig;
 use aidp_gateway::bus::Bus;
-use aidp_gateway::models::enums::{SessionEventKind, SessionStatus};
+use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, SessionRecord, StartRequest};
 use aidp_testkit::scripted_runner::ScriptedRunner;

@@ -1,11 +1,12 @@
 //! Unity status of a project: the editor process, the lock, the latest compile and playtest results.
 
+use crate::bridge_file::read_json;
 use crate::models::constants::bridge::JSON_EXTENSION;
 use crate::models::constants::captures::{FIELD_ID, FIELD_PASSED};
 use crate::models::constants::ready::{COMPILE_RESULTS_DIR, HEARTBEAT_FILE};
 use crate::models::constants::status::*;
-use crate::ready::join_parts;
 use aidp_core::process_runner::ProcessSpec;
+use aidp_util::join_parts::join_parts;
 use aidp_util::paths::path_key;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -129,19 +130,14 @@ fn newest_json(dir: &Path) -> Option<(Value, SystemTime)> {
         .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?.modified().ok()?)))
         .collect();
     files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
-    files.into_iter().find_map(|(path, modified)| {
-        let text = aidp_util::text::read_text_file(path).ok()?;
-        Some((serde_json::from_str(&text).ok()?, modified))
-    })
+    files
+        .into_iter()
+        .find_map(|(path, modified)| Some((read_json(&path)?, modified)))
 }
 
 /// The folder of the playtest results; each scenario keeps its captures in `<id>/` beside `<id>.json`.
 pub fn playtest_results_dir(project: &Path) -> std::path::PathBuf {
     join_parts(project, &PLAYTEST_RESULTS)
-}
-
-fn iso(time: SystemTime) -> String {
-    aidp_util::time::iso_millis(time.into())
 }
 
 /// The latest compile gate result (C1) as written, `null` when there is none.
@@ -161,18 +157,17 @@ pub fn last_playtest(project: &Path) -> Value {
         FIELD_FINISHED_AT: value
             .get(FIELD_FINISHED_AT)
             .and_then(Value::as_str)
-            .map_or_else(|| iso(modified), str::to_string),
+            .map_or_else(
+                || aidp_util::time::iso_millis(modified.into()),
+                str::to_string,
+            ),
     })
 }
 
 /// The editor's last heartbeat (`.aidp/editor/heartbeat.json`, written by the playtest package every
 /// two seconds) as written, `null` when there is none. A reader compares `at` with `staleAfterSeconds`.
 pub fn last_heartbeat(project: &Path) -> Value {
-    let path = join_parts(project, &HEARTBEAT_FILE);
-    aidp_util::text::read_text_file(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null)
+    read_json(&join_parts(project, &HEARTBEAT_FILE)).unwrap_or(Value::Null)
 }
 
 /// The body of `GET /api/unity/status` for the project at `project_path`.

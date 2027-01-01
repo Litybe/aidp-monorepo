@@ -15,10 +15,12 @@ pub mod http_routes;
 pub mod policy;
 pub mod ports;
 pub mod preconditions;
+pub mod run_files;
 pub mod run_text_cache;
 pub mod store;
 pub mod transient;
 
+use crate::doctor::run_files::{is_small_file, stage_dirs, stage_files};
 use crate::flows::executor::Executor;
 use crate::flows::facts;
 use crate::flows::registry::SessionState;
@@ -49,6 +51,7 @@ use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::ActionOutcome;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::store::TicketStore;
+use aidp_util::file_names::file_safe;
 use aidp_util::names::PIPELINES_DIR;
 use aidp_util::sync::{lock, recover, try_lock};
 use converge::{Git, ReportText};
@@ -366,27 +369,17 @@ impl Doctor {
 
     fn read_run_text(&self, view: &NativeRunView) -> String {
         let mut text = transient::failure_reasons(view);
-        if let Ok(stages) = std::fs::read_dir(&view.run_dir) {
-            for stage in stages
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
-            {
-                for file in std::fs::read_dir(stage).into_iter().flatten().flatten() {
-                    let path = file.path();
-                    let small = file
-                        .metadata()
-                        .is_ok_and(|meta| meta.is_file() && meta.len() <= REPLY_MAX_BYTES);
-                    // Replies and results only: never the stage's own prompt (`_<stage>.md`).
-                    let named = path.extension().is_some_and(|ext| ext == "json")
-                        || path.file_name().is_some_and(|name| name == "reply.md");
-                    if small && named {
-                        if let Ok(body) = aidp_util::text::read_text_file(&path) {
-                            text.push('\n');
-                            text.push_str(&body);
-                        }
-                    }
-                }
+        // Replies and results only: never the stage's own prompt (`_<stage>.md`).
+        let replies = stage_files(&view.run_dir, |entry| {
+            let path = entry.path();
+            is_small_file(entry, REPLY_MAX_BYTES)
+                && (path.extension().is_some_and(|ext| ext == "json")
+                    || path.file_name().is_some_and(|name| name == "reply.md"))
+        });
+        for path in replies {
+            if let Ok(body) = aidp_util::text::read_text_file(&path) {
+                text.push('\n');
+                text.push_str(&body);
             }
         }
         text
@@ -900,11 +893,7 @@ impl Doctor {
                         .is_some_and(|at| now_ms - at < ATTEMPT_WINDOW_MS)
             })
             .filter_map(|view| {
-                let ticket = view
-                    .request
-                    .ticket
-                    .clone()
-                    .or_else(|| view.request.target.clone())?;
+                let ticket = view.subject()?.to_string();
                 Some(ReportText {
                     ticket,
                     run_id: view.run_id.clone(),
@@ -1338,31 +1327,20 @@ fn report_text(view: &NativeRunView) -> String {
             text.push_str(reason);
         }
     }
-    let Ok(stages) = std::fs::read_dir(&view.run_dir) else {
-        return text;
-    };
-    for stage in stages
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-    {
-        for file in std::fs::read_dir(stage).into_iter().flatten().flatten() {
-            let path = file.path();
-            let small = file
-                .metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.len() <= REPORT_MAX_BYTES);
-            let readable = path
+    let reports = stage_files(&view.run_dir, |entry| {
+        let path = entry.path();
+        is_small_file(entry, REPORT_MAX_BYTES)
+            && path
                 .extension()
                 .is_some_and(|ext| ext == "md" || ext == "json")
-                && !path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with('_'));
-            if small && readable {
-                if let Ok(body) = aidp_util::text::read_text_file(&path) {
-                    text.push('\n');
-                    text.push_str(&body);
-                }
-            }
+            && !path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('_'))
+    });
+    for path in reports {
+        if let Ok(body) = aidp_util::text::read_text_file(&path) {
+            text.push('\n');
+            text.push_str(&body);
         }
     }
     text
@@ -1385,12 +1363,7 @@ fn live_of_view(view: &NativeRunView) -> DoctorLiveRun {
 
 /// The first file named `name` in a stage directory of `run_dir`.
 fn find_file(run_dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut stages: Vec<PathBuf> = std::fs::read_dir(run_dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
+    let mut stages: Vec<PathBuf> = stage_dirs(run_dir).collect();
     stages.sort();
     stages
         .into_iter()
@@ -1436,15 +1409,7 @@ pub fn comment_body(incident: &DoctorIncident, report: Option<&str>) -> String {
 
 /// A file-safe folder name for incident `id`.
 pub fn bundle_name(id: &str) -> String {
-    id.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    file_safe(id, "")
 }
 
 /// A run view without its stages, plan and journals: what `replaced` reads.

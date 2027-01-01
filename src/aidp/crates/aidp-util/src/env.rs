@@ -21,6 +21,14 @@ pub const HERMES_BIN_ENV: &str = "AIDP_HERMES_BIN";
 /// Hermes' own state directory.
 pub const HERMES_HOME_ENV: &str = "HERMES_HOME";
 
+/// The token of `AIDP_UI_TOKEN`, trimmed; `None` when unset or blank.
+pub fn ui_token() -> Option<String> {
+    std::env::var(ENV_UI_TOKEN)
+        .ok()
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty())
+}
+
 const ENABLED_VALUES: [&str; 4] = ["1", "true", "yes", "on"];
 const REFERENCE_OPEN: &str = "${";
 const REFERENCE_CLOSE: char = '}';

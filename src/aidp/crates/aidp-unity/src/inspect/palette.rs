@@ -2,7 +2,8 @@
 
 use super::kinds::PaletteMode;
 use super::sprites::is_normal_map;
-use super::{extension, ProjectIndex};
+use super::{extension, skipped, ProjectIndex};
+use crate::assets::{unlinked_path, ASSETS_DIR};
 use crate::UnityError;
 use aidp_util::paths::to_forward_slashes;
 use png::{ColorType, Decoder, Transformations};
@@ -23,7 +24,6 @@ const DEFAULT_MAX_SPRITES: usize = 200;
 const TOP_DOMINANT: usize = 32;
 const TOP_EXTRACTED: usize = 16;
 const TOP_SAMPLES: usize = 8;
-const ASSETS_DIR: &str = "Assets";
 const TEXTURE_TYPE_NORMAL_MAP: i64 = 1;
 
 /// Options of a palette scan.
@@ -47,6 +47,23 @@ impl Default for PaletteOptions {
             tolerance: 0,
             max_sprites: Some(DEFAULT_MAX_SPRITES),
         }
+    }
+}
+
+impl PaletteOptions {
+    /// The options from the text a caller typed; `colors` holding no color means no custom palette.
+    pub fn from_text(
+        colors: Option<&str>,
+        palette_file: Option<String>,
+    ) -> Result<Self, UnityError> {
+        Ok(Self {
+            custom_palette: colors
+                .map(parse_palette_colors)
+                .transpose()?
+                .filter(|colors| !colors.is_empty()),
+            palette_file,
+            ..Self::default()
+        })
     }
 }
 
@@ -195,13 +212,16 @@ fn discover_sources(root: &Path) -> Vec<PaletteSource> {
         WalkDir::new(root.join(ASSETS_DIR))
             .follow_links(false)
             .into_iter()
-            .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_entry(|e| !skipped(&e.file_name().to_string_lossy()))
             .filter_map(Result::ok)
             .map(|e| e.into_path()),
     );
     let mut sources: Vec<PaletteSource> = files
         .into_iter()
-        .filter(|p| is_palette_file(&p.to_string_lossy()) && p.is_file())
+        .filter(|p| {
+            is_palette_file(&p.to_string_lossy())
+                && std::fs::symlink_metadata(p).is_ok_and(|meta| meta.is_file())
+        })
         .filter_map(|p| {
             let colors = read_palette_file(&p)?;
             let path = to_forward_slashes(&p.strip_prefix(root).unwrap_or(&p).to_string_lossy());
@@ -234,7 +254,9 @@ fn load_palette_file(root: &Path, rel: &str) -> Result<Vec<String>, UnityError> 
     {
         return Err(invalid(rel));
     }
-    let colors = read_palette_file(&root.join(relative)).ok_or_else(|| invalid(rel))?;
+    let colors = unlinked_path(root, relative)
+        .and_then(|file| read_palette_file(&file))
+        .ok_or_else(|| invalid(rel))?;
     if colors.is_empty() {
         return Err(invalid(&format!("{rel} holds no color")));
     }

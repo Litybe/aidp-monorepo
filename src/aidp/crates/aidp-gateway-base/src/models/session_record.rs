@@ -131,6 +131,20 @@ impl SessionRecord {
             .or_else(|| self.claude_session_id.clone())
     }
 
+    /// What names the session on screen: its title, first prompt, target or template, the first that
+    /// is not blank; a caller with none falls back to an id.
+    pub fn display_title<'a>(&'a self, first_prompt: Option<&'a str>) -> Option<&'a str> {
+        [
+            self.title.as_deref(),
+            first_prompt,
+            self.target.as_deref(),
+            self.template_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.trim().is_empty())
+    }
+
     /// The instant the session lists sort and group by; same rule as the `activity_at` column.
     pub fn activity_at(&self) -> &str {
         self.last_activity_at

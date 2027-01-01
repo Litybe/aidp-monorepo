@@ -1,0 +1,47 @@
+//! The port the squad reads, the rate limit and the attachments run `gh` through.
+
+use crate::gh::{gh_stdout, injected_runner, with_runner};
+use crate::models::constants::squad::GH_API;
+use aidp_core::process_runner::ProcessRunner;
+use std::sync::Arc;
+
+/// Runs `gh` with the given arguments and returns its stdout, or a failure message.
+/// `Sync`: independent calls run on several threads at once.
+pub trait GhRunner: Sync {
+    fn run(&self, args: &[String]) -> Result<String, String>;
+}
+
+/// The real runner: spawns `gh` on whichever thread calls it, through the runner
+/// injected in the thread that built it.
+pub struct OsGhRunner {
+    injected: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl OsGhRunner {
+    pub fn new() -> Self {
+        Self {
+            injected: injected_runner(),
+        }
+    }
+}
+
+impl Default for OsGhRunner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GhRunner for OsGhRunner {
+    fn run(&self, args: &[String]) -> Result<String, String> {
+        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+        let call = || gh_stdout(GH_API, &borrowed).map_err(|error| error.to_string());
+        match &self.injected {
+            Some(runner) => with_runner(Arc::clone(runner), call),
+            None => call(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/gh_runner_tests.rs"]
+mod tests;

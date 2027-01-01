@@ -7,6 +7,8 @@ pub mod exit_status;
 pub mod expr;
 pub mod gateway;
 pub mod git;
+pub mod git_lock;
+pub mod hunk_header;
 pub mod kg;
 pub mod knowledge_context;
 pub mod messages;

@@ -5,9 +5,10 @@ use crate::models::doctor_summary::{
     DoctorSummary, CURRENT_EXE_UNAVAILABLE, DOCTOR_OUTPUT_UNPARSEABLE, DOCTOR_PROBE_PANICKED,
     DOCTOR_SPAWN_FAILED,
 };
-use crate::models::enums::{SessionEventKind, SessionStatus};
+use crate::models::enums::SessionStatus;
 use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 use aidp_core::bounded_process::{finish_within, run_bounded};
 use aidp_core::process_runner::ProcessSpec;
@@ -127,8 +128,8 @@ impl LoginSource {
 /// Success flag, stdout and stderr of a probe that exited before its timeout.
 type ProbeOutcome = Option<(bool, String, String)>;
 
-/// A cached value with the instant it was computed, empty until first use,
-/// plus the mutex that makes a concurrent refresh single-flight (see `cached`).
+/// A single-flight cached value (see `cached`). Not `SwrCache`: an expired value is recomputed
+/// by the calling thread, which answers the new one, where `SwrCache` answers the old one.
 struct CacheSlot<T> {
     value: Mutex<Option<(Instant, T)>>,
     refresh: Mutex<()>,
@@ -197,12 +198,7 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
 
 /// `cmd` as data, for an installed runner: outputs captured, its whole tree owned.
 fn probe_spec(cmd: &Command) -> ProcessSpec {
-    let text = |value: &std::ffi::OsStr| value.to_string_lossy().into_owned();
-    let mut spec = ProcessSpec::new(text(cmd.get_program())).args(cmd.get_args().map(text));
-    spec.envs = cmd
-        .get_envs()
-        .filter_map(|(name, value)| Some((text(name), text(value?))))
-        .collect();
+    let mut spec = ProcessSpec::from(cmd);
     spec.piped_stdout = true;
     spec.piped_stderr = true;
     spec.owned_process_group = true;

@@ -455,10 +455,9 @@ fn manual_request_parses_optional_publish_boolean() {
 /// Invalid publishing values are rejected as typed HTTP 400 responses before dispatch.
 #[test]
 fn manual_request_rejects_non_boolean_publish() {
-    use super::{
-        manual_request, BODY_CODE, BODY_ERROR, BODY_PIPELINE, BODY_PUBLISH, INVALID_PUBLISH,
-    };
+    use super::{manual_request, BODY_PIPELINE, BODY_PUBLISH, INVALID_PUBLISH};
     use crate::models::enums::ApiStatus;
+    use crate::models::ApiError;
     for publish in [
         Value::Null,
         json!(INVALID_PUBLISH_TEXT),
@@ -469,8 +468,10 @@ fn manual_request_rejects_non_boolean_publish() {
         let reply = manual_request(&json!({BODY_PIPELINE: MANUAL_PIPELINE, BODY_PUBLISH: publish}))
             .unwrap_err();
         assert_eq!(reply.status, ApiStatus::BadRequest.status());
-        assert_eq!(reply.body[BODY_CODE], ApiStatus::BadRequest.code());
-        assert_eq!(reply.body[BODY_ERROR], INVALID_PUBLISH);
+        assert_eq!(
+            reply.body,
+            ApiError::new(ApiStatus::BadRequest, INVALID_PUBLISH).body()
+        );
     }
 }
 

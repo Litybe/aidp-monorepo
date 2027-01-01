@@ -17,7 +17,6 @@ use crate::models::pr_mark_response::PrMarkResponse;
 use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_query::SquadPrsQuery;
 use crate::models::squad_prs_response::SquadPrsResponse;
-use crate::models::ApiError;
 use crate::pr_attention::PrAttention;
 use crate::pr_marks::PrMarks;
 use crate::projects::Projects;
@@ -25,6 +24,7 @@ use crate::prs::{ticket_key_of_branch, PrRouteError, PrStatusCache};
 use crate::store::{ensure_dir, read_json, write_json};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_integrations::gh::{in_dir, repo_slug};
+use aidp_integrations::gh_runner::OsGhRunner;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::lane::Lane;
 use aidp_integrations::models::pr_mark::PrMark;
@@ -33,12 +33,11 @@ use aidp_integrations::models::squad_pr::SquadPr;
 use aidp_integrations::models::squad_prs::SquadPrs;
 use aidp_integrations::notifications::load_notifications_pr;
 use aidp_integrations::pr::{
-    fetch_branch_rules, merge_gate, BranchRules, ChecksVerdict, GateFacts, Mergeable, PrState,
-    ReviewDecision, StatusContextState,
+    fetch_branch_rules, merge_gate, BranchRules, GateFacts, Mergeable, PrState, ReviewDecision,
 };
+use aidp_integrations::squad::lane::checks_verdict_of;
 use aidp_integrations::squad::{
-    classify, is_bot, load_config, mark_key, me_login, my_review_state, squad_prs, squad_repos,
-    OsGhRunner,
+    classify, is_bot, load_config, me_login, my_review_state, pr_key, squad_prs, squad_repos,
 };
 use aidp_util::sync::{lock, try_lock};
 use serde_json::Value;
@@ -100,7 +99,7 @@ impl GhSquadFetcher {
         if let Some(me) = lock(&self.me).clone() {
             return Ok(me);
         }
-        let login = me_login(&OsGhRunner)?;
+        let login = me_login(&OsGhRunner::new())?;
         *lock(&self.me) = Some(login.clone());
         Ok(login)
     }
@@ -129,9 +128,9 @@ impl SquadFetcher for GhSquadFetcher {
             &self.fallback_repos(),
             &self.cache_dir,
             &clock,
-            &OsGhRunner,
+            &OsGhRunner::new(),
         );
-        let mut data = squad_prs(&repos, &me, &OsGhRunner, &clock, previous);
+        let mut data = squad_prs(&repos, &me, &OsGhRunner::new(), &clock, previous);
         data.degraded.splice(0..0, degraded);
         Ok(data)
     }
@@ -289,16 +288,6 @@ pub fn is_inbox_event(event: &str) -> bool {
     WEBHOOK_EVENTS.contains(&event)
 }
 
-fn route_error(status: ApiStatus, message: impl ToString) -> PrRouteError {
-    PrRouteError {
-        error: ApiError {
-            status,
-            message: message.to_string(),
-        },
-        reason: None,
-    }
-}
-
 fn matches_text(row: &SquadPrRow, needle: &str) -> bool {
     [&row.title, &row.repo, &row.author]
         .iter()
@@ -346,7 +335,7 @@ fn rows_of(data: &SquadPrs, marks: &BTreeMap<String, PrMark>) -> Vec<SquadPrRow>
     data.prs
         .iter()
         .filter_map(|pr| {
-            let mark = marks.get(&mark_key(&pr.repo, pr.number));
+            let mark = marks.get(&pr_key(&pr.repo, pr.number));
             let lanes = classify(pr, &data.me, mark);
             if lanes.is_empty() {
                 return None;
@@ -396,14 +385,14 @@ pub fn build_response(
 fn cached_data(cache: &SquadPrsCache) -> Result<Arc<SquadPrs>, PrRouteError> {
     cache
         .get()
-        .map_err(|message| route_error(ApiStatus::Upstream, message))
+        .map_err(|message| PrRouteError::refused(ApiStatus::Upstream, message))
 }
 
 /// The cached rows even when stale: the caller refreshes them in the background.
 fn listed_data(cache: &SquadPrsCache) -> Result<Arc<SquadPrs>, PrRouteError> {
     cache
         .get_or_stale()
-        .map_err(|message| route_error(ApiStatus::Upstream, message))
+        .map_err(|message| PrRouteError::refused(ApiStatus::Upstream, message))
 }
 
 /// Ticket key to current phase for every flow that has not reached a terminal status.
@@ -446,7 +435,7 @@ pub fn handle_list(
     let response = build_response(&data, &marks.all(), query, &load_config(), |row| {
         flow_ref(&phases, &row.head_ref)
     });
-    serde_json::to_value(response).map_err(|error| route_error(ApiStatus::Internal, error))
+    serde_json::to_value(response).map_err(PrRouteError::from)
 }
 
 /// `POST /api/prs/refresh`: fetches again (or waits for the fetch already running), tells
@@ -491,15 +480,6 @@ pub fn refresh_attention(
     process_attention(&data, &marks.all(), attention, bus, &context);
 }
 
-fn checks_verdict_of(state: Option<StatusContextState>) -> ChecksVerdict {
-    match state {
-        Some(StatusContextState::Success) => ChecksVerdict::Passed,
-        Some(StatusContextState::Pending | StatusContextState::Expected) => ChecksVerdict::Pending,
-        Some(StatusContextState::Error | StatusContextState::Failure) => ChecksVerdict::Failed,
-        Some(StatusContextState::Unknown) | None => ChecksVerdict::None,
-    }
-}
-
 /// The squad listing does not read the other reviewers, so a required approval that GitHub has
 /// not decided counts as missing.
 fn gate_ok(pr: &SquadPr, rules: &dyn Fn(&str, &str) -> BranchRules) -> bool {
@@ -528,7 +508,7 @@ fn gate_ok(pr: &SquadPr, rules: &dyn Fn(&str, &str) -> BranchRules) -> bool {
 /// The latest of the viewer's seen mark and the viewer's own newest comment.
 fn last_seen_of(pr: &SquadPr, me: &str, marks: &BTreeMap<String, PrMark>) -> Option<String> {
     let seen = marks
-        .get(&mark_key(&pr.repo, pr.number))
+        .get(&pr_key(&pr.repo, pr.number))
         .and_then(|mark| mark.seen_at.clone());
     let own_comment = pr
         .recent_comments
@@ -620,7 +600,7 @@ fn head_sha_of(cache: &SquadPrsCache, repo: &str, number: u64) -> Result<String,
         .iter()
         .find(|pr| pr.repo == repo && pr.number == number)
         .map(|pr| pr.head_sha.clone())
-        .ok_or_else(|| route_error(ApiStatus::NotFound, MESSAGE_NOT_IN_INBOX))
+        .ok_or_else(|| PrRouteError::refused(ApiStatus::NotFound, MESSAGE_NOT_IN_INBOX))
 }
 
 fn apply_seen(mark: &mut PrMark, seen: Option<bool>, head_sha: Option<String>) {
@@ -648,7 +628,7 @@ pub fn handle_mark(
         Some(true) => Some(head_sha_of(cache, &request.repo, request.number)?),
         _ => None,
     };
-    let key = mark_key(&request.repo, request.number);
+    let key = pr_key(&request.repo, request.number);
     let updated = marks
         .update(&key, |mark| {
             apply_seen(mark, request.seen, head_sha);
@@ -656,14 +636,14 @@ pub fn handle_mark(
                 mark.ignored = ignored;
             }
         })
-        .map_err(|error| route_error(ApiStatus::Io, error))?;
+        .map_err(PrRouteError::store)?;
     cache.notify_changed(bus);
     serde_json::to_value(PrMarkResponse {
         repo: request.repo,
         number: request.number,
         mark: updated,
     })
-    .map_err(|error| route_error(ApiStatus::Io, error))
+    .map_err(PrRouteError::from)
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ fn window(name: &str, remaining_fraction: f64) -> QuotaWindow {
 fn quota(provider: &str, runner: &str, group: &str, windows: Vec<QuotaWindow>) -> ProviderQuota {
     ProviderQuota {
         provider: provider.to_string(),
-        runner: runner.to_string(),
+        runner: serde_json::from_value(serde_json::json!(runner)).expect("runner"),
         report: QuotaReport {
             groups: vec![QuotaGroup {
                 name: group.to_string(),

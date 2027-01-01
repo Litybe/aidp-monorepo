@@ -29,7 +29,7 @@ const KIND_ORDER: [MemoryKind; 7] = [
 ];
 
 impl MemoryManager<'_> {
-    fn active_with_global(&self, project: &str) -> Result<Vec<Memory>> {
+    pub(crate) fn active_with_global(&self, project: &str) -> Result<Vec<Memory>> {
         let filter = MemoryFilter {
             status: Some(MemoryStatus::Active),
             ..Default::default()
@@ -192,8 +192,13 @@ fn title_line(memory: &Memory) -> String {
 }
 
 fn full_line(memory: &Memory) -> String {
+    memory_line(memory, "")
+}
+
+/// A memory with its text; `mark` surrounds the id.
+pub(crate) fn memory_line(memory: &Memory, mark: &str) -> String {
     format!(
-        "- {} ({}) {}: {}\n",
+        "- {mark}{}{mark} ({}) {}: {}\n",
         memory.id, memory.kind, memory.title, memory.text
     )
 }

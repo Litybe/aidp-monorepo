@@ -1,56 +1,55 @@
 //! Normalizes provider quota reports (subscription windows, model-family groups, monthly caps)
 //! into per-provider routing and dispatcher signals.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use aidp_agents::{
-    ProviderEntry, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaUsage, QuotaWindow,
+    AgentProvider, ProviderEntry, ProviderQuota, ProvidersConfig, QuotaUsage, QuotaWindow,
     RateLimitWindow, RateWindowSignal,
 };
 
+use crate::builtin_providers::{builtin_providers, production_runner};
+
 use crate::models::constants::quota_eval::{
     DEFAULT_FIVE_HOUR_SECS, DEFAULT_MONTHLY_SECS, DEFAULT_SEVEN_DAY_SECS, FIVE_HOUR_NEEDLES,
-    HERMES_PROVIDER_FLAG, HERMES_PROVIDER_FLAG_PREFIX, MILLIS_PER_SECOND, MODEL_FAMILY_TOKENS,
-    SUBSCRIPTION_STATUS_ALLOWED, WEEKLY_NEEDLES, WINDOW_MONTHLY,
+    MILLIS_PER_SECOND, MODEL_FAMILY_TOKENS, SUBSCRIPTION_STATUS_ALLOWED, WEEKLY_NEEDLES,
+    WINDOW_MONTHLY,
 };
 use crate::models::evaluated_provider_quota::EvaluatedProviderQuota;
 use crate::models::RateLimitInfo;
 
-/// Extracts the value of `--provider` (or `--provider=`) from fixed entry arguments.
-pub fn hermes_provider_flag(args: &[String]) -> Option<&str> {
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == HERMES_PROVIDER_FLAG {
-            return iter.next().map(String::as_str);
-        }
-        if let Some(value) = arg.strip_prefix(HERMES_PROVIDER_FLAG_PREFIX) {
-            return Some(value);
-        }
-    }
-    None
+/// The account the quota of `provider` is read from, compared without case; `None` when it has a
+/// source of its own.
+pub fn quota_account(provider: &dyn AgentProvider) -> Option<String> {
+    provider
+        .quota_source_key()
+        .map(|key| key.to_ascii_lowercase())
 }
 
-/// All provider ids covered by `quota`: the reported id plus any Hermes alias sharing the same
-/// `--provider` backend when deduplicated during probing.
-fn covered_providers(config: &ProvidersConfig, quota: &ProviderQuota) -> Vec<String> {
+/// All provider ids covered by `quota`: the reported id plus any configured one on the same account,
+/// deduplicated during probing.
+fn covered_providers(
+    config: &ProvidersConfig,
+    providers: &BTreeMap<String, Arc<dyn AgentProvider>>,
+    quota: &ProviderQuota,
+) -> Vec<String> {
+    let account = |id: &str| {
+        providers
+            .get(id)
+            .and_then(|provider| quota_account(provider.as_ref()))
+    };
     let mut targets = vec![quota.provider.clone()];
-    if config.runner_of(&quota.provider) != Some(ProviderRunner::Hermes) {
-        return targets;
-    }
-    let Some(flag) = config
-        .entries
-        .get(&quota.provider)
-        .and_then(|entry| hermes_provider_flag(&entry.args))
-    else {
+    let Some(shared) = account(&quota.provider) else {
         return targets;
     };
-    for (id, entry) in &config.entries {
-        if id != &quota.provider
-            && config.runner_of(id) == Some(ProviderRunner::Hermes)
-            && hermes_provider_flag(&entry.args)
-                .is_some_and(|other| other.eq_ignore_ascii_case(flag))
-        {
-            targets.push(id.clone());
-        }
-    }
+    targets.extend(
+        config
+            .entries
+            .keys()
+            .filter(|id| **id != quota.provider && account(id).as_ref() == Some(&shared))
+            .cloned(),
+    );
     targets
 }
 
@@ -205,6 +204,7 @@ pub fn evaluate_provider_quotas(
     quotas: &[ProviderQuota],
     observed_at_ms: i64,
 ) -> Vec<EvaluatedProviderQuota> {
+    let providers = builtin_providers(production_runner(), config);
     let mut evaluated = Vec::new();
     for quota in quotas {
         if quota.report.error.is_some() {
@@ -215,7 +215,7 @@ pub fn evaluate_provider_quotas(
             .usage
             .as_ref()
             .and_then(|usage| monthly_cap_signal(usage, observed_at_ms));
-        for provider_id in covered_providers(config, quota) {
+        for provider_id in covered_providers(config, &providers, quota) {
             let entry = config.entries.get(&provider_id);
             let (rate_limit, shared_subscription) = match &quota.report.subscription {
                 Some(subscription) => (

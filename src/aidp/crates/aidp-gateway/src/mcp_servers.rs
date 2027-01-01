@@ -1,3 +1,5 @@
+use crate::mcp_entry;
+use crate::models::constants::agent_tools::{KEY_ENABLED, KEY_SERVER_URL};
 use crate::models::constants::mcp_servers::*;
 use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
 use crate::models::mcp_server_invalid::McpServerInvalid;
@@ -57,17 +59,30 @@ fn text_of(entry: &Value, key: &str) -> Option<String> {
     entry.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
+fn url_of(entry: &Value) -> Option<String> {
+    mcp_entry::url(entry)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// [`mcp_entry::transport`], except that a `command` under a `type` not known as HTTP stays stdio here.
+fn transport_of(entry: &Value) -> McpTransport {
+    let http_kinds = [TYPE_HTTP, TYPE_SSE, TYPE_STREAMABLE_HTTP];
+    let other_kind = entry
+        .get(KEY_TYPE)
+        .and_then(Value::as_str)
+        .is_some_and(|kind| !http_kinds.contains(&kind));
+    if other_kind && entry.get(KEY_COMMAND).is_some() {
+        McpTransport::Stdio
+    } else {
+        mcp_entry::transport(entry)
+    }
+}
+
 fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
-    let url = text_of(entry, KEY_URL);
-    let transport = match text_of(entry, KEY_TYPE).as_deref() {
-        Some(TYPE_HTTP | TYPE_SSE) => McpTransport::Http,
-        Some(_) => McpTransport::Stdio,
-        None if url.is_some() => McpTransport::Http,
-        None => McpTransport::Stdio,
-    };
     McpServerSummary {
         name: name.to_string(),
-        transport,
+        transport: transport_of(entry),
         command: text_of(entry, KEY_COMMAND),
         args: entry
             .get(KEY_ARGS)
@@ -78,13 +93,10 @@ fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
                     .collect()
             })
             .unwrap_or_default(),
-        url,
+        url: url_of(entry),
         env_keys: string_map(entry.get(KEY_ENV)).into_keys().collect(),
         header_keys: string_map(entry.get(KEY_HEADERS)).into_keys().collect(),
-        enabled: !entry
-            .get(KEY_DISABLED)
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        enabled: !mcp_entry::is_off(entry),
         source: source.to_string(),
     }
 }
@@ -180,6 +192,7 @@ pub fn upsert_server(
                 Value::String(command.ok_or(McpServerInvalid(STDIO_NEEDS_COMMAND))?),
             );
             entry.remove(KEY_URL);
+            entry.remove(KEY_SERVER_URL);
             entry.remove(KEY_HEADERS);
             entry.remove(KEY_TYPE);
             if let Some(args) = request.args {
@@ -190,18 +203,18 @@ pub fn upsert_server(
             }
         }
         McpTransport::Http => {
-            let url = request.url.or_else(|| text_of(&stored, KEY_URL));
+            let url = request.url.or_else(|| url_of(&stored));
             let url =
                 url.filter(|url| url.starts_with(HTTP_SCHEME) || url.starts_with(HTTPS_SCHEME));
             entry.insert(
                 KEY_URL.to_string(),
                 Value::String(url.ok_or(McpServerInvalid(HTTP_NEEDS_URL))?),
             );
-            let kind = match text_of(&stored, KEY_TYPE).as_deref() {
-                Some(TYPE_SSE) => TYPE_SSE,
-                _ => TYPE_HTTP,
-            };
-            entry.insert(KEY_TYPE.to_string(), Value::String(kind.to_string()));
+            entry.remove(KEY_SERVER_URL);
+            let kind = text_of(&stored, KEY_TYPE)
+                .filter(|kind| kind == TYPE_SSE || kind == TYPE_STREAMABLE_HTTP)
+                .unwrap_or_else(|| TYPE_HTTP.to_string());
+            entry.insert(KEY_TYPE.to_string(), Value::String(kind));
             for key in [KEY_COMMAND, KEY_ARGS, KEY_ENV] {
                 entry.remove(key);
             }
@@ -213,6 +226,9 @@ pub fn upsert_server(
     if let Some(enabled) = request.enabled {
         if enabled {
             entry.remove(KEY_DISABLED);
+            if entry.get(KEY_ENABLED) == Some(&Value::Bool(false)) {
+                entry.remove(KEY_ENABLED);
+            }
         } else {
             entry.insert(KEY_DISABLED.to_string(), Value::Bool(true));
         }
@@ -255,12 +271,7 @@ pub fn sync_registry(
     let mut document = read_document(root)?;
     let declared: Vec<McpServerConfig> = servers_of(&mut document)?
         .iter()
-        .filter(|(_, entry)| {
-            !entry
-                .get(KEY_DISABLED)
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        })
+        .filter(|(_, entry)| !mcp_entry::is_off(entry))
         .map(|(name, entry)| {
             let summary = summary_of(name, entry, SOURCE_RUNTIME);
             McpServerConfig {

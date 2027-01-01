@@ -135,14 +135,33 @@ fn collect_for_provider_gates_compact_to_supported_providers() {
         hermes_home: None,
         registered_servers: Vec::new(),
     };
-    let claude = collect_for_provider(&[], &sources, Some("claude"));
+    let config = aidp_agents::ProvidersConfig::default();
+    let claude = collect_for_provider(&[], &sources, &config, Some("claude"));
     assert!(claude
         .iter()
         .any(|i| i.kind == SlashCommandKind::Command && i.name == "compact"));
-    let gemini = collect_for_provider(&[], &sources, Some("gemini"));
+    let gemini = collect_for_provider(&[], &sources, &config, Some("gemini"));
     assert!(!gemini.iter().any(|i| i.name == "compact"));
-    let antigravity = collect_for_provider(&[], &sources, Some("antigravity"));
+    let antigravity = collect_for_provider(&[], &sources, &config, Some("antigravity"));
     assert!(!antigravity.iter().any(|i| i.name == "compact"));
+}
+
+#[test]
+fn an_alias_of_the_claude_runner_has_compact() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let sources = SlashCommandSources {
+        cwd: cwd.path(),
+        home: None,
+        local_app_data: None,
+        hermes_home: None,
+        registered_servers: Vec::new(),
+    };
+    let config: aidp_agents::ProvidersConfig =
+        serde_json::from_value(json!({"claude-free": {"runner": "claude"}})).expect("config");
+    let items = collect_for_provider(&[], &sources, &config, Some("claude-free"));
+    assert!(items
+        .iter()
+        .any(|i| i.kind == SlashCommandKind::Command && i.name == "compact"));
 }
 
 #[test]

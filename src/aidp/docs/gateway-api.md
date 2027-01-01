@@ -96,6 +96,8 @@ These guards narrow the risk without removing it: a build or test command the al
 
 - Every request and response body is camelCase JSON. Rust fields are `snake_case`; `#[serde(rename_all = "camelCase")]` on each struct does the translation.
 - An absent optional field is omitted from the response rather than sent as `null` (`#[serde(skip_serializing_if = "Option::is_none")]` throughout). Don't rely on a key being present just because the type says `Option`.
+- A boolean query parameter is on with `1`, `true`, `yes` or `on` and off with `0` or `false` (case ignored); absent or anything else keeps its default.
+- A path segment is percent-decoded, except one that would decode into a path (`%2F`, `..`), which is read as written.
 - Errors are `{"error": "<message>", "code": "<slug>"}` at the matching HTTP status code — see [Error responses](#error-responses) for the status table.
 - CORS is restricted to `AIDP_ALLOWED_ORIGINS` since **LOC-26**: the exact `Origin` is echoed only when allowed, never `*` (see [Access policy — LOC-26](#access-policy--loc-26)). `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS` is unchanged. Since **Lot 5a** every route also passes one auth gate before dispatch — see [Auth and read-only mode](#auth-and-read-only-mode--lot-5a) below. This Lot is the revisit the earlier localhost-only posture called for.
 - `OPTIONS` on any path returns `204` with no body and the CORS headers the LOC-26 rules allow (preflight), and always passes the auth gate.
@@ -182,8 +184,8 @@ automations, the ticket dispatcher, queue replay), since all go through `start()
 after launch still fails inside the session with exit 127.
 
 No shell is involved on any platform. Before LOC-24 the daemon ran `cmd.exe /C claude` on Windows;
-that hop is removed. `spawn_claude` resolves `claude` with the shell-free PATH x PATHEXT resolver
-`aidp_integrations::resolve_program` and spawns the resolved program directly, so Rust's `.bat`/`.cmd`
+that hop is removed. `ClaudeProcessRunner` resolves `claude` with the shell-free PATH x PATHEXT resolver
+and spawns the resolved program through `OsProcessRunner`, in a process group of its own, so Rust's `.bat`/`.cmd`
 argument escaping (the CVE-2024-24576 fix, Rust >= 1.77.2; toolchain pinned to 1.95.0) applies to
 every argument. On Windows the direct child is therefore the npm shim `claude.cmd`, which spawns
 `node`; the `taskkill /T /F /PID` cleanup is unchanged.
@@ -1027,7 +1029,7 @@ Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, 
 
 ### `GET /api/sessions/:id/activity`
 
-What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
+What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet (a turn end or an error closes them all); `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
 
 ### `GET /api/sessions/:id/checkpoints`
 

@@ -1,5 +1,6 @@
 use crate::models::enums::ApiStatus;
 use crate::models::setting_issue::SettingIssue;
+use crate::models::ApiError;
 use serde_json::{json, Value};
 
 /// Why a settings request did not succeed.
@@ -23,10 +24,7 @@ impl SettingsFailure {
                     "errors": errors,
                 }),
             ),
-            SettingsFailure::Api(status, message) => (
-                status.status(),
-                json!({ "error": message, "code": status.code() }),
-            ),
+            SettingsFailure::Api(status, message) => ApiError::new(status, message).reply(),
         }
     }
 }

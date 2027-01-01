@@ -323,7 +323,8 @@ fn output_of(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<V
 }
 
 fn run_checked(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<()> {
-    output_of(runner, spec).map(|_| ())
+    aidp_core::git_retry::checked_retrying(runner, &std::thread::sleep, spec)?;
+    Ok(())
 }
 
 /// Releases the isolated tree when dropped: on success, failure, cancel and panic alike.

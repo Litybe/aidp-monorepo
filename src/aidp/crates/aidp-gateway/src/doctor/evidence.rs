@@ -1,6 +1,7 @@
 //! The evidence bundle of an incident: copies of what broke, gathered by the daemon so the
 //! investigation reads files instead of reaching into the daemon.
 
+use crate::doctor::run_files::{is_small_file, stage_files};
 use crate::flows::store::FlowExport;
 use crate::models::constants::doctor::{
     DAEMON_ERR_LOG, EVIDENCE_DIR, EVIDENCE_INDEX_FILE, LOG_LEVELS, LOG_TAIL_BYTES, LOG_TAIL_LINES,
@@ -131,36 +132,23 @@ fn write_text(to: &Path, text: &str, files: &mut Vec<String>) {
 
 /// The small `.json` and `.md` files of each stage directory of the run: replies and results.
 fn copy_stage_files(run_dir: &Path, to: &Path, files: &mut Vec<String>) {
-    let Ok(stages) = std::fs::read_dir(run_dir) else {
-        return;
-    };
-    for stage in stages
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-    {
-        let Some(name) = stage.file_name() else {
-            continue;
-        };
-        let target = to.join(name);
-        let Ok(entries) = std::fs::read_dir(&stage) else {
-            continue;
-        };
-        for file in entries.flatten() {
-            let path = file.path();
-            let small = file
-                .metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.len() <= STAGE_FILE_MAX_BYTES);
-            let wanted = path
+    let results = stage_files(run_dir, |entry| {
+        is_small_file(entry, STAGE_FILE_MAX_BYTES)
+            && entry
+                .path()
                 .extension()
                 .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| STAGE_FILE_EXTENSIONS.contains(&extension));
-            if !(small && wanted) || std::fs::create_dir_all(&target).is_err() {
-                continue;
-            }
-            if let Some(file_name) = path.file_name() {
-                copy_into(&path, &target.join(file_name), files);
-            }
+                .is_some_and(|extension| STAGE_FILE_EXTENSIONS.contains(&extension))
+    });
+    for path in results {
+        let (Some(stage), Some(file_name)) =
+            (path.parent().and_then(Path::file_name), path.file_name())
+        else {
+            continue;
+        };
+        let target = to.join(stage);
+        if std::fs::create_dir_all(&target).is_ok() {
+            copy_into(&path, &target.join(file_name), files);
         }
     }
 }

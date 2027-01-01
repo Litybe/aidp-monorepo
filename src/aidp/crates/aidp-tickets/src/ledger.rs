@@ -8,7 +8,7 @@
 //! `aidp ticket cancel` — because those are the only verbs where a human is
 //! the one asking for the transition. Every other verb that moves a ticket
 //! (`new`, `route`, `edit`, `reindex`'s archive sweep, …) journals
-//! `Actor::Cli`. `Actor::Dispatcher` and `Actor::Sync` are reserved for the
+//! `Actor::Cli`. A ticket created over HTTP journals `Actor::Human`. `Actor::Dispatcher` and `Actor::Sync` are reserved for the
 //! dispatcher (lot 9a) and the Jira sync (lot 8a); nothing in this lot ever
 //! constructs them.
 
@@ -39,6 +39,33 @@ pub struct Event {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+}
+
+impl Event {
+    /// An event stamped now, without reason or session.
+    pub fn new(key: impl Into<String>, from: Option<Status>, to: Status, actor: Actor) -> Self {
+        Self {
+            ts: Utc::now(),
+            key: key.into(),
+            from,
+            to,
+            actor,
+            reason: None,
+            session_id: None,
+        }
+    }
+
+    /// The same event carrying `reason`.
+    pub fn with_reason(mut self, reason: impl Into<Option<String>>) -> Self {
+        self.reason = reason.into();
+        self
+    }
+
+    /// The same event carrying `session_id`.
+    pub fn with_session(mut self, session_id: impl Into<Option<String>>) -> Self {
+        self.session_id = session_id.into();
+        self
+    }
 }
 
 /// Writes one event on an open connection or transaction.

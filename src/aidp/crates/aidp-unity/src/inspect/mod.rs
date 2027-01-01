@@ -62,16 +62,16 @@ pub use sprites::{
     SpriteResolver, SpriteSheet, SpriteSlice,
 };
 
+use crate::assets::ASSETS_DIR;
 use crate::UnityError;
 use aidp_util::paths::to_forward_slashes;
 use index_cache::{Entry, Listing, Parsed};
-use regex::Regex;
 use serde_yaml::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
+use units::{parse_yaml, GUID_QUOTE_RE};
 
-const ASSETS_DIR: &str = "Assets";
 const META_EXT: &str = ".meta";
 /// Folders whose `.meta` only declare GUIDs a project may reference.
 const EXTERNAL_DIRS: [&str; 2] = ["Packages", "Library/PackageCache"];
@@ -97,10 +97,6 @@ const BUILTIN_GUIDS: [&str; 3] = [
     "00000000000000000000000000000000",
 ];
 const MISSING_SCRIPT: &str = "m_Script: {fileID: 0}";
-
-static GUID_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"guid: ([0-9a-f]{32})").unwrap_or_else(|_| unreachable!("static pattern"))
-});
 
 /// Import settings of a texture `.meta`.
 #[derive(Debug, Clone, Default)]
@@ -362,7 +358,7 @@ fn is_meta(path: &Path) -> bool {
 }
 
 fn guid_in(text: &str) -> Option<String> {
-    GUID_RE.captures(text).map(|c| c[1].to_string())
+    GUID_QUOTE_RE.captures(text).map(|c| c[1].to_string())
 }
 
 fn read_guid(path: &Path) -> Option<String> {
@@ -372,8 +368,7 @@ fn read_guid(path: &Path) -> Option<String> {
 fn read_meta(path: &Path) -> Option<Arc<Meta>> {
     let text = std::fs::read_to_string(path).ok()?;
     let guid = guid_in(&text)?;
-    let quoted = GUID_RE.replace_all(&text, r#"guid: "$1""#);
-    let doc: Value = serde_yaml::from_str(&quoted).unwrap_or(Value::Null);
+    let doc = parse_yaml(&text);
     Some(Arc::new(Meta {
         guid,
         texture: doc.get("TextureImporter").map(texture_meta),
@@ -388,7 +383,7 @@ fn read_text_refs(file: &Path) -> Option<Arc<TextRefs>> {
     }
     let text = String::from_utf8_lossy(&bytes);
     let ext = extension(&file.to_string_lossy());
-    let guids: BTreeSet<&str> = GUID_RE
+    let guids: BTreeSet<&str> = GUID_QUOTE_RE
         .captures_iter(&text)
         .filter_map(|c| c.get(1).map(|m| m.as_str()))
         .collect();

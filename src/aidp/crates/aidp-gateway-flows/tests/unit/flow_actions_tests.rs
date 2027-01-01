@@ -813,3 +813,9 @@ fn approvals_check_names_the_commit_the_review_read_when_it_is_given() {
         );
     }
 }
+
+#[test]
+fn a_repeated_placeholder_is_listed_once() {
+    let action = SubprocessAction::new(["{a}", "{b}", "{a}"]);
+    assert_eq!(action.placeholders(), strings(&["a", "b"]));
+}

@@ -285,7 +285,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
         (META_JOURNAL_REPAIRED, "2026-11-10T00:00:00Z"),
         ("vault_root", recorded_root.as_str()),
     ] {
-        transaction.execute(UPSERT_META, [key, value]).unwrap();
+        meta_set(&transaction, key, value).unwrap();
     }
     transaction.commit().unwrap();
     file

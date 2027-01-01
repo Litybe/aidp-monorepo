@@ -2,18 +2,18 @@
 //! repository's attachments answer a login page to anyone not signed in to GitHub.
 
 use crate::gh::gh_stdout;
+use crate::gh_runner::GhRunner;
 use crate::models::constants::github_asset::{
     AMPERSAND, ANONYMOUS_HOSTS, ATTACHMENTS_PATH_PREFIX, ATTRIBUTE_END, AUTHORIZATION_HEADER,
     BEARER_PREFIX, GH_API, GH_AUTH, GH_FIELD_FLAG, GH_TOKEN, GH_TOKEN_LABEL, GITHUB_HOST,
     HTML_AMPERSAND, HTTPS_SCHEME, MARKDOWN_CONTEXT_FIELD, MARKDOWN_MODE_FIELD, MARKDOWN_PATH,
     MARKDOWN_TEXT_FIELD, MAX_ASSET_BYTES, MEDIA_PREFIXES, MESSAGE_NOT_MEDIA, MESSAGE_NO_SIGNED_URL,
     MESSAGE_REPO_REQUIRED, MESSAGE_TOO_LARGE, MESSAGE_URL_NOT_ALLOWED, PATH_SEPARATOR, RAW_HOST,
-    REPO_IMAGE_SEGMENTS, REPO_IMAGE_SEGMENT_INDEX, SLUG_EXTRA_CHARS, SLUG_SEPARATOR, SRC_ATTRIBUTE,
-    TOKEN_TTL,
+    REPO_IMAGE_SEGMENTS, REPO_IMAGE_SEGMENT_INDEX, SRC_ATTRIBUTE, TOKEN_TTL,
 };
 use crate::models::github_asset::GithubAsset;
 use crate::net::asset_agent;
-use crate::squad::GhRunner;
+use aidp_util::repo_slug::RepoSlug;
 use aidp_util::sync::lock;
 use std::io::Read;
 use std::sync::{Mutex, OnceLock};
@@ -54,17 +54,8 @@ pub fn needs_token(url: &Url) -> bool {
 
 /// `repo` when it is a plain `owner/name` slug.
 pub fn checked_repo(repo: Option<&str>) -> Result<&str, String> {
-    let valid_part = |part: &str| {
-        !part.is_empty()
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || SLUG_EXTRA_CHARS.contains(&c))
-    };
-    repo.filter(|slug| {
-        slug.split_once(SLUG_SEPARATOR)
-            .is_some_and(|(owner, name)| valid_part(owner) && valid_part(name))
-    })
-    .ok_or_else(|| MESSAGE_REPO_REQUIRED.to_string())
+    repo.filter(|slug| RepoSlug::parse(slug).is_some())
+        .ok_or_else(|| MESSAGE_REPO_REQUIRED.to_string())
 }
 
 /// The short-lived signed address of an attachment: GitHub's Markdown API renders it for a

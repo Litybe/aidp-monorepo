@@ -210,3 +210,15 @@ fn a_trailing_slash_does_not_register_a_checkout_twice() {
     assert_eq!(projects.import(vec![copy]), 0);
     assert_eq!(projects.list().len(), 1);
 }
+
+#[test]
+fn a_repo_name_finds_its_project_whatever_the_case() {
+    let workspace = TempWorkspace::new("projects_by_repo");
+    let projects = Projects::load(&workspace.child(STATE_DIR));
+    let added = projects.add(&repo(&workspace, ALPHA).to_string_lossy());
+    let found = projects
+        .by_repo(&ALPHA.to_uppercase())
+        .map(|project| project.id);
+    assert_eq!(found, Some(added.id));
+    assert!(projects.by_repo(BETA).is_none());
+}

@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
-use aidp_agents::AgentSpec;
+use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
 use crate::models::constants::launch::{
     ALL_TOOLS, ALL_TOOLS_LABEL, DENIED_MCP_NOTE_PREFIX, RULE_SEPARATOR,
 };
+use crate::models::launch_policy::LaunchPolicy;
 
 /// Whether `name` starts with one of the `prefixes` only a provider entry may set.
 pub fn is_reserved_env(prefixes: &[&str], name: &str) -> bool {
@@ -93,4 +94,82 @@ pub fn process_spec(
     spec.owned_process_group = true;
     spec.exact_program = true;
     spec
+}
+
+/// The restrictions of `spec` the CLI cannot honour: a launch carrying one is refused unless the entry allows it.
+fn refusable_rules(spec: &AgentSpec, policy: &LaunchPolicy) -> Vec<String> {
+    let mut rules = Vec::new();
+    if let Some(rule) = policy.auto_mode_rule {
+        if spec.permission_mode == PermissionMode::Auto {
+            rules.push(rule.to_string());
+        }
+    }
+    if spec.max_budget_usd.is_some() {
+        rules.push(policy.budget_rule.to_string());
+    }
+    if !spec.allowed_tools.is_empty() {
+        rules.push(policy.allowed_tools_rule.to_string());
+    }
+    if let Some(prefix) = policy.refused_push_branch_prefix {
+        if spec.autonomous {
+            rules.push(policy.autonomous_rule.to_string());
+            if let Some(branch) = &spec.allowed_push_branch {
+                rules.push(format!("{prefix}{branch}"));
+            }
+        }
+    }
+    rules
+}
+
+/// What the launch of `spec` runs without, one line each: the refusable restrictions, what the CLI
+/// is only told, then the host's own MCP server, dropped (a lost capability, never a looser rule).
+pub fn unenforced_restrictions(spec: &AgentSpec, policy: &LaunchPolicy) -> Vec<String> {
+    let mut rules = refusable_rules(spec, policy);
+    if policy.refused_push_branch_prefix.is_none() && spec.autonomous {
+        rules.push(policy.autonomous_rule.to_string());
+    }
+    if spec.additional_mcp_configuration.is_some() {
+        rules.push(policy.mcp_dropped_notice.to_string());
+    }
+    if let Some(note) = policy.denied_mcp_note {
+        if !spec.denied_mcp_tools.is_empty() {
+            rules.push(note.to_string());
+        }
+    }
+    rules
+}
+
+/// Refuses MCP configuration and denied shell commands always, denied MCP tools when the CLI cannot
+/// even be asked, every other restriction unless the entry allows launching without it.
+pub fn check_launch(
+    spec: &AgentSpec,
+    unenforced: UnenforcedRules,
+    policy: &LaunchPolicy,
+) -> Result<(), AgentError> {
+    if spec.mcp_configuration.is_some()
+        || spec.strict_mcp_config == Some(true)
+        || spec
+            .mcp_servers
+            .as_ref()
+            .is_some_and(|servers| !servers.is_empty())
+    {
+        return Err(AgentError::Config(policy.unsupported_mcp.to_string()));
+    }
+    if !spec.denied_shell_commands.is_empty()
+        || (policy.denied_mcp_note.is_none() && !spec.denied_mcp_tools.is_empty())
+    {
+        return Err(AgentError::Config(
+            policy.unsupported_deny_rules.to_string(),
+        ));
+    }
+    let rules = refusable_rules(spec, policy);
+    if rules.is_empty() || unenforced == UnenforcedRules::Allow {
+        return Ok(());
+    }
+    Err(AgentError::Config(format!(
+        "{}{}{}",
+        policy.refusal_head,
+        rules.join(RULE_SEPARATOR),
+        policy.refusal_tail
+    )))
 }

@@ -15,9 +15,10 @@ use crate::store::{ListFilter, TicketStore};
 
 /// A local blocker stops blocking once its ticket is done or cancelled.
 fn state_of(status: Status) -> IssueState {
-    match status {
-        Status::Done | Status::Cancelled => IssueState::Closed,
-        _ => IssueState::Open,
+    if status.is_finished() {
+        IssueState::Closed
+    } else {
+        IssueState::Open
     }
 }
 

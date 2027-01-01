@@ -1,5 +1,6 @@
 //! The `aidp flow` subcommand tree.
 
+use crate::args::common::DaemonUrl;
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -121,9 +122,8 @@ pub enum Op {
     },
     /// List the flow runs known to the daemon.
     List {
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Start a flow for a ticket.
     Start {
@@ -135,17 +135,15 @@ pub enum Op {
         /// Setting override as `key=value`; the value is JSON when it parses, else a string.
         #[arg(long = "setting", value_name = "KEY=VALUE")]
         settings: Vec<String>,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Show one flow run.
     Status {
         #[arg(value_name = "KEY")]
         key: String,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Approve a human step, or reject it with `--reject`.
     Approve {
@@ -156,9 +154,8 @@ pub enum Op {
         /// Reject the step instead of approving it.
         #[arg(long)]
         reject: bool,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Report the verdict of a step that waits on one.
     Verdict {
@@ -172,9 +169,8 @@ pub enum Op {
         /// Free-text report attached to the verdict.
         #[arg(long)]
         report: Option<String>,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Retry a failed or escalated step.
     Retry {
@@ -182,9 +178,8 @@ pub enum Op {
         key: String,
         #[arg(value_name = "STEP")]
         step: String,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Skip a step.
     Skip {
@@ -192,32 +187,28 @@ pub enum Op {
         key: String,
         #[arg(value_name = "STEP")]
         step: String,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Pause a run once its current step ends.
     Pause {
         #[arg(value_name = "KEY")]
         key: String,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Resume a paused run.
     Resume {
         #[arg(value_name = "KEY")]
         key: String,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Abort a run. The worktree and the PR are kept.
     Abort {
         #[arg(value_name = "KEY")]
         key: String,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
 }

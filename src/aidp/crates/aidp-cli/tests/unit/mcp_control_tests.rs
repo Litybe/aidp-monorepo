@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::mcp::stdio::LineHandler;
 use std::sync::Mutex;
 
 struct FakeBackend {

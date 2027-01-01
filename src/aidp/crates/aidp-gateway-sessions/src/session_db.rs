@@ -7,6 +7,7 @@ use crate::models::SessionQuery;
 use crate::queue::QueuedLaunch;
 use crate::sessions::{workspace_key_of, SessionRecord};
 use crate::store::read_json;
+use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use aidp_state::{import_state, StateDb};
 use rusqlite::types::Value as SqlValue;
@@ -121,6 +122,27 @@ fn journal(
     Ok(())
 }
 
+fn insert_queue_row(
+    transaction: &Transaction,
+    id: &str,
+    queued: &QueuedLaunch,
+) -> anyhow::Result<()> {
+    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    transaction.execute(
+        INSERT_SESSION_QUEUE,
+        params![
+            id,
+            queued.priority,
+            queued_at_ms,
+            queued.workspace_key,
+            queued.reason.map(QueueReason::code),
+            serde_json::to_string(&queued.request)?
+        ],
+    )?;
+    Ok(())
+}
+
 /// [`save_transition`] of a session that moved to `queued`, with its replay row in the same write.
 pub fn save_requeued(
     database: &StateDb,
@@ -129,26 +151,13 @@ pub fn save_requeued(
     event: SessionEvent,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
-        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         if is_final(previous) {
             transaction.execute(REOPEN_SESSION, [&record.id])?;
         }
         write_row(transaction, UPSERT_SESSION, record)?;
         journal(transaction, record, previous, event)?;
-        transaction.execute(
-            INSERT_SESSION_QUEUE,
-            params![
-                record.id,
-                queued.priority,
-                queued_at_ms,
-                queued.workspace_key,
-                queued.reason.map(QueueReason::code),
-                serde_json::to_string(&queued.request)?
-            ],
-        )?;
-        Ok(())
+        insert_queue_row(transaction, &record.id, queued)
     })
 }
 
@@ -185,22 +194,9 @@ pub fn save_queued(
     record: &SessionRecord,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
-        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
-        transaction.execute(
-            INSERT_SESSION_QUEUE,
-            params![
-                record.id,
-                queued.priority,
-                queued_at_ms,
-                queued.workspace_key,
-                queued.reason.map(QueueReason::code),
-                serde_json::to_string(&queued.request)?
-            ],
-        )?;
-        Ok(())
+        insert_queue_row(transaction, &record.id, queued)
     })
 }
 
@@ -640,16 +636,8 @@ pub fn import_directory_in_batches(
     batch_size: usize,
     stop_after: Option<usize>,
 ) -> anyhow::Result<Option<usize>> {
-    let imported = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_SESSIONS_IMPORTED],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .is_some())
-    })?;
+    let imported =
+        database.read(|connection| Ok(meta_get(connection, META_SESSIONS_IMPORTED)?.is_some()))?;
     if imported || !dir.is_dir() {
         return Ok(None);
     }
@@ -701,13 +689,7 @@ fn import_pass(
     paths.sort();
     let mut unreadable: Vec<String> = Vec::new();
     let mut total: usize = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_SESSIONS_PROGRESS],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
+        Ok(meta_get(connection, META_SESSIONS_PROGRESS)?
             .and_then(|text| text.parse().ok())
             .unwrap_or(0))
     })?;
@@ -741,27 +723,24 @@ fn import_pass(
                     }
                 }
             }
-            transaction.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-                [
-                    META_SESSIONS_PROGRESS.to_string(),
-                    (total + inserted).to_string(),
-                ],
+            meta_set(
+                transaction,
+                META_SESSIONS_PROGRESS,
+                &(total + inserted).to_string(),
             )?;
             Ok(inserted)
         })?;
     }
     database.write(|transaction| {
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [
-                META_SESSIONS_IMPORTED,
-                &aidp_util::time::iso_millis(chrono::Utc::now()),
-            ],
+        meta_set(
+            transaction,
+            META_SESSIONS_IMPORTED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
         )?;
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [META_SESSIONS_REPORT, &serde_json::to_string(&unreadable)?],
+        meta_set(
+            transaction,
+            META_SESSIONS_REPORT,
+            &serde_json::to_string(&unreadable)?,
         )?;
         transaction.execute("DELETE FROM meta WHERE key = ?1", [META_SESSIONS_PROGRESS])?;
         Ok(())
@@ -771,14 +750,6 @@ fn import_pass(
 
 /// The legacy session files the import could not read; `None` when it never ran.
 pub fn import_unreadable(database: &StateDb) -> anyhow::Result<Option<Vec<String>>> {
-    let text = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_SESSIONS_REPORT],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?)
-    })?;
+    let text = database.read(|connection| Ok(meta_get(connection, META_SESSIONS_REPORT)?))?;
     Ok(text.map(|text| serde_json::from_str(&text).unwrap_or_default()))
 }

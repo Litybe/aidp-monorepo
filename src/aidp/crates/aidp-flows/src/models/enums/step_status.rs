@@ -16,3 +16,10 @@ aidp_util::string_enum! {
         Escalated = "escalated",
     }
 }
+
+impl StepStatus {
+    /// True for a step that ended badly: failed or escalated.
+    pub fn is_failed(self) -> bool {
+        matches!(self, StepStatus::Failed | StepStatus::Escalated)
+    }
+}

@@ -12,6 +12,7 @@ pub mod models;
 
 pub mod aidp_bin;
 pub mod attachments;
+mod bounded_base64;
 pub mod builtin_providers;
 pub mod changes;
 pub mod cost_routes;
@@ -44,6 +45,7 @@ pub mod sessions;
 pub mod ticket_ceiling;
 pub mod ticket_cost;
 pub mod usage;
+mod vault_database;
 pub mod workflow_progress;
 pub mod workspace_resolver;
 pub mod worktrees;

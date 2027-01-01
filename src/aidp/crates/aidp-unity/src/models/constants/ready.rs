@@ -36,6 +36,4 @@ pub const GIT_LOCAL_REF_PREFIX: &str = "refs/heads/";
 pub const GIT_REMOTE_PREFIX: &str = "origin/";
 pub const GIT_DIFF_NAMES: [&str; 3] = ["diff", "--name-only", "-z"];
 pub const GIT_DIFF_IGNORE_EOL: [&str; 3] = ["diff", "--ignore-cr-at-eol", "--quiet"];
-pub const NOISE_DIR_PREFIX: &str = "ProjectSettings/";
-pub const NOISE_EXTENSION: &str = ".asset";
 pub const NUL_SEPARATOR: char = '\0';

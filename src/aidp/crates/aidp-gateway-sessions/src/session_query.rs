@@ -90,7 +90,9 @@ impl SessionManager {
             && query.to.is_none()
             && query.ticket.is_none()
             && query.tickets.is_none()
-            && !query.with_ticket;
+            && !query.with_ticket
+            && query.open_ticket_since.is_none()
+            && !query.by_activity;
         if open_only {
             let cached: Vec<Arc<SessionRecord>> = lock(&self.index)
                 .values()

@@ -248,3 +248,15 @@ fn snapshot_route_records_and_validates() {
     }
     assert_eq!(load_profiler_snapshots(&file).unwrap().len(), 1);
 }
+
+#[test]
+fn a_refused_patch_body_carries_error_and_code() {
+    let dir = unity_project();
+    let RunFilesReply::Json(status, value) =
+        patch_reply(dir.path(), &json!({ "nope": 1 }), patch_prefab)
+    else {
+        panic!()
+    };
+    assert_eq!((status, value["code"].as_str()), (400, Some("bad_request")));
+    assert!(value["error"].is_string());
+}

@@ -170,6 +170,20 @@ fn sprites_fall_back_to_naming_convention() {
 }
 
 #[test]
+fn an_aif_clip_is_listed_with_the_other_sounds() {
+    let dir = fixture();
+    put(dir.path(), "Assets/hit.aif", b"a");
+    meta(
+        dir.path(),
+        "Assets/hit.aif",
+        "abababababababababababababababab",
+        "AudioImporter:\n",
+    );
+    let clips = inspect_audio(dir.path()).unwrap();
+    assert!(clips.iter().any(|c| c.extension == "aif"));
+}
+
+#[test]
 fn audio_lists_clips_with_warnings_and_references() {
     let dir = fixture();
     let clips = inspect_audio(dir.path()).unwrap();
@@ -1019,4 +1033,47 @@ fn a_palette_file_without_a_color_is_refused() {
     };
     let error = inspect_palette(dir.path(), &options).unwrap_err();
     assert!(error.to_string().contains("holds no color"), "{error}");
+}
+
+#[test]
+fn a_prefab_component_with_an_engine_script_is_not_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    put(
+        r,
+        "Assets/Ui.prefab",
+        b"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Component:\n  - component: {fileID: 2}\n  m_Name: Ui\n--- !u!114 &2\nMonoBehaviour:\n  m_GameObject: {fileID: 1}\n  m_Script: {fileID: 11500000, guid: 0000000000000000f000000000000000, type: 3}\n",
+    );
+    meta(r, "Assets/Ui.prefab", G_BASE, "PrefabImporter:\n");
+    let index = ProjectIndex::build(r).unwrap();
+    let list = list_prefabs(r, &index);
+    assert_eq!(
+        (list[0].component_count, list[0].missing_script_count),
+        (1, 0)
+    );
+}
+
+#[test]
+fn palette_text_without_a_color_is_no_custom_palette() {
+    let custom = |text| PaletteOptions::from_text(Some(text), None).map(|o| o.custom_palette);
+    assert_eq!(custom(" , ").unwrap(), None);
+    assert_eq!(custom("#FFF").unwrap(), Some(vec!["#ffffff".to_string()]));
+    assert!(custom("zz").is_err());
+}
+
+#[test]
+fn a_palette_in_a_folder_unity_ignores_is_not_proposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    put(r, "root.hex", b"ffffff");
+    put(r, "Assets/kept.hex", b"ffffff");
+    put(r, "Assets/Samples~/hidden.hex", b"ffffff");
+    let index = ProjectIndex::build(r).unwrap();
+    let report = inspect_palette_with_index(r, &index, &PaletteOptions::default()).unwrap();
+    let paths: Vec<&str> = report
+        .palette_sources
+        .iter()
+        .map(|s| s.path.as_str())
+        .collect();
+    assert_eq!(paths, ["Assets/kept.hex", "root.hex"]);
 }

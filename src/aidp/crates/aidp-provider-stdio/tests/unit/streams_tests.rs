@@ -76,3 +76,41 @@ fn a_collector_whose_pipe_stays_open_is_not_waited_for() {
     let done = thread::spawn(|| "tail".to_string());
     assert_eq!(join_within(Some(done), Duration::from_secs(5)), "tail");
 }
+
+#[test]
+fn lines_are_read_until_stdout_ends_or_the_reader_breaks() {
+    let (sender, lines) = mpsc::channel();
+    sender.send(b"first".to_vec()).unwrap();
+    sender.send(b"second".to_vec()).unwrap();
+    drop(sender);
+    let mut seen = Vec::new();
+    let broke = read_until_end(
+        &lines,
+        || false,
+        |line, _| {
+            seen.extend(line.map(<[u8]>::to_vec));
+            ControlFlow::<()>::Continue(())
+        },
+    );
+    assert_eq!(broke, None);
+    assert_eq!(seen, [b"first".to_vec(), b"second".to_vec()]);
+    let (_open, silent) = mpsc::channel();
+    let gone = read_until_end(&silent, || true, |_, _| ControlFlow::<()>::Continue(()));
+    assert_eq!(gone, None);
+    let broke = read_until_end(&silent, || false, |_, exited| ControlFlow::Break(exited));
+    assert_eq!(broke, Some(false));
+}
+
+#[test]
+fn a_usage_run_tells_a_timeout_from_a_failed_exit_and_keeps_what_was_printed() {
+    let ended = |code| {
+        usage_end(BoundedOutput {
+            code,
+            stdout: b"limits".to_vec(),
+            stderr: Vec::new(),
+        })
+    };
+    assert!(matches!(ended(Some(0)), Ok(stdout) if stdout == "limits"));
+    assert!(matches!(ended(Some(2)), Err(UsageError::Failed { stdout }) if stdout == "limits"));
+    assert!(matches!(ended(None), Err(UsageError::TimedOut { stdout }) if stdout == "limits"));
+}

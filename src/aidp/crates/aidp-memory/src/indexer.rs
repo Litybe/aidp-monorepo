@@ -4,6 +4,7 @@ use crate::chunking::{csharp::chunk_csharp, markdown::chunk_markdown};
 use crate::embedder::Embedder;
 use crate::embedding_index::embed_pending;
 use crate::error::{MemoryError, Result};
+use crate::files::{mtime_secs, upsert_file};
 use crate::knowledge_note::parse_knowledge;
 use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::paths::{
@@ -24,7 +25,7 @@ use rusqlite::{params, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 use walkdir::WalkDir;
 
 const CHUNK_ID_SEPARATOR: &str = "#";
@@ -240,11 +241,7 @@ fn index_source(
                     continue;
                 }
             };
-            let mtime = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |elapsed| elapsed.as_secs() as i64);
+            let mtime = mtime_secs(&metadata);
             let size = metadata.len() as i64;
             let previous = stored.remove(&stored_path);
             if let Some(previous) = &previous {
@@ -280,11 +277,14 @@ fn index_source(
                 &raw,
                 note.as_ref(),
             )?;
-            transaction
-                .prepare_cached(
-                    "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                )?
-                .execute(params![project.key, source.as_str(), stored_path, hash, mtime, size])?;
+            let file = StoredFile { hash, mtime, size };
+            upsert_file(
+                transaction,
+                &project.key,
+                source.as_str(),
+                &stored_path,
+                &file,
+            )?;
             if previous.is_some() {
                 report.updated += 1;
             } else {

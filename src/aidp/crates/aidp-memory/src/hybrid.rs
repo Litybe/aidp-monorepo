@@ -11,7 +11,7 @@ use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::{
-    hit_from_row, path_pattern, source_weight, Bm25Retriever, Retriever, CHUNK_COLUMNS,
+    hit_from_row, path_pattern, sort_hits, source_weight, Bm25Retriever, Retriever, CHUNK_COLUMNS,
 };
 use crate::store::MemoryStore;
 use crate::vector_cache::matrix_for;
@@ -108,15 +108,6 @@ impl Retriever for HybridRetriever<'_> {
             aidp_core::settings::current().memory.mmr_lambda(),
         ))
     }
-}
-
-fn sort_hits(hits: &mut [Hit]) {
-    hits.sort_by(|left, right| {
-        right
-            .score
-            .total_cmp(&left.score)
-            .then_with(|| left.id.cmp(&right.id))
-    });
 }
 
 /// Reciprocal rank fusion of two ranked lists: each hit scores `1 / (RRF_K + rank)` per list it appears in.

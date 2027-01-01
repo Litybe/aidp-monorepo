@@ -238,7 +238,11 @@ fn recorded_external_resume() -> RecordedLaunch {
     let current_exe = std::env::current_exe().unwrap();
     let home = TempWorkspace::new("claude_argv_external_home");
     let home_path = home.path().to_string_lossy().to_string();
-    let _home = EnvGuard::with(&HOME_ENVS.map(|name| (name, Some(home_path.as_str()))));
+    let mut home_envs = HOME_ENVS
+        .map(|name| (name, Some(home_path.as_str())))
+        .to_vec();
+    home_envs.push(("AIDP_CLAUDE_PROJECTS_DIR", None));
+    let _home = EnvGuard::with(&home_envs);
     let _env = EnvGuard::set(AIDP_BIN_KEY, current_exe.to_str().unwrap());
     let ws = TempWorkspace::new("claude_argv_external");
     let state_dir = ws.child("state");

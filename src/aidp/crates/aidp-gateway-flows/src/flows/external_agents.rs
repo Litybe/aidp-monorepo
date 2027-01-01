@@ -5,7 +5,6 @@ use super::executor::Executor;
 use super::external::accepts_work;
 use super::store::Runtime;
 use super::{FlowEngine, FlowEngineError};
-use crate::models::action_job::ID_SEPARATOR;
 use crate::models::agent_claim::AgentClaim;
 use crate::models::agent_claim_request::AgentClaimRequest;
 use crate::models::agent_heartbeat::AgentHeartbeat;
@@ -17,15 +16,14 @@ use crate::models::constants::flow_external::{FLOW_NOT_ACTIVE, UNKNOWN_JOB};
 use crate::models::enums::{ExternalJobKind, SessionState};
 use crate::models::ExternalJob;
 use crate::native_runs::agent_board::parse_job_id;
+use aidp_flows::models::EffectId;
 use std::collections::BTreeMap;
 
 /// The flow step an effect id belongs to; the whole id when it has no step part.
 fn step_of(effect: &str) -> String {
-    let mut parts = effect.rsplitn(3, ID_SEPARATOR);
-    match (parts.next(), parts.next(), parts.next()) {
-        (_, _, Some(step)) => step.to_string(),
-        _ => effect.to_string(),
-    }
+    EffectId::parse(effect)
+        .map_or(effect, |id| id.step)
+        .to_string()
 }
 
 impl Executor {

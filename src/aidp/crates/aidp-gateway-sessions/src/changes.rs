@@ -8,7 +8,7 @@ use crate::models::constants::session_git_ops::{
     PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
 };
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
-use aidp_core::git::parse_porcelain_z;
+use aidp_core::git::{head_commit, parse_porcelain_z};
 use aidp_core::tool_client::ToolClient;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use aidp_util::paths::{same_path, to_forward_slashes};
@@ -96,12 +96,14 @@ fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
 
 /// `git rev-parse HEAD`, i.e. `startSha`.
 pub fn head(cwd: &Path) -> Option<String> {
-    run_git(cwd, &["rev-parse", "HEAD"])
+    head_commit(&ToolClient::git(&*aidp_core::host_runner::current(), cwd)).ok()
 }
 
-/// `git rev-parse --abbrev-ref HEAD`.
+/// The checked-out branch, `"HEAD"` when detached, `None` outside a repository.
 pub fn current_branch(cwd: &Path) -> Option<String> {
-    run_git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
+    let runner = aidp_core::host_runner::current();
+    let branch = aidp_core::git::current_branch(&ToolClient::git(&*runner, cwd)).ok()?;
+    Some(branch.unwrap_or_else(|| "HEAD".to_string()))
 }
 
 /// PURE: whether `git_dir` is a linked worktree's git dir, i.e. differs from the shared `common_dir`.

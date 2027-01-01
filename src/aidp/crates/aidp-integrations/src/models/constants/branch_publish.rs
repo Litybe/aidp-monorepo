@@ -32,8 +32,6 @@ pub const MESSAGE_FORMAT: &str = "--pretty=%B";
 pub const RESET: &str = "reset";
 pub const SOFT_FLAG: &str = "--soft";
 pub const GRAPHQL_ENDPOINT: &str = "graphql";
-pub const GIT_SUFFIX: &str = ".git";
-pub const URL_SEPARATORS: [char; 2] = ['/', ':'];
 pub const NUL: u8 = 0;
 pub const DELETED_STATUS: char = 'D';
 pub const HEADLINE_SEPARATOR: char = '\n';

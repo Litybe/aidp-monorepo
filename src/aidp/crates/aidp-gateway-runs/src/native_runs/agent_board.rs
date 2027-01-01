@@ -2,6 +2,7 @@
 
 use super::agent_job_builder::prompt_of;
 use super::agent_verdict::judge;
+use super::dispatch::with_resume_note;
 use super::{conflict, not_found};
 use crate::agent_job_machine::AgentJobMachine;
 use crate::models::agent_claim::AgentClaim;
@@ -18,8 +19,7 @@ use crate::models::constants::agent_jobs::{
     ERROR_LEASE_LOST, ERROR_MALFORMED_ID, ERROR_NOT_PENDING, ERROR_UNKNOWN_JOB, ERROR_WRONG_TOKEN,
     ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS, MILLIS_PER_MINUTE,
     MILLIS_PER_SECOND, NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REASON_RUN_CANCELLED,
-    REASON_UNKNOWN_OUTCOME, REPAIR_HEADING, RESUME_HEADING, RESUME_INSTRUCTION, RETRY_AFTER_NOTE,
-    RETRY_AFTER_UNIT, SESSION_GRACE_MS,
+    REASON_UNKNOWN_OUTCOME, REPAIR_HEADING, RETRY_AFTER_NOTE, RETRY_AFTER_UNIT, SESSION_GRACE_MS,
 };
 use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::agent_job_state::AgentJobState;
@@ -464,11 +464,10 @@ impl AgentBoard {
         record.lease_expires_ms = Some(lease_ends);
         record.claimed_ms = Some(now);
         let resumed = record.resumed;
-        let job = if resumed && !record.job.prompt.text.ends_with(RESUME_INSTRUCTION) {
-            with_note(record.job.clone(), RESUME_HEADING, RESUME_INSTRUCTION)
-        } else {
-            record.job.clone()
-        };
+        let mut job = record.job.clone();
+        if resumed {
+            job.prompt = prompt_of(&with_resume_note(&job.prompt.text));
+        }
         tracing::info!(job = job_id, actor = ?request.actor, host = ?request.host_id, "agent job claimed");
         persist(&mut state, seq)?;
         Ok(AgentClaim {

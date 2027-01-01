@@ -28,6 +28,8 @@ use tauri::ipc::Channel;
 use tauri::State;
 
 const SCROLLBACK: usize = 10_000;
+/// (cols, rows) of a terminal before its page reports its size.
+const DEFAULT_SIZE: (u16, u16) = (100, 30);
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 /// Consecutive 5 s read timeouts (~30 s) after which a remote stream is reopened.
 const STREAM_SILENCE_READS: u32 = 6;
@@ -77,16 +79,21 @@ impl Writer {
 
     fn resize(&self, cols: u16, rows: u16) {
         match self {
-            Writer::Local(tx) => Notifier(tx.clone()).on_resize(WindowSize {
-                num_lines: rows,
-                num_cols: cols,
-                cell_width: 8,
-                cell_height: 16,
-            }),
+            Writer::Local(tx) => Notifier(tx.clone()).on_resize(window_size(cols, rows)),
             Writer::Remote(tx) => {
                 let _ = tx.send(RemoteCmd::Resize(cols, rows));
             }
         }
+    }
+}
+
+/// The PTY size of a grid, with the nominal cell of 8x16 pixels.
+fn window_size(cols: u16, rows: u16) -> WindowSize {
+    WindowSize {
+        num_lines: rows,
+        num_cols: cols,
+        cell_width: 8,
+        cell_height: 16,
     }
 }
 
@@ -122,7 +129,7 @@ impl Default for Meta {
             exit: None,
             title: None,
             dead: false,
-            size: (100, 30),
+            size: DEFAULT_SIZE,
         }
     }
 }
@@ -238,8 +245,8 @@ fn new_term(proxy: Proxy) -> Arc<FairMutex<Term<Proxy>>> {
     Arc::new(FairMutex::new(Term::new(
         config,
         &Dim {
-            cols: 100,
-            rows: 30,
+            cols: DEFAULT_SIZE.0.into(),
+            rows: DEFAULT_SIZE.1.into(),
         },
         proxy,
     )))
@@ -248,12 +255,7 @@ fn new_term(proxy: Proxy) -> Arc<FairMutex<Term<Proxy>>> {
 impl Inst {
     /// Local shell in a ConPTY (a pty elsewhere); `cwd` ignored when it is not a directory.
     fn new_local(cwd: &str, program: String, args: Vec<String>) -> std::io::Result<Arc<Inst>> {
-        let win = WindowSize {
-            num_lines: 30,
-            num_cols: 100,
-            cell_width: 8,
-            cell_height: 16,
-        };
+        let win = window_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1);
         let opts = tty::Options {
             shell: Some(tty::Shell::new(program, args)),
             working_directory: Some(Path::new(cwd).to_path_buf()).filter(|p| p.is_dir()),
@@ -660,8 +662,8 @@ pub async fn term_open_remote(
 ) -> Result<Opened, String> {
     let api = remote::Api::new(crate::daemon_url(), token);
     if let Some(o) = body.as_object_mut() {
-        o.entry("cols").or_insert(100.into());
-        o.entry("rows").or_insert(30.into());
+        o.entry("cols").or_insert(DEFAULT_SIZE.0.into());
+        o.entry("rows").or_insert(DEFAULT_SIZE.1.into());
         o.entry("env")
             .or_insert_with(|| serde_json::to_value(child_env(HashMap::new())).unwrap_or_default());
     }
@@ -776,6 +778,13 @@ pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_size_keeps_the_grid_and_the_nominal_cell() {
+        let size = window_size(120, 40);
+        assert_eq!((size.num_cols, size.num_lines), (120, 40));
+        assert_eq!((size.cell_width, size.cell_height), (8, 16));
+    }
 
     #[test]
     fn child_env_adds_colours_and_blanks_host_auth() {

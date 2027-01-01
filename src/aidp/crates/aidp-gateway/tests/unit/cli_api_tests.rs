@@ -1,18 +1,6 @@
 use super::*;
 
 #[test]
-fn parse_inputs_trims_keys_and_values() {
-    let map = parse_inputs(vec![" track = deep ".to_string()]).unwrap();
-    assert_eq!(map["track"], json!("deep"));
-}
-
-#[test]
-fn parse_inputs_rejects_a_pair_without_equals() {
-    let error = parse_inputs(vec!["track".to_string()]).unwrap_err();
-    assert!(error.to_string().contains("key=value"));
-}
-
-#[test]
 fn start_requires_a_template_or_a_prompt() {
     let params = StartParams {
         project: "p".to_string(),

@@ -11,7 +11,7 @@ use crate::models::constants::ticket_cost::{
 use crate::models::ticket_cost_brief::TicketCostBrief;
 pub use crate::models::TokenTotals;
 use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord};
-use crate::usage::{in_range, UsageBucket, UsageReport};
+use crate::usage::{by_total, in_range, UsageBucket, UsageReport};
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
@@ -137,11 +137,7 @@ pub fn session_tokens(record: &SessionRecord) -> TokenTotals {
 
 fn sorted_lines(lines: BTreeMap<String, CostLine>) -> Vec<CostLine> {
     let mut lines: Vec<CostLine> = lines.into_values().collect();
-    lines.sort_by(|a, b| {
-        b.total_tokens
-            .cmp(&a.total_tokens)
-            .then_with(|| a.key.cmp(&b.key))
-    });
+    lines.sort_by(|a, b| by_total((a.total_tokens, &a.key), (b.total_tokens, &b.key)));
     lines
 }
 
@@ -329,21 +325,6 @@ pub fn is_contextual_group(group_by: &str) -> bool {
     )
 }
 
-fn add_tokens(bucket: &mut UsageBucket, tokens: &TokenTotals) {
-    bucket.input_tokens += tokens.input;
-    bucket.output_tokens += tokens.output;
-    bucket.cache_read_tokens += tokens.cache_read;
-    bucket.cache_create_tokens += tokens.cache_create;
-    bucket.total_tokens += tokens.total();
-}
-
-fn add_session(bucket: &mut UsageBucket, record: &SessionRecord, tokens: &TokenTotals) {
-    add_tokens(bucket, tokens);
-    bucket.sessions += 1;
-    bucket.turns += u64::from(record.turns);
-    bucket.estimated_cost_usd += record.cost_usd.unwrap_or(0.0);
-}
-
 fn bucket_for<'a>(buckets: &'a mut HashMap<String, UsageBucket>, key: &str) -> &'a mut UsageBucket {
     buckets
         .entry(key.to_string())
@@ -377,8 +358,7 @@ where
         if !in_range(&record.started_at, from, to) {
             continue;
         }
-        let tokens = session_tokens(record);
-        add_session(&mut totals, record, &tokens);
+        totals.add_session(record);
         let ticket = ticket_of(record);
         let key = match group_by {
             GROUP_TICKET => ticket.unwrap_or(UNKNOWN_KEY).to_string(),
@@ -405,7 +385,7 @@ where
             }
         };
         let bucket = bucket_for(&mut buckets, &key);
-        add_session(bucket, record, &tokens);
+        bucket.add_session(record);
         if group_by == GROUP_TICKET {
             if let Some(run) = run_of(record).filter(|run| !bucket.runs.iter().any(|r| r == run)) {
                 bucket.runs.push(run.to_string());
@@ -419,16 +399,12 @@ where
             .flatten()
         {
             let bucket = bucket_for(&mut buckets, &row.stage);
-            add_tokens(bucket, &row.tokens);
+            bucket.add_tokens(&row.tokens);
             bucket.sessions += 1;
         }
     }
     let mut buckets: Vec<UsageBucket> = buckets.into_values().collect();
-    buckets.sort_by(|a, b| {
-        b.total_tokens
-            .cmp(&a.total_tokens)
-            .then_with(|| a.key.cmp(&b.key))
-    });
+    buckets.sort_by(|a, b| by_total((a.total_tokens, &a.key), (b.total_tokens, &b.key)));
     UsageReport {
         from: from.map(str::to_string),
         to: to.map(str::to_string),

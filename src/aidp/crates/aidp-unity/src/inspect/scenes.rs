@@ -1,5 +1,8 @@
-use super::units::{id_of, parse_doc, read_yaml_asset, split_docs, text_of};
-use super::{ProjectIndex, UnityError, BUILTIN_GUIDS};
+use super::units::{
+    id_of, parse_doc, read_yaml_asset, script_is_missing, split_docs, text_of, CLASS_GAME_OBJECT,
+    CLASS_MONO_BEHAVIOUR, CLASS_SPRITE_RENDERER,
+};
+use super::{ProjectIndex, UnityError};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
@@ -10,10 +13,7 @@ use std::sync::LazyLock;
 const SCENE_EXT: &str = ".unity";
 const LDTK_EXT: &str = ".ldtk";
 const TAG_MANAGER: &str = "ProjectSettings/TagManager.asset";
-const CLASS_GAME_OBJECT: u32 = 1;
-const CLASS_SPRITE_RENDERER: u32 = 212;
 const CLASS_TILEMAP_RENDERER: u32 = 483_693_784;
-const CLASS_MONO_BEHAVIOUR: u32 = 114;
 const LIGHT_MARKERS: [&str; 3] = ["Light2D", "m_LightType", "m_Light2DProvider"];
 const MAX_LDTK_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -283,11 +283,7 @@ fn scene_summary(
                 }
                 let missing = SCRIPT_RE.captures(doc.body).is_some_and(|c| {
                     match c.get(2).map(|g| g.as_str()) {
-                        Some(guid) => {
-                            index.find_guid(guid).is_none()
-                                && !BUILTIN_GUIDS.contains(&guid)
-                                && !index.external.contains(guid)
-                        }
+                        Some(guid) => script_is_missing(guid, index),
                         None => &c[1] == "0",
                     }
                 });

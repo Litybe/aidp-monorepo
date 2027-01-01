@@ -2,12 +2,11 @@
 
 use super::db::{create, update_state};
 use super::layout::ticket_segment;
-use super::{RunState, StageState, StageStatus};
+use super::system_ports::SystemPorts;
+use super::{stage_dir_of, RunState, StageState, StageStatus};
 use crate::clock::SystemClock;
-use crate::cost::PriceTable;
 use crate::git::GitCli;
 use crate::id::{IdGen, SystemIdGen};
-use crate::knowledge::LEGACY_KNOWLEDGE_DIR;
 use crate::models::constants::messages::UNKNOWN_REFUSAL;
 use crate::models::constants::stack as stack_const;
 use crate::models::enums::Stack;
@@ -116,18 +115,9 @@ pub fn init(
     inputs: serde_json::Value,
     vault: Option<&crate::vault::Vault>,
 ) -> anyhow::Result<RunState> {
-    let clock = SystemClock;
-    let ids = SystemIdGen;
-    let git = GitCli;
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = RunPorts {
-        clock: &clock,
-        ids: &ids,
-        git: &git,
-        prices: &prices,
-        usage: &NoUsage,
-        runner: &*crate::host_runner::current(),
-    };
+    let system = SystemPorts::default();
+    let runner = crate::host_runner::current();
+    let ports = system.ports(&GitCli, &NoUsage, &*runner);
     init_with(pipeline_path, workspace_root, inputs, vault, &ports)
 }
 
@@ -185,10 +175,7 @@ pub fn init_with_mode(
         }
         _ => workspace_root.join(".aidp/pipelines"),
     };
-    let knowledge_root = match (vault, &repo) {
-        (Some(v), Some(r)) => v.knowledge_dir(r),
-        _ => workspace_root.join(LEGACY_KNOWLEDGE_DIR),
-    };
+    let knowledge_root = crate::knowledge::dir_for(vault, workspace_root);
     let ticket_root = pipelines_root.join(&ticket);
     let run_dir = ticket_root.join(&run_id);
     std::fs::create_dir_all(&run_dir)?;
@@ -206,14 +193,13 @@ pub fn init_with_mode(
             finished_at: None,
             duration_ms: None,
             tokens_used: None,
-            stage_dir: match s.placement() {
-                pipeline::Placement::Knowledge => knowledge_root.clone(),
-                pipeline::Placement::KnowledgeFeature => {
-                    crate::knowledge::features_dir(&knowledge_root)
-                }
-                pipeline::Placement::Ticket => ticket_root.join(&s.name),
-                pipeline::Placement::Run => run_dir.join(&s.name),
-            },
+            stage_dir: stage_dir_of(
+                &s.name,
+                s.placement(),
+                &knowledge_root,
+                &ticket_root,
+                &run_dir,
+            ),
             outputs: Default::default(),
             summary: None,
             follow_ups: Vec::new(),
@@ -297,16 +283,12 @@ pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     let pipe = pipeline::load(&state.pipeline_path)?;
     let max_bytes = crate::prompt::knowledge_max_note_bytes(&pipe);
     let mut snap = crate::knowledge::snapshot(&state.knowledge_dir(), max_bytes);
-    let has_feature_writer = pipe
-        .stages
-        .iter()
-        .flat_map(|s| std::iter::once(s).chain(s.body.iter()))
-        .any(|s| {
-            matches!(
-                s.knowledge_layer(),
-                Some(pipeline::KnowledgeLayer::Feature | pipeline::KnowledgeLayer::All)
-            )
-        });
+    let has_feature_writer = pipeline::flat_stages(&pipe).into_iter().any(|s| {
+        matches!(
+            s.knowledge_layer(),
+            Some(pipeline::KnowledgeLayer::Feature | pipeline::KnowledgeLayer::All)
+        )
+    });
     if has_feature_writer {
         snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state, max_bytes));
     }

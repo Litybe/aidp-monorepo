@@ -23,6 +23,7 @@ members = [
   "crates/aidp-state",
   "crates/aidp-fsm",
   "crates/aidp-util",
+  "crates/aidp-daemon-client",
   "crates/aidp-unity",
   "crates/aidp-workspace-hack",
 ]

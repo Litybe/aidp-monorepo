@@ -165,11 +165,6 @@ fn parallel_cap_defaults_to_three_and_is_at_least_one() {
 }
 
 #[test]
-fn sub_rows_are_named_after_their_stage() {
-    assert_eq!(row_name("implement", "T1"), "implement#T1");
-}
-
-#[test]
 fn an_interrupted_row_restarts_once_then_fails() {
     let dir = aidp_testkit::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
@@ -955,4 +950,48 @@ fn a_cancelled_shard_still_counts_its_tokens() {
         .clone()
         .expect("usage recorded");
     assert_eq!(usage.input, FAILED_STAGE_TOKENS);
+}
+
+/// A freed slot takes the next item while a slower one still runs.
+#[test]
+fn a_bounded_run_refills_a_freed_slot_and_keeps_item_order() {
+    let (started_third, wait_third) = std::sync::mpsc::channel();
+    let wait_third = Mutex::new(wait_third);
+    let results = run_bounded(&[0, 1, 2], 2, "test", &|_| false, &|item| {
+        if *item == 2 {
+            started_third.send(())?;
+        }
+        if *item == 0 {
+            lock(&wait_third).recv_timeout(Duration::from_secs(10))?;
+            return Ok(RunStatus::Paused);
+        }
+        Ok(RunStatus::Running)
+    });
+    let statuses: Vec<RunStatus> = results.into_iter().map(Result::unwrap).collect();
+    assert_eq!(
+        statuses,
+        vec![RunStatus::Paused, RunStatus::Running, RunStatus::Running]
+    );
+}
+
+#[test]
+fn a_bounded_run_starts_its_whole_first_wave_despite_an_early_stop() {
+    let items: Vec<usize> = (0..64).collect();
+    let results = run_bounded(&items, 64, "test", &|result| result.is_err(), &|_| {
+        Err(anyhow::anyhow!("stop"))
+    });
+    assert_eq!(results.len(), 64);
+}
+
+#[test]
+fn a_bounded_run_starts_nothing_after_a_stop_and_reports_a_panic() {
+    let results = run_bounded(&[0, 1], 1, "test", &|result| result.is_err(), &|item| {
+        assert_ne!(*item, 0, "boom");
+        Ok(RunStatus::Running)
+    });
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].as_ref().unwrap_err().to_string(),
+        "a test thread panicked"
+    );
 }

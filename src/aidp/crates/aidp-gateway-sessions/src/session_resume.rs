@@ -1,17 +1,44 @@
 //! Which live sessions a clean daemon stop leaves queued, so the next start relaunches them.
 
+use crate::models::constants::session_resume::{RESUME_MISSING, RESUME_UNSUPPORTED};
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::queue::QueuedLaunch;
 use crate::sessions::{workspace_key_of, SessionRecord, StartRequest};
 use crate::time::now_iso;
 use aidp_agents::config::LEGACY_PROVIDER;
-use aidp_agents::AgentProvider;
+use aidp_agents::{AgentError, AgentProvider};
 use aidp_state::StateDb;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// A provider error as the daemon reports it: unknown ids and settings keep their HTTP status.
+pub(crate) fn session_error(error: AgentError) -> anyhow::Error {
+    match error {
+        AgentError::NotFound(message) => aidp_core::DomainError::NotFound(message).into(),
+        AgentError::Config(message) => aidp_core::DomainError::Config(message).into(),
+        other => other.into(),
+    }
+}
+
+/// The provider session id a resumed `record` continues, once `provider` agrees it can.
+pub fn resumable_session_id(
+    record: &SessionRecord,
+    provider: &Arc<dyn AgentProvider>,
+) -> anyhow::Result<String> {
+    if !provider.capabilities().resume {
+        anyhow::bail!(RESUME_UNSUPPORTED);
+    }
+    let session_id = record
+        .session_id_for_resume()
+        .ok_or_else(|| anyhow::anyhow!(RESUME_MISSING))?;
+    provider
+        .validate_session_id(&session_id)
+        .map_err(session_error)?;
+    Ok(session_id)
+}
 
 /// The stored start request of `record` when a restart may relaunch it, else `None`.
 ///
@@ -36,10 +63,7 @@ pub fn relaunch_request(
         return None;
     }
     let provider = providers.get(record.provider.as_deref().unwrap_or(LEGACY_PROVIDER))?;
-    let session_id = record.session_id_for_resume()?;
-    if !provider.capabilities().resume || provider.validate_session_id(&session_id).is_err() {
-        return None;
-    }
+    resumable_session_id(record, provider).ok()?;
     projects.get(&record.project_id)?;
     let workspace = record
         .workspace

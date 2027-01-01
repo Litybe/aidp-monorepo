@@ -1,11 +1,12 @@
 //! The GitHub repo list and the clone of a repo into the project roots.
 
 use crate::models::constants::remote_sessions::{
-    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, NO_CLONE_ROOT_MESSAGE, REPO_DASH, REPO_EXTRA_CHARS,
-    REPO_INVALID_MESSAGE, REPO_PARENT_SEGMENT, REPO_SEPARATOR,
+    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, NO_CLONE_ROOT_MESSAGE, REPO_DASH,
+    REPO_INVALID_MESSAGE, REPO_PARENT_SEGMENT,
 };
 use crate::models::github_repo::GithubRepo;
 use crate::projects::Project;
+use aidp_util::repo_slug::RepoSlug;
 use std::path::{Path, PathBuf};
 
 const CLONE_ROOT_KEY: &str = "clone_root";
@@ -19,24 +20,10 @@ pub struct ClonePlan {
 
 /// The repo name of a strictly valid `owner/name`.
 pub fn validate_repo(repo: &str) -> Result<&str, &'static str> {
-    let allowed = |segment: &str| {
-        !segment.is_empty()
-            && segment.chars().all(|c| {
-                c.is_ascii_alphanumeric() || c == REPO_DASH || REPO_EXTRA_CHARS.contains(&c)
-            })
-    };
-    let (owner, name) = repo
-        .split_once(REPO_SEPARATOR)
+    let slug = RepoSlug::parse(repo)
+        .filter(|_| !repo.starts_with(REPO_DASH) && !repo.contains(REPO_PARENT_SEGMENT))
         .ok_or(REPO_INVALID_MESSAGE)?;
-    let valid = allowed(owner)
-        && allowed(name)
-        && !repo.starts_with(REPO_DASH)
-        && !repo.contains(REPO_PARENT_SEGMENT);
-    if valid {
-        Ok(name)
-    } else {
-        Err(REPO_INVALID_MESSAGE)
-    }
+    Ok(&repo[repo.len() - slug.name().len()..])
 }
 
 /// The roots to clone into: the `clone_root` of the user config when set, else `fallback`.

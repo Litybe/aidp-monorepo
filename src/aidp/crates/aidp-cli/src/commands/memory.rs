@@ -2,20 +2,20 @@ use super::memory_knowledge;
 use super::CommandOutput;
 use crate::args::memory::{MemoryOp, ProjectArg, RagOp};
 use crate::ctx::Ctx;
-use crate::models::hit_view::HitView;
 use aidp_core::{ExitStatus, Format};
 use aidp_memory::agent_roles::{narrow_by_route, parse_domains, role_of};
-use aidp_memory::context::safe_issue;
 use aidp_memory::embedder::Embedder;
 use aidp_memory::embedding_index::{embed_pending, lacks_vectors};
 use aidp_memory::glossary;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
+use aidp_memory::models::constants::knowledge::KNOWLEDGE_DIR;
 use aidp_memory::models::constants::paths::NOTES_DIR;
 use aidp_memory::models::constants::remote::{EMBED_READ_TIMEOUT_SECS, HOOK_EMBED_TIMEOUT_MS};
-use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
+use aidp_memory::models::hit_view::HitView;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::models::memory_patch::MemoryPatch;
 use aidp_memory::models::memory_ref::MemoryRef;
+use aidp_memory::roots;
 use aidp_memory::{
     build_retriever, format_skeleton, is_registered, pack, quiet_remote_embedder, remote_embedder,
     render_markdown, resolve_project, ContextRequest, GraphAction, GraphQuery, IndexOptions,
@@ -25,7 +25,6 @@ use aidp_memory::{
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const KNOWLEDGE_PREFIX: &str = "Knowledge";
 const REF_SEPARATOR: char = ':';
 const NO_RESULT: &str = "Aucun resultat.";
 const NO_MEMORY: &str = "Aucune memoire.";
@@ -579,7 +578,7 @@ pub(super) fn open_at(
         Err(error) => return Err(error.into()),
     };
     if let Some(vault) = ctx.apply_vault_settings() {
-        glossary::install_from_dir(&vault.root.join(KNOWLEDGE_PREFIX));
+        glossary::install_from_dir(&vault.root.join(KNOWLEDGE_DIR));
     }
     Ok(Opened {
         store: MemoryStore::open_in(gateway)?,
@@ -632,31 +631,18 @@ pub(super) fn extra_roots(ctx: &Ctx, project: &ProjectRef) -> Vec<IndexRoot> {
     let Some(vault) = ctx.vault_override() else {
         return Vec::new();
     };
-    let repo = &project.key;
-    vec![IndexRoot {
-        source: Source::Knowledge,
-        dir: vault.knowledge_dir(repo),
-        prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
-    }]
+    vec![roots::knowledge_root(&vault.root, &project.key)]
 }
 
 /// `<vault>/Knowledge/_global`, indexed under the `_global` project.
 pub(super) fn global_knowledge_root(ctx: &Ctx) -> Option<IndexRoot> {
     let vault = ctx.vault_override()?;
-    Some(IndexRoot {
-        source: Source::Knowledge,
-        dir: vault.root.join(KNOWLEDGE_PREFIX).join(GLOBAL_PROJECT),
-        prefix: format!("{KNOWLEDGE_PREFIX}/{GLOBAL_PROJECT}"),
-    })
+    Some(roots::global_knowledge_root(&vault.root))
 }
 
 fn ticket_mirror(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<String> {
     let vault = ctx.vault_override()?;
-    let issue = safe_issue(issue)?;
-    let repo = aidp_core::vault::repo_segment(&project.root);
-    aidp_tickets::store::TicketStore::open(&vault.root)
-        .ok()?
-        .note_text(issue, &repo)
+    roots::ticket_mirror(&vault.root, &project.root, issue)
 }
 
 fn issue_text(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<String> {

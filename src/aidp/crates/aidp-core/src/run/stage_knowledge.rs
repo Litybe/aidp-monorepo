@@ -8,7 +8,7 @@ use crate::models::constants::knowledge_context::{
 };
 use crate::models::knowledge_settings::KnowledgeSettings;
 use crate::models::stage_context_request::StageContextRequest;
-use crate::pipeline::{Pipeline, Stage};
+use crate::pipeline::{self, Pipeline, Stage};
 
 fn input_text(state: &RunState, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {
@@ -45,10 +45,9 @@ pub fn stage_context_request(
 }
 
 fn agent_stages(pipe: &Pipeline) -> impl Iterator<Item = &Stage> {
-    pipe.stages
-        .iter()
-        .flat_map(|stage| std::iter::once(stage).chain(stage.body.iter()))
-        .filter(|stage| !stage.is_loop() && !stage.is_composite())
+    pipeline::flat_stages(pipe)
+        .into_iter()
+        .filter(|stage| stage.is_plain_agent())
 }
 
 /// Fills `RunState::stage_knowledge` for the stages `settings.knowledge` covers and that are not

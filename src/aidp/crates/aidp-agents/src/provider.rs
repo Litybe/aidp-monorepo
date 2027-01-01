@@ -174,6 +174,11 @@ pub trait AgentProvider: Send + Sync {
         None
     }
 
+    /// What tells apart the quota sources of providers of the same kind; `None` when they share one.
+    fn quota_source_key(&self) -> Option<String> {
+        None
+    }
+
     /// The native voice dictation of this provider's CLI; `None` when it has none.
     fn voice(&self) -> Option<VoiceSupport> {
         None

@@ -1,5 +1,6 @@
 //! The deterministic flow actions, each an `aidp` subprocess over one verb.
 
+use super::placeholders;
 use super::registry::{ActionContext, FlowAction, Registry, SubprocessAction};
 use super::unity_wait::UnityRefreshAction;
 use super::workflow_run_action::WorkflowRunAction;
@@ -158,9 +159,7 @@ impl IssueCommentAction {
 
 impl FlowAction for IssueCommentAction {
     fn placeholders(&self) -> Vec<String> {
-        vec![PLACEHOLDER_BODY_FILE_ARG
-            .trim_matches(|c| c == '{' || c == '}')
-            .to_string()]
+        placeholders::names(PLACEHOLDER_BODY_FILE_ARG)
     }
 
     fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {

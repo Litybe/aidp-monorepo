@@ -39,6 +39,7 @@ pub mod ticket_machine;
 pub mod ticket_purge;
 pub mod ticket_route;
 mod ticket_rows;
+pub mod transition;
 
 pub use aidp_core::Format as Fmt;
 pub use cli::{BodySource, ListQuery, NewTicket, PlanOutput, TicketEdit};

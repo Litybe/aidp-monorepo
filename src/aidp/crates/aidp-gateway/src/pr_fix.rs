@@ -20,7 +20,7 @@ use crate::models::enums::pr_fix_phase::PrFixPhase;
 use crate::models::enums::pr_fix_reply_check::PrFixReplyCheck;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::{
-    ApiStatus, Engine, OriginKind, PermissionMode, QueueReason, SessionEventKind, WorkspaceKind,
+    ApiStatus, Engine, OriginKind, PermissionMode, QueueReason, WorkspaceKind,
 };
 use crate::models::fix_tracking::FixTracking;
 use crate::models::fix_workspace::FixWorkspace;
@@ -46,6 +46,7 @@ use crate::pr_workspace_holder;
 use crate::prs::{ticket_key_of_branch, PrRouteError};
 use crate::sessions::{Origin, StartRequest, ALLOWED_PUSH_BRANCH_ENV};
 use crate::worktrees::{self, EnsureError};
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::DomainError;
@@ -53,7 +54,7 @@ use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_integrations::gh::pr_review_threads_with_handed;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
 use aidp_integrations::pr::{pr_status, PrState};
-use aidp_integrations::squad::lane::mark_key;
+use aidp_integrations::squad::lane::pr_key;
 use aidp_integrations::{HasErrorKind, IntegrationError};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -61,24 +62,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::warn;
-
-/// A route error carrying `status` and `message`, without a refusal reason.
-pub(crate) fn failure(status: ApiStatus, message: impl Into<String>) -> PrRouteError {
-    PrRouteError {
-        error: ApiError {
-            status,
-            message: message.into(),
-        },
-        reason: None,
-    }
-}
-
-/// The registered project whose checkout folder is named `name`, case ignored.
-pub(crate) fn project_for_repo(app: &App, name: &str) -> Option<crate::projects::Project> {
-    app.projects.list().into_iter().find(|project| {
-        aidp_core::vault::repo_segment(Path::new(&project.path)).eq_ignore_ascii_case(name)
-    })
-}
 
 /// Callback run once when a fix session ended.
 pub type SessionEndCallback = Box<dyn FnOnce(SessionOutcome) + Send>;
@@ -213,13 +196,7 @@ pub fn transcript_tail(events: &[Value]) -> String {
 }
 
 fn not_mine() -> PrRouteError {
-    PrRouteError {
-        error: ApiError {
-            status: ApiStatus::Forbidden,
-            message: NOT_MINE_MESSAGE.to_string(),
-        },
-        reason: Some(PrRefusalReason::NotMine),
-    }
+    PrRouteError::refused(ApiStatus::Forbidden, NOT_MINE_MESSAGE).because(PrRefusalReason::NotMine)
 }
 
 fn is_authored_by_viewer(pull: &PrFixPull) -> bool {
@@ -232,8 +209,14 @@ fn is_authored_by_viewer(pull: &PrFixPull) -> bool {
 fn check_open(pull: &PrFixPull) -> Result<(), PrRouteError> {
     match pull.state {
         PrState::Open => Ok(()),
-        PrState::Merged => Err(failure(ApiStatus::Conflict, PR_MERGED_MESSAGE)),
-        _ => Err(failure(ApiStatus::Conflict, PR_CLOSED_MESSAGE)),
+        PrState::Merged => Err(PrRouteError::refused(
+            ApiStatus::Conflict,
+            PR_MERGED_MESSAGE,
+        )),
+        _ => Err(PrRouteError::refused(
+            ApiStatus::Conflict,
+            PR_CLOSED_MESSAGE,
+        )),
     }
 }
 
@@ -396,13 +379,7 @@ fn split_selection(document: &Value, selected: &[String]) -> (Vec<PrFixThreadInp
 }
 
 fn ensure_failure(error: EnsureError) -> PrRouteError {
-    let status = match error {
-        EnsureError::BranchCheckedOutElsewhere { .. } => ApiStatus::Conflict,
-        EnsureError::InvalidKey(_) => ApiStatus::BadRequest,
-        EnsureError::Git(_) => ApiStatus::Upstream,
-        EnsureError::Io(_) => ApiStatus::Io,
-    };
-    failure(status, error.to_string())
+    ApiError::from(error).into()
 }
 
 fn start_failure(error: anyhow::Error) -> PrRouteError {
@@ -410,7 +387,7 @@ fn start_failure(error: anyhow::Error) -> PrRouteError {
         .downcast_ref::<DomainError>()
         .map(|typed| ApiStatus::from(typed.kind()))
         .unwrap_or(ApiStatus::Conflict);
-    failure(status, error.to_string())
+    PrRouteError::refused(status, error.to_string())
 }
 
 /// The ticket worktree when the head is `feat|fix/<KEY>` and it has it checked out, else the PR's.
@@ -472,30 +449,31 @@ fn prepare_workspace(
     Ok(())
 }
 
+/// The registered project of `repo` (`owner/name`), once a vault is known to hold its worktree.
+fn project_for_repo(app: &App, repo: &str) -> Result<crate::projects::Project, PrRouteError> {
+    let (_, name) = repo
+        .split_once(REPO_SEPARATOR)
+        .ok_or_else(|| PrRouteError::refused(ApiStatus::BadRequest, BAD_REPO_MESSAGE))?;
+    let project = app.projects.by_repo(name).ok_or_else(|| {
+        PrRouteError::refused(ApiStatus::NotFound, format!("{NO_PROJECT_MESSAGE}{repo}"))
+    })?;
+    if app.vault_root.as_os_str().is_empty() {
+        return Err(PrRouteError::refused(ApiStatus::Config, NO_VAULT_MESSAGE));
+    }
+    Ok(project)
+}
+
 /// Prepares the PR worktree requested by `POST /api/worktrees/create` with a `pr` target.
 pub fn create_pr_worktree(
     app: &App,
     request: &WorktreeCreateRequest,
     pr: &WorktreePrTarget,
 ) -> Result<Value, PrRouteError> {
-    let name = pr
-        .repo
-        .split_once(REPO_SEPARATOR)
-        .map(|(_, name)| name)
-        .ok_or_else(|| failure(ApiStatus::BadRequest, BAD_REPO_MESSAGE))?;
-    let project = project_for_repo(app, name).ok_or_else(|| {
-        failure(
-            ApiStatus::NotFound,
-            format!("{NO_PROJECT_MESSAGE}{}", pr.repo),
-        )
-    })?;
-    if app.vault_root.as_os_str().is_empty() {
-        return Err(failure(ApiStatus::Config, NO_VAULT_MESSAGE));
-    }
+    let project = project_for_repo(app, &pr.repo)?;
     let branch = request.branch.trim();
     let project_path = Path::new(&project.path);
     if !worktrees::is_valid_branch_name(&*aidp_core::host_runner::current(), project_path, branch) {
-        return Err(failure(
+        return Err(PrRouteError::refused(
             ApiStatus::BadRequest,
             format!("invalid branch name: {branch}"),
         ));
@@ -520,7 +498,7 @@ pub fn create_pr_worktree(
         path: workspace.path.to_string_lossy().to_string(),
         branch: branch.to_string(),
     })
-    .map_err(|error| failure(ApiStatus::Internal, error.to_string()))
+    .map_err(PrRouteError::from)
 }
 
 fn event_for(tracking: &FixTracking, phase: PrFixPhase) -> PrFixSessionEvent {
@@ -732,10 +710,16 @@ pub fn fix_pull_request(
         effort,
     } = request;
     if !repo.contains(REPO_SEPARATOR) {
-        return Err(failure(ApiStatus::BadRequest, BAD_REPO_MESSAGE));
+        return Err(PrRouteError::refused(
+            ApiStatus::BadRequest,
+            BAD_REPO_MESSAGE,
+        ));
     }
     if threads.is_empty() && points.is_empty() {
-        return Err(failure(ApiStatus::BadRequest, EMPTY_SELECTION_MESSAGE));
+        return Err(PrRouteError::refused(
+            ApiStatus::BadRequest,
+            EMPTY_SELECTION_MESSAGE,
+        ));
     }
     let pull = ports.github.pull(&repo, number)?;
     if !is_authored_by_viewer(&pull) {
@@ -745,17 +729,20 @@ pub fn fix_pull_request(
     ports
         .host
         .validate_push_branch(&pull.head_branch)
-        .map_err(|error| failure(ApiStatus::BadRequest, error))?;
+        .map_err(|error| PrRouteError::refused(ApiStatus::BadRequest, error))?;
     let document = ports.github.threads(&repo, number)?;
     let (open_threads, dropped_threads) = split_selection(&document, &threads);
     if open_threads.is_empty() && points.is_empty() {
-        return Err(failure(ApiStatus::Conflict, NO_OPEN_THREAD_MESSAGE));
+        return Err(PrRouteError::refused(
+            ApiStatus::Conflict,
+            NO_OPEN_THREAD_MESSAGE,
+        ));
     }
 
     let workspace = plan_workspace(ports, number, &pull.head_branch);
     let workspace_key = worktrees::normalize_path(&workspace.path);
     if let Some(holder) = busy_holder_of(ports, number, &workspace_key) {
-        return Err(failure(
+        return Err(PrRouteError::refused(
             ApiStatus::Conflict,
             format!("{BUSY_MESSAGE_PREFIX}{holder}"),
         ));
@@ -771,7 +758,7 @@ pub fn fix_pull_request(
     .map_err(ensure_failure)?;
 
     let recipe = load_recipe(ports.skill_root)
-        .map_err(|error| failure(ApiStatus::Config, error.to_string()))?;
+        .map_err(|error| PrRouteError::refused(ApiStatus::Config, error.to_string()))?;
     let thread_ids: Vec<String> = open_threads
         .iter()
         .map(|thread| thread.id.clone())
@@ -824,7 +811,7 @@ pub fn fix_pull_request(
             QueueReason::GlobalCeiling => SESSION_LIMIT_MESSAGE,
             QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => BECAME_BUSY_MESSAGE,
         };
-        return Err(failure(ApiStatus::Conflict, message));
+        return Err(PrRouteError::refused(ApiStatus::Conflict, message));
     }
 
     record_fix(ports, &repo, number, &started.id, &thread_ids, &points);
@@ -858,7 +845,7 @@ pub fn fix_pull_request(
         threads: thread_ids,
         dropped_threads,
     })
-    .map_err(|error| failure(ApiStatus::Internal, error.to_string()))
+    .map_err(PrRouteError::from)
 }
 
 /// Marks the PR and each selected thread as handed to a fix session; failures are logged only.
@@ -871,7 +858,7 @@ fn record_fix(
     points: &[String],
 ) {
     let at = ports.clock.now_rfc3339();
-    let marked = ports.marks.update(&mark_key(repo, number), |mark| {
+    let marked = ports.marks.update(&pr_key(repo, number), |mark| {
         mark.fix_session = Some(session_id.to_string());
         for thread_id in thread_ids {
             mark.threads.insert(
@@ -895,24 +882,11 @@ fn record_fix(
 
 /// Starts the fix session of `request` on the real GitHub, session manager and vault.
 pub fn handle_fix(app: &App, request: PrFixRequest) -> Result<Value, PrRouteError> {
-    let name = request
-        .repo
-        .split_once(REPO_SEPARATOR)
-        .map(|(_, name)| name)
-        .ok_or_else(|| failure(ApiStatus::BadRequest, BAD_REPO_MESSAGE))?;
-    let project = project_for_repo(app, name).ok_or_else(|| {
-        failure(
-            ApiStatus::NotFound,
-            format!("{NO_PROJECT_MESSAGE}{}", request.repo),
-        )
-    })?;
-    if app.vault_root.as_os_str().is_empty() {
-        return Err(failure(ApiStatus::Config, NO_VAULT_MESSAGE));
-    }
+    let project = project_for_repo(app, &request.repo)?;
     let skill_root = app
         .skill_root
         .clone()
-        .ok_or_else(|| failure(ApiStatus::Config, NO_SKILL_ROOT_MESSAGE))?;
+        .ok_or_else(|| PrRouteError::refused(ApiStatus::Config, NO_SKILL_ROOT_MESSAGE))?;
     let host = SessionsHost {
         sessions: app.sessions.clone(),
     };

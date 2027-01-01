@@ -1,4 +1,5 @@
 mod acquire;
+mod checkout_rule;
 mod ci_progress_event;
 mod ci_run_state;
 mod ci_test_status;
@@ -9,6 +10,7 @@ mod test_platform;
 mod unity_sync_mode;
 
 pub use acquire::Acquire;
+pub use checkout_rule::CheckoutRule;
 pub use ci_progress_event::CiProgressEvent;
 pub use ci_run_state::CiRunState;
 pub use ci_test_status::CiTestStatus;

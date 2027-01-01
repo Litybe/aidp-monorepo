@@ -40,7 +40,9 @@ pub fn config_path() -> Option<PathBuf> {
 
 /// The `config.yaml` text; `None` when absent or unreadable.
 pub fn read_config() -> Option<String> {
-    std::fs::read_to_string(config_path()?).ok()
+    std::fs::read_to_string(config_path()?)
+        .inspect_err(|error| tracing::warn!(%error, "cannot read the Hermes config.yaml"))
+        .ok()
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -111,18 +113,18 @@ pub fn parse_catalog(yaml: &str) -> Vec<CatalogEntry> {
     out
 }
 
-/// The `delegation.backends.model_map.options` of the config.
-pub fn parse_model_map(yaml: &str) -> Vec<MapOption> {
+/// The `delegation.backends.model_map` of the config: its options, then its `default` option name.
+pub fn parse_model_map(yaml: &str) -> (Vec<MapOption>, Option<String>) {
     let Ok(root) = serde_yaml::from_str::<Value>(yaml) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let options = root
+    let map = root
         .get("delegation")
         .and_then(|d| d.get("backends"))
-        .and_then(|b| b.get("model_map"))
+        .and_then(|b| b.get("model_map"));
+    let options = map
         .and_then(|m| m.get("options"))
-        .and_then(Value::as_sequence);
-    options
+        .and_then(Value::as_sequence)
         .into_iter()
         .flatten()
         .filter_map(|option| {
@@ -132,17 +134,8 @@ pub fn parse_model_map(yaml: &str) -> Vec<MapOption> {
                 effort: option.get("reasoning_effort").and_then(text),
             })
         })
-        .collect()
-}
-
-/// The `delegation.backends.model_map.default` option name of the config, when set.
-pub fn parse_default_map_option(yaml: &str) -> Option<String> {
-    let root = serde_yaml::from_str::<Value>(yaml).ok()?;
-    root.get("delegation")?
-        .get("backends")?
-        .get("model_map")?
-        .get("default")
-        .and_then(text)
+        .collect();
+    (options, map.and_then(|m| m.get("default")).and_then(text))
 }
 
 fn collect_variables(

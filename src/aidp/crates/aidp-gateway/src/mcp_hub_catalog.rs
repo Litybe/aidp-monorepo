@@ -65,7 +65,7 @@ fn view(
     }
 }
 
-fn check_known(
+pub(crate) fn check_known(
     definitions: &BTreeMap<String, McpHubDefinition>,
     server: &str,
 ) -> Result<(), DomainError> {

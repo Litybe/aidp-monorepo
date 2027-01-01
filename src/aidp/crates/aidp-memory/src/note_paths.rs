@@ -8,6 +8,7 @@ use crate::models::constants::knowledge_proposals::{
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::{Domain, ProposalScope};
+use aidp_util::first_free::first_free;
 use std::path::{Component, Path, PathBuf};
 
 const PARENT_SEGMENT: &str = "..";
@@ -89,15 +90,12 @@ pub fn wikilink(rel: &str) -> String {
 
 /// `<dir>/<stem>.md`, or `<stem>-2.md`, `<stem>-3.md`... when the name is taken.
 pub fn free_path(dir: &Path, stem: &str) -> PathBuf {
-    let mut candidate = dir.join(format!("{stem}.{NOTE_EXTENSION}"));
-    let mut counter = 2;
-    while candidate.exists() {
-        candidate = dir.join(format!(
+    first_free(|counter| match counter {
+        1 => dir.join(format!("{stem}.{NOTE_EXTENSION}")),
+        _ => dir.join(format!(
             "{stem}{NAME_COLLISION_SEPARATOR}{counter}.{NOTE_EXTENSION}"
-        ));
-        counter += 1;
-    }
-    candidate
+        )),
+    })
 }
 
 /// A path as stored in a note: relative to the vault, with `/`.

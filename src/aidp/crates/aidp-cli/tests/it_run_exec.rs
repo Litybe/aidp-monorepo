@@ -3,6 +3,7 @@ use common::*;
 
 const NOT_FOUND_EXIT: i32 = 3;
 const USAGE_EXIT: i32 = 7;
+const ACCEPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[test]
 fn help_lists_the_exec_flags() {
@@ -60,18 +61,38 @@ fn malformed_input_exits_usage() {
     assert_eq!(out.status.code(), Some(USAGE_EXIT));
 }
 
+/// The next connection, or a failure naming the missing request instead of a blocked test.
+fn accept(listener: &std::net::TcpListener) -> std::net::TcpStream {
+    let deadline = std::time::Instant::now() + ACCEPT_TIMEOUT;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) => assert!(
+                error.kind() == std::io::ErrorKind::WouldBlock
+                    && std::time::Instant::now() < deadline,
+                "the daemon never received the next request: {error}"
+            ),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// The daemon owns `projects.json`: `run exec` registers the workspace through its API.
 #[test]
 fn exec_registers_the_workspace_through_the_daemon() {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
     let daemon = std::thread::spawn(move || {
         [
             r#"{"id":"P-1","name":"cli-surface","path":"/w"}"#,
             r#"{"runId":"R-1"}"#,
         ]
         .map(|reply| {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept(&listener);
             let request = aidp_testkit::fake_http::read_request(&mut stream).unwrap();
             let response = aidp_testkit::fake_http::json_response("200 OK", reply);
             aidp_testkit::fake_http::respond_and_close(stream, &response).unwrap();

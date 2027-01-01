@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use super::constants::price::PRICE_EFFORT_SUFFIXES;
 use super::provider_entry::ProviderEntry;
 use super::token_usage::TokenUsage;
 use crate::tier::{canonical_models, canonical_tier};
@@ -31,9 +34,24 @@ impl ModelPrice {
     }
 }
 
+/// The price of `model` in `prices`: exact name, without its `provider/` prefix, then without its effort suffix.
+pub fn price_of<'a>(
+    prices: &'a BTreeMap<String, ModelPrice>,
+    model: &str,
+) -> Option<&'a ModelPrice> {
+    let bare = model.rsplit('/').next().unwrap_or(model);
+    let unsuffixed = PRICE_EFFORT_SUFFIXES
+        .iter()
+        .find_map(|suffix| bare.strip_suffix(suffix))
+        .unwrap_or(bare);
+    [model, bare, unsuffixed]
+        .into_iter()
+        .find_map(|name| prices.get(name))
+}
+
 /// The cost of `usage` on `model` at the entry's `prices`; `None` when it is not priced there.
-/// A session records the tier it asked for, so `model` is an exact key of `prices` or a tier of
-/// the entry's `models` (legacy Claude names included) whose mapped model is.
+/// A session records the tier it asked for, so `model` is found in `prices` by [`price_of`], or is
+/// a tier of the entry's `models` (legacy Claude names included) whose mapped model is.
 pub fn priced_by_entry(
     entry: &ProviderEntry,
     model: Option<&str>,
@@ -42,10 +60,7 @@ pub fn priced_by_entry(
     let model = model?;
     let tiers = canonical_models(&entry.models);
     let mapped = tiers.get(&canonical_tier(model)).map(String::as_str);
-    let price = entry
-        .prices
-        .get(model)
-        .or_else(|| entry.prices.get(mapped?));
+    let price = price_of(&entry.prices, model).or_else(|| price_of(&entry.prices, mapped?));
     price.map(|price| price.cost_of(usage))
 }
 

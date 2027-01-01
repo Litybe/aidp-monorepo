@@ -1,5 +1,6 @@
 use super::refs::{
-    is_reviewer, parse_fanout_from, parse_plan_from, plan_artifact_path, strip_handlebars,
+    is_reviewer, parse_fanout_from, parse_plan_from, plan_artifact_path, ref_parts,
+    strip_handlebars,
 };
 use crate::compose;
 use crate::expr;
@@ -7,7 +8,7 @@ use crate::models::build_ctx::BuildCtx;
 use crate::models::build_out::BuildOut;
 use crate::models::constants::pass::DEFAULT_MAX_STAGES_PER_PASS;
 use crate::models::constants::refs::{
-    LOOP_REF_MIN_PARTS, REF_OUTPUTS, REF_SEPARATOR, REF_STAGES, RUNTIME_REF_MARKER,
+    LOOP_REF_MIN_PARTS, REF_OUTPUTS, REF_STAGES, RUNTIME_REF_MARKER,
 };
 use crate::models::constants::review::AXIS_INPUT;
 use crate::models::constants::scope::MODE_STAGE_DIR_ONLY;
@@ -92,14 +93,15 @@ impl<'a> BuildCtx<'a> {
         state: &'a RunState,
         plans: &'a dyn PlanSource,
     ) -> anyhow::Result<Self> {
-        let loop_linked = loop_linked_stages(pipe)?;
+        let loop_signals = loop_signals(pipe)?;
+        let loop_linked = loop_linked_stages(&loop_signals);
         let mut soft = loop_linked.clone();
         for stage in pipeline::flat_stages(pipe) {
             if is_reviewer(stage) {
                 soft.insert(stage.name.clone());
             }
         }
-        let loop_reviewed = loop_reviewed_stages(pipe)?;
+        let loop_reviewed = loop_reviewed_stages(pipe, &loop_signals);
         soft.extend(loop_reviewed.iter().cloned());
         Ok(Self {
             pipe,
@@ -110,6 +112,7 @@ impl<'a> BuildCtx<'a> {
             loop_reviewed,
             fanout_producers: fanout_producers(pipe)?,
             plan_producers: plan_producers(pipe)?,
+            loop_signals,
             approved: run::approved_gates(state),
             budget: pipe
                 .settings
@@ -243,7 +246,7 @@ fn independent_group<'a>(ctx: &BuildCtx<'a>, start: usize, out: &mut BuildOut) -
     let mut group: Vec<&Stage> = vec![&stages[start]];
     for (offset, nxt) in stages[start + 1..].iter().enumerate() {
         let at = start + 1 + offset;
-        if nxt.is_loop() || nxt.is_composite() {
+        if !nxt.is_plain_agent() {
             break;
         }
         if nxt.fan_out.is_some() || nxt.plan_tasks.is_some() {
@@ -342,25 +345,25 @@ fn compile_loop(ctx: &BuildCtx, container: &Stage, out: &mut BuildOut) -> anyhow
         return Ok(());
     }
     let max = expr::eval_max_iterations(container, ctx.state, ctx.pipe);
-    let signal = loop_signal(container)?;
+    let signal = &ctx.loop_signals[&container.name];
     let mut body = Vec::new();
     for stage in &container.body {
         body.push(stage_step(ctx, stage, false)?.0);
         out.emitted += 1;
     }
-    let (source_stage, body_producer) = match signal.producer {
+    let (source_stage, body_producer) = match &signal.producer {
         LoopProducer::None => (None, None),
-        LoopProducer::Source(stage_ref) => (Some(stage_ref), None),
+        LoopProducer::Source(stage_ref) => (Some(stage_ref.clone()), None),
         LoopProducer::Found {
             stage_ref,
             producer,
-        } => (Some(stage_ref), Some(producer)),
+        } => (Some(stage_ref.clone()), Some(producer.clone())),
     };
     out.steps.push(Step::Loop {
         container: container.name.clone(),
-        condition: signal.condition,
+        condition: signal.condition.clone(),
         source_stage,
-        signal: signal.property,
+        signal: signal.property.clone(),
         body_producer,
         max,
         continue_when_exhausted: container.on_exhausted == Some(LoopExhaustedPolicy::Continue),
@@ -387,7 +390,7 @@ fn loop_signal(container: &Stage) -> anyhow::Result<LoopSignal> {
         ),
     };
     let inner = strip_handlebars(raw);
-    let parts: Vec<&str> = inner.split(REF_SEPARATOR).map(str::trim).collect();
+    let parts = ref_parts(raw);
     if parts.len() >= LOOP_REF_MIN_PARTS && parts[0] == REF_STAGES && parts[2] == REF_OUTPUTS {
         let stage_ref = parts[1].to_string();
         let output_name = parts[3];
@@ -417,32 +420,41 @@ fn loop_signal(container: &Stage) -> anyhow::Result<LoopSignal> {
     )
 }
 
+/// The parsed `when:` of every loop that has a body, by loop name.
+fn loop_signals(pipe: &Pipeline) -> anyhow::Result<BTreeMap<String, LoopSignal>> {
+    pipeline::flat_stages(pipe)
+        .into_iter()
+        .filter(|st| st.is_loop() && !st.body.is_empty())
+        .map(|st| Ok((st.name.clone(), loop_signal(st)?)))
+        .collect()
+}
+
 /// The stages a loop's `when:` reads, plus the body stage that re-produces that output.
-fn loop_linked_stages(pipe: &Pipeline) -> anyhow::Result<BTreeSet<String>> {
+fn loop_linked_stages(signals: &BTreeMap<String, LoopSignal>) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
-    for st in pipeline::flat_stages(pipe) {
-        if !st.is_loop() || st.body.is_empty() {
-            continue;
-        }
-        match loop_signal(st)?.producer {
+    for signal in signals.values() {
+        match &signal.producer {
             LoopProducer::None => {}
             LoopProducer::Source(stage_ref) => {
-                set.insert(stage_ref);
+                set.insert(stage_ref.clone());
             }
             LoopProducer::Found {
                 stage_ref,
                 producer,
             } => {
-                set.insert(stage_ref);
-                set.insert(producer);
+                set.insert(stage_ref.clone());
+                set.insert(producer.clone());
             }
         }
     }
-    Ok(set)
+    set
 }
 
 /// The non-reviewer stages whose leftover problems a correction loop exists to fix.
-fn loop_reviewed_stages(pipe: &Pipeline) -> anyhow::Result<BTreeSet<String>> {
+fn loop_reviewed_stages(
+    pipe: &Pipeline,
+    signals: &BTreeMap<String, LoopSignal>,
+) -> BTreeSet<String> {
     let flat = pipeline::flat_stages(pipe);
     let by_name: BTreeMap<&str, &Stage> = flat.iter().map(|s| (s.name.as_str(), *s)).collect();
     let mut set = BTreeSet::new();
@@ -450,13 +462,13 @@ fn loop_reviewed_stages(pipe: &Pipeline) -> anyhow::Result<BTreeSet<String>> {
         if !st.is_loop() || st.body.is_empty() {
             continue;
         }
-        let LoopProducer::Found { stage_ref, .. } = loop_signal(st)?.producer else {
+        let LoopProducer::Found { stage_ref, .. } = &signals[&st.name].producer else {
             continue;
         };
         for b in st.body.iter().filter(|b| !is_reviewer(b)) {
             set.insert(b.name.clone());
         }
-        let mut stack = vec![stage_ref];
+        let mut stack = vec![stage_ref.clone()];
         let mut seen = BTreeSet::new();
         while let Some(name) = stack.pop() {
             if !seen.insert(name.clone()) {
@@ -471,7 +483,7 @@ fn loop_reviewed_stages(pipe: &Pipeline) -> anyhow::Result<BTreeSet<String>> {
             for dep in &stage.needs {
                 match by_name.get(dep.as_str()) {
                     Some(ds) if is_reviewer(ds) => stack.push(dep.clone()),
-                    Some(ds) if !ds.is_loop() && !ds.is_composite() => {
+                    Some(ds) if ds.is_plain_agent() => {
                         set.insert(dep.clone());
                     }
                     _ => {}
@@ -479,7 +491,7 @@ fn loop_reviewed_stages(pipe: &Pipeline) -> anyhow::Result<BTreeSet<String>> {
             }
         }
     }
-    Ok(set)
+    set
 }
 
 /// A stage's dispatch data with every default resolved.

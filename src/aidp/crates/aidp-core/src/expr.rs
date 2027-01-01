@@ -322,16 +322,34 @@ fn input_value(ctx: &EvalCtx, key: &str) -> Json {
 }
 
 fn setting_value(ctx: &EvalCtx, key: &str) -> Json {
-    match key {
-        "max_correction_iterations" => Json::from(ctx.pipe.settings.max_correction_iterations),
-        other => ctx
-            .pipe
-            .settings
-            .extra
-            .get(other)
-            .map(yaml_to_json)
-            .unwrap_or(Json::Null),
+    ctx.pipe
+        .settings
+        .value(key)
+        .map_or(Json::Null, |value| yaml_to_json(&value))
+}
+
+/// Replaces each `{{ … }}` span whose trimmed body `f` rewrites; the others stay as written.
+pub(crate) fn rewrite_spans(s: &str, f: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("{{") {
+        let Some(end) = rest[start + 2..].find("}}") else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let raw = &rest[start + 2..start + 2 + end];
+        match f(raw.trim()) {
+            Some(replacement) => out.push_str(&replacement),
+            None => {
+                out.push_str("{{");
+                out.push_str(raw);
+                out.push_str("}}");
+            }
+        }
+        rest = &rest[start + 2 + end + 2..];
     }
+    out.push_str(rest);
+    out
 }
 
 /// Resolve the on-disk path of `stages.<stage>.outputs.<name>`.

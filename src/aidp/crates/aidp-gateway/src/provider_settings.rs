@@ -2,6 +2,7 @@
 //! and replaced as one document. A write reloads the running daemon, so no restart is needed.
 
 use crate::models::constants::http_status::STATUS_OK;
+use crate::path_segments::api_segments;
 use std::net::IpAddr;
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
@@ -52,11 +53,8 @@ pub fn handle(
     body: &Value,
     peer: Option<IpAddr>,
 ) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, rest @ ..] = segments.as_slice() else {
         return None;
     };

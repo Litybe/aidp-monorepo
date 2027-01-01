@@ -8,18 +8,18 @@
 //! tool_result names) into progress the gateway can publish on the bus
 //! while the session waits.
 //!
-//! Pure-function-first, like the rest of this crate: `progress_from_line`
+//! Pure-function-first, like the rest of this crate: `progress_from_record`
 //! and `parse_run_start_run_id` are the unit-tested core, exercised over
 //! `serde_json::json!` fixtures with no process, daemon or filesystem
 //! needed. Only `drain_journal` (file IO) and `watch` (the thread) touch
 //! the outside world.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::store::read_jsonl_page;
 use serde_json::{json, Value};
 
 const RUN_ID_DATE_DIGITS: usize = 8;
@@ -125,12 +125,7 @@ pub struct JournalCursor {
 ///
 /// Blank lines and lines that fail to parse as JSON return `None`; this
 /// never panics and never propagates an error.
-pub fn progress_from_line(cursor: &mut JournalCursor, line: &str) -> Option<Value> {
-    let line = line.trim();
-    if line.is_empty() {
-        return None;
-    }
-    let v: Value = serde_json::from_str(line).ok()?;
+pub fn progress_from_record(cursor: &mut JournalCursor, v: &Value) -> Option<Value> {
     let ty = v.get("type").and_then(Value::as_str)?;
     let agent_id = v.get("agentId").and_then(Value::as_str);
 
@@ -190,7 +185,7 @@ pub fn progress_from_line(cursor: &mut JournalCursor, line: &str) -> Option<Valu
 }
 
 /// Read whatever is new in `journal` since `cursor.offset`, feed each
-/// complete line to `progress_from_line`, and collect the payloads.
+/// complete line to `progress_from_record`, and collect the payloads.
 ///
 /// Only bytes that ended in a newline advance `cursor.offset`: a line
 /// caught mid-write is re-read whole on the next poll instead of being
@@ -199,34 +194,14 @@ pub fn progress_from_line(cursor: &mut JournalCursor, line: &str) -> Option<Valu
 /// at the instant the tool_result arrives, so this is the normal
 /// first-poll path, not an error.
 pub fn drain_journal(cursor: &mut JournalCursor, journal: &Path) -> Vec<Value> {
-    let Ok(mut file) = std::fs::File::open(journal) else {
-        return Vec::new();
-    };
-    if file.seek(SeekFrom::Start(cursor.offset)).is_err() {
-        return Vec::new();
+    let page = read_jsonl_page::<Value>(journal, Some(cursor.offset), 0, usize::MAX);
+    if let Some(offset) = page.offset {
+        cursor.offset = offset;
     }
-
-    let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() || buf.is_empty() {
-        return Vec::new();
-    }
-
-    let complete_len = match buf.iter().rposition(|&b| b == b'\n') {
-        Some(idx) => idx + 1,
-        None => 0,
-    };
-    if complete_len == 0 {
-        return Vec::new();
-    }
-
-    let text = String::from_utf8_lossy(&buf[..complete_len]);
-    let payloads: Vec<Value> = text
-        .lines()
-        .filter_map(|line| progress_from_line(cursor, line))
-        .collect();
-
-    cursor.offset += complete_len as u64;
-    payloads
+    page.items
+        .iter()
+        .filter_map(|record| progress_from_record(cursor, record))
+        .collect()
 }
 
 /// How often the watcher polls the journal.

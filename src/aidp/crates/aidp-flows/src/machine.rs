@@ -1,9 +1,10 @@
 use crate::error::{FlowError, RejectReason};
 use crate::expr::{self, Context};
 use crate::model::{
-    FlowDef, FlowState, FlowStatus, Frame, FrameKind, OnError, Step, StepKind, StepState,
+    leaf_id, FlowDef, FlowState, FlowStatus, Frame, FrameKind, OnError, Step, StepKind, StepState,
     StepStatus, CI_BLOCK, CI_STEP_PREFIX, PUBLISH_BLOCK, PUBLISH_STEP_PREFIX,
 };
+use crate::models::constants::effect::ID_SEPARATOR;
 use crate::models::constants::entry::FORCED_DETAIL_PREFIX;
 use crate::models::constants::failure::FAILURE_REASON_OUTPUT;
 use crate::models::constants::human::{
@@ -20,6 +21,7 @@ pub use crate::models::enums::{
     PipelineRunStatus, StepReason,
 };
 pub use crate::models::Effect;
+use crate::models::EffectId;
 use crate::template::render_with;
 use aidp_fsm::{Machine, Transition};
 use serde_json::{json, Map, Value};
@@ -78,7 +80,17 @@ pub fn step_at_cursor(state: &FlowState) -> Option<Step> {
 
 /// Builds the deterministic id of a step effect.
 pub fn effect_id(step: &str, iteration: u32, kind: &str) -> String {
-    format!("{step}:{iteration}:{kind}")
+    EffectId {
+        step,
+        iteration,
+        kind,
+    }
+    .to_string()
+}
+
+/// Builds the id of the inbox entry that step `step` of run `key` opens.
+pub fn inbox_id(key: &str, step: &str, iteration: u32) -> String {
+    format!("{key}{ID_SEPARATOR}{step}{ID_SEPARATOR}{iteration}")
 }
 
 /// Applies one event; pure. A refusal returns `FlowError::Rejected`
@@ -122,12 +134,6 @@ struct Run<'a> {
     state: FlowState,
     effects: Vec<Effect>,
     at: String,
-}
-
-fn defines(steps: &[Step], id: &str) -> bool {
-    steps
-        .iter()
-        .any(|step| step.id == id || defines(&step.body, id))
 }
 
 fn rejected(reason: RejectReason, detail: impl Into<String>) -> FlowError {
@@ -298,6 +304,41 @@ impl Run<'_> {
                 detail,
             },
         );
+    }
+
+    fn step_changed(&mut self, rid: &str, status: StepStatus) {
+        self.emit(
+            FlowEvent::StepChanged,
+            Some(rid),
+            Some(status.as_wire().to_string()),
+        );
+    }
+
+    fn resolve_inbox(&mut self, rid: &str) {
+        self.step_effect(
+            rid,
+            EffectName::ResolveInbox.as_str(),
+            EffectKind::ResolveInboxEntry {
+                step: rid.to_string(),
+            },
+        );
+    }
+
+    /// Refuses the event unless `step` is the current one and a pipeline in `running` status.
+    fn expect_running_pipeline(&self, step: &str, phase: &str) -> Result<(), FlowError> {
+        let running = self.state.current.as_deref() == Some(step)
+            && self.current_status() == Some(StepStatus::Running)
+            && self
+                .top_step()
+                .is_some_and(|top| top.kind == StepKind::Pipeline);
+        if running {
+            Ok(())
+        } else {
+            Err(rejected(
+                RejectReason::WrongState,
+                format!("step `{step}` is not a {phase} pipeline"),
+            ))
+        }
     }
 
     fn step_effect(&mut self, rid: &str, kind_name: &str, kind: EffectKind) {
@@ -473,11 +514,7 @@ impl Run<'_> {
             step_state.finished_at = Some(self.at.clone());
         }
         self.journal(format!("step {rid} skipped: {detail}"));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(rid),
-            Some(StepStatus::Skipped.as_wire().to_string()),
-        );
+        self.step_changed(rid, StepStatus::Skipped);
     }
 
     fn begin_leaf(&mut self, rid: &str, status: StepStatus) {
@@ -486,11 +523,7 @@ impl Run<'_> {
             step_state.started_at = Some(self.at.clone());
         }
         self.state.current = Some(rid.to_string());
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(rid),
-            Some(status.as_wire().to_string()),
-        );
+        self.step_changed(rid, status);
     }
 
     fn enter_action(&mut self, step: &Step, rid: String) {
@@ -558,11 +591,7 @@ impl Run<'_> {
             step_state.status = StepStatus::Running;
             step_state.started_at = Some(self.at.clone());
         }
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(rid),
-            Some(StepStatus::Running.as_wire().to_string()),
-        );
+        self.step_changed(rid, StepStatus::Running);
         self.state.stack.push(Frame {
             kind,
             prefix,
@@ -585,11 +614,7 @@ impl Run<'_> {
             step_state.finished_at = Some(self.at.clone());
         }
         self.journal(format!("step {rid} done"));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(&rid),
-            Some(StepStatus::Done.as_wire().to_string()),
-        );
+        self.step_changed(&rid, StepStatus::Done);
         if let Some(step) = self.top_step().filter(|step| step.pushes) {
             self.insert_after_push(&step);
         }
@@ -635,11 +660,7 @@ impl Run<'_> {
             step_state.detail = Some(detail.clone());
         }
         self.journal(format!("step {rid} waiting: {detail}"));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(&rid),
-            Some(StepStatus::WaitingExternal.as_wire().to_string()),
-        );
+        self.step_changed(&rid, StepStatus::WaitingExternal);
         self.refresh_status();
     }
 
@@ -662,11 +683,7 @@ impl Run<'_> {
             }
         }
         self.journal(format!("step {rid} {}: {detail}", status.as_wire()));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(&rid),
-            Some(status.as_wire().to_string()),
-        );
+        self.step_changed(&rid, status);
         if warn_only {
             self.leave();
             return;
@@ -911,70 +928,32 @@ impl Run<'_> {
     }
 
     fn budget_insufficient(&mut self, step: &str) -> Result<(), FlowError> {
-        let running_pipeline = self.state.current.as_deref() == Some(step)
-            && self.state.steps.get(step).map(|s| s.status) == Some(StepStatus::Running)
-            && self
-                .top_step()
-                .is_some_and(|top| top.kind == StepKind::Pipeline);
-        if !running_pipeline {
-            return Err(rejected(
-                RejectReason::WrongState,
-                format!("step `{step}` is not a starting pipeline"),
-            ));
-        }
+        self.expect_running_pipeline(step, "starting")?;
         if let Some(step_state) = self.state.steps.get_mut(step) {
             step_state.status = StepStatus::WaitingExternal;
             step_state.reason = Some(StepReason::Budget.as_str().to_string());
         }
         self.hold_start(step);
         self.journal(format!("step {step} waiting for budget"));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(step),
-            Some(StepStatus::WaitingExternal.as_wire().to_string()),
-        );
+        self.step_changed(step, StepStatus::WaitingExternal);
         Ok(())
     }
 
     fn resource_busy(&mut self, step: &str, resource: &str) -> Result<(), FlowError> {
-        let running_pipeline = self.state.current.as_deref() == Some(step)
-            && self.state.steps.get(step).map(|s| s.status) == Some(StepStatus::Running)
-            && self
-                .top_step()
-                .is_some_and(|top| top.kind == StepKind::Pipeline);
-        if !running_pipeline {
-            return Err(rejected(
-                RejectReason::WrongState,
-                format!("step `{step}` is not a starting pipeline"),
-            ));
-        }
+        self.expect_running_pipeline(step, "starting")?;
         if let Some(step_state) = self.state.steps.get_mut(step) {
             step_state.status = StepStatus::WaitingExternal;
             step_state.reason = Some(format!("{}{resource}", resource::REASON_PREFIX));
         }
         self.hold_start(step);
         self.journal(format!("step {step} waiting for resource {resource}"));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(step),
-            Some(StepStatus::WaitingExternal.as_wire().to_string()),
-        );
+        self.step_changed(step, StepStatus::WaitingExternal);
         Ok(())
     }
 
     /// A pipeline step about to start waits for a human: its ticket reached the token ceiling.
     fn ticket_budget_exceeded(&mut self, step: &str, detail: &str) -> Result<(), FlowError> {
-        let starting_pipeline = self.state.current.as_deref() == Some(step)
-            && self.state.steps.get(step).map(|s| s.status) == Some(StepStatus::Running)
-            && self
-                .top_step()
-                .is_some_and(|top| top.kind == StepKind::Pipeline);
-        if !starting_pipeline {
-            return Err(rejected(
-                RejectReason::WrongState,
-                format!("step `{step}` is not a starting pipeline"),
-            ));
-        }
+        self.expect_running_pipeline(step, "starting")?;
         if let Some(step_state) = self.state.steps.get_mut(step) {
             step_state.status = StepStatus::WaitingHuman;
             step_state.reason = Some(StepReason::TicketBudget.as_str().to_string());
@@ -982,11 +961,7 @@ impl Run<'_> {
         }
         self.hold_start(step);
         self.journal(format!("step {step} waiting for a human: {detail}"));
-        self.emit(
-            FlowEvent::StepChanged,
-            Some(step),
-            Some(StepStatus::WaitingHuman.as_wire().to_string()),
-        );
+        self.step_changed(step, StepStatus::WaitingHuman);
         self.emit(FlowEvent::WaitingYou, Some(step), Some(detail.to_string()));
         Ok(())
     }
@@ -994,17 +969,7 @@ impl Run<'_> {
     /// The agent of the running pipeline step asked a question. The step stays `running`, so its
     /// session and its slot are kept; only the reason and detail tell the viewer it waits.
     fn agent_question(&mut self, step: &str, detail: &str) -> Result<(), FlowError> {
-        let running_pipeline = self.state.current.as_deref() == Some(step)
-            && self.current_status() == Some(StepStatus::Running)
-            && self
-                .top_step()
-                .is_some_and(|top| top.kind == StepKind::Pipeline);
-        if !running_pipeline {
-            return Err(rejected(
-                RejectReason::WrongState,
-                format!("step `{step}` is not a running pipeline"),
-            ));
-        }
+        self.expect_running_pipeline(step, "running")?;
         let Some(step_state) = self.state.steps.get_mut(step) else {
             return Ok(());
         };
@@ -1014,11 +979,7 @@ impl Run<'_> {
         step_state.detail = Some(detail.to_string());
         if !known {
             self.journal(format!("step {step} waiting for an answer: {detail}"));
-            self.emit(
-                FlowEvent::StepChanged,
-                Some(step),
-                Some(StepStatus::Running.as_wire().to_string()),
-            );
+            self.step_changed(step, StepStatus::Running);
             self.emit(FlowEvent::WaitingYou, Some(step), Some(detail.to_string()));
         }
         Ok(())
@@ -1028,11 +989,7 @@ impl Run<'_> {
     fn agent_answered(&mut self, step: &str) -> Result<(), FlowError> {
         if self.settle_question(step) {
             self.journal(format!("step {step} answered"));
-            self.emit(
-                FlowEvent::StepChanged,
-                Some(step),
-                Some(StepStatus::Running.as_wire().to_string()),
-            );
+            self.step_changed(step, StepStatus::Running);
         }
         Ok(())
     }
@@ -1047,13 +1004,7 @@ impl Run<'_> {
         }
         step_state.reason = None;
         step_state.detail = None;
-        self.step_effect(
-            rid,
-            EffectName::ResolveInbox.as_str(),
-            EffectKind::ResolveInboxEntry {
-                step: rid.to_string(),
-            },
-        );
+        self.resolve_inbox(rid);
         true
     }
 
@@ -1074,13 +1025,7 @@ impl Run<'_> {
         self.journal(format!(
             "ticket budget decision `{decision}` on {step} by {actor}"
         ));
-        self.step_effect(
-            step,
-            EffectName::ResolveInbox.as_str(),
-            EffectKind::ResolveInboxEntry {
-                step: step.to_string(),
-            },
-        );
+        self.resolve_inbox(step);
         if approved {
             if let Some(top) = self.top_step() {
                 let prefix = self.top_prefix();
@@ -1147,13 +1092,7 @@ impl Run<'_> {
         self.journal(format!(
             "human decision `{decision}` on {step} by {actor} at {at}"
         ));
-        self.step_effect(
-            step,
-            EffectName::ResolveInbox.as_str(),
-            EffectKind::ResolveInboxEntry {
-                step: step.to_string(),
-            },
-        );
+        self.resolve_inbox(step);
         let mut outputs = BTreeMap::new();
         outputs.insert(OUTPUT_DECISION.to_string(), json!(decision));
         outputs.insert(OUTPUT_ACTOR.to_string(), json!(actor));
@@ -1200,24 +1139,11 @@ impl Run<'_> {
             self.current_status(),
             Some(StepStatus::Running | StepStatus::WaitingHuman | StepStatus::WaitingExternal)
         );
-        if let (Some(rid), Some(step), true) = (self.state.current.clone(), self.top_step(), active)
-        {
-            let status = self.current_status();
-            self.settle_question(&rid);
-            match (step.kind, status) {
-                (StepKind::Pipeline, Some(StepStatus::Running)) => self.step_effect(
-                    &rid,
-                    EffectName::CancelSession.as_str(),
-                    EffectKind::CancelSession { step: rid.clone() },
-                ),
-                (StepKind::Human | StepKind::Pipeline, Some(StepStatus::WaitingHuman)) => self
-                    .step_effect(
-                        &rid,
-                        EffectName::ResolveInbox.as_str(),
-                        EffectKind::ResolveInboxEntry { step: rid.clone() },
-                    ),
-                _ => {}
-            }
+        if let (Some(rid), true) = (
+            self.state.current.clone(),
+            active && self.top_step().is_some(),
+        ) {
+            self.release_current(&rid);
             self.fail_as_aborted(&rid);
         }
         let owners: Vec<String> = self
@@ -1229,11 +1155,7 @@ impl Run<'_> {
             .collect();
         for owner in owners {
             self.fail_as_aborted(&owner);
-            self.emit(
-                FlowEvent::StepChanged,
-                Some(&owner),
-                Some(StepStatus::Failed.as_wire().to_string()),
-            );
+            self.step_changed(&owner, StepStatus::Failed);
         }
         self.finish_flow(FlowStatus::Aborted);
         Ok(())
@@ -1248,8 +1170,8 @@ impl Run<'_> {
     }
 
     fn defines_step(&self, rid: &str) -> bool {
-        let id = rid.rsplit('/').next().unwrap_or(rid);
-        defines(&self.def.steps, id) || self.def.blocks.values().any(|block| defines(block, id))
+        let id = leaf_id(rid);
+        self.def.all_steps().any(|step| step.id == id)
     }
 
     fn current_status(&self) -> Option<StepStatus> {
@@ -1326,14 +1248,9 @@ impl Run<'_> {
                     step: rid.to_string(),
                 },
             ),
-            (Some(StepKind::Human | StepKind::Pipeline), Some(StepStatus::WaitingHuman)) => self
-                .step_effect(
-                    rid,
-                    EffectName::ResolveInbox.as_str(),
-                    EffectKind::ResolveInboxEntry {
-                        step: rid.to_string(),
-                    },
-                ),
+            (Some(StepKind::Human | StepKind::Pipeline), Some(StepStatus::WaitingHuman)) => {
+                self.resolve_inbox(rid)
+            }
             _ => {}
         }
     }
@@ -1493,7 +1410,7 @@ impl Run<'_> {
             }
         };
         self.journal(line);
-        self.push_effect(format!("{label}:0:{kind_name}"), kind);
+        self.push_effect(effect_id(&label, 0, kind_name), kind);
         Ok(())
     }
 

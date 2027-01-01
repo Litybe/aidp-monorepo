@@ -1,6 +1,9 @@
 //! Deterministic recognition of passing faults: the doctor repairs them without a model.
 //! Text matching on the failure reasons of a run, never on the prose of an accepted-format reply.
 
+use aidp_agents::has_quota_marker;
+use aidp_agents::models::constants::routing::GENERIC_QUOTA_MARKERS;
+
 use crate::models::enums::DoctorCategory;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::reply::{holds_envelope, REPLY_FILE};
@@ -55,13 +58,14 @@ const SESSION_LOST: [&str; 5] = [
     "session not found",
     "no conversation found",
 ];
+/// On top of [`GENERIC_QUOTA_MARKERS`]: a passing fault is read more loosely than a spent quota.
 const API_OVERLOAD: [&str; 6] = [
     "overloaded",
     "rate limit",
     "rate_limit",
-    "too many requests",
     "usage limit",
-    "status 429",
+    "hit your limit",
+    "status 529",
 ];
 
 /// An output-contract rejection of a stage reply: never a hung test, whatever else the run text holds.
@@ -100,9 +104,7 @@ pub fn classify(text: &str) -> Option<Transient> {
         return Some(Transient::SessionLost);
     }
     if API_OVERLOAD.iter().any(|needle| lower.contains(needle))
-        || lower.contains("http 429")
-        || lower.contains("error 429")
-        || lower.contains("status 529")
+        || has_quota_marker(&lower, &GENERIC_QUOTA_MARKERS)
     {
         return Some(Transient::ApiOverload);
     }

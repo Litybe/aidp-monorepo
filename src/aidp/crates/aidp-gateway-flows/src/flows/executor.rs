@@ -14,6 +14,7 @@ use super::registry::{
 };
 use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
+use crate::flows::merge_policy::merge_authority;
 use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{
     ACTION_GH_MERGE, EVENT_FLOW_MERGED, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
@@ -27,6 +28,7 @@ use crate::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY}
 use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
+use crate::models::enums::merge_authority::MergeAuthority;
 use crate::models::enums::FlowTicketReason;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::ticket_status_event::TicketStatusEvent;
@@ -37,6 +39,7 @@ use crate::pr_workspace_holder;
 use crate::threads;
 use crate::time::now_iso_with;
 use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
+use aidp_flows::machine::inbox_id;
 use aidp_flows::models::constants::resource;
 pub use aidp_flows::step_at_cursor;
 use aidp_flows::{
@@ -49,10 +52,11 @@ use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
 use aidp_tickets::store::TicketStore;
+use aidp_util::ascii_json::write_ascii_json;
+use aidp_util::file_names::file_safe;
 use aidp_util::sync::{lock, read, write};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
@@ -121,35 +125,6 @@ fn settle_light_effects(state: &mut FlowState, effects: &[Effect]) -> Vec<Journa
         }
     }
     lines
-}
-
-/// Escapes every non-ASCII character as `\uXXXX`, so the file survives any shell or code page.
-pub fn ascii_json(value: &Value) -> String {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default();
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_ascii() {
-            escaped.push(character);
-            continue;
-        }
-        let mut units = [0u16; 2];
-        for unit in character.encode_utf16(&mut units) {
-            let _ = write!(escaped, "\\u{unit:04x}");
-        }
-    }
-    escaped
-}
-
-fn file_safe(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 /// True when `id` names a step of `steps` or of any step nested in a body.
@@ -302,7 +277,11 @@ impl Executor {
     /// The repo segment and state of run `key`.
     pub fn load(&self, key: &str) -> anyhow::Result<(String, FlowState)> {
         let not_found = || FlowEngineError::NotFound(format!("no flow run for `{key}`"));
-        let repo = self.store.index_get(key).ok_or_else(not_found)?.repo;
+        let repo = self
+            .store
+            .read_index_entry(key)?
+            .ok_or_else(not_found)?
+            .repo;
         let state = self.store.read_state(key)?.ok_or_else(not_found)?;
         Ok((repo, state))
     }
@@ -342,13 +321,13 @@ impl Executor {
     /// or refused result is dropped, not reported.
     fn deliver_quiet(self: &Arc<Self>, key: &str, event: Event) {
         if let Err(error) = self.deliver(key, event) {
-            tracing::debug!(key, %error, "flow event dropped");
+            tracing::warn!(key, %error, "flow event dropped");
         }
     }
 
     /// A conflict when the detail of the final flow `key` was purged: it can no longer be replayed or advanced.
     pub(super) fn refuse_purged(&self, key: &str) -> anyhow::Result<()> {
-        if self.store.detail_purged(key) {
+        if self.store.detail_purged(key)? {
             return Err(FlowEngineError::Conflict {
                 message: format!("the detail of flow `{key}` was purged: start a new run"),
                 existing: None,
@@ -434,15 +413,8 @@ impl Executor {
         if let Some((from, true)) = from {
             ledger::append(
                 vault,
-                &ledger::Event {
-                    ts: chrono::Utc::now(),
-                    key: ticket_key.to_string(),
-                    from: Some(from),
-                    to: target,
-                    actor: Actor::Flow,
-                    reason: Some(FlowTicketReason::StatusSync.as_str().to_string()),
-                    session_id: None,
-                },
+                &ledger::Event::new(ticket_key, Some(from), target, Actor::Flow)
+                    .with_reason(FlowTicketReason::StatusSync.as_str().to_string()),
             );
             self.ports.bus.emit(
                 EVENT_TICKET_STATUS,
@@ -612,7 +584,7 @@ impl Executor {
         };
         let merged = matches!(&outcome, ActionOutcome::Ok(outputs)
             if outputs.get(OUTPUT_MERGED).and_then(Value::as_bool) == Some(true));
-        if job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE && merged {
+        if job.name == ACTION_GH_MERGE && merged {
             self.ports.bus.emit(
                 EVENT_FLOW_MERGED,
                 serde_json::json!({ "key": job.key, "repo": job.repo }),
@@ -634,43 +606,27 @@ impl Executor {
             .is_some_and(|status| status_is_merged(&status))
     }
 
-    /// Fails a `gh.merge` of an automated step when the run holds no approved human step.
-    /// A merge asked by hand (manual effect) is a human act and is not held back.
-    fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
-        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
-        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
+    /// The authority behind a `gh.merge` job; `None` for every other action.
+    fn merge_authority(&self, job: &ActionJob) -> Option<MergeAuthority> {
+        if job.name != ACTION_GH_MERGE {
             return None;
         }
-        let approved = self
-            .load(&job.key)
-            .is_ok_and(|(_, state)| aidp_flows::approval::merge_is_authorized(&state));
-        (!approved && !self.pr_already_merged(&job.key)).then(|| {
+        let manual = job.effect_id.starts_with(MANUAL_PREFIX);
+        let state = (!manual).then(|| self.load(&job.key).ok()).flatten();
+        Some(merge_authority(
+            state.as_ref().map(|(_, state)| state),
+            manual,
+        ))
+    }
+
+    /// Fails a `gh.merge` of an automated step that nothing authorizes, unless it is already merged.
+    fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
+        let refused = self.merge_authority(job) == Some(MergeAuthority::Refused);
+        (refused && !self.pr_already_merged(&job.key)).then(|| {
             ActionOutcome::BusinessError(
                 crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
             )
         })
-    }
-
-    /// The commit a `gh.merge` of an automated step is pinned to when only the approvals policy
-    /// authorizes it: the one the policy read, so a branch that moved since is refused.
-    fn policy_merge_pin(&self, job: &ActionJob) -> Option<String> {
-        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
-        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
-            return None;
-        }
-        let (_, state) = self.load(&job.key).ok()?;
-        aidp_flows::approval::policy_merge_pin(&state)
-    }
-
-    /// True for a `gh.merge` a human asked by hand or approved: failing checks do not stop it.
-    fn merge_ignores_checks(&self, job: &ActionJob) -> bool {
-        if job.name != ACTION_GH_MERGE {
-            return false;
-        }
-        job.effect_id.starts_with(MANUAL_PREFIX)
-            || self
-                .load(&job.key)
-                .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state))
     }
 
     /// Runs the action. `None` means the workspace stayed busy: the step
@@ -725,10 +681,14 @@ impl Executor {
         live: bool,
     ) -> BTreeMap<String, Value> {
         let mut with = job.with.clone();
-        if let Some(pinned) = self.policy_merge_pin(job) {
-            with.insert(FACT_SHA.to_string(), Value::String(pinned));
+        let authority = self.merge_authority(job);
+        if let Some(MergeAuthority::Policy(Some(pinned))) = &authority {
+            with.insert(FACT_SHA.to_string(), Value::String(pinned.clone()));
         }
-        if self.merge_ignores_checks(job) {
+        if matches!(
+            authority,
+            Some(MergeAuthority::Manual | MergeAuthority::Human)
+        ) {
             with.insert(WITH_IGNORE_CHECKS.to_string(), Value::Bool(true));
         } else {
             with.remove(WITH_IGNORE_CHECKS);
@@ -1060,10 +1020,12 @@ impl Executor {
             .and_then(|path| std::fs::read_to_string(path).ok());
         let inputs = pipeline_inputs::build(state, body.as_deref(), report.as_deref(), with);
         let dir = self.store.inputs_dir(repo, &state.key);
-        std::fs::create_dir_all(&dir)?;
         let launch_id = self.ports.ids.new_run_id(self.ports.clock.as_ref());
-        let file = dir.join(format!("{}-{iteration}-{launch_id}.json", file_safe(step)));
-        std::fs::write(&file, ascii_json(&Value::Object(inputs)))?;
+        let file = dir.join(format!(
+            "{}-{iteration}-{launch_id}.json",
+            file_safe(step, "")
+        ));
+        write_ascii_json(&file, &Value::Object(inputs))?;
         Ok(file)
     }
 
@@ -1196,7 +1158,7 @@ impl Executor {
         if known {
             return Ok(());
         }
-        let id = [&state.key, step, &iteration.to_string()].join(ID_SEPARATOR);
+        let id = inbox_id(&state.key, step, iteration);
         runtime.inbox.push(InboxItem {
             id,
             step: step.to_string(),
@@ -1655,13 +1617,11 @@ impl Executor {
         question: &PendingAgentQuestion,
     ) -> anyhow::Result<()> {
         let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let id = [
-            state.key.as_str(),
-            step,
-            &iteration.to_string(),
-            &question.tool_use_id,
-        ]
-        .join(ID_SEPARATOR);
+        let id = format!(
+            "{}{ID_SEPARATOR}{}",
+            inbox_id(&state.key, step, iteration),
+            question.tool_use_id
+        );
         let mut runtime = self.store.read_runtime(repo, &state.key)?;
         if runtime.inbox.iter().any(|item| item.id == id) {
             return Ok(());

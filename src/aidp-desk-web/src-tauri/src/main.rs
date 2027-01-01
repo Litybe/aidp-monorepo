@@ -5,6 +5,7 @@ mod browser;
 mod local_file;
 mod term;
 
+use aidp_daemon_client::{DEFAULT_GATEWAY_URL, HEALTH_PATH};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -13,7 +14,6 @@ use std::time::Duration;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const FOLLOW_FIRST: Duration = Duration::from_secs(1);
 const FOLLOW_MAX: Duration = Duration::from_secs(15);
@@ -26,7 +26,7 @@ struct DeskInfo {
     token: Option<String>,
 }
 
-/// `url` (default `DEFAULT_URL`) and optional `token` from the text of `aidp-desk.json`.
+/// `url` (default `DEFAULT_GATEWAY_URL`) and optional `token` from the text of `aidp-desk.json`.
 fn parse_config(text: &str) -> (String, Option<String>) {
     let v = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
     let get = |k: &str| {
@@ -38,7 +38,7 @@ fn parse_config(text: &str) -> (String, Option<String>) {
     (
         get("url")
             .map(|u| u.trim_end_matches('/').to_string())
-            .unwrap_or_else(|| DEFAULT_URL.into()),
+            .unwrap_or_else(|| DEFAULT_GATEWAY_URL.into()),
         get("token"),
     )
 }
@@ -95,7 +95,7 @@ fn daemon_answers(url: &Url) -> bool {
     };
     let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(PROBE_TIMEOUT));
-    let request = format!("GET /api/health HTTP/1.0\r\nHost: {host}:{port}\r\n\r\n");
+    let request = format!("GET {HEALTH_PATH} HTTP/1.0\r\nHost: {host}:{port}\r\n\r\n");
     let mut head = [0u8; 12];
     stream.write_all(request.as_bytes()).is_ok()
         && stream.read_exact(&mut head).is_ok()
@@ -103,10 +103,14 @@ fn daemon_answers(url: &Url) -> bool {
         && matches!(head[9], b'1'..=b'4')
 }
 
+pub(crate) fn is_http(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
 /// The daemon's origin when it answers: the window then loads the UI it serves, else the embedded build.
 fn live_daemon() -> Option<Url> {
     let url: Url = daemon_url().parse().ok()?;
-    (matches!(url.scheme(), "http" | "https") && daemon_answers(&url)).then_some(url)
+    (is_http(&url) && daemon_answers(&url)).then_some(url)
 }
 
 /// First `Some` of `probe`, retried with a delay that starts at `first` and doubles up to `max`; never gives up.
@@ -181,11 +185,25 @@ fn nav_guard(app: tauri::AppHandle, daemon: Option<Url>) -> impl Fn(&Url) -> boo
         if is_app_origin(url, daemon.as_ref()) {
             return true;
         }
-        if matches!(url.scheme(), "http" | "https") {
+        if is_http(url) {
             let _ = app.opener().open_url(url.as_str(), None::<&str>);
         }
         false
     }
+}
+
+/// The builder of a Desk window: own title bar, no native drop, guarded navigation.
+fn desk_window_builder<'a>(
+    app: &'a tauri::AppHandle,
+    label: &str,
+    url: WebviewUrl,
+    daemon: Option<Url>,
+) -> WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    WebviewWindowBuilder::new(app, label, url)
+        .title("AIDP Desk")
+        .decorations(false)
+        .disable_drag_drop_handler()
+        .on_navigation(nav_guard(app.clone(), daemon))
 }
 
 /// Opens Studio at `route` in a new window (`detached-N`, allowed by the capability), at the screen point `at` when given.
@@ -203,15 +221,10 @@ fn spawn_window(app: &tauri::AppHandle, route: &str, at: Option<(f64, f64)>) -> 
         .ok_or("fenêtre principale absente")?;
     let current = main.url().map_err(|e| e.to_string())?;
     let url = current.join(route).map_err(|e| e.to_string())?;
-    let daemon = (current.scheme() != "tauri" && current.host_str() != Some("tauri.localhost"))
-        .then_some(current);
+    let daemon = (!is_app_origin(&current, None)).then_some(current);
     let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
-        .title("AIDP Desk")
-        .decorations(false)
+    let window = desk_window_builder(app, &label, WebviewUrl::External(url), daemon)
         .inner_size(1100.0, 800.0)
-        .disable_drag_drop_handler()
-        .on_navigation(nav_guard(app.clone(), daemon))
         .build()
         .map_err(|e| e.to_string())?;
     if let Some((x, y)) = at {
@@ -417,7 +430,13 @@ struct HoverPayload {
 struct TabDrag(Mutex<Option<Arc<AtomicBool>>>);
 
 fn stop_tab_drag(app: &tauri::AppHandle) {
-    if let Some(flag) = app.state::<TabDrag>().0.lock().ok().and_then(|mut g| g.take()) {
+    if let Some(flag) = app
+        .state::<TabDrag>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+    {
         flag.store(true, Ordering::Relaxed);
     }
 }
@@ -431,10 +450,20 @@ fn tab_drag_start(app: tauri::AppHandle, window: tauri::WebviewWindow, title: St
     if let Ok(mut guard) = app.state::<TabDrag>().0.lock() {
         *guard = Some(stop.clone());
     }
-    let (source, title) = (window.label().to_string(), title.chars().take(120).collect::<String>());
+    let (source, title) = (
+        window.label().to_string(),
+        title.chars().take(120).collect::<String>(),
+    );
     std::thread::spawn(move || {
         let emit = |label: &str, active: bool| {
-            let _ = app.emit_to(label, TAB_DRAG_HOVER, HoverPayload { active, title: title.clone() });
+            let _ = app.emit_to(
+                label,
+                TAB_DRAG_HOVER,
+                HoverPayload {
+                    active,
+                    title: title.clone(),
+                },
+            );
         };
         let mut last: Option<String> = None;
         let started = std::time::Instant::now();
@@ -490,27 +519,17 @@ fn main() {
             // Built here (not in tauri.conf.json) to carry the navigation guard. The daemon's UI when it answers, else the embedded build.
             let daemon = live_daemon();
             // IPC only for the exact daemon origin (set before any window loads it).
-            if let Some(origin) = daemon_url()
-                .parse::<Url>()
-                .ok()
-                .filter(|u| matches!(u.scheme(), "http" | "https"))
-            {
+            if let Some(origin) = daemon_url().parse::<Url>().ok().filter(is_http) {
                 app.add_capability(daemon_capability(&origin))?;
             }
             let embedded = daemon.is_none();
             let target = daemon
                 .clone()
                 .map_or_else(WebviewUrl::default, WebviewUrl::External);
-            let window = WebviewWindowBuilder::new(app, "main", target)
-                .title("AIDP Desk")
-                .decorations(false)
+            // The guard also lets the embedded window follow the daemon once it comes up.
+            let allowed = daemon.or_else(|| daemon_url().parse().ok());
+            let window = desk_window_builder(app.handle(), "main", target, allowed)
                 .inner_size(1400.0, 900.0)
-                .disable_drag_drop_handler()
-                // The guard also lets the embedded window follow the daemon once it comes up.
-                .on_navigation(nav_guard(
-                    app.handle().clone(),
-                    daemon.or_else(|| daemon_url().parse().ok()),
-                ))
                 .build()?;
             if embedded {
                 follow_daemon_when_up(window);
@@ -659,7 +678,10 @@ mod tests {
         let others = vec![("detached-1".to_string(), (1100, 0, 500, 800))];
         let source = Some((0, 0, 1000, 800));
         let go = |c, trusted, solo| super::drop_target(c, &others, source, trusted, solo);
-        assert_eq!(go((1200.0, 10.0), false, false), Window("detached-1".into()));
+        assert_eq!(
+            go((1200.0, 10.0), false, false),
+            Window("detached-1".into())
+        );
         assert_eq!(go((1200.0, 10.0), false, true), Window("detached-1".into()));
         assert_eq!(go((500.0, 10.0), false, false), Stay);
         assert_eq!(go((500.0, 10.0), true, false), New);

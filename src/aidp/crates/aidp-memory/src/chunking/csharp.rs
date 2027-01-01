@@ -86,14 +86,9 @@ pub fn chunk_csharp(source: &str, file_stem: &str) -> Vec<RawChunk> {
             aidp_core::settings::current().memory.code_max_chars(),
             0,
         ) {
-            parser.chunks.push(RawChunk {
-                title: file_stem.to_string(),
-                text: piece.text,
-                line_start: piece.line_start,
-                line_end: piece.line_end,
-                kind: KIND_TEXT,
-                symbol: None,
-            });
+            parser
+                .chunks
+                .push(RawChunk::from_piece(piece, file_stem, KIND_TEXT, None));
         }
     }
     parser.chunks
@@ -320,14 +315,8 @@ impl Parser<'_> {
             aidp_core::settings::current().memory.code_max_chars(),
             0,
         ) {
-            self.chunks.push(RawChunk {
-                title: title.to_string(),
-                text: piece.text,
-                line_start: piece.line_start,
-                line_end: piece.line_end,
-                kind,
-                symbol: Some(symbol.to_string()),
-            });
+            self.chunks
+                .push(RawChunk::from_piece(piece, title, kind, Some(symbol)));
         }
     }
 

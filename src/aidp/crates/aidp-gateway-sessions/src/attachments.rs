@@ -1,7 +1,6 @@
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use serde_json::Value;
 
+use crate::bounded_base64::{decode_base64_bounded, Base64Refusal};
 use crate::models::enums::{ApiStatus, ImageMediaType};
 use crate::models::{ApiError, Attachment};
 use aidp_agents::AgentImage;
@@ -20,15 +19,14 @@ pub fn validate_and_build(attachments: &[Attachment]) -> Result<Vec<AgentImage>,
 }
 
 fn build_block(index: usize, attachment: &Attachment) -> Result<AgentImage, ApiError> {
-    let decoded = STANDARD
-        .decode(attachment.data_base64.as_bytes())
-        .map_err(|_| rejection(index, "dataBase64 is not valid base64"))?;
-    if decoded.len() > MAX_DECODED_BYTES {
-        return Err(rejection(
-            index,
-            &format!("image exceeds {MAX_DECODED_BYTES} bytes"),
-        ));
-    }
+    decode_base64_bounded(&attachment.data_base64, MAX_DECODED_BYTES).map_err(|refusal| {
+        match refusal {
+            Base64Refusal::Invalid => rejection(index, &refusal.to_string()),
+            Base64Refusal::TooLarge => {
+                rejection(index, &format!("image exceeds {MAX_DECODED_BYTES} bytes"))
+            }
+        }
+    })?;
     Ok(AgentImage {
         media_type: attachment.media_type.as_str().to_string(),
         data_base64: attachment.data_base64.clone(),

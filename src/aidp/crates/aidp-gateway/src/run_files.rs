@@ -8,6 +8,7 @@ use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT, SEGMEN
 use crate::models::static_file::StaticFile;
 use crate::native_runs::NativeRunManager;
 use crate::static_ui::{decode_segments, mime_for};
+use aidp_util::confined_file::confined_file;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
@@ -86,11 +87,6 @@ pub fn content_type_of(name: &str) -> &'static str {
     mime_for(ext).unwrap_or(MIME_DEFAULT)
 }
 
-/// True when `path` is a symbolic link or anything the OS reports as one.
-fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).map_or(true, |meta| meta.file_type().is_symlink())
-}
-
 fn walk(dir: &Path, relative: &str, depth: usize, out: &mut Vec<RunFile>) {
     if depth > MAX_DEPTH || out.len() >= MAX_ENTRIES {
         return;
@@ -144,16 +140,10 @@ pub fn list_files(run_dir: &Path) -> Vec<RunFile> {
 /// The canonical path of the regular file `segments` names under `run_dir`,
 /// `None` when it is missing, escapes the directory or crosses a symbolic link.
 fn resolve(run_dir: &Path, segments: &[String]) -> Option<PathBuf> {
-    let root = run_dir.canonicalize().ok()?;
-    let mut current = root.clone();
-    for segment in segments {
-        current.push(segment);
-        if is_link(&current) {
-            return None;
-        }
-    }
-    let resolved = current.canonicalize().ok()?;
-    (resolved.starts_with(&root) && resolved.is_file()).then_some(resolved)
+    let candidate = segments
+        .iter()
+        .fold(run_dir.to_path_buf(), |path, segment| path.join(segment));
+    confined_file(run_dir, &candidate, false)
 }
 
 /// Reads one file of the run directory; `path` is the raw (percent-encoded) relative path.

@@ -356,3 +356,16 @@ fn operators_inside_quoted_literals_are_not_split() {
         Some(true)
     );
 }
+
+#[test]
+fn a_typed_setting_is_readable_at_run_time() {
+    let pipe = pipe_from(&PIPE.replace(
+        "max_correction_iterations: 3",
+        "max_correction_iterations: 3, max_total_stages: 7",
+    ));
+    let st = state_with(tmp("typed-setting"), serde_json::json!({}));
+    assert_eq!(
+        cond("{{ settings.max_total_stages == 7 }}", &st, &pipe),
+        Some(true)
+    );
+}

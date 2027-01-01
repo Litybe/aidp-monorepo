@@ -1,5 +1,6 @@
 //! The `aidp ticket` subcommand tree.
 
+use crate::args::common::DaemonUrl;
 use crate::models::ticket_args::{ISSUE_TYPE, PRIORITY, SOURCE, STATUS, TRACK};
 use aidp_tickets::model::{IssueType, Priority, Source, Status};
 use aidp_tickets::models::constants::cli::{
@@ -180,10 +181,8 @@ pub enum Op {
         /// Pipeline depth.
         #[arg(long, value_parser = TRACK)]
         track: Option<Track>,
-        /// Override the daemon's base URL (default: the configured
-        /// gateway).
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Adopt an existing PR for a ticket (actor human).
     /// Declared here for help and parsing only; `aidp-cli` serves it through the gateway client.
@@ -193,10 +192,8 @@ pub enum Op {
         /// The PR to adopt: a number or a URL.
         #[arg(long)]
         pr: String,
-        /// Override the daemon's base URL (default: the configured
-        /// gateway).
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Mirror the open issues of the configured GitHub repositories as tickets
     /// (`GH-<n>` of the repository's service), then write each mirror's state label back.
@@ -253,17 +250,14 @@ pub enum Op {
         /// Compute the tick's plan without actually launching anything.
         #[arg(long)]
         dry_run: bool,
-        /// Override the daemon's base URL (default: the configured
-        /// gateway).
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Explain the token-budget verdict the daemon computed on its last tick.
     /// Declared for help and parsing only; `aidp-cli` serves it through the gateway client.
     #[command(about = HELP_BUDGET)]
     Budget {
-        /// Override the daemon's base URL (default: the configured gateway).
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
 }

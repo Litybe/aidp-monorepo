@@ -294,3 +294,20 @@ fn truncate_handles_unicode_safely() {
     assert!(t.ends_with("..."));
     assert_eq!(truncate("éé", 2), "éé");
 }
+
+#[test]
+fn ensure_names_an_invalid_exclude_in_the_reason() {
+    let ws = tmp_ws("invalid-glob");
+    let settings = KnowledgeGraphSettings {
+        enabled: true,
+        refresh: Refresh::Never,
+        exclude: vec!["a[".to_string()],
+        ..Default::default()
+    };
+    let state = ensure(&settings, ws.path(), None);
+    assert_eq!(state.status, KnowledgeGraphStatus::Skipped);
+    assert!(state
+        .reason
+        .unwrap_or_default()
+        .contains("invalid knowledge_graph glob \"a[\""));
+}

@@ -1,3 +1,4 @@
+pub mod claude_error;
 pub mod content_block_type;
 pub mod content_part_type;
 pub mod control_subtype;
@@ -5,7 +6,6 @@ pub mod image_block_type;
 pub mod image_source_type;
 pub mod message_role;
 pub mod permission_behavior;
-pub mod permission_policy;
 pub mod stream_message_type;
 pub mod text_block_type;
 

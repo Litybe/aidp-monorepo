@@ -1,5 +1,6 @@
 //! The whole clap declaration: `Cli`, `Cmd` and every CLI-owned `…Op` enum.
 
+use self::common::{DaemonUrl, StateDirArgs};
 use crate::models::agent_args::ROUTE_KIND;
 use crate::models::constants::agent_delegation::{
     DEFAULT_PERMISSION_MODE, DEFAULT_ROLE, DEFAULT_TIER, DEFAULT_TIMEOUT_SECS,
@@ -11,6 +12,7 @@ use aidp_core::cost::repricing::{
 use clap::{ArgAction, ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
 
+pub mod common;
 pub mod flow;
 pub mod gateway;
 pub mod gh;
@@ -350,9 +352,8 @@ pub enum CostOp {
     Ticket {
         /// Ticket key (the `origin.ref` of its flow sessions).
         key: String,
-        /// Daemon URL; defaults to `AIDP_GATEWAY_URL` or the local daemon.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Recompute the stored cost of every session through the provider that ran it. Prints
     /// old -> new per provider and changes nothing unless `--apply`. Back up the database first.
@@ -360,12 +361,8 @@ pub enum CostOp {
         /// Write the new costs; without it the command only reports.
         #[arg(long)]
         apply: bool,
-        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
-        #[arg(long)]
-        state_dir: Option<PathBuf>,
-        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
-        #[arg(long)]
-        force: bool,
+        #[command(flatten)]
+        state: StateDirArgs,
     },
     /// Flag cost outliers via the Iglewicz-Hoaglin modified z-score (median + MAD).
     /// Exits 6 (negative verdict) if an outlier is found.
@@ -387,12 +384,8 @@ pub enum StateOp {
     /// Point the state database at the vault given by `--vault` after the vault folder moved or was
     /// renamed: updates the recorded vault, the import markers and the run paths. Stop the daemon first.
     Rebind {
-        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
-        #[arg(long)]
-        state_dir: Option<PathBuf>,
-        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
-        #[arg(long)]
-        force: bool,
+        #[command(flatten)]
+        state: StateDirArgs,
     },
     /// List the legacy imports (tickets, runs, flows, sessions) that were given up after failing the
     /// same way several times; `--retry` forgets them and imports again. Stop the daemon first.
@@ -400,22 +393,14 @@ pub enum StateOp {
         /// Forget the given-up imports and run them again now.
         #[arg(long)]
         retry: bool,
-        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
-        #[arg(long)]
-        state_dir: Option<PathBuf>,
-        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
-        #[arg(long)]
-        force: bool,
+        #[command(flatten)]
+        state: StateDirArgs,
     },
     /// Rebuild the state database without its free pages and refresh the query statistics, which
     /// keeps reads fast on a spinning disk. Stop the daemon first.
     Vacuum {
-        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
-        #[arg(long)]
-        state_dir: Option<PathBuf>,
-        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
-        #[arg(long)]
-        force: bool,
+        #[command(flatten)]
+        state: StateDirArgs,
     },
 }
 
@@ -658,9 +643,8 @@ pub enum RunOp {
         /// Drive the run in this process and exit with its verdict instead of asking the daemon.
         #[arg(long)]
         foreground: bool,
-        /// Daemon URL; defaults to `AIDP_GATEWAY_URL` or the local daemon.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Print a run's state (text by default; `--format json-compact` for JSON).
     State {

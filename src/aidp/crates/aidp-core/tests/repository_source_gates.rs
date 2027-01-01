@@ -54,10 +54,8 @@ const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
     "crates/aidp-gateway/src/health.rs",
     "crates/aidp-gateway/src/hermes_cron.rs",
     "crates/aidp-gateway/src/update_source.rs",
-    "crates/aidp-provider-antigravity/src/antigravity_usage.rs",
     "crates/aidp-provider-claude/src/claude_runner.rs",
     "crates/aidp-provider-hermes/src/hermes_catalog.rs",
-    "crates/aidp-provider-hermes/src/hermes_usage.rs",
     "crates/aidp-provider-stdio/src/streams.rs",
     "crates/aidp-unity/src/batch.rs",
 ];
@@ -99,6 +97,7 @@ const PROVIDER_DEPENDENCIES: &[&str] = &[
 /// Each bounded crate with the only workspace crates its manifest may name.
 const CRATE_BOUNDARIES: &[(&str, &[&str])] = &[
     ("aidp-util", &[]),
+    ("aidp-daemon-client", &[]),
     ("aidp-agents", &["aidp-api-types", "aidp-util"]),
     ("aidp-flows", &["aidp-api-types", "aidp-fsm", "aidp-util"]),
     ("aidp-provider-antigravity", PROVIDER_DEPENDENCIES),

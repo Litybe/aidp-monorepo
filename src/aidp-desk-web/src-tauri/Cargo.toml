@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 aidp-api-types = { path = "../../aidp/crates/aidp-api-types" }
+aidp-daemon-client = { path = "../../aidp/crates/aidp-daemon-client" }
 # `unstable`: child webviews (`Window::add_child`) for the session browser.
 tauri = { version = "2", features = ["unstable"] }
 serde = { version = "1", features = ["derive"] }

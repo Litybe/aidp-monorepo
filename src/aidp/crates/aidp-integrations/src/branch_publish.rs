@@ -20,6 +20,7 @@ use crate::IntegrationError;
 use aidp_core::models::enums::ExitStatus;
 use aidp_core::models::TypedExit;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_util::repo_slug::RepoSlug;
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
@@ -119,16 +120,9 @@ pub fn publish(
 
 /// The `owner/name` an `origin` URL names, HTTPS (with or without a credential) or SSH.
 pub fn parse_owner_repo(remote_url: &str) -> Option<GithubRepository> {
-    let trimmed = remote_url.trim();
-    let trimmed = trimmed.strip_suffix(GIT_SUFFIX).unwrap_or(trimmed);
-    let (rest, name) = trimmed.rsplit_once(URL_SEPARATORS)?;
-    let (_, owner) = rest.rsplit_once(URL_SEPARATORS)?;
-    if owner.is_empty() || name.is_empty() {
-        return None;
-    }
-    Some(GithubRepository {
-        owner: owner.to_string(),
-        name: name.to_string(),
+    RepoSlug::from_remote_url(remote_url).map(|slug| GithubRepository {
+        owner: slug.owner().to_string(),
+        name: slug.name().to_string(),
     })
 }
 

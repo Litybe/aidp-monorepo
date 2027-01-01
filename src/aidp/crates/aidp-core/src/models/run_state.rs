@@ -234,3 +234,30 @@ pub struct StageState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verification: Vec<String>,
 }
+
+impl StageUsage {
+    /// Every token counted: input, output, cache creation and cache read.
+    pub fn billable(&self) -> u64 {
+        self.input + self.output + self.cache_creation + self.cache_read
+    }
+
+    /// Adds the four counters of `extra`; model, pricing and cost are the caller's rules.
+    pub fn add(&mut self, extra: &StageUsage) {
+        self.input += extra.input;
+        self.output += extra.output;
+        self.cache_creation += extra.cache_creation;
+        self.cache_read += extra.cache_read;
+    }
+
+    /// Adds the counters of one transcript.
+    pub(crate) fn add_transcript(&mut self, usage: &crate::tokens::TokenUsage) {
+        self.input += usage.input_tokens;
+        self.output += usage.output_tokens;
+        self.cache_creation += usage.cache_creation_input_tokens;
+        self.cache_read += usage.cache_read_input_tokens;
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/stage_usage_tests.rs"]
+mod tests;

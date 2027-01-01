@@ -4,7 +4,7 @@ use crate::catalog::PipelineCatalog;
 use crate::mcp_hub_store::McpHubStore;
 use crate::mcp_workflow::{declared_by_pipeline, flow_servers, pipeline_servers, rules};
 use crate::models::constants::mcp_hub::{
-    DENIED_SERVER, FRAGMENT_KIND, UNITY_SERVER, UNKNOWN_SERVER, UNKNOWN_WORKFLOW,
+    DENIED_SERVER, FRAGMENT_KIND, UNITY_SERVER, UNKNOWN_WORKFLOW,
 };
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::models::mcp_workflow_row::McpWorkflowRow;
@@ -102,9 +102,7 @@ pub fn set_override(
     };
     let current = row(store)?;
     for server in enabled.iter().flatten() {
-        if !definitions.contains_key(server) {
-            return Err(DomainError::NotFound(format!("{UNKNOWN_SERVER}: {server}")).into());
-        }
+        crate::mcp_hub_catalog::check_known(definitions, server)?;
         if current.denied.contains(server) {
             return Err(DomainError::Conflict(format!("{DENIED_SERVER}: {server}")).into());
         }

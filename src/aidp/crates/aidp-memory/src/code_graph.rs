@@ -1,6 +1,7 @@
 //! Code graph stored in SQLite: import of SCIP or graphify files and structural queries.
 
 use crate::error::{MemoryError, Result};
+use crate::files::{mtime_secs, upsert_file};
 use crate::graph::RawGraph;
 use crate::indexer::StoredFile;
 use crate::models::code_edge::CodeEdge;
@@ -22,7 +23,6 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 const NODE_COLUMNS: &str = "id, name, kind, file_path, start_line, end_line, signature";
 const INCOMING: &str = "SELECT source_id, target_id, kind FROM code_edges \
@@ -85,11 +85,7 @@ fn import_changed(
 ) -> Result<bool> {
     let path = project.root.join(relative);
     let metadata = std::fs::metadata(&path)?;
-    let mtime = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let mtime = mtime_secs(&metadata);
     let size = metadata.len() as i64;
     let previous = store.read(|connection| {
         Ok(connection
@@ -159,11 +155,7 @@ fn has_scip_graph(store: &MemoryStore, project: &str) -> Result<bool> {
 }
 
 fn track(connection: &Connection, project: &str, path: &str, file: &StoredFile) -> Result<()> {
-    connection.execute(
-        "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![project, GRAPH_FILES_SOURCE, path, file.hash, file.mtime, file.size],
-    )?;
-    Ok(())
+    upsert_file(connection, project, GRAPH_FILES_SOURCE, path, file)
 }
 
 fn parse(source_kind: &str, bytes: &[u8]) -> Result<CodeGraphData> {

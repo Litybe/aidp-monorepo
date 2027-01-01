@@ -7,6 +7,7 @@ use crate::models::constants::knowledge::IMPORTANCE_BOOST;
 use crate::models::enums::{Domain, Source};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
+use crate::retriever::sort_hits;
 use crate::store::MemoryStore;
 use std::collections::HashMap;
 
@@ -91,12 +92,7 @@ pub(crate) fn boost_importance(store: &MemoryStore, hits: &mut [Hit]) -> Result<
             hit.score *= importance_factor(meta.importance);
         }
     }
-    hits.sort_by(|left, right| {
-        right
-            .score
-            .total_cmp(&left.score)
-            .then_with(|| left.id.cmp(&right.id))
-    });
+    sort_hits(hits);
     Ok(())
 }
 

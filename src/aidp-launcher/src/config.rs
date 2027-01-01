@@ -1,3 +1,4 @@
+use aidp_daemon_client::DEFAULT_GATEWAY_URL;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -100,10 +101,10 @@ impl Default for Config {
             lan_access: true,
             ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
             bin_dir: "D:\\AIDP\\bin".into(),
-            daemon_url: "http://127.0.0.1:3001".into(),
+            daemon_url: DEFAULT_GATEWAY_URL.into(),
             web_cmd: "npm run dev".into(),
             web_url: "http://127.0.0.1:5173".into(),
-            desk_args: vec!["--url".into(), "http://127.0.0.1:3001".into()],
+            desk_args: vec!["--url".into(), DEFAULT_GATEWAY_URL.into()],
             autostart: Autostart::default(),
             auto_update_on_start: true,
             theme: Theme::default(),

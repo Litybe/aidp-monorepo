@@ -4,7 +4,8 @@ use crate::chunking::markdown::chunk_markdown;
 use crate::embedder::Embedder;
 use crate::embedding_index::embed_pending;
 use crate::error::Result;
-use crate::indexer::{delete_chunks, insert_chunks};
+use crate::files::upsert_file;
+use crate::indexer::{delete_chunks, insert_chunks, StoredFile};
 use crate::models::constants::tickets::{
     TICKET_PATH_EXTENSION, TICKET_PATH_PATTERN, TICKET_PATH_PREFIX, TICKET_TITLE_SEPARATOR,
 };
@@ -20,7 +21,6 @@ use std::path::PathBuf;
 const HEADING_PREFIX: &str = "# ";
 const HASH_OF_PATH: &str =
     "SELECT hash FROM files WHERE project = ?1 AND source = ?2 AND path = ?3";
-const UPSERT_FILE: &str = "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, 0, ?5)";
 const DELETE_LEGACY_CHUNKS: &str =
     "DELETE FROM chunks WHERE project = ?1 AND source = ?2 AND path NOT LIKE ?3";
 const DELETE_LEGACY_FILES: &str =
@@ -99,10 +99,12 @@ pub fn index_ticket_texts(
                 &chunks,
                 None,
             )?;
-            transaction.execute(
-                UPSERT_FILE,
-                params![project, source, path, hash, text.len() as i64],
-            )?;
+            let file = StoredFile {
+                hash,
+                mtime: 0,
+                size: text.len() as i64,
+            };
+            upsert_file(transaction, project, source, &path, &file)?;
             if previous.is_some() {
                 report.updated += 1;
             } else {

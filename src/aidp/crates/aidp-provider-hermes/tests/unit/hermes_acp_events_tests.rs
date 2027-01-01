@@ -866,3 +866,20 @@ fn a_free_text_is_refused_by_a_card_that_only_takes_its_options() {
     assert!(!translator.refuses_answer("0", &answer("Red")));
     assert!(!translator.refuses_answer("0", &[]));
 }
+
+#[test]
+fn a_wrongly_typed_field_keeps_the_update() {
+    let mut translator = HermesAcpTranslator::default();
+    let events = translator.translate_incoming(&json!({
+        "method": "session/update",
+        "params": {"update": {"sessionUpdate": "usage_update", "used": 12, "size": "many"}},
+    }));
+    assert_eq!(
+        events,
+        vec![AgentEvent::ContextUsage {
+            tokens: 12,
+            model: None,
+            window: None,
+        }]
+    );
+}

@@ -11,7 +11,5 @@ pub const NO_CLONE_ROOT_MESSAGE: &str =
     "no registered project to place the clone beside: register a project first";
 pub const CLONE_DESTINATION_EXISTS_MESSAGE: &str =
     "the clone destination already exists and is not a git repository";
-pub const REPO_SEPARATOR: char = '/';
 pub const REPO_PARENT_SEGMENT: &str = "..";
-pub const REPO_EXTRA_CHARS: [char; 2] = ['_', '.'];
 pub const REPO_DASH: char = '-';

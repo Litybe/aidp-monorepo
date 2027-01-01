@@ -14,11 +14,13 @@
 //! only ever sums it.
 
 use std::borrow::Borrow;
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
 use serde::Serialize;
 
+use crate::models::TokenTotals;
 use crate::sessions::{RateLimitInfo, SessionRecord};
 use crate::store::{append_jsonl, read_jsonl};
 
@@ -141,17 +143,27 @@ pub fn in_range(started_at: &str, from: Option<&str>, to: Option<&str>) -> bool 
     true
 }
 
-fn add_record(bucket: &mut UsageBucket, r: &SessionRecord) {
-    if let Some(u) = &r.usage {
-        bucket.input_tokens += u.input;
-        bucket.output_tokens += u.output;
-        bucket.cache_read_tokens += u.cache_read;
-        bucket.cache_create_tokens += u.cache_create;
-        bucket.total_tokens += u.input + u.output + u.cache_read + u.cache_create;
+impl UsageBucket {
+    pub(crate) fn add_tokens(&mut self, tokens: &TokenTotals) {
+        self.input_tokens += tokens.input;
+        self.output_tokens += tokens.output;
+        self.cache_read_tokens += tokens.cache_read;
+        self.cache_create_tokens += tokens.cache_create;
+        self.total_tokens += tokens.total();
     }
-    bucket.estimated_cost_usd += r.cost_usd.unwrap_or(0.0);
-    bucket.sessions += 1;
-    bucket.turns += r.turns as u64;
+
+    /// Counts one session: its tokens, turns and recorded cost.
+    pub(crate) fn add_session(&mut self, record: &SessionRecord) {
+        self.add_tokens(&record.usage.unwrap_or_default());
+        self.sessions += 1;
+        self.turns += u64::from(record.turns);
+        self.estimated_cost_usd += record.cost_usd.unwrap_or(0.0);
+    }
+}
+
+/// Report order of `(total tokens, key)`: the biggest total first, then by key.
+pub(crate) fn by_total(left: (u64, &str), right: (u64, &str)) -> Ordering {
+    right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1))
 }
 
 fn bucket_key(record: &SessionRecord, group_by: &str) -> (String, Option<String>) {
@@ -205,7 +217,7 @@ where
         if !in_range(&r.started_at, from, to) {
             continue;
         }
-        add_record(&mut totals, r);
+        totals.add_session(r);
 
         let (key, label) = bucket_key(r, group_by);
         let bucket = buckets.entry(key.clone()).or_insert_with(|| UsageBucket {
@@ -216,18 +228,14 @@ where
         if bucket.label.is_none() {
             bucket.label = label;
         }
-        add_record(bucket, r);
+        bucket.add_session(r);
     }
 
     let mut buckets: Vec<UsageBucket> = buckets.into_values().collect();
     if group_by == "day" {
         buckets.sort_by(|a, b| a.key.cmp(&b.key));
     } else {
-        buckets.sort_by(|a, b| {
-            b.total_tokens
-                .cmp(&a.total_tokens)
-                .then_with(|| a.key.cmp(&b.key))
-        });
+        buckets.sort_by(|a, b| by_total((a.total_tokens, &a.key), (b.total_tokens, &b.key)));
     }
 
     Ok(UsageReport {

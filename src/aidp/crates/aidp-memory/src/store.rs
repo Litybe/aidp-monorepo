@@ -10,12 +10,13 @@ use crate::models::enums::Source;
 use crate::models::prune_report::PruneReport;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
+use aidp_state::migrations::run_migrations;
+use aidp_state::wal::enable_wal;
 use aidp_util::sync::{lock, try_lock};
-use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, Transaction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
 
 const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
@@ -59,7 +60,10 @@ impl MemoryStore {
 
     fn prepare(connection: Connection, path: Option<PathBuf>) -> Result<Self> {
         connection.busy_timeout(aidp_core::settings::current().memory.busy_timeout())?;
-        Self::enable_wal(&connection)?;
+        enable_wal(
+            &connection,
+            aidp_core::settings::current().memory.busy_timeout(),
+        )?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let store = Self {
@@ -72,40 +76,8 @@ impl MemoryStore {
         Ok(store)
     }
 
-    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
-    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
-    fn enable_wal(connection: &Connection) -> Result<()> {
-        let deadline =
-            std::time::Instant::now() + aidp_core::settings::current().memory.busy_timeout();
-        loop {
-            match connection.pragma_update(None, "journal_mode", "WAL") {
-                Err(rusqlite::Error::SqliteFailure(error, _))
-                    if error.code == rusqlite::ErrorCode::DatabaseBusy
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                other => return Ok(other?),
-            }
-        }
-    }
-
     fn migrate(&self) -> Result<()> {
-        let mut connection = self.lock();
-        let current: usize = connection.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
-        for (index, script) in MIGRATIONS.iter().enumerate().skip(current) {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let applied: usize =
-                transaction.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
-            if applied > index {
-                continue;
-            }
-            transaction.execute_batch(script)?;
-            transaction.pragma_update(None, USER_VERSION, index + 1)?;
-            transaction.commit()?;
-        }
-        Ok(())
+        Ok(run_migrations(&mut self.lock(), MIGRATIONS)?)
     }
 
     /// Schema version stored in the database.

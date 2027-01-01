@@ -3,19 +3,25 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+pub mod batched_import;
 pub mod db;
 pub mod import_state;
 pub mod json_column;
+pub mod meta;
+pub mod migration_error;
 pub mod migrations;
 pub mod models;
 pub mod owned_sessions;
+pub mod path_rewrite;
 pub mod paths;
 pub mod plain_migration;
+pub mod run_once;
 pub mod session_paths_migration;
 #[cfg(feature = "statement-trace")]
 pub mod statement_trace;
 pub mod ui_prefs;
 pub mod vault_binding;
+pub mod wal;
 
 pub use db::{checkpoint_open_databases, checkpoint_written_databases, StateDb};
 pub use json_column::{from_json_text, to_json_text};

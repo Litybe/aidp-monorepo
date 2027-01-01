@@ -1,6 +1,8 @@
 //! Action and probe registries, with the ports to sessions and budget.
 //! Real actions are `aidp` subprocesses; owners fill the registries.
 
+use super::placeholders;
+use super::ticket_snapshot::project_name;
 use crate::launcher::RunLauncher;
 use crate::models::agent_claim::AgentClaim;
 use crate::models::agent_claim_request::AgentClaimRequest;
@@ -72,13 +74,9 @@ const PR_BODY_FILE: &str = "pr-body.md";
 const FINDINGS_FILE: &str = "findings.json";
 const VERIFY_FILE: &str = "verify.json";
 const RUN_STATUS_KEY: &str = "status";
-const TICKET_PROJECT: &str = "project";
-const TICKET_SERVICE: &str = "service";
 const TIMEOUT_MESSAGE: &str = "timed out";
 const SPAWN_FAILED_MESSAGE: &str = "cannot start the process";
 const EXIT_CODES_BUSINESS: &[i32] = &[3, 4, 6];
-const PLACEHOLDER_OPEN: char = '{';
-const PLACEHOLDER_CLOSE: char = '}';
 const PLACEHOLDER_KEY: &str = "key";
 const MISSING_VALUE_MESSAGE: &str = "missing value for placeholder";
 
@@ -232,14 +230,12 @@ impl FlowAction for SubprocessAction {
     }
 
     fn placeholders(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .args
+        let mut seen = BTreeSet::new();
+        self.args
             .iter()
-            .flat_map(|argument| placeholder_names(argument))
-            .filter(|name| name != PLACEHOLDER_KEY)
-            .collect();
-        names.dedup();
-        names
+            .flat_map(|argument| placeholders::names(argument))
+            .filter(|name| name != PLACEHOLDER_KEY && seen.insert(name.clone()))
+            .collect()
     }
 
     fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
@@ -274,20 +270,6 @@ impl FlowAction for SubprocessAction {
     }
 }
 
-/// The `{name}` placeholders of one argument, in order.
-fn placeholder_names(argument: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = argument;
-    while let Some(open) = rest.find(PLACEHOLDER_OPEN) {
-        let Some(close) = rest[open..].find(PLACEHOLDER_CLOSE) else {
-            break;
-        };
-        names.push(rest[open + 1..open + close].to_string());
-        rest = &rest[open + close + 1..];
-    }
-    names
-}
-
 /// Replaces `{key}` and `{name}` in one argument; an unknown name is an error.
 fn fill_placeholders(
     argument: &str,
@@ -296,14 +278,10 @@ fn fill_placeholders(
 ) -> Result<String, String> {
     let mut filled = String::with_capacity(argument.len());
     let mut rest = argument;
-    while let Some(open) = rest.find(PLACEHOLDER_OPEN) {
-        let Some(close) = rest[open..].find(PLACEHOLDER_CLOSE) else {
-            break;
-        };
-        let name = &rest[open + 1..open + close];
-        filled.push_str(&rest[..open]);
+    while let Some((before, name, after)) = placeholders::next(rest) {
+        filled.push_str(before);
         filled.push_str(&placeholder_value(name, key, with)?);
-        rest = &rest[open + close + 1..];
+        rest = after;
     }
     filled.push_str(rest);
     Ok(filled)
@@ -742,9 +720,7 @@ impl SessionPort for ManagerSessions {
     }
 
     fn test_checkout_for(&self, ticket: &Value) -> Option<PathBuf> {
-        let name = [TICKET_PROJECT, TICKET_SERVICE]
-            .iter()
-            .find_map(|field| ticket.get(*field).and_then(Value::as_str))?;
+        let name = project_name(ticket)?;
         self.projects.get(name)?.test_checkout.map(PathBuf::from)
     }
 
@@ -754,9 +730,7 @@ impl SessionPort for ManagerSessions {
     }
 
     fn project_for(&self, ticket: &Value) -> Option<ProjectRef> {
-        let name = [TICKET_PROJECT, TICKET_SERVICE]
-            .iter()
-            .find_map(|field| ticket.get(*field).and_then(Value::as_str))?;
+        let name = project_name(ticket)?;
         let project = self.projects.get(name)?;
         let path = PathBuf::from(&project.path);
         let repo = aidp_core::vault::repo_segment(&path);

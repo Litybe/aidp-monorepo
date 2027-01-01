@@ -40,4 +40,3 @@ pub const GIT_MESSAGE_FLAG: &str = "-m";
 pub const GIT_PUSH: [&str; 2] = ["push", "origin"];
 pub const PUSH_REFSPEC_PREFIX: &str = "HEAD:refs/heads/";
 pub const GIT_CHECKOUT_FORCE_NEW: &str = "-B";
-pub const GIT_MERGE_FF_ONLY: [&str; 2] = ["merge", "--ff-only"];

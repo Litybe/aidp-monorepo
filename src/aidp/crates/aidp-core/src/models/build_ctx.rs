@@ -1,7 +1,8 @@
+use crate::models::loop_signal::LoopSignal;
 use crate::models::port::PlanSource;
 use crate::pipeline::Pipeline;
 use crate::run::RunState;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything the compilation reads and never changes.
 pub(crate) struct BuildCtx<'a> {
@@ -13,6 +14,7 @@ pub(crate) struct BuildCtx<'a> {
     pub(crate) loop_reviewed: BTreeSet<String>,
     pub(crate) fanout_producers: BTreeSet<String>,
     pub(crate) plan_producers: BTreeSet<String>,
+    pub(crate) loop_signals: BTreeMap<String, LoopSignal>,
     pub(crate) approved: Vec<String>,
     pub(crate) budget: usize,
 }

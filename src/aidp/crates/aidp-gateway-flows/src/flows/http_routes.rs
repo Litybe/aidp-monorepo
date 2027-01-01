@@ -9,6 +9,7 @@ pub use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::FlowVerb;
+use crate::models::error_body::ErrorBody;
 use crate::models::step_reject_request::StepRejectRequest;
 use crate::models::ApiError;
 pub use crate::models::FlowReply;
@@ -53,8 +54,6 @@ pub const BODY_ACTION: &str = "action";
 pub const BODY_PIPELINE: &str = "pipeline";
 pub const BODY_WITH: &str = "with";
 pub const BODY_EXISTING: &str = "existing";
-const BODY_ERROR: &str = "error";
-const BODY_CODE: &str = "code";
 const KEY_FIELD: &str = "key";
 const JOBS_FIELD: &str = "jobs";
 const JOB_ID_SEPARATOR: &str = "/";
@@ -87,7 +86,11 @@ fn error_reply(error: &anyhow::Error) -> FlowReply {
         Some(FlowEngineError::Refused { code, .. }) => *code,
         _ => status.code(),
     };
-    let mut body = json!({ BODY_ERROR: message, BODY_CODE: code });
+    let mut body = serde_json::to_value(ErrorBody {
+        error: message,
+        code,
+    })
+    .unwrap_or(Value::Null);
     if let Some(existing) = existing {
         body[BODY_EXISTING] = existing;
     }

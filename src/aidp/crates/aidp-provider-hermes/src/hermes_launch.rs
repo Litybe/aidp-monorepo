@@ -1,6 +1,6 @@
-//! What a `hermes` launch is made of: argv, prompt, process description and the rules it cannot honour.
+//! What a `hermes` launch is made of: argv, prompt and process description.
 
-use aidp_agents::{AgentError, AgentSpec, UnenforcedRules};
+use aidp_agents::AgentSpec;
 
 use crate::models::constants::hermes_acp::{CUSTOM_PROVIDER_PREFIX, PROVIDER_SEPARATOR};
 use crate::models::constants::hermes_launch::{
@@ -8,72 +8,12 @@ use crate::models::constants::hermes_launch::{
     RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, SOURCE_TOOL, STDIN_FILE, STREAM_JSON,
     YOLO_FLAG,
 };
-use crate::models::constants::hermes_messages::{
-    ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE, DENIED_MCP_RULE, MCP_DROPPED_NOTICE,
-    RULE_SEPARATOR, UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL,
-    UNSUPPORTED_DENY_RULES_MESSAGE, UNSUPPORTED_MCP_MESSAGE,
-};
 use crate::models::constants::hermes_usage::{PROVIDER_FLAG, PROVIDER_FLAG_PREFIX};
 
 /// True for a Hermes session id safe on argv: `local-` and 64 hex digits is longer than the shared
 /// identifier limit, so only the length differs from `aidp_agents::identifier::is_safe_identifier`.
 pub fn is_hermes_session_id(value: &str) -> bool {
     aidp_util::identifier::is_safe_identifier(value, SESSION_ID_MAX_LENGTH)
-}
-
-/// The restrictions of `spec` the CLI cannot honour: a launch carrying one is refused unless the entry allows it.
-fn refusable_rules(spec: &AgentSpec) -> Vec<String> {
-    let mut rules = Vec::new();
-    if spec.max_budget_usd.is_some() {
-        rules.push(BUDGET_RULE.to_string());
-    }
-    if !spec.allowed_tools.is_empty() {
-        rules.push(ALLOWED_TOOLS_RULE.to_string());
-    }
-    rules
-}
-
-/// What the launch of `spec` runs without, one line each: the refusable restrictions, then the
-/// server the host added itself, which is dropped (a lost capability, never a looser rule).
-pub fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
-    let mut rules = refusable_rules(spec);
-    if spec.autonomous {
-        rules.push(AUTONOMOUS_PROFILE_RULE.to_string());
-    }
-    if spec.additional_mcp_configuration.is_some() {
-        rules.push(MCP_DROPPED_NOTICE.to_string());
-    }
-    if !spec.denied_mcp_tools.is_empty() {
-        rules.push(DENIED_MCP_RULE.to_string());
-    }
-    rules
-}
-
-/// Refuses what the CLI cannot honour: MCP configuration the user asked for and denied shell
-/// commands always (denied MCP tools are only asked of the model), every other restriction unless the entry allows launching without it.
-pub fn validate_launch(spec: &AgentSpec, unenforced: UnenforcedRules) -> Result<(), AgentError> {
-    if spec.mcp_configuration.is_some()
-        || spec.strict_mcp_config == Some(true)
-        || spec
-            .mcp_servers
-            .as_ref()
-            .is_some_and(|servers| !servers.is_empty())
-    {
-        return Err(AgentError::Config(UNSUPPORTED_MCP_MESSAGE.to_string()));
-    }
-    if !spec.denied_shell_commands.is_empty() {
-        return Err(AgentError::Config(
-            UNSUPPORTED_DENY_RULES_MESSAGE.to_string(),
-        ));
-    }
-    let rules = refusable_rules(spec);
-    if rules.is_empty() || unenforced == UnenforcedRules::Allow {
-        return Ok(());
-    }
-    Err(AgentError::Config(format!(
-        "{UNENFORCED_REFUSAL_HEAD}{}{UNENFORCED_REFUSAL_TAIL}",
-        rules.join(RULE_SEPARATOR)
-    )))
 }
 
 /// The `hermes` argv of `spec`: one `chat --oneshot` turn, always autonomous, the query read from

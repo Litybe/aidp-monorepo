@@ -75,3 +75,27 @@ fn a_job_id_is_never_a_dot_entry() {
     assert!(!is_valid_id(".."));
     assert!(is_valid_id("_a.b-c"));
 }
+
+#[test]
+fn the_host_runner_runs_the_binary_aidp_hermes_bin_names() {
+    let home = TempWorkspace::new("gw-cron-bin");
+    fs::create_dir_all(home.path().join("cron")).unwrap();
+    fs::write(home.path().join("cron").join("jobs.json"), STORE).unwrap();
+    let binary = home.path().join("my-hermes");
+    fs::write(&binary, "").unwrap();
+    let home_text = home.path().to_string_lossy().into_owned();
+    let binary_text = binary.to_string_lossy().into_owned();
+    let _env = EnvGuard::with(&[
+        (
+            crate::models::constants::hermes_home::HERMES_HOME_ENV,
+            Some(home_text.as_str()),
+        ),
+        (HERMES_BIN_ENV, Some(binary_text.as_str())),
+    ]);
+    let runner = aidp_testkit::scripted_runner::ScriptedRunner::new();
+    let _installed = aidp_core::host_runner::install(runner.runner());
+
+    set_enabled("abc", false).expect("paused");
+
+    assert_eq!(runner.specs()[0].program, binary_text);
+}

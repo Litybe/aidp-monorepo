@@ -1,12 +1,13 @@
 use super::CommandOutput;
+use crate::args::common::{DaemonUrl, RepoArg};
 use crate::args::gh::Op;
+use crate::args_io::read_arg_or_stdin;
 use crate::ctx::Ctx;
 use crate::models::enums::code_review_arg::CodeReviewArg;
 use crate::models::pr_policy_report::PrPolicyReport;
 use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
-use aidp_core::process_runner::ProcessRunner;
 use aidp_core::{ExitStatus, Format, TypedExit};
 use aidp_flows::models::constants::policy::{TITLE_NO_POLICY, TITLE_POLICY_REFUSED};
 use aidp_flows::models::enums::PolicyCheck;
@@ -15,6 +16,7 @@ use aidp_gateway::models::enums::api_status::ApiStatus;
 use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
 use aidp_gateway::models::pr_fix_request::PrFixRequest;
+use aidp_integrations::gh_runner::OsGhRunner;
 use aidp_integrations::models::constants::workflow_run::FALLBACK_DIR;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
@@ -37,21 +39,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// [`squad::OsGhRunner`] on the runner injected in the command thread, which the squad threads do not see.
-struct SquadGhRunner(Option<Arc<dyn ProcessRunner>>);
-
-impl squad::GhRunner for SquadGhRunner {
-    fn run(&self, args: &[String]) -> Result<String, String> {
-        let call = || squad::OsGhRunner.run(args);
-        match &self.0 {
-            Some(runner) => aidp_integrations::gh::with_runner(Arc::clone(runner), call),
-            None => call(),
-        }
-    }
-}
-
 const SECONDS_PER_MINUTE: u64 = 60;
-const STDIN_MARKER: &str = "-";
 const NUMBER_KEY: &str = "number";
 const REPO_KEY: &str = "repo";
 const HEAD_SHA_KEY: &str = "head_sha";
@@ -93,7 +81,7 @@ fn squad_repos_output(
     state_dir: &Path,
 ) -> (SquadConfig, Vec<String>, Vec<SquadDegraded>) {
     let config = squad::load_config();
-    let runner = SquadGhRunner(aidp_integrations::gh::injected_runner());
+    let runner = OsGhRunner::new();
     let (repos, degraded) = squad::squad_repos(
         &config,
         NO_FALLBACK_REPOS,
@@ -124,7 +112,7 @@ fn squad_prs_command(
     author: Option<String>,
     bots: BotsFilter,
 ) -> anyhow::Result<CommandOutput> {
-    let runner = SquadGhRunner(aidp_integrations::gh::injected_runner());
+    let runner = OsGhRunner::new();
     let me = squad::me_login(&runner).map_err(upstream_failure)?;
     let state_dir = aidp_gateway::paths::state_dir()?;
     let (config, mut repos, mut degraded) = squad_repos_output(ctx, &state_dir);
@@ -140,7 +128,7 @@ fn squad_prs_command(
         .filter(|pr| author_matches(author.as_deref(), &pr.author))
         .filter(|pr| squad::accepts(bots, pr, &config))
         .filter_map(|pr| {
-            let mark = marks.get(&squad::mark_key(&pr.repo, pr.number));
+            let mark = marks.get(&squad::pr_key(&pr.repo, pr.number));
             let lanes = squad::classify(&pr, &me, mark);
             if lanes.is_empty() {
                 return None;
@@ -196,13 +184,6 @@ fn pr_comments_command(pr: u64, repo: Option<&str>) -> anyhow::Result<CommandOut
     let comments = pr_comments::pr_comments(repo, pr, &squad::load_config().bot_authors)
         .map_err(|error| upstream_failure(error.to_string()))?;
     Ok(compact(serde_json::to_value(comments)?))
-}
-
-fn read_body(body_file: &str) -> anyhow::Result<String> {
-    if body_file == STDIN_MARKER {
-        return Ok(crate::read_stdin_to_string()?);
-    }
-    Ok(std::fs::read_to_string(body_file)?)
 }
 
 /// The assembly input of what GitHub returned; a run is up to date on the head of the PR.
@@ -272,7 +253,7 @@ fn review_submit_command(
     comments_file: &str,
     head_sha: Option<String>,
 ) -> anyhow::Result<CommandOutput> {
-    let body = read_body(body_file)?;
+    let body = read_arg_or_stdin(body_file)?;
     let drafts: Vec<ReviewDraft> = serde_json::from_str(&std::fs::read_to_string(comments_file)?)?;
     let sha = head_sha_of(head_sha, repo, number)?;
     let outcome = pr_writes::review_submit(
@@ -367,21 +348,25 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             draft,
         } => {
             let body = match body_file {
-                Some(file) => read_body(&file)?,
+                Some(file) => read_arg_or_stdin(&file)?,
                 None => body.unwrap_or_default(),
             };
             compact(serde_json::to_value(PrCreated {
                 url: gh::pr_create_draft(&title, &body, base.as_deref(), draft)?,
             })?)
         }
-        Op::PrReady { pr, repo, undo } => compact(serde_json::to_value(pr_actions::pr_ready(
+        Op::PrReady {
+            pr,
+            repo: RepoArg { repo },
+            undo,
+        } => compact(serde_json::to_value(pr_actions::pr_ready(
             pr,
             repo.as_deref(),
             undo,
         )?)?),
         Op::WorkflowRun {
             workflow,
-            repo,
+            repo: RepoArg { repo },
             git_ref,
             inputs,
             artifact,
@@ -400,13 +385,17 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
                 poll_interval: Duration::from_secs(poll_seconds),
             },
         )?)?),
-        Op::PrUpdateBranch { pr, repo } => compact(serde_json::to_value(
-            pr_actions::pr_update_branch(pr, repo.as_deref())?,
-        )?),
+        Op::PrUpdateBranch {
+            pr,
+            repo: RepoArg { repo },
+        } => compact(serde_json::to_value(pr_actions::pr_update_branch(
+            pr,
+            repo.as_deref(),
+        )?)?),
         Op::PrMerge {
             pr,
             expected_head_sha,
-            repo,
+            repo: RepoArg { repo },
             keep_branch,
             report_conflict,
             ignore_checks,
@@ -442,7 +431,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             thread_id,
             body_file,
         } => {
-            let body = read_body(&body_file)?;
+            let body = read_arg_or_stdin(&body_file)?;
             pr_actions::thread_reply(&thread_id, &body)?;
             compact(serde_json::to_value(ThreadResult {
                 id: thread_id,
@@ -458,9 +447,9 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             note_file,
             model,
             effort,
-            url,
+            url: DaemonUrl { url },
         } => {
-            let note = note_file.as_deref().map(read_body).transpose()?;
+            let note = note_file.as_deref().map(read_arg_or_stdin).transpose()?;
             let request = PrFixRequest {
                 repo,
                 number,
@@ -488,12 +477,13 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
         }
         Op::PrView { pr } => unterminated(gh::pr_view(&pr)?),
         Op::PrDiff { pr } => unterminated(gh::pr_diff(&pr)?),
-        Op::PrResolve { pr, repo } => {
-            compact(gh::pr_resolve_or_missing(pr.as_deref(), repo.as_deref()))
-        }
+        Op::PrResolve {
+            pr,
+            repo: RepoArg { repo },
+        } => compact(gh::pr_resolve_or_missing(pr.as_deref(), repo.as_deref())),
         Op::PrChecks {
             pr,
-            repo,
+            repo: RepoArg { repo },
             watch,
             timeout_minutes,
             poll_seconds,
@@ -509,7 +499,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
         }),
         Op::PrTests {
             pr,
-            repo,
+            repo: RepoArg { repo },
             issues,
             workflow,
         } => {
@@ -517,14 +507,17 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             let report = aidp_unity::pr_tests::assemble(pr_tests_input(pr, issues, fetch))?;
             compact(serde_json::to_value(report)?)
         }
-        Op::PrStatus { pr: number, repo } => compact(serde_json::to_value(pr::pr_status(
+        Op::PrStatus {
+            pr: number,
+            repo: RepoArg { repo },
+        } => compact(serde_json::to_value(pr::pr_status(
             repo.as_deref(),
             number,
             None,
         )?)?),
         Op::PrPolicy {
             pr,
-            repo,
+            repo: RepoArg { repo },
             code_review,
             reviewed_sha,
             classifiers,
@@ -537,10 +530,15 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
         )?,
         Op::SquadRepos => squad_repos_command(ctx)?,
         Op::SquadPrs { repo, author, bots } => squad_prs_command(ctx, repo, author, bots)?,
-        Op::PrReviewThreads { pr, repo, all } => {
-            review_threads_command(pr.as_deref(), repo.as_deref(), all)?
-        }
-        Op::PrComments { pr, repo } => pr_comments_command(pr, repo.as_deref())?,
+        Op::PrReviewThreads {
+            pr,
+            repo: RepoArg { repo },
+            all,
+        } => review_threads_command(pr.as_deref(), repo.as_deref(), all)?,
+        Op::PrComments {
+            pr,
+            repo: RepoArg { repo },
+        } => pr_comments_command(pr, repo.as_deref())?,
         Op::PrDetail { repo, number } => compact(serde_json::to_value(pr_detail::pr_detail(
             ctx.runner.as_ref(),
             &repo,
@@ -569,16 +567,11 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             repo,
             number,
             body_file,
-        }
-        | Op::PrComment {
-            repo,
-            number,
-            body_file,
         } => compact(serde_json::to_value(pr_writes::comment_create(
             ctx.runner.as_ref(),
             &repo,
             number,
-            &read_body(&body_file)?,
+            &read_arg_or_stdin(&body_file)?,
         )?)?),
         Op::CommentEdit {
             repo,
@@ -589,7 +582,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             &repo,
             CommentKind::Conversation,
             id,
-            &read_body(&body_file)?,
+            &read_arg_or_stdin(&body_file)?,
         )?)?),
         Op::CommentDelete { repo, id } => {
             pr_writes::comment_delete(ctx.runner.as_ref(), &repo, CommentKind::Conversation, id)?;
@@ -613,7 +606,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
                 side,
                 start_line,
                 start_side,
-                body: read_body(&body_file)?,
+                body: read_arg_or_stdin(&body_file)?,
             };
             review_comment_create_command(ctx, &repo, number, draft, head_sha)?
         }
@@ -626,7 +619,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             &repo,
             CommentKind::Review,
             id,
-            &read_body(&body_file)?,
+            &read_arg_or_stdin(&body_file)?,
         )?)?),
         Op::ReviewCommentDelete { repo, id } => {
             pr_writes::comment_delete(ctx.runner.as_ref(), &repo, CommentKind::Review, id)?;
@@ -667,7 +660,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             body_file,
         } => compact(serde_json::to_value(review_post::thread_reopen(
             &thread_id,
-            &read_body(&body_file)?,
+            &read_arg_or_stdin(&body_file)?,
         )?)?),
     })
 }

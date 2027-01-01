@@ -1,5 +1,7 @@
 //! The `aidp gateway` subcommand tree.
 
+use crate::args::common::DaemonUrl;
+use crate::args::parse_key_value;
 use crate::models::enums::engine_arg::EngineArg;
 use aidp_gateway::models::enums::WorkspaceKind;
 use aidp_gateway::models::WorkspaceRequest;
@@ -66,18 +68,18 @@ pub enum Op {
     },
     /// Daemon status: sessions, automations, rate-limit windows.
     Status {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Stop the daemon cleanly, as Ctrl-C does (accepted from the loopback address only).
     Stop {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// List sessions.
     Sessions {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[arg(long)]
         status: Option<String>,
         #[arg(long, default_value_t = 50)]
@@ -85,8 +87,8 @@ pub enum Op {
     },
     /// Start a session: a pipeline (`--template`, `--target`) or a free prompt (`--prompt`).
     Start {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         /// Registered project id or name.
         #[arg(long)]
         project: String,
@@ -97,9 +99,9 @@ pub enum Op {
         engine: Option<EngineArg>,
         #[arg(long)]
         target: Option<String>,
-        /// Repeatable `key=value` pipeline input.
-        #[arg(long = "input")]
-        inputs: Vec<String>,
+        /// Repeatable `key=value`; a key given more than once accumulates into a JSON array.
+        #[arg(long = "input", value_parser = parse_key_value)]
+        inputs: Vec<(String, String)>,
         #[arg(long)]
         prompt: Option<String>,
         /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
@@ -126,65 +128,65 @@ pub enum Op {
     },
     /// Send free text to a running session (gate answers go through the viewer).
     Reply {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         id: String,
         #[arg(long)]
         text: String,
     },
     /// Cancel a running session.
     Cancel {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         id: String,
     },
     /// Manage automations.
     Automations {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[command(subcommand)]
         op: AutoOp,
     },
     /// Manage the project registry the gateway launches sessions in.
     Projects {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[command(subcommand)]
         op: ProjOp,
     },
     /// Manage launch presets.
     Presets {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[command(subcommand)]
         op: PresetOp,
     },
     /// Inspect and steer the per-project launch queue.
     Queue {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[command(subcommand)]
         op: QueueOp,
     },
     /// Inspect and prune the per-ticket git worktrees.
     Worktrees {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[command(subcommand)]
         op: WorktreesOp,
     },
     /// Manage the ticket-autopilot dispatcher (lot 9a): the resident loop
     /// that turns `todo` tickets into running sessions.
     Dispatcher {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[command(subcommand)]
         op: DispatcherOp,
     },
     /// Recent gateway events.
     Events {
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },

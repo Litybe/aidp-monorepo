@@ -3,11 +3,9 @@
 use super::cost::attach_cost;
 use super::db::update_state;
 use super::fold::{fold_workflow_result, plan_accounting_anomalies};
+use super::system_ports::SystemPorts;
 use super::RunState;
-use crate::clock::SystemClock;
-use crate::cost::PriceTable;
 use crate::git::GitCli;
-use crate::id::SystemIdGen;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
@@ -67,18 +65,9 @@ pub fn reconcile_reading(
     result: &serde_json::Value,
     usage: &dyn UsageReader,
 ) -> anyhow::Result<Vec<String>> {
-    let clock = SystemClock;
-    let ids = SystemIdGen;
-    let git = GitCli;
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = RunPorts {
-        clock: &clock,
-        ids: &ids,
-        git: &git,
-        prices: &prices,
-        usage,
-        runner: &*crate::host_runner::current(),
-    };
+    let system = SystemPorts::default();
+    let runner = crate::host_runner::current();
+    let ports = system.ports(&GitCli, usage, &*runner);
     reconcile_with(state, result, &ports)
 }
 

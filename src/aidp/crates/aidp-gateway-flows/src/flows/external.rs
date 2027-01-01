@@ -5,17 +5,19 @@ use super::executor::Executor;
 use super::lock::workspace_key;
 use super::store::{Runtime, WaitRecord};
 use super::FlowEngineError;
-use crate::models::action_job::ID_SEPARATOR;
+use crate::flows::merge_policy::merge_authority;
 use crate::models::constants::flow_actions::LOCAL_KEY_SEPARATOR;
 use crate::models::constants::flow_external::{
     DEFAULT_ERROR_REASON, DEFAULT_WAITING_REASON, FLOW_NOT_ACTIVE, KIND_MISMATCH,
     MAX_RESULT_DIGESTS, NOT_EXTERNAL, NOT_PENDING, OUTPUTS_NOT_OBJECT, SKIPPED_NEEDS_REASON,
     UNKNOWN_JOB, UNKNOWN_OUTCOME,
 };
+use crate::models::enums::merge_authority::MergeAuthority;
 use crate::models::enums::{
     BuiltinAction, BuiltinProbe, ExternalJobKind, ExternalOutcome, FlowExecutorMode,
 };
 use crate::models::{ActionJob, ExternalDigest, ExternalJob, ExternalManualEntry, ExternalResult};
+use aidp_flows::models::EffectId;
 use aidp_flows::{
     effect_id, step_at_cursor, ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind,
     StepReason, StepStatus, MANUAL_PREFIX,
@@ -66,8 +68,7 @@ pub(super) fn accepts_work(state: &FlowState) -> bool {
 
 /// True when `id` names an effect of a step the run has, or of a manual request it issued.
 fn is_known_id(state: &FlowState, id: &str) -> bool {
-    let mut parts = id.rsplitn(3, ID_SEPARATOR);
-    let (_kind, _iteration, Some(step)) = (parts.next(), parts.next(), parts.next()) else {
+    let Some(EffectId { step, .. }) = EffectId::parse(id) else {
         return false;
     };
     state.steps.contains_key(step)
@@ -324,9 +325,8 @@ impl Executor {
             return Err(conflict(KIND_MISMATCH.to_string()));
         }
         let unapproved_merge = target.kind == ExternalJobKind::Action
-            && !target.manual
             && target.name == crate::models::constants::flow_actions::ACTION_GH_MERGE
-            && !aidp_flows::approval::merge_is_authorized(&state)
+            && merge_authority(Some(&state), target.manual) == MergeAuthority::Refused
             && !self.pr_already_merged(key);
         if unapproved_merge {
             return Err(conflict(

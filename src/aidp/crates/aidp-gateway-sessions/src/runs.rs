@@ -4,6 +4,7 @@
 use crate::models::constants::run_event::EVENT_TICKET_KEY;
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::{AidpCommand, CurrentGate};
+use crate::vault_database::database_of_vault;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_state::{RunState, StageStatus};
 use aidp_core::run::{read_resume_anchor, ResumeAnchor, WORKFLOW_RESULT_FILE};
@@ -52,18 +53,10 @@ struct Candidate {
     started_at_parsed: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
-/// The database holding the run whose directory is `run_dir` (or any path under its vault or
-/// workspace).
-fn database_of(anchor: &Path) -> Option<Arc<aidp_state::StateDb>> {
-    aidp_state::resolve_for_vault(anchor)
-        .ok()
-        .map(|(database, _)| database)
-}
-
 /// The stored state of the run whose directory is `run_dir`, or `None` when the database holds
 /// no such run.
 pub fn read_run_state(run_dir: &Path) -> Option<RunState> {
-    let database = database_of(run_dir)?;
+    let database = database_of_vault(run_dir)?;
     aidp_core::run::find_by_dir(&database, run_dir)
         .ok()
         .flatten()
@@ -105,7 +98,7 @@ fn resolve_candidate(cwd: &str, wanted: Option<&str>) -> Option<Candidate> {
     let anchor = aidp_core::vault::resolve_global()
         .map(|vault| vault.root)
         .unwrap_or_else(|| PathBuf::from(cwd));
-    let database = database_of(&anchor)?;
+    let database = database_of_vault(&anchor)?;
     let record = aidp_core::run::find(&database, wanted)
         .ok()
         .flatten()
@@ -462,7 +455,7 @@ fn watch_running_sessions(
             continue;
         };
 
-        let revision = database_of(&run_dir).and_then(|database| {
+        let revision = database_of_vault(&run_dir).and_then(|database| {
             aidp_core::run::revision_by_dir(&database, &run_dir)
                 .ok()
                 .flatten()

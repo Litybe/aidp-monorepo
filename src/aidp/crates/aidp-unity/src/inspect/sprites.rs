@@ -1,5 +1,6 @@
 //! P2: sprites and textures with their import settings and normal map link.
 
+use super::kinds::TEXTURE_EXTS;
 use super::units::{id_of, parse_yaml, text_of, vec3};
 use super::{ProjectIndex, TextureMeta};
 use crate::UnityError;
@@ -8,7 +9,6 @@ use serde_yaml::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-const TEXTURE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "tga", "webp"];
 const TEXTURE_TYPE_NORMAL_MAP: i64 = 1;
 const TEXTURE_TYPE_SPRITE: i64 = 8;
 const FILTER_POINT: i64 = 0;

@@ -21,6 +21,7 @@ use aidp_integrations::pr::{
 };
 use aidp_integrations::IntegrationError;
 use aidp_tickets::model::{Status, Ticket};
+use aidp_util::pr_reference::pr_reference;
 use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -51,8 +52,6 @@ const KEY_REPO: &str = "repo";
 const KEY_SHA: &str = "sha";
 const KEY_HEAD: &str = "head";
 const EVENT_STATUS: &str = "status";
-const KEY_ERROR: &str = "error";
-const KEY_CODE: &str = "code";
 const KEY_REASON: &str = "reason";
 const URL_SEPARATOR: char = '/';
 /// How long a failed branch lookup (`gh` absent, unauthenticated, offline) answers `None` without rerunning `gh`.
@@ -79,15 +78,28 @@ pub struct PrRouteError {
 }
 
 impl PrRouteError {
+    /// A refused route: `status` and `message`, without a machine-read reason.
+    pub fn refused(status: ApiStatus, message: impl ToString) -> Self {
+        ApiError::new(status, message).into()
+    }
+
+    /// The same error with the refusal reason a client reads.
+    pub fn because(mut self, reason: PrRefusalReason) -> Self {
+        self.reason = Some(reason);
+        self
+    }
+
+    /// A local store that could not be written.
+    pub fn store(error: impl ToString) -> Self {
+        Self::refused(ApiStatus::Io, error)
+    }
+
     pub fn status(&self) -> u16 {
         self.error.status.status()
     }
 
     pub fn body(&self) -> Value {
-        let mut body = json!({
-            KEY_ERROR: self.error.message,
-            KEY_CODE: self.error.status.code(),
-        });
+        let mut body = self.error.body();
         if let Some(reason) = self.reason {
             body[KEY_REASON] = json!(reason);
         }
@@ -95,15 +107,24 @@ impl PrRouteError {
     }
 }
 
-impl From<IntegrationError> for PrRouteError {
-    fn from(error: IntegrationError) -> Self {
+impl From<ApiError> for PrRouteError {
+    fn from(error: ApiError) -> Self {
         PrRouteError {
-            error: ApiError {
-                status: error.kind().into(),
-                message: error.to_string(),
-            },
+            error,
             reason: None,
         }
+    }
+}
+
+impl From<IntegrationError> for PrRouteError {
+    fn from(error: IntegrationError) -> Self {
+        Self::refused(error.kind().into(), error)
+    }
+}
+
+impl From<serde_json::Error> for PrRouteError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::refused(ApiStatus::Internal, error)
     }
 }
 
@@ -362,18 +383,12 @@ pub fn handle_status(
     Ok(value)
 }
 
-fn number_from_pr_url(url: &str) -> Option<u64> {
-    url.rsplit(URL_SEPARATOR).next()?.parse().ok()
-}
-
 fn no_pr_error(branch: &str) -> PrRouteError {
-    PrRouteError {
-        error: ApiError {
-            status: ApiStatus::NotFound,
-            message: format!("{NO_PR_REASON_PREFIX}{branch}"),
-        },
-        reason: Some(PrRefusalReason::NoPullRequest),
-    }
+    PrRouteError::refused(
+        ApiStatus::NotFound,
+        format!("{NO_PR_REASON_PREFIX}{branch}"),
+    )
+    .because(PrRefusalReason::NoPullRequest)
 }
 
 fn resolve_branch_pr(project_dir: &Path, branch: &str) -> Result<Option<u64>, PrRouteError> {
@@ -433,11 +448,10 @@ pub fn handle_ticket_pr(
     refresh: bool,
 ) -> Result<Value, PrRouteError> {
     let branch = format!("{TICKET_BRANCH_PREFIX}{key}");
-    let recorded = ticket
-        .autopilot
-        .pr
-        .as_ref()
-        .and_then(|pr| pr.number.or_else(|| number_from_pr_url(&pr.url)));
+    let recorded = ticket.autopilot.pr.as_ref().and_then(|pr| {
+        pr.number
+            .or_else(|| pr_reference(&pr.url).map(|(_, number)| number))
+    });
     let number = match recorded {
         Some(number) => number,
         None if !refresh && is_pristine_unstarted(ticket) => return Err(no_pr_error(&branch)),

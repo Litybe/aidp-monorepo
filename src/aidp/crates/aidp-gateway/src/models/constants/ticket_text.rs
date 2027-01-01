@@ -20,7 +20,3 @@ pub const CLEAR_PENDING: &str =
 /// Queues every existing ticket once.
 pub const SEED_PENDING: &str =
     "INSERT OR IGNORE INTO ticket_text_dirty (key, queued_at_ms) SELECT key, 0 FROM tickets";
-/// Reads one `meta` row.
-pub const SELECT_META: &str = "SELECT value FROM meta WHERE key = ?1";
-/// Writes one `meta` row.
-pub const UPSERT_META: &str = "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)";

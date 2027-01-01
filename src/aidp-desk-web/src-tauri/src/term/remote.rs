@@ -1,4 +1,5 @@
 //! Daemon-hosted terminals: HTTP (ureq) + SSE stream of `/api/terminals/{id}/stream`.
+use aidp_daemon_client::{bearer, AUTHORIZATION};
 use base64::Engine as _;
 use serde_json::Value;
 use std::io::Read;
@@ -25,8 +26,8 @@ impl Api {
 
     fn req(&self, agent: &ureq::Agent, method: &str, path: &str) -> ureq::Request {
         let r = agent.request(method, &format!("{}/api{path}", self.base));
-        match &self.token {
-            Some(t) => r.set("Authorization", &format!("Bearer {t}")),
+        match self.token.as_deref().and_then(bearer) {
+            Some(value) => r.set(AUTHORIZATION, &value),
             None => r,
         }
     }

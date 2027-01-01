@@ -24,6 +24,44 @@ pub(super) const NO_RUN_LINKED_MESSAGE: &str = "no vault run linked to this sess
 /// `stream` value of an overflow event raised by a session stream.
 pub(super) const SSE_STREAM_SESSION: &str = "session";
 
+/// The slash commands a session in `cwd` offers, with the servers of MCP configuration `config_id`.
+fn slash_command_reply(
+    app: &App,
+    cwd: &str,
+    config_id: Option<&str>,
+    events: &[Value],
+    provider: Option<&str>,
+) -> anyhow::Result<Reply> {
+    let registered_servers = app
+        .sessions
+        .mcp_configurations()
+        .resolve(config_id)
+        .ok()
+        .flatten()
+        .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
+        .unwrap_or_default();
+    let home = aidp_util::paths::home_dir();
+    let local = crate::slash_commands::local_app_data();
+    let hermes = crate::slash_commands::hermes_home_override();
+    let sources = crate::slash_commands::SlashCommandSources {
+        cwd: Path::new(cwd),
+        home: home.as_deref(),
+        local_app_data: local.as_deref(),
+        hermes_home: hermes.as_deref(),
+        registered_servers,
+    };
+    let items = crate::slash_commands::collect_for_provider(
+        events,
+        &sources,
+        &app.sessions.providers_config(),
+        provider,
+    );
+    Ok(Reply::Json(
+        STATUS_OK,
+        serde_json::to_value(crate::models::slash_command_list::SlashCommandList { items })?,
+    ))
+}
+
 /// `GET`, `PUT` and `POST /api/sessions/:id/mcp`.
 fn session_mcp(app: &Arc<App>, method: &Method, id: &str, cwd: &Path, body: Value) -> Reply {
     let store = app.sessions.mcp_hub();
@@ -76,7 +114,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     .find(|p| p.id() == picked.id)
             });
             if let Some(runner) = &runner {
-                if qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON) {
+                if flag_param(q, QUERY_REFRESH, false) {
                     if let Err(error) = runner.refresh_models() {
                         return Ok(api_err(ApiError {
                             status: ApiStatus::Upstream,
@@ -204,8 +242,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(STATUS_OK, body)
         }
         (Method::Post, ["sessions"]) => {
-            let mut r =
-                StartRequest::from_public_body(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+            let mut r = match StartRequest::from_public_body(body) {
+                Ok(request) => request,
+                Err(error) => return Ok(api_err(invalid_body(error))),
+            };
             if r.origin.is_none() {
                 r.origin = Some(Origin::new(ORIGIN_API));
             }
@@ -220,33 +260,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 STATUS_BAD_REQUEST,
                 crate::models::constants::slash_commands::CWD_REQUIRED,
             ),
-            Some(cwd) => {
-                let registered_servers = app
-                    .sessions
-                    .mcp_configurations()
-                    .resolve(None)
-                    .ok()
-                    .flatten()
-                    .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
-                    .unwrap_or_default();
-                let home = aidp_util::paths::home_dir();
-                let local = crate::slash_commands::local_app_data();
-                let hermes = crate::slash_commands::hermes_home_override();
-                let sources = crate::slash_commands::SlashCommandSources {
-                    cwd: std::path::Path::new(&cwd),
-                    home: home.as_deref(),
-                    local_app_data: local.as_deref(),
-                    hermes_home: hermes.as_deref(),
-                    registered_servers,
-                };
-                let items = crate::slash_commands::collect(&[], &sources);
-                Reply::Json(
-                    STATUS_OK,
-                    serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
-                        items,
-                    })?,
-                )
-            }
+            Some(cwd) => slash_command_reply(app, &cwd, None, &[], None)?,
         },
         (Method::Get, ["sessions", id]) => match app.sessions.get(id) {
             Some(s) => Reply::Json(STATUS_OK, json!(s)),
@@ -269,37 +283,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Get, ["sessions", id, "commands"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
-            Some(rec) => {
-                let registered_servers = app
-                    .sessions
-                    .mcp_configurations()
-                    .resolve(rec.mcp_config_id.as_deref())
-                    .ok()
-                    .flatten()
-                    .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
-                    .unwrap_or_default();
-                let home = aidp_util::paths::home_dir();
-                let local = crate::slash_commands::local_app_data();
-                let hermes = crate::slash_commands::hermes_home_override();
-                let sources = crate::slash_commands::SlashCommandSources {
-                    cwd: std::path::Path::new(&rec.cwd),
-                    home: home.as_deref(),
-                    local_app_data: local.as_deref(),
-                    hermes_home: hermes.as_deref(),
-                    registered_servers,
-                };
-                let items = crate::slash_commands::collect_for_provider(
-                    &app.sessions.events(id),
-                    &sources,
-                    rec.provider.as_deref(),
-                );
-                Reply::Json(
-                    STATUS_OK,
-                    serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
-                        items,
-                    })?,
-                )
-            }
+            Some(rec) => slash_command_reply(
+                app,
+                &rec.cwd,
+                rec.mcp_config_id.as_deref(),
+                &app.sessions.events(id),
+                rec.provider.as_deref(),
+            )?,
         },
         (Method::Get, ["sessions", id, "stream"]) => {
             if app.sessions.get(id).is_none() {
@@ -315,8 +305,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 err(STATUS_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
             }
             Some(rec) => {
-                let req: crate::models::set_mode_request::SetModeRequest =
-                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let req: crate::models::set_mode_request::SetModeRequest = match parse_body(body) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
                 let target = match req.mode.trim() {
                     "plan" => aidp_agents::PermissionMode::Plan,
                     "build" => aidp_agents::PermissionMode::AcceptEdits,
@@ -465,7 +457,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let req: crate::models::fork_session_request::ForkSessionRequest =
-                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                    match parse_body(body) {
+                        Ok(request) => request,
+                        Err(error) => return Ok(api_err(error)),
+                    };
                 let supports_fork = app
                     .sessions
                     .provider_capabilities(rec.provider.as_deref())
@@ -486,7 +481,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         Some(turn) => format!("Bifurcation demandée depuis le tour {turn}. Continue à partir de ce contexte."),
                         None => ckpt::FORK_PROMPT_DEFAULT.to_string(),
                     });
-                let base_title = rec.title.as_deref().unwrap_or(&rec.id);
+                let base_title = rec.display_title(None).unwrap_or(&rec.id);
                 let start_req = StartRequest {
                     project_id: rec.project_id.clone(),
                     engine: Some(ENGINE_PROMPT.to_string()),
@@ -564,8 +559,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Post, ["sessions", id, "rewind"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                let req: crate::models::rewind_request::RewindRequest =
-                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let req: crate::models::rewind_request::RewindRequest = match parse_body(body) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
                 let cwd = std::path::Path::new(&rec.cwd);
                 let (is_worktree, root) = crate::changes::worktree_info(cwd);
                 if let Err(reason) = crate::session_checkpoints::rewind_guard(
@@ -649,10 +646,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         None => err(STATUS_NOT_FOUND, NO_DIFF_MESSAGE),
                     }
                 } else {
-                    let want_pr = match qs(QUERY_PR) {
-                        Some(v) => v != "0" && !v.eq_ignore_ascii_case("false"),
-                        None => true,
-                    };
+                    let want_pr = flag_param(q, QUERY_PR, true);
                     let body = crate::changes::build_response(
                         cwd,
                         &rec.id,
@@ -680,10 +674,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                match serde_json::from_value::<crate::models::git_path_request::GitPathRequest>(
-                    body,
-                ) {
-                    Err(error) => err(STATUS_BAD_REQUEST, format!("invalid body: {error}")),
+                match parse_body::<crate::models::git_path_request::GitPathRequest>(body) {
+                    Err(error) => api_err(error),
                     Ok(request) => {
                         let cwd = std::path::Path::new(&rec.cwd);
                         let done = match *op {
@@ -702,10 +694,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Post, ["sessions", id, "git", "commit"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                match serde_json::from_value::<crate::models::git_commit_request::GitCommitRequest>(
-                    body,
-                ) {
-                    Err(error) => err(STATUS_BAD_REQUEST, format!("invalid body: {error}")),
+                match parse_body::<crate::models::git_commit_request::GitCommitRequest>(body) {
+                    Err(error) => api_err(error),
                     Ok(request) => match crate::session_git_ops::commit_staged(
                         std::path::Path::new(&rec.cwd),
                         &request.message,
@@ -744,8 +734,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                let download = qs(crate::models::constants::session_media::QUERY_DOWNLOAD)
-                    .is_some_and(|flag| aidp_util::env::is_enabled(&flag));
+                let download = flag_param(
+                    q,
+                    crate::models::constants::session_media::QUERY_DOWNLOAD,
+                    false,
+                );
                 let roots = session_file_roots(app, id, &rec.cwd, download);
                 match crate::session_media::read_session_file(
                     &qs("path").unwrap_or_default(),
@@ -785,7 +778,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
-                let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+                let refresh = flag_param(q, QUERY_REFRESH, false);
                 let Some(branch) = crate::changes::current_branch(cwd)
                     .filter(|branch| !crate::prs::is_detached_head(branch))
                 else {
@@ -804,7 +797,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["sessions", id, "git"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+                let refresh = flag_param(q, QUERY_REFRESH, false);
                 let git = crate::prs::session_git(
                     &app.pr_status,
                     std::path::Path::new(&rec.cwd),
@@ -836,7 +829,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["remote-sessions"]) => {
             let request: crate::models::remote_session_request::RemoteSessionRequest =
-                serde_json::from_value(body)?;
+                match parse_body(body) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
             match (
                 app.projects.get(&request.project_id),
                 app.sessions.default_provider(),
@@ -868,7 +864,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(STATUS_OK, json!({ "items": app.terminals.list() }))
         }
         (Method::Post, ["terminals"]) => {
-            let mut req: crate::terminals::StartTerminalRequest = serde_json::from_value(body)?;
+            let mut req: crate::terminals::StartTerminalRequest = match parse_body(body) {
+                Ok(request) => request,
+                Err(error) => return Ok(api_err(error)),
+            };
             crate::owned_sessions::resolve_command(&mut req, &app.sessions.providers())?;
             let info = app.terminals.start(req)?;
             if let (false, Some(session_id)) = (info.provider.is_empty(), &info.provider_session_id)
@@ -1050,12 +1049,13 @@ pub(super) fn unified_records(app: &App, origin: Option<&str>, want: usize) -> V
     records
 }
 
-/// Every interactive session the registered providers stored on this machine, per provider newest first.
-pub(super) fn listed_external_sessions(
+/// The sessions `list` reads from every registered provider, each under the provider that owns it.
+pub(super) fn external_sessions<T>(
     sessions: &SessionManager,
-    vault: &Path,
     state_dir: &Path,
-) -> Result<Vec<(String, aidp_agents::ExternalSessionSummary)>, ApiError> {
+    list: impl Fn(&dyn aidp_agents::AgentProvider, &[aidp_agents::OwnedSession]) -> Vec<T>,
+    id_of: impl Fn(&T) -> &str,
+) -> Result<Vec<(String, T)>, ApiError> {
     if aidp_util::paths::home_dir().is_none() {
         return Err(ApiError {
             status: ApiStatus::Config,
@@ -1064,21 +1064,34 @@ pub(super) fn listed_external_sessions(
     }
     let providers = sessions.providers();
     let rows = provider_rows(&providers, state_dir);
-    let mut listed: Vec<_> = providers
+    let listed: Vec<_> = providers
         .iter()
         .zip(&rows)
         .flat_map(|(provider, (_, owned))| {
-            provider
-                .list_all_external_sessions(owned)
+            list(provider.as_ref(), owned)
                 .into_iter()
                 .map(|session| (provider.id().to_string(), session))
         })
         .collect();
-    listed = crate::owned_sessions::keep_owners(
+    Ok(crate::owned_sessions::keep_owners(
         listed,
-        |session| session.id.as_str(),
+        id_of,
         &crate::owned_sessions::owner_pairs(&rows),
-    );
+    ))
+}
+
+/// Every interactive session the registered providers stored on this machine, per provider newest first.
+pub(super) fn listed_external_sessions(
+    sessions: &SessionManager,
+    vault: &Path,
+    state_dir: &Path,
+) -> Result<Vec<(String, aidp_agents::ExternalSessionSummary)>, ApiError> {
+    let mut listed = external_sessions(
+        sessions,
+        state_dir,
+        |provider, owned| provider.list_all_external_sessions(owned),
+        |session| session.id.as_str(),
+    )?;
     listed.retain(|(_, session)| {
         session.cwd.is_empty()
             || !crate::session_visibility::hidden_session_cwd(&session.cwd, vault)
@@ -1145,20 +1158,17 @@ pub(super) fn refusal_reply(refusal: crate::session_images::Refusal) -> Reply {
 
 /// Replays buffered PTY bytes, then streams live chunks and exit over SSE.
 pub(super) fn terminal_stream(app: &Arc<App>, id: &str) -> ChanReader {
-    let (tx, rx) = sync_channel::<Vec<u8>>(SSE_CHANNEL_CAPACITY);
-    let app = app.clone();
+    let owner = app.clone();
     let id = id.to_string();
-    thread::spawn(move || {
-        let forward =
-            |frame: Vec<u8>| forward_frame(&app, &tx, frame, "terminal", Some(id.as_str()));
-        let Some((replay, alive, exit_code, sub_rx)) = app.terminals.subscribe(&id) else {
+    sse_reader(app, "terminal", Some(id.clone()), move |sink| {
+        let Some((replay, alive, exit_code, sub_rx)) = owner.terminals.subscribe(&id) else {
             return;
         };
-        if !forward(b": connected\n\n".to_vec()) {
+        if !sink.connected() {
             return;
         }
         if !replay.is_empty()
-            && !forward(sse(&json!({
+            && !sink.send(sse(&json!({
                 "type": "data",
                 "b64": crate::terminals::encode_b64(&replay)
             })))
@@ -1166,15 +1176,13 @@ pub(super) fn terminal_stream(app: &Arc<App>, id: &str) -> ChanReader {
             return;
         }
         if !alive {
-            forward(sse(&json!({ "type": "exit", "code": exit_code })));
+            sink.send(sse(&json!({ "type": "exit", "code": exit_code })));
             return;
         }
-        let mut last_write = Instant::now();
         loop {
             match sub_rx.recv_timeout(SSE_PING_POLL) {
                 Ok(crate::terminals::TermChunk::Data(bytes)) => {
-                    last_write = Instant::now();
-                    if !forward(sse(&json!({
+                    if !sink.send(sse(&json!({
                         "type": "data",
                         "b64": crate::terminals::encode_b64(&bytes)
                     }))) {
@@ -1182,70 +1190,56 @@ pub(super) fn terminal_stream(app: &Arc<App>, id: &str) -> ChanReader {
                     }
                 }
                 Ok(crate::terminals::TermChunk::Exit(code)) => {
-                    forward(sse(&json!({ "type": "exit", "code": code })));
+                    sink.send(sse(&json!({ "type": "exit", "code": code })));
                     return;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if ping_due(&app, last_write.elapsed()) {
-                        last_write = Instant::now();
-                        if !forward(sse_ping()) {
-                            return;
-                        }
+                    if !sink.keep_alive() {
+                        return;
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
-    });
-    ChanReader {
-        rx,
-        buf: Vec::new(),
-        pos: 0,
-    }
+    })
 }
 
 /// Replays persisted events, then follows; ends with `{type:"done"}` once the session is over.
 pub(super) fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
-    let (tx, rx) = sync_channel::<Vec<u8>>(SSE_CHANNEL_CAPACITY);
-    let app = app.clone();
+    let owner = app.clone();
     let id = id.to_string();
-    thread::spawn(move || {
-        let forward =
-            |frame: Vec<u8>| forward_frame(&app, &tx, frame, SSE_STREAM_SESSION, Some(id.as_str()));
-        if !forward(b": connected\n\n".to_vec()) {
+    sse_reader(app, SSE_STREAM_SESSION, Some(id.clone()), move |sink| {
+        if !sink.connected() {
             return;
         }
         let mut cursor = crate::models::EventCursor::default();
-        let mut last_write = Instant::now();
         loop {
-            let running = app.sessions.get(&id).map(|rec| {
-                let open = !rec.status.is_final() || app.sessions.is_relaunching(&id);
+            let running = owner.sessions.get(&id).map(|rec| {
+                let open = !rec.status.is_final() || owner.sessions.is_relaunching(&id);
                 (open, rec)
             });
             loop {
-                let page = app.sessions.events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
+                let page = owner
+                    .sessions
+                    .events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
                 if page.is_empty() {
                     break;
                 }
                 for event in page {
-                    last_write = Instant::now();
-                    if !forward(sse(&json!({ "type": "event", "event": event }))) {
+                    if !sink.send(sse(&json!({ "type": "event", "event": event }))) {
                         return;
                     }
                 }
             }
             match running {
                 Some((true, _)) => {
-                    thread::sleep(Duration::from_millis(250));
-                    if ping_due(&app, last_write.elapsed()) {
-                        last_write = Instant::now();
-                        if !forward(sse_ping()) {
-                            return;
-                        }
+                    thread::sleep(SSE_SESSION_POLL);
+                    if !sink.keep_alive() {
+                        return;
                     }
                 }
                 Some((false, rec)) => {
-                    forward(sse(
+                    sink.send(sse(
                         &json!({ "type": "done", "status": rec.status, "exitCode": rec.exit_code }),
                     ));
                     return;
@@ -1253,17 +1247,16 @@ pub(super) fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
                 None => return,
             }
         }
-    });
-    ChanReader {
-        rx,
-        buf: Vec::new(),
-        pos: 0,
-    }
+    })
 }
 
 pub(super) fn live_sharing_cwd(app: &Arc<App>, id: &str, cwd: &str) -> bool {
-    app.sessions
-        .live()
+    shares_cwd(&app.sessions.live(), id, cwd)
+}
+
+/// True when a session of `records` other than `id` works in the folder `cwd`, however spelled.
+pub(super) fn shares_cwd(records: &[SessionRecord], id: &str, cwd: &str) -> bool {
+    records
         .iter()
-        .any(|other| other.id != id && other.cwd == cwd)
+        .any(|other| other.id != id && aidp_util::paths::same_path(&other.cwd, cwd))
 }

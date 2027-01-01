@@ -1,8 +1,9 @@
 use super::kinds::{PrefabFieldKind, PrefabGizmoKind};
 use super::sprites::SpriteResolver;
 use super::units::{
-    file_id, flag, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
-    Parsed,
+    file_id, flag, guid_of, id_of, invalid, parse_doc, read_yaml_asset, script_is_missing,
+    split_docs, text_of, vec3, Parsed, CLASS_GAME_OBJECT, CLASS_MONO_BEHAVIOUR,
+    CLASS_PREFAB_INSTANCE, CLASS_SPRITE_RENDERER, INTERNAL_FIELDS,
 };
 use super::{ProjectIndex, SpriteRef};
 use crate::UnityError;
@@ -15,26 +16,15 @@ use std::collections::HashMap;
 use std::path::Path;
 
 pub(super) const PREFAB_EXT: &str = ".prefab";
-const CLASS_GAME_OBJECT: u32 = 1;
 const CLASS_TRANSFORM: u32 = 4;
 const CLASS_RECT_TRANSFORM: u32 = 224;
-const CLASS_PREFAB_INSTANCE: u32 = 1001;
-const CLASS_SPRITE_RENDERER: u32 = 212;
 const CLASS_BOX: u32 = 61;
 const CLASS_CIRCLE: u32 = 58;
 const CLASS_CAPSULE: u32 = 70;
-const CLASS_MONO: u32 = 114;
 const NO_ID: &str = "0";
 const MAX_DEPTH: usize = 64;
-const SKIPPED_FIELDS: [&str; 14] = [
-    "m_ObjectHideFlags",
-    "m_CorrespondingSourceObject",
-    "m_PrefabInstance",
-    "m_PrefabAsset",
-    "m_GameObject",
-    "m_Script",
-    "m_EditorHideFlags",
-    "m_EditorClassIdentifier",
+/// What a prefab hierarchy already shows outside the component fields.
+const HIERARCHY_FIELDS: [&str; 6] = [
     "serializedVersion",
     "m_Father",
     "m_Children",
@@ -173,14 +163,14 @@ fn scalar_json(value: &Value) -> Option<(PrefabFieldKind, Json)> {
 
 fn component_of(doc: &Parsed, index: &ProjectIndex) -> PrefabComponent {
     let script = doc.value.get("m_Script");
-    let (script_path, missing) = if doc.class == CLASS_MONO {
+    let (script_path, missing) = if doc.class == CLASS_MONO_BEHAVIOUR {
         let guid = script.and_then(guid_of);
         let path = guid
             .as_deref()
             .and_then(|g| index.find_guid(g))
             .map(|i| index.assets[i].path.clone());
-        let external = guid.as_deref().is_some_and(|g| index.external.contains(g));
-        (path.clone(), path.is_none() && !external)
+        let missing = guid.as_deref().is_none_or(|g| script_is_missing(g, index));
+        (path, missing)
     } else {
         (None, false)
     };
@@ -191,7 +181,10 @@ fn component_of(doc: &Parsed, index: &ProjectIndex) -> PrefabComponent {
             map.iter()
                 .filter_map(|(k, v)| {
                     let name = k.as_str()?;
-                    if SKIPPED_FIELDS.contains(&name) || name == "m_LocalRotation" {
+                    if INTERNAL_FIELDS.contains(&name)
+                        || HIERARCHY_FIELDS.contains(&name)
+                        || name == "m_LocalRotation"
+                    {
                         return None;
                     }
                     let (kind, value) = scalar_json(v)?;

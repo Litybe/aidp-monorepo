@@ -38,6 +38,14 @@ fn without_an_owner_every_announcement_stays() {
     assert_eq!(kept(all.clone(), &owners(&[])), all);
 }
 
+/// A program that exists, whatever the machine has installed.
+fn existing_program() -> String {
+    std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[test]
 fn a_request_with_its_own_program_is_not_resolved() {
     let mut request = StartTerminalRequest {
@@ -57,6 +65,7 @@ fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_a
     use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
     let alias: Arc<dyn AgentProvider> = Arc::new(
         ClaudeCodeProvider::new(Arc::new(aidp_testkit::FakeGit::new()))
+            .with_entry(Some(existing_program()), Vec::new())
             .with_alias("free", &aidp_agents::ProviderEntry::default()),
     );
     let mut request = StartTerminalRequest {
@@ -87,7 +96,9 @@ fn a_resolved_terminal_drops_the_inherited_login_of_the_host() {
         ..aidp_agents::ProviderEntry::default()
     };
     let alias: Arc<dyn AgentProvider> = Arc::new(
-        ClaudeCodeProvider::new(Arc::new(aidp_testkit::FakeGit::new())).with_alias("free", &entry),
+        ClaudeCodeProvider::new(Arc::new(aidp_testkit::FakeGit::new()))
+            .with_entry(Some(existing_program()), Vec::new())
+            .with_alias("free", &entry),
     );
     let mut request = StartTerminalRequest {
         provider: "free".to_string(),

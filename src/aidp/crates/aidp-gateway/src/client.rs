@@ -15,8 +15,12 @@ use crate::projects::Project;
 use crate::routes::{
     DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, MEMORY_MODEL, PROJECTS, TICKETS,
 };
+use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_util::env::ui_token;
 use aidp_util::text::head;
 use anyhow::anyhow;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 const ENGINE_PIPELINE: &str = "v7";
@@ -25,39 +29,14 @@ const ENGINE_PROMPT: &str = "prompt";
 const ORIGIN_KIND_API: &str = "api";
 const ORIGIN_LABEL_CLI: &str = "cli";
 
-fn base(url: &Option<String>) -> String {
-    url.clone()
-        .or_else(|| {
-            std::env::var("AIDP_GATEWAY_URL")
-                .ok()
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:3001".to_string())
-        .trim_end_matches('/')
-        .to_string()
-}
-
-/// The `Authorization` header value for a UI/API token, or `None` when the
-/// token is empty/blank (never send `Authorization: Bearer ` with nothing
-/// after it — that reads as a malformed credential rather than none).
-fn auth_header_value(token: &str) -> Option<String> {
-    let t = token.trim();
-    if t.is_empty() {
-        None
-    } else {
-        Some(format!("Bearer {t}"))
-    }
-}
-
-/// The UI/API token this client presents, from `AIDP_UI_TOKEN` (empty = none).
-fn ui_token() -> String {
-    std::env::var("AIDP_UI_TOKEN").unwrap_or_default()
+fn endpoint(url: &Option<String>, path: &str) -> String {
+    format!("{}{}", gateway_url(url.as_deref()), path)
 }
 
 /// Attach the token the same way the daemon reads it: `Authorization: Bearer <t>`.
 fn with_auth(req: ureq::Request) -> ureq::Request {
-    match auth_header_value(&ui_token()) {
-        Some(v) => req.set("Authorization", &v),
+    match ui_token().as_deref().and_then(bearer) {
+        Some(v) => req.set(AUTHORIZATION, &v),
         None => req,
     }
 }
@@ -106,38 +85,38 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
 
 pub(crate) fn get(url: &Option<String>, path: &str) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().get(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().get(&endpoint(url, path))),
         None,
     )
 }
 pub(crate) fn post(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().post(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().post(&endpoint(url, path))),
         Some(body),
     )
 }
 /// `post` with the long read timeout, for daemon calls that do slow git work.
 pub(crate) fn post_long(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::long_agent().post(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::long_agent().post(&endpoint(url, path))),
         Some(body),
     )
 }
 pub(crate) fn put(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().put(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().put(&endpoint(url, path))),
         Some(body),
     )
 }
 pub(crate) fn patch(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().request("PATCH", &format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().request("PATCH", &endpoint(url, path))),
         Some(body),
     )
 }
 pub(crate) fn delete(url: &Option<String>, path: &str) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().delete(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().delete(&endpoint(url, path))),
         None,
     )
 }
@@ -178,16 +157,12 @@ pub(crate) fn text_sessions(v: &Value) -> String {
         .map(|a| {
             a.iter()
                 .map(|x| {
-                    let tok = x["usage"]
-                        .as_object()
-                        .map(|u| {
-                            let t: u64 = ["input", "output", "cacheRead", "cacheCreate"]
-                                .iter()
-                                .map(|k| u[*k].as_u64().unwrap_or(0))
-                                .sum();
-                            format!("{}k tok", t / 1000)
-                        })
-                        .unwrap_or_else(|| "-".to_string());
+                    let tok = if x["usage"].is_object() {
+                        let totals = TokenTotals::deserialize(&x["usage"]).unwrap_or_default();
+                        format!("{}k tok", totals.total() / 1000)
+                    } else {
+                        "-".to_string()
+                    };
                     format!(
                         "{:<9} {:<8} {:<22} {:<22} {:<6} {:>8}  {}",
                         s(&x["status"]),

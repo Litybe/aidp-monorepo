@@ -1,20 +1,16 @@
 //! Unified-diff hunk parsing and the check that a comment anchor lies inside it.
 
-use crate::models::constants::review_post::{
-    DIFF_ADDED, DIFF_NO_NEWLINE, DIFF_REMOVED, HUNK_END, HUNK_PREFIX, HUNK_RANGE_SEPARATOR,
-    HUNK_RIGHT_SEPARATOR,
-};
+use crate::models::constants::review_post::{DIFF_ADDED, DIFF_NO_NEWLINE, DIFF_REMOVED};
 use crate::models::diff_hunk::DiffHunk;
+use aidp_core::hunk_header;
 use aidp_core::models::enums::diff_side::DiffSide;
 
-fn range_start(range: &str) -> Option<u32> {
-    range.split(HUNK_RANGE_SEPARATOR).next()?.parse().ok()
-}
-
 fn hunk_starts(line: &str) -> Option<(u32, u32)> {
-    let ranges = line.strip_prefix(HUNK_PREFIX)?.split(HUNK_END).next()?;
-    let (left, right) = ranges.split_once(HUNK_RIGHT_SEPARATOR)?;
-    Some((range_start(left)?, range_start(right)?))
+    let (left, right) = hunk_header::ranges(line)?;
+    Some((
+        hunk_header::range_start(left)?,
+        hunk_header::range_start(right)?,
+    ))
 }
 
 /// Parses a file patch into hunks: deleted and context lines in old numbering, added and context lines in new.

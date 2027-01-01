@@ -310,3 +310,22 @@ fn handle_diff_returns_structured_hunks_and_lines() {
     assert_eq!(files[0]["path"], FILE_PATH);
     assert_eq!(files[0]["hunks"][0]["lines"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn drafts_that_cannot_be_written_are_a_local_failure() {
+    let mut fixture = fixture();
+    let blocker = fixture._dir.path().join("blocker");
+    std::fs::write(&blocker, b"").unwrap();
+    fixture.drafts = PrDrafts::new(&blocker);
+    let runner = RecordingRunner::replying(FILES_BODY);
+    let ctx = context(&fixture, &runner);
+    let request = PrDraftsRequest {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        drafts: vec![draft(VALID_LINE)],
+    };
+    assert_eq!(
+        status_of(handle_drafts_put(&ctx, request)),
+        ApiStatus::Io.status()
+    );
+}

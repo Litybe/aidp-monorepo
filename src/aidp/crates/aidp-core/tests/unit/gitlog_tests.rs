@@ -10,7 +10,10 @@ fn validate_base_sha_refuses_non_hex() {
 
 #[test]
 fn changed_refuses_option_like_base() {
-    assert!(super::changed(std::path::Path::new("."), "--output=x").is_err());
+    let started = |_: &std::path::Path, _: &[&str]| -> Result<String, super::ToolError> {
+        panic!("git must not run")
+    };
+    assert!(super::changed_with(std::path::Path::new("."), "--output=x", started).is_err());
 }
 
 /// A wholly untracked folder is listed file by file, as the committed diff lists it once the files are committed.

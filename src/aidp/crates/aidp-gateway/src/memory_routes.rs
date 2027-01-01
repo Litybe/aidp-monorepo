@@ -4,6 +4,7 @@
 
 use crate::http::App;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
+use crate::models::api_error::Reply;
 use crate::models::constants::code_graph_routes::{
     GRAPH_SEGMENT, IMPORT_SCIP_SEGMENT, QUERY_ACTION, QUERY_DEPTH, QUERY_LIMIT, QUERY_SYMBOL,
     QUERY_TARGET,
@@ -12,20 +13,24 @@ use crate::models::constants::http_status::{
     STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
     STATUS_NOT_FOUND, STATUS_OK,
 };
-use crate::models::enums::ApiStatus;
 use crate::models::import_scip_request::ImportScipRequest;
+use crate::models::ApiError;
+use crate::path_segments::api_segments;
 use crate::unity_routes::resolve_project;
+use aidp_gateway_base::query_params::{flag_param, number_param};
+use aidp_gateway_base::request_body::parse_body;
 use aidp_memory::agent_roles::parse_domains;
 use aidp_memory::code_graph;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::constants::limits::DEFAULT_K;
+use aidp_memory::models::hit_view::HitView;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::models::memory_patch::MemoryPatch;
 use aidp_memory::models::memory_ref::MemoryRef;
 use aidp_memory::models::memory_scope::MemoryScope;
 use aidp_memory::{
-    pack, GraphAction, GraphQuery, Hit, Memory, MemoryError, MemoryKind, MemoryManager,
-    MemoryStatus, NewMemory, ProjectRef, Route, SearchQuery, Source,
+    pack, GraphAction, GraphQuery, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus,
+    NewMemory, ProjectRef, Route, SearchQuery, Source,
 };
 use aidp_util::text::comma_list;
 use serde::{Deserialize, Serialize};
@@ -45,16 +50,6 @@ const TRIGGER_API: &str = "api";
 const NO_SCIP_INDEX: &str = "SCIP index not found";
 const OUTSIDE_PROJECT: &str = "`path` must be a relative path inside the project folder";
 
-type Reply = (u16, Value);
-
-fn failure(code: u16, message: impl ToString) -> Reply {
-    let status = ApiStatus::from_status(code);
-    (
-        code,
-        json!({ "error": message.to_string(), "code": status.code() }),
-    )
-}
-
 fn memory_failure(error: MemoryError) -> Reply {
     let code = match &error {
         MemoryError::NotFound(_) => STATUS_NOT_FOUND,
@@ -66,7 +61,7 @@ fn memory_failure(error: MemoryError) -> Reply {
             STATUS_INTERNAL
         }
     };
-    failure(code, error)
+    ApiError::refused(code, error)
 }
 
 /// Body of `POST /api/memory`.
@@ -122,11 +117,6 @@ impl From<PatchBody> for MemoryPatch {
             confidence: body.confidence,
         }
     }
-}
-
-fn parse_body<T: for<'de> Deserialize<'de>>(body: &Value) -> Result<T, Reply> {
-    serde_json::from_value(body.clone())
-        .map_err(|error| failure(STATUS_BAD_REQUEST, format!("invalid body: {error}")))
 }
 
 fn parse_filter(query: &HashMap<String, String>) -> Result<MemoryFilter, Reply> {
@@ -185,9 +175,9 @@ fn list(scope: &Scope, query: &HashMap<String, String>) -> Reply {
 }
 
 fn create(scope: &Scope, body: &Value) -> Reply {
-    let parsed: CreateBody = match parse_body(body) {
+    let parsed: CreateBody = match parse_body(body.clone()) {
         Ok(parsed) => parsed,
-        Err(reply) => return reply,
+        Err(error) => return error.reply(),
     };
     let mut new = NewMemory::proposal(
         scope.project.key.clone(),
@@ -258,9 +248,9 @@ fn memory_route(
             Err(error) => memory_failure(error),
         },
         (Method::Patch, [id]) => {
-            let patch: PatchBody = match parse_body(body) {
+            let patch: PatchBody = match parse_body(body.clone()) {
                 Ok(parsed) => parsed,
-                Err(reply) => return Some(reply),
+                Err(error) => return Some(error.reply()),
             };
             changed(scope, "edited", manager.edit(project, id, &patch.into()))
         }
@@ -268,7 +258,7 @@ fn memory_route(
         (Method::Post, [id, "archive"]) => changed(scope, "archived", manager.archive(project, id)),
         (Method::Post, [id, "merge"]) => match body.get("into").and_then(Value::as_str) {
             Some(into) => changed(scope, "merged", manager.merge(project, id, into)),
-            None => failure(
+            None => ApiError::refused(
                 STATUS_BAD_REQUEST,
                 "`into` (the target memory id) is required",
             ),
@@ -277,33 +267,13 @@ fn memory_route(
     })
 }
 
-fn hit_json(hit: &Hit) -> Value {
-    json!({
-        "id": hit.id,
-        "source": hit.source.as_str(),
-        "path": hit.path,
-        "lines": format!("L{}-L{}", hit.line_start, hit.line_end),
-        "citation": hit.citation(),
-        "title": hit.title,
-        "score": (hit.score * 1000.0).round() / 1000.0,
-        "via": hit.via,
-        "text": hit.text,
-    })
-}
-
 fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
     let text = query.get("q").map(String::as_str).unwrap_or_default();
     if text.trim().is_empty() {
-        return failure(STATUS_BAD_REQUEST, "`q` (the search text) is required");
+        return ApiError::refused(STATUS_BAD_REQUEST, "`q` (the search text) is required");
     }
-    let number = |name: &str, default: usize| {
-        query
-            .get(name)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(default)
-    };
     let mut request = SearchQuery::new(scope.project.key.clone(), text);
-    request.k = number("k", DEFAULT_K);
+    request.k = number_param(query, "k", DEFAULT_K);
     request.path_glob = query.get("path").filter(|v| !v.is_empty()).cloned();
     if let Some(raw) = query.get("source").filter(|v| !v.is_empty()) {
         match Source::parse_list(raw) {
@@ -324,9 +294,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
         Err(error) => return memory_failure(error),
     };
     request.agent_type = agent_type;
-    let lexical = query
-        .get(QUERY_LEXICAL)
-        .is_some_and(|value| aidp_util::env::is_enabled(value));
+    let lexical = flag_param(query, QUERY_LEXICAL, false);
     let retriever = scope.hub.retriever(
         &scope.store,
         scope
@@ -338,7 +306,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
     );
     match retriever.search(&request) {
         Ok(hits) => {
-            let packed = pack(hits, number("budget", DEFAULT_BUDGET));
+            let packed = pack(hits, number_param(query, "budget", DEFAULT_BUDGET));
             (
                 STATUS_OK,
                 json!({
@@ -347,7 +315,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
                     "usedTokens": packed.used_tokens,
                     "budgetTokens": packed.budget_tokens,
                     "dropped": packed.dropped,
-                    "hits": packed.hits.iter().map(hit_json).collect::<Vec<_>>(),
+                    "hits": packed.hits.iter().map(HitView::from).collect::<Vec<_>>(),
                 }),
             )
         }
@@ -365,13 +333,14 @@ fn serialized(result: aidp_memory::Result<impl Serialize>) -> Reply {
 fn graph_query(project: &str, query: &HashMap<String, String>) -> Result<GraphQuery, Reply> {
     let optional = |name: &str| query.get(name).filter(|value| !value.trim().is_empty());
     let required = |name: &str| {
-        optional(name).ok_or_else(|| failure(STATUS_BAD_REQUEST, format!("`{name}` is required")))
+        optional(name)
+            .ok_or_else(|| ApiError::refused(STATUS_BAD_REQUEST, format!("`{name}` is required")))
     };
     let number = |name: &str, default: usize| {
         optional(name).map_or(Ok(default), |value| {
-            value
-                .parse::<usize>()
-                .map_err(|_| failure(STATUS_BAD_REQUEST, format!("`{name}` must be a number")))
+            value.parse::<usize>().map_err(|_| {
+                ApiError::refused(STATUS_BAD_REQUEST, format!("`{name}` must be a number"))
+            })
         })
     };
     Ok(GraphQuery {
@@ -392,28 +361,28 @@ fn graph(scope: &Scope, query: &HashMap<String, String>) -> Reply {
 }
 
 fn import_scip(scope: &Scope, body: &Value) -> Reply {
-    let request: ImportScipRequest = match parse_body(body) {
+    let request: ImportScipRequest = match parse_body(body.clone()) {
         Ok(request) => request,
-        Err(reply) => return reply,
+        Err(error) => return error.reply(),
     };
     let relative = Path::new(&request.path);
     if !relative
         .components()
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
     {
-        return failure(STATUS_BAD_REQUEST, OUTSIDE_PROJECT);
+        return ApiError::refused(STATUS_BAD_REQUEST, OUTSIDE_PROJECT);
     }
     let (Ok(root), Ok(path)) = (
         scope.project.root.canonicalize(),
         scope.project.root.join(relative).canonicalize(),
     ) else {
-        return failure(STATUS_NOT_FOUND, NO_SCIP_INDEX);
+        return ApiError::refused(STATUS_NOT_FOUND, NO_SCIP_INDEX);
     };
     if !path.starts_with(&root) {
-        return failure(STATUS_BAD_REQUEST, OUTSIDE_PROJECT);
+        return ApiError::refused(STATUS_BAD_REQUEST, OUTSIDE_PROJECT);
     }
     if !path.is_file() {
-        return failure(STATUS_NOT_FOUND, NO_SCIP_INDEX);
+        return ApiError::refused(STATUS_NOT_FOUND, NO_SCIP_INDEX);
     }
     serialized(code_graph::import_scip(
         &scope.store,
@@ -424,7 +393,7 @@ fn import_scip(scope: &Scope, body: &Value) -> Reply {
 
 fn reindex(scope: &Scope, body: &Value) -> Reply {
     if !scope.project.root.is_dir() {
-        return failure(STATUS_NOT_FOUND, "project folder not found");
+        return ApiError::refused(STATUS_NOT_FOUND, "project folder not found");
     }
     let sources = match body.get("source").and_then(Value::as_str) {
         Some(raw) => match Source::parse_list(raw) {
@@ -434,7 +403,7 @@ fn reindex(scope: &Scope, body: &Value) -> Reply {
         None => Vec::new(),
     };
     if scope.hub.reindexing() {
-        return failure(STATUS_CONFLICT, "a re-index is already running");
+        return ApiError::refused(STATUS_CONFLICT, "a re-index is already running");
     }
     let job = ReindexJob {
         project: scope.project.clone(),
@@ -450,9 +419,11 @@ fn reindex(scope: &Scope, body: &Value) -> Reply {
             json!({ "ok": true, "started": true, "project": scope.project.key }),
         ),
         Enqueued::Queued | Enqueued::Duplicate => {
-            failure(STATUS_CONFLICT, "a re-index is already running")
+            ApiError::refused(STATUS_CONFLICT, "a re-index is already running")
         }
-        Enqueued::NotStarted => failure(STATUS_INTERNAL, "the re-index worker did not start"),
+        Enqueued::NotStarted => {
+            ApiError::refused(STATUS_INTERNAL, "the re-index worker did not start")
+        }
     }
 }
 
@@ -504,11 +475,8 @@ pub fn handle(
     query: &HashMap<String, String>,
     body: &Value,
 ) -> Option<Reply> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let (head, rest) = segments.split_first()?;
     let known = match *head {
         MEMORY_SEGMENT => true,

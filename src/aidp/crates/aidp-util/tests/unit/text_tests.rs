@@ -139,3 +139,13 @@ fn an_upsert_changes_top_level_fields_and_keeps_every_other_byte() {
     );
     assert_eq!(upsert_frontmatter("body", &[("a", "1")]), None);
 }
+
+#[test]
+fn the_first_line_skips_blank_ones_and_is_cut_in_characters() {
+    assert_eq!(
+        super::first_line("\r\n  \n  é1é2 \r\nnext", "none", 3),
+        "é1é"
+    );
+    assert_eq!(super::first_line(" \n\t\n", "none", 200), "none");
+    assert_eq!(super::first_line("", "nothing", 3), "not");
+}

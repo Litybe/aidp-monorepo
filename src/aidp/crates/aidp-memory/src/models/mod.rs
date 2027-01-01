@@ -21,6 +21,7 @@ pub mod graph_import_report;
 pub mod graph_query;
 pub mod graph_result;
 pub mod hit;
+pub mod hit_view;
 pub mod inbox_decision;
 pub mod inbox_entry;
 pub mod inbox_frontmatter;

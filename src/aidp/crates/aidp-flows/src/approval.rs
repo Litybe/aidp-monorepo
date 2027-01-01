@@ -1,7 +1,7 @@
 //! The approval a merge needs: a `human` step of the run answered `approve`, or the approvals
 //! policy of the repository allowing the merge of the commit it read.
 
-use crate::model::{FlowDef, FlowState, Step, StepKind, StepStatus};
+use crate::model::{leaf_id, FlowDef, FlowState, StepKind, StepStatus};
 use crate::models::constants::merge::{
     DEFAULT_BRANCH_NAMES, GITHUB_BASE_BRANCH, OUTPUT_AUTO_MERGE, OUTPUT_DECISION, OUTPUT_HEAD_SHA,
     POLICY_ACTION, TICKET_GITHUB,
@@ -10,22 +10,11 @@ use crate::models::enums::HumanDecision;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-fn collect_human_ids<'a>(steps: &'a [Step], ids: &mut BTreeSet<&'a str>) {
-    for step in steps {
-        if step.kind == StepKind::Human {
-            ids.insert(step.id.as_str());
-        }
-        collect_human_ids(&step.body, ids);
-    }
-}
-
 fn human_ids(def: &FlowDef) -> BTreeSet<&str> {
-    let mut ids = BTreeSet::new();
-    collect_human_ids(&def.steps, &mut ids);
-    for block in def.blocks.values() {
-        collect_human_ids(block, &mut ids);
-    }
-    ids
+    def.all_steps()
+        .filter(|step| step.kind == StepKind::Human)
+        .map(|step| step.id.as_str())
+        .collect()
 }
 
 /// True when a `human` step of the run ended `done` on an explicit `approve` decision. A skipped,
@@ -33,7 +22,7 @@ fn human_ids(def: &FlowDef) -> BTreeSet<&str> {
 pub fn holds_human_approval(state: &FlowState) -> bool {
     let ids = human_ids(&state.def);
     state.steps.iter().any(|(rid, row)| {
-        let id = rid.rsplit('/').next().unwrap_or(rid);
+        let id = leaf_id(rid);
         ids.contains(id)
             && row.status == StepStatus::Done
             && row.outputs.get(OUTPUT_DECISION).and_then(Value::as_str)
@@ -54,26 +43,18 @@ pub fn merge_targets_default_branch(state: &FlowState) -> bool {
         .is_none_or(|base| DEFAULT_BRANCH_NAMES.contains(&base))
 }
 
-fn collect_policy_ids<'a>(steps: &'a [Step], ids: &mut BTreeSet<&'a str>) {
-    for step in steps {
-        if step.kind == StepKind::Action && step.use_.as_deref() == Some(POLICY_ACTION) {
-            ids.insert(step.id.as_str());
-        }
-        collect_policy_ids(&step.body, ids);
-    }
-}
-
 /// The commit the approvals policy allowed the merge of. Every `approvals.check` step that ran
 /// must have answered `auto_merge: true` on the same commit; a skipped or forced step never counts.
 pub fn policy_approved_sha(state: &FlowState) -> Option<String> {
-    let mut ids = BTreeSet::new();
-    collect_policy_ids(&state.def.steps, &mut ids);
-    for block in state.def.blocks.values() {
-        collect_policy_ids(block, &mut ids);
-    }
+    let ids: BTreeSet<&str> = state
+        .def
+        .all_steps()
+        .filter(|step| step.kind == StepKind::Action && step.use_.as_deref() == Some(POLICY_ACTION))
+        .map(|step| step.id.as_str())
+        .collect();
     let mut approved: Option<&str> = None;
     for (rid, row) in &state.steps {
-        let id = rid.rsplit('/').next().unwrap_or(rid);
+        let id = leaf_id(rid);
         if !ids.contains(id) || row.status != StepStatus::Done {
             continue;
         }

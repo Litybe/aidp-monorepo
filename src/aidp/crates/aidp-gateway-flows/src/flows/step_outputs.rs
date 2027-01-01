@@ -4,6 +4,8 @@
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::native_stage_view::NativeStageView;
+use crate::native_runs::dispatch::stage_dir;
+use aidp_core::run::row::split_row;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,7 +14,6 @@ use std::path::PathBuf;
 pub const RESULT_FILE: &str = "result.json";
 /// Output carrying why a stage stopped as `blocked`.
 pub const OUTPUT_BLOCKED_REASON: &str = "blocked_reason";
-const SHARD_MARKER: char = '#';
 const FILE_SUFFIX: &str = "_file";
 /// Keys `result.json` can never replace: run identity and file outputs the facts read.
 const PROTECTED: &[&str] = &["runId", "runDir", "sessionId", "pr_file", "pr_body"];
@@ -23,7 +24,7 @@ fn ran_stages(view: &NativeRunView) -> Vec<&NativeStageView> {
         .stages
         .iter()
         .enumerate()
-        .filter(|(_, row)| !row.name.contains(SHARD_MARKER))
+        .filter(|(_, row)| split_row(&row.name).is_none())
         .filter(|(_, row)| {
             matches!(
                 row.status,
@@ -39,20 +40,13 @@ fn ran_stages(view: &NativeRunView) -> Vec<&NativeStageView> {
 pub(super) fn stage_dirs_latest_first(view: &NativeRunView) -> Vec<PathBuf> {
     ran_stages(view)
         .into_iter()
-        .map(|row| stage_dir(view, &row.name))
+        .map(|row| stage_dir_of(view, &row.name))
         .collect()
 }
 
-fn stage_dir(view: &NativeRunView, name: &str) -> PathBuf {
-    crate::runs::read_run_state(&view.run_dir)
-        .and_then(|state| {
-            state
-                .stages
-                .into_iter()
-                .find(|stage| stage.name == name)
-                .map(|stage| stage.stage_dir)
-        })
-        .unwrap_or_else(|| view.run_dir.join(name))
+fn stage_dir_of(view: &NativeRunView, name: &str) -> PathBuf {
+    let stages = crate::runs::read_run_state(&view.run_dir).map(|state| state.stages);
+    stage_dir(&view.run_dir, &stages.unwrap_or_default(), name)
 }
 
 fn read_object(path: &std::path::Path) -> Option<Map<String, Value>> {
@@ -69,7 +63,7 @@ pub fn last_stage_outputs(view: &NativeRunView) -> Map<String, Value> {
         return Map::new();
     };
     let signals = row.signals.as_ref().and_then(Value::as_object);
-    let mut keys = read_object(&stage_dir(view, &row.name).join(RESULT_FILE))
+    let mut keys = read_object(&stage_dir_of(view, &row.name).join(RESULT_FILE))
         .or_else(|| signals.cloned())
         .unwrap_or_default();
     if !keys.contains_key(OUTPUT_BLOCKED_REASON) {

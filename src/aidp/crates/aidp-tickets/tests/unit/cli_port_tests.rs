@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_testkit::TempWorkspace;
+use chrono::Utc;
 use std::fs;
 
 const VIEWER_SERVICE: &str = "aidp-viewer";

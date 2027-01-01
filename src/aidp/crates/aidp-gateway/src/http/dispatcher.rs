@@ -17,10 +17,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(STATUS_OK, app.dispatcher.budget_json())
         }
         (Method::Post, ["dispatcher", "pause"]) => {
-            let request: crate::models::DispatcherPauseRequest = match serde_json::from_value(body)
-            {
+            let request: crate::models::DispatcherPauseRequest = match parse_body(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(api_err(error)),
             };
             let actor = request
                 .actor

@@ -10,10 +10,6 @@ pub const STEP_CHECKS: &str = "checks";
 pub const STEP_MERGE: &str = "merge";
 /// Message of the reply sent when a flow route lookup finds no handler.
 pub const FLOW_ROUTE_MISSING: &str = "flow route is not served";
-/// Body key carrying a reply's error message.
-pub const REPLY_ERROR_KEY: &str = "error";
-/// Body key carrying a reply's error code.
-pub const REPLY_CODE_KEY: &str = "code";
 /// Body key carrying a PR comment failure after an accepted rejection.
 pub const FIELD_COMMENT_ERROR: &str = "commentError";
 /// Refusal of a start that names no flow.

@@ -5,6 +5,8 @@ use crate::models::constants::hermes_home::{HERMES_DIR, HERMES_HOME_DIR, LOCAL_A
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::slash_command_kind::SlashCommandKind;
 use crate::models::slash_command_item::SlashCommandItem;
+use crate::skill_discovery;
+use aidp_agents::{ProviderRunner, ProvidersConfig};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,18 +37,19 @@ pub fn hermes_home_override() -> Option<PathBuf> {
 
 /// Merges events and disk, deduplicated by kind and name, sorted by name (case-insensitive) then kind.
 pub fn collect(events: &[Value], sources: &SlashCommandSources) -> Vec<SlashCommandItem> {
-    collect_for_provider(events, sources, None)
+    collect_for_provider(events, sources, &ProvidersConfig::default(), None)
 }
 
-/// Same as [`collect`], adding provider built-in commands such as `compact` for providers that support them.
+/// Same as [`collect`], adding `compact` when `provider` runs on the Claude runner.
 pub fn collect_for_provider(
     events: &[Value],
     sources: &SlashCommandSources,
+    config: &ProvidersConfig,
     provider: Option<&str>,
 ) -> Vec<SlashCommandItem> {
     let mut merged = Merged::new();
     from_events(events, &mut merged);
-    if provider == Some(PROVIDER_CLAUDE) {
+    if provider.and_then(|id| config.runner_of(id)) == Some(ProviderRunner::Claude) {
         add(
             &mut merged,
             SlashCommandKind::Command,
@@ -175,32 +178,15 @@ pub(crate) fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
 }
 
 fn disk_skills(root: &Path, merged: &mut Merged) {
-    for (path, _) in walk(root) {
-        if path.file_name().and_then(|n| n.to_str()) != Some(SKILL_MANIFEST) {
-            continue;
+    for path in skill_discovery::manifests(root, MAX_DEPTH - 1) {
+        if let Some((name, description)) = skill_discovery::describe(&path) {
+            add(
+                merged,
+                SlashCommandKind::Skill,
+                &name,
+                description.as_deref(),
+            );
         }
-        let Some(content) = read_bounded(&path) else {
-            continue;
-        };
-        let meta = frontmatter(&content);
-        let field = |key: &str| {
-            meta.as_ref()
-                .and_then(|m| m.get(key))
-                .and_then(serde_yaml::Value::as_str)
-                .map(str::to_string)
-        };
-        let folder = path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let name = field(FRONTMATTER_NAME).unwrap_or_else(|| folder.to_string());
-        add(
-            merged,
-            SlashCommandKind::Skill,
-            &name,
-            field(FRONTMATTER_DESCRIPTION).as_deref(),
-        );
     }
 }
 

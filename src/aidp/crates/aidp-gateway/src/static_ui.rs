@@ -10,6 +10,7 @@ use crate::models::constants::static_ui::{
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::static_file::StaticFile;
+use aidp_util::confined_file::confined_file;
 use flate2::{write::GzEncoder, Compression};
 use std::ffi::OsString;
 use std::io::Write;
@@ -159,7 +160,7 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
     let candidate = segments
         .iter()
         .fold(root.to_path_buf(), |path, segment| path.join(segment));
-    let resolved = inside(root, &candidate)?;
+    let resolved = confined_file(root, &candidate, true)?;
     let content_type = resolved
         .extension()
         .and_then(|extension| extension.to_str())
@@ -170,7 +171,7 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
         .find_map(|encoding| {
             let mut variant = OsString::from(resolved.as_os_str());
             variant.push(encoding.suffix());
-            let variant = inside(root, Path::new(&variant))?;
+            let variant = confined_file(root, Path::new(&variant), true)?;
             Some((std::fs::read(variant).ok()?, Some(*encoding)))
         })
         .or_else(|| Some((std::fs::read(&resolved).ok()?, None)))?;
@@ -199,12 +200,6 @@ pub fn encode_json(body: String, accept_encoding: &str) -> (Vec<u8>, Option<Cont
         Ok(packed) => (packed, Some(ContentEncoding::Gzip)),
         Err(_) => (body.into_bytes(), None),
     }
-}
-
-/// The canonical path of `candidate` when it is a regular file inside `root`.
-fn inside(root: &Path, candidate: &Path) -> Option<PathBuf> {
-    let resolved = candidate.canonicalize().ok()?;
-    (resolved.starts_with(root) && resolved.is_file()).then_some(resolved)
 }
 
 #[cfg(test)]

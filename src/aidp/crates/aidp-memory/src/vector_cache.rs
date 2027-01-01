@@ -6,7 +6,7 @@ use crate::models::constants::vector_cache::SWEEP_INTERVAL;
 use crate::models::enums::Source;
 use crate::retriever::project_scope;
 use crate::store::MemoryStore;
-use crate::vectors::{cosine_row, norm};
+use crate::vectors::{cosine_row, extend_vector, norm};
 use aidp_util::sync::lock;
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -97,10 +97,7 @@ impl VectorMatrix {
                 continue;
             };
             let start = matrix.values.len();
-            matrix.values.extend(
-                blob.chunks_exact(BYTES_PER_COMPONENT)
-                    .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
-            );
+            extend_vector(&mut matrix.values, blob);
             matrix.norms.push(norm(&matrix.values[start..]));
             matrix.ids.push(row.get(0)?);
             matrix.sources.push(source);

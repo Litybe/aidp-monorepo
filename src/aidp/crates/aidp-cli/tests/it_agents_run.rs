@@ -13,11 +13,9 @@ use std::sync::{Arc, Mutex};
 const ALIAS_PROVIDER: &str = "free";
 const NO_RUNNER_PROVIDER: &str = "other";
 const SOURCE_VARIABLE: &str = "FREE_LLM_KEY";
-#[cfg(unix)]
 const SECRET: &str = "sk-router-secret-91c2";
 const INHERITED_API_KEY: &str = "inherited-api-key";
 const HOST_TOKEN: &str = "host-oauth-token";
-#[cfg(unix)]
 const REPLY: &str = "pong from the alias";
 const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREE_LLM_KEY"},"models":{"sonnet":"auto:coding"}},"other":{"program":"other-cli"},"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}}}"#;
 
@@ -27,30 +25,18 @@ fn write_config(ws: &aidp_testkit::TempWorkspace) {
     std::fs::write(directory.join("config.json"), CONFIG).unwrap();
 }
 
-#[cfg(unix)]
-fn fake_claude(ws: &aidp_testkit::TempWorkspace) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-    let report = ws.child("seen.txt");
-    let script = ws.child("claude");
-    let body = format!(
-        "#!/bin/sh\nread line\nprintf '%s|%s|%s|%s' \"$ANTHROPIC_AUTH_TOKEN\" \"$ANTHROPIC_API_KEY\" \"$CLAUDE_CODE_OAUTH_TOKEN\" \"$ANTHROPIC_BASE_URL\" > '{}'\necho '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"{REPLY}\"}}'\n",
-        report.display()
-    );
-    std::fs::write(&script, body).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    (script, report)
-}
+const CLAUDE_EVENTS: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"pong from the alias"}
+"#;
 
 /// The alias runs the task on its own endpoint: the reply is printed, the token reaches the
 /// child from the daemon variable, the inherited API key and the host login do not.
-#[cfg(unix)]
 #[test]
 fn alias_task_prints_the_reply_and_keeps_its_own_credentials() {
     let ws = workspace();
     write_config(&ws);
-    let (script, report) = fake_claude(&ws);
+    let (claude, _guard, program) = FakeCli::install(&ws, "claude", CLAUDE_EVENTS);
     let output = aidp(&ws)
-        .env("AIDP_CLAUDE_BIN", &script)
+        .env("AIDP_CLAUDE_BIN", &program)
         .env(SOURCE_VARIABLE, SECRET)
         .env("ANTHROPIC_API_KEY", INHERITED_API_KEY)
         .env("CLAUDE_CODE_OAUTH_TOKEN", HOST_TOKEN)
@@ -66,10 +52,13 @@ fn alias_task_prints_the_reply_and_keeps_its_own_credentials() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), REPLY);
-    assert_eq!(
-        std::fs::read_to_string(report).unwrap(),
-        format!("{SECRET}|||http://127.0.0.1:4000")
-    );
+    let launch = claude.only_launch();
+    assert_eq!(launch.envs["ANTHROPIC_AUTH_TOKEN"], SECRET);
+    assert_eq!(launch.envs["ANTHROPIC_BASE_URL"], "http://127.0.0.1:4000");
+    for credential in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        assert!(!launch.envs.contains_key(credential));
+        assert!(launch.env_remove.iter().any(|name| name == credential));
+    }
     let shown = format!("{output:?}");
     assert!(!shown.contains(SECRET));
 }
@@ -120,21 +109,29 @@ const GEMINI_EVENTS: &str = r#"{"type":"init","session_id":"s-1","model":"pro"}
 {"type":"result","status":"success","stats":{"input_tokens":3,"output_tokens":2,"cached":0,"duration_ms":5}}
 "#;
 
-/// A `gemini` in memory: records each launch and its stdin, and answers [`GEMINI_EVENTS`].
-#[derive(Default)]
-struct FakeGemini {
+/// A provider CLI in memory: records each launch and its stdin, and answers its events.
+struct FakeCli {
+    events: &'static str,
     launches: Mutex<Vec<ProcessSpec>>,
     prompt: RecordingWriter,
 }
 
-impl FakeGemini {
-    /// The runner, installed until the guard drops, and the file `AIDP_GEMINI_BIN` must name.
-    fn install(ws: &aidp_testkit::TempWorkspace) -> (Arc<Self>, RunnerGuard, PathBuf) {
-        let program = ws.child("gemini");
+impl FakeCli {
+    /// The runner, installed until the guard drops, and the file the `AIDP_*_BIN` override names.
+    fn install(
+        ws: &aidp_testkit::TempWorkspace,
+        name: &str,
+        events: &'static str,
+    ) -> (Arc<Self>, RunnerGuard, PathBuf) {
+        let program = ws.child(name);
         std::fs::write(&program, "").unwrap();
-        let gemini = Arc::new(Self::default());
-        let guard = install(gemini.clone());
-        (gemini, guard, program)
+        let cli = Arc::new(Self {
+            events,
+            launches: Mutex::default(),
+            prompt: RecordingWriter::default(),
+        });
+        let guard = install(cli.clone());
+        (cli, guard, program)
     }
 
     fn only_launch(&self) -> ProcessSpec {
@@ -144,7 +141,7 @@ impl FakeGemini {
     }
 }
 
-impl ProcessRunner for FakeGemini {
+impl ProcessRunner for FakeCli {
     fn output(&self, _spec: &ProcessSpec) -> std::io::Result<Output> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
@@ -152,7 +149,7 @@ impl ProcessRunner for FakeGemini {
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         lock(&self.launches).push(spec.clone());
         Ok(Box::new(ScriptedChild {
-            stdout: GEMINI_EVENTS.into(),
+            stdout: self.events.into(),
             stdin: self.prompt.clone(),
             ..ScriptedChild::default()
         }))
@@ -165,7 +162,7 @@ impl ProcessRunner for FakeGemini {
 fn gemini_task_prints_the_reply_through_the_neutral_contract() {
     let ws = workspace();
     write_config(&ws);
-    let (gemini, _guard, program) = FakeGemini::install(&ws);
+    let (gemini, _guard, program) = FakeCli::install(&ws, "gemini", GEMINI_EVENTS);
     let output = aidp(&ws)
         .env("AIDP_GEMINI_BIN", &program)
         .args([
@@ -232,7 +229,7 @@ fn write_routing_config(ws: &aidp_testkit::TempWorkspace) {
 fn auto_task_runs_on_the_provider_the_matrix_chose_and_logs_the_decision() {
     let ws = workspace();
     write_routing_config(&ws);
-    let (_gemini, _guard, program) = FakeGemini::install(&ws);
+    let (_gemini, _guard, program) = FakeCli::install(&ws, "gemini", GEMINI_EVENTS);
     let output = aidp(&ws)
         .env("AIDP_GEMINI_BIN", &program)
         .args(["agents", "run", "--provider", "auto", "--prompt", "ping"])
@@ -282,7 +279,7 @@ const ALLOW_CONFIG: &str = r#"{"providers":{"gem":{"runner":"gemini","unenforced
 fn a_delegated_launch_logs_what_gemini_does_not_enforce_on_stderr() {
     let ws = workspace();
     write_config(&ws);
-    let (_gemini, _guard, program) = FakeGemini::install(&ws);
+    let (_gemini, _guard, program) = FakeCli::install(&ws, "gemini", GEMINI_EVENTS);
     let refused = aidp(&ws)
         .env("AIDP_GEMINI_BIN", &program)
         .args([
@@ -334,7 +331,7 @@ fn a_delegated_launch_logs_what_gemini_does_not_enforce_on_stderr() {
 fn the_gemini_child_does_not_inherit_anthropic_credentials() {
     let ws = workspace();
     write_config(&ws);
-    let (gemini, _guard, program) = FakeGemini::install(&ws);
+    let (gemini, _guard, program) = FakeCli::install(&ws, "gemini", GEMINI_EVENTS);
     let output = aidp(&ws)
         .env("AIDP_GEMINI_BIN", &program)
         .env("ANTHROPIC_API_KEY", INHERITED_API_KEY)

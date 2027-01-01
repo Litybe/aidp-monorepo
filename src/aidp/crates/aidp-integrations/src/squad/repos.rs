@@ -1,5 +1,6 @@
 //! The squad's repositories: the GitHub team's, plus config extras, minus exclusions.
 
+use crate::gh_runner::GhRunner;
 use crate::models::constants::squad::{
     GH_API, GH_JQ_FLAG, GH_PAGINATE_FLAG, GH_TEAM_REPOS_JQ, MESSAGE_TEAM_FAILED,
     MESSAGE_TEAM_INVALID, REPOS_CACHE_FILE, REPOS_CACHE_TTL_MS, SLUG_SEPARATOR, TEAM_PATH_ORGS,
@@ -9,7 +10,6 @@ use crate::models::enums::squad_degraded_kind::SquadDegradedKind;
 use crate::models::squad_config::SquadConfig;
 use crate::models::squad_degraded::SquadDegraded;
 use crate::models::squad_repos_cache::SquadReposCache;
-use crate::squad::fetch::GhRunner;
 use aidp_core::clock::Clock;
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -99,3 +99,38 @@ fn terminal_statuses_are_done_failed_escalated_aborted() {
     assert!(!FlowStatus::Paused.is_terminal());
     assert!(!FlowStatus::Running.is_terminal());
 }
+
+#[test]
+fn all_steps_walks_the_blocks_and_the_loop_bodies() {
+    let mut repeat = Step::new("repeat", StepKind::Loop);
+    repeat.body = vec![Step::new("inner", StepKind::Human)];
+    let def = FlowDef {
+        steps: vec![repeat],
+        blocks: [("ci".to_string(), vec![Step::new("check", StepKind::Action)])].into(),
+        ..FlowDef::default()
+    };
+    let mut ids: Vec<&str> = def.all_steps().map(|step| step.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["check", "inner", "repeat"]);
+    assert_eq!(leaf_id("ci@repeat/inner"), "inner");
+    assert_eq!(leaf_id("check"), "check");
+}
+
+#[test]
+fn an_effect_id_splits_back_into_the_parts_it_was_built_from() {
+    let id = crate::effect_id("ci@dev/check", 2, "run_action");
+    assert_eq!(id, "ci@dev/check:2:run_action");
+    assert_eq!(
+        crate::models::EffectId::parse(&id),
+        Some(crate::models::EffectId {
+            step: "ci@dev/check",
+            iteration: 2,
+            kind: "run_action",
+        })
+    );
+    assert_eq!(crate::models::EffectId::parse("flow:journal"), None);
+    assert_eq!(
+        crate::machine::inbox_id("LOC-1", "approve", 0),
+        "LOC-1:approve:0"
+    );
+}

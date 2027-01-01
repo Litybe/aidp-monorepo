@@ -1,7 +1,11 @@
 use super::kinds::ScriptableColumnKind;
 use super::prefab_patch::{patch_file, PrefabFieldPatch, PrefabPatchResult};
-use super::units::{guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of};
+use super::units::{
+    guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, CLASS_MONO_BEHAVIOUR,
+    INTERNAL_FIELDS,
+};
 use super::{ProjectIndex, UnityError};
+use aidp_core::cost::anomaly::median_of;
 use aidp_util::paths::file_stem_string;
 use rayon::prelude::*;
 use serde::Serialize;
@@ -10,23 +14,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 const ASSET_EXT: &str = ".asset";
-const CLASS_MONO_BEHAVIOUR: u32 = 114;
 const SCRIPT_FILE_ID: &str = "11500000";
 const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 const MIN_ROWS_FOR_OUTLIER: usize = 4;
 const OUTLIER_FACTOR: f64 = 3.0;
 const ID_FIELDS: [&str; 3] = ["_id", "id", "m_Name"];
-const INTERNAL_FIELDS: [&str; 9] = [
-    "m_ObjectHideFlags",
-    "m_CorrespondingSourceObject",
-    "m_PrefabInstance",
-    "m_PrefabAsset",
-    "m_GameObject",
-    "m_Enabled",
-    "m_EditorHideFlags",
-    "m_Script",
-    "m_EditorClassIdentifier",
-];
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -131,7 +123,10 @@ fn load_asset(root: &Path, index: &ProjectIndex, at: usize) -> Option<Loaded> {
     let mut fields = BTreeMap::new();
     let mut kinds = Vec::new();
     for (key, value) in mapping {
-        let Some(name) = key.as_str().filter(|k| !INTERNAL_FIELDS.contains(k)) else {
+        let Some(name) = key
+            .as_str()
+            .filter(|k| !INTERNAL_FIELDS.contains(k) && *k != "m_Enabled")
+        else {
             continue;
         };
         kinds.push((name.to_string(), kind_of(value)));
@@ -166,16 +161,6 @@ fn load_asset(root: &Path, index: &ProjectIndex, at: usize) -> Option<Loaded> {
             .map(|s| class_name(&s))
             .unwrap_or_default(),
     })
-}
-
-fn median(values: &mut [f64]) -> f64 {
-    values.sort_by(f64::total_cmp);
-    let mid = values.len() / 2;
-    if values.len().is_multiple_of(2) {
-        (values[mid - 1] + values[mid]) / 2.0
-    } else {
-        values[mid]
-    }
 }
 
 fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
@@ -218,7 +203,7 @@ fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
         if values.len() < MIN_ROWS_FOR_OUTLIER {
             continue;
         }
-        let limit = median(&mut values) * OUTLIER_FACTOR;
+        let limit = median_of(&mut values) * OUTLIER_FACTOR;
         for (row, value) in rows.iter_mut().zip(parsed) {
             if let Some(v) = value.filter(|v| limit > 0.0 && *v > limit) {
                 row.anomalies.push(format!("outlier:{}={v}", column.name));
@@ -264,15 +249,7 @@ fn columns_of(group: &[Loaded]) -> Vec<ScriptableColumn> {
         .collect()
 }
 
-struct Group {
-    script_guid: String,
-    script_name: String,
-    script_path: Option<String>,
-    columns: Vec<ScriptableColumn>,
-    rows: Vec<ScriptableRow>,
-}
-
-fn groups(root: &Path, index: &ProjectIndex) -> Vec<Group> {
+fn groups(root: &Path, index: &ProjectIndex) -> Vec<ScriptableTable> {
     let mut by_script: BTreeMap<String, Vec<Loaded>> = BTreeMap::new();
     let all: Vec<Loaded> = (0..index.assets.len())
         .into_par_iter()
@@ -305,7 +282,7 @@ fn groups(root: &Path, index: &ProjectIndex) -> Vec<Group> {
             let columns = columns_of(&loaded);
             let mut rows: Vec<ScriptableRow> = loaded.into_iter().map(|l| l.row).collect();
             detect_anomalies(&mut rows, &columns);
-            Group {
+            ScriptableTable {
                 script_guid,
                 script_name,
                 script_path,
@@ -351,17 +328,10 @@ pub fn inspect_scriptable_table_with_index(
     index: &ProjectIndex,
     script_query: &str,
 ) -> Result<ScriptableTable, UnityError> {
-    let found = groups(root, index).into_iter().find(|g| {
-        g.script_guid == script_query || g.script_name.eq_ignore_ascii_case(script_query)
-    });
-    let group = found.ok_or_else(|| invalid("script", script_query))?;
-    Ok(ScriptableTable {
-        script_guid: group.script_guid,
-        script_name: group.script_name,
-        script_path: group.script_path,
-        columns: group.columns,
-        rows: group.rows,
-    })
+    groups(root, index)
+        .into_iter()
+        .find(|g| g.script_guid == script_query || g.script_name.eq_ignore_ascii_case(script_query))
+        .ok_or_else(|| invalid("script", script_query))
 }
 
 /// Surgical line patch of the `.asset` `rel_path`, same rules as `patch_prefab`.

@@ -1,31 +1,28 @@
 //! `aidp mcp rag`: the `rag_search` and `code_graph` tools as a stdio MCP server, backed by the daemon or the local index.
 
+use super::mcp::stdio::{serve, text_result, McpToolServer};
 use super::memory::{open_at, retriever, Opened};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::code_graph_arguments::CodeGraphArguments;
 use crate::models::constants::mcp_rag::*;
-use crate::models::hit_view::HitView;
-use crate::models::json_rpc_request::JsonRpcRequest;
 use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::rag_search_arguments::RagSearchArguments;
 use crate::models::rag_search_reply::RagSearchReply;
-use crate::models::tool_call_params::ToolCallParams;
+use crate::models::tool_spec::ToolSpec;
+use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
 use aidp_memory::agent_roles::parse_domains;
 use aidp_memory::code_graph;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
-use aidp_memory::models::constants::remote::{
-    BEARER_PREFIX, DEFAULT_GATEWAY_URL, ENV_GATEWAY_URL, ENV_UI_TOKEN,
-};
+use aidp_memory::models::hit_view::HitView;
 use aidp_memory::{format_skeleton, pack, GraphQuery, GraphResult, SearchQuery, Source};
 use aidp_state::models::constants::paths::{DB_FILE, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME};
-use serde_json::{json, Value};
-use std::io::{BufRead, Read, Write};
+use aidp_util::env::ui_token;
+use serde_json::Value;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-const AUTHORIZATION: &str = "Authorization";
 
 /// Where the tools get their answers; an empty `GraphQuery::project` means the current one.
 pub trait RagBackend {
@@ -90,8 +87,8 @@ impl DaemonBackend {
             .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
             .build()
             .get(&format!("{}{path}", self.base_url));
-        match &self.token {
-            Some(token) => request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}")),
+        match self.token.as_deref().and_then(bearer) {
+            Some(value) => request.set(AUTHORIZATION, &value),
             None => request,
         }
     }
@@ -145,7 +142,7 @@ fn local_state_dir() -> anyhow::Result<PathBuf> {
         .ok()
         .filter(|_| non_empty_env(GATEWAY_DIR_ENV).is_none())
         .and_then(|executable| installed_state_dir(&executable));
-    installed.map_or_else(aidp_state::state_dir, Ok)
+    installed.map_or_else(aidp_gateway::paths::state_dir, Ok)
 }
 
 /// The same lexical search as `aidp rag search --lexical`, on the local index.
@@ -234,84 +231,29 @@ pub struct McpRagServer<'a> {
     pub project: Option<String>,
 }
 
-/// One stdio MCP server: answers a request line, `None` for a notification.
-pub trait LineHandler {
-    fn handle_line(&self, line: &str) -> Option<String>;
-}
+impl McpToolServer for McpRagServer<'_> {
+    const NAME: &'static str = SERVER_NAME;
+    const TOOLS: &'static [ToolSpec] = &[
+        ToolSpec {
+            name: TOOL_NAME,
+            description: TOOL_DESCRIPTION,
+            schema: TOOL_INPUT_SCHEMA,
+        },
+        ToolSpec {
+            name: GRAPH_TOOL_NAME,
+            description: GRAPH_TOOL_DESCRIPTION,
+            schema: GRAPH_TOOL_INPUT_SCHEMA,
+        },
+    ];
 
-impl LineHandler for McpRagServer<'_> {
-    fn handle_line(&self, line: &str) -> Option<String> {
-        respond_line(line, SERVER_NAME, &tools_list_result(), &|id, params| {
-            self.call_tool(id, params)
-        })
-    }
-}
-
-/// The JSON-RPC envelope shared by the MCP servers: parse, `initialize`, `ping`, `tools/list`, and `tools/call` through `call_tool`.
-pub fn respond_line(
-    line: &str,
-    server_name: &str,
-    tools: &Value,
-    call_tool: &dyn Fn(Value, Value) -> JsonRpcResponse,
-) -> Option<String> {
-    let value: Value = match serde_json::from_str(line) {
-        Ok(value) => value,
-        Err(error) => {
-            return encode(JsonRpcResponse::error(
-                Value::Null,
-                CODE_PARSE_ERROR,
-                error.to_string(),
-            ))
+    fn call_tool(&self, id: Value, name: String, arguments: Value) -> JsonRpcResponse {
+        if name == GRAPH_TOOL_NAME {
+            return self.call_code_graph(id, arguments);
         }
-    };
-    let request: JsonRpcRequest = match serde_json::from_value(value) {
-        Ok(request) => request,
-        Err(error) => {
-            return encode(JsonRpcResponse::error(
-                Value::Null,
-                CODE_INVALID_REQUEST,
-                error.to_string(),
-            ))
-        }
-    };
-    let id = request.id?;
-    encode(match request.method.as_str() {
-        METHOD_INITIALIZE => JsonRpcResponse::result(id, initialize_result(server_name)),
-        METHOD_PING => JsonRpcResponse::result(id, json!({})),
-        METHOD_TOOLS_LIST => JsonRpcResponse::result(id, tools.clone()),
-        METHOD_TOOLS_CALL => call_tool(id, request.params),
-        method if method.starts_with(NOTIFICATION_PREFIX) => return None,
-        method => JsonRpcResponse::error(id, CODE_METHOD_NOT_FOUND, method),
-    })
-}
-
-fn encode(response: JsonRpcResponse) -> Option<String> {
-    serde_json::to_string(&response).ok()
-}
-
-/// A `tools/call` result carrying one text block.
-pub fn text_result(id: Value, text: String, is_error: bool) -> JsonRpcResponse {
-    JsonRpcResponse::result(
-        id,
-        json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
-    )
-}
-
-impl McpRagServer<'_> {
-    fn call_tool(&self, id: Value, params: Value) -> JsonRpcResponse {
-        let call: ToolCallParams = match serde_json::from_value(params) {
-            Ok(call) => call,
-            Err(error) => {
-                return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, error.to_string())
-            }
-        };
-        if call.name == GRAPH_TOOL_NAME {
-            return self.call_code_graph(id, call.arguments);
-        }
-        if call.name != TOOL_NAME {
+        if name != TOOL_NAME {
             return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, UNKNOWN_TOOL);
         }
-        let mut arguments: RagSearchArguments = match serde_json::from_value(call.arguments) {
+        let mut arguments: RagSearchArguments = match serde_json::from_value(arguments) {
             Ok(arguments) => arguments,
             Err(error) => {
                 return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, error.to_string())
@@ -330,7 +272,9 @@ impl McpRagServer<'_> {
         };
         text_result(id, text, is_error)
     }
+}
 
+impl McpRagServer<'_> {
     fn call_code_graph(&self, id: Value, arguments: Value) -> JsonRpcResponse {
         let arguments: CodeGraphArguments = match serde_json::from_value(arguments) {
             Ok(arguments) => arguments,
@@ -354,27 +298,6 @@ impl McpRagServer<'_> {
             Err(message) => text_result(id, message, true),
         }
     }
-}
-
-fn initialize_result(server_name: &str) -> Value {
-    json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": { "tools": {} },
-        "serverInfo": { "name": server_name, "version": env!("CARGO_PKG_VERSION") },
-    })
-}
-
-fn tools_list_result() -> Value {
-    let tool = |name: &str, description: &str, input_schema: &str| {
-        let schema: Value = serde_json::from_str(input_schema).unwrap_or(Value::Null);
-        json!({ "name": name, "description": description, "inputSchema": schema })
-    };
-    json!({
-        "tools": [
-            tool(TOOL_NAME, TOOL_DESCRIPTION, TOOL_INPUT_SCHEMA),
-            tool(GRAPH_TOOL_NAME, GRAPH_TOOL_DESCRIPTION, GRAPH_TOOL_INPUT_SCHEMA),
-        ],
-    })
 }
 
 /// The hits as compact text: a mode line, then `path:Lstart-Lend | title | source | score` and the excerpt.
@@ -411,75 +334,8 @@ fn render(reply: &RagSearchReply) -> String {
     lines.join("\n")
 }
 
-/// Answers every line of `input` on `output` until `input` ends.
-pub fn serve(
-    input: impl BufRead,
-    mut output: impl Write,
-    server: &impl LineHandler,
-) -> std::io::Result<()> {
-    let mut input = input;
-    let mut buffer = Vec::new();
-    loop {
-        buffer.clear();
-        let read = input
-            .by_ref()
-            .take(MAX_LINE_BYTES + 1)
-            .read_until(b'\n', &mut buffer)?;
-        if read == 0 {
-            return Ok(());
-        }
-        if buffer.len() as u64 > MAX_LINE_BYTES && buffer.last() != Some(&b'\n') {
-            skip_line(&mut input)?;
-            let response = JsonRpcResponse::error(Value::Null, CODE_INVALID_REQUEST, LINE_TOO_LONG);
-            if let Ok(text) = serde_json::to_string(&response) {
-                writeln!(output, "{text}")?;
-                output.flush()?;
-            }
-            continue;
-        }
-        let line = String::from_utf8(std::mem::take(&mut buffer))
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(response) = server.handle_line(&line) {
-            writeln!(output, "{response}")?;
-            output.flush()?;
-        }
-    }
-}
-
-fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
-    loop {
-        let chunk = input.fill_buf()?;
-        if chunk.is_empty() {
-            return Ok(());
-        }
-        match chunk.iter().position(|byte| *byte == b'\n') {
-            Some(index) => {
-                input.consume(index + 1);
-                return Ok(());
-            }
-            None => {
-                let len = chunk.len();
-                input.consume(len);
-            }
-        }
-    }
-}
-
-pub fn non_empty_env(name: &str) -> Option<String> {
+fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
-}
-
-/// The daemon base URL: the flag, then `AIDP_GATEWAY_URL`, then the local default.
-pub fn daemon_base_url(daemon_url: Option<String>) -> String {
-    daemon_url
-        .filter(|url| !url.is_empty())
-        .or_else(|| non_empty_env(ENV_GATEWAY_URL))
-        .unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string())
-        .trim_end_matches('/')
-        .to_string()
 }
 
 /// Runs `aidp mcp rag` until stdin closes.
@@ -488,11 +344,11 @@ pub fn run(
     project: Option<String>,
     daemon_url: Option<String>,
 ) -> anyhow::Result<CommandOutput> {
-    let base_url = daemon_base_url(daemon_url);
+    let base_url = gateway_url(daemon_url.as_deref());
     let backend = DaemonThenLocal {
         daemon: DaemonBackend {
             base_url,
-            token: non_empty_env(ENV_UI_TOKEN),
+            token: ui_token(),
         },
         local: LocalBackend { ctx },
     };

@@ -14,23 +14,6 @@ impl SessionManager {
         }
     }
 
-    /// The provider session id a resumed session continues, after the provider agrees it can.
-    pub(super) fn own_session_id(
-        provider: &Arc<dyn AgentProvider>,
-        record: &SessionRecord,
-    ) -> anyhow::Result<String> {
-        if !provider.capabilities().resume {
-            bail!(crate::models::constants::session_resume::RESUME_UNSUPPORTED);
-        }
-        let session_id = record
-            .session_id_for_resume()
-            .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?;
-        provider
-            .validate_session_id(&session_id)
-            .map_err(session_error)?;
-        Ok(session_id)
-    }
-
     /// Moves the live session `id` to `queued` with its replay row so the next start relaunches it.
     /// False, changing nothing, unless the shutdown killed its agent (`killed`) and it is eligible.
     pub(super) fn requeue_for_restart(&self, id: &str, killed: bool) -> bool {

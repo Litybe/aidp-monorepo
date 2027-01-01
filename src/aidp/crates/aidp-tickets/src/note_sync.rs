@@ -3,7 +3,7 @@
 
 use crate::import::{legacy_notes, read_note, record_hash};
 use crate::models::constants::sql::{
-    SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS, UPSERT_META,
+    SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS,
 };
 use crate::models::constants::state_keys::{
     CONFIG_FILE, LEGACY_BUDGET_STATS_FILE, LEGACY_COUNTER_FILE, LEGACY_DISPATCHER_FILE,
@@ -12,8 +12,8 @@ use crate::models::constants::state_keys::{
 };
 use crate::models::note_issue::NoteIssue;
 use crate::models::note_sync::NoteSync;
-use crate::state_access::meta_get;
 use crate::ticket_rows;
+use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::StateDb;
 use aidp_util::hash::sha256_hex;
 use rusqlite::{Connection, OptionalExtension};
@@ -139,7 +139,7 @@ fn refresh_report(transaction: &Connection, outcome: &NoteSync) -> anyhow::Resul
             .map(|issue| serde_json::json!({ "path": issue.path, "error": issue.reason })),
     );
     report["failures"] = serde_json::Value::Array(failures);
-    transaction.execute(UPSERT_META, [META_IMPORT_REPORT, &report.to_string()])?;
+    meta_set(transaction, META_IMPORT_REPORT, &report.to_string())?;
     Ok(())
 }
 

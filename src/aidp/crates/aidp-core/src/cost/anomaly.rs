@@ -6,7 +6,7 @@ pub const ANOMALY_THRESHOLD: f64 = 3.5;
 
 /// Median of `values`, sorting the slice in place. Empty input yields 0.0.
 pub fn median_of(values: &mut [f64]) -> f64 {
-    values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    values.sort_by(f64::total_cmp);
     let n = values.len();
     if n == 0 {
         return 0.0;

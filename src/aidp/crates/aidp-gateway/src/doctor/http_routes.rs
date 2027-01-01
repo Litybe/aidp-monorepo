@@ -3,21 +3,14 @@
 use super::Doctor;
 use crate::flows::FlowEngine;
 use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_OK, STATUS_UNAVAILABLE};
-use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::enums::ApiStatus;
+use crate::models::ApiError;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tiny_http::Method;
 
-const PATH_SEPARATOR: char = '/';
 const FLOWS_SEGMENT: &str = "flows";
 const DOCTOR_SEGMENT: &str = "doctor";
 const UNAVAILABLE: &str = "doctor unavailable: no flow engine";
-
-fn failure(code: u16, message: String) -> (u16, Value) {
-    let status = ApiStatus::from_status(code);
-    (code, json!({ "error": message, "code": status.code() }))
-}
 
 /// Answers the doctor routes; `None` for any other path or method.
 pub fn handle(
@@ -29,10 +22,7 @@ pub fn handle(
     if *method != Method::Get {
         return None;
     }
-    let segments: Vec<String> = crate::path_segments::split(
-        path.trim_start_matches(API_PREFIX)
-            .trim_matches(PATH_SEPARATOR),
-    );
+    let segments: Vec<String> = crate::path_segments::split(crate::path_segments::route_path(path));
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let key = match segments.as_slice() {
         [DOCTOR_SEGMENT] => None,
@@ -40,7 +30,10 @@ pub fn handle(
         _ => return None,
     };
     let Some(doctor) = doctor else {
-        return Some(failure(STATUS_UNAVAILABLE, UNAVAILABLE.to_string()));
+        return Some(ApiError::refused(
+            STATUS_UNAVAILABLE,
+            UNAVAILABLE.to_string(),
+        ));
     };
     let settings = doctor.settings();
     let Some(key) = key else {
@@ -52,7 +45,7 @@ pub fn handle(
     let incidents = doctor.incidents_for(key);
     let known = flows.is_some_and(|engine| engine.get(key).is_ok());
     if incidents.is_empty() && !known {
-        return Some(failure(
+        return Some(ApiError::refused(
             STATUS_NOT_FOUND,
             format!("no flow run for `{key}`"),
         ));

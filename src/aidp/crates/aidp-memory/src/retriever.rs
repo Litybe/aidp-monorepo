@@ -170,7 +170,7 @@ impl<'a> Bm25Retriever<'a> {
             .into_values()
             .filter(|hit| !hits.iter().any(|existing| existing.id == hit.id))
             .collect();
-        extra.sort_by(|left, right| right.score.total_cmp(&left.score));
+        sort_hits(&mut extra);
         extra.truncate(GRAPH_MAX_ADDED);
         Ok(extra)
     }
@@ -194,7 +194,7 @@ impl Bm25Retriever<'_> {
             hits.retain(|hit| pattern.matches(&hit.path));
         }
         let mut hits = retain_allowed(self.store, query, hits)?;
-        hits.sort_by(|left, right| right.score.total_cmp(&left.score));
+        sort_hits(&mut hits);
         Ok(hits)
     }
 }
@@ -209,6 +209,16 @@ impl Retriever for Bm25Retriever<'_> {
             aidp_core::settings::current().memory.mmr_lambda(),
         ))
     }
+}
+
+/// Best score first, ties by id so that the order never depends on a hash map or on SQLite.
+pub(crate) fn sort_hits(hits: &mut [Hit]) {
+    hits.sort_by(|left, right| {
+        right
+            .score
+            .total_cmp(&left.score)
+            .then_with(|| left.id.cmp(&right.id))
+    });
 }
 
 /// SQL condition selecting the chunks of the project bound to `parameter`, and the global knowledge notes.

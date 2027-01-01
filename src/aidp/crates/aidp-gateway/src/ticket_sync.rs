@@ -54,12 +54,7 @@ fn watermark_of(store: &TicketStore) -> Option<i64> {
     }
     let stored = store
         .database()
-        .read(|connection| {
-            Ok(aidp_tickets::state_access::meta_get(
-                connection,
-                META_PUSH_WATERMARK,
-            )?)
-        })
+        .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_PUSH_WATERMARK)?))
         .ok()
         .flatten()
         .and_then(|text| text.parse::<i64>().ok());
@@ -78,7 +73,7 @@ fn remember_watermark(vault_root: &Path, at_ms: i64) {
 fn set_watermark(store: &TicketStore, at_ms: i64) {
     remember_watermark(store.vault_root(), at_ms);
     let stored = store.database().write(|transaction| {
-        Ok(aidp_tickets::state_access::meta_set(
+        Ok(aidp_state::meta::meta_set(
             transaction,
             META_PUSH_WATERMARK,
             &at_ms.to_string(),

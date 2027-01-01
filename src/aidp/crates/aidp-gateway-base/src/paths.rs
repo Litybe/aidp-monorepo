@@ -27,20 +27,15 @@ pub fn state_dir_mismatch_warning(
 
 pub use aidp_core::skills::skill_root;
 
-/// "v7" for `.../ai-dev-pipeline-v7` — names the `/run-pipeline-<gen>` slash command.
-pub fn skill_generation() -> String {
-    skill_root()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-        .map(|n| n.trim_start_matches("ai-dev-pipeline-").to_string())
-        .filter(|g| !g.is_empty())
-        .unwrap_or_else(|| "v7".to_string())
-}
-
-/// Resolves the bundled command even when the skill directory is named by its content hash.
+/// "v7" for `.../ai-dev-pipeline-v7`, naming `/run-pipeline-<gen>`; a content-hash directory
+/// resolves to the installed command.
 pub fn configured_skill_generation(root: &std::path::Path) -> String {
     use crate::models::constants::skill_paths::*;
+    use aidp_core::models::constants::skills::{
+        INSTALLED_SKILL_DIRECTORY_PREFIX, INSTALLED_SKILL_GENERATIONS,
+    };
     if let Some(commands) = aidp_core::toolset::commands_dir() {
-        for generation in GENERATIONS {
+        for generation in INSTALLED_SKILL_GENERATIONS {
             if commands
                 .join(format!(
                     "{RUN_COMMAND_PREFIX}{generation}{COMMAND_EXTENSION}"
@@ -53,8 +48,8 @@ pub fn configured_skill_generation(root: &std::path::Path) -> String {
     }
     root.file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix(SKILL_DIRECTORY_PREFIX))
-        .filter(|generation| GENERATIONS.contains(generation))
+        .and_then(|name| name.strip_prefix(INSTALLED_SKILL_DIRECTORY_PREFIX))
+        .filter(|generation| INSTALLED_SKILL_GENERATIONS.contains(generation))
         .unwrap_or(crate::models::constants::engine::ENGINE_V7_ALIAS)
         .to_string()
 }

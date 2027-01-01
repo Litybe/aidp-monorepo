@@ -2,14 +2,25 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+pub mod ascii_json;
+pub mod confined_file;
 pub mod env;
+pub mod file_names;
+pub mod first_free;
 pub mod fs;
 pub mod hash;
 pub mod identifier;
+pub mod jaccard;
+pub mod join_parts;
+pub mod json_merge;
+pub mod json_reply;
 pub mod names;
 pub mod paths;
+pub mod pr_reference;
 pub mod programs;
 pub mod redaction;
+pub mod repo_slug;
+pub mod slug;
 mod string_enum;
 pub mod sync;
 pub mod text;

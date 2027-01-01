@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::mcp::stdio::LineHandler;
 use aidp_memory::CodeNode;
 use std::sync::Mutex;
 

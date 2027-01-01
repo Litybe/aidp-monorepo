@@ -6,11 +6,12 @@ use crate::models::constants::pr_fix_keys::{
 };
 use crate::models::constants::pr_fix_limits::TAIL_LINE_SEPARATOR;
 use crate::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
-use crate::models::enums::{QueueReason, SessionEventKind, WorkspaceKind};
+use crate::models::enums::{QueueReason, WorkspaceKind};
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::pr_comment_state::PrCommentState;
 use crate::pr_marks::PrMarks;
 use crate::projects::Project;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_core::clock::{Clock, FixedClock};
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::SpawnedChild;
@@ -214,13 +215,13 @@ impl ProcessRunner for RecordingRunner {
         self.calls.lock().unwrap().push(spec.args.clone());
         let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG)
             && !spec.args.iter().any(|arg| arg == ORIGIN_MAIN_REF);
+        let cwd = spec.cwd.clone().unwrap_or_default();
         let stdout = if spec.args.iter().any(|arg| arg == "--show-toplevel") {
-            spec.args[1].clone().into_bytes()
+            cwd.to_string_lossy().into_owned().into_bytes()
         } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
             ZERO_COMMITS.as_bytes().to_vec()
         } else if spec.args.iter().any(|arg| arg == ABBREV_REF_FLAG)
-            && Path::new(&spec.args[1]).parent().and_then(Path::file_name)
-                == Some(std::ffi::OsStr::new(TICKET_KEY))
+            && cwd.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(TICKET_KEY))
         {
             let branch = self.ticket_branch.lock().unwrap().clone();
             branch
@@ -625,7 +626,7 @@ fn pr_fix_writes_the_marks_and_hands_the_threads() {
         request(&[OPEN_ONE, OPEN_TWO]),
     );
     let marks = harness.marks.all();
-    let mark = &marks[&mark_key(REPO, NUMBER)];
+    let mark = &marks[&pr_key(REPO, NUMBER)];
     assert_eq!(mark.fix_session.as_deref(), Some(SESSION_ID));
     assert_eq!(
         mark.fix_at.as_deref(),

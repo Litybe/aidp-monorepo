@@ -367,3 +367,17 @@ fn an_alias_reads_the_transcripts_of_its_own_config_dir() {
     assert_eq!(provider.find_session("work", "s-own").unwrap(), "s-own");
     assert!(provider.session_history("work", "s-own").is_ok());
 }
+
+/// Listing, resume and history read the transcripts where `AIDP_CLAUDE_PROJECTS_DIR` points.
+#[test]
+fn transcripts_honour_the_projects_dir_override() {
+    let folder = aidp_testkit::bound_tempdir();
+    let transcripts = folder.path().join("work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(transcripts.join("s-own.jsonl"), "").unwrap();
+    let _env =
+        aidp_testkit::EnvGuard::set("AIDP_CLAUDE_PROJECTS_DIR", folder.path().to_str().unwrap());
+    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    assert_eq!(provider.find_session("work", "s-own").unwrap(), "s-own");
+    assert!(provider.session_history("work", "s-own").is_ok());
+}

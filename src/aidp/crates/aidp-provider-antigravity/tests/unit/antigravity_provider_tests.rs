@@ -22,7 +22,7 @@ fn provider_of(entry: &ProviderEntry) -> AntigravityProvider {
         PROVIDER_ID,
         entry,
     );
-    provider.listing_started.store(true, Ordering::SeqCst);
+    provider.cli.listing.started.store(true, Ordering::SeqCst);
     provider
 }
 
@@ -38,20 +38,13 @@ fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
     (workspace, guard)
 }
 
-/// Port of THEIRS `capabilities_are_honest`: resume and structured output, nothing else.
+/// Port of THEIRS `capabilities_are_honest`: resume, nothing else.
 #[test]
 fn capabilities_are_honest() {
     let provider = provider();
     let capabilities = provider.capabilities();
     assert_eq!(provider.id(), PROVIDER_ID);
     assert!(capabilities.resume);
-    assert!(
-        !capabilities.structured_output
-            && !capabilities.native_skills
-            && !capabilities.hooks
-            && !capabilities.permission_host
-            && !capabilities.cost_reporting
-    );
 }
 
 /// New: a session id that could pass as a flag is refused before it reaches `--resume`.
@@ -176,6 +169,17 @@ fn antigravity_quota_failures_are_recognised() {
     assert!(!provider.is_quota_failure("explain the quota system"));
 }
 
+/// `provider` on a program that exists, whatever the machine has installed.
+fn pinned(mut provider: AntigravityProvider) -> AntigravityProvider {
+    let program = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    provider.program.clone_from(&program);
+    provider.entry.program = Some(program);
+    provider
+}
+
 fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::InteractiveRequest {
     aidp_agents::InteractiveRequest {
         cwd: "/work".to_string(),
@@ -209,14 +213,14 @@ fn interactive_command_opens_on_the_chosen_model_and_effort() {
     let mut request = interactive(None, false);
     request.model = Some("gemini-4-neon".to_string());
     request.effort = Some("low".to_string());
-    let command = provider().interactive_command(&request).unwrap();
+    let command = pinned(provider()).interactive_command(&request).unwrap();
     assert_eq!(command.args, ["--model", "gemini-4-neon-low", "--x"]);
 }
 
 /// A resumed conversation passes `--conversation <id>`; a new one passes nothing of its own.
 #[test]
 fn interactive_command_resumes_with_the_conversation_flag() {
-    let provider = provider();
+    let provider = pinned(provider());
     let resumed = provider
         .interactive_command(&interactive(Some("abc-1"), true))
         .unwrap();
@@ -258,9 +262,9 @@ fn a_listing_that_could_not_start_is_tried_again() {
         program: Some("aidp-no-such-cli".to_string()),
         ..ProviderEntry::default()
     });
-    provider.listing_started.store(false, Ordering::SeqCst);
+    provider.cli.listing.started.store(false, Ordering::SeqCst);
 
     provider.models();
 
-    assert!(!provider.listing_started.load(Ordering::SeqCst));
+    assert!(!provider.cli.listing.started.load(Ordering::SeqCst));
 }

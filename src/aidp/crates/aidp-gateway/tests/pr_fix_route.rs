@@ -258,14 +258,13 @@ impl ProcessRunner for RecordingGit {
         let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG)
             && !spec.args.iter().any(|arg| arg == ORIGIN_MAIN_REF);
         let toplevel = spec.args.iter().any(|arg| arg == SHOW_TOPLEVEL_ARG);
+        let cwd = spec.cwd.clone().unwrap_or_default();
         let stdout = if toplevel {
-            spec.args[1].clone().into_bytes()
+            cwd.to_string_lossy().into_owned().into_bytes()
         } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
             ZERO_COMMITS.as_bytes().to_vec()
         } else if spec.args.iter().any(|arg| arg == ABBREV_REF_ARG)
-            && std::path::Path::new(&spec.args[1])
-                .parent()
-                .and_then(std::path::Path::file_name)
+            && cwd.parent().and_then(std::path::Path::file_name)
                 == Some(std::ffi::OsStr::new(TICKET_KEY))
         {
             TICKET_BRANCH.as_bytes().to_vec()

@@ -139,8 +139,6 @@ pub const INPUT_BUNDLE: &str = "bundle";
 pub const INPUT_FEATURE: &str = "feature";
 /// Key of the effect id that holds a flow step's pipeline run: `<step>:<iteration>:start_pipeline`.
 pub const START_PIPELINE_SUFFIX: &str = "start_pipeline";
-/// Separator of the parts of an effect id.
-pub const EFFECT_SEPARATOR: char = ':';
 /// Step id of the test flows that stops on the cap of bugs.
 pub const BUG_CAPPED_STEP: &str = "bug_capped_stop";
 /// Separator between the iteration and the flow start time in the id of a cap incident, so a new cap of the same parent is a new incident.

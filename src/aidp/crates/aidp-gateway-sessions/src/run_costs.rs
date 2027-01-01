@@ -6,6 +6,7 @@ use crate::pixellab_usage::{
     newest_of, ticket_usage_of, BalanceSnapshot, RunPixellabUsage, TicketPixellabUsage,
 };
 use crate::ticket_cost::{StageRow, TokenTotals};
+use crate::vault_database::database_of_vault;
 use aidp_state::StateDb;
 use rusqlite::{params, OptionalExtension};
 use std::path::Path;
@@ -34,9 +35,8 @@ impl RunCosts {
     /// The figures of the database serving `vault`; empty for an empty vault path.
     pub fn open(vault: &Path) -> Self {
         let database = (!vault.as_os_str().is_empty())
-            .then(|| aidp_state::resolve_for_vault(vault).ok())
-            .flatten()
-            .map(|(database, _)| database);
+            .then(|| database_of_vault(vault))
+            .flatten();
         RunCosts { database }
     }
 

@@ -1,6 +1,7 @@
 //! Obsidian vault resolution and layout: run artefacts live in `<vault>/Pipelines`, durable notes in `<vault>/Knowledge`.
 //! Precedence: `--vault`, `AIDP_VAULT` (`off` disables), `~/.aidp/config.json`, then auto-detection; none means legacy layout.
 
+use crate::models::enums::vault_setting::VaultSetting;
 pub use crate::models::vault::{Vault, VaultSource};
 use aidp_util::names::{GIT_DIR, OBSIDIAN_DIR};
 pub use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
@@ -29,6 +30,8 @@ pub const NOTE_PREFIX: &str = "_";
 
 /// Name of the vault the auto-detector prefers when several are in reach.
 const PREFERRED_VAULT_NAME: &str = "aidp";
+/// Directory of a git dir holding the admin dirs of its linked worktrees.
+const WORKTREES_ADMIN_DIR: &str = "worktrees";
 
 pub const VAULT_ENV_VAR: &str = "AIDP_VAULT";
 /// Overrides the folder holding ticket, PR and scratch worktrees; see [`worktrees_root`].
@@ -134,27 +137,11 @@ pub fn resolve(explicit: Option<&Path>, workspace_root: &Path) -> Option<Vault> 
             ambiguity: None,
         });
     }
-    if let Ok(raw) = std::env::var(VAULT_ENV_VAR) {
-        let v = raw.trim();
-        if is_disabled(v) {
-            return None;
-        }
-        if !v.is_empty() {
-            return Some(Vault {
-                root: normalize(Path::new(v)),
-                source: VaultSource::Env,
-                ambiguity: None,
-            });
-        }
+    match configured() {
+        VaultSetting::Disabled => None,
+        VaultSetting::Found(vault) => Some(vault),
+        VaultSetting::Unset => autodetect(workspace_root),
     }
-    if let Some(p) = from_config() {
-        return Some(Vault {
-            root: normalize(&p),
-            source: VaultSource::Config,
-            ambiguity: None,
-        });
-    }
-    autodetect(workspace_root)
 }
 
 /// `off` / `none` / `0` / `false` / `-` force the legacy layout — the escape
@@ -166,23 +153,32 @@ pub fn is_disabled(value: &str) -> bool {
 /// Resolve the vault without a workspace: `AIDP_VAULT`, then `~/.aidp/config.json`.
 /// Stops before autodetection, and a disabled `AIDP_VAULT` yields `None` without reading the config.
 pub fn resolve_global() -> Option<Vault> {
+    match configured() {
+        VaultSetting::Found(vault) => Some(vault),
+        VaultSetting::Disabled | VaultSetting::Unset => None,
+    }
+}
+
+fn configured() -> VaultSetting {
     if let Ok(raw) = std::env::var(VAULT_ENV_VAR) {
         let value = raw.trim();
         if is_disabled(value) {
-            return None;
+            return VaultSetting::Disabled;
         }
         if !value.is_empty() {
-            return Some(Vault {
+            return VaultSetting::Found(Vault {
                 root: normalize(Path::new(value)),
                 source: VaultSource::Env,
                 ambiguity: None,
             });
         }
     }
-    from_config().map(|path| Vault {
-        root: normalize(&path),
-        source: VaultSource::Config,
-        ambiguity: None,
+    from_config().map_or(VaultSetting::Unset, |path| {
+        VaultSetting::Found(Vault {
+            root: normalize(&path),
+            source: VaultSource::Config,
+            ambiguity: None,
+        })
     })
 }
 
@@ -402,9 +398,13 @@ pub fn checked_out_branch(workspace_root: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// True when `workspace_root` is a linked worktree, whose `.git` is a file.
+/// True when `workspace_root` is a linked worktree: its `.git` file points under `worktrees/`.
 pub fn is_linked_worktree(workspace_root: &Path) -> bool {
-    workspace_root.join(GIT_DIR).is_file()
+    gitdir_of(workspace_root).is_some_and(|dir| {
+        dir.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|parent| parent == WORKTREES_ADMIN_DIR)
+    })
 }
 
 /// The main worktree of the repository containing `p`, resolved from the filesystem without spawning git.

@@ -225,9 +225,9 @@ fn hunk_header_without_counts_is_parsed() {
     assert!(!line_in_diff(patch, 5, DiffSide::Left, None));
 }
 
-/// Serialized REST pages parse back through the comment parser with their fields intact.
+/// GraphQL comment nodes go through the comment conversion with their fields intact.
 #[test]
-fn rest_pages_round_trip_through_the_comment_parser() {
+fn graphql_comment_nodes_keep_their_fields() {
     let nodes = vec![json!({
         "databaseId": 42,
         "author": {"login": "alice"},
@@ -235,7 +235,7 @@ fn rest_pages_round_trip_through_the_comment_parser() {
         "url": "https://example/c/42",
         "createdAt": "2026-09-28T14:00:00Z"
     })];
-    let comments = parse_comments(&rest_pages(&nodes), EMPTY_PAGES, &[]).unwrap();
+    let comments = comments_of(&nodes, &[]);
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].author, "alice");
 }

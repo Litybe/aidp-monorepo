@@ -1,28 +1,23 @@
-//! Lists the Claude Code transcripts stored under `<config dir>/projects/<slug>/`, `~/.claude` by default.
+//! Lists the Claude Code transcripts stored under `<transcripts dir>/<slug>/`.
 
+use crate::claude_paths::project_slug;
+use crate::models::constants::claude_workspace::TRANSCRIPT_EXT;
 use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
-use crate::models::constants::session_scan::{
-    GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, MAX_HEAD_LINE_BYTES, SESSION_CACHE_FILE,
-};
-use crate::models::enums::content_part_type::ContentPartType;
-use crate::models::enums::StreamMessageType;
+use crate::models::constants::session_scan::{MAX_HEAD_LINE_BYTES, SESSION_CACHE_FILE};
+use crate::models::model_cost::ModelCost;
 use crate::models::session_cache_record::SessionCacheRecord;
 use crate::models::transcript_line::TranscriptLine;
-use crate::models::transcript_message::TranscriptMessage;
-use crate::models::transcript_part::TranscriptPart;
+use crate::transcript;
 use aidp_agents::{AgentError, ExternalSession, ExternalSessionSummary};
 use aidp_util::sync::{lock, try_lock};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-const PROJECTS_DIR: &str = "projects";
-const TRANSCRIPT_EXT: &str = "jsonl";
-const SLUG_SEPARATOR: char = '-';
 const MAX_PROMPT_CHARS: usize = 60;
 const MAX_LISTED_PROMPT_CHARS: usize = 200;
 const MAX_HEAD_LINES: usize = 60;
@@ -34,39 +29,15 @@ const MAX_ID_LEN: usize = 64;
 const INVALID_ID_MESSAGE: &str = "invalid session id";
 const UNKNOWN_SESSION_MESSAGE: &str = "external session not found";
 
-/// Claude Code's directory name for a project path: non-alphanumerics become `-`.
-pub fn slug_for(project_path: &str) -> String {
-    project_path
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c
-            } else {
-                SLUG_SEPARATOR
-            }
-        })
-        .collect()
+pub(crate) fn slug_dir(projects_dir: &Path, project_path: &str) -> PathBuf {
+    projects_dir.join(project_slug(project_path))
 }
 
-pub(crate) fn slug_dir(config_dir: &Path, project_path: &str) -> PathBuf {
-    config_dir.join(PROJECTS_DIR).join(slug_for(project_path))
-}
-
+/// The one rule of a session id: up to [`MAX_ID_LEN`] letters, digits and `-`.
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == SLUG_SEPARATOR)
-}
-
-/// The text of a part when it deserializes as a text part; anything else is skipped.
-fn text_part(part: &serde_json::Value) -> Option<String> {
-    let parsed = TranscriptPart::deserialize(part).ok()?;
-    match parsed.kind {
-        ContentPartType::Text => parsed.text,
-        ContentPartType::Other => None,
-    }
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// Removes harness tag blocks and unwraps command tags, then collapses whitespace.
@@ -111,7 +82,7 @@ fn text_of(content: &serde_json::Value) -> Option<String> {
         serde_json::Value::String(text) => Some(clean_prompt(text)),
         serde_json::Value::Array(parts) => parts
             .iter()
-            .filter_map(text_part)
+            .filter_map(transcript::text_part)
             .map(|text| clean_prompt(&text))
             .find(|text| !text.is_empty()),
         _ => None,
@@ -120,8 +91,12 @@ fn text_of(content: &serde_json::Value) -> Option<String> {
 }
 
 fn prompt_of(line: &str) -> Option<String> {
-    let parsed = serde_json::from_str::<TranscriptLine>(line).ok()?;
-    if parsed.kind != Some(StreamMessageType::User) {
+    let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    if transcript::is_aside(&value) {
+        return None;
+    }
+    let parsed = TranscriptLine::deserialize(value).ok()?;
+    if parsed.kind.as_deref() != Some(USER_RECORD) {
         return None;
     }
     let text = text_of(&parsed.message?.content?)?;
@@ -132,9 +107,8 @@ fn first_prompt(file: &Path) -> String {
     let Ok(handle) = fs::File::open(file) else {
         return String::new();
     };
-    BufReader::new(handle)
-        .lines()
-        .map_while(Result::ok)
+    transcript::lines(BufReader::new(handle), MAX_HEAD_LINE_BYTES)
+        .flatten()
         .find_map(|line| prompt_of(&line))
         .unwrap_or_default()
 }
@@ -153,8 +127,8 @@ fn describe(file: &Path, id: String) -> (SystemTime, ExternalSession) {
 }
 
 /// Transcripts of one project, newest first. A missing directory yields an empty list.
-pub fn list(config_dir: &Path, project_path: &str) -> Vec<ExternalSession> {
-    let Ok(entries) = fs::read_dir(slug_dir(config_dir, project_path)) else {
+pub fn list(projects_dir: &Path, project_path: &str) -> Vec<ExternalSession> {
+    let Ok(entries) = fs::read_dir(slug_dir(projects_dir, project_path)) else {
         return Vec::new();
     };
     let mut found: Vec<(SystemTime, ExternalSession)> = entries
@@ -172,47 +146,30 @@ pub fn list(config_dir: &Path, project_path: &str) -> Vec<ExternalSession> {
 
 /// One transcript by id; an invalid or unknown id is `NotFound`.
 pub fn find(
-    config_dir: &Path,
+    projects_dir: &Path,
     project_path: &str,
     id: &str,
 ) -> Result<ExternalSession, AgentError> {
     if !valid_id(id) {
         return Err(AgentError::NotFound(INVALID_ID_MESSAGE.to_string()));
     }
-    let file = slug_dir(config_dir, project_path).join(format!("{id}.{TRANSCRIPT_EXT}"));
+    let file = slug_dir(projects_dir, project_path).join(format!("{id}.{TRANSCRIPT_EXT}"));
     if !file.is_file() {
         return Err(AgentError::NotFound(UNKNOWN_SESSION_MESSAGE.to_string()));
     }
     Ok(describe(&file, id.to_string()).1)
 }
 
-/// The fields read from a user record (head) or the cost record (last line) of a transcript.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HeadRecord {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    cwd: Option<String>,
-    git_branch: Option<String>,
-    timestamp: Option<String>,
-    entrypoint: Option<String>,
-    is_sidechain: Option<bool>,
-    message: Option<TranscriptMessage>,
-    #[serde(rename = "totalCostUSD")]
-    total_cost_usd: Option<f64>,
-    model_usage: Option<serde_json::Map<String, serde_json::Value>>,
-}
-
 /// The costliest model of a cost record's `modelUsage`, else its first one.
 fn main_model(usage: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    let cost = |value: &serde_json::Value| value["costUSD"].as_f64().unwrap_or(0.0);
+    let cost = |value: &serde_json::Value| crate::claude_stream::read::<ModelCost>(value).cost_usd;
     usage
         .iter()
         .max_by(|a, b| cost(a.1).total_cmp(&cost(b.1)))
         .map(|(name, _)| name.clone())
 }
 
-fn read_tail_record(file: &Path) -> Option<HeadRecord> {
+fn read_tail_record(file: &Path) -> Option<TranscriptLine> {
     let mut handle = fs::File::open(file).ok()?;
     let len = handle.metadata().ok()?.len();
     handle
@@ -221,42 +178,23 @@ fn read_tail_record(file: &Path) -> Option<HeadRecord> {
     let mut tail = Vec::new();
     handle.read_to_end(&mut tail).ok()?;
     let text = String::from_utf8_lossy(&tail);
-    let record: HeadRecord = serde_json::from_str(text.trim_end().rsplit('\n').next()?).ok()?;
+    let record: TranscriptLine = serde_json::from_str(text.trim_end().rsplit('\n').next()?).ok()?;
     (record.kind.as_deref() == Some(COST_RECORD)).then_some(record)
-}
-
-/// Reads the next line into `line`; `Some(false)` when it exceeded the cap and was skipped, `None` at the end.
-fn next_head_line<R: BufRead>(reader: &mut R, line: &mut Vec<u8>) -> Option<bool> {
-    line.clear();
-    let read = reader
-        .by_ref()
-        .take(MAX_HEAD_LINE_BYTES)
-        .read_until(b'\n', line)
-        .ok()?;
-    if read == 0 {
-        return None;
-    }
-    if line.last() == Some(&b'\n') || (read as u64) < MAX_HEAD_LINE_BYTES {
-        return Some(true);
-    }
-    reader.skip_until(b'\n').ok()?;
-    Some(false)
 }
 
 /// The summary of one transcript, or `None` for a headless, sub-agent or user-less file.
 fn summarize(file: &Path, modified: String) -> Option<ExternalSessionSummary> {
     let id = file.file_stem()?.to_str()?.to_string();
-    let mut first: Option<HeadRecord> = None;
+    let mut first: Option<TranscriptLine> = None;
     let mut prompt = None;
-    let mut reader = BufReader::new(fs::File::open(file).ok()?);
-    let mut line = Vec::new();
-    for _ in 0..MAX_HEAD_LINES {
-        match next_head_line(&mut reader, &mut line) {
-            None => break,
-            Some(false) => continue,
-            Some(true) => {}
-        }
-        let Ok(mut record) = serde_json::from_slice::<HeadRecord>(&line) else {
+    let reader = BufReader::new(fs::File::open(file).ok()?);
+    for line in transcript::lines(reader, MAX_HEAD_LINE_BYTES).take(MAX_HEAD_LINES) {
+        let Some(line) = line else { continue };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let aside = transcript::is_aside(&value);
+        let Ok(mut record) = TranscriptLine::deserialize(value) else {
             continue;
         };
         if record.kind.as_deref() != Some(USER_RECORD) {
@@ -267,6 +205,9 @@ fn summarize(file: &Path, modified: String) -> Option<ExternalSessionSummary> {
         }
         let message = record.message.take();
         first.get_or_insert(record);
+        if aside {
+            continue;
+        }
         prompt = message
             .and_then(|m| text_of(&m.content?))
             .map(|text| {
@@ -337,8 +278,11 @@ impl SessionScan {
 
     /// Writes the cache to `file` through a temporary file and a rename.
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        let records: Vec<SessionCacheRecord> = self
-            .cache
+        write_cache(file, &self.records())
+    }
+
+    fn records(&self) -> Vec<SessionCacheRecord> {
+        self.cache
             .iter()
             .map(|(path, (time, size, summary))| SessionCacheRecord {
                 path: path.to_string_lossy().into_owned(),
@@ -346,19 +290,17 @@ impl SessionScan {
                 size: *size,
                 summary: summary.clone(),
             })
-            .collect();
-        aidp_util::fs::write_atomic(file, &serde_json::to_vec(&records)?)
+            .collect()
     }
 
-    /// Every interactive session under `config_dir/projects/*/`, newest first.
-    pub fn list_all(&mut self, config_dir: &Path) -> Vec<ExternalSessionSummary> {
+    /// Every interactive session under `projects_dir/*/`, newest first.
+    pub fn list_all(&mut self, projects_dir: &Path) -> Vec<ExternalSessionSummary> {
         let started = Instant::now();
         self.parsed = 0;
         self.scanned = 0;
         let mut previous = std::mem::take(&mut self.cache);
         let mut found: Vec<(SystemTime, ExternalSessionSummary)> = Vec::new();
-        let root = config_dir.join(PROJECTS_DIR);
-        let projects = fs::read_dir(&root);
+        let projects = fs::read_dir(projects_dir);
         for folder in projects.into_iter().flatten().filter_map(Result::ok) {
             let Ok(files) = fs::read_dir(folder.path()) else {
                 continue;
@@ -390,7 +332,7 @@ impl SessionScan {
                 self.cache.insert(path, entry);
             }
         }
-        previous.retain(|path, _| !path.starts_with(&root));
+        previous.retain(|path, _| !path.starts_with(projects_dir));
         self.cache.extend(previous);
         found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         tracing::info!(
@@ -404,15 +346,12 @@ impl SessionScan {
     }
 }
 
+fn write_cache(file: &Path, records: &[SessionCacheRecord]) -> std::io::Result<()> {
+    aidp_util::fs::write_atomic(file, &serde_json::to_vec(records)?)
+}
+
 fn cache_file() -> Option<PathBuf> {
-    let state_dir = std::env::var(GATEWAY_DIR_ENV)
-        .ok()
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            aidp_util::paths::home_dir().map(|h| h.join(HOME_AIDP_DIR).join(GATEWAY_DIR_NAME))
-        })?;
-    Some(state_dir.join(SESSION_CACHE_FILE))
+    Some(aidp_core::gateway_state_dir()?.join(SESSION_CACHE_FILE))
 }
 
 static SCAN: OnceLock<Mutex<SessionScan>> = OnceLock::new();
@@ -421,7 +360,7 @@ static LAST: Mutex<Option<(PathBuf, Vec<ExternalSessionSummary>)>> = Mutex::new(
 
 /// Every interactive Claude Code session on this machine, through the process-wide cache.
 /// One scan runs at a time; a caller arriving meanwhile gets the previous result at once.
-pub fn list_all(config_dir: &Path) -> Vec<ExternalSessionSummary> {
+pub fn list_all(projects_dir: &Path) -> Vec<ExternalSessionSummary> {
     let cell = SCAN.get_or_init(|| {
         Mutex::new(cache_file().map_or_else(SessionScan::default, |f| SessionScan::load(&f)))
     });
@@ -430,20 +369,20 @@ pub fn list_all(config_dir: &Path) -> Vec<ExternalSessionSummary> {
         None => {
             let last = lock(&LAST).clone();
             match last {
-                Some((last_dir, last)) if last_dir == config_dir => return last,
+                Some((last_dir, last)) if last_dir == projects_dir => return last,
                 _ => lock(cell),
             }
         }
     };
-    let listed = scan.list_all(config_dir);
-    if scan.parsed > 0 {
-        if let Some(file) = cache_file() {
-            if let Err(error) = scan.save(&file) {
-                tracing::warn!(%error, "could not persist the claude session cache");
-            }
+    let listed = scan.list_all(projects_dir);
+    let records = (scan.parsed > 0).then(|| scan.records());
+    *lock(&LAST) = Some((projects_dir.to_path_buf(), listed.clone()));
+    drop(scan);
+    if let Some((records, file)) = records.zip(cache_file()) {
+        if let Err(error) = write_cache(&file, &records) {
+            tracing::warn!(%error, "could not persist the claude session cache");
         }
     }
-    *lock(&LAST) = Some((config_dir.to_path_buf(), listed.clone()));
     listed
 }
 

@@ -4,6 +4,7 @@ use super::*;
 use aidp_core::DomainError;
 use aidp_integrations::IntegrationError;
 use aidp_testkit::TempWorkspace;
+use aidp_tickets::model::Autopilot;
 use aidp_tickets::Track;
 
 const FIELD_MODE_KEY: &str = "mode";
@@ -344,6 +345,20 @@ fn a_manual_start_never_overwrites_a_status_that_moved_since_it_was_read() {
 
     assert!(queue_for_manual_start(&store, &key, false, &StartOverrides::default()).is_err());
     assert_eq!(store.get(&key).unwrap().0.status, Status::InProgress);
+}
+
+#[test]
+fn a_ticket_created_over_http_is_journalled_as_a_human() {
+    let ws = temp_vault("create-local-actor");
+    let store = TicketStore::open(ws.path()).expect("TicketStore::open must succeed");
+    let body = json!({ "service": "svc", "summary": "Mine", "allowUnknownService": true });
+
+    let created = create_local_ticket(&store, &body).unwrap();
+
+    let key = created["key"].as_str().unwrap();
+    let events = aidp_tickets::ledger::read(ws.path(), Some(key), 10);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].actor, Actor::Human);
 }
 
 #[test]
@@ -1331,15 +1346,15 @@ fn hostname_of_strips_scheme_port_and_brackets() {
 #[test]
 fn stream_slots_are_bounded_and_released_on_drop() {
     let counter = Arc::new(AtomicUsize::new(0));
-    let held: Vec<StreamSlot> = (0..3)
-        .map(|_| StreamSlot::try_acquire(&counter, 3).expect("within the limit"))
+    let held: Vec<CounterSlot> = (0..3)
+        .map(|_| CounterSlot::try_acquire(&counter, 3).expect("within the limit"))
         .collect();
     assert_eq!(counter.load(Ordering::SeqCst), 3);
-    assert!(StreamSlot::try_acquire(&counter, 3).is_none());
+    assert!(CounterSlot::try_acquire(&counter, 3).is_none());
     assert_eq!(counter.load(Ordering::SeqCst), 3);
     drop(held);
     assert_eq!(counter.load(Ordering::SeqCst), 0);
-    assert!(StreamSlot::try_acquire(&counter, 3).is_some());
+    assert!(CounterSlot::try_acquire(&counter, 3).is_some());
 }
 
 #[test]
@@ -1459,4 +1474,35 @@ fn the_slow_request_warning_masks_the_local_view_token() {
     let written = std::fs::read_to_string(&log).unwrap();
     assert!(written.contains("/api/local-view/***/a.html"));
     assert!(!written.contains("s3cret"));
+}
+
+/// A rewind is refused while another session works in the same checkout, however its path is spelled.
+#[test]
+fn a_checkout_is_shared_whatever_the_spelling_of_its_path() {
+    let record = |id: &str, cwd: &str| -> SessionRecord {
+        serde_json::from_value(json!({
+            "id": id, "projectId": "p", "projectName": "p", "cwd": cwd, "engine": "v7",
+            "prompt": "go", "permissionMode": "default", "status": "running",
+            "startedAt": "2026-10-01T00:00:00Z", "turns": 0, "origin": { "kind": "ui" },
+            "autoClose": false, "eventCount": 0, "pinned": false, "archived": false,
+            "unread": false,
+        }))
+        .unwrap()
+    };
+    let others = [record("other", "d:/work/repo/")];
+    assert!(super::sessions::shares_cwd(
+        &others,
+        "self",
+        r"D:\Work\Repo"
+    ));
+    assert!(!super::sessions::shares_cwd(
+        &others,
+        "other",
+        r"D:\Work\Repo"
+    ));
+    assert!(!super::sessions::shares_cwd(
+        &others,
+        "self",
+        r"D:\Work\Repo2"
+    ));
 }

@@ -5,7 +5,6 @@ use super::NativeRunManager;
 use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
 use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::enums::ApiStatus;
-use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_accepted::NativeRunAccepted;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_started::NativeRunStarted;
@@ -37,24 +36,11 @@ fn reply<T: Serialize>(status: u16, body: &T) -> FlowReply {
 
 /// Maps a failure to its reply through the gateway's single error mapping.
 fn error_reply(error: &anyhow::Error) -> FlowReply {
-    let api = ApiError::from(error);
-    reply(
-        api.status.status(),
-        &NativeErrorBody {
-            error: api.message,
-            code: api.status.code(),
-        },
-    )
+    ApiError::from(error).into()
 }
 
 fn bad_request(message: &str) -> FlowReply {
-    reply(
-        ApiStatus::BadRequest.status(),
-        &NativeErrorBody {
-            error: message.to_string(),
-            code: ApiStatus::BadRequest.code(),
-        },
-    )
+    ApiError::new(ApiStatus::BadRequest, message).into()
 }
 
 /// The launch a body asks for. The fields only the daemon sets are dropped.

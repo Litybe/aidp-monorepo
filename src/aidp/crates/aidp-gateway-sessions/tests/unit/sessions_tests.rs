@@ -471,10 +471,10 @@ fn build_prompt_unchanged_without_context() {
         context_from: None,
         ..Default::default()
     };
-    let prompt = build_prompt(&req, "v7", &skill_generation());
+    let prompt = build_prompt(&req, "v7", "v7");
     let expected = format!(
         "/run-pipeline-{} dev-aidp PIXEL-1\nThe template and target above are final: do not ask which template or target to use.",
-        skill_generation()
+        "v7"
     );
     assert_eq!(prompt, expected);
 }
@@ -500,7 +500,7 @@ fn build_prompt_mentions_the_inputs_file() {
         inputs_file: Some(path.to_string()),
         ..Default::default()
     };
-    let prompt = build_prompt(&req, "v7", &skill_generation());
+    let prompt = build_prompt(&req, "v7", "v7");
     assert!(prompt.contains(path));
     assert!(prompt.contains("--inputs-file"));
 
@@ -510,7 +510,7 @@ fn build_prompt_mentions_the_inputs_file() {
         target: Some("PIXEL-1".to_string()),
         ..Default::default()
     };
-    let prompt_without = build_prompt(&req_without, "v7", &skill_generation());
+    let prompt_without = build_prompt(&req_without, "v7", "v7");
     assert!(!prompt_without.contains(path));
     assert!(!prompt_without.contains("--inputs-file"));
 }
@@ -2978,6 +2978,42 @@ fn the_open_ticket_filter_drops_merged_and_cancelled_tickets() {
     });
     let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
     assert_eq!(ids, ["owner/repo#4", "GH-1"]);
+}
+
+/// The in-memory shortcut of an open status knows neither the ticket filter nor the activity order.
+#[test]
+fn an_open_status_query_still_applies_the_ticket_filter_and_the_activity_order() {
+    const INSERT_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, data, created_at_ms, updated_at_ms) VALUES (?1, 's', ?2, 'github', 'task', 0, 't', '{}', 0, 0)";
+    let workspace = TempWorkspace::new("gateway-open-status-filters");
+    let manager = manager_in(&workspace);
+    for (key, status, started, active) in [
+        ("GH-1", "in-review", "2026-10-01", "2026-10-09"),
+        ("GH-2", "done", "2026-10-02", "2026-10-08"),
+        ("GH-3", "in-review", "2026-10-03", "2026-10-07"),
+    ] {
+        let mut session = sample_record();
+        session.id = key.to_string();
+        session.target = Some(key.to_string());
+        session.status = SessionStatus::Running;
+        session.started_at = started.to_string();
+        session.ended_at = None;
+        session.last_activity_at = Some(active.to_string());
+        session.origin = Origin::new("run");
+        crate::session_db::save(&manager.database, &session).unwrap();
+        lock(&manager.index).insert(key.to_string(), Arc::new(session));
+        manager
+            .database
+            .write(|transaction| Ok(transaction.execute(INSERT_TICKET, [key, status])?))
+            .unwrap();
+    }
+    let found = manager.query(&SessionQuery {
+        status: Some(SessionStatus::Running),
+        open_ticket_since: Some("2026-10-05".to_string()),
+        by_activity: true,
+        ..SessionQuery::default()
+    });
+    let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
+    assert_eq!(ids, ["GH-1", "GH-3"]);
 }
 
 #[test]

@@ -1,21 +1,20 @@
 //! The knowledge block of a pipeline stage, built when the pipeline is compiled.
 
 use crate::agent_roles::{domains_for_route, role_of};
-use crate::context::{issue_query_text, safe_issue, ticket_route};
+use crate::context::{issue_query_text, ticket_route};
 use crate::embedder::Embedder;
 use crate::error::Result;
-use crate::glossary;
-use crate::hybrid::HybridRetriever;
 use crate::manager::MemoryManager;
 use crate::models::constants::knowledge::{
-    DEMOTED_HEADING_PREFIX, HEADING_PREFIX, KNOWLEDGE_DIR, STAGE_QUERY_SEPARATOR,
+    DEMOTED_HEADING_PREFIX, HEADING_PREFIX, STAGE_QUERY_SEPARATOR,
 };
 use crate::models::context_request::ContextRequest;
 use crate::models::enums::Route;
 use crate::models::shared_embedder::SharedEmbedder;
 use crate::project::resolve_project;
 use crate::remote_embedder::remote_embedder;
-use crate::retriever::{Bm25Retriever, Retriever};
+use crate::retriever_factory::{build_retriever, install_vault_glossary};
+use crate::roots;
 use crate::store::MemoryStore;
 use aidp_core::context_provider::ContextProvider;
 use aidp_core::models::stage_context_request::StageContextRequest;
@@ -75,31 +74,19 @@ impl KnowledgeContextProvider {
     }
 
     fn ticket_mirror(&self, project_root: &Path, issue: &str) -> Option<String> {
-        let vault = self.vault_root.as_ref()?;
-        let issue = safe_issue(issue)?;
-        let repo = aidp_core::vault::repo_segment(project_root);
-        aidp_tickets::store::TicketStore::open(vault)
-            .ok()?
-            .note_text(issue, &repo)
+        roots::ticket_mirror(self.vault_root.as_ref()?, project_root, issue)
     }
 
     fn install_glossary(&self) {
         if let Some(vault) = &self.vault_root {
-            glossary::install_from_dir(&vault.join(KNOWLEDGE_DIR));
+            install_vault_glossary(vault);
         }
     }
 
     fn build(&self, store: &MemoryStore, request: &StageContextRequest) -> Result<Option<String>> {
         let project = resolve_project(None, Some(&self.gateway_dir), &request.project_root)?;
         let embedder = self.shared_embedder();
-        let retriever: Box<dyn Retriever + '_> = match embedder {
-            Some(embedder) => Box::new(HybridRetriever::new(
-                store,
-                Some(project.root.clone()),
-                embedder,
-            )),
-            None => Box::new(Bm25Retriever::new(store, Some(project.root.clone()))),
-        };
+        let retriever = build_retriever(store, Some(project.root.clone()), embedder);
         let mirror = request
             .issue
             .as_deref()

@@ -21,6 +21,19 @@ fn database_uses_wal() {
     assert_eq!(mode, "wal");
 }
 
+#[test]
+fn a_database_from_a_newer_binary_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(MemoryStore::open_in(dir.path()).unwrap());
+    Connection::open(db_path(dir.path()))
+        .unwrap()
+        .pragma_update(None, "user_version", 999)
+        .unwrap();
+    let error = MemoryStore::open_in(dir.path()).map(|_| ()).unwrap_err();
+    assert!(matches!(error, crate::error::MemoryError::Conflict(_)));
+    assert!(error.to_string().contains("upgrade aidp"));
+}
+
 const PURGED_KEY: &str = ".worktree";
 const KEPT_KEY: &str = "pixelhood";
 

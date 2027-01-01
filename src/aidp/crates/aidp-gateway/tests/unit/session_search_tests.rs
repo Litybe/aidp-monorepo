@@ -150,3 +150,15 @@ fn a_days_bound_older_than_the_calendar_keeps_every_session() {
 
     assert!(within_days("2020-01-01T00:00:00Z", Some(u32::MAX), now));
 }
+
+#[test]
+fn a_blank_title_names_the_session_by_its_prompt_then_its_target() {
+    let mut record = sample_record("s1", "   ", "done");
+    record.target = Some("#42".to_string());
+    assert_eq!(record.display_title(Some("fix it")), Some("fix it"));
+    assert_eq!(record.display_title(Some(" ")), Some("#42"));
+    assert_eq!(record.display_title(None), Some("#42"));
+    record.target = None;
+    record.template_id = None;
+    assert_eq!(record.display_title(None), None);
+}

@@ -10,6 +10,11 @@ pub const PUBLISH_BLOCK: &str = "publish";
 /// Prefix of the id of an inserted publish block reference.
 pub const PUBLISH_STEP_PREFIX: &str = "publish@";
 
+/// The id of the step a runtime id names, without the prefixes of the loops and blocks around it.
+pub fn leaf_id(rid: &str) -> &str {
+    rid.rsplit('/').next().unwrap_or(rid)
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/model_tests.rs"]
 mod tests;

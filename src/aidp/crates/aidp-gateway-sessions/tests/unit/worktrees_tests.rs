@@ -19,6 +19,7 @@ struct Rule {
 struct FakeRunner {
     rules: Vec<Rule>,
     calls: Mutex<Vec<String>>,
+    cwds: Mutex<Vec<Option<PathBuf>>>,
 }
 
 impl FakeRunner {
@@ -60,10 +61,11 @@ impl ProcessRunner for FakeRunner {
     fn output(&self, spec: &ProcessSpec) -> io::Result<Output> {
         let line = spec.args.join(" ");
         self.calls.lock().unwrap().push(line.clone());
+        self.cwds.lock().unwrap().push(spec.cwd.clone());
         let rule = self.rules.iter().find(|rule| line.contains(rule.needle));
         let toplevel = line
             .contains("--show-toplevel")
-            .then(|| spec.args[1].clone());
+            .then(|| spec.cwd.clone().unwrap_or_default().display().to_string());
         let (code, stdout) = match (rule, toplevel) {
             (Some(rule), _) => (rule.code, rule.stdout.clone()),
             (None, Some(dir)) => (0, dir),
@@ -632,4 +634,45 @@ fn release_branch_worktree_refuses_when_merged_oid_differs_from_head() {
     assert!(matches!(error, RemoveError::Dirty { .. }));
     assert_eq!(*looked_up.lock().unwrap(), vec![FEATURE_BRANCH.to_string()]);
     assert_eq!(runner.count("worktree remove"), 0);
+}
+
+#[test]
+fn create_branch_worktree_runs_git_in_the_current_directory_for_an_empty_path() {
+    let repo = tempfile::tempdir().unwrap();
+    let toplevel = repo.path().to_string_lossy().to_string();
+    let runner = FakeRunner::default().rule("--show-toplevel", 0, &toplevel);
+    let request = WorktreeCreateRequest {
+        path: String::new(),
+        branch: "feat/K-1".to_string(),
+        base: None,
+        pr: None,
+    };
+    create_branch_worktree(&runner, &request, None).unwrap();
+    let cwds = runner.cwds.lock().unwrap();
+    assert_eq!(
+        cwds[..2],
+        [Some(PathBuf::from(".")), Some(PathBuf::from("."))]
+    );
+}
+
+#[test]
+fn an_ensure_failure_keeps_its_status_on_the_api() {
+    use crate::models::enums::ApiStatus;
+    use crate::models::ApiError;
+
+    let io_error = EnsureError::Io(io::Error::other("disk"));
+    for (error, expected) in [
+        (
+            EnsureError::BranchCheckedOutElsewhere { path: nowhere() },
+            ApiStatus::Conflict,
+        ),
+        (EnsureError::InvalidKey("..".into()), ApiStatus::BadRequest),
+        (EnsureError::Git("boom".into()), ApiStatus::Upstream),
+        (io_error, ApiStatus::Io),
+    ] {
+        let message = error.to_string();
+        let api = ApiError::from(error);
+        assert_eq!(api.status, expected);
+        assert_eq!(api.message, message);
+    }
 }

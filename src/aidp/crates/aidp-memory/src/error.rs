@@ -1,4 +1,5 @@
 use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_state::migration_error::MigrationError;
 use aidp_util::unknown_variant::UnknownVariant;
 use thiserror::Error;
 
@@ -25,6 +26,19 @@ pub enum MemoryError {
 
 /// Result of every fallible call of this crate.
 pub type Result<T> = std::result::Result<T, MemoryError>;
+
+impl From<MigrationError> for MemoryError {
+    fn from(error: MigrationError) -> Self {
+        match error {
+            MigrationError::Newer { current, known } => MemoryError::Conflict(format!(
+                "the memory database is at schema version {current} but this binary knows {known}: upgrade aidp"
+            )),
+            MigrationError::Script { source, .. } | MigrationError::Database(source) => {
+                MemoryError::Database(source)
+            }
+        }
+    }
+}
 
 impl HasErrorKind for MemoryError {
     fn kind(&self) -> ErrorKind {

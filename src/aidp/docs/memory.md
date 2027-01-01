@@ -3,7 +3,8 @@
 `aidp-memory` gives pipeline stages two things: a lexical search over the project corpus (`aidp rag`)
 and a store of durable lessons (`aidp memory`). One SQLite database holds both:
 `<AIDP_GATEWAY_DIR>/memory/memory.db` (WAL, one writer connection, versioned migrations in
-`crates/aidp-memory/migrations/`, `PRAGMA user_version` = number of applied migrations). Search is
+`crates/aidp-memory/migrations/`, `PRAGMA user_version` = number of applied migrations). A database whose version is higher than the
+migrations the binary knows is refused with `upgrade aidp`. Search is
 BM25 over FTS5 plus an expansion through the graphify code graph. When a static-embedding model is
 running in the daemon (see [Embedding model](#embedding-model)), a brute-force cosine search over stored vectors
 is fused with it (hybrid retrieval); without a model, search stays BM25 only.

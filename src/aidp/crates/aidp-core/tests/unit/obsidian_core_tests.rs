@@ -95,3 +95,16 @@ fn features_index_splits_active_from_superseded_with_a_replacement_link() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A directory standing where the note should go makes the write fail on
+/// every OS, and the error names the path it could not write.
+#[test]
+fn write_if_changed_reports_a_path_it_cannot_write() {
+    let workspace = aidp_testkit::TempWorkspace::new("obsidian");
+    let blocked_note = workspace.child("note.md");
+    std::fs::create_dir_all(&blocked_note).unwrap();
+
+    let error = write_if_changed(&blocked_note, "content").unwrap_err();
+
+    assert!(error.contains("note.md"), "unexpected error: {error}");
+}

@@ -223,6 +223,20 @@ fn a_vault_copy_wins_over_the_stray_it_replaces() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn a_submodule_is_not_a_linked_worktree() {
+    let ws = tmp("linked-or-submodule");
+    let checkout = ws.path().join("checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let points_at = |admin: &str| {
+        std::fs::write(checkout.join(".git"), format!("gitdir: ../.git/{admin}\n")).unwrap();
+        is_linked_worktree(&checkout)
+    };
+
+    assert!(points_at("worktrees/w"));
+    assert!(!points_at("modules/lib"));
+}
+
 /// An isolated stage runs from `<repo>/.claude/worktrees/<name>`. A marker
 /// written under that name would be invisible to the autopilot, which looks
 #[test]

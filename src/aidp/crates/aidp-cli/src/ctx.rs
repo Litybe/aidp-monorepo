@@ -1,7 +1,9 @@
-use aidp_agents::ProviderLayout;
+use crate::models::no_vault::NoVault;
+use aidp_agents::{AgentError, ProviderLayout, ProvidersConfig};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::git::{Git, GitCli};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::vault::Vault;
 use aidp_core::Format;
 pub use aidp_util::env::SKILL_ROOT_ENV;
 pub use aidp_util::names::TEMPLATES_DIR;
@@ -134,6 +136,19 @@ impl Ctx {
         aidp_core::vault::resolve(self.vault_flag(), &self.workspace())
     }
 
+    /// [`Ctx::vault_override`], for a command that cannot work without a vault.
+    pub fn require_vault(&self) -> Result<Vault, NoVault> {
+        self.vault_override().ok_or(NoVault)
+    }
+
+    /// The providers of `~/.aidp`, the built-in defaults on a machine with no home directory.
+    pub fn providers_config(&self) -> Result<ProvidersConfig, AgentError> {
+        match &self.home {
+            Some(home) => ProvidersConfig::load(home),
+            None => Ok(ProvidersConfig::default()),
+        }
+    }
+
     /// The `--format` flag, `None` when the command keeps its own default.
     pub fn format(&self) -> Option<Format> {
         self.globals.format
@@ -168,6 +183,11 @@ impl Ctx {
         roots.push(workspace.join(PROJECT_FLOW_DIR));
         roots
     }
+}
+
+/// The vault resolved from `flag` and `workspace`, whatever `--no-vault` says.
+pub fn require_vault_at(flag: Option<&Path>, workspace: &Path) -> Result<Vault, NoVault> {
+    aidp_core::vault::resolve(flag, workspace).ok_or(NoVault)
 }
 
 /// The on-disk layout of the default provider, empty when none resolves.

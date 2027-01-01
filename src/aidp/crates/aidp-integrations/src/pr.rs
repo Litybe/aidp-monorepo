@@ -1,6 +1,7 @@
 //! PR status and merge gate read through gh; pure verdicts plus one GraphQL, compare and rules read.
 
 use crate::gh::{gh_stdout, in_dir, pr_resolve_checked, repo_slug};
+use crate::graphql_args::GraphqlArgs;
 use crate::IntegrationError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -260,13 +261,6 @@ pub mod reason {
 
 mod gh_args {
     pub const API: &str = "api";
-    pub const GRAPHQL: &str = "graphql";
-    pub const STRING_FIELD: &str = "-f";
-    pub const TYPED_FIELD: &str = "-F";
-    pub const QUERY_FIELD: &str = "query=";
-    pub const OWNER_FIELD: &str = "owner=";
-    pub const NAME_FIELD: &str = "name=";
-    pub const NUMBER_FIELD: &str = "number=";
     pub const GRAPHQL_LABEL: &str = "gh api graphql";
     pub const COMPARE_LABEL: &str = "gh api compare";
     pub const RULES_LABEL: &str = "gh api rules";
@@ -279,8 +273,6 @@ mod gh_args {
     pub const MISSING_PR_PAYLOAD: &str = "GitHub returned no pull request payload";
 }
 
-const GH_PAGINATE: &str = "--paginate";
-const GH_SLURP: &str = "--slurp";
 const PR_STATUS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number){number url title state isDraft headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision author{login} latestOpinionatedReviews(first:30){nodes{author{login} state submittedAt commit{oid}}} reviews(last:100){nodes{author{login} state submittedAt commit{oid}}} reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state targetUrl}}}}}}} reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id author{login} createdAt}}}}}}}";
 const PR_CONTEXTS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state targetUrl}}}}}}}}}}";
 const CONTEXTS_POINTER: &str =
@@ -513,23 +505,20 @@ pub struct ReviewReport {
     pub degraded: bool,
 }
 
+fn reviewer_of(review: &Value) -> Option<Reviewer> {
+    Some(Reviewer {
+        login: text(review.get(wire::AUTHOR)?, wire::LOGIN)?,
+        state: wire_enum(review, wire::STATE)?,
+        at: text(review, wire::SUBMITTED_AT),
+        commit_sha: review
+            .get(wire::COMMIT)
+            .and_then(|commit| text(commit, wire::OID)),
+    })
+}
+
 fn parse_reviewers(pr: &Value) -> Option<Vec<Reviewer>> {
     let reviews = nodes(pr, wire::LATEST_REVIEWS)?;
-    Some(
-        reviews
-            .iter()
-            .filter_map(|review| {
-                Some(Reviewer {
-                    login: text(review.get(wire::AUTHOR)?, wire::LOGIN)?,
-                    state: wire_enum(review, wire::STATE)?,
-                    at: text(review, wire::SUBMITTED_AT),
-                    commit_sha: review
-                        .get(wire::COMMIT)
-                        .and_then(|commit| text(commit, wire::OID)),
-                })
-            })
-            .collect(),
-    )
+    Some(reviews.iter().filter_map(reviewer_of).collect())
 }
 
 fn parse_requested(pr: &Value) -> Vec<String> {
@@ -560,16 +549,7 @@ pub fn review_state(pr: &Value) -> ReviewReport {
     let submitted = nodes(pr, wire::REVIEWS)
         .into_iter()
         .flatten()
-        .filter_map(|review| {
-            Some(Reviewer {
-                login: text(review.get(wire::AUTHOR)?, wire::LOGIN)?,
-                state: wire_enum(review, wire::STATE)?,
-                at: text(review, wire::SUBMITTED_AT),
-                commit_sha: review
-                    .get(wire::COMMIT)
-                    .and_then(|commit| text(commit, wire::OID)),
-            })
-        })
+        .filter_map(reviewer_of)
         .filter(|review| !matches!(review.state, ReviewState::Pending | ReviewState::Dismissed))
         .collect();
     if let Some(decision) = github_decision(pr) {
@@ -1105,26 +1085,15 @@ fn replace_contexts(data: &mut Value, pages: &Value) -> Option<()> {
 
 fn query_pages(repo: &str, number: u64, query: &str) -> Result<Value, IntegrationError> {
     let (owner, name) = split_slug(repo)?;
-    let query_arg = format!("{}{query}", gh_args::QUERY_FIELD);
-    let owner_arg = format!("{}{owner}", gh_args::OWNER_FIELD);
-    let name_arg = format!("{}{name}", gh_args::NAME_FIELD);
-    let number_arg = format!("{}{number}", gh_args::NUMBER_FIELD);
+    let args = GraphqlArgs::new(query)
+        .paginated()
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number)
+        .into_vec();
     let body = gh_stdout(
         gh_args::GRAPHQL_LABEL,
-        &[
-            gh_args::API,
-            gh_args::GRAPHQL,
-            GH_PAGINATE,
-            GH_SLURP,
-            gh_args::STRING_FIELD,
-            &query_arg,
-            gh_args::STRING_FIELD,
-            &owner_arg,
-            gh_args::STRING_FIELD,
-            &name_arg,
-            gh_args::TYPED_FIELD,
-            &number_arg,
-        ],
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     serde_json::from_str(&body).map_err(|error| IntegrationError::upstream(error.to_string()))

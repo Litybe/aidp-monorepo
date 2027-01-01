@@ -77,16 +77,29 @@ fn run_git_capture(runner: &dyn ProcessRunner, workspace: &Path, args: &[&str]) 
     ToolClient::git(runner, workspace).optional(args)
 }
 
+/// The branch checked out where `git` runs; `None` on a detached HEAD.
+pub fn current_branch(git: &ToolClient) -> Result<Option<String>, ToolError> {
+    let name = git.text(&[REV_PARSE, ABBREV_REF_FLAG, HEAD_REF])?;
+    Ok((!name.is_empty() && name != HEAD_REF).then_some(name))
+}
+
+/// The commit `HEAD` names where `git` runs.
+pub fn head_commit(git: &ToolClient) -> Result<String, ToolError> {
+    git.text(&[REV_PARSE, HEAD_REF])
+}
+
 /// Every method is one `git` run through the given runner.
 pub struct GitRunner<'a>(pub &'a dyn ProcessRunner);
 
 impl Git for GitRunner<'_> {
     fn head(&self, workspace: &Path) -> Option<String> {
-        run_git_capture(self.0, workspace, &[REV_PARSE, HEAD_REF])
+        head_commit(&ToolClient::git(self.0, workspace)).ok()
     }
 
     fn branch(&self, workspace: &Path) -> Option<String> {
-        run_git_capture(self.0, workspace, &[REV_PARSE, ABBREV_REF_FLAG, HEAD_REF])
+        current_branch(&ToolClient::git(self.0, workspace))
+            .ok()
+            .map(|name| name.unwrap_or_else(|| HEAD_REF.to_string()))
     }
 
     fn log(&self, workspace: &Path, n: usize, since: Option<&str>) -> anyhow::Result<Vec<Commit>> {

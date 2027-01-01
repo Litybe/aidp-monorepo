@@ -48,3 +48,20 @@ fn a_reply_without_json_is_invalid() {
         ));
     }
 }
+
+#[test]
+fn a_fenced_snippet_inside_a_proposal_does_not_hide_the_reply() {
+    let reply =
+        r#"voici {"proposals":[{"kind":"fact","title":"T","text":"wrap it as ```json {} ```"}]}"#;
+    let document: Value =
+        serde_json::from_str(&proposals_from_reply(reply, SESSION).unwrap()).unwrap();
+    assert_eq!(document["proposals"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_windows_path_in_the_reply_is_read() {
+    let reply = r#"voici {"proposals":[{"kind":"fact","title":"T","text":"C:\Users\a"}]}"#;
+    let document: Value =
+        serde_json::from_str(&proposals_from_reply(reply, SESSION).unwrap()).unwrap();
+    assert_eq!(document["proposals"][0]["text"], r"C:\Users\a");
+}

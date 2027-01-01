@@ -11,6 +11,17 @@ pub struct TokenTotals {
     pub cache_create: u64,
 }
 
+impl From<aidp_agents::TokenUsage> for TokenTotals {
+    fn from(usage: aidp_agents::TokenUsage) -> Self {
+        Self {
+            input: usage.input,
+            output: usage.output,
+            cache_read: usage.cache_read,
+            cache_create: usage.cache_creation,
+        }
+    }
+}
+
 impl TokenTotals {
     /// Every counter added up.
     pub fn total(&self) -> u64 {

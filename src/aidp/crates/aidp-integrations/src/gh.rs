@@ -8,11 +8,12 @@
 //! Everything is a lean projection: the `gha-fix` pipeline reads *why* a job
 //! failed, not the 40 000-line raw log.
 
+use crate::graphql_args::GraphqlArgs;
 use crate::models::constants::gh_flow as flow;
 use crate::models::constants::pr_checks::{
     CONCLUSION_NONE, CONCLUSION_PENDING, NO_CHECKS_GRACE, NO_CHECKS_REPORTED, WATCH_TIMEOUT,
 };
-use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM, GIT_NOT_FOUND, GIT_PROGRAM};
+use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM, GIT_NOT_FOUND};
 use crate::models::enums::addressed::Addressed;
 use crate::models::enums::last_by::LastBy;
 use crate::models::raw_thread_comment::RawThreadComment;
@@ -21,6 +22,7 @@ use crate::models::review_thread::ReviewThread;
 use crate::models::thread_comment::ThreadComment;
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::tool_client::ToolClient;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -287,25 +289,10 @@ pub fn repo_slug(repo: Option<&str>) -> Option<String> {
 }
 
 pub fn current_branch() -> Option<String> {
-    let program = resolve_program_for_run(GIT_PROGRAM, GIT_NOT_FOUND).ok()?;
-    let out = run_process(
-        program,
-        vec![
-            "rev-parse".to_string(),
-            "--abbrev-ref".to_string(),
-            "HEAD".to_string(),
-        ],
-    )
-    .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let b = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if b.is_empty() || b == "HEAD" {
-        None
-    } else {
-        Some(b)
-    }
+    let runner = injected_runner().unwrap_or_else(|| Arc::new(OsProcessRunner));
+    let cwd = WORKING_DIR.with(|cell| cell.borrow().clone());
+    let git = ToolClient::git(runner.as_ref(), cwd.as_deref().unwrap_or(Path::new(".")));
+    aidp_core::git::current_branch(&git).ok().flatten()
 }
 
 const PR_FIELDS: &str =
@@ -482,24 +469,13 @@ pub fn pr_review_threads_with_handed(
         .split_once('/')
         .ok_or_else(|| anyhow::anyhow!("bad repo slug {slug}"))?;
 
-    let num = number.to_string();
-    let text = gh(
-        &[
-            "api",
-            "graphql",
-            "--paginate",
-            "--slurp",
-            "-f",
-            &format!("query={THREADS_QUERY}"),
-            "-f",
-            &format!("owner={owner}"),
-            "-f",
-            &format!("name={name}"),
-            "-F",
-            &format!("number={num}"),
-        ],
-        None,
-    )?;
+    let args = GraphqlArgs::new(THREADS_QUERY)
+        .paginated()
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number)
+        .into_vec();
+    let text = gh(&args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
     let v = crate::pr::merge_graphql_pages(json_of(&text)).unwrap_or_default();
     let viewer = v
         .pointer(VIEWER_LOGIN_POINTER)

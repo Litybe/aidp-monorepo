@@ -1,5 +1,6 @@
 //! The GitHub quotas of the authenticated user, read through `gh api rate_limit`.
 
+use crate::gh_runner::GhRunner;
 use crate::models::constants::github_rate_limit::{
     GH_RATE_LIMIT_PATH, KEY_LIMIT, KEY_REMAINING, KEY_RESET, KEY_USED, MESSAGE_NO_RATE_LIMIT,
     PTR_CORE_BUCKET, PTR_GRAPHQL_BUCKET,
@@ -7,7 +8,6 @@ use crate::models::constants::github_rate_limit::{
 use crate::models::constants::squad::GH_API;
 use crate::models::github_rate_bucket::GithubRateBucket;
 use crate::models::github_rate_limit::GithubRateLimit;
-use crate::squad::GhRunner;
 use aidp_core::clock::Clock;
 use chrono::DateTime;
 use serde_json::Value;

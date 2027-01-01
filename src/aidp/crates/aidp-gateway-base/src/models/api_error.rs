@@ -1,7 +1,12 @@
 use crate::models::enums::ApiStatus;
+use crate::models::error_body::ErrorBody;
 use crate::models::ApiRefusal;
 use aidp_core::DomainError;
 use aidp_integrations::{ErrorKind, HasErrorKind, IntegrationError};
+use serde_json::Value;
+
+/// The status and JSON body of a reply, as the route modules hand it to the HTTP layer.
+pub type Reply = (u16, Value);
 
 /// A status/code/message triple recovered from a typed error chain, so a
 /// handler can map its failure to the right HTTP response without a string
@@ -10,6 +15,34 @@ use aidp_integrations::{ErrorKind, HasErrorKind, IntegrationError};
 pub struct ApiError {
     pub status: ApiStatus,
     pub message: String,
+}
+
+impl ApiError {
+    pub fn new(status: ApiStatus, message: impl ToString) -> Self {
+        ApiError {
+            status,
+            message: message.to_string(),
+        }
+    }
+
+    /// The `{error, code}` body every failed request carries.
+    pub fn body(&self) -> Value {
+        serde_json::to_value(ErrorBody {
+            error: self.message.clone(),
+            code: self.status.code(),
+        })
+        .unwrap_or(Value::Null)
+    }
+
+    pub fn reply(&self) -> Reply {
+        (self.status.status(), self.body())
+    }
+
+    /// The reply for a bare HTTP status, kept as given, with the matching `code`.
+    pub fn refused(status: u16, message: impl ToString) -> Reply {
+        let api = ApiError::new(ApiStatus::from_status(status), message);
+        (status, api.body())
+    }
 }
 
 /// Converts the first typed error of the chain to an [`ApiStatus`] through its

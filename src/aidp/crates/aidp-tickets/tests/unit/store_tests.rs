@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::Status;
+use crate::models::constants::sql::{SELECT_ARCHIVABLE, SELECT_PURGEABLE_TICKETS};
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]
 mod test_support;
@@ -235,24 +236,17 @@ fn archive_sweep_archives_only_old_finished_tickets() {
 }
 
 #[test]
-fn archive_entries_skips_unsafe_keys_and_live_statuses() {
-    let workspace = TempWorkspace::new("archive-entries");
-    let store = TicketStore::open(workspace.path()).unwrap();
-    let old = chrono::Utc::now() - chrono::Duration::days(400);
-    let mut finished = local("LOC-1", SERVICE_A);
-    finished.status = Status::Done;
-    finished.updated = old;
-    seed_exact(&store, &finished, false);
-    let mut poisoned = finished.clone();
-    poisoned.key = "../escape".to_string();
-    let mut running = local("LOC-2", SERVICE_A);
-    running.updated = old;
-
-    let moved = store
-        .archive_entries(&[poisoned, running, finished.clone(), finished])
-        .unwrap();
-
-    assert_eq!(moved, 1);
+fn the_sql_status_lists_are_the_finished_statuses() {
+    for status in Status::ALL {
+        let quoted = format!("'{}'", status.as_str());
+        for sql in [SELECT_ARCHIVABLE, SELECT_PURGEABLE_TICKETS] {
+            assert_eq!(
+                sql.contains(&quoted),
+                status.is_finished(),
+                "{quoted}: {sql}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -468,7 +462,7 @@ fn a_recorded_vault_is_accepted_in_every_spelling_of_the_same_path() {
         let database = Arc::new(StateDb::open_in(state.path()).unwrap());
         database
             .write(|transaction| {
-                crate::state_access::meta_set(transaction, "vault_root", recorded)?;
+                aidp_state::meta::meta_set(transaction, "vault_root", recorded)?;
                 Ok(())
             })
             .unwrap();
@@ -479,7 +473,7 @@ fn a_recorded_vault_is_accepted_in_every_spelling_of_the_same_path() {
     let database = Arc::new(StateDb::open_in(state.path()).unwrap());
     database
         .write(|transaction| {
-            crate::state_access::meta_set(transaction, "vault_root", r"C:\Users\me\Vault")?;
+            aidp_state::meta::meta_set(transaction, "vault_root", r"C:\Users\me\Vault")?;
             Ok(())
         })
         .unwrap();

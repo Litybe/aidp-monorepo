@@ -20,3 +20,9 @@ pub const LIST_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 pub const FOLLOW_UP_WAIT: Duration = Duration::from_secs(2);
 /// Subtype of a failed turn.
 pub const ERROR_SUBTYPE: &str = "error";
+/// Subtype of a turn that succeeded.
+pub const SUCCESS_SUBTYPE: &str = "success";
+/// Subtype of a turn the user interrupted.
+pub const INTERRUPTED_SUBTYPE: &str = "interrupted";
+/// Between a message and its detail.
+pub const MESSAGE_SEPARATOR: &str = ": ";

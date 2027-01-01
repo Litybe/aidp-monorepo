@@ -157,12 +157,7 @@ fn launch_action_round_trips_context_from() {
         template_id: "dev-aidp".to_string(),
         target: None,
         inputs: None,
-        permission_mode: None,
-        model: None,
-        effort: None,
-        provider: None,
-        max_budget_usd: None,
-        max_utilization: None,
+        options: LaunchOptions::default(),
         context_from: Some("{{ payload.sessionId }}".to_string()),
         autonomous: false,
     };
@@ -924,4 +919,47 @@ fn a_restored_run_seen_waiting_delivers_when_it_ends() {
         .filter(|event| event["type"] == EVENT_AUTOMATION_ERROR)
         .count();
     assert_eq!(delivery_failures, 1);
+}
+
+#[test]
+fn the_delivery_decision_names_why_nothing_is_sent() {
+    let hook = |kind: &str, url: &str| Delivery {
+        kind: kind.to_string(),
+        url: Some(url.to_string()),
+        on: Some(vec!["failed".to_string()]),
+    };
+    let skip = |why: &str| DeliveryDecision::Skip(why.to_string());
+
+    assert_eq!(
+        delivery_decision(None, "done"),
+        skip("no delivery configured")
+    );
+    assert_eq!(
+        delivery_decision(Some(&hook("mail", "u")), "done"),
+        skip("delivery kind \"mail\" not applicable")
+    );
+    assert_eq!(
+        delivery_decision(Some(&hook("webhook", "")), "done"),
+        skip("no delivery url configured")
+    );
+    assert_eq!(
+        delivery_decision(Some(&hook("webhook", "u")), "done"),
+        skip("outcome \"done\" not in delivery.on")
+    );
+    assert_eq!(
+        delivery_decision(Some(&hook("webhook", "u")), "failed"),
+        DeliveryDecision::Send("u")
+    );
+}
+
+#[test]
+fn a_prompt_without_a_mode_accepts_edits_and_keeps_its_flat_keys() {
+    let raw = json!({ "kind": "prompt", "projectId": "p", "prompt": "go", "maxBudgetUsd": 2 });
+    let action: Action = serde_json::from_value(raw).unwrap();
+    let Action::Prompt { options, .. } = &action else {
+        panic!("expected Action::Prompt");
+    };
+    assert_eq!(options.permission_mode(), "accept_edits");
+    assert_eq!(options.max_budget_usd, Some(2.0));
+    assert_eq!(serde_json::to_value(&action).unwrap()["maxBudgetUsd"], 2.0);
 }

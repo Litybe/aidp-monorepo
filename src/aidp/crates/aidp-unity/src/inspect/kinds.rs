@@ -107,3 +107,28 @@ pub enum PaletteMode {
     File,
     Extracted,
 }
+
+/// Image files a texture importer reads.
+pub(super) const TEXTURE_EXTS: [&str; 11] = [
+    "png", "jpg", "jpeg", "tga", "webp", "psd", "gif", "bmp", "exr", "tif", "tiff",
+];
+/// Sound files an audio importer reads.
+pub(super) const AUDIO_EXTS: [&str; 6] = ["wav", "ogg", "mp3", "aiff", "aif", "flac"];
+
+/// The build footprint category of a lower-case file extension.
+pub(super) fn category_of(ext: &str) -> &'static str {
+    match ext {
+        _ if TEXTURE_EXTS.contains(&ext) => "Textures",
+        _ if AUDIO_EXTS.contains(&ext) => "Audio",
+        "spriteatlas" => "Textures",
+        "mixer" => "Audio",
+        "prefab" => "Prefabs",
+        "unity" => "Scenes",
+        "anim" | "controller" | "overridecontroller" | "playable" => "Animations",
+        "ldtk" | "tmx" | "tsx" => "Maps",
+        "cs" | "dll" | "asmdef" | "asmref" => "Scripts",
+        "asset" | "json" | "txt" | "csv" | "xml" | "bytes" | "yaml" | "yml" => "Data",
+        "mat" | "shader" | "shadergraph" | "cginc" | "hlsl" => "Materials",
+        _ => "Other",
+    }
+}

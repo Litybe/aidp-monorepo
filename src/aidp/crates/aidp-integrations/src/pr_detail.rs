@@ -1,21 +1,25 @@
 //! Read-only GitHub access for a PR page: detail, paginated files, file diff and hunk checks.
 
 use crate::gh::{derive_review_thread, THREADS_QUERY};
+use crate::graphql_args::GraphqlArgs;
 use crate::models::comment_point::CommentPoint;
+use crate::models::enums::comment_kind::CommentKind;
+use crate::models::global_comment::GlobalComment;
 use crate::models::pr_commit::PrCommit;
 use crate::models::pr_detail::PrDetail;
 use crate::models::pr_file::PrFile;
 use crate::models::pr_files_page::PrFilesPage;
 use crate::models::pr_review_summary::PrReviewSummary;
-use crate::models::rest_comment_page::RestCommentPage;
-use crate::models::rest_comment_user::RestCommentUser;
+use crate::models::raw_comment::RawComment;
+use crate::models::raw_user::RawUser;
 use crate::models::review_thread::ReviewThread;
 use crate::points::split_points;
 use crate::pr::{merge_graphql_pages, pr_status, PrStatus, ReviewState};
-use crate::pr_comments::parse_comments;
-use crate::pr_writes::{run_gh, strings};
+use crate::pr_comments::{attach_ids, convert};
+use crate::pr_writes::run_gh;
 use crate::squad::is_bot;
 use crate::IntegrationError;
+use aidp_core::hunk_header;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
@@ -40,17 +44,9 @@ query($owner:String!,$name:String!,$number:Int!,$cursor:String){
 }"#;
 
 const GH_API: &str = "api";
-const GRAPHQL: &str = "graphql";
-const PAGINATE_FLAG: &str = "--paginate";
-const SLURP_FLAG: &str = "--slurp";
-const FIELD_FLAG: &str = "-f";
-const TYPED_FIELD_FLAG: &str = "-F";
 const HEADER_FLAG: &str = "-H";
 const DIFF_ACCEPT: &str = "Accept: application/vnd.github.v3.diff";
 const DIFF_HEADER_PREFIX: &str = "diff --git ";
-const HUNK_PREFIX: &str = "@@ -";
-const HUNK_END: &str = " @@";
-const HUNK_RIGHT_SEPARATOR: &str = " +";
 const ADDED: char = '+';
 const REMOVED: char = '-';
 const NO_NEWLINE_MARKER: char = '\\';
@@ -58,7 +54,6 @@ const MAX_PATCH_BYTES: usize = 1024 * 1024;
 const MAX_COMMENT_PAGES: usize = 50;
 const MAX_FILES_PER_PAGE: u32 = 100;
 const FIRST_PAGE: u32 = 1;
-const EMPTY_PAGES: &str = "[]";
 const BAD_SLUG: &str = "repository slug (expected owner/name)";
 const NO_PR: &str = "pull request";
 const FILE_NOT_IN_DIFF: &str = "file in the pull request diff";
@@ -138,23 +133,14 @@ fn graphql_page(
     cursor: Option<&str>,
 ) -> Result<Value, IntegrationError> {
     let (owner, name) = split_slug(repo)?;
-    let mut args = vec![
-        GH_API.to_string(),
-        GRAPHQL.to_string(),
-        FIELD_FLAG.to_string(),
-        format!("query={DETAIL_QUERY}"),
-        FIELD_FLAG.to_string(),
-        format!("owner={owner}"),
-        FIELD_FLAG.to_string(),
-        format!("name={name}"),
-        TYPED_FIELD_FLAG.to_string(),
-        format!("number={number}"),
-    ];
+    let mut args = GraphqlArgs::new(DETAIL_QUERY)
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number);
     if let Some(after) = cursor {
-        args.push(FIELD_FLAG.to_string());
-        args.push(format!("cursor={after}"));
+        args = args.string("cursor", after);
     }
-    let body: Value = serde_json::from_str(&run_gh(runner, args)?).map_err(upstream)?;
+    let body: Value = serde_json::from_str(&run_gh(runner, args.into_vec())?).map_err(upstream)?;
     match body.get(wire::DATA) {
         Some(data) if !data.is_null() => Ok(data.clone()),
         _ => Err(upstream(
@@ -187,21 +173,12 @@ fn all_thread_nodes(
     number: u64,
 ) -> Result<Value, IntegrationError> {
     let (owner, name) = split_slug(repo)?;
-    let args = [
-        GH_API,
-        GRAPHQL,
-        PAGINATE_FLAG,
-        SLURP_FLAG,
-        FIELD_FLAG,
-        &format!("query={THREADS_QUERY}"),
-        FIELD_FLAG,
-        &format!("owner={owner}"),
-        FIELD_FLAG,
-        &format!("name={name}"),
-        TYPED_FIELD_FLAG,
-        &format!("number={number}"),
-    ];
-    let reply = run_gh(runner, strings(&args))?;
+    let args = GraphqlArgs::new(THREADS_QUERY)
+        .paginated()
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number);
+    let reply = run_gh(runner, args.into_vec())?;
     merge_graphql_pages(serde_json::from_str(&reply).map_err(upstream)?)
         .and_then(|data| data.pointer(THREAD_NODES_POINTER).cloned())
         .ok_or_else(|| upstream(NO_PR))
@@ -270,13 +247,11 @@ fn review_points(id: Option<u64>, body: &str) -> Vec<CommentPoint> {
     if body.trim().is_empty() {
         return Vec::new();
     }
-    split_points(body)
-        .into_iter()
-        .map(|point| CommentPoint {
-            id: id.map(|review_id| format!("{review_id}#{}", point.index)),
-            ..point
-        })
-        .collect()
+    let points = split_points(body);
+    match id {
+        Some(review_id) => attach_ids(review_id, points),
+        None => points,
+    }
 }
 
 fn reviews_of(pr: &Value, bot_authors: &[String]) -> Vec<PrReviewSummary> {
@@ -304,24 +279,23 @@ fn reviews_of(pr: &Value, bot_authors: &[String]) -> Vec<PrReviewSummary> {
         .collect()
 }
 
-/// Rebuilds the REST page shape so the existing comment parser can be reused.
-fn rest_pages(nodes: &[Value]) -> String {
-    let comments: Vec<RestCommentPage> = nodes
+fn comments_of(nodes: &[Value], bot_authors: &[String]) -> Vec<GlobalComment> {
+    let raw = nodes
         .iter()
-        .map(|node| RestCommentPage {
+        .map(|node| RawComment {
             id: node
                 .get(wire::DATABASE_ID)
                 .and_then(Value::as_u64)
                 .unwrap_or_default(),
-            user: RestCommentUser {
+            user: Some(RawUser {
                 login: login_of(node),
-            },
-            body: text(node, wire::BODY).unwrap_or_default(),
+            }),
+            body: text(node, wire::BODY),
             html_url: text(node, wire::URL).unwrap_or_default(),
             created_at: text(node, wire::CREATED_AT).unwrap_or_default(),
         })
         .collect();
-    serde_json::to_string(&[comments]).unwrap_or_else(|_| EMPTY_PAGES.to_string())
+    convert(raw, CommentKind::Conversation, bot_authors)
 }
 
 fn requested_of(pr: &Value) -> Vec<String> {
@@ -353,13 +327,12 @@ fn assemble(
     bot_authors: &[String],
 ) -> Result<PrDetail, IntegrationError> {
     let pr = data.pointer(PR_POINTER).unwrap_or(&Value::Null);
-    let comments = parse_comments(&rest_pages(&comment_nodes(data)), EMPTY_PAGES, bot_authors)?;
     Ok(PrDetail {
         status,
         description: text(pr, wire::BODY).unwrap_or_default(),
         commits: commits_of(pr),
         reviews: reviews_of(pr, bot_authors),
-        comments,
+        comments: comments_of(&comment_nodes(data), bot_authors),
         threads: threads_of(data),
         requested_reviewers: requested_of(pr),
     })
@@ -473,11 +446,11 @@ pub fn pr_file_diff(
 }
 
 fn hunk_starts(line: &str) -> Option<(u64, u64)> {
-    let header = line.strip_prefix(HUNK_PREFIX)?;
-    let ranges = header.split(HUNK_END).next()?;
-    let (left, right) = ranges.split_once(HUNK_RIGHT_SEPARATOR)?;
-    let start = |range: &str| range.split(',').next()?.parse().ok();
-    Some((start(left)?, start(right)?))
+    let (left, right) = hunk_header::ranges(line)?;
+    Some((
+        hunk_header::range_start(left)?,
+        hunk_header::range_start(right)?,
+    ))
 }
 
 /// For each hunk, the line numbers that exist on `side`.

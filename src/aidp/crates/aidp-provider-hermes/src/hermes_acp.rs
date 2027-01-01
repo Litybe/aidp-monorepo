@@ -3,24 +3,28 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use aidp_agents::models::constants::child_process::{INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE};
+use aidp_agents::models::constants::child_process::NO_STDOUT_MESSAGE;
 use aidp_agents::models::constants::mcp::HUB_SERVER_NAME;
 use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentSpec,
-    ExitReason, McpConfiguration, McpTransport, PermissionMode, TokenUsage,
+    ExitReason, McpConfiguration, McpServerConfig, McpTransport, PermissionMode, TokenUsage,
 };
 use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_denied_mcp_note};
 use aidp_provider_stdio::models::constants::child_process::{
-    EXIT_GRACE, INTERRUPTED_RESULT, PUMP_POLL,
+    ERROR_SUBTYPE, EXIT_GRACE, INTERRUPTED_RESULT, INTERRUPTED_SUBTYPE,
 };
-use aidp_provider_stdio::streams::{collect_stderr_lines, join_within, read_lines};
+use aidp_provider_stdio::streams::{
+    closed_input, collect_stderr_lines, join_within, read_lines, read_until_end,
+};
+use aidp_provider_stdio::turn_events::with_detail;
 use aidp_provider_stdio::ExitSignal;
 use aidp_util::sync::{lock, recover, try_lock};
 use serde::Serialize;
@@ -30,33 +34,30 @@ use crate::hermes_acp_events::{
     model_of, resolve_model, review_events, strip_provider, turn_ended,
 };
 use crate::hermes_config::{mcp_variables, read_config};
+use crate::lenient::read;
 use crate::models::acp_env_variable::AcpEnvVariable;
 use crate::models::acp_mcp_server::AcpMcpServer;
+use crate::models::acp_session_result::AcpSessionResult;
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, ACP_HTTP_TRANSPORT, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL,
-    CLIENT_NAME, CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION,
-    KEY_CONFIG_OPTIONS, METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE,
-    METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
-    METHOD_SET_CONFIG, MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV,
+    CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, METHOD_CANCEL, METHOD_INITIALIZE,
+    METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW,
+    METHOD_SESSION_PROMPT, METHOD_SET_CONFIG, MODEL_OPTION_ID, REVIEW_ID_PREFIX, YOLO_ENV,
     YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, HERMES_EFFORTS};
 use crate::models::constants::hermes_messages::{
-    ACP_EXITED_MESSAGE, ACP_MODEL_MISMATCH_HEAD, ACP_MODEL_MISMATCH_MIDDLE,
-    ACP_MODEL_MISMATCH_TAIL, ACP_MODEL_REPLACED_HEAD, ACP_MODEL_REPLACED_MIDDLE,
-    ACP_NO_SESSION_MESSAGE, ACP_REQUEST_FAILED_PREFIX, ACP_UNKNOWN_QUESTION_MESSAGE,
-    EXIT_MESSAGE_PREFIX, IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, NO_EXIT_CODE_MESSAGE,
-    STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE, UNLISTED_CHOICE_MESSAGE,
+    ACP_EXITED_MESSAGE, ACP_NO_SESSION_MESSAGE, ACP_REQUEST_FAILED_PREFIX,
+    ACP_UNKNOWN_QUESTION_MESSAGE, EXIT_MESSAGE_PREFIX, IMAGES_UNSUPPORTED_MESSAGE,
+    INACTIVITY_MESSAGE, NO_EXIT_CODE_MESSAGE, STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE,
+    TURN_RUNNING_MESSAGE, UNLISTED_CHOICE_MESSAGE,
 };
-use crate::models::constants::hermes_stream::{ERROR_SUBTYPE, INTERRUPTED_SUBTYPE};
 use crate::models::enums::{AcpAgentRequest, AcpPromptBlock};
 use crate::models::{
-    AcpCancelParams, AcpClientCapabilities, AcpClientInfo, AcpConfigParams,
-    AcpElicitationCapabilities, AcpErrorResponse, AcpFormElicitationCapabilities,
-    AcpFsCapabilities, AcpInitializeParams, AcpLoadSessionParams, AcpNewSessionParams,
-    AcpNotification, AcpPromptParams, AcpRequest, HermesAcpControl, HermesAcpPumpGuard,
-    HermesAcpSession, HermesAcpState, HermesProvider,
+    AcpCancelParams, AcpConfigParams, AcpErrorResponse, AcpInitializeParams, AcpLoadSessionParams,
+    AcpNewSessionParams, AcpNotification, AcpPromptParams, AcpRequest, HermesAcpControl,
+    HermesAcpPumpGuard, HermesAcpSession, HermesAcpState, HermesProvider,
 };
 
 /// The MCP servers the host gave the session, as ACP `mcpServers`.
@@ -68,6 +69,16 @@ fn hub_servers(spec: &AgentSpec) -> Result<Vec<AcpMcpServer>, AgentError> {
         std::env::var(name).ok().filter(|value| !value.is_empty())
     });
     acp_servers(configuration, &shared)
+}
+
+fn required<'a>(
+    value: Option<&'a str>,
+    server: &McpServerConfig,
+    field: &str,
+) -> Result<&'a str, AgentError> {
+    value
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AgentError::Config(format!("MCP server `{}` has no {field}", server.name)))
 }
 
 /// `shared` goes to the hub alone: a server plugged in directly only gets its own variables.
@@ -98,7 +109,7 @@ fn acp_servers(
                     command: None,
                     args: None,
                     env: None,
-                    url: Some(expand(server.url.as_deref().unwrap_or_default())?),
+                    url: Some(expand(required(server.url.as_deref(), server, "url")?)?),
                     headers: Some(variables(&server.headers)?),
                 });
             }
@@ -117,7 +128,11 @@ fn acp_servers(
             Ok(AcpMcpServer {
                 transport: None,
                 name: server.name.clone(),
-                command: Some(expand(server.command.as_deref().unwrap_or_default())?),
+                command: Some(expand(required(
+                    server.command.as_deref(),
+                    server,
+                    "command",
+                )?)?),
                 args: Some(
                     server
                         .args
@@ -131,13 +146,6 @@ fn acp_servers(
             })
         })
         .collect()
-}
-
-fn closed_input() -> AgentError {
-    AgentError::Io(std::io::Error::new(
-        std::io::ErrorKind::BrokenPipe,
-        INPUT_CLOSED_MESSAGE,
-    ))
 }
 
 /// Allocates the id of a request and records it, under the caller's lock.
@@ -154,82 +162,80 @@ fn register<P: Serialize>(
 }
 
 fn to_frame<T: Serialize>(frame: &T) -> Result<Value, AgentError> {
-    serde_json::to_value(frame).map_err(|error| AgentError::Config(error.to_string()))
+    Ok(serde_json::to_value(frame).map_err(std::io::Error::from)?)
 }
 
-impl HermesProvider {
-    /// Starts the session on `hermes acp`: spawns it and returns; the session opens in the background.
-    pub(crate) fn start_acp(
-        &self,
-        spec: AgentSpec,
-        program: PathBuf,
-        mut env: BTreeMap<String, String>,
-        secrets: Vec<String>,
-    ) -> Result<AgentHandle, AgentError> {
-        let ask_permissions = !spec.headless
-            && !matches!(
-                spec.permission_mode,
-                PermissionMode::Bypass | PermissionMode::DontAsk
-            );
-        if !ask_permissions {
-            env.insert(YOLO_ENV.to_string(), YOLO_ENV_VALUE.to_string());
-        }
-        let process = process_spec(
-            &program,
-            vec![ACP_COMMAND.to_string()],
-            &spec.work_dir,
-            &env,
-            &spec.env_remove,
+/// Starts the session on `hermes acp`: spawns it and returns; the session opens in the background.
+pub(crate) fn start_acp(
+    provider: &HermesProvider,
+    spec: AgentSpec,
+    program: PathBuf,
+    mut env: BTreeMap<String, String>,
+    secrets: Vec<String>,
+) -> Result<AgentHandle, AgentError> {
+    let ask_permissions = !spec.headless
+        && !matches!(
+            spec.permission_mode,
+            PermissionMode::Bypass | PermissionMode::DontAsk
         );
-        let mut child = self.runner.spawn(&process)?;
-        let (events, receiver) = mpsc::channel();
-        let review_events_out = events.clone();
-        let review_secrets = secrets.clone();
-        let mut review_count = 0u32;
-        let stderr = child.take_stderr().map(|stderr| {
-            collect_stderr_lines(stderr, secrets.clone(), STDERR_LOG_MESSAGE, move |line| {
-                review_count += 1;
-                let id = format!("{REVIEW_ID_PREFIX}{review_count}");
-                for event in review_events(line, &id) {
-                    let _ = review_events_out.send(redact_event(&review_secrets, event));
-                }
-            })
-        });
-        let (Some(stdout), Some(stdin)) = (child.take_stdout(), child.take_stdin()) else {
-            let _ = child.kill();
-            return Err(AgentError::Spawn(NO_STDOUT_MESSAGE.to_string()));
-        };
-        let session = Arc::new(HermesAcpSession {
-            spec,
-            events,
-            writer: Mutex::new(Some(stdin)),
-            child: Mutex::new(Some(child)),
-            state: Mutex::new(HermesAcpState::new()),
-            changed: Condvar::new(),
-            exit: ExitSignal::default(),
-            secrets,
-            state_db: crate::hermes_cost::state_db_path(|name| {
-                env.get(name).cloned().or_else(|| std::env::var(name).ok())
-            }),
-            prices: self.entry.prices.clone(),
-            billed: Mutex::default(),
-            loaded_cost: Mutex::default(),
-            startup_timeout: self.startup_timeout,
-            inactivity_timeout: self.inactivity_timeout,
-        });
-        lock(&session.state).translator.ask_permissions = ask_permissions;
-        let (sender, lines) = mpsc::channel();
-        read_lines(stdout, sender);
-        let pumped = session.clone();
-        thread::spawn(move || pump(&pumped, &lines, stderr));
-        let handshaken = session.clone();
-        let fixed_args = self.entry.args.clone();
-        thread::spawn(move || handshaken.handshake(&fixed_args));
-        Ok(AgentHandle::new(
-            receiver,
-            Box::new(HermesAcpControl { session }),
-        ))
+    if !ask_permissions {
+        env.insert(YOLO_ENV.to_string(), YOLO_ENV_VALUE.to_string());
     }
+    let process = process_spec(
+        &program,
+        vec![ACP_COMMAND.to_string()],
+        &spec.work_dir,
+        &env,
+        &spec.env_remove,
+    );
+    let mut child = provider.runner.spawn(&process)?;
+    let (events, receiver) = mpsc::channel();
+    let review_events_out = events.clone();
+    let review_secrets = secrets.clone();
+    let mut review_count = 0u32;
+    let stderr = child.take_stderr().map(|stderr| {
+        collect_stderr_lines(stderr, secrets.clone(), STDERR_LOG_MESSAGE, move |line| {
+            review_count += 1;
+            let id = format!("{REVIEW_ID_PREFIX}{review_count}");
+            for event in review_events(line, &id) {
+                let _ = review_events_out.send(redact_event(&review_secrets, event));
+            }
+        })
+    });
+    let (Some(stdout), Some(stdin)) = (child.take_stdout(), child.take_stdin()) else {
+        let _ = child.kill();
+        return Err(AgentError::Spawn(NO_STDOUT_MESSAGE.to_string()));
+    };
+    let session = Arc::new(HermesAcpSession {
+        spec,
+        events,
+        writer: Mutex::new(Some(stdin)),
+        child: Mutex::new(Some(child)),
+        state: Mutex::new(HermesAcpState::new()),
+        changed: Condvar::new(),
+        exit: ExitSignal::default(),
+        secrets,
+        state_db: crate::hermes_cost::state_db_path(|name| {
+            env.get(name).cloned().or_else(|| std::env::var(name).ok())
+        }),
+        prices: provider.entry.prices.clone(),
+        billed: Mutex::default(),
+        loaded_cost: Mutex::default(),
+        startup_timeout: provider.startup_timeout,
+        inactivity_timeout: provider.inactivity_timeout,
+    });
+    lock(&session.state).translator.ask_permissions = ask_permissions;
+    let (sender, lines) = mpsc::channel();
+    read_lines(stdout, sender);
+    let pumped = session.clone();
+    thread::spawn(move || pump(&pumped, &lines, stderr));
+    let handshaken = session.clone();
+    let fixed_args = provider.entry.args.clone();
+    thread::spawn(move || handshaken.handshake(&fixed_args));
+    Ok(AgentHandle::new(
+        receiver,
+        Box::new(HermesAcpControl { session }),
+    ))
 }
 
 impl HermesAcpSession {
@@ -443,8 +449,8 @@ impl HermesAcpSession {
             let mut state = lock(&self.state);
             state.ready = true;
             if let Some(event) = Self::take_drift(&mut state) {
-                self.forward(event);
                 drop(state);
+                self.forward(event);
                 self.kill_child();
                 return;
             }
@@ -517,27 +523,7 @@ impl HermesAcpSession {
     fn open(&self, fixed_args: &[String]) -> Result<(), AgentError> {
         let cwd = self.spec.work_dir.to_string_lossy().into_owned();
         let deadline = Instant::now() + self.startup_timeout;
-        let initialized = self.call(
-            METHOD_INITIALIZE,
-            AcpInitializeParams {
-                protocol_version: PROTOCOL_VERSION,
-                client_capabilities: AcpClientCapabilities {
-                    fs: AcpFsCapabilities {
-                        read_text_file: false,
-                        write_text_file: false,
-                    },
-                    terminal: false,
-                    elicitation: AcpElicitationCapabilities {
-                        form: AcpFormElicitationCapabilities {},
-                    },
-                },
-                client_info: AcpClientInfo {
-                    name: CLIENT_NAME,
-                    version: CLIENT_VERSION,
-                },
-            },
-            deadline,
-        )?;
+        let initialized = self.call(METHOD_INITIALIZE, AcpInitializeParams::aidp(), deadline)?;
         lock(&self.state).image_prompts = initialized
             .pointer("/result/agentCapabilities/promptCapabilities/image")
             .and_then(Value::as_bool)
@@ -631,7 +617,7 @@ impl HermesAcpSession {
             );
         let resolution = resolve_model(&choices, provider, bare_request, &HERMES_EFFORTS);
         let reply = self.set_config(MODEL_OPTION_ID, resolution.value.clone(), deadline)?;
-        let actual = model_of(&reply["result"][KEY_CONFIG_OPTIONS])
+        let actual = model_of(&read::<AcpSessionResult>(&reply["result"]).config_options)
             .or_else(|| lock(&self.state).translator.model().map(str::to_string));
         let accepted = vec![strip_provider(&resolution.value), resolution.bare];
         if actual
@@ -644,7 +630,7 @@ impl HermesAcpSession {
             return Ok(resolution.effort);
         }
         Err(AgentError::Config(format!(
-            "{ACP_MODEL_MISMATCH_HEAD}{}{ACP_MODEL_MISMATCH_MIDDLE}{requested}{ACP_MODEL_MISMATCH_TAIL}",
+            "Hermes runs the model `{}` instead of the requested `{requested}`: the provider or model is unknown to it",
             actual.unwrap_or_default()
         )))
     }
@@ -659,8 +645,7 @@ impl HermesAcpSession {
         state.failed = true;
         state.queued = None;
         state.translator.abandon_prompt();
-        let message =
-            format!("{ACP_MODEL_REPLACED_HEAD}{requested}{ACP_MODEL_REPLACED_MIDDLE}{actual}");
+        let message = format!("Hermes replaced model {requested} with {actual}");
         Some(turn_ended(true, ERROR_SUBTYPE, message, None))
     }
 
@@ -695,9 +680,6 @@ impl HermesAcpSession {
             }
             let mut events = state.translator.translate_incoming(frame);
             let session_id = state.translator.session_id().map(str::to_string);
-            for event in &mut events {
-                self.price_turn(event, session_id.as_deref());
-            }
             if state.handshaking {
                 if let Some(rank) = events
                     .iter()
@@ -706,11 +688,22 @@ impl HermesAcpSession {
                     state.held_start = Some(events.remove(rank));
                 }
             }
+            let mut drift = Self::take_drift(&mut state);
+            let ends_turn = events
+                .iter()
+                .chain(&drift)
+                .any(|event| matches!(event, AgentEvent::TurnEnded { .. }));
+            if ends_turn {
+                drop(state);
+                for event in events.iter_mut().chain(&mut drift) {
+                    self.price_turn(event, session_id.as_deref());
+                }
+                state = lock(&self.state);
+            }
             for event in events {
                 self.forward(event);
             }
-            if let Some(mut event) = Self::take_drift(&mut state) {
-                self.price_turn(&mut event, session_id.as_deref());
+            if let Some(event) = drift {
                 self.forward(event);
                 drifted = true;
             }
@@ -833,10 +826,7 @@ fn exit_message(code: Option<i32>, stderr_tail: &str) -> String {
         Some(code) => format!("{EXIT_MESSAGE_PREFIX} {code}"),
         None => NO_EXIT_CODE_MESSAGE.to_string(),
     };
-    match stderr_tail.trim() {
-        "" => head,
-        tail => format!("{head}: {tail}"),
-    }
+    with_detail(head, stderr_tail)
 }
 
 fn pump(
@@ -848,32 +838,22 @@ fn pump(
         session: session.clone(),
         armed: true,
     };
-    read_until_end(session, lines);
+    read_until_end(
+        lines,
+        || session.child_exited(),
+        |line, _| {
+            match line {
+                Some(bytes) => session.handle_line(bytes),
+                None => {
+                    session.check_inactivity();
+                    session.check_close_deadline();
+                }
+            }
+            ControlFlow::<()>::Continue(())
+        },
+    );
     guard.armed = false;
     session.finish(stderr, false);
-}
-
-fn read_until_end(session: &Arc<HermesAcpSession>, lines: &Receiver<Vec<u8>>) {
-    let mut exited_at: Option<Instant> = None;
-    loop {
-        match lines.recv_timeout(PUMP_POLL) {
-            Ok(bytes) => session.handle_line(&bytes),
-            Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {
-                if session.child_exited() {
-                    let since = *exited_at.get_or_insert_with(Instant::now);
-                    if since.elapsed() >= EXIT_GRACE {
-                        while let Ok(bytes) = lines.try_recv() {
-                            session.handle_line(&bytes);
-                        }
-                        break;
-                    }
-                }
-                session.check_inactivity();
-                session.check_close_deadline();
-            }
-        }
-    }
 }
 
 impl AgentControl for HermesAcpControl {
@@ -931,14 +911,7 @@ impl AgentControl for HermesAcpControl {
     }
 
     fn wait(&self) -> Result<ExitReason, AgentError> {
-        let exit = &self.session.exit;
-        let mut reason = lock(&exit.reason);
-        loop {
-            if let Some(reason) = *reason {
-                return Ok(reason);
-            }
-            reason = recover(exit.ended.wait(reason));
-        }
+        Ok(self.session.exit.wait())
     }
 
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {

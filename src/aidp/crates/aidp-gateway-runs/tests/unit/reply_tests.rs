@@ -223,13 +223,6 @@ fn unescaped_windows_paths_are_escaped_and_read() {
     assert_eq!(value["outputs"]["a"], WINDOWS_PATH);
 }
 
-/// A valid escape is left alone.
-#[test]
-fn valid_escapes_are_kept() {
-    let text = r#"{"a":"x\ny\\z"}"#;
-    assert_eq!(escape_stray_backslashes(text), text);
-}
-
 /// `\f` and `\t` in a Windows output path decode to control characters; the file on disk is still found.
 #[cfg(windows)]
 #[test]

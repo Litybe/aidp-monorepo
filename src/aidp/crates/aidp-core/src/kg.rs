@@ -315,7 +315,8 @@ pub fn ensure_with(
         excludes.extend(derive_cache_excludes(workspace_root, v));
     }
 
-    match settings.refresh {
+    let invalid = invalid_globs(&settings.include, &excludes);
+    let mut state = match settings.refresh {
         Refresh::Never => {
             if cache_present && graph_is_usable(&graph_json) {
                 KnowledgeGraphState {
@@ -378,7 +379,12 @@ pub fn ensure_with(
             runner,
             GRAPHIFY_BUILD_TIMEOUT,
         ),
+    };
+    if !invalid.is_empty() {
+        let reasons: Vec<String> = state.reason.into_iter().chain(invalid).collect();
+        state.reason = Some(reasons.join("; "));
     }
+    state
 }
 
 /// Which graphify binary to spawn. `Ok(None)` = not found on PATH (the
@@ -606,9 +612,19 @@ fn path_is_excluded(
 
 /// Compiles each pattern once; an invalid pattern becomes `None` and never matches.
 fn compile_globs(patterns: &[String]) -> Vec<Option<glob::Pattern>> {
-    patterns
-        .iter()
-        .map(|p| glob::Pattern::new(p).ok())
+    crate::globs::compile_globs(patterns)
+        .into_iter()
+        .map(Result::ok)
+        .collect()
+}
+
+/// One message per include or exclude pattern that will never match.
+fn invalid_globs(includes: &[String], excludes: &[String]) -> Vec<String> {
+    [includes, excludes]
+        .into_iter()
+        .flat_map(crate::globs::compile_globs)
+        .filter_map(Result::err)
+        .map(|invalid| format!("invalid knowledge_graph glob {invalid}"))
         .collect()
 }
 

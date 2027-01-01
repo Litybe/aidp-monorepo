@@ -85,6 +85,16 @@ struct TermStream {
     subs: Vec<SyncSender<TermChunk>>,
 }
 
+/// The size a PTY is given: 2 to 500 columns, 1 to 200 rows.
+fn clamp_size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        cols: cols.clamp(2, 500),
+        rows: rows.clamp(1, 200),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
 impl TermStream {
     fn push(&mut self, chunk: &[u8]) {
         for &byte in chunk {
@@ -142,14 +152,9 @@ impl TerminalManager {
     /// Spawns a new daemon-hosted PTY and begins capturing its output into the scrollback ring.
     pub fn start(&self, req: StartTerminalRequest) -> anyhow::Result<TerminalInfo> {
         anyhow::ensure!(!req.program.trim().is_empty(), "program is required");
-        let cols = req.cols.unwrap_or(100).clamp(2, 500);
-        let rows = req.rows.unwrap_or(30).clamp(1, 200);
-        let pair = native_pty_system().openpty(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        let size = clamp_size(req.cols.unwrap_or(100), req.rows.unwrap_or(30));
+        let PtySize { cols, rows, .. } = size;
+        let pair = native_pty_system().openpty(size)?;
         let mut cmd = CommandBuilder::new(req.program.trim());
         cmd.args(&req.args);
         if !req.cwd.trim().is_empty() && Path::new(&req.cwd).is_dir() {
@@ -253,16 +258,9 @@ impl TerminalManager {
             .get(id)
             .cloned()
             .ok_or("terminal not found")?;
-        let cols = cols.clamp(2, 500);
-        let rows = rows.clamp(1, 200);
-        lock(&e.master)
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|_| "resize failed")?;
+        let size = clamp_size(cols, rows);
+        let PtySize { cols, rows, .. } = size;
+        lock(&e.master).resize(size).map_err(|_| "resize failed")?;
         let mut info = lock(&e.info);
         info.cols = cols;
         info.rows = rows;

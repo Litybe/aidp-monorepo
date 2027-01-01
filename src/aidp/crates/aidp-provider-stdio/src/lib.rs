@@ -3,11 +3,14 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+pub mod cli_provider;
 mod dialect;
 pub mod launch;
+mod messages;
 pub mod models;
 pub mod program;
 pub mod streams;
+pub mod turn_events;
 mod turns;
 
 pub use dialect::{StdioDialect, TurnTranslator};

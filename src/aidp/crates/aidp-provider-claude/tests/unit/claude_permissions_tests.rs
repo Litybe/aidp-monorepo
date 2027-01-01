@@ -1,5 +1,4 @@
 use super::*;
-use crate::models::constants::claude_stream::{FIELD_INPUT, FIELD_REQUEST, FIELD_REQUEST_ID};
 use crate::models::constants::{claude_permissions, claude_profile, launch_policy};
 use aidp_agents::models::constants::launch_policy::{
     HEADLESS_DENIAL_GUIDANCE, HEADLESS_DENIED_COMMANDS,
@@ -104,7 +103,7 @@ fn question_sessions_relay_prompts_in_every_mode() {
         let args = claude_session_args(&spec).unwrap();
         assert_eq!(
             flag_value(&args, PERMISSION_MODE_FLAG),
-            Some(claude_mode_flag(mode))
+            Some(mode.legacy_wire_str())
         );
         assert_eq!(
             flag_value(&args, claude_permissions::PROMPT_TOOL_FLAG),
@@ -153,6 +152,32 @@ fn restrictions_preserve_existing_denies_and_disable_ambient_mcp() {
     }
 }
 
+/// A push launch with an allow list names every allow rule under one flag, each once.
+#[test]
+fn allow_rules_are_emitted_under_one_flag() {
+    let spec = AgentSpec {
+        autonomous: true,
+        allowed_push_branch: Some("fix/pr-7".to_string()),
+        allowed_tools: vec!["Read".to_string()],
+        ..Default::default()
+    };
+    let args = restricted_claude_args(&spec).unwrap();
+    let flag = args
+        .iter()
+        .position(|argument| argument == "--allowedTools")
+        .unwrap();
+    assert_eq!(
+        args[flag..],
+        [
+            "--allowedTools",
+            "Bash(git push)",
+            "Bash(git push origin fix/pr-7)",
+            "Bash(git push origin HEAD:fix/pr-7)",
+            "Read",
+        ]
+    );
+}
+
 #[test]
 fn permission_pattern_injection_is_rejected_before_launch() {
     let spec = AgentSpec {
@@ -167,7 +192,7 @@ fn permission_pattern_injection_is_rejected_before_launch() {
 #[test]
 fn permission_control_preserves_original_tool_input_and_rejects_stale_ids() {
     let request: Value = serde_json::from_str(REQUEST).unwrap();
-    let input = request[FIELD_REQUEST][FIELD_INPUT].clone();
+    let input = request["request"]["input"].clone();
     let writer = RecordingWriter::default();
     let permissions: PermissionCell = Arc::new(Mutex::new(BTreeMap::from([(
         REQUEST_ID.to_string(),
@@ -177,7 +202,7 @@ fn permission_control_preserves_original_tool_input_and_rejects_stale_ids() {
         child: Arc::new(Mutex::new(None)),
         stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
         cancelled: Arc::new(AtomicBool::new(false)),
-        exit: Arc::new(ExitSignal::new()),
+        exit: Arc::default(),
         permissions: permissions.clone(),
         questions: Arc::default(),
     };
@@ -191,7 +216,7 @@ fn permission_control_preserves_original_tool_input_and_rejects_stale_ids() {
     );
     let bytes = writer.0.lock().unwrap();
     let response: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(response[RESPONSE_FIELD][FIELD_REQUEST_ID], REQUEST_ID);
+    assert_eq!(response[RESPONSE_FIELD]["request_id"], REQUEST_ID);
     assert_eq!(
         response[RESPONSE_FIELD][RESPONSE_FIELD][BEHAVIOR_FIELD],
         ALLOW_BEHAVIOR
@@ -246,6 +271,7 @@ fn validate_session_id_rejects_metacharacters() {
         .validate_session_id("0b7c2e6a-1d2f-4c7e-9a2b-3c4d5e6f7a8b")
         .is_ok());
     assert!(provider.validate_session_id("x\" & calc").is_err());
+    assert!(provider.validate_session_id("a.b_c").is_err());
 }
 
 #[test]
@@ -297,7 +323,7 @@ fn control_over(writer: &RecordingWriter) -> ClaudeControl {
         child: Arc::new(Mutex::new(None)),
         stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
         cancelled: Arc::new(AtomicBool::new(false)),
-        exit: Arc::new(ExitSignal::new()),
+        exit: Arc::default(),
         permissions: Arc::default(),
         questions: Arc::default(),
     }
@@ -373,6 +399,49 @@ fn cancel_closes_stdin_then_kills() {
     control.cancel().unwrap();
     assert!(closed_at_kill.load(Ordering::SeqCst));
     assert!(control.stdin.lock().unwrap().is_none());
+}
+
+struct TreeChild(Arc<AtomicBool>);
+
+impl SpawnedChild for TreeChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        None
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(None)
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn kill_tree(&mut self) -> std::io::Result<()> {
+        self.0.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Cancelling stops the whole tree: a `.cmd` shim would leave `node` behind.
+#[test]
+fn cancel_stops_the_process_tree() {
+    let tree_killed = Arc::new(AtomicBool::new(false));
+    let control = ClaudeControl {
+        child: Arc::new(Mutex::new(Some(Box::new(TreeChild(tree_killed.clone()))))),
+        stdin: Arc::default(),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        exit: Arc::default(),
+        permissions: Arc::default(),
+        questions: Arc::default(),
+    };
+    control.cancel().unwrap();
+    assert!(tree_killed.load(Ordering::SeqCst));
 }
 
 struct StuckWriter(std::sync::mpsc::Receiver<()>);
@@ -452,12 +521,81 @@ fn answers_match_questions_by_position() {
 /// Claude Code keeps its own flag spellings whatever the neutral wire names are.
 #[test]
 fn claude_flag_values_are_claudes_own_strings() {
-    assert_eq!(claude_mode_flag(PermissionMode::DontAsk), DONT_ASK_FLAG);
-    assert_eq!(claude_mode_flag(PermissionMode::Bypass), BYPASS_FLAG);
-    assert_eq!(claude_mode_flag(PermissionMode::Default), MODE);
+    assert_eq!(PermissionMode::DontAsk.legacy_wire_str(), DONT_ASK_FLAG);
+    assert_eq!(PermissionMode::Bypass.legacy_wire_str(), BYPASS_FLAG);
+    assert_eq!(PermissionMode::Default.legacy_wire_str(), MODE);
     assert_eq!(
         neutral_mode_name(DONT_ASK_FLAG.to_string()),
         "deny_unlisted"
     );
     assert_eq!(neutral_mode_name("future".to_string()), "future");
+}
+
+struct MissingProgramRunner;
+
+impl aidp_core::process_runner::ProcessRunner for MissingProgramRunner {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        Err(std::io::Error::other("unused"))
+    }
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "cannot start claude: missing",
+        ))
+    }
+}
+
+#[test]
+fn a_failed_spawn_keeps_its_cause_with_an_mcp_configuration() {
+    let provider = ClaudeCodeProvider::new(Arc::new(MissingProgramRunner));
+    let spec = AgentSpec {
+        mcp_configuration: Some(Arc::new(
+            serde_json::from_value(json!({ "servers": [] })).unwrap(),
+        )),
+        ..AgentSpec::default()
+    };
+    let Err(AgentError::Io(error)) = provider.start(spec) else {
+        panic!("expected the spawn error");
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(error.to_string(), "cannot start claude: missing");
+}
+
+struct LockProbe(PermissionCell, Arc<AtomicBool>);
+
+impl Write for LockProbe {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.1.store(self.0.try_lock().is_ok(), Ordering::SeqCst);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_permission_reply_is_written_outside_the_permissions_lock() {
+    let permissions: PermissionCell = Arc::new(Mutex::new(BTreeMap::from([(
+        REQUEST_ID.to_string(),
+        json!({}),
+    )])));
+    let unlocked = Arc::new(AtomicBool::new(false));
+    let mut control = control_over(&RecordingWriter::default());
+    control.permissions = permissions.clone();
+    control.stdin = Arc::new(Mutex::new(Some(Box::new(LockProbe(
+        permissions,
+        unlocked.clone(),
+    )))));
+    control.reply_permission(REQUEST_ID, true).unwrap();
+    assert!(unlocked.load(Ordering::SeqCst));
+}
+
+/// A reply that could not be written leaves the request pending.
+#[test]
+fn a_failed_permission_reply_keeps_the_request() {
+    let control = control_over(&RecordingWriter::default());
+    lock(&control.permissions).insert(REQUEST_ID.to_string(), json!({}));
+    control.close_input().unwrap();
+    assert!(control.reply_permission(REQUEST_ID, true).is_err());
+    assert!(lock(&control.permissions).contains_key(REQUEST_ID));
 }

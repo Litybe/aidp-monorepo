@@ -1,13 +1,12 @@
 use super::CommandOutput;
 use crate::args::{KnowledgeLoc, KnowledgeOp};
 use crate::ctx::Ctx;
-use aidp_core::knowledge::{self, LEGACY_KNOWLEDGE_DIR};
+use aidp_core::knowledge;
 use aidp_core::ExitStatus;
 use aidp_util::env::RUN_ENV;
 use std::path::PathBuf;
 
 const DATE_FORMAT: &str = "%Y-%m-%d";
-const NO_VAULT_RESOLVED: &str = "no vault resolved; pass --vault <path> or set AIDP_VAULT";
 
 pub fn run(ctx: &Ctx, op: KnowledgeOp) -> anyhow::Result<CommandOutput> {
     let format = ctx.format();
@@ -80,10 +79,7 @@ fn knowledge_dir_for(ctx: &Ctx, loc: &KnowledgeLoc) -> anyhow::Result<PathBuf> {
             return Ok(state.knowledge_dir());
         }
     }
-    match vault {
-        Some(vault) => Ok(vault.knowledge_dir(&aidp_core::vault::repo_segment(&workspace))),
-        None => Ok(workspace.join(LEGACY_KNOWLEDGE_DIR)),
-    }
+    Ok(aidp_core::knowledge::dir_for(vault.as_ref(), &workspace))
 }
 
 fn supersede(
@@ -140,9 +136,7 @@ fn write_stale_cache(dir: &std::path::Path, report: &impl serde::Serialize) -> a
 }
 
 fn index(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
-    let resolved = ctx
-        .vault_override()
-        .ok_or_else(|| anyhow::anyhow!(NO_VAULT_RESOLVED))?;
+    let resolved = ctx.require_vault()?;
     let n = aidp_core::obsidian::refresh_knowledge(&resolved.root);
     Ok(CommandOutput::text(format!(
         "reindexed {n} project knowledge base(s) in {}",

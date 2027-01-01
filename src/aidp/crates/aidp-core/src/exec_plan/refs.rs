@@ -10,18 +10,28 @@ use crate::pipeline::{Pipeline, Stage};
 use crate::run::RunState;
 use std::path::PathBuf;
 
-/// Splits `stages.<stage>.<segment>.<name>` into `(stage, name)`.
-fn parse_stage_ref(raw: &str, segment: &str) -> Option<(String, String)> {
-    let parts: Vec<&str> = strip_handlebars(raw)
+/// The trimmed dotted parts of a reference, `{{ }}` removed.
+pub(crate) fn ref_parts(raw: &str) -> Vec<&str> {
+    strip_handlebars(raw)
         .split(REF_SEPARATOR)
         .map(str::trim)
-        .collect();
+        .collect()
+}
+
+/// Splits `stages.<stage>.<segment>.<name>` into `(stage, name)`.
+fn parse_stage_ref(raw: &str, segment: &str) -> Option<(String, String)> {
+    let parts = ref_parts(raw);
     let well_formed = parts.len() == STAGE_REF_PARTS
         && parts[0] == REF_STAGES
         && parts[2] == segment
         && !parts[1].is_empty()
         && !parts[3].is_empty();
     well_formed.then(|| (parts[1].to_string(), parts[3].to_string()))
+}
+
+/// `(stage, property)` of a `stages.<stage>.signals.<prop>` reference.
+pub fn parse_stage_signal(raw: &str) -> Option<(String, String)> {
+    parse_stage_ref(raw, REF_SIGNALS)
 }
 
 /// The expression inside optional `{{ }}` wrapping.
@@ -34,7 +44,7 @@ pub(crate) fn strip_handlebars(raw: &str) -> &str {
 
 /// Parses `fan_out.from` into `(stage, signal property)`.
 pub(crate) fn parse_fanout_from(stage: &str, raw: &str) -> anyhow::Result<(String, String)> {
-    parse_stage_ref(raw, REF_SIGNALS).ok_or_else(|| {
+    parse_stage_signal(raw).ok_or_else(|| {
         anyhow::anyhow!(
             "stage `{stage}`: fan_out.from `{}` must be of shape `stages.<stage>.signals.<prop>` (an upstream array signal)",
             raw.trim()
@@ -70,3 +80,7 @@ pub(crate) fn plan_artifact_path(
 pub(crate) fn is_reviewer(stage: &Stage) -> bool {
     stage.agent_role() == AgentRole::Reviewer
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/stage_ref_tests.rs"]
+mod tests;

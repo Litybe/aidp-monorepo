@@ -11,7 +11,9 @@ mod layout;
 mod purge;
 mod reconcile;
 mod render;
+pub mod row;
 mod stage_knowledge;
+pub mod system_ports;
 pub mod testing;
 
 use crate::pipeline::Placement;
@@ -68,12 +70,13 @@ impl RunState {
     /// Directory holding `stage_name`'s artifacts, per its [`Placement`]: knowledge stages resolve
     /// to the per-project knowledge dir, research stages to the shared ticket root.
     pub fn stage_dir(&self, stage_name: &str, placement: Placement) -> PathBuf {
-        match placement {
-            Placement::Knowledge => self.knowledge_dir(),
-            Placement::KnowledgeFeature => self.knowledge_features_dir(),
-            Placement::Ticket => self.ticket_root().join(stage_segment(stage_name)),
-            Placement::Run => self.run_dir.join(stage_segment(stage_name)),
-        }
+        stage_dir_of(
+            stage_name,
+            placement,
+            &self.knowledge_dir(),
+            &self.ticket_root(),
+            &self.run_dir,
+        )
     }
 
     /// The per-project knowledge directory.
@@ -86,6 +89,22 @@ impl RunState {
     /// The per-feature layer of the knowledge base — `<knowledge_dir>/Features`.
     pub fn knowledge_features_dir(&self) -> PathBuf {
         crate::knowledge::features_dir(&self.knowledge_dir())
+    }
+}
+
+/// The one placement rule of a stage's artifacts, for a run being built or already stored.
+fn stage_dir_of(
+    stage_name: &str,
+    placement: Placement,
+    knowledge_dir: &Path,
+    ticket_root: &Path,
+    run_dir: &Path,
+) -> PathBuf {
+    match placement {
+        Placement::Knowledge => knowledge_dir.to_path_buf(),
+        Placement::KnowledgeFeature => crate::knowledge::features_dir(knowledge_dir),
+        Placement::Ticket => ticket_root.join(stage_segment(stage_name)),
+        Placement::Run => run_dir.join(stage_segment(stage_name)),
     }
 }
 

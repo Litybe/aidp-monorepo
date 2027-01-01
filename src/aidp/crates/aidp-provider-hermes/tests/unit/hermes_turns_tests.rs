@@ -207,6 +207,7 @@ fn session_timed(
     if let Some((startup, inactivity)) = timeouts {
         provider = provider.with_timeouts(startup, inactivity);
     }
+    provider.cli.probe = |_, _, _| None;
     let mut handle = provider.start(spec).unwrap();
     let events = handle.take_events();
     Session {

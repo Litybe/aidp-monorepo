@@ -34,7 +34,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Post, ["worktrees", "create"]) => {
             app.route_caches.worktrees.clear();
             let request: crate::models::worktree_create_request::WorktreeCreateRequest =
-                serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                match parse_body(body) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
             if let Some(pr) = request.pr.clone() {
                 pr_reply(crate::pr_fix::create_pr_worktree(app, &request, &pr))
             } else {
@@ -125,12 +128,7 @@ pub(super) fn list_worktrees(
                         statuses.get(&key),
                         None | Some(Status::Done) | Some(Status::Cancelled)
                     );
-                    let exists = entry.path.exists();
-                    let modified = if exists {
-                        crate::worktrees::modified_count(runner, &entry.path)
-                    } else {
-                        0
-                    };
+                    let (exists, modified) = crate::worktrees::state_of(runner, &entry.path);
                     WorktreeRow {
                         key,
                         project: project.id.clone(),
@@ -210,10 +208,5 @@ pub(super) fn remove_ticket_worktree(
 
 /// Reads the ticket key of a worktree route body.
 pub(super) fn worktree_key(body: Value) -> Result<String, ApiError> {
-    serde_json::from_value::<WorktreeKeyRequest>(body)
-        .map(|request| request.key)
-        .map_err(|error| ApiError {
-            status: ApiStatus::BadRequest,
-            message: error.to_string(),
-        })
+    parse_body::<WorktreeKeyRequest>(body).map(|request| request.key)
 }

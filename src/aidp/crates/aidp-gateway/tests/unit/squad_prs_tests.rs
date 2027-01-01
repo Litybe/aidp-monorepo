@@ -5,6 +5,7 @@ use crate::pr_marks::{PrMarks, MARKS_FILE};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::models::notifications_pr_config::NotificationsPrConfig;
 use aidp_integrations::models::squad_comment::SquadComment;
+use aidp_integrations::pr::StatusContextState;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -101,7 +102,7 @@ fn query_of(pairs: &[(&str, &str)]) -> SquadPrsQuery {
 }
 
 fn first_review_key() -> String {
-    mark_key(REPO_SVC, NUMBER_FIRST_REVIEW)
+    pr_key(REPO_SVC, NUMBER_FIRST_REVIEW)
 }
 
 #[test]
@@ -613,7 +614,7 @@ fn seen_at(at: &str) -> BTreeMap<String, PrMark> {
         ignored: false,
         ..PrMark::default()
     };
-    BTreeMap::from([(mark_key(ATTENTION_REPO, ATTENTION_NUMBER), mark)])
+    BTreeMap::from([(pr_key(ATTENTION_REPO, ATTENTION_NUMBER), mark)])
 }
 
 struct AttentionRun<'a> {

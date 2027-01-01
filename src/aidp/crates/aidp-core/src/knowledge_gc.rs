@@ -159,16 +159,8 @@ fn handle_token_set(n: &FeatureNote) -> BTreeSet<String> {
 }
 
 fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f32 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    let inter = a.intersection(b).count() as f32;
-    let union = a.union(b).count() as f32;
-    if union == 0.0 {
-        0.0
-    } else {
-        inter / union
-    }
+    let shared = a.intersection(b).count();
+    aidp_util::jaccard::jaccard(shared, a.len(), b.len()) as f32
 }
 
 /// Which of a fork pair to keep (`--by`) vs. suggest superseding (`--slug`):

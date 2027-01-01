@@ -2,6 +2,7 @@
 
 use crate::ids::new_id;
 use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
+use crate::vault_database::database_of_vault;
 use aidp_util::names::{GIT_DIR, PROJECTS_FILE};
 use aidp_util::paths::to_forward_slashes;
 use aidp_util::sync::lock;
@@ -112,6 +113,13 @@ impl Projects {
             .find(|p| p.id == id_or_name)
             .or_else(|| l.iter().find(|p| p.name == id_or_name))
             .cloned()
+    }
+
+    /// The first project whose checkout folder is named `segment`, case ignored.
+    pub fn by_repo(&self, segment: &str) -> Option<Project> {
+        self.list().into_iter().find(|project| {
+            aidp_core::vault::repo_segment(Path::new(&project.path)).eq_ignore_ascii_case(segment)
+        })
     }
 
     pub fn add(&self, path: &str) -> Project {
@@ -264,9 +272,7 @@ impl Projects {
             }
         }
         if let Some(v) = vault {
-            let database = aidp_state::resolve_for_vault(v)
-                .ok()
-                .map(|(database, _)| database);
+            let database = database_of_vault(v);
             for name in database
                 .as_ref()
                 .and_then(|database| aidp_core::run::repos(database).ok())

@@ -2,16 +2,16 @@
 //! base, and the policy file of the default branch (never the one the pull request brings).
 
 use crate::gh::{gh_stdout, repo_slug};
+use crate::graphql_args::GraphqlArgs;
 use crate::models::constants::pr_policy::{
     ADDITIONS_KEY, API_COMMAND, AUTHOR_KEY, BASE_KEY, BOT_TYPENAME, COMMITS_NODES_POINTER,
     COMMITS_TOTAL_POINTER, COMMIT_AUTHORS_POINTER, DEFAULT_BRANCH_POINTER, DELETIONS_KEY,
     FACTS_LABEL, FACTS_QUERY, FILES_JQ, FILES_LABEL, FILE_PATH_KEY, FILE_PREVIOUS_KEY,
-    FILE_STATUS_KEY, GRAPHQL_COMMAND, HEADER_FLAG, HEAD_SHA_KEY, JQ_FLAG, LOGIN_KEY, MAX_COMMITS,
-    MAX_FILES, MISSING_PULL_REQUEST, NAME_FIELD, NOT_FOUND_MARKER, NO_REPOSITORY, NUMBER_FIELD,
-    OWNER_FIELD, PAGINATE_FLAG, POLICY_LABEL, PULL_REQUEST_KEY, QUERY_FIELD, RAW_ACCEPT_HEADER,
-    REPOSITORY_POINTER, REVIEWS_NODES_POINTER, REVIEW_APPROVED, REVIEW_CAN_PUSH_KEY,
-    REVIEW_COMMIT_POINTER, REVIEW_STATE_KEY, STATUS_ADDED, STATUS_COPIED, STATUS_REMOVED,
-    STRING_FIELD, TOO_MANY_COMMITS, TOO_MANY_FILES, TYPED_FIELD, TYPENAME_KEY, USER_KEY,
+    FILE_STATUS_KEY, HEADER_FLAG, HEAD_SHA_KEY, JQ_FLAG, LOGIN_KEY, MAX_COMMITS, MAX_FILES,
+    MISSING_PULL_REQUEST, NOT_FOUND_MARKER, NO_REPOSITORY, PAGINATE_FLAG, POLICY_LABEL,
+    PULL_REQUEST_KEY, RAW_ACCEPT_HEADER, REPOSITORY_POINTER, REVIEWS_NODES_POINTER,
+    REVIEW_APPROVED, REVIEW_CAN_PUSH_KEY, REVIEW_COMMIT_POINTER, REVIEW_STATE_KEY, STATUS_ADDED,
+    STATUS_COPIED, STATUS_REMOVED, TOO_MANY_COMMITS, TOO_MANY_FILES, TYPENAME_KEY, USER_KEY,
 };
 use crate::models::pr_policy_inputs::PrPolicyInputs;
 use crate::IntegrationError;
@@ -141,24 +141,14 @@ pub fn facts_of(
 }
 
 fn fetch_repository(owner: &str, name: &str, number: u64) -> Result<Value, IntegrationError> {
-    let query_arg = format!("{QUERY_FIELD}{FACTS_QUERY}");
-    let owner_arg = format!("{OWNER_FIELD}{owner}");
-    let name_arg = format!("{NAME_FIELD}{name}");
-    let number_arg = format!("{NUMBER_FIELD}{number}");
+    let args = GraphqlArgs::new(FACTS_QUERY)
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number)
+        .into_vec();
     let body = gh_stdout(
         FACTS_LABEL,
-        &[
-            API_COMMAND,
-            GRAPHQL_COMMAND,
-            STRING_FIELD,
-            &query_arg,
-            STRING_FIELD,
-            &owner_arg,
-            STRING_FIELD,
-            &name_arg,
-            TYPED_FIELD,
-            &number_arg,
-        ],
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(upstream)?;
     let parsed: Value = serde_json::from_str(&body).map_err(upstream)?;

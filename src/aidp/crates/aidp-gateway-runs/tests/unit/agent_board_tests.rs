@@ -2,6 +2,7 @@ use super::*;
 use crate::models::agent_session_report::AgentSessionReport;
 use crate::models::constants::agent_jobs::{
     REASON_HOST_TIMEOUT, REASON_INTERRUPTED_TWICE, REASON_NO_HOST, REASON_REPLY_REJECTED,
+    RESUME_HEADING, RESUME_INSTRUCTION,
 };
 use crate::native_runs::agent_job_builder::fixture::{sample_job, RUN_ID, VALID_REPLY};
 use crate::native_runs::reply::REPLY_FILE;

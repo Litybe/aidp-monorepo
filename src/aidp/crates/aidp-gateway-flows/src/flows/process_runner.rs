@@ -1,19 +1,28 @@
 use crate::models::constants::aidp::AIDP_PROGRAM;
 pub use crate::models::flow_process_runner::FlowProcessRunner;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_gateway_sessions::aidp_bin::resolve_aidp_binary;
+use aidp_util::env::AIDP_BIN_ENV;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Uses an explicit driver binary, or the running aidp executable when this is the CLI host.
 pub fn aidp_program() -> Option<String> {
-    std::env::var(crate::models::constants::flow_execution::AIDP_BIN_ENV)
+    let user_bin = std::env::var_os(AIDP_BIN_ENV);
+    let overridden = user_bin.is_some();
+    let cli_host = std::env::current_exe()
         .ok()
-        .filter(|program| !program.trim().is_empty())
-        .or_else(|| {
-            let executable = std::env::current_exe().ok()?;
-            (executable.file_stem()?.to_str()? == AIDP_PROGRAM)
-                .then(|| executable.to_string_lossy().to_string())
-        })
+        .filter(|exe| exe.file_stem().and_then(|stem| stem.to_str()) == Some(AIDP_PROGRAM))
+        .ok_or_else(|| std::io::ErrorKind::NotFound.into());
+    match resolve_aidp_binary(user_bin, cli_host) {
+        Ok(binary) => binary.to_str().map(str::to_string),
+        Err(error) => {
+            if overridden {
+                tracing::warn!(%error, "driver binary not usable");
+            }
+            None
+        }
+    }
 }
 
 impl FlowProcessRunner {

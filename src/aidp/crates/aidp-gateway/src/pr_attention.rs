@@ -6,7 +6,7 @@ use crate::models::attention_signal::AttentionSignal;
 use crate::models::pr_attention_file::PrAttentionFile;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::store::{document_error_of, UnreadableDocument};
-use aidp_integrations::squad::lane::mark_key;
+use aidp_integrations::squad::lane::pr_key;
 use std::path::Path;
 
 pub const ATTENTION_FILE: &str = "pr-attention.json";
@@ -47,7 +47,7 @@ impl PrAttention {
         now: &str,
     ) -> Vec<PrAttentionRecord> {
         self.update(|stored| {
-            stored.evaluated.insert(mark_key(repo, number));
+            stored.evaluated.insert(pr_key(repo, number));
             let mut created = Vec::new();
             for signal in signals {
                 if stored.records.contains_key(&signal.fingerprint) {
@@ -76,7 +76,7 @@ impl PrAttention {
     /// Whether signals of this pull request were already computed once.
     pub fn was_evaluated(&self, repo: &str, number: u64) -> bool {
         let stored = self.store.read();
-        stored.evaluated.contains(&mark_key(repo, number))
+        stored.evaluated.contains(&pr_key(repo, number))
             || stored
                 .records
                 .values()

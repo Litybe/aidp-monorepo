@@ -5,9 +5,9 @@ use crate::models::constants::session_search::{
     MAX_HITS_PER_SESSION, MAX_LIMIT, MAX_QUERY_CHARS, MAX_SCAN_MS, MAX_SCAN_SESSIONS,
     MAX_TEXT_BYTES_PER_SESSION, STATUS_DONE,
 };
-use crate::models::enums::SessionEventKind;
 use crate::models::UnifiedSession;
 use crate::projects::Project;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_api_types::{
     SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
     SessionSearchResponse, SessionSearchRole,
@@ -385,15 +385,10 @@ where
         let title = session
             .session
             .as_ref()
-            .and_then(|s| s.title.clone())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| {
-                if session.first_prompt.trim().is_empty() {
-                    session.id.clone()
-                } else {
-                    session.first_prompt.clone()
-                }
-            });
+            .and_then(|s| s.display_title(Some(&session.first_prompt)))
+            .or_else(|| Some(session.first_prompt.as_str()).filter(|p| !p.trim().is_empty()))
+            .unwrap_or(&session.id)
+            .to_string();
         let status = session
             .session
             .as_ref()

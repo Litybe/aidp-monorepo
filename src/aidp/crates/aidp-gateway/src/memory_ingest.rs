@@ -12,6 +12,7 @@ use crate::models::constants::ticket_text::{
 };
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
+use crate::native_runs::state::stored_view;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
 use crate::projects::{Project, Projects};
 use crate::store::{document_error_of, read_json_checked, write_text, UnreadableDocument};
@@ -20,6 +21,7 @@ use aidp_core::knowledge::is_ticket_key;
 use aidp_memory::embedding_index::{
     chunk_projects, coverage_generation, embed_projects, vector_counts,
 };
+use aidp_memory::models::constants::knowledge::KNOWLEDGE_DIR;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
 };
@@ -30,6 +32,7 @@ use aidp_memory::models::ingest_report::IngestReport;
 use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
 use aidp_memory::models::ticket_text::TicketText;
+use aidp_memory::roots;
 use aidp_memory::ticket_text::index_ticket_texts;
 use aidp_memory::vector_cache::matrix_for;
 use aidp_memory::{
@@ -73,7 +76,6 @@ const TRIGGER_CATCH_UP: &str = "catch-up";
 /// Sources a finished run can change: its knowledge notes.
 pub const RUN_SOURCES: [Source; 1] = [Source::Knowledge];
 const ISSUE_PREFIX: &str = "GH-";
-const KNOWLEDGE_PREFIX: &str = "Knowledge";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];
 
@@ -357,12 +359,7 @@ impl MemoryHub {
         if self.vault_root.as_os_str().is_empty() {
             return Vec::new();
         }
-        let repo = &project.key;
-        vec![IndexRoot {
-            source: Source::Knowledge,
-            dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(repo),
-            prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
-        }]
+        vec![roots::knowledge_root(&self.vault_root, &project.key)]
     }
 
     /// `<vault>/Knowledge/_global`, indexed as `knowledge` under the `_global` project.
@@ -370,11 +367,7 @@ impl MemoryHub {
         if self.vault_root.as_os_str().is_empty() {
             return None;
         }
-        Some(IndexRoot {
-            source: Source::Knowledge,
-            dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(GLOBAL_PROJECT),
-            prefix: format!("{KNOWLEDGE_PREFIX}/{GLOBAL_PROJECT}"),
-        })
+        Some(roots::global_knowledge_root(&self.vault_root))
     }
 
     /// Brings the vault notes of a project in step with the database; failures are logged.
@@ -384,7 +377,7 @@ impl MemoryHub {
         }
         let dir = self
             .vault_root
-            .join(KNOWLEDGE_PREFIX)
+            .join(KNOWLEDGE_DIR)
             .join(&project.key)
             .join(NOTES_DIR);
         let outcome = self
@@ -648,42 +641,21 @@ impl MemoryHub {
         let store = self.store()?;
         let manager = MemoryManager::new(&store);
         let mut total = IngestReport::default();
-        let mut ledger = self.read_ledger()?;
-        let mut dirty = false;
-        for file in files_named(&facts.run_dir, PROPOSALS_FILE) {
-            let Ok(bytes) = std::fs::read(&file) else {
-                continue;
-            };
-            let signature = signature_of(&file, &bytes);
-            if ledger.contains_key(&signature) {
-                continue;
-            }
+        let files = files_named(&facts.run_dir, PROPOSALS_FILE);
+        self.ingest_changed(files, |file, bytes| {
             let mut report =
-                match self.ingest_file(&manager, &project.key, &project.key, &bytes, facts) {
-                    Ok(report) => report,
-                    Err(error) => {
-                        if dirty {
-                            self.write_ledger(&ledger);
-                        }
-                        return Err(error);
-                    }
-                };
+                self.ingest_file(&manager, &project.key, &project.key, bytes, facts)?;
             for rejection in &mut report.rejected {
                 rejection.file = file.display().to_string();
             }
-            if report.rejected.is_empty() {
-                ledger.insert(signature, true);
-                dirty = true;
-            }
+            let remembered = report.rejected.is_empty();
             total.files += report.files;
             total.created += report.created;
             total.deduplicated += report.deduplicated;
             total.activated += report.activated;
             total.rejected.extend(report.rejected);
-        }
-        if dirty {
-            self.write_ledger(&ledger);
-        }
+            Ok(remembered)
+        })?;
         if total.files > 0 {
             self.sync_notes(project);
             for rejection in &total.rejected {
@@ -730,32 +702,10 @@ impl MemoryHub {
             ingestor = ingestor.with_embedder(model);
         }
         let source = format!("{RUN_SOURCE_PREFIX}{}", facts.run_id);
-        let mut ledger = self.read_ledger()?;
-        let mut dirty = false;
-        for file in files {
-            let Ok(bytes) = std::fs::read(&file) else {
-                continue;
-            };
-            let signature = signature_of(&file, &bytes);
-            if ledger.contains_key(&signature) {
-                continue;
-            }
-            let report = match ingestor.ingest_bytes(&file.display().to_string(), &bytes, &source) {
-                Ok(report) => report,
-                Err(error) => {
-                    if dirty {
-                        self.write_ledger(&ledger);
-                    }
-                    return Err(error);
-                }
-            };
-            ledger.insert(signature, true);
-            dirty = true;
-            total.absorb(report);
-        }
-        if dirty {
-            self.write_ledger(&ledger);
-        }
+        self.ingest_changed(files, |file, bytes| {
+            total.absorb(ingestor.ingest_bytes(&file.display().to_string(), bytes, &source)?);
+            Ok(true)
+        })?;
         for rejection in &total.rejected {
             tracing::warn!(file = %rejection.file, "knowledge proposals refused: {}", rejection.reason);
         }
@@ -775,6 +725,46 @@ impl MemoryHub {
             );
         }
         Ok(total)
+    }
+
+    /// Feeds `ingest_one` each file the ledger does not know, remembered when it answers `true`.
+    /// What was remembered is saved even when a later file fails.
+    fn ingest_changed(
+        &self,
+        files: Vec<PathBuf>,
+        mut ingest_one: impl FnMut(&Path, &[u8]) -> Result<bool, MemoryError>,
+    ) -> Result<(), MemoryError> {
+        let mut ledger = self.read_ledger()?;
+        let mut dirty = false;
+        let mut outcome = Ok(());
+        for file in files {
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    tracing::warn!(file = %file.display(), %error, "proposals file not read");
+                    continue;
+                }
+            };
+            let signature = signature_of(&file, &bytes);
+            if ledger.contains_key(&signature) {
+                continue;
+            }
+            match ingest_one(&file, &bytes) {
+                Ok(true) => {
+                    ledger.insert(signature, true);
+                    dirty = true;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    outcome = Err(error);
+                    break;
+                }
+            }
+        }
+        if dirty {
+            self.write_ledger(&ledger);
+        }
+        outcome
     }
 
     fn ticket_route(&self, repo: &str, issue: &str) -> Option<aidp_memory::Route> {
@@ -966,11 +956,7 @@ impl MemoryHub {
 
     /// Re-indexes `code`, `doc` and `bible` of the project whose repository was merged.
     pub fn on_merged(self: &Arc<Self>, repo: &str, projects: &Projects) {
-        let found = projects
-            .list()
-            .into_iter()
-            .find(|project| aidp_core::vault::repo_segment(Path::new(&project.path)) == repo);
-        let Some(project) = found else {
+        let Some(project) = projects.by_repo(repo) else {
             return;
         };
         self.enqueue_reindex(ReindexJob {
@@ -1106,7 +1092,7 @@ fn ended_runs(
     aidp_core::run::list_ended_since(database, repo, since.timestamp_millis(), CATCH_UP_MAX_RUNS)
         .unwrap_or_default()
         .iter()
-        .filter_map(|record| serde_json::from_str::<NativeRunView>(record.native.as_deref()?).ok())
+        .filter_map(|record| stored_view(record.native.as_deref()))
         .collect()
 }
 
@@ -1173,13 +1159,10 @@ fn project_for_workspace(projects: &Projects, workspace: &Path) -> Option<Projec
     let found = list
         .iter()
         .find(|project| same_path(&project.path, &wanted))
-        .or_else(|| {
-            let segment = aidp_core::vault::repo_segment(workspace);
-            list.iter()
-                .find(|project| aidp_core::vault::repo_segment(Path::new(&project.path)) == segment)
-        });
+        .cloned()
+        .or_else(|| projects.by_repo(&aidp_core::vault::repo_segment(workspace)));
     match found {
-        Some(project) => Some(MemoryHub::project_ref(project)),
+        Some(project) => Some(MemoryHub::project_ref(&project)),
         None => {
             let anchor = aidp_core::vault::main_worktree_root(workspace);
             anchor.join(GIT_DIR).exists().then(|| ProjectRef {

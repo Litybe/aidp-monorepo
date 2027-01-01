@@ -8,6 +8,7 @@ const SECRET: &str = "ghp_private_value";
 const TOKEN_KEY: &str = "TOKEN";
 const COMMAND: &str = "npx";
 const URL: &str = "https://example.com/mcp";
+const UNKNOWN_TYPE: &str = "local";
 
 fn stdio_request(secret: &str) -> McpServerUpsertRequest {
     McpServerUpsertRequest {
@@ -24,6 +25,69 @@ fn stdio_request(secret: &str) -> McpServerUpsertRequest {
 
 fn file_text(root: &Path) -> String {
     std::fs::read_to_string(root.join(MCP_FILE)).unwrap()
+}
+
+#[test]
+fn a_streamable_http_entry_is_http_and_can_be_switched_back_on() {
+    let workspace = TempWorkspace::new("mcp_servers_streamable");
+    let root = workspace.path();
+    let registry = McpConfigurationRegistry::default();
+    let declared = json!({"mcpServers": {NAME:
+        {"type": "streamable-http", "serverUrl": URL, "enabled": false}}});
+    std::fs::write(root.join(MCP_FILE), declared.to_string()).unwrap();
+    let listed = list_servers(root, SOURCE_PROJECT, &registry).unwrap();
+    assert_eq!(listed[0].transport, McpTransport::Http);
+    assert_eq!(listed[0].url.as_deref(), Some(URL));
+    assert!(!listed[0].enabled);
+    let toggle = McpServerUpsertRequest {
+        enabled: Some(true),
+        ..Default::default()
+    };
+    let summary = upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    assert!(summary.enabled);
+    assert_eq!(summary.url.as_deref(), Some(URL));
+    assert!(file_text(root).contains("streamable-http"));
+    assert!(!file_text(root).contains("\"enabled\""));
+}
+
+#[test]
+fn an_unknown_type_with_a_command_stays_stdio_in_the_listing_registry_and_toggle() {
+    let workspace = TempWorkspace::new("mcp_servers_unknown_type");
+    let root = workspace.path();
+    let registry = McpConfigurationRegistry::default();
+    let declared = json!({"mcpServers": {NAME: {"type": UNKNOWN_TYPE, "command": COMMAND}}});
+    std::fs::write(root.join(MCP_FILE), declared.to_string()).unwrap();
+    let listed = list_servers(root, SOURCE_PROJECT, &registry).unwrap();
+    assert_eq!(listed[0].transport, McpTransport::Stdio);
+    sync_registry(&registry, WORKSPACE_REGISTRY_KEY, root).unwrap();
+    let id = format!("{REGISTRY_ID_PREFIX}{WORKSPACE_REGISTRY_KEY}");
+    assert_eq!(
+        registry.resolve(Some(&id)).unwrap().unwrap().servers.len(),
+        1
+    );
+    let toggle = McpServerUpsertRequest {
+        enabled: Some(false),
+        ..Default::default()
+    };
+    let summary = upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    assert_eq!(summary.transport, McpTransport::Stdio);
+    assert!(!summary.enabled);
+}
+
+#[test]
+fn an_unknown_type_switched_to_http_is_written_as_http() {
+    let workspace = TempWorkspace::new("mcp_servers_unknown_to_http");
+    let root = workspace.path();
+    let declared = json!({"mcpServers": {NAME: {"type": UNKNOWN_TYPE, "command": COMMAND}}});
+    std::fs::write(root.join(MCP_FILE), declared.to_string()).unwrap();
+    let switch = McpServerUpsertRequest {
+        transport: Some(McpTransport::Http),
+        url: Some(URL.to_string()),
+        ..Default::default()
+    };
+    upsert_server(root, NAME, switch, SOURCE_PROJECT).unwrap();
+    let document: Value = serde_json::from_str(&file_text(root)).unwrap();
+    assert_eq!(document[KEY_SERVERS][NAME][KEY_TYPE], TYPE_HTTP);
 }
 
 #[test]

@@ -59,10 +59,13 @@
 //!      away; that would hide the lie instead of surfacing it.
 
 use crate::clock::{Clock, SystemClock};
+use crate::json_schema::CompiledSchema;
+use crate::models::enums::schema_compile_error::SchemaCompileError;
 use crate::models::finding_location::FindingLocation;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 const SCHEMA: &str = include_str!("../../../schema/findings.schema.json");
 
@@ -188,15 +191,12 @@ fn default_schema_version() -> i64 {
 // ---------------------------------------------------------------------------
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
-    let schema: serde_json::Value = serde_json::from_str(SCHEMA)?;
-    let compiled = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
+    static COMPILED: LazyLock<Result<CompiledSchema, SchemaCompileError>> =
+        LazyLock::new(|| CompiledSchema::draft7(SCHEMA));
+    let compiled = COMPILED
+        .as_ref()
         .map_err(|e| anyhow::anyhow!("findings schema compile: {e}"))?;
-    if let Err(errors) = compiled.validate(instance) {
-        let msgs: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
+    if let Err(msgs) = compiled.violations(instance) {
         anyhow::bail!(
             "findings violate schema/findings.schema.json:\n  {}",
             msgs.join("\n  ")

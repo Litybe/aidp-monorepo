@@ -1,13 +1,14 @@
 //! `memory context`: the Markdown block of active memories and excerpts for a stage.
 
 use crate::error::Result;
+use crate::hook_context::memory_line;
 use crate::manager::{load, parse_id, row_to_memory, save, MemoryManager, MEMORY_COLUMNS};
 use crate::models::constants::limits::CHARS_PER_TOKEN;
 use crate::models::constants::limits::{MAX_CONTEXT_MEMORIES, MEMORY_BUDGET_SHARE};
 use crate::models::constants::schema::{GLOBAL_PROJECT, MEMORY_WEIGHTS};
 use crate::models::context_block::ContextBlock;
 use crate::models::context_request::ContextRequest;
-use crate::models::enums::{MemoryStatus, Route, Source};
+use crate::models::enums::{Route, Source};
 use crate::models::memory::Memory;
 use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};
@@ -51,20 +52,23 @@ impl MemoryManager<'_> {
         let mut used = estimate_tokens(HEADING_MEMORIES);
         let mut kept: Vec<Memory> = Vec::new();
         for mut memory in memories.drain(..) {
-            let mut cost = estimate_tokens(&memory_line(&memory));
+            let mut cost = estimate_tokens(&memory_line(&memory, "**"));
             if used + cost > memory_budget {
                 if !kept.is_empty() {
                     continue;
                 }
                 let room = memory_budget.saturating_sub(
-                    used + estimate_tokens(&memory_line(&Memory {
-                        text: String::new(),
-                        ..memory.clone()
-                    })),
+                    used + estimate_tokens(&memory_line(
+                        &Memory {
+                            text: String::new(),
+                            ..memory.clone()
+                        },
+                        "**",
+                    )),
                 );
                 memory.text =
                     aidp_util::text::head(&memory.text, room * CHARS_PER_TOKEN).to_string();
-                cost = estimate_tokens(&memory_line(&memory));
+                cost = estimate_tokens(&memory_line(&memory, "**"));
             }
             used += cost;
             kept.push(memory);
@@ -76,7 +80,7 @@ impl MemoryManager<'_> {
         if !kept.is_empty() {
             markdown.push_str(&format!("{HEADING_MEMORIES} {}\n\n", request.project));
             for memory in &kept {
-                markdown.push_str(&memory_line(memory));
+                markdown.push_str(&memory_line(memory, "**"));
             }
         } else {
             used = 0;
@@ -128,14 +132,7 @@ impl MemoryManager<'_> {
             .as_deref()
             .map(extract_paths)
             .unwrap_or_default();
-        let filter = crate::models::memory_filter::MemoryFilter {
-            status: Some(MemoryStatus::Active),
-            ..Default::default()
-        };
-        let mut active = self.list(&request.project, &filter)?;
-        if request.project != GLOBAL_PROJECT {
-            active.extend(self.list(GLOBAL_PROJECT, &filter)?);
-        }
+        let active = self.active_with_global(&request.project)?;
         let has_query = request
             .issue_text
             .as_deref()
@@ -221,13 +218,6 @@ impl MemoryManager<'_> {
             Ok(())
         })
     }
-}
-
-fn memory_line(memory: &Memory) -> String {
-    format!(
-        "- **{}** ({}) {}: {}\n",
-        memory.id, memory.kind, memory.title, memory.text
-    )
 }
 
 /// The searchable text of a mirrored ticket: its summary first, then its body, without frontmatter.

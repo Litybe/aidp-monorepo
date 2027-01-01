@@ -1,8 +1,10 @@
 //! P10: build size, static asset footprint and stored profiler snapshots.
 
 use super::health::is_unused_candidate;
+use super::kinds::category_of;
 use super::ProjectIndex;
 use crate::bridge_file::write_atomic;
+use crate::project::editor_version;
 use crate::UnityError;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -10,7 +12,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
-const VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
 const BUILD_SETTINGS_FILE: &str = "ProjectSettings/EditorBuildSettings.asset";
 const BUILD_REPORT_FILE: &str = "Library/LastBuild.buildreport";
 const YAML_HEADER: &[u8] = b"%YAML";
@@ -32,9 +33,6 @@ const CATEGORY_ORDER: [&str; 10] = [
     "Other",
 ];
 
-static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^m_EditorVersion:\s*(\S+)").unwrap_or_else(|_| unreachable!("static pattern"))
-});
 static SCENE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\s*-\s*enabled:\s*(\d)\s*\n\s*path:\s*(.*?)\s*\n\s*guid:\s*([0-9a-f]{32})")
         .unwrap_or_else(|_| unreachable!("static pattern"))
@@ -161,22 +159,6 @@ pub fn append_profiler_snapshot(path: &Path, snapshot: ProfilerSnapshot) -> Resu
     all.drain(..excess);
     write_atomic(path, &serde_json::to_string_pretty(&all)?)?;
     Ok(())
-}
-
-fn category_of(ext: &str) -> &'static str {
-    match ext {
-        "png" | "jpg" | "jpeg" | "tga" | "webp" | "psd" | "gif" | "bmp" | "exr" | "tif"
-        | "tiff" | "spriteatlas" => "Textures",
-        "wav" | "ogg" | "mp3" | "aiff" | "aif" | "flac" | "mixer" => "Audio",
-        "prefab" => "Prefabs",
-        "unity" => "Scenes",
-        "anim" | "controller" | "overridecontroller" | "playable" => "Animations",
-        "ldtk" | "tmx" | "tsx" => "Maps",
-        "cs" | "dll" | "asmdef" | "asmref" => "Scripts",
-        "asset" | "json" | "txt" | "csv" | "xml" | "bytes" | "yaml" | "yml" => "Data",
-        "mat" | "shader" | "shadergraph" | "cginc" | "hlsl" => "Materials",
-        _ => "Other",
-    }
 }
 
 fn pct(part: u64, total: u64) -> f64 {
@@ -309,8 +291,7 @@ pub fn inspect_build_with_index(
         })
         .collect();
     Ok(BuildReport {
-        unity_version: read_text(root, VERSION_FILE)
-            .and_then(|t| VERSION_RE.captures(&t).map(|c| c[1].to_string())),
+        unity_version: editor_version(root),
         build_scenes: build_scenes(root),
         has_build_report,
         build_report_size_bytes,

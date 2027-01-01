@@ -12,9 +12,7 @@
 //!   * **pure** — [`parse_log`] and [`verdicts`] are plain functions of data
 //!     already in memory. No I/O, no `Path`, fully covered by fixture-driven
 //!     unit tests (`tests/fixtures/gitlog/log-name-only.txt`).
-//!   * **impure** — [`log`], [`head`], [`branch`] and [`changed`] delegate to
-//!     [`crate::git::GitCli`]. `log`, `head` and `branch` degrade to empty/`None`; `changed`
-//!     returns the git error, so the scope check and reconcile report the files as unverifiable.
+//!   * **impure** — [`crate::git::Git`] runs `git`; this module only parses what it prints.
 
 use crate::tool_client::ToolError;
 use aidp_util::paths::to_forward_slashes;
@@ -95,45 +93,8 @@ fn looks_like_object_id(s: &str) -> bool {
     !s.is_empty() && s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// `git log -n<n> [--since=<since>] --format=%H%x1f%s%x1f%aI --name-only`,
-/// parsed via [`parse_log`]. Errors (git absent, `workspace` not a repository,
-/// a malformed `since`) propagate to the caller — unlike [`head`]/[`changed`],
-/// which are meant to be sprinkled through best-effort call sites, `log` is the
-/// one function here a caller may legitimately want to know failed.
-pub fn log(workspace: &Path, n: usize, since: Option<&str>) -> anyhow::Result<Vec<Commit>> {
-    use crate::git::Git;
-    crate::git::GitCli.log(workspace, n, since)
-}
-
-/// `git rev-parse HEAD`. `None` on any failure — the caller (`run::init`)
-/// treats a `None` as "nothing to anchor", not as an error: a workspace with no
-/// git repository must still be able to start a run.
-pub fn head(workspace: &Path) -> Option<String> {
-    use crate::git::Git;
-    crate::git::GitCli.head(workspace)
-}
-
-/// `git rev-parse --abbrev-ref HEAD`, the source of `RunState::branch`.
-/// `None` on any failure; a detached HEAD resolves to `"HEAD"`.
-pub fn branch(workspace: &Path) -> Option<String> {
-    use crate::git::Git;
-    crate::git::GitCli.branch(workspace)
-}
-
-/// Every path this workspace has changed relative to `base`, combining
-/// `git diff --name-only <base>` (committed changes) with
-/// `git status --porcelain -z --untracked-files=all` (uncommitted changes, an untracked folder listed file by file, still sitting in the working
-/// tree when `reconcile` runs). The second source already honors
-/// `.gitignore`, so build artifacts never show up as noise. A rename
-/// (`git status`'s `R  old -> new`) reports only the new path — the one that
-/// actually exists for a scope check to classify. Deduplicated and sorted
-/// (`BTreeSet`). An error, never an empty list, when either command fails.
-pub fn changed(workspace: &Path, base: &str) -> Result<Vec<String>, ToolError> {
-    use crate::git::Git;
-    crate::git::GitCli.changed(workspace, base)
-}
-
-/// The body of [`changed`], parameterized over the `git` capture function
+/// Every path changed relative to `base`, committed (`git diff --name-only`) or not
+/// (`git status`, gitignored files left out, a rename as its new path); parameterized over the `git` capture
 /// so [`crate::git::GitRunner`] owns the spawn and this module the parsing.
 pub(crate) fn changed_with(
     workspace: &Path,

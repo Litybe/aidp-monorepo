@@ -55,6 +55,14 @@ pub struct NativeRunView {
 }
 
 impl NativeRunView {
+    /// What the run works on: its ticket, else its target.
+    pub fn subject(&self) -> Option<&str> {
+        self.request
+            .ticket
+            .as_deref()
+            .or(self.request.target.as_deref())
+    }
+
     /// The row named `name`.
     pub fn stage(&self, name: &str) -> Option<&NativeStageView> {
         self.stages.iter().find(|row| row.name == name)

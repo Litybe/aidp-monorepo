@@ -138,10 +138,7 @@ pub fn hermes_model_map() -> (
     Option<String>,
 ) {
     let yaml = aidp_provider_hermes::hermes_config::read_config().unwrap_or_default();
-    (
-        aidp_provider_hermes::hermes_config::parse_model_map(&yaml),
-        aidp_provider_hermes::hermes_config::parse_default_map_option(&yaml),
-    )
+    aidp_provider_hermes::hermes_config::parse_model_map(&yaml)
 }
 
 /// The text of a Hermes sub-agent transcript, `None` when it is missing.

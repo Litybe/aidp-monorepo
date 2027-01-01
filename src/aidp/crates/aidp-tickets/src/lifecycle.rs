@@ -84,12 +84,9 @@ pub fn on_started(
 
     Some(Event {
         ts: now,
-        key: t.key.clone(),
-        from: Some(from),
-        to,
-        actor: Actor::Dispatcher,
-        reason: Some("started".to_string()),
-        session_id: Some(session_id.to_string()),
+        ..Event::new(t.key.clone(), Some(from), to, Actor::Dispatcher)
+            .with_reason("started".to_string())
+            .with_session(session_id.to_string())
     })
 }
 
@@ -186,12 +183,9 @@ pub fn on_ended(
 
     Some(Event {
         ts: now,
-        key: t.key.clone(),
-        from: Some(from),
-        to,
-        actor: Actor::Dispatcher,
-        reason: Some(reason.to_string()),
-        session_id,
+        ..Event::new(t.key.clone(), Some(from), to, Actor::Dispatcher)
+            .with_reason(reason.to_string())
+            .with_session(session_id)
     })
 }
 
@@ -213,12 +207,9 @@ pub fn on_gate(t: &mut Ticket, stage: &str) -> Option<Event> {
 
     Some(Event {
         ts: now,
-        key: t.key.clone(),
-        from: Some(from),
-        to,
-        actor: Actor::Dispatcher,
-        reason: Some("gate".to_string()),
-        session_id,
+        ..Event::new(t.key.clone(), Some(from), to, Actor::Dispatcher)
+            .with_reason("gate".to_string())
+            .with_session(session_id)
     })
 }
 
@@ -239,12 +230,9 @@ pub fn on_gate_answered(t: &mut Ticket) -> Option<Event> {
 
     Some(Event {
         ts: now,
-        key: t.key.clone(),
-        from: Some(from),
-        to,
-        actor: Actor::Dispatcher,
-        reason: Some("gate-answered".to_string()),
-        session_id,
+        ..Event::new(t.key.clone(), Some(from), to, Actor::Dispatcher)
+            .with_reason("gate-answered".to_string())
+            .with_session(session_id)
     })
 }
 
@@ -269,12 +257,8 @@ pub fn on_pr_state(t: &mut Ticket, state: PrState) -> Option<Event> {
 
     Some(Event {
         ts: now,
-        key: t.key.clone(),
-        from: Some(from),
-        to,
-        actor: Actor::Dispatcher,
-        reason: Some(reason.to_string()),
-        session_id: None,
+        ..Event::new(t.key.clone(), Some(from), to, Actor::Dispatcher)
+            .with_reason(reason.to_string())
     })
 }
 
@@ -300,12 +284,7 @@ pub fn adopt(
     t.autopilot.blocked_reason = None;
     Ok(Event {
         ts: now,
-        key: t.key.clone(),
-        from: Some(from),
-        to,
-        actor,
-        reason: Some(reason.as_str().to_string()),
-        session_id: None,
+        ..Event::new(t.key.clone(), Some(from), to, actor).with_reason(reason.as_str().to_string())
     })
 }
 
