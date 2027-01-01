@@ -545,6 +545,7 @@ name = "aidp-workspace-hack"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "crc32fast",
  "ctrlc",
  "either",
  "getrandom 0.3.4",
@@ -554,7 +555,6 @@ dependencies = [
  "linux-raw-sys",
  "log",
  "memchr",
- "miniz_oxide 0.8.9",
  "num-traits",
  "once_cell",
  "proc-macro2",
