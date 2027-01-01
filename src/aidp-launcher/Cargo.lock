@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-api-types"
-version = "8.9.0"
+version = "9.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -47,11 +47,11 @@ dependencies = [
 
 [[package]]
 name = "aidp-daemon-client"
-version = "8.9.0"
+version = "9.0.0"
 
 [[package]]
 name = "aidp-launcher"
-version = "8.9.0"
+version = "9.0.0"
 dependencies = [
  "aidp-api-types",
  "aidp-daemon-client",
