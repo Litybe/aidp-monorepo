@@ -2149,6 +2149,25 @@ fn it_a_ticket_past_its_ceiling_asks_to_continue_and_approval_starts_the_step() 
 }
 
 #[test]
+fn it_an_approval_refused_on_a_paused_run_leaves_the_ceiling_as_it_was() {
+    let harness = Harness::new("flows_ticket_ceiling_paused");
+    harness.ceiling.hit.store(true, Ordering::SeqCst);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-17"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-17", STEP_DEVELOP, StepStatus::WaitingHuman);
+    engine.pause("LOC-17", ACTOR).unwrap();
+
+    assert!(engine.approve("LOC-17", STEP_DEVELOP, ACTOR).is_err());
+    assert_eq!(harness.ceiling.raised.load(Ordering::SeqCst), 0);
+
+    engine.resume("LOC-17", ACTOR).unwrap();
+    engine.approve("LOC-17", STEP_DEVELOP, ACTOR).unwrap();
+    assert_eq!(harness.ceiling.raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn it_rejecting_the_ceiling_escalates_the_run() {
     let harness = Harness::new("flows_ticket_ceiling_reject");
     harness.ceiling.hit.store(true, Ordering::SeqCst);

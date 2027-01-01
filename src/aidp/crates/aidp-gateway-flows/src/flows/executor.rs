@@ -345,8 +345,13 @@ impl Executor {
     ) -> anyhow::Result<FlowState> {
         self.refuse_purged(key)?;
         let (repo, state) = self.load(key)?;
-        self.raise_ceiling_on_approval(&state, &event)?;
+        let raises_ceiling = approves_ceiling(&state, &event);
         let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
+        if raises_ceiling {
+            self.ports
+                .budget
+                .raise_ticket_ceiling(pipeline_inputs::ticket_key(&next))?;
+        }
         let lines = settle_light_effects(&mut next, &effects);
         self.store
             .save_state_with_journal(&repo, &next, &self.now(), &lines)?;
@@ -1138,23 +1143,6 @@ impl Executor {
         Ok(true)
     }
 
-    /// An approved "continue?" lifts the ceilings of the ticket before the step starts again.
-    fn raise_ceiling_on_approval(&self, state: &FlowState, event: &Event) -> anyhow::Result<()> {
-        let Event::HumanDecision { step, decision, .. } = event else {
-            return Ok(());
-        };
-        let held = state.steps.get(step).is_some_and(|held| {
-            held.status == StepStatus::WaitingHuman && held.has_reason(StepReason::TicketBudget)
-        });
-        let approved = HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok);
-        if held && approved {
-            self.ports
-                .budget
-                .raise_ticket_ceiling(pipeline_inputs::ticket_key(state))?;
-        }
-        Ok(())
-    }
-
     fn create_inbox(
         &self,
         repo: &str,
@@ -1796,6 +1784,16 @@ fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
         .map(|(id, _, context)| (id, context))?;
     context.insert("from_step".to_string(), Value::String(step_id.clone()));
     Some(Value::Object(context))
+}
+
+/// Whether `event` approves the "continue?" of a step held by the ceilings of the ticket.
+fn approves_ceiling(state: &FlowState, event: &Event) -> bool {
+    let Event::HumanDecision { step, decision, .. } = event else {
+        return false;
+    };
+    state.steps.get(step).is_some_and(|held| {
+        held.status == StepStatus::WaitingHuman && held.has_reason(StepReason::TicketBudget)
+    }) && HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok)
 }
 
 /// Whether a pull request status reports the `merged` state.

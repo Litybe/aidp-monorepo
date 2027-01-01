@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use aidp_util::redaction::mask;
+use aidp_util::redaction::{is_secret_name, mask};
 
 use crate::models::constants::redaction::{CONTROL_FIELDS, MIN_SECRET_CHARS, PAYLOAD_FIELDS};
 use crate::models::enums::agent_event::AgentEvent;
@@ -21,8 +21,8 @@ pub fn secret_values(env: &BTreeMap<String, String>) -> Vec<String> {
     values
 }
 
-/// The credentials `configuration` carries: its variables, headers, URL parameters and password, and
-/// server environment. An absolute path is not one, and the session names it all the time.
+/// The credentials `configuration` carries: its variables, headers, URL parameters and password,
+/// server environment and named arguments. An absolute path is not one, and the session names it all the time.
 pub fn mcp_secret_values(configuration: Option<&McpConfiguration>) -> Vec<String> {
     let Some(held) = configuration else {
         return Vec::new();
@@ -32,15 +32,14 @@ pub fn mcp_secret_values(configuration: Option<&McpConfiguration>) -> Vec<String
     let mut environment: Vec<String> = held.environment.values().cloned().collect();
     for server in &held.servers {
         for header in server.headers.values().map(|value| expand(value)) {
-            let credential = header
-                .split_once(' ')
-                .map_or(header.as_str(), |(_, rest)| rest);
-            found.push(credential.trim().to_string());
+            found.push(header_credential(&header));
         }
         if let Some(url) = server.url.as_deref().map(expand) {
             found.extend(url_credentials(&url));
         }
         environment.extend(server.env.values().map(|value| expand(value)));
+        let args: Vec<String> = server.args.iter().map(|value| expand(value)).collect();
+        environment.extend(argument_credentials(&args));
     }
     found.extend(
         environment
@@ -52,6 +51,32 @@ pub fn mcp_secret_values(configuration: Option<&McpConfiguration>) -> Vec<String
         .map(|value| (value.clone(), value))
         .collect();
     secret_values(&found)
+}
+
+/// A header value without its scheme (`Bearer`).
+fn header_credential(header: &str) -> String {
+    let header = header.trim();
+    let credential = header.split_once(' ').map_or(header, |(_, rest)| rest);
+    credential.trim().to_string()
+}
+
+/// The values `args` gives to a secret name: `--token x`, `--token=x`, `TOKEN=x`, `Authorization: Bearer x`,
+/// and the credentials of their URLs.
+fn argument_credentials(args: &[String]) -> Vec<String> {
+    let secret = |name: &str| is_secret_name(&name.trim().replace('-', "_"));
+    let mut found = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        found.extend(url_credentials(arg));
+        if let Some((name, value)) = arg.split_once(['=', ':']) {
+            if secret(name) {
+                found.push(header_credential(value));
+            }
+        } else if arg.starts_with('-') && secret(arg) {
+            let value = args.get(index + 1).filter(|next| !next.starts_with('-'));
+            found.extend(value.cloned());
+        }
+    }
+    found
 }
 
 /// The password of `url` and its query values, as written and decoded.

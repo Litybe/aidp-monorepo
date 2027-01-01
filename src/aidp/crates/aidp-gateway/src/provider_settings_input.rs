@@ -22,11 +22,11 @@ use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
 use aidp_gateway_base::models::constants::provider_settings::{
-    MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_DUPLICATE_ENV, SECRET_NAME_MARKERS,
-    SECRET_NAME_WORDS,
+    MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_DUPLICATE_ENV,
 };
 use aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure;
 use aidp_gateway_base::models::setting_issue::SettingIssue;
+use aidp_util::redaction::is_secret_name;
 
 const ENV_FROM_KEY: &str = "envFrom";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
@@ -38,17 +38,6 @@ const REDACTION: &str = "\"…\"";
 pub struct Prepared {
     pub document: Value,
     pub config: ProvidersConfig,
-}
-
-/// True when the name of an environment variable marks its value as a secret.
-pub fn is_secret_name(name: &str) -> bool {
-    let upper = name.to_uppercase();
-    SECRET_NAME_MARKERS
-        .iter()
-        .any(|marker| upper.contains(marker))
-        || upper
-            .split('_')
-            .any(|word| SECRET_NAME_WORDS.contains(&word))
 }
 
 fn first_map_difference(

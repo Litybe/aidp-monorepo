@@ -127,6 +127,35 @@ fn flags_and_commands_of_a_server_are_not_secrets() {
 }
 
 #[test]
+fn credentials_written_in_the_arguments_of_a_server_are_secrets() {
+    let key_file = std::env::temp_dir().join("key.pem").display().to_string();
+    let mut found = mcp(serde_json::json!({
+        "servers": [{"name": "local", "transport": "stdio", "command": "npx", "args": [
+            "-y", "@scope/server-name",
+            "--api-key", "flag-value-1",
+            "--token=joined-value-2",
+            "-e", "GITHUB_PAT=variable-value-3",
+            "--header", "Authorization: Bearer header-value-4",
+            "https://h.test/mcp?key=query-value-5",
+            "--auth", "--transport-http",
+            "--key-file", key_file,
+            "--project", "readable-name"
+        ]}]
+    }));
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "flag-value-1",
+            "header-value-4",
+            "joined-value-2",
+            "query-value-5",
+            "variable-value-3"
+        ]
+    );
+}
+
+#[test]
 fn placeholders_decoded_parameters_and_url_passwords_are_secrets() {
     let mut found = mcp(serde_json::json!({
         "servers": [{"name": "web", "transport": "http",

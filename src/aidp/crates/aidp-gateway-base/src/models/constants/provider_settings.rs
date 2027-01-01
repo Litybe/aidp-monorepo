@@ -15,11 +15,6 @@ pub const TIERS: [&str; 4] = [
     ModelTier::High.as_str(),
     ModelTier::Fabulous.as_str(),
 ];
-/// Uppercase fragments that make an environment variable name a secret.
-pub const SECRET_NAME_MARKERS: [&str; 7] =
-    ["TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED", "COOKIE"];
-/// Whole `_`-separated words of an environment variable name that make it a secret (`PATH` is not).
-pub const SECRET_NAME_WORDS: [&str; 1] = ["PAT"];
 /// Role of a preview that names none.
 pub const DEFAULT_PREVIEW_ROLE: &str = aidp_core::models::enums::AgentRole::Executor.as_str();
 /// What a masked value or argument shows in a view sent to a non-loopback peer.

@@ -23,7 +23,7 @@ use crate::models::route_preview_request::RoutePreviewRequest;
 use crate::models::routing_view::RoutingView;
 use crate::models::settings_changed_event::SettingsChangedEvent;
 use crate::provider_settings_input::{
-    is_secret_name, prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
+    prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
 };
 use aidp_gateway_base::bus::Bus;
 use aidp_gateway_base::models::api_error::ApiError;
@@ -44,6 +44,7 @@ use aidp_gateway_sessions::provider_config_file::{
     config_file, load_document, lock_updates, require_config_file, write_document,
 };
 use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_util::redaction::is_secret_name;
 
 const UNKNOWN_PROVIDER: &str = "unknown provider";
 
