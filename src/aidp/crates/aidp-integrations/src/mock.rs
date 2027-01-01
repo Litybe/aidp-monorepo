@@ -25,8 +25,7 @@
 //!   POST /__seed, POST /__inject_failure             (test setup)
 
 use crate::models::constants::mock::{
-    BASE64_ALPHABET, BASE64_ENCODING, FILE_TYPE, INJECTED_FAILURE_MESSAGE, INTERNAL_ROUTE_PREFIX,
-    NOT_FOUND_MESSAGE,
+    BASE64_ENCODING, FILE_TYPE, INJECTED_FAILURE_MESSAGE, INTERNAL_ROUTE_PREFIX, NOT_FOUND_MESSAGE,
 };
 use crate::models::mock_error::MockError;
 use crate::models::mock_error_messages::MockErrorMessages;
@@ -42,6 +41,8 @@ use crate::models::mock_requested_reviewers_response::RequestedReviewersResponse
 use crate::models::mock_reviewers_view::ReviewersView;
 use crate::models::mock_seed_request::SeedRequest;
 use crate::models::mock_team_slug::TeamSlug;
+use aidp_util::sync::lock;
+use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -49,25 +50,6 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tiny_http::{Method, Response, Server, StatusCode};
-
-fn base64_encode(bytes: &[u8]) -> String {
-    let mut encoded = String::new();
-    for chunk in bytes.chunks(3) {
-        let first = chunk[0] as u32;
-        let second = chunk.get(1).copied().unwrap_or(0) as u32;
-        let third = chunk.get(2).copied().unwrap_or(0) as u32;
-        let packed = (first << 16) | (second << 8) | third;
-        for sextet_index in 0..4usize {
-            if sextet_index <= chunk.len() {
-                let sextet = (packed >> (18 - 6 * sextet_index)) & 0x3f;
-                encoded.push(BASE64_ALPHABET[sextet as usize] as char);
-            } else {
-                encoded.push('=');
-            }
-        }
-    }
-    encoded
-}
 
 fn to_body<T: Serialize>(status: u16, payload: &T) -> anyhow::Result<(u16, Value)> {
     Ok((status, serde_json::to_value(payload)?))
@@ -328,7 +310,8 @@ fn handle_flow(
                     &FileContents {
                         kind: FILE_TYPE,
                         encoding: BASE64_ENCODING,
-                        content: base64_encode(content.as_bytes()),
+                        content: base64::engine::general_purpose::STANDARD
+                            .encode(content.as_bytes()),
                     },
                 ),
                 None => not_found_message(),
@@ -484,7 +467,7 @@ pub fn handle(
         .split('/')
         .collect();
 
-    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = lock(state);
 
     let is_internal = parts
         .first()
@@ -542,8 +525,5 @@ pub fn handle(
 }
 
 #[cfg(test)]
-mod tests {}
-
-#[cfg(test)]
-#[path = "tests/units/mock_flow_tests.rs"]
+#[path = "../tests/unit/mock_flow_tests.rs"]
 mod mock_flow_tests;

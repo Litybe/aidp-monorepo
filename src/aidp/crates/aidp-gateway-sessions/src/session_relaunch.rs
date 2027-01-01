@@ -2,18 +2,14 @@
 
 use super::session_launch::{checked_launch, kept_prompt};
 use super::*;
-use crate::models::constants::session_checkpoints::{
-    MODE_POLL_MS, MODE_STOP_TIMEOUT, MODE_WAIT_MS,
-};
 use crate::models::constants::session_resume::{
     RELAUNCH_FAILED, RELAUNCH_NOT_ENDED, RELAUNCH_RUNNING, RESUME_UNSUPPORTED,
     RESUME_WORKSPACE_GONE,
 };
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::constants::session_checkpoints::{MODE_POLL_MS, MODE_WAIT_MS};
+use aidp_gateway_base::models::start_request::StartRequest;
 use std::time::Instant;
-
-const SESSION_NOT_FOUND: &str = "session not found";
-const TOOL_CUT: &str = "Interrompu par la relance de la session.";
 
 /// Marks a session as being relaunched until dropped.
 struct RelaunchMark<'a> {
@@ -92,7 +88,7 @@ impl SessionManager {
             .get(record.provider.as_deref().unwrap_or(LEGACY_PROVIDER))
             .cloned()
             .ok_or_else(|| anyhow!(RESUME_UNSUPPORTED))?;
-        Self::own_session_id(&provider, record)?;
+        crate::session_resume::resumable_session_id(record, &provider)?;
         anyhow::ensure!(Path::new(&record.cwd).is_dir(), RESUME_WORKSPACE_GONE);
         let request = StartRequest {
             project_id: record.project_id.clone(),
@@ -103,14 +99,14 @@ impl SessionManager {
                 .or_else(|| Some(record.permission_mode.clone())),
             model: change.model.or_else(|| record.model.clone()),
             effort: change.effort.or_else(|| record.effort.clone()),
-            workspace: Some(WorkspaceRequest {
-                kind: WorkspaceKind::Path,
-                ticket: None,
-                name: None,
-                path: Some(record.cwd.clone()),
-            }),
+            workspace: Some(crate::worktrees::path_workspace_request(Path::new(
+                &record.cwd,
+            ))),
             origin: Some(record.origin.clone()),
-            mcp_config_id: record.mcp_config_id.clone(),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                mcp_config_id: record.mcp_config_id.clone(),
+                ..change.limits.clone()
+            },
             headless: record.headless,
             ..change
         };
@@ -123,7 +119,10 @@ impl SessionManager {
         let deadline = Instant::now() + Duration::from_millis(MODE_WAIT_MS);
         while self.is_running(id) {
             if Instant::now() >= deadline {
-                return Err(DomainError::Conflict(MODE_STOP_TIMEOUT.to_string()).into());
+                return Err(DomainError::Conflict(
+                    "La session n'a pas pu être arrêtée à temps pour être relancée.".to_string(),
+                )
+                .into());
             }
             thread::sleep(Duration::from_millis(MODE_POLL_MS));
         }
@@ -187,7 +186,7 @@ impl SessionManager {
             let result = json!({
                 "kind": SessionEventKind::ToolResult,
                 "toolUseId": tool,
-                "content": TOOL_CUT,
+                "content": "Interrompu par la relance de la session.",
                 "isError": true,
                 "ts": now_ms(),
             });

@@ -1,7 +1,7 @@
 //! Pure computation of the attention signals of one pull request.
 
 use aidp_integrations::models::notifications_pr_config::NotificationsPrConfig;
-use aidp_integrations::pr_comments::is_bot;
+use aidp_integrations::squad::bots::is_bot;
 
 use crate::models::attention_facts::AttentionFacts;
 use crate::models::attention_signal::AttentionSignal;

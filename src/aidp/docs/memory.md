@@ -3,7 +3,8 @@
 `aidp-memory` gives pipeline stages two things: a lexical search over the project corpus (`aidp rag`)
 and a store of durable lessons (`aidp memory`). One SQLite database holds both:
 `<AIDP_GATEWAY_DIR>/memory/memory.db` (WAL, one writer connection, versioned migrations in
-`crates/aidp-memory/migrations/`, `PRAGMA user_version` = number of applied migrations). Search is
+`crates/aidp-memory/migrations/`, `PRAGMA user_version` = number of applied migrations). A database whose version is higher than the
+migrations the binary knows is refused with `upgrade aidp`. Search is
 BM25 over FTS5 plus an expansion through the graphify code graph. When a static-embedding model is
 running in the daemon (see [Embedding model](#embedding-model)), a brute-force cosine search over stored vectors
 is fused with it (hybrid retrieval); without a model, search stays BM25 only.
@@ -14,7 +15,7 @@ A chunk is `{ id, project, source, path, line_start, line_end, title, text, hash
 The `project` column keys every row, so one database serves all projects. A linked git worktree
 counts as its main checkout. The project key is the registered name in the daemon (`projects.json`
 under the gateway directory, matched on `path` or `testCheckout`), else the folder name of the main
-checkout.
+checkout. A `projects.json` that exists and cannot be read or parsed is an error naming the file.
 
 | Source | Files | Cut |
 |---|---|---|
@@ -113,7 +114,7 @@ aidp rag import-scip <path> [--project P]
 aidp rag graph callers|callees|impact|path|symbol <symbol> [<target>] [--project P] [--depth 2] [--limit 40]
 ```
 
-`import-scip` replaces the graph of the project. The `code_graph` MCP tool takes `action`, `symbol`
+`import-scip` replaces the graph of the project. A SCIP or graphify file over 256 MiB is not read. The `code_graph` MCP tool takes `action`, `symbol`
 (both required), `target` (for `path`), `project`, `depth` and `limit`; it calls `GET /api/rag/graph`,
 falls back on the local store, and returns a compact skeleton (symbols, `file:lines`, links).
 
@@ -492,7 +493,13 @@ Only `active` and `proposed` memories have a note; a memory in another status lo
 | no `id` | creates an active memory (`kind` defaults to `fact`) and receives an id |
 | unknown `id` | recreates the memory at this id: the database can be rebuilt from the notes |
 | deleted | an active or proposed memory is archived, unless the notes folder is empty or missing |
-| unreadable or invalid | reported and left untouched |
+| unreadable | reported and left untouched; nothing is archived, and a note not found is not rewritten |
+| invalid | reported and left untouched |
+| two files with one `id` | the first in path order is applied, the others are reported; no file of that id is rewritten |
+| folder that cannot be listed | reported; nothing is archived, and a note not found is not rewritten |
+
+The database is committed before the files are written, and a new note is written before the old
+one is removed: a failed write is retried by the next sync.
 
 Every writing `aidp memory` verb syncs after it and `memory context` syncs before it. The daemon
 syncs after a run's ingestion and after each change through `/api/memory`. A sync failure is logged

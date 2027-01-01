@@ -1,7 +1,8 @@
 //! Helpers for tests that need a stored run without going through `init`.
 
-use super::{save_in, RunState};
+use super::save_in;
 use crate::models::run_record::NativeColumns;
+use crate::models::run_state::RunState;
 use std::path::Path;
 
 /// Stores the run described by `state_json` (a legacy state document, possibly partial) with
@@ -19,7 +20,7 @@ pub fn seed_state_in(anchor: &Path, state_json: &str) -> anyhow::Result<RunState
 }
 
 fn seed_state(anchor: &Path, state: &RunState) -> anyhow::Result<RunState> {
-    let (database, _) = aidp_state::resolve_for_vault(anchor)?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(anchor)?;
     save_in(&database, state, None)?;
     Ok(state.clone())
 }
@@ -32,7 +33,7 @@ pub fn seed_native(
     is_final: bool,
     view_json: &str,
 ) -> anyhow::Result<()> {
-    let (database, _) = aidp_state::resolve_for_vault(anchor)?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(anchor)?;
     let columns = NativeColumns {
         status: status.to_string(),
         is_final,
@@ -46,7 +47,8 @@ pub fn seed_native(
 
 /// The stored state of `run_id` as JSON, from the database serving `anchor`.
 pub fn stored_state_json(anchor: &Path, run_id: &str) -> serde_json::Value {
-    let (database, _) = aidp_state::resolve_for_vault(anchor).expect("resolve the state database");
+    let (database, _) =
+        aidp_state::vault_binding::resolve_for_vault(anchor).expect("resolve the state database");
     let record = super::find(&database, run_id)
         .expect("query the run")
         .expect("the run is stored");
@@ -55,7 +57,7 @@ pub fn stored_state_json(anchor: &Path, run_id: &str) -> serde_json::Value {
 
 /// The daemon view `view_json` of a done run as the listing returns it after the run's detail was purged.
 pub fn purged_view_json(view_json: &str) -> anyhow::Result<String> {
-    let database = aidp_state::StateDb::open_in_memory()?;
+    let database = aidp_state::db::StateDb::open_in_memory()?;
     let run_id = serde_json::from_str::<serde_json::Value>(view_json)?["runId"]
         .as_str()
         .unwrap_or_default()

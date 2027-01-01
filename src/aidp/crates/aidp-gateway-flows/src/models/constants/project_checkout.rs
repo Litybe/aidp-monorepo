@@ -11,5 +11,3 @@ pub const CHECKOUT_BLOCKED_DEFAULT: &str = "the checkout is blocked";
 pub const CHECKOUT_UNEXPECTED: &str = "the branch of the ticket could not be checked out again";
 pub const STATE_UNREADABLE: &str =
     "the run state could not be read, the project checkout is not locked";
-pub const PROJECT_UNKNOWN: &str =
-    "no project matches the ticket, the project checkout is not locked";

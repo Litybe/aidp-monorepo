@@ -13,30 +13,27 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
-ts-rs = { version = "12", optional = true }
+ts-rs = { workspace = true, optional = true }
 tracing = { workspace = true }
 aidp-core = { path = "../aidp-core" }
 aidp-flows = { path = "../aidp-flows" }
 aidp-tickets = { path = "../aidp-tickets" }
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 url.workspace = true
 regex.workspace = true
-tiny_http = "0.12"
+tiny_http.workspace = true
 walkdir.workspace = true
 chrono.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
-base64 = "0.22"
+base64.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
 aidp-testkit.workspace = true
-insta.workspace = true
 
 [[test]]
 name = "integration"

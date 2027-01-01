@@ -1,14 +1,14 @@
 //! Pipeline YAML data models.
 
+use crate::models::enums::input_kind::InputKind;
+use crate::models::enums::pipeline_kind::PipelineKind;
+use crate::models::enums::task_kind::TaskKind;
 use crate::models::enums::{
     EffortLevel, HarnessGapPolicy, Isolation, ItemFailurePolicy, LoopExhaustedPolicy, ModelTier,
     ToolEnforcement,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-const DEFAULT_KIND_PIPELINE: &str = "pipeline";
-const DEFAULT_INPUT_KIND: &str = "string";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Pipeline {
@@ -20,8 +20,8 @@ pub struct Pipeline {
     pub description: String,
     /// `pipeline` (default) = runnable on its own; `fragment` = a composition
     /// brick meant to be pulled in via `uses:`, never launched alone.
-    #[serde(default = "default_kind_pipeline")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: PipelineKind,
     /// Imperative rules for this pipeline as a whole.
     /// Capped at 10 rules by the schema.
     #[serde(default)]
@@ -35,10 +35,6 @@ pub struct Pipeline {
     pub settings: Settings,
     pub stages: Vec<Stage>,
 }
-fn default_kind_pipeline() -> String {
-    DEFAULT_KIND_PIPELINE.into()
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Settings {
     #[serde(default = "default_max_iter")]
@@ -59,7 +55,7 @@ pub struct Settings {
     /// When `enabled: true`, `run::init` builds it once (see `crate::kg`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge_graph: Option<crate::kg::KnowledgeGraphSettings>,
-    /// Whether `run reconcile` runs `scope::verify_run` at the end of a run.
+    /// Whether `run reconcile` runs `scope::verify_run_with` at the end of a run.
     /// Defaults to `true`; a template opts out.
     #[serde(default = "default_verify_scope")]
     pub verify_scope: bool,
@@ -78,9 +74,29 @@ pub struct Settings {
     /// Agent provider id per role (analyzer/planner/executor/reviewer).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, String>,
+    /// Concurrency cap of parallel groups, as written; read it with [`Settings::max_parallel`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel: Option<serde_yaml::Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_yaml::Value>,
 }
+impl Settings {
+    /// The scalar `{{ settings.key }}` reads, `None` when the pipeline does not set it.
+    pub fn value(&self, key: &str) -> Option<serde_yaml::Value> {
+        match key {
+            "max_correction_iterations" => Some(self.max_correction_iterations.into()),
+            "max_total_stages" => self.max_total_stages.map(Into::into),
+            "max_parallel" => self.max_parallel.clone(),
+            other => self.extra.get(other).cloned(),
+        }
+    }
+
+    /// `max_parallel` when the template sets it to a whole number.
+    pub fn max_parallel(&self) -> Option<u64> {
+        self.max_parallel.as_ref()?.as_u64()
+    }
+}
+
 fn default_max_iter() -> u32 {
     2
 }
@@ -105,6 +121,7 @@ impl Default for Settings {
             on_item_failure: ItemFailurePolicy::default(),
             tool_enforcement: ToolEnforcement::default(),
             providers: BTreeMap::new(),
+            max_parallel: None,
             extra: BTreeMap::new(),
         }
     }
@@ -114,17 +131,14 @@ impl Default for Settings {
 pub struct InputSpec {
     #[serde(default)]
     pub required: bool,
-    #[serde(default = "default_kind")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: InputKind,
     #[serde(default)]
     pub values: Vec<String>,
     #[serde(default)]
     pub default: Option<serde_yaml::Value>,
     #[serde(default)]
     pub description: String,
-}
-fn default_kind() -> String {
-    DEFAULT_INPUT_KIND.into()
 }
 
 /// Per-value refinement of a stage's `skills:` list, keyed by the value of one
@@ -298,7 +312,7 @@ pub struct PlanTasksSpec {
     pub max: u32,
     /// Task kinds this stage claims (empty = every task in the plan).
     #[serde(default)]
-    pub kinds: Vec<String>,
+    pub kinds: Vec<TaskKind>,
     /// Extra instruction appended to the merge sub-agent's prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_hint: Option<String>,

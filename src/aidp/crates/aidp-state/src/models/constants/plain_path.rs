@@ -1,11 +1,3 @@
-/// Third character of a verbatim prefix: `\\?\`.
-pub const DEVICE_QUESTION: char = '?';
-/// Component that follows a verbatim prefix for a network share.
-pub const UNC_MARKER: &str = "UNC";
-/// Start of a plain network path.
-pub const UNC_PREFIX: &str = "\\\\";
-/// What an earlier build stored for a verbatim network path after stripping `\\?\` only.
-pub const MALFORMED_UNC_PREFIX: &str = "UNC\\";
 /// Meta key recording that the stored paths were rewritten to the plain spelling.
 pub const META_PLAIN_PATHS_DONE: &str = "plain_paths_migrated";
 /// Meta key holding the vault root a database serves.

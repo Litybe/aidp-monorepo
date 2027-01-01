@@ -1,10 +1,9 @@
+use aidp_provider_stdio::models::reply_state::ReplyState;
+
 /// Turns the events of one Hermes process into neutral agent events.
 #[derive(Debug, Default)]
 pub struct HermesTranslator {
-    pub(crate) pending_text: String,
-    pub(crate) last_reply: String,
-    pub(crate) result_seen: bool,
-    pub(crate) result_failed: bool,
+    pub(crate) reply: ReplyState,
     /// The session id announced so far: `init` carries none, the `result` carries it.
     pub(crate) session_id: Option<String>,
     /// The model of the `init` event, repeated when the `result` announces the session id.

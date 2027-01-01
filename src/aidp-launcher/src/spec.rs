@@ -2,6 +2,9 @@
 //! in tests and turned into a `std::process::Command` in one place.
 
 use crate::config::Config;
+use crate::proc_util::windows_program;
+use crate::rotate_error::RotateError;
+use crate::write_private::write_private;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,12 +25,26 @@ pub struct Spec {
     pub job: Option<&'static str>,
 }
 
+/// Names the daemon reads; the launcher does not depend on `aidp-util`, which declares them too.
+const GATEWAY_DIR_ENV: &str = "AIDP_GATEWAY_DIR";
+const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
+const VAULT_ENV: &str = "AIDP_VAULT";
+const SOURCE_ROOT_ENV: &str = "AIDP_SOURCE_ROOT";
+const UI_TOKEN_ENV: &str = "AIDP_UI_TOKEN";
+const ALLOWED_ORIGINS_ENV: &str = "AIDP_ALLOWED_ORIGINS";
+
 /// Job object of the daemon tree (agent sessions, their node / MCP servers, git...).
 pub const DAEMON_JOB: &str = "aidp-launcher-daemon";
 /// Job object of the web dev server tree.
 pub const WEB_JOB: &str = "aidp-launcher-web";
 /// At most this many fallback log files (`x.out.<UTC stamp>.log`) are kept per stream.
 pub const MAX_FALLBACK_LOGS: usize = 5;
+
+/// Stdout and stderr log files of the daemon, in `gateway_dir`.
+pub fn daemon_logs(cfg: &Config) -> [PathBuf; 2] {
+    let dir = Path::new(&cfg.gateway_dir);
+    [dir.join("daemon.out.log"), dir.join("daemon.err.log")]
+}
 
 /// Name of the daemon executable.
 pub fn daemon_exe(cfg: &Config) -> PathBuf {
@@ -37,11 +54,7 @@ pub fn daemon_exe(cfg: &Config) -> PathBuf {
 /// Daemon: `aidp gateway serve --ui-dir <dist> [--bind 0.0.0.0]` with the
 /// environment of `start-daemon.ps1`. `token` is only used with LAN access.
 pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
-    daemon_spec_with(
-        cfg,
-        token,
-        std::env::var_os("AIDP_ALLOWED_ORIGINS").is_some(),
-    )
+    daemon_spec_with(cfg, token, std::env::var_os(ALLOWED_ORIGINS_ENV).is_some())
 }
 
 /// Folder the daemon serves: `ui_dir`, or its `.old` backup when only that one exists (a swap
@@ -57,10 +70,10 @@ pub fn effective_ui_dir(cfg: &Config) -> String {
 
 fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) -> Spec {
     let mut env: Vec<(String, String)> = vec![
-        ("AIDP_GATEWAY_DIR".into(), cfg.gateway_dir.clone()),
-        ("AIDP_SKILL_ROOT".into(), cfg.skill_root.clone()),
-        ("AIDP_VAULT".into(), cfg.vault.clone()),
-        ("AIDP_SOURCE_ROOT".into(), cfg.source_root.clone()),
+        (GATEWAY_DIR_ENV.into(), cfg.gateway_dir.clone()),
+        (SKILL_ROOT_ENV.into(), cfg.skill_root.clone()),
+        (VAULT_ENV.into(), cfg.vault.clone()),
+        (SOURCE_ROOT_ENV.into(), cfg.source_root.clone()),
     ];
     let mut args: Vec<String> = ["gateway", "serve", "--ui-dir"]
         .iter()
@@ -69,38 +82,24 @@ fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) 
     args.push(effective_ui_dir(cfg));
     if cfg.lan_access {
         if let Some(t) = token {
-            env.push(("AIDP_UI_TOKEN".into(), t.to_string()));
+            env.push((UI_TOKEN_ENV.into(), t.to_string()));
         }
         args.push("--bind".into());
         args.push("0.0.0.0".into());
         // Origin of the Android app's webview (src/aidp-android); an inherited value wins.
         if !origins_inherited {
-            env.push((
-                "AIDP_ALLOWED_ORIGINS".into(),
-                "http://tauri.localhost".into(),
-            ));
+            env.push((ALLOWED_ORIGINS_ENV.into(), "http://tauri.localhost".into()));
         }
     }
-    let dir = Path::new(&cfg.gateway_dir);
+    let [out_log, err_log] = daemon_logs(cfg);
     Spec {
         program: daemon_exe(cfg).to_string_lossy().into_owned(),
         args,
         cwd: None,
         env,
-        stdout_file: Some(dir.join("daemon.out.log")),
-        stderr_file: Some(dir.join("daemon.err.log")),
+        stdout_file: Some(out_log),
+        stderr_file: Some(err_log),
         job: Some(DAEMON_JOB),
-    }
-}
-
-/// On Windows `npm` & co are `.cmd` shims that `CreateProcess` cannot find
-/// without the extension; resolve them explicitly instead of using `cmd /C`.
-pub fn windows_program(prog: &str) -> String {
-    const SHIMS: [&str; 4] = ["npm", "npx", "pnpm", "yarn"];
-    if SHIMS.iter().any(|s| s.eq_ignore_ascii_case(prog)) {
-        format!("{prog}.cmd")
-    } else {
-        prog.to_string()
     }
 }
 
@@ -143,23 +142,29 @@ pub fn prev_log_path(p: &Path) -> PathBuf {
 pub const CHILD_LOG_SHARE: u32 = 1;
 
 /// Moves the log of the previous run to `<name>.prev.log` (rename, no copy; an older
-/// `.prev.log` is replaced). A missing log is fine. Errors are explicit: with the child share
-/// mode a log still held by the previous process cannot be renamed.
-pub fn rotate_log(p: &Path) -> Result<(), String> {
+/// `.prev.log` is replaced); an empty log is removed instead, so it never replaces a real one.
+/// A missing log is fine. Errors are explicit: a held log cannot be renamed nor removed.
+pub fn rotate_log(p: &Path) -> Result<(), RotateError> {
     if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|source| RotateError::CreateDir {
+            dir: dir.to_path_buf(),
+            source,
+        })?;
     }
     if !p.exists() {
         return Ok(());
     }
+    if p.metadata().is_ok_and(|meta| meta.len() == 0) {
+        return std::fs::remove_file(p).map_err(|source| RotateError::RemoveEmpty {
+            log: p.to_path_buf(),
+            source,
+        });
+    }
     let prev = prev_log_path(p);
-    std::fs::rename(p, &prev).map_err(|e| {
-        format!(
-            "cannot move the previous log {} to {}: {e} (is the previous process still running \
-             and holding the file?)",
-            p.display(),
-            prev.display()
-        )
+    std::fs::rename(p, &prev).map_err(|source| RotateError::Move {
+        log: p.to_path_buf(),
+        previous: prev.clone(),
+        source,
     })
 }
 
@@ -363,7 +368,7 @@ pub fn web_spec(cfg: &Config) -> Option<Spec> {
     Some(Spec {
         program,
         args: parts.collect(),
-        cwd: Some(Path::new(&cfg.repo_root).join("src").join("aidp-studio")),
+        cwd: Some(cfg.studio_dir()),
         env: Vec::new(),
         stdout_file: Some(data_log("web", false)),
         stderr_file: Some(data_log("web", true)),
@@ -450,45 +455,6 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
     }
     write_private(path, &t)?;
     Ok(t)
-}
-
-/// Mode of the token file on unix: owner read/write only.
-#[cfg(unix)]
-const TOKEN_FILE_MODE: u32 = 0o600;
-
-/// Writes `text` to `path` atomically on every platform: a sibling temp file with a unique name is
-/// written, then renamed over the target, so a failed write leaves the previous content intact.
-/// On unix the temp file is created with mode 0600. On Windows no ACL is changed: the file
-/// inherits the ACL of its directory (the per-user profile or install directory).
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(TOKEN_FILE_MODE);
-    }
-    let result = opts.open(&tmp).and_then(|mut f| {
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 
 impl Spec {
@@ -824,7 +790,22 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(d.join("a.err.prev.log")).unwrap(),
-            ""
+            "run1 err"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_empty_log_never_replaces_the_previous_one() {
+        let d = tmpdir("rotempty");
+        let log = d.join("e.err.log");
+        std::fs::write(d.join("e.err.prev.log"), "real crash").unwrap();
+        std::fs::write(&log, "").unwrap();
+        rotate_log(&log).unwrap();
+        assert!(!log.exists());
+        assert_eq!(
+            std::fs::read_to_string(d.join("e.err.prev.log")).unwrap(),
+            "real crash"
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -837,7 +818,11 @@ mod tests {
         // A directory in the way of the previous-log name makes the rename fail.
         std::fs::create_dir_all(d.join("b.out.prev.log").join("x")).unwrap();
         let err = rotate_log(&log).unwrap_err();
-        assert!(err.contains("cannot move the previous log"), "{err}");
+        assert!(matches!(err, RotateError::Move { .. }));
+        assert!(
+            err.to_string().contains("cannot move the previous log"),
+            "{err}"
+        );
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "keep me");
         let _ = std::fs::remove_dir_all(&d);
     }

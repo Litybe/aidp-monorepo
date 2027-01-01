@@ -2,22 +2,19 @@
 //! the branch, then the step's `with`, then the ticket key as `feature`.
 
 use super::registry::with_as_object;
-use crate::models::constants::flow_inputs::{
-    GITHUB_BASE_BRANCH, GITHUB_NUMBER, INPUT_BASE_BRANCH, INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT,
-    INPUT_PUBLISH, INPUT_ROUTE, INPUT_TRACK, PROMPT_SEPARATOR, PUBLISH_BY_HOST, TICKET_GITHUB,
-    TICKET_SOURCE, TICKET_SUMMARY, TICKET_TRACK, WITH_REPORT_FROM,
+use crate::models::ticket_snapshot::TicketSnapshot;
+use aidp_core::models::constants::run_inputs::{
+    INPUT_FEATURE, INPUT_PROMPT, INPUT_ROUTE, INPUT_TRACK,
 };
 use aidp_flows::model::PUBLISH_BLOCK;
-use aidp_flows::{FlowState, OUTPUT_REPORT};
+use aidp_flows::{machine::OUTPUT_REPORT, FlowState};
+use aidp_gateway_base::models::constants::flow_inputs::{
+    INPUT_PUBLISH, PROMPT_SEPARATOR, PUBLISH_BY_HOST, WITH_REPORT_FROM,
+};
 use aidp_tickets::model::Source;
-use aidp_tickets::Track;
-use serde::de::DeserializeOwned;
+use aidp_tickets::plan::ISSUE_INPUT as INPUT_ISSUE;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-
-fn ticket_field<T: DeserializeOwned>(ticket: &Value, field: &str) -> Option<T> {
-    serde_json::from_value(ticket.get(field)?.clone()).ok()
-}
 
 fn non_blank(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
@@ -36,22 +33,19 @@ pub fn build(
     body: Option<&str>,
     report: Option<&str>,
     with: &BTreeMap<String, Value>,
+    label_prefix: &str,
 ) -> Map<String, Value> {
     let mut inputs = Map::new();
+    let ticket = TicketSnapshot::of(&state.ticket);
     let mut demand = None;
-    match ticket_field::<Source>(&state.ticket, TICKET_SOURCE) {
+    match ticket.source {
         Some(Source::Github) => {
             inputs.insert(INPUT_ISSUE.to_string(), json!(issue_number(state)));
         }
         _ => {
-            let summary = state.ticket.get(TICKET_SUMMARY).and_then(Value::as_str);
-            let description = state
-                .ticket
-                .get(crate::models::constants::flow_execution::TICKET_DESCRIPTION)
-                .and_then(Value::as_str);
             demand = non_blank(body)
-                .or_else(|| non_blank(description))
-                .or_else(|| non_blank(summary));
+                .or_else(|| non_blank(ticket.description.as_deref()))
+                .or_else(|| non_blank(ticket.summary.as_deref()));
         }
     }
     let prompt = match (non_blank(report), demand) {
@@ -62,20 +56,18 @@ pub fn build(
     if let Some(prompt) = prompt {
         inputs.insert(INPUT_PROMPT.to_string(), json!(prompt));
     }
-    if let Some(track) = ticket_field::<Track>(&state.ticket, TICKET_TRACK) {
+    if let Some(track) = ticket.track {
         inputs.insert(INPUT_TRACK.to_string(), json!(track.as_str()));
     }
-    if let Some(route) = aidp_tickets::ticket_route::route_of_value(&state.ticket) {
+    if let Some(route) = aidp_tickets::ticket_route::route_of_value(&state.ticket, label_prefix) {
         inputs.insert(INPUT_ROUTE.to_string(), json!(route.as_str()));
     }
-    if let Some(base) = state
-        .ticket
-        .get(TICKET_GITHUB)
-        .and_then(|github| github.get(GITHUB_BASE_BRANCH))
-        .and_then(Value::as_str)
+    if let Some(base) = ticket
+        .github
+        .and_then(|github| github.base_branch)
         .filter(|base| !base.trim().is_empty())
     {
-        inputs.insert(INPUT_BASE_BRANCH.to_string(), json!(base));
+        inputs.insert("base_branch".to_string(), json!(base));
     }
     if state.def.blocks.contains_key(PUBLISH_BLOCK) {
         inputs.insert(INPUT_PUBLISH.to_string(), json!(PUBLISH_BY_HOST));
@@ -89,11 +81,9 @@ pub fn build(
 /// The GitHub issue number of a mirror: the `github.number` of its frontmatter, else the number
 /// after the last `-` of its key (`GH-12`).
 fn issue_number(state: &FlowState) -> String {
-    state
-        .ticket
-        .get(TICKET_GITHUB)
-        .and_then(|github| github.get(GITHUB_NUMBER))
-        .and_then(Value::as_u64)
+    TicketSnapshot::of(&state.ticket)
+        .github
+        .and_then(|github| github.number)
         .map(|number| number.to_string())
         .unwrap_or_else(|| {
             let key = ticket_key(state);
@@ -105,7 +95,7 @@ fn issue_number(state: &FlowState) -> String {
 pub fn ticket_key(state: &FlowState) -> &str {
     state
         .ticket
-        .get(crate::models::constants::flow_execution::TICKET_KEY)
+        .get(aidp_gateway_base::models::constants::flow_execution::TICKET_KEY)
         .and_then(Value::as_str)
         .unwrap_or(&state.key)
 }

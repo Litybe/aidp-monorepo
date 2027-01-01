@@ -1,9 +1,10 @@
 //! The web UI build served by a real daemon: `/` and client routes answer `index.html`,
 //! hashed assets carry their MIME type and a long cache, `/api` stays first, no traversal.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on_with_environment, HttpConfig, ServeHandle};
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};
@@ -55,12 +56,9 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn config(workspace: &TempWorkspace) -> HttpConfig {
     HttpConfig {
-        state_dir: workspace.child("state"),
-        vault_root: PathBuf::new(),
         hook_token: String::new(),
         ui_token: String::new(),
-        read_only: false,
-        allowed_origins: vec![],
+        ..config::config(workspace.child("state"), PathBuf::new())
     }
 }
 

@@ -1,6 +1,8 @@
 //! Bounded subscriber channels of the in-process event bus.
 
 use super::{Bus, SUBSCRIBER_CAPACITY};
+use crate::models::bus_event::BusEvent;
+use serde::Deserialize;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -95,5 +97,18 @@ fn recent_is_capped_by_the_ring_buffer() {
     assert_eq!(
         recent.last().expect("last")["data"]["index"],
         json!(EVENT_COUNT - 1)
+    );
+}
+
+#[test]
+fn an_emitted_event_reads_back_as_a_bus_event_with_the_same_bytes() {
+    let emitted = Bus::new().emit(EVENT_TYPE, json!({ "index": 0 }));
+
+    let typed = BusEvent::deserialize(&emitted).expect("bus event");
+
+    assert_eq!(typed.ty, EVENT_TYPE);
+    assert_eq!(
+        serde_json::to_string(&typed).expect("json"),
+        emitted.to_string()
     );
 }

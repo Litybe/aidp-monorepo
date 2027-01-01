@@ -1,10 +1,11 @@
 use aidp_core::clock::FixedClock;
 use aidp_core::findings::{merge_with, MergeInput};
 use aidp_core::kg::{ensure_with, KnowledgeGraphSettings, KnowledgeGraphStatus, Refresh};
-use aidp_core::process_runner::{
-    ProcessRunner, ProcessSpec, ScriptedOutput, ScriptedProcessRunner,
+use aidp_core::{
+    models::process::{ProcessSpec, ScriptedOutput},
+    process_runner::{ProcessRunner, ScriptedProcessRunner},
 };
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::PathBuf;
 
 /// Environment variable that overrides the graphify binary lookup.
@@ -36,7 +37,7 @@ fn findings_merge_with_fixed_clock_stamps_a_deterministic_timestamp() {
 
     let outcome = merge_with(&inputs, &clock).unwrap();
 
-    assert_eq!(outcome.findings.generated_at, "2026-01-01T00:00:00+00:00");
+    assert_eq!(outcome.findings.generated_at, "2026-01-01T00:00:00.000Z");
 }
 
 #[test]
@@ -69,7 +70,7 @@ fn kg_ensure_with_scripted_runner_reports_fresh_without_graphify_on_path() {
     std::env::remove_var(GRAPHIFY_BIN_ENV);
 
     assert_eq!(state.status, KnowledgeGraphStatus::Fresh);
-    assert_eq!(state.built_at.as_deref(), Some("2026-02-02T00:00:00Z"));
+    assert_eq!(state.built_at.as_deref(), Some("2026-02-02T00:00:00.000Z"));
 }
 
 #[test]

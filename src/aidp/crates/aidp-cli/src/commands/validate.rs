@@ -1,10 +1,11 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::pipeline_validation_failure::PipelineValidationFailure;
 use crate::models::validate_all_summary::ValidateAllSummary;
 use crate::pipelines::{discover_pipelines, resolve_pipeline_ref, validate_pipeline_file};
 use aidp_agents::ProvidersConfig;
-use aidp_core::pipeline::Pipeline;
+use aidp_core::models::pipeline::Pipeline;
+use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 
 const SETTINGS_PROVIDERS_LABEL: &str = "settings.providers";
@@ -33,10 +34,21 @@ pub fn run(ctx: &Ctx, args: ValidateArgs) -> anyhow::Result<CommandOutput> {
 /// Loads the pipeline and the providers config, then rejects any unknown provider id.
 fn check_pipeline_providers(path: &Path) -> anyhow::Result<()> {
     let pipeline = aidp_core::pipeline::load(path)?;
-    let config = aidp_util::paths::home_dir()
-        .and_then(|home| ProvidersConfig::load(&home).ok())
-        .unwrap_or_default();
+    let config = providers_config(aidp_util::paths::home_dir().as_deref())?;
     unknown_provider_errors(&pipeline, &config)
+}
+
+/// The providers config under `home`; an error naming the file when it cannot be loaded.
+fn providers_config(home: Option<&Path>) -> anyhow::Result<ProvidersConfig> {
+    let Some(home) = home else {
+        return Ok(ProvidersConfig::default());
+    };
+    ProvidersConfig::load(home).with_context(|| {
+        format!(
+            "cannot load {}",
+            ProvidersConfig::config_path(home).display()
+        )
+    })
 }
 
 /// Fails naming each provider id used by a stage or by `settings.providers` that the config does not know.

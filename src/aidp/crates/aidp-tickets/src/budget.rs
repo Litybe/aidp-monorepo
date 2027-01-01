@@ -8,8 +8,8 @@
 //! every function that needs the current time takes `now_ms: i64` from its
 //! caller. Never call `Utc::now()` in this module.
 //!
-//! This module must not depend on `aidp-core` or `aidp-gateway` — see this
-//! crate's top-level doc comment for why. The Claude-usage snapshot types the
+//! This module must not depend on `aidp-gateway`: the dependency goes the
+//! other way. The Claude-usage snapshot types the
 //! gateway already has ([`crate::budget`] intentionally does NOT reuse
 //! `RateLimitInfo` / `RateLimitWindow` or anything named like them) are
 //! therefore duplicated here as [`Window`] / [`RateSnapshot`], minimal and
@@ -20,12 +20,19 @@
 //! observed utilization deltas per dispatcher run and derives a p75 reserve
 //! from them, persisted in the `meta` table of the state database.
 
+use crate::models::budget_inputs::BudgetInputs;
 use crate::models::constants::state_keys::META_BUDGET_STATS;
+use crate::models::enums::unknown_policy::UnknownPolicy;
+use crate::models::enums::verdict_kind::VerdictKind;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{SecondsFormat, TimeZone, Utc};
+use aidp_util::time::MILLIS_PER_MINUTE;
+use chrono::{TimeZone, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Margin added after a window reset before a waiting launch is retried.
+pub(crate) const RESET_GRACE_MS: i64 = MILLIS_PER_MINUTE;
 
 /// One rate-limit window's live state.
 ///
@@ -65,6 +72,32 @@ pub enum WindowKind {
     SevenDay,
 }
 
+impl WindowKind {
+    /// The key of the window in the dispatcher's JSON, its serialized form.
+    pub const fn short_key(self) -> &'static str {
+        match self {
+            Self::FiveHour => "5h",
+            Self::SevenDay => "7d",
+        }
+    }
+
+    /// The name a provider gives the window in its rate signals.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::FiveHour => "five_hour",
+            Self::SevenDay => "seven_day",
+        }
+    }
+
+    /// Length of the rolling window.
+    pub const fn seconds(self) -> i64 {
+        match self {
+            Self::FiveHour => 5 * 3600,
+            Self::SevenDay => 7 * 86_400,
+        }
+    }
+}
+
 /// The budget guard's decision for this tick.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +126,18 @@ pub enum Verdict {
     },
     /// Refuse every launch this tick, with no instant to resume at.
     Paused { why: String },
+}
+
+impl Verdict {
+    /// The verdict without its figures.
+    pub const fn kind(&self) -> VerdictKind {
+        match self {
+            Self::Allow { .. } => VerdictKind::Allow,
+            Self::Conservative { .. } => VerdictKind::Conservative,
+            Self::Wait { .. } => VerdictKind::Wait,
+            Self::Paused { .. } => VerdictKind::Paused,
+        }
+    }
 }
 
 /// Decide how many more dispatcher sessions may launch this tick, applying
@@ -128,50 +173,30 @@ pub enum Verdict {
 ///    window that should be waited on is not actually known, rather than
 ///    fabricating an instant.
 /// 7. Otherwise [`Verdict::Allow`].
-#[allow(clippy::too_many_arguments)]
-pub fn verdict(
-    snap: Option<&RateSnapshot>,
-    running_dispatcher: usize,
-    unreflected: usize,
-    mix: &[String],
-    stats: &BudgetStats,
-    cfg: &crate::config::BudgetConfig,
-    now_ms: i64,
-) -> Verdict {
+pub fn verdict(inputs: &BudgetInputs<'_>) -> Verdict {
+    let BudgetInputs {
+        snap,
+        running_dispatcher,
+        unreflected,
+        mix,
+        stats,
+        cfg,
+        now_ms,
+    } = *inputs;
     // Rule 1: unknown utilization -> branch on `unknown_policy`.
     let mut five_hour = snap.and_then(|s| s.five_hour.as_ref());
     let five_hour_fresh = matches!(five_hour, Some(w) if w.resets_at_s * 1000 > now_ms);
-    let mut seven_day = snap.and_then(|s| s.seven_day.as_ref());
+    let mut seven_day = snap
+        .and_then(|s| s.seven_day.as_ref())
+        .filter(|w| w.resets_at_s * 1000 > now_ms);
     let allow_unknown = !five_hour_fresh;
 
     if !five_hour_fresh {
-        if let Some(week) = seven_day.filter(|week| {
-            week.resets_at_s * 1000 > now_ms && week.utilization >= cfg.max_utilization_7d
-        }) {
-            return Verdict::Wait {
-                until_ms: week.resets_at_s * 1000 + 60_000,
-                window: WindowKind::SevenDay,
-                utilization: week.utilization,
-                limit: cfg.max_utilization_7d,
-            };
+        if let Some(verdict) = unknown_usage(seven_day, running_dispatcher, cfg) {
+            return verdict;
         }
-        match cfg.unknown_policy.as_str() {
-            "allow" => {
-                five_hour = None;
-                seven_day = None;
-            }
-            "block" => {
-                return Verdict::Paused {
-                    why: "aucun instantané d'utilisation et unknown_policy=block".to_string(),
-                };
-            }
-            _ => {
-                return Verdict::Conservative {
-                    max_launches: 1usize.saturating_sub(running_dispatcher),
-                    why: "utilisation inconnue jusqu'au premier instantané",
-                };
-            }
-        }
+        five_hour = None;
+        seven_day = None;
     }
 
     // Rule 2: already at/over the limit -> wait for the 5h reset.
@@ -211,31 +236,22 @@ pub fn verdict(
 
     // Rule 6: no room left -> wait on the tighter-constraining window.
     if max_launches == 0 {
-        let wait_on_5h = u5 >= cfg.max_utilization_5h || n5 == 0;
-        return if wait_on_5h {
-            match five_hour {
-                Some(w) => Verdict::Wait {
-                    until_ms: w.resets_at_s * 1000 + 60_000,
-                    window: WindowKind::FiveHour,
-                    utilization: u5,
-                    limit: cfg.max_utilization_5h,
-                },
-                None => Verdict::Paused {
-                    why: "budget 5 h épuisé et aucune fenêtre 5 h connue".to_string(),
-                },
-            }
+        return if u5 >= cfg.max_utilization_5h || n5 == 0 {
+            wait_for(
+                WindowKind::FiveHour,
+                five_hour,
+                u5,
+                cfg.max_utilization_5h,
+                "budget 5 h épuisé et aucune fenêtre 5 h connue",
+            )
         } else {
-            match seven_day {
-                Some(w) => Verdict::Wait {
-                    until_ms: w.resets_at_s * 1000 + 60_000,
-                    window: WindowKind::SevenDay,
-                    utilization: u7,
-                    limit: cfg.max_utilization_7d,
-                },
-                None => Verdict::Paused {
-                    why: "budget 7 j épuisé et aucune fenêtre 7 j connue".to_string(),
-                },
-            }
+            wait_for(
+                WindowKind::SevenDay,
+                seven_day,
+                u7,
+                cfg.max_utilization_7d,
+                "budget 7 j épuisé et aucune fenêtre 7 j connue",
+            )
         };
     }
 
@@ -246,6 +262,54 @@ pub fn verdict(
         headroom_7d: cfg.max_utilization_7d - u7,
         reserve_5h,
         reserve_7d,
+    }
+}
+
+/// Rule 1's verdict without a live 5h window: a full 7d window is waited on, else
+/// `unknown_policy` decides. `None` under `allow`, which carries on without any window.
+fn unknown_usage(
+    week: Option<&Window>,
+    running_dispatcher: usize,
+    cfg: &crate::config::BudgetConfig,
+) -> Option<Verdict> {
+    if let Some(week) = week.filter(|week| week.utilization >= cfg.max_utilization_7d) {
+        return Some(Verdict::Wait {
+            until_ms: week.resets_at_s * 1000 + RESET_GRACE_MS,
+            window: WindowKind::SevenDay,
+            utilization: week.utilization,
+            limit: cfg.max_utilization_7d,
+        });
+    }
+    match cfg.unknown_policy.policy() {
+        UnknownPolicy::Allow => None,
+        UnknownPolicy::Block => Some(Verdict::Paused {
+            why: "aucun instantané d'utilisation et unknown_policy=block".to_string(),
+        }),
+        UnknownPolicy::Conservative => Some(Verdict::Conservative {
+            max_launches: 1usize.saturating_sub(running_dispatcher),
+            why: "utilisation inconnue jusqu'au premier instantané",
+        }),
+    }
+}
+
+/// Waits for `window` to reset, or pauses with `unknown` when that window is not known.
+fn wait_for(
+    kind: WindowKind,
+    window: Option<&Window>,
+    utilization: f64,
+    limit: f64,
+    unknown: &str,
+) -> Verdict {
+    match window {
+        Some(window) => Verdict::Wait {
+            until_ms: window.resets_at_s * 1000 + RESET_GRACE_MS,
+            window: kind,
+            utilization,
+            limit,
+        },
+        None => Verdict::Paused {
+            why: unknown.to_string(),
+        },
     }
 }
 
@@ -309,7 +373,11 @@ impl BudgetStats {
     /// Loads the statistics of the vault's state database. A missing or invalid
     /// document yields [`BudgetStats::default`], never an error.
     pub fn load(vault_root: &Path) -> BudgetStats {
-        crate::state_access::load_document(vault_root, META_BUDGET_STATS).unwrap_or_default()
+        crate::store::or_warn(crate::state_access::load_document(
+            vault_root,
+            META_BUDGET_STATS,
+        ))
+        .unwrap_or_default()
     }
 
     /// Persists the statistics to the vault's state database.
@@ -383,7 +451,7 @@ impl BudgetStats {
         self.updated_at = Utc
             .timestamp_millis_opt(now_ms)
             .single()
-            .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
+            .map(aidp_util::time::iso_millis)
             .unwrap_or_default();
 
         true
@@ -414,3 +482,7 @@ fn nearest_rank(values: &[f64], p: f64) -> f64 {
         .min(n - 1);
     sorted[idx]
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/window_kind_tests.rs"]
+mod tests;

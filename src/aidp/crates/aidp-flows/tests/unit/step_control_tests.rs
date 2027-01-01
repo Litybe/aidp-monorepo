@@ -340,7 +340,10 @@ fn a_merge_that_reported_a_conflict_never_ends_the_run_done() {
 
     assert_eq!(stepped.0.status, FlowStatus::Escalated);
     assert_eq!(
-        step_state(&stepped, STEP_MERGE).reason.as_deref(),
+        step_state(&stepped, STEP_MERGE)
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::MergeNotDone.as_str())
     );
 }
@@ -410,7 +413,10 @@ fn an_agent_question_keeps_the_step_running_and_marks_the_reason() {
 
     let row = step_state(&stepped, STEP_BUILD);
     assert_eq!(row.status, StepStatus::Running);
-    assert_eq!(row.reason.as_deref(), Some("agent-question"));
+    assert_eq!(
+        row.reason.as_ref().map(StepReason::as_str),
+        Some("agent-question")
+    );
     assert_eq!(row.detail.as_deref(), Some(QUESTION));
     assert_eq!(stepped.0.status, FlowStatus::Running);
 }

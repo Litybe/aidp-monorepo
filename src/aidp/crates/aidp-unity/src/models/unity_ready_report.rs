@@ -1,3 +1,4 @@
+use super::enums::ReadyBlock;
 use serde::Serialize;
 
 /// What `ensure_ready` found and did; `blocked` names the reason when `ok` is false.
@@ -8,6 +9,6 @@ pub struct UnityReadyReport {
     pub head_sha: Option<String>,
     pub pulled: bool,
     pub opened: bool,
-    pub blocked: Option<String>,
+    pub blocked: Option<ReadyBlock>,
     pub message: String,
 }

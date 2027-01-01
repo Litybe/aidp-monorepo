@@ -62,7 +62,7 @@
             "max_note_bytes": { "type": "integer", "minimum": 1024 }
           }
         },
-        "verify_scope": { "type": "boolean", "default": true, "description": "C7 (Lot 3): whether `run reconcile` runs scope::verify_run at the end of a run. Defaults to true." },
+        "verify_scope": { "type": "boolean", "default": true, "description": "C7 (Lot 3): whether `run reconcile` runs scope::verify_run_with at the end of a run. Defaults to true." },
         "budget_floor_tokens": { "type": "integer", "minimum": 0, "default": 50000, "description": "C8 (Lot 3): admission floor (in bud()/pool()'s OUTPUT-token budget read) below which a fan-out shard / plan task / parallel-group member is not dispatched at all (status: cancelled). bud() undercounts real cost ~31-87x (output tokens only) — this is a floor on 1-3% of true remaining budget, never a cost figure. Defaults to 50000." },
         "resolve_policy": { "type": "string", "enum": ["never", "fixed", "fixed_and_not_relevant"], "default": "fixed_and_not_relevant", "description": "Which PR review threads the pr-comments commit_and_reply stage resolves after replying: never, only those fixed, or those fixed or judged not relevant. Threads needing a reviewer are always left open." },
         "on_item_failure": { "type": "string", "enum": ["pause", "continue"], "default": "pause", "description": "C8 (Lot 3): what a cancelled/failed fan-out shard, plan task, or parallel-group member does to the run. `pause` (default) halts for a human. `continue` is opt-in: the item is logged as not-completed and the stage's merge/next dispatch (which sees every item's named status) decides." },

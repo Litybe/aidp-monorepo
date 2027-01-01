@@ -1,9 +1,36 @@
 use super::*;
-use crate::changes::parse_ahead_behind;
+use aidp_gateway_sessions::changes::parse_ahead_behind;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+
+#[test]
+fn a_path_with_glob_characters_reaches_git_as_a_literal_file_name() {
+    let runner = ScriptedRunner::new();
+    let _installed = aidp_core::host_runner::install(runner.runner());
+    let cwd = Path::new(".");
+    let path = "pages/[id].tsx";
+
+    stage_file(cwd, path).unwrap();
+    unstage_file(cwd, path).unwrap();
+    revert_file(cwd, path).unwrap();
+
+    assert_eq!(
+        runner.argvs(),
+        [
+            vec!["--literal-pathspecs", "add", "--", path],
+            vec!["--literal-pathspecs", "restore", "--staged", "--", path],
+            vec!["--literal-pathspecs", "checkout", "--", path],
+        ]
+    );
+}
 
 #[test]
 fn accepts_relative_paths() {
     assert_eq!(validate_rel_path("src/a.rs"), Ok("src/a.rs"));
+}
+
+#[test]
+fn accepts_a_file_name_holding_two_dots() {
+    assert_eq!(validate_rel_path("src/a..b.txt"), Ok("src/a..b.txt"));
 }
 
 #[test]
@@ -17,6 +44,8 @@ fn rejects_unsafe_paths() {
         "a/../b",
         "-rf",
         "a\0b",
+        ".",
+        "./",
     ] {
         assert!(validate_rel_path(bad).is_err(), "{bad:?}");
     }

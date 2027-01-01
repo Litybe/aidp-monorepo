@@ -16,8 +16,10 @@
 //! the tests of a binary run in parallel threads, so the default
 //! `MAX_BODY_BYTES` is the known limit.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle, MAX_BODY_BYTES};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -33,8 +35,8 @@ use std::time::Duration;
 const CHUNK: usize = 64 * 1024;
 /// How long the daemon must stay silent while the end of a refused body is withheld.
 const SILENCE: Duration = Duration::from_millis(300);
-/// Announced length of a refused body: one byte above the bound.
-const REFUSED_LEN: u64 = MAX_BODY_BYTES as u64 + 1;
+/// Announced length of a refused body: one byte above the largest route bound.
+const REFUSED_LEN: u64 = MAX_UPLOAD_BODY_BYTES as u64 + 1;
 
 /// In-process daemon on an ephemeral port, same pattern as `http_contract.rs`.
 fn boot_server(read_only: bool) -> (ServeHandle, u16) {
@@ -47,12 +49,8 @@ fn boot_server(read_only: bool) -> (ServeHandle, u16) {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only,
-        allowed_origins: vec![],
+        ..config::config(state_dir, PathBuf::new())
     };
     let handle = serve_on(listener, config).expect("serve_on failed");
     (handle, port)
@@ -221,7 +219,7 @@ fn scenario_5_body_over_limit_is_413_via_take() {
         "/api/sessions",
         Framing::Chunked,
         b'a',
-        MAX_BODY_BYTES as u64 + 1,
+        REFUSED_LEN,
     );
     assert_json_error(status, &body, 413);
     assert_no_session(port);
@@ -232,7 +230,7 @@ fn scenario_5_body_over_limit_is_413_via_take() {
 #[test]
 fn scenario_5_body_over_limit_is_413_via_content_length() {
     let (handle, port) = boot_server(false);
-    let len = MAX_BODY_BYTES as u64 + 1;
+    let len = REFUSED_LEN;
     let (status, body) = send_filled(
         port,
         "POST",

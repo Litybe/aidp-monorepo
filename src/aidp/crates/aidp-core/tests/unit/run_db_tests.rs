@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::run_journal_entry::RunJournalEntry;
+use crate::models::run_state::{StageState, StageStatus};
 use crate::run::{import_report, import_tree};
-use crate::run::{StageState, StageStatus};
 use std::path::PathBuf;
 
 const RUN_ID: &str = "20260101-000000-aaaa";
@@ -229,7 +229,7 @@ fn gate(name: &str) -> crate::models::run_state::GateDecision {
     crate::models::run_state::GateDecision {
         after_stage: name.into(),
         asked_at: None,
-        decision: crate::run::GateDecisionKind::Approve,
+        decision: crate::models::enums::gate_decision_kind::GateDecisionKind::Approve,
         notes: None,
     }
 }
@@ -463,8 +463,8 @@ fn creating_a_run_never_replaces_an_existing_one() {
     other.feature = Some("LOC-99".into());
     let refusal = create_in(&database, &other, None).err().unwrap();
     assert!(matches!(
-        refusal.downcast_ref::<crate::Error>(),
-        Some(crate::Error::Conflict(_))
+        refusal.downcast_ref::<RunError>(),
+        Some(RunError::Conflict(_))
     ));
     let kept = load_from(&database, RUN_ID).unwrap();
     assert_eq!(kept.feature.as_deref(), Some(FEATURE));
@@ -486,6 +486,26 @@ fn execute(database: &StateDb, sql: &'static str) {
     database
         .write(|transaction| Ok(transaction.execute_batch(sql)?))
         .unwrap();
+}
+
+#[test]
+fn an_unreadable_stored_run_is_reported_not_missing() {
+    let database = StateDb::open_in_memory().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    create_in(
+        &database,
+        &state(RUN_ID, root.path(), StageStatus::Pending),
+        None,
+    )
+    .unwrap();
+    execute(&database, "UPDATE runs SET data = '1'");
+    let error = load_from(&database, RUN_ID).unwrap_err().to_string();
+    assert!(
+        error.starts_with("unreadable stored run 20260101-000000-aaaa: parsing a stored run state"),
+        "{error}"
+    );
+    assert!(find_by_dir(&database, root.path()).is_err());
+    assert!(list(&database, &RunFilter::default()).unwrap().is_empty());
 }
 
 #[test]
@@ -542,7 +562,7 @@ const RUN_SUFFIX: &str = r"\Pipelines\PixelHood\GH-477\run";
 #[test]
 fn an_imported_run_of_another_vault_is_rebased_onto_the_current_vault() {
     let vault = tempfile::tempdir().unwrap();
-    let tree = vault.path().join(crate::vault::PIPELINES_DIR);
+    let tree = vault.path().join(aidp_util::names::PIPELINES_DIR);
     let run_dir = tree.join(REPO).join(FEATURE).join(RUN_ID);
     std::fs::create_dir_all(&run_dir).unwrap();
     let mut legacy = state(RUN_ID, &run_dir, StageStatus::Success);
@@ -1005,6 +1025,24 @@ fn a_changed_request_or_a_late_snapshot_rewrites_the_cold_row_and_deleting_a_run
 }
 
 #[test]
+fn a_run_is_found_by_its_client_request_id_without_the_others() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let view = native_view("{\"request\":{\"clientRequestId\":\"ada-1\"}}");
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&view),
+    )
+    .unwrap();
+    let found = find_by_client_request_id(&database, "ada-1").unwrap();
+    assert_eq!(found.unwrap().run_id, RUN_ID);
+    assert!(find_by_client_request_id(&database, "ada-2")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn a_summary_listing_reads_no_state_document_and_still_shows_the_run() {
     let database = StateDb::open_in_memory().unwrap();
     let dir = PathBuf::from("/nonexistent/run-dir");
@@ -1120,4 +1158,49 @@ fn a_no_op_touch_of_a_migrated_row_writes_nothing_and_a_stage_change_keeps_its_c
     let after = stored_texts(&database);
     assert_eq!(after.0, before.0 + 1);
     assert_eq!(after.2, before.2);
+}
+
+#[test]
+fn a_run_directory_is_not_guessed_when_the_stored_state_cannot_be_read() {
+    let root = tempfile::tempdir().unwrap();
+    let _isolated = aidp_state::vault_binding::IsolatedState::bind(root.path()).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(root.path()).unwrap();
+    create_in(
+        &database,
+        &state(RUN_ID, root.path(), StageStatus::Pending),
+        None,
+    )
+    .unwrap();
+    execute(&database, "UPDATE runs SET data = '1'");
+
+    assert!(run_dir_for_in(None, root.path(), RUN_ID).is_err());
+}
+
+#[test]
+fn the_import_lists_a_native_view_it_cannot_use_and_warns_about_a_corrupted_report() {
+    let tree = tempfile::tempdir().unwrap();
+    let run_dir = tree.path().join("cheat").join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let good = state(RUN_ID, &run_dir, StageStatus::Success);
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&good).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(run_dir.join("native-run.json"), "{ truncated").unwrap();
+
+    let database = StateDb::open_in_memory().unwrap();
+    let report = import_tree(&database, tree.path())
+        .unwrap()
+        .expect("first import runs");
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.with_native_view, 0);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(report.unreadable[0].path.ends_with("native-run.json"));
+
+    execute(&database, "UPDATE meta SET value = '{'");
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(import_report(&database, tree.path()).unwrap().is_none());
+    });
+    assert!(logs.contains("unreadable stored import document ignored"));
 }

@@ -2,42 +2,32 @@
 
 use super::dispatch::{session_env, session_workspace, stage_add_dirs};
 use super::reply::REPLY_FILE;
-use crate::models::agent_job::AgentJob;
-use crate::models::agent_job_agent::AgentJobAgent;
-use crate::models::agent_job_io::AgentJobIo;
-use crate::models::agent_job_permissions::AgentJobPermissions;
-use crate::models::agent_job_prompt::AgentJobPrompt;
-use crate::models::agent_job_reply::AgentJobReply;
-use crate::models::agent_job_skill::AgentJobSkill;
-use crate::models::agent_job_tools::AgentJobTools;
-use crate::models::agent_job_workspace::AgentJobWorkspace;
-use crate::models::constants::agent_jobs::{
+use crate::models::session_job::SessionJob;
+use crate::native_runs::agent_verdict::FIRST_ATTEMPT;
+use aidp_agents::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
+use aidp_core::models::enums::{AgentRole, ToolEnforcement};
+use aidp_core::models::pipeline::Pipeline;
+use aidp_core::models::run_state::RunState;
+use aidp_core::skills;
+use aidp_gateway_base::models::agent_job::AgentJob;
+use aidp_gateway_base::models::agent_job_agent::AgentJobAgent;
+use aidp_gateway_base::models::agent_job_io::AgentJobIo;
+use aidp_gateway_base::models::agent_job_permissions::AgentJobPermissions;
+use aidp_gateway_base::models::agent_job_prompt::AgentJobPrompt;
+use aidp_gateway_base::models::agent_job_reply::AgentJobReply;
+use aidp_gateway_base::models::agent_job_skill::AgentJobSkill;
+use aidp_gateway_base::models::agent_job_tools::AgentJobTools;
+use aidp_gateway_base::models::agent_job_workspace::AgentJobWorkspace;
+use aidp_gateway_base::models::constants::agent_jobs::{
     ENV_ALLOWLIST, ENV_HEADLESS, ENV_HEADLESS_ENABLED, INPUT_VALUE_CAP, REPLY_LOCATION_FILE,
     REPLY_SCHEMA_NAME,
 };
-use crate::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
-use crate::models::enums::agent_job_kind::AgentJobKind;
-use crate::models::enums::permission_intent::PermissionIntent;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::session_job::SessionJob;
-use aidp_core::models::enums::{AgentRole, ToolEnforcement};
-use aidp_core::pipeline::Pipeline;
-use aidp_core::run::RunState;
-use aidp_core::skills;
-use sha2::{Digest, Sha256};
+use aidp_gateway_base::models::enums::agent_job_kind::AgentJobKind;
+use aidp_gateway_base::models::enums::permission_intent::PermissionIntent;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_util::hash::sha256_hex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// The first attempt of an agent job; the board numbers it and gives it an id.
-const FIRST_ATTEMPT: u32 = 1;
-
-/// Lowercase hexadecimal SHA-256 of `text`.
-pub fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
 
 /// The prompt block for `text`, with its fingerprint and length.
 pub fn prompt_of(text: &str) -> AgentJobPrompt {
@@ -149,10 +139,10 @@ pub fn build_agent_job(
         prompt: prompt_of(prompt),
         skills: skills_of(&stage.skills, skill_search_paths),
         tools: AgentJobTools {
-            strict_mcp: request.strict_mcp_config.unwrap_or(false),
-            mcp_config_id: request.mcp_config_id.clone(),
-            denied_mcp_tools: request.denied_mcp_tools.clone(),
-            denied_shell: request.denied_shell_commands.clone(),
+            strict_mcp: request.limits.strict_mcp_config.unwrap_or(false),
+            mcp_config_id: request.limits.mcp_config_id.clone(),
+            denied_mcp_tools: request.limits.denied_mcp_tools.clone(),
+            denied_shell: request.limits.denied_shell_commands.clone(),
             read_only,
             no_shell: false,
         },

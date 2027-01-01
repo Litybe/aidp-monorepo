@@ -1,5 +1,7 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
+use aidp_agents::models::constants::mcp::RAG_SERVER_NAME;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const ART_FLOW: &str = "game-art-goal";
 const AUDIO_PIPELINE: &str = "audio-produce-goal";
@@ -48,7 +50,7 @@ fn the_user_list_replaces_the_rules_and_the_declared_servers() {
 #[test]
 fn a_pipeline_declares_its_servers_and_the_ones_it_composes() {
     let workspace = TempWorkspace::new("mcp-workflow-compose");
-    let templates = workspace.path().join(PIPELINE_TEMPLATES_DIR);
+    let templates = workspace.path().join(TEMPLATES_DIR);
     std::fs::create_dir_all(&templates).expect("templates");
     std::fs::write(
         templates.join("child-goal.yaml"),
@@ -78,6 +80,20 @@ fn a_launch_adds_the_workflow_servers_to_the_defaults() {
 
     assert_eq!(
         store.session(SESSION).enabled,
-        Some(owned([SERVER_NAME, DEFAULT_ACTIVE_SERVER, DECLARED]))
+        Some(owned([SERVER_NAME, RAG_SERVER_NAME, DECLARED]))
     );
+}
+
+#[test]
+fn a_pipeline_that_exists_but_does_not_load_is_warned_about() {
+    let workspace = TempWorkspace::new("mcp-workflow-broken");
+    let templates = workspace.path().join(TEMPLATES_DIR);
+    std::fs::create_dir_all(&templates).expect("templates");
+    std::fs::write(templates.join("broken-goal.yaml"), "id: [").expect("broken");
+
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(declared_by_pipeline(Some(workspace.path()), None, "broken-goal").is_empty());
+    });
+
+    assert!(logs.contains("WARN"), "{logs}");
 }

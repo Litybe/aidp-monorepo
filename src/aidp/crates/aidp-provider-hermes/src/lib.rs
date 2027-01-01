@@ -1,7 +1,9 @@
 //! The Hermes Agent CLI (`hermes`) provider: argv, env, one-prompt turns and the stream translator behind `aidp-agents`.
 //!
-//! The CLI contract (`hermes chat --oneshot --format stream-json`) comes from the official docs and
-//! is NOT yet verified against a real install; the fixtures are doc-derived.
+//! Sessions run on `hermes acp` by default, or one `hermes chat --oneshot` process per prompt
+//! (`--format stream-json`), checked against Hermes Agent 0.23.5.
+
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 pub mod hermes_acp;
 pub mod hermes_acp_events;
@@ -14,4 +16,5 @@ pub mod hermes_program;
 pub mod hermes_provider;
 mod hermes_turns;
 pub mod hermes_usage;
+mod lenient;
 pub mod models;

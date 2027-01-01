@@ -10,7 +10,7 @@
 //! All eleven scenarios run in under 30 seconds; no agent is ever launched.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 /// Helper to start a run and parse the JSON envelope for gates/auto_approved_gates.

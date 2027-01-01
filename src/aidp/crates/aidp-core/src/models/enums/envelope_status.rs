@@ -1,39 +1,23 @@
 use serde::{Deserialize, Serialize};
 
-/// Status a sub-agent reply envelope reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EnvelopeStatus {
-    Completed,
-    NeedsReview,
-    Blocked,
-    Failed,
-    #[default]
-    #[serde(other)]
-    Unknown,
+aidp_util::string_enum! {
+    /// Status a sub-agent reply envelope reports.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    pub enum EnvelopeStatus {
+        Completed = "completed",
+        NeedsReview = "needs_review",
+        Blocked = "blocked",
+        Failed = "failed",
+        #[default]
+        #[serde(other)]
+        Unknown = "unknown",
+    }
 }
 
 impl EnvelopeStatus {
     /// Parses a wire value, mapping anything unrecognised to `Unknown`.
     pub fn parse(raw: &str) -> Self {
-        match raw {
-            "completed" => Self::Completed,
-            "needs_review" => Self::NeedsReview,
-            "blocked" => Self::Blocked,
-            "failed" => Self::Failed,
-            _ => Self::Unknown,
-        }
-    }
-
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Completed => "completed",
-            Self::NeedsReview => "needs_review",
-            Self::Blocked => "blocked",
-            Self::Failed => "failed",
-            Self::Unknown => "unknown",
-        }
+        Self::from_label(raw).unwrap_or(Self::Unknown)
     }
 
     /// True for a reply whose stage counts as having succeeded.

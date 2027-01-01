@@ -2,7 +2,7 @@
 //! Editor noise cleared. Always exits 0: `passed` and `error` in the JSON let the flow decide.
 
 use super::{checkout, CommandOutput, Ctx};
-use aidp_unity::{sync_project, UnitySyncMode, UnitySyncRequest};
+use aidp_unity::{sync::sync_project, UnitySyncMode, UnitySyncRequest};
 
 pub(super) fn unity_sync(
     ctx: &Ctx,

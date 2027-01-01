@@ -7,36 +7,30 @@ use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::{
     DEFAULT_COOLDOWN_MINUTES, DEFAULT_MAX_UTILIZATION, ROUTING_KEY,
 };
+use aidp_agents::models::enums::agent_error::AgentError;
 use aidp_agents::models::routing_conditions::RoutingConditions;
 use aidp_agents::models::routing_rule::RoutingRule;
-use aidp_agents::AgentError;
 use aidp_agents::{
-    ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig, UnenforcedRules, PROVIDERS_KEY,
+    config::PROVIDERS_KEY, ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig,
+    UnenforcedRules,
 };
 use serde_json::{Map, Value};
 
-use crate::models::constants::provider_settings::{
-    MESSAGE_BAD_CONDITION, MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_CLAUDE_RUNNER,
-    MESSAGE_COOLDOWN, MESSAGE_DUPLICATE_ENV, MESSAGE_DUPLICATE_ID, MESSAGE_NO_STORED_SECRET,
-    MESSAGE_NO_VALUE, MESSAGE_RESERVED_ID, MESSAGE_RUNNER_REQUIRED, MESSAGE_UNENFORCED_RULES,
-    MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS, SECRET_NAME_WORDS,
-};
-use crate::models::enums::ProviderSettingsFailure;
 use crate::models::provider_env_from_input::ProviderEnvFromInput;
 use crate::models::provider_input::ProviderInput;
 use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
-use crate::models::setting_issue::SettingIssue;
+use aidp_gateway_base::models::constants::provider_settings::{
+    MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_DUPLICATE_ENV,
+};
+use aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure;
+use aidp_gateway_base::models::setting_issue::SettingIssue;
+use aidp_util::redaction::is_secret_name;
 
-const DEFAULT_KEY: &str = "default";
-const ENV_KEY: &str = "env";
-const ARGS_KEY: &str = "args";
 const ENV_FROM_KEY: &str = "envFrom";
-const ENV_FROM_FILE_KEY: &str = "env_from";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
-const UNENFORCED_RULES_FILE_KEY: &str = "unenforced_rules";
-const RESERVED_IDS: [&str; 2] = [FAKE_PROVIDER, DEFAULT_KEY];
+const RESERVED_IDS: [&str; 2] = [FAKE_PROVIDER, "default"];
 const REDACTION: &str = "\"…\"";
 
 /// The config document a valid request stands for, and the config it loads as.
@@ -44,17 +38,6 @@ const REDACTION: &str = "\"…\"";
 pub struct Prepared {
     pub document: Value,
     pub config: ProvidersConfig,
-}
-
-/// True when the name of an environment variable marks its value as a secret.
-pub fn is_secret_name(name: &str) -> bool {
-    let upper = name.to_uppercase();
-    SECRET_NAME_MARKERS
-        .iter()
-        .any(|marker| upper.contains(marker))
-        || upper
-            .split('_')
-            .any(|word| SECRET_NAME_WORDS.contains(&word))
 }
 
 fn first_map_difference(
@@ -81,26 +64,35 @@ pub fn refuse_remote_execution(
         if id.as_str() != CLAUDE_PROVIDER && before.is_some() != after.is_some() {
             return Err(refused(prefix));
         }
-        let (before, after) = (
-            before.cloned().unwrap_or_default(),
-            after.cloned().unwrap_or_default(),
-        );
-        if before.runner != after.runner {
+        // Exhaustive: a new field does not compile until it is guarded here or declared free.
+        let ProviderEntry {
+            program,
+            args,
+            runner,
+            env,
+            env_from,
+            unenforced_rules,
+            models: _,
+            prices: _,
+            catalog: _,
+        } = before.cloned().unwrap_or_default();
+        let after = after.cloned().unwrap_or_default();
+        if runner != after.runner {
             return Err(refused(format!("{prefix}.runner")));
         }
-        if before.program != after.program {
+        if program != after.program {
             return Err(refused(format!("{prefix}.program")));
         }
-        if before.args != after.args {
+        if args != after.args {
             return Err(refused(format!("{prefix}.args")));
         }
-        if let Some(name) = first_map_difference(&before.env, &after.env) {
-            return Err(refused(format!("{prefix}.{ENV_KEY}.{name}")));
+        if let Some(name) = first_map_difference(&env, &after.env) {
+            return Err(refused(format!("{prefix}.env.{name}")));
         }
-        if let Some(name) = first_map_difference(&before.env_from, &after.env_from) {
+        if let Some(name) = first_map_difference(&env_from, &after.env_from) {
             return Err(refused(format!("{prefix}.{ENV_FROM_KEY}.{name}")));
         }
-        if before.unenforced_rules != after.unenforced_rules {
+        if unenforced_rules != after.unenforced_rules {
             return Err(refused(format!("{prefix}.{UNENFORCED_RULES_KEY}")));
         }
     }
@@ -184,10 +176,6 @@ fn to_value(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-fn issue(path: impl Into<String>, message: impl Into<String>) -> SettingIssue {
-    SettingIssue::new(path, message)
-}
-
 fn drop_empty_claude(providers: &mut ProvidersConfig) {
     if providers.entries.get(CLAUDE_PROVIDER) == Some(&ProviderEntry::default()) {
         providers.entries.remove(CLAUDE_PROVIDER);
@@ -211,20 +199,23 @@ fn build_entry(
     let refusal = if id.is_empty() {
         Some(MESSAGE_BLANK)
     } else if RESERVED_IDS.contains(&id) {
-        Some(MESSAGE_RESERVED_ID)
+        Some("reserved id")
     } else if built.entries.contains_key(id) {
-        Some(MESSAGE_DUPLICATE_ID)
+        Some("duplicate provider id")
     } else {
         None
     };
     if let Some(message) = refusal {
-        issues.push(issue(format!("{prefix}.id"), message));
+        issues.push(SettingIssue::new(format!("{prefix}.id"), message));
     }
     let runner = build_runner(id, input.runner.as_deref(), &prefix, issues);
     let env = build_env(id, input, current, &prefix, issues);
     for (tier, model) in &input.models {
         if tier.trim().is_empty() || model.trim().is_empty() {
-            issues.push(issue(format!("{prefix}.models.{tier}"), MESSAGE_BLANK));
+            issues.push(SettingIssue::new(
+                format!("{prefix}.models.{tier}"),
+                MESSAGE_BLANK,
+            ));
         }
     }
     let program = input
@@ -238,7 +229,7 @@ fn build_entry(
         args: input
             .args
             .clone()
-            .unwrap_or_else(|| stored_field(current, id, ARGS_KEY)),
+            .unwrap_or_else(|| stored_field(current, id, "args")),
         models: aidp_agents::canonical_models(&input.models),
         runner,
         env,
@@ -255,12 +246,14 @@ fn stored_field<T: serde::de::DeserializeOwned + Default>(
     id: &str,
     key: &str,
 ) -> T {
-    current
-        .get(PROVIDERS_KEY)
-        .and_then(|providers| providers.get(id))
-        .and_then(|entry| entry.get(key))
+    stored_value(current, id, key)
         .and_then(|stored| serde_json::from_value(stored.clone()).ok())
         .unwrap_or_default()
+}
+
+/// What the stored document holds at `providers[id][key]`.
+fn stored_value<'a>(current: &'a Value, id: &str, key: &str) -> Option<&'a Value> {
+    current.get(PROVIDERS_KEY)?.get(id)?.get(key)
 }
 
 /// The value of the body; one left out keeps the stored value, so a page that does not know the key keeps it.
@@ -272,20 +265,15 @@ fn build_unenforced_rules(
     issues: &mut Vec<SettingIssue>,
 ) -> UnenforcedRules {
     let Some(named) = input.unenforced_rules.as_deref() else {
-        return current
-            .get(PROVIDERS_KEY)
-            .and_then(|providers| providers.get(id))
-            .and_then(|entry| entry.get(UNENFORCED_RULES_FILE_KEY))
-            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
-            .unwrap_or_default();
+        return stored_field(current, id, "unenforced_rules");
     };
     UnenforcedRules::ALL
         .into_iter()
         .find(|candidate| candidate.as_str() == named)
         .unwrap_or_else(|| {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{prefix}.{UNENFORCED_RULES_KEY}"),
-                MESSAGE_UNENFORCED_RULES,
+                "must be refuse or allow",
             ));
             UnenforcedRules::default()
         })
@@ -301,12 +289,12 @@ fn build_runner(
     let path = format!("{prefix}.runner");
     if id == CLAUDE_PROVIDER {
         if named.is_some_and(|name| name != ProviderRunner::Claude.as_str()) {
-            issues.push(issue(path, MESSAGE_CLAUDE_RUNNER));
+            issues.push(SettingIssue::new(path, "the claude entry runs on claude"));
         }
         return None;
     }
     let Some(name) = named else {
-        issues.push(issue(path, MESSAGE_RUNNER_REQUIRED));
+        issues.push(SettingIssue::new(path, "a runner is required"));
         return None;
     };
     let found = ProviderRunner::ALL
@@ -314,21 +302,12 @@ fn build_runner(
         .find(|candidate| candidate.as_str() == name);
     if found.is_none() {
         let known: Vec<&str> = ProviderRunner::ALL.iter().map(|r| r.as_str()).collect();
-        issues.push(issue(
+        issues.push(SettingIssue::new(
             path,
             format!("unknown runner, use {}", known.join(" or ")),
         ));
     }
     found
-}
-
-fn stored_value<'a>(current: &'a Value, id: &str, name: &str) -> Option<&'a str> {
-    current
-        .get(PROVIDERS_KEY)?
-        .get(id)?
-        .get(ENV_KEY)?
-        .get(name)?
-        .as_str()
 }
 
 fn valid_env_name(name: &str) -> bool {
@@ -348,24 +327,30 @@ fn build_env(
     let mut env = BTreeMap::new();
     for item in &input.env {
         let name = item.name.trim();
-        let path = format!("{prefix}.{ENV_KEY}.{name}");
+        let path = format!("{prefix}.env.{name}");
         if !valid_env_name(name) {
-            issues.push(issue(path, MESSAGE_BAD_ENV_NAME));
+            issues.push(SettingIssue::new(path, MESSAGE_BAD_ENV_NAME));
         } else if env.contains_key(name) {
-            issues.push(issue(path, MESSAGE_DUPLICATE_ENV));
+            issues.push(SettingIssue::new(path, MESSAGE_DUPLICATE_ENV));
         } else {
             match (&item.value, item.keep) {
-                (Some(_), true) => issues.push(issue(path, MESSAGE_VALUE_AND_KEEP)),
+                (Some(_), true) => issues.push(SettingIssue::new(
+                    path,
+                    "give either value or keep, not both",
+                )),
                 (Some(value), false) => {
                     env.insert(name.to_string(), value.clone());
                 }
-                (None, true) => match stored_value(current, id, name) {
+                (None, true) => match stored_value(current, id, "env")
+                    .and_then(|env| env.get(name))
+                    .and_then(Value::as_str)
+                {
                     Some(value) => {
                         env.insert(name.to_string(), value.to_string());
                     }
-                    None => issues.push(issue(path, MESSAGE_NO_STORED_SECRET)),
+                    None => issues.push(SettingIssue::new(path, "no stored value to keep")),
                 },
-                (None, false) => issues.push(issue(path, MESSAGE_NO_VALUE)),
+                (None, false) => issues.push(SettingIssue::new(path, "give a value or keep: true")),
             }
         }
     }
@@ -381,24 +366,19 @@ fn build_env_from(
     issues: &mut Vec<SettingIssue>,
 ) -> BTreeMap<String, String> {
     let Some(links) = input.env_from.as_deref() else {
-        return current
-            .get(PROVIDERS_KEY)
-            .and_then(|providers| providers.get(id))
-            .and_then(|entry| entry.get(ENV_FROM_FILE_KEY))
-            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
-            .unwrap_or_default();
+        return stored_field(current, id, "env_from");
     };
     let mut env_from = BTreeMap::new();
     for ProviderEnvFromInput { name, source } in links {
         let (name, source) = (name.trim(), source.trim());
         let path = format!("{prefix}.{ENV_FROM_KEY}.{name}");
         if !valid_env_name(name) || !valid_env_name(source) {
-            issues.push(issue(path, MESSAGE_BAD_ENV_NAME));
+            issues.push(SettingIssue::new(path, MESSAGE_BAD_ENV_NAME));
         } else if env_from
             .insert(name.to_string(), source.to_string())
             .is_some()
         {
-            issues.push(issue(path, MESSAGE_DUPLICATE_ENV));
+            issues.push(SettingIssue::new(path, MESSAGE_DUPLICATE_ENV));
         }
     }
     env_from
@@ -407,9 +387,9 @@ fn build_env_from(
 fn build_routing(input: &RoutingInput, issues: &mut Vec<SettingIssue>) -> RoutingConfig {
     let cooldown = match input.cooldown_minutes {
         Some(minutes) if minutes < 0 => {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{ROUTING_KEY}.cooldownMinutes"),
-                MESSAGE_COOLDOWN,
+                "must be 0 or more",
             ));
             DEFAULT_COOLDOWN_MINUTES
         }
@@ -432,7 +412,7 @@ fn build_routing(input: &RoutingInput, issues: &mut Vec<SettingIssue>) -> Routin
 fn build_rule(index: usize, input: &RuleInput, issues: &mut Vec<SettingIssue>) -> RoutingRule {
     let prefix = format!("{ROUTING_KEY}.rules.{index}");
     if input.name.trim().is_empty() {
-        issues.push(issue(format!("{prefix}.name"), MESSAGE_BLANK));
+        issues.push(SettingIssue::new(format!("{prefix}.name"), MESSAGE_BLANK));
     }
     RoutingRule {
         name: input.name.clone(),
@@ -453,10 +433,10 @@ fn build_conditions(
             Ok(_) => {
                 accepted.insert(key.clone(), value.clone());
             }
-            Err(error) => issues.push(issue(
+            Err(error) => issues.push(SettingIssue::new(
                 format!("{prefix}.when.{key}"),
                 format!(
-                    "{MESSAGE_BAD_CONDITION}: {}",
+                    "unknown or malformed condition: {}",
                     redact_quoted(&error.to_string())
                 ),
             )),

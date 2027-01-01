@@ -1,8 +1,9 @@
 //! `GET /api/usage?groupBy=ticket|model|route`, `GET /api/tickets/:key/cost` and
 //! `GET /api/cost/anomalies` over sessions seeded in the state directory.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::TempWorkspace;
+use crate::common::config;
+use aidp_gateway::http::{serve_on, ServeHandle};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -50,14 +51,7 @@ fn boot(tickets: &[(&str, u64)]) -> (ServeHandle, u16) {
     seed_session(&sessions_dir, "orphan", None, 5);
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
     (serve_on(listener, config).unwrap(), port)
 }
 

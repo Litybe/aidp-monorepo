@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::enums::routing_event::RoutingEvent;
-use super::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
 
 /// One `outcome` line of the routing log: how the session of a decision ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

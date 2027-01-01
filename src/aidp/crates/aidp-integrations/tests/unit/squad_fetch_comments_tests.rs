@@ -1,5 +1,6 @@
+use crate::gh_runner::GhRunner;
 use crate::models::squad_pr::SquadPr;
-use crate::squad::{squad_prs, GhRunner};
+use crate::squad::fetch::squad_prs;
 use aidp_core::clock::FixedClock;
 
 const DETAIL: &str = include_str!("../fixtures/squad_recent_comments.json");
@@ -14,7 +15,7 @@ const BARE_PR: u64 = 8;
 struct FixtureRunner;
 
 impl GhRunner for FixtureRunner {
-    fn run(&self, args: &[String]) -> Result<String, String> {
+    fn run(&self, args: &[String]) -> Result<String, crate::IntegrationError> {
         let detail = args.iter().any(|arg| arg.contains(DETAIL_QUERY_MARKER));
         Ok(if detail { DETAIL } else { LISTING }.to_string())
     }

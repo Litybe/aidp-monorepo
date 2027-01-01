@@ -1,28 +1,20 @@
-/// Inbox kind of an entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum InboxKind {
-    /// A human step waiting for a decision.
-    #[serde(rename = "flow.human")]
-    Human,
-    /// A pull request event worth the viewer's attention.
-    #[serde(rename = "pr.attention")]
-    Attention,
-    /// A native run waiting at a gate.
-    #[serde(rename = "gate")]
-    Gate,
-    /// A persisted model update proposal waiting for a decision.
-    #[serde(rename = "modelUpdate")]
-    ModelUpdate,
-}
-
-impl InboxKind {
-    /// The wire spelling of the kind.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            InboxKind::Human => "flow.human",
-            InboxKind::Attention => "pr.attention",
-            InboxKind::Gate => "gate",
-            InboxKind::ModelUpdate => "modelUpdate",
-        }
+aidp_util::string_enum! {
+    /// Inbox kind of an entry.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    pub enum InboxKind {
+        /// A human step waiting for a decision.
+        Human = "flow.human",
+        /// A pull request event worth the viewer's attention.
+        Attention = "pr.attention",
+        /// A native run waiting at a gate.
+        Gate = "gate",
+        /// A persisted model update proposal waiting for a decision.
+        ModelUpdate = "modelUpdate",
+        /// A session that failed recently.
+        Failure = "failure",
+        /// An automation whose recent runs were skipped repeatedly.
+        SkippedAutomation = "skippedAutomation",
+        /// A running session with no pending question.
+        RunningSession = "runningSession",
     }
 }

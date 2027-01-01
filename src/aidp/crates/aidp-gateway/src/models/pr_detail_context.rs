@@ -1,9 +1,9 @@
-use crate::bus::Bus;
 use crate::pr_drafts::PrDrafts;
 use crate::pr_viewed::PrViewed;
-use crate::prs::PrStatusCache;
 use crate::squad_prs::SquadPrsCache;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_flows::prs::PrStatusCache;
 use std::path::Path;
 
 /// What the PR page routes share: caches, bus, local stores and the `gh` process runner.
@@ -15,4 +15,5 @@ pub struct PrDetailContext<'a> {
     pub viewed: &'a PrViewed,
     pub runner: &'a dyn ProcessRunner,
     pub workspace_root: Option<&'a Path>,
+    pub bot_authors: &'a [String],
 }

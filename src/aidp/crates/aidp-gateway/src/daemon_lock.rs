@@ -1,7 +1,7 @@
 //! The advisory lock a daemon holds on `<state_dir>/daemon.lock` for as long as it runs. The
 //! maintenance commands try to take it: when they cannot, a daemon is running and they refuse.
 
-use crate::models::constants::daemon_lock::{DAEMON_LOCK_FILE, DAEMON_RUNNING};
+use crate::models::constants::daemon_lock::DAEMON_LOCK_FILE;
 use anyhow::{bail, Context};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -75,7 +75,7 @@ impl DaemonLock {
                 protected: true,
             }),
             Err(TryLockError::WouldBlock) => bail!(
-                "{DAEMON_RUNNING}: {} is locked by another process (state directory {})",
+                "a daemon is running against this state directory: stop it first: {} is locked by another process (state directory {})",
                 path.display(),
                 state_dir.display()
             ),

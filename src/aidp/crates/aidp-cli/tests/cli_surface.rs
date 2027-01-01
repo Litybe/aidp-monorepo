@@ -1,5 +1,5 @@
 use crate::common;
-use common::{aidp, normalize_binary_name, workspace, SUBCOMMANDS};
+use common::{aidp, normalize_binary_name, workspace};
 
 /// Normalize binary name in CLI output for platform-independent snapshots.
 ///
@@ -32,9 +32,9 @@ fn subcommand_help() {
     // Wrap in allow_duplicates to silence insta warnings if any snapshot names
     // happen to be duplicated (unlikely, but defensive programming).
     insta::allow_duplicates! {
-        for cmd_name in SUBCOMMANDS {
+        for cmd_name in aidp_cli::subcommand_names() {
             let mut cmd = aidp(&ws);
-            let output = cmd.arg(cmd_name).arg("--help").output().unwrap();
+            let output = cmd.arg(&cmd_name).arg("--help").output().unwrap();
 
             assert_eq!(output.status.code(), Some(0), "subcommand {} --help failed", cmd_name);
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -47,7 +47,7 @@ fn subcommand_help() {
 }
 
 #[test]
-fn version_is_frozen() {
+fn version_prints_the_package_version() {
     let ws = workspace();
     let mut cmd = aidp(&ws);
     let output = cmd.arg("--version").output().unwrap();
@@ -55,8 +55,7 @@ fn version_is_frozen() {
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
 
-    assert_ne!(stdout.trim(), "aidp 4.0.0");
-    assert!(stdout.trim().starts_with("aidp "));
+    assert_eq!(stdout.trim(), format!("aidp {}", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]

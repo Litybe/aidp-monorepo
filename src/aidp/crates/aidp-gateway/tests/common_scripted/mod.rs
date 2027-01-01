@@ -1,2 +1,3 @@
-pub mod scripted_child;
-pub mod scripted_runner;
+//! What the launches on a scripted CLI share.
+
+pub mod provider_stack;

@@ -1,18 +1,18 @@
 //! Per-subscription aggregate of the provider quota reports: Claude and Antigravity, five-hour and weekly windows.
 
-use aidp_agents::{ProviderQuota, QuotaWindow, RateLimitWindow};
+use aidp_agents::config::CLAUDE_PROVIDER;
+use aidp_agents::{
+    models::rate_limit_window::RateLimitWindow, ProviderQuota, ProviderRunner, QuotaWindow,
+};
 use aidp_api_types::{SubscriptionQuota, SubscriptionWindow, UsageLevel};
+use aidp_util::text::PERCENT;
 
 use crate::models::constants::subscription_quotas::{
-    FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, SUBSCRIPTION_CLAUDE, WEEKLY_NEEDLES,
+    FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, WEEKLY_NEEDLES,
 };
 
-const FIVE_HOUR_LABEL: &str = "5h";
-const WEEKLY_LABEL: &str = "weekly";
-const PERCENT: f64 = 100.0;
-
 fn is_antigravity(quota: &ProviderQuota) -> bool {
-    quota.runner == SUBSCRIPTION_ANTIGRAVITY
+    quota.runner == ProviderRunner::Antigravity
         || quota
             .report
             .groups
@@ -85,8 +85,8 @@ fn antigravity(quotas: &[ProviderQuota]) -> Option<SubscriptionQuota> {
 }
 
 fn claude_window(label: &str, window: &RateLimitWindow) -> Option<SubscriptionWindow> {
-    let resets_at = chrono::DateTime::from_timestamp(window.resets_at, 0)
-        .map(|instant| instant.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let resets_at =
+        chrono::DateTime::from_timestamp(window.resets_at, 0).map(aidp_util::time::iso_millis);
     window
         .utilization
         .is_finite()
@@ -98,15 +98,15 @@ fn claude(quotas: &[ProviderQuota]) -> Option<SubscriptionQuota> {
         .iter()
         .find_map(|quota| quota.report.subscription.as_ref())?;
     Some(SubscriptionQuota {
-        subscription: SUBSCRIPTION_CLAUDE.to_string(),
+        subscription: CLAUDE_PROVIDER.to_string(),
         five_hour: subscription
             .five_hour
             .as_ref()
-            .and_then(|window| claude_window(FIVE_HOUR_LABEL, window)),
+            .and_then(|window| claude_window("5h", window)),
         weekly: subscription
             .seven_day
             .as_ref()
-            .and_then(|window| claude_window(WEEKLY_LABEL, window)),
+            .and_then(|window| claude_window("weekly", window)),
         error: None,
     })
 }

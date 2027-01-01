@@ -7,6 +7,7 @@ use crate::models::constants::embedding::{MODELS_DIR, MODEL_FILES};
 use crate::models::constants::paths::MEMORY_DIR;
 use crate::models::model_status::ModelStatus;
 use crate::store::MemoryStore;
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -69,27 +70,25 @@ pub fn model_weights_bytes(gateway_dir: &Path) -> Option<u64> {
 pub fn model_status(store: &MemoryStore, gateway_dir: &Path) -> Result<ModelStatus> {
     let model = model_name().to_string();
     let path = model_dir(gateway_dir);
-    let present = resolve_model(gateway_dir).is_some();
-    let (embedded_chunks, stale_chunks, total_chunks, stored_dim) = store.read(|connection| {
-        let (embedded, stale, total) = vector_counts(connection, &model)?;
+    let installed = resolve_model(gateway_dir).is_some();
+    let (chunks, stored_dim) = store.read(|connection| {
+        let chunks = vector_counts(connection, &model)?;
         let dim: Option<i64> = connection
             .query_row(
                 "SELECT dim FROM chunk_vectors WHERE model = ?1 LIMIT 1",
                 [&model],
                 |row| row.get(0),
             )
-            .ok();
-        Ok((embedded, stale, total, dim))
+            .optional()?;
+        Ok((chunks, dim))
     })?;
     let dim = stored_dim.map(|dim| dim as usize);
     Ok(ModelStatus {
         model,
         path,
-        present,
+        installed,
         dim,
-        embedded_chunks,
-        stale_chunks,
-        total_chunks,
+        chunks,
     })
 }
 

@@ -4,6 +4,7 @@ mod access_guard;
 mod antigravity_provider_launch;
 mod automation_command;
 mod clock_port;
+mod common;
 mod common_scripted;
 mod concurrency;
 mod crypto_template_primitives;

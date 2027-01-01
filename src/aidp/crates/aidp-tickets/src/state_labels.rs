@@ -10,12 +10,9 @@
 //! alone. The family is every label starting with `github.label_prefix`;
 //! an edit removes every other member, so at most one stays.
 
-use crate::config::GithubConfig;
+use crate::config::{blocked_key, GithubConfig};
 use crate::model::{Phase, Status, Ticket};
-use crate::models::constants::github::{
-    LABEL_REASON_PREFIX, NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOT_READY_REASON, SKIP_REASON,
-    STATUS_REASON_SEPARATOR,
-};
+use crate::models::enums::blocked_reason::BlockedReason;
 use crate::models::enums::state_label::StateLabel;
 
 /// The state label a ticket wants on its issue.
@@ -74,12 +71,17 @@ pub fn state_family(labels: &[String], cfg: &GithubConfig) -> Vec<String> {
         .collect()
 }
 
-/// The first state label among `labels`.
+/// The state label that decides among `labels`: skip, then a hand-over, else the closest to a start.
 pub fn current(labels: &[String], cfg: &GithubConfig) -> Option<String> {
-    labels
-        .iter()
-        .find(|label| is_state_label(label, cfg))
-        .cloned()
+    state_family(labels, cfg)
+        .into_iter()
+        .min_by_key(|label| match intent(Some(label), cfg) {
+            LabelIntent::Skip => 0,
+            LabelIntent::Held(_) => 1,
+            LabelIntent::ToTest => 2,
+            LabelIntent::Ready => 3,
+            LabelIntent::Triage | LabelIntent::Unlabelled => 4,
+        })
 }
 
 fn status_label(cfg: &GithubConfig, key: &str) -> Option<String> {
@@ -87,13 +89,6 @@ fn status_label(cfg: &GithubConfig, key: &str) -> Option<String> {
         .get(key)
         .map(|label| label.trim().to_string())
         .filter(|label| !label.is_empty())
-}
-
-fn blocked_key(reason: &str) -> String {
-    format!(
-        "{}{STATUS_REASON_SEPARATOR}{reason}",
-        Status::Blocked.as_str()
-    )
 }
 
 /// The label `ticket` wants, from its status and blocked reason.
@@ -110,12 +105,10 @@ pub fn wanted(ticket: &Ticket, cfg: &GithubConfig) -> WantedLabel {
     }
     match ticket.status {
         Status::Cancelled => WantedLabel::Keep,
-        Status::Blocked => match reason {
-            Some(held) if held.starts_with(LABEL_REASON_PREFIX) => {
-                WantedLabel::Exactly(held[LABEL_REASON_PREFIX.len()..].to_string())
-            }
-            Some(NOT_READY_REASON) => WantedLabel::Nothing,
-            Some(reason) => exactly(
+        Status::Blocked => match reason.map(|text| (text, BlockedReason::parse(text))) {
+            Some((_, Some(BlockedReason::Label(label)))) => WantedLabel::Exactly(label),
+            Some((_, Some(BlockedReason::NotReady))) => WantedLabel::Nothing,
+            Some((reason, _)) => exactly(
                 status_label(cfg, &blocked_key(reason))
                     .or_else(|| status_label(cfg, Status::Blocked.as_str())),
             ),
@@ -199,10 +192,12 @@ pub fn intent(label: Option<&str>, cfg: &GithubConfig) -> LabelIntent {
     if is(Status::Todo.as_str()) || is(Status::Queued.as_str()) {
         return LabelIntent::Ready;
     }
-    if is(&blocked_key(SKIP_REASON)) {
+    if is(&blocked_key(&BlockedReason::Skip.to_string())) {
         return LabelIntent::Skip;
     }
-    if is(&blocked_key(NEEDS_REFINE_REASON)) || is(&blocked_key(NEEDS_ROUTING_REASON)) {
+    if is(&blocked_key(&BlockedReason::NeedsRefine.to_string()))
+        || is(&blocked_key(&BlockedReason::NeedsRouting.to_string()))
+    {
         return LabelIntent::Triage;
     }
     LabelIntent::Held(label.to_string())
@@ -210,7 +205,7 @@ pub fn intent(label: Option<&str>, cfg: &GithubConfig) -> LabelIntent {
 
 /// The blocked reason that hands a ticket to the state label `label`.
 pub fn held_reason(label: &str) -> String {
-    format!("{LABEL_REASON_PREFIX}{label}")
+    BlockedReason::Label(label.to_string()).to_string()
 }
 
 #[cfg(test)]

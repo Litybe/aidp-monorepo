@@ -1,5 +1,5 @@
 use crate::models::workspace_lock::WorkspaceLock;
-use crate::sync::lock;
+use aidp_util::sync::lock;
 use std::collections::HashSet;
 use std::sync::Mutex;
 

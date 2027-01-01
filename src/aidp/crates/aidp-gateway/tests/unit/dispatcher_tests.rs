@@ -1,8 +1,8 @@
 use super::*;
-use crate::models::enums::SessionStatus;
-use crate::queue::QueuedLaunch;
-use crate::sessions::SessionRecord;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const TEST_PAUSE_ACTOR: &str = "tester";
 const PAUSED_STATE_KEY: &str = "paused";
@@ -17,9 +17,9 @@ const AT_KEY: &str = "at";
 /// so a test that launches a session sees it running without depending
 /// on a real `claude` on the host PATH.
 /// Hold both returned values for the whole test.
-fn stub_claude_bin() -> (tempfile::TempDir, aidp_testkit::EnvGuard) {
+fn stub_claude_bin() -> (tempfile::TempDir, aidp_testkit::env_guard::EnvGuard) {
     let (dir, bin) = stub_claude_script();
-    let guard = aidp_testkit::EnvGuard::with(&[
+    let guard = aidp_testkit::env_guard::EnvGuard::with(&[
         ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
         ("AIDP_VAULT", Some("off")),
     ]);
@@ -93,7 +93,10 @@ fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
     let launch = Launch::Queued(Box::new(entry));
 
     let mut cancelled_ids: Vec<String> = Vec::new();
-    let outcome = reconcile_launch(&launch, |id| cancelled_ids.push(id.to_string()));
+    let outcome = reconcile_launch(&launch, |id| {
+        cancelled_ids.push(id.to_string());
+        true
+    });
 
     assert_eq!(
         cancelled_ids,
@@ -109,10 +112,23 @@ fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
     let rec = sample_session_record("s-1", Origin::new("dispatcher"));
     let started = Launch::Started(Box::new(rec));
     let mut calls = 0usize;
-    let outcome2 = reconcile_launch(&started, |_id| calls += 1);
+    let outcome2 = reconcile_launch(&started, |_id| {
+        calls += 1;
+        true
+    });
     assert_eq!(calls, 0, "Started must never call the cancel closure");
     match outcome2 {
         LaunchOutcome::Started(id) => assert_eq!(id, "s-1"),
+        LaunchOutcome::Requeued(_) => panic!("expected Started"),
+    }
+}
+
+#[test]
+fn a_queued_launch_that_stays_queued_is_followed_not_requeued() {
+    let launch = Launch::Queued(Box::new(queued("q-1")));
+
+    match reconcile_launch(&launch, |_id| false) {
+        LaunchOutcome::Started(id) => assert_eq!(id, "q-1"),
         LaunchOutcome::Requeued(_) => panic!("expected Started"),
     }
 }
@@ -134,10 +150,10 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     let dispatcher = Dispatcher {
-        vault_root: PathBuf::new(),
+        vault_root: None,
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -241,7 +257,7 @@ fn inputs_file_is_ascii_escaped() {
         "feature": "PIXEL-1",
         "track": "standard",
     });
-    write_inputs_file(&path, &value).expect("write_inputs_file must succeed");
+    write_ascii_json(&path, &value).expect("write_ascii_json must succeed");
 
     let text = std::fs::read_to_string(&path).expect("file must exist");
     assert!(
@@ -259,7 +275,7 @@ fn inputs_file_is_ascii_escaped() {
 #[test]
 fn dispatcher_state_shape_is_stable() {
     let state = DispatcherState {
-        mode: "normal".to_string(),
+        mode: Some(DispatcherMode::Normal),
         paused: false,
         wait_until: None,
         last_tick_at: "2026-09-14T09:08:09Z".to_string(),
@@ -288,7 +304,7 @@ fn dispatcher_state_shape_is_stable() {
             }],
         },
         budget: BudgetState {
-            verdict: "allow".to_string(),
+            verdict: Some(aidp_tickets::models::enums::verdict_kind::VerdictKind::Allow),
             max_launches: 3,
             why: String::new(),
             utilization_5h: 0.42,
@@ -390,11 +406,11 @@ fn rate_limit_snapshot(
     status: &str,
     five_hour_utilization: f64,
     resets_in_secs: i64,
-) -> crate::sessions::RateLimitInfo {
-    crate::sessions::RateLimitInfo {
+) -> aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
+    aidp_gateway_base::models::rate_limit_info::RateLimitInfo {
         status: status.to_string(),
         is_using_overage: false,
-        five_hour: Some(crate::sessions::RateLimitWindow {
+        five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
             utilization: five_hour_utilization,
             resets_at: now_ms() / 1000 + resets_in_secs,
         }),
@@ -419,7 +435,7 @@ fn rate_limit_snapshot(
 /// as long as they are needed.
 fn dispatcher_with_snapshot(
     tag: &str,
-    snapshot: Option<crate::sessions::RateLimitInfo>,
+    snapshot: Option<aidp_gateway_base::models::rate_limit_info::RateLimitInfo>,
 ) -> (Dispatcher, Arc<Bus>, TempWorkspace, TempWorkspace) {
     let vault_ws = TempWorkspace::new(&format!("dispatcher-budget-vault-{tag}"));
     let state_ws = TempWorkspace::new(&format!("dispatcher-budget-state-{tag}"));
@@ -427,7 +443,7 @@ fn dispatcher_with_snapshot(
     let state_dir = state_ws.path();
 
     if let Some(info) = &snapshot {
-        crate::usage::append_rate_limit(state_dir, info);
+        aidp_gateway_sessions::usage::append_rate_limit(state_dir, info);
     }
 
     let bus = Arc::new(Bus::new());
@@ -436,11 +452,11 @@ fn dispatcher_with_snapshot(
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
 
     let d = Dispatcher {
-        vault_root: vault_root.to_path_buf(),
+        vault_root: Some(vault_root.to_path_buf()),
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -463,7 +479,7 @@ fn dispatcher_with_snapshot(
 
 /// The persisted dispatcher state of the vault at `vault_root`, `None` before the first write.
 fn persisted_dispatcher_state(vault_root: &Path) -> Option<Value> {
-    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE)
+    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE).unwrap()
 }
 
 #[test]
@@ -623,7 +639,7 @@ fn leaving_wait_emits_resumed_and_reopens_the_budget() {
     // recompute exactly as it would once a genuine `wait_until` passes.
     {
         let mut s = lock(&d.state);
-        s.mode = "waiting".to_string();
+        s.mode = Some(DispatcherMode::Waiting);
         s.wait_until = Some("2020-01-01T00:00:00.000Z".to_string());
     }
 
@@ -667,7 +683,7 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 
     assert!(outcome);
     let config_text =
-        std::fs::read_to_string(aidp_tickets::config::config_file(vault_ws.path()).unwrap())
+        std::fs::read_to_string(aidp_tickets::state_access::config_file(vault_ws.path()).unwrap())
             .unwrap();
     assert!(
         config_text.contains(PAUSED_CONFIG_LINE),
@@ -689,9 +705,33 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 }
 
 #[test]
+fn set_paused_waits_for_a_settings_write_of_config_yaml() {
+    let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-lock", None);
+    let held = aidp_tickets::config::lock_updates();
+
+    std::thread::scope(|scope| {
+        let pause = scope.spawn(|| d.set_paused(true, TEST_PAUSE_ACTOR).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            !aidp_tickets::config::load(vault_ws.path())
+                .dispatcher
+                .paused
+        );
+        drop(held);
+        pause.join().unwrap();
+    });
+
+    assert!(
+        aidp_tickets::config::load(vault_ws.path())
+            .dispatcher
+            .paused
+    );
+}
+
+#[test]
 fn set_paused_keeps_the_comments_of_config_yaml() {
     let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-comments", None);
-    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
+    let path = aidp_tickets::state_access::config_file(vault_ws.path()).unwrap();
     let original = "# header comment kept
 dispatcher:
   # why paused
@@ -718,7 +758,7 @@ dispatcher:
 #[test]
 fn set_paused_refuses_an_invalid_config_and_leaves_the_file_untouched() {
     let (d, bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-invalid", None);
-    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
+    let path = aidp_tickets::state_access::config_file(vault_ws.path()).unwrap();
     let broken = b"\xEF\xBB\xBFdispatcher:\n  paused: [unclosed\n";
     std::fs::write(&path, broken).unwrap();
 
@@ -862,11 +902,11 @@ fn dispatcher_waiting_with_template(
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::HeldAgentRunner::default()),
+        Arc::new(aidp_testkit::held_agent_runner::HeldAgentRunner::default()),
     );
 
     let state = DispatcherState {
-        mode: "waiting".to_string(),
+        mode: Some(DispatcherMode::Waiting),
         wait_until: iso_of_millis(now_ms() + 5 * 60_000),
         slots: SlotsState {
             used: 0,
@@ -880,7 +920,7 @@ fn dispatcher_waiting_with_template(
     };
 
     let d = Dispatcher {
-        vault_root: vault_root.to_path_buf(),
+        vault_root: Some(vault_root.to_path_buf()),
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -953,14 +993,18 @@ fn it_forced_start_during_wait_launches_and_is_journalled_forced_over_budget() {
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
 
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-1", &project.name);
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "FORCE-1", &project.name);
     // A second, equally eligible candidate on its OWN project — proof
     // that the forced path never reaches `build_plan`/`plan::plan` at
     // all: it must not appear anywhere in the report, not even skipped.
     let _other_project_ws = TempWorkspace::new("dispatcher-force-other-project");
     let other_project_dir = _other_project_ws.path();
     let other_project = d.projects.add(&other_project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "OTHER-1", &other_project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "OTHER-1",
+        &other_project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-1");
 
@@ -981,7 +1025,7 @@ fn it_forced_start_during_wait_launches_and_is_journalled_forced_over_budget() {
          never run for a forced-during-wait tick: {report}"
     );
 
-    let events = ledger::read(d.vault_root.as_path(), Some("FORCE-1"), 10);
+    let events = ledger::read(d.vault_root.as_deref().unwrap(), Some("FORCE-1"), 10);
     let queued_event = events
         .iter()
         .find(|e| e.to == Status::Queued)
@@ -1008,10 +1052,10 @@ fn it_try_forced_during_wait_is_inert_outside_waiting_mode() {
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("inert");
     {
         let mut s = lock(&d.state);
-        s.mode = "normal".to_string();
+        s.mode = Some(DispatcherMode::Normal);
         s.wait_until = None;
     }
-    let store = TicketStore::open(d.vault_root.as_path()).expect("open store");
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).expect("open store");
 
     assert!(
         d.try_forced_during_wait(&store, "manual-start", "WHATEVER")
@@ -1023,7 +1067,7 @@ fn it_try_forced_during_wait_is_inert_outside_waiting_mode() {
     // also fall through (`waiting_noop`'s own contract, shared here).
     {
         let mut s = lock(&d.state);
-        s.mode = "waiting".to_string();
+        s.mode = Some(DispatcherMode::Waiting);
         s.wait_until = Some("2020-01-01T00:00:00.000Z".to_string());
     }
     assert!(
@@ -1070,7 +1114,11 @@ fn it_forced_start_during_wait_still_skips_a_busy_project() {
         "the occupying session must actually start, not queue, for this test to mean anything"
     );
 
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-BUSY", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-BUSY",
+        &project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-BUSY");
 
@@ -1126,14 +1174,14 @@ fn it_queue_race_requeue_is_journaled_and_published_with_the_queue_move() {
             ..Default::default()
         })
         .expect("occupying start() must succeed");
-    write_force_test_ticket(d.vault_root.as_path(), "RACE-1", &project.name);
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "RACE-1", &project.name);
 
     let report = d.tick_local_forced("manual-start", "RACE-1");
 
     assert_eq!(report["skipped"][0]["reason"], "queue-race", "{report}");
-    let store = TicketStore::open(d.vault_root.as_path()).unwrap();
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
     assert_eq!(store.get("RACE-1").unwrap().0.status, Status::Todo);
-    let moves: Vec<_> = ledger::read(d.vault_root.as_path(), Some("RACE-1"), 10)
+    let moves: Vec<_> = ledger::read(d.vault_root.as_deref().unwrap(), Some("RACE-1"), 10)
         .into_iter()
         .map(|event| (event.from, event.to))
         .collect();
@@ -1159,7 +1207,11 @@ fn it_queue_race_requeue_is_journaled_and_published_with_the_queue_move() {
 fn it_unrouted_ticket_is_skipped_with_a_stable_reason_and_the_remedy_in_detail() {
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("unrouted");
 
-    write_force_test_ticket(d.vault_root.as_path(), "UNROUTED-1", "no-such-project");
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "UNROUTED-1",
+        "no-such-project",
+    );
 
     let report = d.tick_local_forced("manual-start", "UNROUTED-1");
 
@@ -1209,11 +1261,11 @@ fn dispatcher_paused_with_template(
     let (d, bus, vault_ws, state_ws, skill_ws) = dispatcher_waiting_with_template(tag);
     {
         let mut s = lock(&d.state);
-        s.mode = "normal".to_string();
+        s.mode = Some(DispatcherMode::Normal);
         s.wait_until = None;
     }
     aidp_tickets::testing::write_config(
-        d.vault_root.as_path(),
+        d.vault_root.as_deref().unwrap(),
         "dispatcher:\n  paused: true\n  slots: 5\n",
     );
     (d, bus, vault_ws, state_ws, skill_ws)
@@ -1228,7 +1280,11 @@ fn it_forced_start_during_pause_launches_and_is_journalled_forced_over_pause() {
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-launch");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-PAUSE-1", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-PAUSE-1",
+        &project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-PAUSE-1");
 
@@ -1244,7 +1300,7 @@ fn it_forced_start_during_pause_launches_and_is_journalled_forced_over_pause() {
          {report}"
     );
 
-    let events = ledger::read(d.vault_root.as_path(), Some("FORCE-PAUSE-1"), 10);
+    let events = ledger::read(d.vault_root.as_deref().unwrap(), Some("FORCE-PAUSE-1"), 10);
     let queued_event = events
         .iter()
         .find(|e| e.to == Status::Queued)
@@ -1271,12 +1327,19 @@ fn it_forced_start_during_pause_still_respects_the_slot_ceiling() {
     let _claude = stub_claude_bin();
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) =
         dispatcher_paused_with_template("pause-no-slot");
-    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n  slots: 0\n");
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_deref().unwrap(),
+        "dispatcher:\n  paused: true\n  slots: 0\n",
+    );
 
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-no-slot");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-PAUSE-2", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-PAUSE-2",
+        &project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-PAUSE-2");
 
@@ -1308,7 +1371,7 @@ fn it_non_forced_start_during_pause_is_a_reportable_noop_not_launched() {
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-no-force");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "NOFORCE-1", &project.name);
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "NOFORCE-1", &project.name);
 
     let report = d.tick_local("manual-start");
 
@@ -1340,11 +1403,11 @@ fn dispatcher_normal_with_bad_permission_mode(
     let (d, bus, vault_ws, state_ws, skill_ws) = dispatcher_waiting_with_template(tag);
     {
         let mut s = lock(&d.state);
-        s.mode = "normal".to_string();
+        s.mode = Some(DispatcherMode::Normal);
         s.wait_until = None;
     }
     aidp_tickets::testing::write_config(
-        &d.vault_root,
+        d.vault_root.as_deref().unwrap(),
         "dispatcher:\n  permission_mode: not-a-real-mode\n  slots: 5\n",
     );
     (d, bus, vault_ws, state_ws, skill_ws)
@@ -1358,7 +1421,11 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
     let _project_ws = TempWorkspace::new("dispatcher-start-failed-project");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "START-FAIL-1", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "START-FAIL-1",
+        &project.name,
+    );
 
     let report = d.tick_local("test");
 
@@ -1379,7 +1446,7 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
     );
 
     // The persisted `.state/dispatcher.json` carries the same shape.
-    let persisted = persisted_dispatcher_state(d.vault_root.as_path()).unwrap();
+    let persisted = persisted_dispatcher_state(d.vault_root.as_deref().unwrap()).unwrap();
     let persisted_skipped = persisted["lastPlan"]["skipped"]
         .as_array()
         .expect("lastPlan.skipped must be an array");
@@ -1391,19 +1458,21 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
 }
 
 mod run_correlation {
-    use crate::bus::Bus;
     use crate::dispatcher::Dispatcher;
-    use crate::projects::Projects;
-    use crate::runs::resolve_run;
-    use crate::sessions::SessionManager;
     use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-    use aidp_testkit::{EnvGuard, TempWorkspace};
+    use aidp_gateway_base::bus::Bus;
+    use aidp_gateway_sessions::projects::Projects;
+    use aidp_gateway_sessions::runs::resolve_run;
+    use aidp_gateway_sessions::sessions::SessionManager;
+    use aidp_testkit::shared_logs::{install_shared_subscriber, shared_log_lines};
+    use aidp_testkit::wait::wait_for;
+    use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
     use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
     use aidp_tickets::store::TicketStore;
     use serde_json::{json, Value};
     use std::path::Path;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const VAULT_ENV: &str = "AIDP_VAULT";
     const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
@@ -1427,7 +1496,6 @@ mod run_correlation {
     const FIELD_SESSION_ID: &str = "session_id";
     const FIELD_LAUNCHED: &str = "launched";
     const OBSERVE_TIMEOUT: Duration = Duration::from_secs(20);
-    const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
     /// Writes the `run-state.json` of one run of [`REPO`] in `vault`.
     fn write_run(vault: &Path, run_id: &str, started_at: &str) {
@@ -1476,42 +1544,6 @@ mod run_correlation {
         let found = resolve_run(WORKSPACE, Some(RUN_UNKNOWN));
 
         assert!(found.is_none());
-    }
-
-    /// Appends every event of the process to one file so any thread is captured.
-    fn shared_log_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "aidp-gateway-test-log-{}.jsonl",
-            std::process::id()
-        ))
-    }
-
-    /// Installs the process-wide JSON subscriber once; later calls are no-ops.
-    fn install_shared_subscriber() {
-        static INSTALLED: std::sync::Once = std::sync::Once::new();
-        INSTALLED.call_once(|| {
-            let path = shared_log_path();
-            let subscriber = tracing_subscriber::fmt()
-                .json()
-                .with_writer(move || {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .expect("shared log file")
-                })
-                .finish();
-            let _ = tracing::subscriber::set_global_default(subscriber);
-        });
-    }
-
-    /// The JSON log lines written so far by the process.
-    fn shared_log_lines() -> Vec<serde_json::Value> {
-        std::fs::read_to_string(shared_log_path())
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
     }
 
     /// A user message whose tool result is the `aidp run start` envelope of `run_id`.
@@ -1598,14 +1630,11 @@ mod run_correlation {
         let report = dispatcher.tick_local(MANUAL_START);
 
         assert_eq!(report[FIELD_LAUNCHED], json!([TICKET_KEY]), "{report}");
-        let deadline = Instant::now() + OBSERVE_TIMEOUT;
-        let event = loop {
-            if let Some(event) = session_event_with_run_id() {
-                break event;
-            }
-            assert!(Instant::now() < deadline, "no sessions event with a run id");
-            std::thread::sleep(POLL_INTERVAL);
-        };
+        let event = wait_for(
+            "no sessions event with a run id",
+            OBSERVE_TIMEOUT,
+            session_event_with_run_id,
+        );
         assert_eq!(event[FIELD_FIELDS][FIELD_RUN_ID], json!(RUN_B));
         assert_eq!(event[FIELD_FIELDS][FIELD_TICKET_KEY], json!(TICKET_KEY));
         assert!(event[FIELD_FIELDS][FIELD_SESSION_ID]
@@ -1615,7 +1644,8 @@ mod run_correlation {
 }
 
 const LAUNCH_TEMPLATE: &str = "dev";
-const LAUNCH_TRACK: &str = "dev";
+const LAUNCH_TRACK: aidp_tickets::models::track::Track =
+    aidp_tickets::models::track::Track::Standard;
 const LAUNCH_SERVICE: &str = "svc";
 const LAUNCH_KEY: &str = "LOC-7";
 const LAUNCH_PROJECT: &str = "project-1";
@@ -1630,7 +1660,7 @@ fn sample_launch() -> plan::Launch {
         key: LAUNCH_KEY.to_string(),
         service: LAUNCH_SERVICE.to_string(),
         template: LAUNCH_TEMPLATE.to_string(),
-        track: LAUNCH_TRACK.to_string(),
+        track: LAUNCH_TRACK,
         demand: plan::Demand::Issue { number: 7 },
         manual: false,
         detail: None,
@@ -1639,15 +1669,13 @@ fn sample_launch() -> plan::Launch {
     }
 }
 
-fn sample_request(engine: Option<&str>) -> StartRequest {
+fn sample_request() -> StartRequest {
     dispatcher_start_request(
         LAUNCH_PROJECT,
         &sample_launch(),
         LAUNCH_SUMMARY,
         Path::new(LAUNCH_INPUTS),
         &aidp_tickets::config::DispatcherConfig::default(),
-        None,
-        engine,
     )
 }
 
@@ -1682,21 +1710,12 @@ fn sample_todo_ticket() -> aidp_tickets::model::Ticket {
 /// A dispatcher launch is autonomous: its session environment carries the switch.
 #[test]
 fn dispatcher_start_request_is_autonomous() {
-    assert_eq!(sample_request(None).env, autonomous_env());
+    assert_eq!(sample_request().env, autonomous_env());
 }
 
 #[test]
 fn dispatcher_start_request_has_no_engine_by_default() {
-    assert_eq!(sample_request(None).engine, None);
-}
-
-#[test]
-fn dispatcher_start_request_keeps_the_workflow_engine_when_asked() {
-    let request = sample_request(Some(crate::models::constants::engine::ENGINE_WORKFLOW));
-    assert_eq!(
-        request.engine.as_deref(),
-        Some(crate::models::constants::engine::ENGINE_WORKFLOW)
-    );
+    assert_eq!(sample_request().engine, None);
 }
 
 #[test]
@@ -1731,7 +1750,7 @@ const STATE_DB_PREFIX: &str = "state.db";
 fn files_stamps(
     dir: &Path,
 ) -> std::collections::BTreeMap<String, (u64, Option<std::time::SystemTime>)> {
-    let mut stamps = aidp_testkit::tree_stamps(dir);
+    let mut stamps = aidp_testkit::snapshot_tree::tree_stamps(dir);
     stamps.retain(|name, _| !name.starts_with(STATE_DB_PREFIX));
     stamps
 }
@@ -1740,8 +1759,11 @@ fn files_stamps(
 fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
     let (dispatcher, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("idle-tick", None);
     dispatcher.tick("warm-up");
-    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
-    let sessions = aidp_state::StateDb::shared(&aidp_state::db_path(state_ws.path())).unwrap();
+    let tickets = aidp_state::vault_binding::resolve_for_vault(vault_ws.path())
+        .unwrap()
+        .0;
+    let sessions =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(state_ws.path())).unwrap();
     let files_before = (
         files_stamps(vault_ws.path()),
         files_stamps(vault_ws.state_dir()),
@@ -1774,7 +1796,9 @@ fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
 fn a_plan_built_from_a_shared_in_progress_list_does_not_read_it_again() {
     let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("shared-list", None);
     let store = TicketStore::open(vault_ws.path()).unwrap();
-    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
+    let tickets = aidp_state::vault_binding::resolve_for_vault(vault_ws.path())
+        .unwrap()
+        .0;
     dispatcher.build_plan(&store, None);
 
     let before = tickets.io_counts();
@@ -1861,8 +1885,8 @@ const QUEUE_PAUSED_CEILING_TWO: &str =
 fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
     let previous = aidp_core::settings::current();
     let (mut d, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("queue-pause", None);
-    let provider = Arc::new(aidp_testkit::fake_provider::FakeProvider::new(
-        aidp_testkit::fake_provider_script::FakeScript::new()
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(
+        aidp_testkit::models::fake_script::FakeScript::new()
             .delay(QUEUE_TEST_HOLD)
             .exit_code(0),
     ));
@@ -1870,7 +1894,7 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
         state_ws.path(),
         d.bus.clone(),
         d.projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .with_provider(QUEUE_TEST_PROVIDER, provider)
     .with_providers_config(aidp_agents::ProvidersConfig {
@@ -1884,7 +1908,7 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
         std::fs::create_dir_all(&dir).unwrap();
         let project = d.projects.add(dir.to_str().unwrap());
         d.sessions
-            .start(crate::sessions::StartRequest {
+            .start(aidp_gateway_base::models::start_request::StartRequest {
                 project_id: project.id,
                 engine: Some("prompt".to_string()),
                 prompt: Some("hello".to_string()),
@@ -1892,8 +1916,14 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
             })
             .unwrap()
     };
-    assert!(matches!(launch("one"), crate::sessions::Launch::Started(_)));
-    assert!(matches!(launch("two"), crate::sessions::Launch::Queued(_)));
+    assert!(matches!(
+        launch("one"),
+        aidp_gateway_base::models::launch::Launch::Started(_)
+    ));
+    assert!(matches!(
+        launch("two"),
+        aidp_gateway_base::models::launch::Launch::Queued(_)
+    ));
     assert_eq!(d.sessions.queue_depth(), 1);
 
     aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_TWO);
@@ -1931,9 +1961,14 @@ impl aidp_agents::AgentProvider for StubSubscriptionProvider {
 
     fn start(
         &self,
-        _spec: aidp_agents::AgentSpec,
-    ) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
-        Err(aidp_agents::AgentError::Config("stub provider".to_string()))
+        _spec: aidp_agents::models::agent_spec::AgentSpec,
+    ) -> Result<
+        aidp_agents::models::agent_handle::AgentHandle,
+        aidp_agents::models::enums::agent_error::AgentError,
+    > {
+        Err(aidp_agents::models::enums::agent_error::AgentError::Config(
+            "stub provider".to_string(),
+        ))
     }
 }
 
@@ -1974,7 +2009,7 @@ fn multi_provider_dispatcher(
         state_ws.path(),
         bus.clone(),
         d.projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .with_providers_config(config.clone())
     .with_provider(
@@ -1998,14 +2033,14 @@ fn sample_anthropic_quota(used_5h: f64, reset_in_secs: i64) -> aidp_agents::Prov
     let resets_at = now_ms() / 1000 + reset_in_secs;
     aidp_agents::ProviderQuota {
         provider: "hermes-claude".to_string(),
-        runner: "hermes".to_string(),
+        runner: aidp_agents::ProviderRunner::Hermes,
         report: aidp_agents::QuotaReport {
             subscription: Some(aidp_agents::QuotaSubscription {
-                five_hour: Some(aidp_agents::RateLimitWindow {
+                five_hour: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                     utilization: used_5h,
                     resets_at,
                 }),
-                seven_day: Some(aidp_agents::RateLimitWindow {
+                seven_day: Some(aidp_agents::models::rate_limit_window::RateLimitWindow {
                     utilization: 0.25,
                     resets_at: resets_at + 86_400,
                 }),
@@ -2024,7 +2059,7 @@ fn sample_agy_quota(
     let reset_at = iso_of_millis(now_ms() + reset_in_secs * 1000);
     aidp_agents::ProviderQuota {
         provider: "hermes-agy".to_string(),
-        runner: "hermes".to_string(),
+        runner: aidp_agents::ProviderRunner::Hermes,
         report: aidp_agents::QuotaReport {
             groups: vec![aidp_agents::QuotaGroup {
                 name: "Antigravity".to_string(),
@@ -2200,4 +2235,315 @@ fn a_failure_is_judged_on_the_quota_of_the_provider_that_ran() {
 
     assert!(limited("hermes-claude"));
     assert!(!limited("hermes-agy"));
+}
+
+/// The config pause changes the shown mode, not the fact that the budget wait already began.
+#[test]
+fn a_paused_dispatcher_announces_a_budget_wait_once() {
+    let snap = rate_limit_snapshot("ok", 0.95, 5 * 3600);
+    let (d, bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("waiting-paused", Some(snap));
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_deref().unwrap(),
+        "dispatcher:\n  paused: true\n",
+    );
+
+    d.tick_local("first");
+    d.tick_local("second");
+
+    let waiting = bus
+        .recent(100, 0)
+        .into_iter()
+        .filter(|e| e["type"] == json!("dispatcher.waiting"))
+        .count();
+    assert_eq!(waiting, 1);
+}
+
+#[test]
+fn a_budget_wait_still_sweeps_the_orphaned_tickets() {
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("wait-sweep");
+    write_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "LOST-1",
+        "nowhere",
+        Status::InProgress,
+        false,
+    );
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
+    let (mut ticket, body, extra) = store.get("LOST-1").unwrap();
+    ticket.autopilot.session_id = Some("gone".to_string());
+    store.save(&mut ticket, &body, &extra).unwrap();
+
+    let report = d.tick_local("timer");
+
+    assert_eq!(report["mode"], json!("waiting"));
+    assert_eq!(store.get("LOST-1").unwrap().0.status, Status::Todo);
+}
+
+#[test]
+fn a_forced_start_during_pause_does_not_count_a_bug_in_the_dev_slots() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("pause-lanes");
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_deref().unwrap(),
+        "dispatcher:\n  paused: true\n  slots: 1\n",
+    );
+    let bug_ws = TempWorkspace::new("dispatcher-force-project-pause-lanes-bug");
+    let bug_project = d.projects.add(&bug_ws.path().to_string_lossy());
+    let dev_ws = TempWorkspace::new("dispatcher-force-project-pause-lanes-dev");
+    let dev_project = d.projects.add(&dev_ws.path().to_string_lossy());
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "BUG-1", &bug_project.name);
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
+    let (mut bug, body, extra) = store.get("BUG-1").unwrap();
+    bug.r#type = aidp_tickets::model::IssueType::Bug;
+    bug.status = Status::InProgress;
+    store.save(&mut bug, &body, &extra).unwrap();
+    d.sessions
+        .start(StartRequest {
+            project_id: bug_project.id.clone(),
+            engine: Some("v7".to_string()),
+            template_id: Some("dev-force-test".to_string()),
+            origin: Some(Origin {
+                kind: "dispatcher".to_string(),
+                r#ref: Some("BUG-1".to_string()),
+                label: None,
+            }),
+            ..StartRequest::default()
+        })
+        .expect("the bug session starts");
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-DEV",
+        &dev_project.name,
+    );
+
+    let report = d.tick_local_forced("manual-start", "FORCE-DEV");
+
+    assert_eq!(report["launched"], json!(["FORCE-DEV"]), "{report}");
+}
+
+/// No vault, so a launch stays in the checkout; the sessions' `claude` is held in memory.
+fn vault_off() -> aidp_testkit::env_guard::EnvGuard {
+    aidp_testkit::env_guard::EnvGuard::set("AIDP_VAULT", "off")
+}
+
+/// A ticket in progress naming `named`, beside a live dispatcher session started for it.
+fn session_of_a_tracked_ticket(d: &Dispatcher, key: &str, project_dir: &Path) -> String {
+    let project = d.projects.add(&project_dir.to_string_lossy());
+    write_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        key,
+        &project.name,
+        Status::InProgress,
+        false,
+    );
+    d.sessions
+        .start(StartRequest {
+            project_id: project.id.clone(),
+            engine: Some("v7".to_string()),
+            template_id: Some("dev-force-test".to_string()),
+            origin: Some(Origin {
+                kind: "dispatcher".to_string(),
+                r#ref: Some(key.to_string()),
+                label: None,
+            }),
+            ..StartRequest::default()
+        })
+        .expect("the session starts");
+    d.sessions.live()[0].id.clone()
+}
+
+#[test]
+fn the_end_of_an_earlier_attempt_leaves_the_relaunched_ticket_alone() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("stale-end");
+    d.first_tick.store(false, Ordering::SeqCst);
+    let project_ws = TempWorkspace::new("dispatcher-stale-end-project");
+    let session = session_of_a_tracked_ticket(&d, "STALE-1", project_ws.path());
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
+    let (mut ticket, body, extra) = store.get("STALE-1").unwrap();
+    ticket.autopilot.session_id = Some("newer-attempt".to_string());
+    store.save(&mut ticket, &body, &extra).unwrap();
+    d.sessions.cancel(&session).unwrap();
+
+    d.on_session_ended(&json!({ "sessionId": session }));
+
+    assert_eq!(store.get("STALE-1").unwrap().0.status, Status::InProgress);
+}
+
+#[test]
+fn a_gate_timeout_keeps_its_reason_when_the_cancelled_session_ends() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("gate-late");
+    d.first_tick.store(false, Ordering::SeqCst);
+    let project_ws = TempWorkspace::new("dispatcher-gate-late-project");
+    let session = session_of_a_tracked_ticket(&d, "GATE-1", project_ws.path());
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
+    let (mut ticket, body, extra) = store.get("GATE-1").unwrap();
+    ticket.autopilot.session_id = Some(session.clone());
+    ticket.autopilot.started_at = Some(Utc::now() - chrono::Duration::hours(1000));
+    store.save(&mut ticket, &body, &extra).unwrap();
+
+    d.on_session_question(&json!({ "sessionId": session }));
+    d.on_session_ended(&json!({ "sessionId": session }));
+
+    let autopilot = store.get("GATE-1").unwrap().0.autopilot;
+    assert_eq!(autopilot.blocked_reason.as_deref(), Some("gate-timeout"));
+    assert_eq!(autopilot.session_id, None);
+}
+
+#[test]
+fn a_launch_warning_stays_while_its_session_runs() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("warn-kept");
+    let project_ws = TempWorkspace::new("dispatcher-warn-kept-project");
+    let session = session_of_a_tracked_ticket(&d, "WARN-1", project_ws.path());
+    lock(&d.state).running = vec![RunningEntry {
+        key: "WARN-1".to_string(),
+        session_id: session,
+        project: String::new(),
+        started_at: now_iso(),
+        warnings: vec!["over the cap".to_string()],
+    }];
+
+    let entries = d.running_entries();
+
+    assert_eq!(entries[0].warnings, vec!["over the cap".to_string()]);
+}
+
+#[test]
+fn a_forced_start_waits_for_a_running_tick_instead_of_being_dropped() {
+    let (d, _bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("forced-waits", None);
+    let held = lock(&d.tick_lock);
+
+    let report = std::thread::scope(|scope| {
+        let forced = scope.spawn(|| d.tick_local_forced("manual-start", "NOPE-1"));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+        forced.join().unwrap()
+    });
+
+    assert_ne!(report["mode"], json!("busy"), "{report}");
+}
+
+#[test]
+fn a_failure_after_the_5h_reset_is_not_rate_limited() {
+    let (d, _bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("past-reset", None);
+    d.sessions
+        .on_rate_limit(rate_limit_snapshot("ok", 0.95, -60));
+    let mut rec = sample_session_record("s-fail", Origin::new("dispatcher"));
+    rec.exit_code = Some(1);
+
+    assert!(!d.session_looks_rate_limited(&rec, &aidp_tickets::config::BudgetConfig::default()));
+}
+
+#[test]
+fn a_nested_pr_artifact_is_read_like_the_flows_read_it() {
+    let workspace = TempWorkspace::new("dispatcher-pr-artifact");
+    let file = workspace.path().join(PR_FILE);
+    std::fs::write(
+        &file,
+        r#"{ "pr": { "url": "https://github.com/acme/shop/pull/7" } }"#,
+    )
+    .unwrap();
+
+    let pr = read_pr_json(&file).unwrap();
+
+    assert_eq!(pr.url, "https://github.com/acme/shop/pull/7");
+    assert_eq!(pr.number, Some(7));
+}
+
+#[test]
+fn reports_and_events_keep_their_wire_text() {
+    let normal = report_value(DispatchReport {
+        launched: vec!["A-1".to_string()],
+        slots_used: Some(1),
+        slots_max: Some(3),
+        tickets_synced: Some(Value::Null),
+        ..DispatchReport::default()
+    });
+    assert_eq!(
+        normal.to_string(),
+        r#"{"launched":["A-1"],"skipped":[],"slotsMax":3,"slotsUsed":1,"ticketsSynced":null}"#
+    );
+    assert_eq!(
+        invalid_config_report("timer", "bad yaml").to_string(),
+        r#"{"configError":"bad yaml","lastReason":"timer","launched":[],"mode":"paused","skipped":[]}"#
+    );
+    assert_eq!(
+        report_value(DispatcherWaitingEvent {
+            until: None,
+            window: Some("5h"),
+            utilization: 0.5,
+            limit: 0.8,
+        })
+        .to_string(),
+        r#"{"limit":0.8,"until":null,"utilization":0.5,"window":"5h"}"#
+    );
+    assert_eq!(
+        report_value(WorktreeRemovedEvent {
+            key: "A-1",
+            salvaged_ref: None,
+        })
+        .to_string(),
+        r#"{"key":"A-1"}"#
+    );
+    assert_eq!(
+        report_value(LiveRateLimit {
+            status: "allowed",
+            is_using_overage: false,
+            five_hour: Some(LiveWindow {
+                utilization: 0.5,
+                resets_at: None,
+                level: aidp_api_types::UsageLevel::Ok,
+            }),
+            seven_day: None,
+            observed_at: None,
+        })
+        .to_string(),
+        r#"{"fiveHour":{"level":"ok","resetsAt":null,"utilization":0.5},"isUsingOverage":false,"observedAt":null,"sevenDay":null,"status":"allowed"}"#
+    );
+}
+
+#[test]
+fn state_report_and_plan_preview_keep_their_wire_text() {
+    let state = report_value(DispatcherStateReport {
+        state: DispatcherState::default(),
+        config_error: None,
+    });
+    assert_eq!(
+        state,
+        serde_json::to_value(DispatcherState::default()).unwrap()
+    );
+    let broken = report_value(DispatcherStateReport {
+        state: DispatcherState::default(),
+        config_error: Some("bad yaml".to_string()),
+    });
+    assert_eq!(broken["configError"], json!("bad yaml"));
+    assert_eq!(broken["lastTickAt"], json!(""));
+
+    let plan = aidp_tickets::plan::DispatchPlan {
+        launches: Vec::new(),
+        skipped: Vec::new(),
+        slots_used: 1,
+        slots_max: 3,
+        test_slots_used: 0,
+        test_slots_max: 0,
+        bug_slots_used: 0,
+        bug_slots_max: 0,
+    };
+    let budget = BudgetState::default();
+    let running = report_value(PlanPreview {
+        plan: &plan,
+        mode: None,
+        budget: &budget,
+    });
+    assert!(running.get("mode").is_none());
+    assert_eq!(running["slotsMax"], json!(3));
+    assert_eq!(running["budget"], serde_json::to_value(&budget).unwrap());
+    let paused = report_value(PlanPreview {
+        plan: &plan,
+        mode: Some("paused"),
+        budget: &budget,
+    });
+    assert_eq!(paused["mode"], json!("paused"));
 }

@@ -12,7 +12,8 @@ use crate::models::constants::knowledge_proposals::{
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::{
-    Domain, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope, Source,
+    domain::Domain, note_status::NoteStatus, proposal_action::ProposalAction,
+    proposal_outcome::ProposalOutcome, proposal_scope::ProposalScope, source::Source,
 };
 use crate::models::ingest_report::IngestRejection;
 use crate::models::knowledge_ingest_report::KnowledgeIngestReport;
@@ -29,16 +30,15 @@ use crate::retriever::{Bm25Retriever, Retriever};
 use crate::store::MemoryStore;
 use crate::text::{jaccard, word_set};
 use crate::vectors::{cosine, decode_vector};
+use aidp_util::paths::file_stem_string;
 use rusqlite::params;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 type StoredVector = (String, Vec<f32>);
 
 const HEAD_CHARS: usize = 1200;
 const QUERY_BODY_CHARS: usize = 200;
-const SEPARATOR: &str = ": ";
-const WORD_SEPARATOR: &str = " ";
 
 /// Reconciles knowledge proposals with the notes already in the vault.
 pub struct KnowledgeIngestor<'a> {
@@ -104,13 +104,17 @@ impl<'a> KnowledgeIngestor<'a> {
             }
         };
         report.files = 1;
-        let vectors = match self.embedder {
-            Some(embedder) => Some(self.stored_vectors(embedder.model_id())?),
-            None => None,
+        let mut vectors = match self.embedder {
+            Some(embedder) => self.stored_vectors(embedder.model_id())?,
+            None => Vec::new(),
         };
+        let indexed = !vectors.is_empty();
         for proposal in &file.proposals {
-            match self.apply(proposal, source, vectors.as_deref()) {
-                Ok(result) => record(&mut report, result),
+            match self.apply(proposal, source, &vectors, indexed) {
+                Ok(result) => {
+                    self.remember_written(proposal, &result, &mut vectors);
+                    record(&mut report, result);
+                }
                 Err(error) => report.rejected.push(IngestRejection {
                     file: format!("{label}#{}", proposal.slug),
                     reason: error.to_string(),
@@ -120,14 +124,42 @@ impl<'a> KnowledgeIngestor<'a> {
         Ok(report)
     }
 
+    /// Adds the vector of a note this file wrote, so that its next proposals are compared with it.
+    fn remember_written(
+        &self,
+        proposal: &KnowledgeProposal,
+        result: &ProposalResult,
+        vectors: &mut Vec<StoredVector>,
+    ) {
+        let wrote = matches!(
+            result.outcome,
+            ProposalOutcome::Added | ProposalOutcome::Superseded
+        );
+        let Some(embedder) = self.embedder.filter(|_| wrote) else {
+            return;
+        };
+        let text = embedding_text(&proposal.title, &proposal.body);
+        match embedder.embed(&[text.as_str()]) {
+            Ok(embedded) => vectors.extend(
+                embedded
+                    .into_iter()
+                    .map(|vector| (result.path.clone(), vector)),
+            ),
+            Err(error) => {
+                tracing::warn!(path = %result.path, %error, "written note not compared")
+            }
+        }
+    }
+
     fn apply(
         &self,
         proposal: &KnowledgeProposal,
         source: &str,
-        vectors: Option<&[StoredVector]>,
+        vectors: &[StoredVector],
+        indexed: bool,
     ) -> Result<ProposalResult> {
         match proposal.action {
-            ProposalAction::Add => self.add(proposal, source, vectors),
+            ProposalAction::Add => self.add(proposal, source, vectors, indexed),
             ProposalAction::Update => self.update(proposal, source),
             ProposalAction::Supersede => self.supersede(proposal, source),
         }
@@ -137,9 +169,10 @@ impl<'a> KnowledgeIngestor<'a> {
         &self,
         proposal: &KnowledgeProposal,
         source: &str,
-        vectors: Option<&[StoredVector]>,
+        vectors: &[StoredVector],
+        indexed: bool,
     ) -> Result<ProposalResult> {
-        let verdict = self.verdict(proposal, vectors)?;
+        let verdict = self.verdict(proposal, vectors, indexed)?;
         let destination = self.destination(proposal);
         if self.vault.has_source(&destination, source) {
             return Ok(result(proposal, ProposalOutcome::Merged, &destination));
@@ -237,14 +270,10 @@ impl<'a> KnowledgeIngestor<'a> {
         let evidence = proposal
             .evidence
             .as_deref()
-            .map(|text| {
-                text.split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(WORD_SEPARATOR)
-            })
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|text| !text.is_empty());
         match evidence {
-            Some(text) => format!("{} {source}{SEPARATOR}{text}", self.vault.today),
+            Some(text) => format!("{} {source}: {text}", self.vault.today),
             None => format!("{} {source}", self.vault.today),
         }
     }
@@ -322,10 +351,7 @@ impl<'a> KnowledgeIngestor<'a> {
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| {
-                let stem = path
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let stem = file_stem_string(path);
                 path.is_file()
                     && (stem == slug
                         || stem.strip_prefix(&collision).is_some_and(|suffix| {
@@ -339,14 +365,18 @@ impl<'a> KnowledgeIngestor<'a> {
             .map(|path| vault_relative(&self.vault.root, &path))
     }
 
+    /// Vectors decide; without an indexed one, a proposal unlike the written notes is compared by words.
     fn verdict(
         &self,
         proposal: &KnowledgeProposal,
-        vectors: Option<&[StoredVector]>,
+        vectors: &[StoredVector],
+        indexed: bool,
     ) -> Result<DuplicateVerdict> {
-        if let (Some(embedder), Some(vectors)) = (self.embedder, vectors) {
+        if let Some(embedder) = self.embedder.filter(|_| !vectors.is_empty()) {
             if let Some(verdict) = self.vector_verdict(embedder, proposal, vectors)? {
-                return Ok(verdict);
+                if indexed || verdict != DuplicateVerdict::Fresh {
+                    return Ok(verdict);
+                }
             }
         }
         self.overlap_verdict(proposal)
@@ -364,16 +394,12 @@ impl<'a> KnowledgeIngestor<'a> {
         let queries = embedder.embed(&[whole.as_str(), short.as_str()])?;
         let mut best: Option<(String, f64)> = None;
         for (path, vector) in rows {
-            let path = path.clone();
-            if !self.vault.exists(&path) {
-                continue;
-            }
             let score = queries
                 .iter()
                 .map(|query| cosine(query, vector))
                 .fold(0.0_f64, f64::max);
             if best.as_ref().is_none_or(|(_, top)| score > *top) {
-                best = Some((path, score));
+                best = Some((path.clone(), score));
             }
         }
         Ok(best.map(|(path, score)| DuplicateVerdict::classify(score, path)))
@@ -397,38 +423,40 @@ impl<'a> KnowledgeIngestor<'a> {
                 let blob: Vec<u8> = row.get(1)?;
                 vectors.push((path, decode_vector(&blob)?));
             }
+            let mut present: HashMap<String, bool> = HashMap::new();
+            vectors.retain(|(path, _)| {
+                *present
+                    .entry(path.clone())
+                    .or_insert_with(|| self.vault.exists(path))
+            });
             Ok(vectors)
         })
     }
 
     fn overlap_verdict(&self, proposal: &KnowledgeProposal) -> Result<DuplicateVerdict> {
         let lead: String = proposal.body.chars().take(QUERY_BODY_CHARS).collect();
-        let mut query = SearchQuery::new(
-            self.project.clone(),
-            format!("{}{WORD_SEPARATOR}{lead}", proposal.title),
-        );
+        let mut query =
+            SearchQuery::new(self.project.clone(), format!("{} {lead}", proposal.title));
         query.sources = vec![Source::Knowledge];
         query.k = FALLBACK_CANDIDATES;
         let hits = Bm25Retriever::new(self.store, None).search(&query)?;
-        let proposed = word_set(&format!(
-            "{}{WORD_SEPARATOR}{}",
-            proposal.title, proposal.body
-        ));
+        let proposed = word_set(&format!("{} {}", proposal.title, proposal.body));
         let mut seen: HashSet<String> = HashSet::new();
         let mut best: Option<(String, f64)> = None;
         for hit in hits {
             if !seen.insert(hit.path.clone()) {
                 continue;
             }
-            let Ok(content) = self.vault.read(&hit.path) else {
-                continue;
+            let content = match self.vault.read(&hit.path) {
+                Ok(content) => content,
+                Err(MemoryError::NotFound(_)) => continue,
+                Err(error) => {
+                    tracing::warn!(path = %hit.path, %error, "existing note not compared");
+                    continue;
+                }
             };
             let existing = parse_knowledge(&content, &hit.path);
-            let words = word_set(&format!(
-                "{}{WORD_SEPARATOR}{}",
-                existing.title,
-                body_of(&content)
-            ));
+            let words = word_set(&format!("{} {}", existing.title, body_of(&content)));
             let score = jaccard(&proposed, &words);
             if best.as_ref().is_none_or(|(_, top)| score > *top) {
                 best = Some((hit.path, score));

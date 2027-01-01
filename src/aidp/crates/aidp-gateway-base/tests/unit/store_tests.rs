@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde::Deserialize;
 use std::io::BufWriter;
 use std::sync::Arc;
@@ -104,6 +104,33 @@ fn small_log_is_read_whole_in_order_skipping_bad_lines() {
     assert_eq!(read_jsonl::<Record>(&path), read.items);
 }
 
+static COUNTED_PARSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[derive(Debug)]
+struct Counted(u64);
+
+impl<'de> Deserialize<'de> for Counted {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        COUNTED_PARSES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Record::deserialize(deserializer).map(|record| Counted(record.seq))
+    }
+}
+
+#[test]
+fn the_newest_records_are_read_without_parsing_the_older_ones() {
+    let workspace = TempWorkspace::new("store-newest-jsonl");
+    let path = workspace.child(LOG_FILE);
+    fs::write(&path, "{\"seq\":1}\n{\"seq\":2}\n{\"seq\":3}\n").unwrap();
+
+    let newest = read_jsonl_newest::<Counted>(&path, 1);
+
+    assert_eq!(
+        newest.iter().map(|item| item.0).collect::<Vec<_>>(),
+        vec![3]
+    );
+    assert_eq!(COUNTED_PARSES.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 #[test]
 fn missing_log_yields_nothing_and_is_not_truncated() {
     let workspace = TempWorkspace::new("store-missing-jsonl");
@@ -147,8 +174,7 @@ fn line_straddling_a_chunk_boundary_is_reconstructed() {
 
 mod append_failure {
     use crate::store::{append_jsonl, APPEND_FAILED_MESSAGE};
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
+    use aidp_testkit::captured_logs::captured_logs;
     use tracing::Level;
 
     const LEVEL_WARN: &str = "WARN";
@@ -156,32 +182,21 @@ mod append_failure {
     const TARGET_FILE: &str = "log.jsonl";
     const APPENDED_VALUE: u32 = 7;
 
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
+    #[test]
+    fn an_unreadable_document_falls_back_and_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(TARGET_FILE);
+        std::fs::write(&file, "{ not json").unwrap();
 
-    impl Write for Capture {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
+        let output = captured_logs(Level::WARN, || {
+            assert_eq!(
+                crate::store::read_json(&file, APPENDED_VALUE),
+                APPENDED_VALUE
+            );
+        });
 
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Runs `body` under a thread-local WARN subscriber and returns what it wrote.
-    fn captured_output(body: impl FnOnce()) -> String {
-        let capture = Capture::default();
-        let writer = capture.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(Level::WARN)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, body);
-        let bytes = capture.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
+        assert!(output.contains(LEVEL_WARN), "{output}");
+        assert!(output.contains("cannot be read"), "{output}");
     }
 
     /// Appending below a regular file fails and the failure is logged as a warning.
@@ -192,9 +207,33 @@ mod append_failure {
         std::fs::write(&blocker, "x").unwrap();
         let target = blocker.join(TARGET_FILE);
 
-        let output = captured_output(|| append_jsonl(&target, &APPENDED_VALUE));
+        let output = captured_logs(Level::WARN, || append_jsonl(&target, &APPENDED_VALUE));
 
         assert!(output.contains(LEVEL_WARN), "{output}");
         assert!(output.contains(APPEND_FAILED_MESSAGE), "{output}");
     }
+}
+
+#[test]
+fn save_document_writes_the_same_bytes_as_write_json() {
+    let workspace = TempWorkspace::new("store-save");
+    let (saved, written) = (workspace.child(STATE_FILE), workspace.child(LOG_FILE));
+    let list = [Record { seq: 1 }];
+    save_document(&saved, None, &list[..]).unwrap();
+    write_json(&written, &list).unwrap();
+    assert_eq!(fs::read(saved).unwrap(), fs::read(written).unwrap());
+}
+
+#[test]
+fn save_document_leaves_an_unreadable_file_untouched() {
+    let workspace = TempWorkspace::new("store-save-refused");
+    let file = workspace.child(STATE_FILE);
+    fs::write(&file, "{").unwrap();
+    let refused = save_document(&file, Some("eof"), &Record { seq: 1 }).unwrap_err();
+    assert!(matches!(refused, StoreError::Unreadable { .. }));
+    assert_eq!(
+        refused.to_string(),
+        ensure_writable(&file, Some("eof")).unwrap_err().to_string()
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "{");
 }

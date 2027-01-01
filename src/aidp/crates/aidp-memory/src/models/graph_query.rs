@@ -1,4 +1,4 @@
-use crate::models::enums::GraphAction;
+use crate::models::enums::graph_action::GraphAction;
 use serde::{Deserialize, Serialize};
 
 /// One question to the code graph of a project.

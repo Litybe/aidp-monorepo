@@ -1,15 +1,17 @@
-use std::sync::Arc;
-use std::time::Duration;
+use aidp_provider_stdio::models::cli_provider::CliProvider;
 
-use aidp_agents::ProviderEntry;
-use aidp_core::process_runner::ProcessRunner;
+use crate::hermes_catalog::{probe_acp, AcpProbe};
 
-/// Runs the Hermes CLI through an injected [`ProcessRunner`] under one configured provider id.
-pub struct HermesProvider {
-    pub(crate) runner: Arc<dyn ProcessRunner>,
-    pub(crate) id: String,
-    pub(crate) program: String,
-    pub(crate) entry: ProviderEntry,
-    pub(crate) startup_timeout: Duration,
-    pub(crate) inactivity_timeout: Duration,
+/// Runs the Hermes CLI through an injected `ProcessRunner` under one configured provider id.
+pub type HermesProvider = CliProvider<HermesCli>;
+
+/// What the Hermes provider holds beyond the shared launch: how its model catalog is read.
+pub struct HermesCli {
+    pub(crate) probe: AcpProbe,
+}
+
+impl Default for HermesCli {
+    fn default() -> Self {
+        Self { probe: probe_acp }
+    }
 }

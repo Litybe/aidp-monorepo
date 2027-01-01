@@ -11,10 +11,12 @@ workspace = true
 
 [features]
 ts = ["dep:ts-rs"]
+testing = []
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
-ts-rs = { version = "12", optional = true }
+aidp-agents = { path = "../aidp-agents" }
+ts-rs = { workspace = true, optional = true }
 tracing = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true

@@ -32,7 +32,9 @@ fn parked(mut state: FlowState, on_reason: bool) -> FlowState {
     let step = state.steps.get_mut(STEP).unwrap();
     step.status = StepStatus::WaitingExternal;
     if on_reason {
-        step.reason = Some(WAIT_REASON.to_string());
+        step.reason = Some(aidp_flows::models::enums::StepReason::from(
+            WAIT_REASON.to_string(),
+        ));
     } else {
         step.detail = Some(WAIT_REASON.to_string());
     }
@@ -193,7 +195,7 @@ fn an_errored_or_parked_checkout_is_a_failure() {
 fn an_agent_question_wait_keeps_the_main_checkout() {
     let mut state = project_state(FlowStatus::Running, StepStatus::Running);
     let step = state.steps.get_mut(STEP).unwrap();
-    step.reason = Some(aidp_flows::StepReason::AgentQuestion.as_str().to_string());
+    step.reason = Some(aidp_flows::models::enums::StepReason::AgentQuestion);
 
     assert!(!must_restore(&state));
     assert_eq!(role_of(&state, KEY), (Some(KEY.to_string()), None));

@@ -1,13 +1,14 @@
 //! The hub catalog of the daemon with the switches of the defaults or of a session, and their changes.
 
 use crate::agent_tools::AgentToolsSources;
-use crate::mcp_hub_store::{server_denied, McpHubStore};
-use crate::models::constants::mcp_hub::{DENIED_SERVER, UNKNOWN_SERVER};
+use crate::models::constants::mcp_hub::DENIED_SERVER;
+use crate::models::constants::mcp_servers::UNKNOWN_SERVER;
 use crate::models::mcp_catalog_server::McpCatalogServer;
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::models::mcp_hub_view::McpHubView;
 use aidp_agents::McpServerConfig;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_sessions::mcp_hub_store::{server_denied, McpHubStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -65,7 +66,7 @@ fn view(
     }
 }
 
-fn check_known(
+pub(crate) fn check_known(
     definitions: &BTreeMap<String, McpHubDefinition>,
     server: &str,
 ) -> Result<(), DomainError> {

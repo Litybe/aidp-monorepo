@@ -1,4 +1,3 @@
-use crate::models::constants::flow_external::DUPLICATE_KEY;
 use serde_json::Value;
 
 /// The answer to a posted result: the run view, and whether the post replayed an applied result.
@@ -14,7 +13,7 @@ impl ExternalReply {
         let mut body = self.view;
         if self.duplicate {
             if let Some(map) = body.as_object_mut() {
-                map.insert(DUPLICATE_KEY.to_string(), Value::Bool(true));
+                map.insert("duplicate".to_string(), Value::Bool(true));
             }
         }
         body

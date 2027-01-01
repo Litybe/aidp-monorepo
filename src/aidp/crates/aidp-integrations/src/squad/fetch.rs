@@ -1,18 +1,15 @@
 //! Reading the open pull requests of the squad repositories through `gh`.
 
+use crate::gh_runner::GhRunner;
+use crate::graphql_args::GraphqlArgs;
+use crate::graphql_reply::{graphql_reply, GraphqlReplyError};
+use crate::models::constants::gh_args::{API_COMMAND, JQ_FLAG};
 use crate::models::constants::squad::{
-    ALIAS_PREFIX, DETAIL_BATCH_SIZE, GH_API, GH_FIELD_FLAG, GH_GRAPHQL, GH_JQ_FLAG,
-    GH_TYPED_FIELD_FLAG, GH_USER_LOGIN_JQ, GH_USER_PATH, KEY_BASE_REF, KEY_BODY, KEY_CREATED_AT,
-    KEY_HEAD_OID, KEY_HEAD_REF, KEY_ID, KEY_IS_DRAFT, KEY_IS_RESOLVED, KEY_MERGEABLE, KEY_NAME,
-    KEY_NUMBER, KEY_REVIEW_DECISION, KEY_STATE, KEY_SUBMITTED_AT, KEY_TITLE, KEY_UPDATED_AT,
-    KEY_URL, LIST_BATCH_SIZE, LIST_FIELDS, MESSAGE_CALL_PANICKED, MESSAGE_INVALID_REPO,
-    MESSAGE_KEPT_PREVIOUS, MESSAGE_NO_DATA, MESSAGE_NO_LOGIN, MESSAGE_REPO_MISSING, PARALLEL_CALLS,
-    PRS_PER_REPO, PR_FIELDS, PTR_AUTHOR_LOGIN, PTR_COMMENTS_TOTAL, PTR_COMMITS_TOTAL, PTR_DATA,
-    PTR_LABEL_NODES, PTR_PR_NODES, PTR_PULL_REQUEST, PTR_RECENT_COMMENT_NODES,
-    PTR_RECENT_THREAD_NODES, PTR_REQUESTED_LOGIN, PTR_REQUESTED_SLUG, PTR_REQUEST_NODES,
-    PTR_REVIEW_COMMIT, PTR_REVIEW_NODES, PTR_ROLLUP_STATE, PTR_THREAD_COMMENT_NODES,
-    PTR_THREAD_NODES, QUERY_ARG_PREFIX, SLUG_EXTRA_CHARS, SLUG_SEPARATOR, TRANSIENT_HTTP_STATUSES,
-    VARIABLE_ME, VARIABLE_NAME_PREFIX, VARIABLE_NUMBER_PREFIX, VARIABLE_OWNER_PREFIX,
+    ALIAS_PREFIX, DETAIL_BATCH_SIZE, GH_USER_LOGIN_JQ, GH_USER_PATH, LIST_BATCH_SIZE, LIST_FIELDS,
+    MESSAGE_CALL_PANICKED, MESSAGE_INVALID_REPO, MESSAGE_KEPT_PREVIOUS, MESSAGE_LIST_TRUNCATED,
+    MESSAGE_NO_DATA, MESSAGE_NO_LOGIN, MESSAGE_REPO_MISSING, PARALLEL_CALLS, PRS_PER_REPO,
+    PR_FIELDS, THREAD_STATES_QUERY, TRANSIENT_HTTP_STATUSES, VARIABLE_ME, VARIABLE_NAME_PREFIX,
+    VARIABLE_NUMBER_PREFIX, VARIABLE_OWNER_PREFIX,
 };
 use crate::models::enums::squad_degraded_kind::SquadDegradedKind;
 use crate::models::squad_comment::SquadComment;
@@ -21,35 +18,30 @@ use crate::models::squad_listed_pr::SquadListedPr;
 use crate::models::squad_pr::SquadPr;
 use crate::models::squad_prs::SquadPrs;
 use crate::models::squad_review::SquadReview;
-use crate::pr::{Mergeable, ReviewState, StatusContextState};
+use crate::models::wire_actor::WireActor;
+use crate::models::wire_comment::WireComment;
+use crate::models::wire_connection::WireConnection;
+use crate::models::wire_pull_request::WirePullRequest;
+use crate::models::wire_repository::WireRepository;
+use crate::models::wire_review::WireReview;
+use crate::models::wire_rollup::WireRollup;
+use crate::models::wire_thread::WireThread;
+use crate::pr::{Mergeable, ReviewDecision, ReviewState, StatusContextState};
 use crate::pr_comments::SUMMARY_MARKER;
+use crate::IntegrationError;
 use aidp_core::clock::Clock;
+use aidp_util::repo_slug::RepoSlug;
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Runs `gh` with the given arguments and returns its stdout, or a failure message.
-/// `Sync`: independent calls run on several threads at once.
-pub trait GhRunner: Sync {
-    fn run(&self, args: &[String]) -> Result<String, String>;
-}
-
-/// The real runner: spawns `gh` through the shared helper.
-pub struct OsGhRunner;
-
-impl GhRunner for OsGhRunner {
-    fn run(&self, args: &[String]) -> Result<String, String> {
-        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-        crate::gh::gh_stdout(GH_API, &borrowed).map_err(|error| error.to_string())
-    }
-}
-
 /// Login of the authenticated GitHub user.
-pub fn me_login(runner: &dyn GhRunner) -> Result<String, String> {
-    let args = [GH_API, GH_USER_PATH, GH_JQ_FLAG, GH_USER_LOGIN_JQ].map(str::to_string);
+pub fn me_login(runner: &dyn GhRunner) -> Result<String, IntegrationError> {
+    let args = [API_COMMAND, GH_USER_PATH, JQ_FLAG, GH_USER_LOGIN_JQ].map(str::to_string);
     let login = runner.run(&args)?.trim().to_string();
     if login.is_empty() {
-        Err(MESSAGE_NO_LOGIN.to_string())
+        Err(IntegrationError::upstream(MESSAGE_NO_LOGIN))
     } else {
         Ok(login)
     }
@@ -57,14 +49,7 @@ pub fn me_login(runner: &dyn GhRunner) -> Result<String, String> {
 
 /// Splits `owner/name`, accepting only characters a GitHub slug can hold.
 fn split_repo(slug: &str) -> Option<(&str, &str)> {
-    let (owner, name) = slug.split_once(SLUG_SEPARATOR)?;
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || SLUG_EXTRA_CHARS.contains(&c))
-    };
-    (valid(owner) && valid(name)).then_some((owner, name))
+    RepoSlug::parse(slug).and_then(|_| slug.split_once('/'))
 }
 
 fn alias_of(index: usize) -> String {
@@ -88,7 +73,7 @@ fn list_query(count: usize) -> String {
     let selections: String = (0..count)
         .map(|i| {
             format!(
-                "{repo}{{ pullRequests(states:OPEN,first:{PRS_PER_REPO}){{ nodes{{ {LIST_FIELDS} }} }} }} ",
+                "{repo}{{ pullRequests(states:OPEN,first:{PRS_PER_REPO},orderBy:{{field:UPDATED_AT,direction:DESC}}){{ pageInfo{{ hasNextPage }} nodes{{ {LIST_FIELDS} }} }} }} ",
                 repo = repository(i)
             )
         })
@@ -112,55 +97,27 @@ fn detail_query(count: usize) -> String {
     format!("query(${VARIABLE_ME}:String!,{variables}){{ {selections} }}")
 }
 
-fn push_field(args: &mut Vec<String>, flag: &str, value: String) {
-    args.push(flag.to_string());
-    args.push(value);
-}
-
-fn graphql_args(query: String) -> Vec<String> {
-    let mut args: Vec<String> = vec![GH_API.into(), GH_GRAPHQL.into()];
-    push_field(
-        &mut args,
-        GH_FIELD_FLAG,
-        format!("{QUERY_ARG_PREFIX}{query}"),
-    );
-    args
-}
-
-fn push_repo(args: &mut Vec<String>, index: usize, owner: &str, name: &str) {
-    push_field(
-        args,
-        GH_FIELD_FLAG,
-        format!("{VARIABLE_OWNER_PREFIX}{index}={owner}"),
-    );
-    push_field(
-        args,
-        GH_FIELD_FLAG,
-        format!("{VARIABLE_NAME_PREFIX}{index}={name}"),
-    );
+fn repo_fields(args: GraphqlArgs, index: usize, owner: &str, name: &str) -> GraphqlArgs {
+    args.string(&format!("{VARIABLE_OWNER_PREFIX}{index}"), owner)
+        .string(&format!("{VARIABLE_NAME_PREFIX}{index}"), name)
 }
 
 fn list_args(batch: &[(&str, &str)]) -> Vec<String> {
-    let mut args = graphql_args(list_query(batch.len()));
+    let mut args = GraphqlArgs::new(&list_query(batch.len()));
     for (index, (owner, name)) in batch.iter().enumerate() {
-        push_repo(&mut args, index, owner, name);
+        args = repo_fields(args, index, owner, name);
     }
-    args
+    args.into_vec()
 }
 
 /// Detail arguments; the numbers go through `-F` so GraphQL receives them as `Int`.
 fn detail_args(targets: &[(&str, &str, u64)], me: &str) -> Vec<String> {
-    let mut args = graphql_args(detail_query(targets.len()));
-    push_field(&mut args, GH_FIELD_FLAG, format!("{VARIABLE_ME}={me}"));
+    let mut args = GraphqlArgs::new(&detail_query(targets.len())).string(VARIABLE_ME, me);
     for (index, (owner, name, number)) in targets.iter().enumerate() {
-        push_repo(&mut args, index, owner, name);
-        push_field(
-            &mut args,
-            GH_TYPED_FIELD_FLAG,
-            format!("{VARIABLE_NUMBER_PREFIX}{index}={number}"),
-        );
+        args = repo_fields(args, index, owner, name)
+            .typed(&format!("{VARIABLE_NUMBER_PREFIX}{index}"), number);
     }
-    args
+    args.into_vec()
 }
 
 fn is_transient(message: &str) -> bool {
@@ -169,19 +126,25 @@ fn is_transient(message: &str) -> bool {
         .any(|status| message.contains(status))
 }
 
+fn squad_reply(text: &str) -> Result<Value, IntegrationError> {
+    graphql_reply(text).map_err(|error| match error {
+        GraphqlReplyError::Json(_) => IntegrationError::upstream(MESSAGE_NO_DATA),
+        refused => IntegrationError::upstream_from(refused),
+    })
+}
+
 /// The `data` object of a GraphQL call.
-fn graphql_data(runner: &dyn GhRunner, args: &[String]) -> Result<Value, String> {
+fn graphql_data(runner: &dyn GhRunner, args: &[String]) -> Result<Value, IntegrationError> {
     let text = runner.run(args)?;
-    let response: Value = serde_json::from_str(&text).map_err(|_| MESSAGE_NO_DATA.to_string())?;
-    response
-        .pointer(PTR_DATA)
+    squad_reply(&text)?
+        .get("data")
         .filter(|data| data.is_object())
         .cloned()
-        .ok_or_else(|| MESSAGE_NO_DATA.to_string())
+        .ok_or_else(|| IntegrationError::upstream(MESSAGE_NO_DATA))
 }
 
 /// The `data` of every call, [`PARALLEL_CALLS`] at a time, in call order.
-fn run_all(runner: &dyn GhRunner, calls: &[Vec<String>]) -> Vec<Result<Value, String>> {
+fn run_all(runner: &dyn GhRunner, calls: &[Vec<String>]) -> Vec<Result<Value, IntegrationError>> {
     let mut results = Vec::with_capacity(calls.len());
     for wave in calls.chunks(PARALLEL_CALLS) {
         std::thread::scope(|scope| {
@@ -192,7 +155,7 @@ fn run_all(runner: &dyn GhRunner, calls: &[Vec<String>]) -> Vec<Result<Value, St
             results.extend(handles.into_iter().map(|handle| {
                 handle
                     .join()
-                    .unwrap_or_else(|_| Err(MESSAGE_CALL_PANICKED.to_string()))
+                    .unwrap_or_else(|_| Err(IntegrationError::upstream(MESSAGE_CALL_PANICKED)))
             }));
         });
     }
@@ -205,7 +168,7 @@ fn read_batches<'a, T>(
     batches: Vec<&'a [T]>,
     runner: &dyn GhRunner,
     args_of: impl Fn(&[T]) -> Vec<String>,
-) -> Vec<(&'a [T], Result<Value, String>)> {
+) -> Vec<(&'a [T], Result<Value, IntegrationError>)> {
     let mut read = Vec::new();
     let mut pending: Vec<(&'a [T], bool)> =
         batches.into_iter().map(|batch| (batch, false)).collect();
@@ -214,12 +177,14 @@ fn read_batches<'a, T>(
         let mut next = Vec::new();
         for ((batch, retried), answer) in pending.into_iter().zip(run_all(runner, &calls)) {
             match answer {
-                Err(message) if is_transient(&message) && batch.len() > 1 => {
+                Err(error) if is_transient(&error.to_string()) && batch.len() > 1 => {
                     let (left, right) = batch.split_at(batch.len() / 2);
                     next.push((left, false));
                     next.push((right, false));
                 }
-                Err(message) if is_transient(&message) && !retried => next.push((batch, true)),
+                Err(error) if is_transient(&error.to_string()) && !retried => {
+                    next.push((batch, true))
+                }
                 answer => read.push((batch, answer)),
             }
         }
@@ -241,74 +206,49 @@ fn triples_of<'a>(targets: &[&'a SquadListedPr]) -> Vec<(&'a str, &'a str, u64)>
         .collect()
 }
 
-fn text_at(node: &Value, key: &str) -> String {
-    node.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn opt_text_at(node: &Value, key: &str) -> Option<String> {
-    node.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-fn nodes_at<'a>(node: &'a Value, pointer: &str) -> &'a [Value] {
-    node.pointer(pointer)
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-fn count_at(node: &Value, pointer: &str) -> u64 {
-    node.pointer(pointer).and_then(Value::as_u64).unwrap_or(0)
-}
-
-/// Enum read from a GitHub value spelled as the enum itself.
-fn enum_at<T: DeserializeOwned>(node: &Value, key: &str) -> Option<T> {
-    node.get(key)
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
 /// Enum read from a GitHub upper-case value, for enums serialized in snake case.
-fn lowercase_enum_at<T: DeserializeOwned>(node: &Value, key: &str) -> Option<T> {
-    let lowered = node.get(key)?.as_str()?.to_lowercase();
-    serde_json::from_value(Value::String(lowered)).ok()
+fn lowercase_enum<T: DeserializeOwned>(text: Option<&str>) -> Option<T> {
+    serde_json::from_value(Value::String(text?.to_lowercase())).ok()
 }
 
-fn parse_review(node: &Value) -> SquadReview {
+fn login_of(actor: &Option<WireActor>) -> String {
+    actor
+        .as_ref()
+        .and_then(|actor| actor.login.clone())
+        .unwrap_or_default()
+}
+
+fn pull_request_of(node: &Value) -> WirePullRequest {
+    WirePullRequest::deserialize(node).unwrap_or_default()
+}
+
+fn parse_review(node: &WireReview) -> SquadReview {
     SquadReview {
-        author: node
-            .pointer(PTR_AUTHOR_LOGIN)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        state: enum_at(node, KEY_STATE).unwrap_or(ReviewState::Unknown),
-        commit_oid: node
-            .pointer(PTR_REVIEW_COMMIT)
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        submitted_at: opt_text_at(node, KEY_SUBMITTED_AT),
+        author: login_of(&node.author),
+        state: node.state.unwrap_or(ReviewState::Unknown),
+        commit_oid: node.commit.as_ref().and_then(|commit| commit.oid.clone()),
+        submitted_at: node.submitted_at.clone(),
     }
 }
 
-fn parse_comment(node: &Value) -> SquadComment {
+fn parse_comment(node: &WireComment) -> SquadComment {
     SquadComment {
-        id: text_at(node, KEY_ID),
-        author: node
-            .pointer(PTR_AUTHOR_LOGIN)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        created_at: text_at(node, KEY_CREATED_AT),
-        body_marker: text_at(node, KEY_BODY).contains(SUMMARY_MARKER),
+        id: node.id.clone().unwrap_or_default(),
+        author: login_of(&node.author),
+        created_at: node.created_at.clone().unwrap_or_default(),
+        body_marker: node
+            .body
+            .as_deref()
+            .is_some_and(|body| body.contains(SUMMARY_MARKER)),
     }
 }
 
 /// Issue comments and review-thread comments of a pull request, oldest first.
-fn parse_recent_comments(node: &Value) -> Vec<SquadComment> {
-    let thread_comments = nodes_at(node, PTR_RECENT_THREAD_NODES)
+fn parse_recent_comments(node: &WirePullRequest) -> Vec<SquadComment> {
+    let thread_comments = WireConnection::items(&node.recent_threads)
         .iter()
-        .flat_map(|thread| nodes_at(thread, PTR_THREAD_COMMENT_NODES));
-    let mut comments: Vec<SquadComment> = nodes_at(node, PTR_RECENT_COMMENT_NODES)
+        .flat_map(|thread| WireConnection::items(&thread.comments));
+    let mut comments: Vec<SquadComment> = WireConnection::items(&node.recent_comments)
         .iter()
         .chain(thread_comments)
         .map(parse_comment)
@@ -317,33 +257,33 @@ fn parse_recent_comments(node: &Value) -> Vec<SquadComment> {
     comments
 }
 
-fn parse_requested(node: &Value) -> Option<String> {
-    [PTR_REQUESTED_LOGIN, PTR_REQUESTED_SLUG]
-        .iter()
-        .find_map(|pointer| node.pointer(pointer).and_then(Value::as_str))
-        .map(str::to_string)
+fn rollup_state(node: &WirePullRequest) -> Option<StatusContextState> {
+    let commit = WireConnection::items(&node.commits)
+        .first()?
+        .commit
+        .as_ref()?;
+    WireRollup::deserialize(&commit.status_check_rollup)
+        .ok()?
+        .state
 }
 
-fn is_draft(node: &Value) -> bool {
-    node.get(KEY_IS_DRAFT)
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+fn review_decision(node: &WirePullRequest) -> Option<ReviewDecision> {
+    lowercase_enum(node.review_decision.as_deref())
 }
 
-fn rollup_state(node: &Value) -> Option<StatusContextState> {
-    node.pointer(PTR_ROLLUP_STATE)
-        .and_then(|value| serde_json::from_value::<StatusContextState>(value.clone()).ok())
+fn mergeable(node: &WirePullRequest) -> Mergeable {
+    lowercase_enum(node.mergeable.as_deref()).unwrap_or(Mergeable::Unknown)
 }
 
-fn parse_listed(repo: &str, node: &Value) -> SquadListedPr {
+fn parse_listed(repo: &str, node: &WirePullRequest) -> SquadListedPr {
     SquadListedPr {
         repo: repo.to_string(),
-        number: node.get(KEY_NUMBER).and_then(Value::as_u64).unwrap_or(0),
-        updated_at: text_at(node, KEY_UPDATED_AT),
-        head_sha: text_at(node, KEY_HEAD_OID),
-        is_draft: is_draft(node),
-        mergeable: lowercase_enum_at(node, KEY_MERGEABLE).unwrap_or(Mergeable::Unknown),
-        review_decision: lowercase_enum_at(node, KEY_REVIEW_DECISION),
+        number: node.number.unwrap_or(0),
+        updated_at: node.updated_at.clone().unwrap_or_default(),
+        head_sha: node.head_ref_oid.clone().unwrap_or_default(),
+        is_draft: node.is_draft.unwrap_or(false),
+        mergeable: mergeable(node),
+        review_decision: review_decision(node),
         checks_state: rollup_state(node),
     }
 }
@@ -359,49 +299,77 @@ fn refreshed(cached: &SquadPr, listed: &SquadListedPr) -> SquadPr {
     }
 }
 
-fn parse_pr(repo: &str, node: &Value) -> SquadPr {
+fn unresolved_in(node: &WirePullRequest) -> u64 {
+    WireConnection::items(&node.review_threads)
+        .iter()
+        .filter(|thread| {
+            let thread = WireThread::deserialize(*thread).unwrap_or_default();
+            !thread.is_resolved.unwrap_or(false)
+        })
+        .count() as u64
+}
+
+/// Unresolved threads of one pull request, over every page of them.
+fn all_unresolved(runner: &dyn GhRunner, slug: &str, number: u64) -> Result<u64, IntegrationError> {
+    let (owner, name) =
+        split_repo(slug).ok_or_else(|| IntegrationError::upstream(MESSAGE_INVALID_REPO))?;
+    let args = GraphqlArgs::new(THREAD_STATES_QUERY)
+        .paginated()
+        .string("owner", owner)
+        .string("name", name)
+        .typed("number", number)
+        .into_vec();
+    let pages: Vec<Value> = serde_json::from_value(squad_reply(&runner.run(&args)?)?)
+        .map_err(|_| IntegrationError::upstream(MESSAGE_NO_DATA))?;
+    pages.iter().try_fold(0, |total, page| {
+        let pull = page
+            .pointer("/data/repository/pullRequest")
+            .ok_or_else(|| IntegrationError::upstream(MESSAGE_NO_DATA))?;
+        Ok(total + unresolved_in(&pull_request_of(pull)))
+    })
+}
+
+fn parse_pr(repo: &str, node: &WirePullRequest) -> SquadPr {
     SquadPr {
         repo: repo.to_string(),
-        number: node.get(KEY_NUMBER).and_then(Value::as_u64).unwrap_or(0),
-        title: text_at(node, KEY_TITLE),
-        url: text_at(node, KEY_URL),
-        is_draft: is_draft(node),
-        author: node
-            .pointer(PTR_AUTHOR_LOGIN)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        created_at: text_at(node, KEY_CREATED_AT),
-        updated_at: text_at(node, KEY_UPDATED_AT),
-        base_ref: text_at(node, KEY_BASE_REF),
-        head_ref: text_at(node, KEY_HEAD_REF),
-        head_sha: text_at(node, KEY_HEAD_OID),
-        mergeable: lowercase_enum_at(node, KEY_MERGEABLE).unwrap_or(Mergeable::Unknown),
-        review_decision: lowercase_enum_at(node, KEY_REVIEW_DECISION),
-        review_requests: nodes_at(node, PTR_REQUEST_NODES)
+        number: node.number.unwrap_or(0),
+        title: node.title.clone().unwrap_or_default(),
+        url: node.url.clone().unwrap_or_default(),
+        is_draft: node.is_draft.unwrap_or(false),
+        author: login_of(&node.author),
+        created_at: node.created_at.clone().unwrap_or_default(),
+        updated_at: node.updated_at.clone().unwrap_or_default(),
+        base_ref: node.base_ref_name.clone().unwrap_or_default(),
+        head_ref: node.head_ref_name.clone().unwrap_or_default(),
+        head_sha: node.head_ref_oid.clone().unwrap_or_default(),
+        mergeable: mergeable(node),
+        review_decision: review_decision(node),
+        review_requests: WireConnection::items(&node.review_requests)
             .iter()
-            .filter_map(parse_requested)
+            .filter_map(|request| {
+                let reviewer = request.requested_reviewer.as_ref()?;
+                reviewer.login.clone().or_else(|| reviewer.slug.clone())
+            })
             .collect(),
-        my_reviews: nodes_at(node, PTR_REVIEW_NODES)
+        my_reviews: WireConnection::items(&node.reviews)
             .iter()
             .map(parse_review)
             .collect(),
-        commits: count_at(node, PTR_COMMITS_TOTAL),
+        commits: node
+            .commits
+            .as_ref()
+            .and_then(|commits| commits.total_count)
+            .unwrap_or(0),
         checks_state: rollup_state(node),
-        unresolved_threads: nodes_at(node, PTR_THREAD_NODES)
+        unresolved_threads: unresolved_in(node),
+        comments: node
+            .comments
+            .as_ref()
+            .and_then(|comments| comments.total_count)
+            .unwrap_or(0),
+        labels: WireConnection::items(&node.labels)
             .iter()
-            .filter(|thread| {
-                !thread
-                    .get(KEY_IS_RESOLVED)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            })
-            .count() as u64,
-        comments: count_at(node, PTR_COMMENTS_TOTAL),
-        labels: nodes_at(node, PTR_LABEL_NODES)
-            .iter()
-            .filter_map(|label| label.get(KEY_NAME).and_then(Value::as_str))
-            .map(str::to_string)
+            .filter_map(|label| label.name.clone())
             .collect(),
         recent_comments: parse_recent_comments(node),
     }
@@ -451,25 +419,43 @@ impl Gathered<'_> {
     fn list_batch(
         &mut self,
         slugs: &[&str],
-        read: Result<Value, String>,
+        read: Result<Value, IntegrationError>,
         listed: &mut Vec<SquadListedPr>,
     ) {
         let data = match read {
             Ok(data) => data,
-            Err(message) => {
+            Err(error) => {
                 let repos: Vec<String> = slugs.iter().map(|slug| slug.to_string()).collect();
-                return self.keep_previous(SquadDegradedKind::Batch, repos, message, |pr| {
-                    slugs.contains(&pr.repo.as_str())
-                });
+                return self.keep_previous(
+                    SquadDegradedKind::Batch,
+                    repos,
+                    error.to_string(),
+                    |pr| slugs.contains(&pr.repo.as_str()),
+                );
             }
         };
         for (index, slug) in slugs.iter().enumerate() {
             match data.get(alias_of(index)).filter(|repo| !repo.is_null()) {
-                Some(repo) => listed.extend(
-                    nodes_at(repo, PTR_PR_NODES)
-                        .iter()
-                        .map(|node| parse_listed(slug, node)),
-                ),
+                Some(repo) => {
+                    let repo = WireRepository::deserialize(repo).unwrap_or_default();
+                    listed.extend(
+                        WireConnection::items(&repo.pull_requests)
+                            .iter()
+                            .map(|node| parse_listed(slug, node)),
+                    );
+                    let more = repo
+                        .pull_requests
+                        .as_ref()
+                        .and_then(|prs| prs.page_info.as_ref())
+                        .and_then(|page| page.has_next_page);
+                    if more == Some(true) {
+                        self.degraded.push(SquadDegraded {
+                            kind: SquadDegradedKind::Repo,
+                            repos: vec![slug.to_string()],
+                            message: MESSAGE_LIST_TRUNCATED.to_string(),
+                        });
+                    }
+                }
                 None => self.keep_previous(
                     SquadDegradedKind::Repo,
                     vec![slug.to_string()],
@@ -481,27 +467,54 @@ impl Gathered<'_> {
     }
 
     /// Takes the full read of one batch of pull requests; a failure keeps their cached version.
-    fn detail_batch(&mut self, targets: &[&SquadListedPr], read: Result<Value, String>) {
+    fn detail_batch(
+        &mut self,
+        targets: &[&SquadListedPr],
+        read: Result<Value, IntegrationError>,
+        runner: &dyn GhRunner,
+    ) {
         let data = match read {
             Ok(data) => data,
-            Err(message) => {
+            Err(error) => {
                 let mut repos: Vec<String> =
                     targets.iter().map(|target| target.repo.clone()).collect();
                 repos.dedup();
-                return self.keep_previous(SquadDegradedKind::Batch, repos, message, |pr| {
-                    targets
-                        .iter()
-                        .any(|target| target.repo == pr.repo && target.number == pr.number)
-                });
+                return self.keep_previous(
+                    SquadDegradedKind::Batch,
+                    repos,
+                    error.to_string(),
+                    |pr| {
+                        targets
+                            .iter()
+                            .any(|target| target.repo == pr.repo && target.number == pr.number)
+                    },
+                );
             }
         };
         for (index, target) in targets.iter().enumerate() {
             let node = data
                 .get(alias_of(index))
-                .and_then(|repo| repo.pointer(PTR_PULL_REQUEST))
+                .and_then(|repo| repo.get("pullRequest"))
                 .filter(|node| !node.is_null());
             if let Some(node) = node {
-                self.prs.push(parse_pr(&target.repo, node));
+                let node = pull_request_of(node);
+                let mut pr = parse_pr(&target.repo, &node);
+                let more = node
+                    .review_threads
+                    .as_ref()
+                    .and_then(|threads| threads.page_info.as_ref())
+                    .and_then(|page| page.has_next_page);
+                if more == Some(true) {
+                    match all_unresolved(runner, &target.repo, target.number) {
+                        Ok(unresolved) => pr.unresolved_threads = unresolved,
+                        Err(error) => self.degraded.push(SquadDegraded {
+                            kind: SquadDegradedKind::Repo,
+                            repos: vec![target.repo.clone()],
+                            message: error.to_string(),
+                        }),
+                    }
+                }
+                self.prs.push(pr);
             }
         }
     }
@@ -560,7 +573,7 @@ pub fn squad_prs(
     for (batch, read) in read_batches(detail_batches, runner, |batch| {
         detail_args(&triples_of(batch), me)
     }) {
-        gathered.detail_batch(batch, read);
+        gathered.detail_batch(batch, read, runner);
     }
     let Gathered {
         mut prs, degraded, ..

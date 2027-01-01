@@ -8,12 +8,8 @@ pub const DEFAULT_LIMIT: usize = 40;
 pub const MAX_LIMIT: usize = 200;
 /// Most nodes explored while looking for a path.
 pub const MAX_PATH_VISITS: usize = 5000;
-/// Largest SCIP index read into memory.
-pub const MAX_SCIP_FILE_BYTES: u64 = 256 * 1024 * 1024;
-/// `source_kind` of a graph read from a SCIP index.
-pub const SCIP_SOURCE_KIND: &str = "scip";
-/// `source_kind` of a graph read from graphify.
-pub const GRAPHIFY_SOURCE_KIND: &str = "graphify";
+/// Largest code index (SCIP or graphify) read into memory.
+pub const MAX_INDEX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// SCIP index files looked up under a project, the first found wins.
 pub const SCIP_CANDIDATES: &[&str] = &["index.scip", ".aidp/index.scip"];
 /// `source` of the `files` row tracking the imported graph file.

@@ -1,12 +1,12 @@
 use super::run_loader::{load_run, unknown_gate_refusal};
 use super::workflow::emit_to_disk;
-use super::CommandOutput;
-use crate::args::GateOp;
+use crate::args::gate::GateOp;
 use crate::ctx::Ctx;
 use crate::models::approved_gates_args::ApprovedGatesArgs;
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::GateDecisionEnvelope;
 use crate::models::gate_approve_resume::GateApproveResume;
-use aidp_core::run::GateDecisionKind;
+use aidp_core::models::enums::gate_decision_kind::GateDecisionKind;
 
 pub fn run(ctx: &Ctx, op: GateOp) -> anyhow::Result<CommandOutput> {
     match op {

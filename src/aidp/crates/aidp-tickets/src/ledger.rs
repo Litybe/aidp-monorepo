@@ -8,63 +8,16 @@
 //! `aidp ticket cancel` — because those are the only verbs where a human is
 //! the one asking for the transition. Every other verb that moves a ticket
 //! (`new`, `route`, `edit`, `reindex`'s archive sweep, …) journals
-//! `Actor::Cli`. `Actor::Dispatcher` and `Actor::Sync` are reserved for the
+//! `Actor::Cli`. A ticket created over HTTP journals `Actor::Human`. `Actor::Dispatcher` and `Actor::Sync` are reserved for the
 //! dispatcher (lot 9a) and the Jira sync (lot 8a); nothing in this lot ever
 //! constructs them.
 
-use crate::model::{Actor, Status};
-use crate::models::constants::sql::{
-    INSERT_EVENT, INSERT_EVENT_IF_ABSENT, SELECT_EVENTS, SELECT_EVENTS_OF,
-};
+use crate::journal_rows::insert;
+use crate::models::constants::sql::{SELECT_EVENTS, SELECT_EVENTS_OF};
+use crate::models::event::Event;
 use crate::state_access;
-use chrono::{DateTime, Utc};
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use chrono::DateTime;
 use std::path::Path;
-
-/// One journalled transition. `from` is `None` for a ticket's very first
-/// event (creation has no prior status); every other field is required.
-/// `reason` and `session_id` use `skip_serializing_if` (alongside `from`) so
-/// the common case — a `Cli`-actor transition with no reason and no session —
-/// stays a short line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Event {
-    pub ts: DateTime<Utc>,
-    pub key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<Status>,
-    pub to: Status,
-    pub actor: Actor,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-}
-
-/// Writes one event on an open connection or transaction.
-pub(crate) fn insert(connection: &Connection, event: &Event) -> anyhow::Result<()> {
-    execute(connection, INSERT_EVENT, event).map(|_| ())
-}
-
-/// Writes one event unless an identical one exists; whether it was written.
-pub(crate) fn insert_if_absent(connection: &Connection, event: &Event) -> anyhow::Result<bool> {
-    execute(connection, INSERT_EVENT_IF_ABSENT, event).map(|changed| changed > 0)
-}
-
-fn execute(connection: &Connection, sql: &str, event: &Event) -> anyhow::Result<usize> {
-    Ok(connection.execute(
-        sql,
-        rusqlite::params![
-            event.ts.timestamp_millis(),
-            event.key,
-            event.from.map(Status::as_str),
-            event.to.as_str(),
-            event.actor.as_str(),
-            event.reason,
-            event.session_id,
-        ],
-    )?)
-}
 
 /// Append `event` to the journal. Best effort: a failure is reported with `tracing` and
 /// swallowed, since a journalling problem must never fail the caller's own write.
@@ -119,6 +72,7 @@ pub fn read(vault_root: &Path, key: Option<&str>, limit: usize) -> Vec<Event> {
             return Vec::new();
         }
     };
+    let stored = rows.len();
     let mut events: Vec<Event> = rows
         .into_iter()
         .filter_map(|(at_ms, key, from, to, actor, reason, session_id)| {
@@ -133,6 +87,10 @@ pub fn read(vault_root: &Path, key: Option<&str>, limit: usize) -> Vec<Event> {
             })
         })
         .collect();
+    if events.len() < stored {
+        let rejected = stored - events.len();
+        tracing::warn!("{rejected} unreadable ticket journal rows were left out");
+    }
     events.reverse();
     events
 }

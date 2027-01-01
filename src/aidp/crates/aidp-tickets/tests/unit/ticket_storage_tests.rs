@@ -4,7 +4,7 @@ use crate::model::{IssueType, Pr, Priority, Status};
 #[allow(clippy::duplicate_mod)]
 mod test_support;
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use test_support::{seed_exact, ticket as shared_ticket};
 
 const SERVICE_A: &str = "svc";
@@ -135,23 +135,23 @@ fn listing_keeps_the_dequeue_order_and_every_filter() {
     seed_exact(&store, &local("LOC-5"), true);
 
     assert_eq!(
-        keys(&store.list(&ListFilter::default())),
+        keys(&store.list(&ListFilter::default()).unwrap()),
         ["LOC-2", "LOC-3", "LOC-4", "LOC-1"]
     );
     assert_eq!(
-        keys(&store.list_live(&ListFilter::default())),
+        keys(&store.list_live(&ListFilter::default()).unwrap()),
         ["LOC-2", "LOC-3", "LOC-1"]
     );
     let archived = ListFilter {
         archived: true,
         ..ListFilter::default()
     };
-    assert_eq!(store.list(&archived).len(), 5);
+    assert_eq!(store.list(&archived).unwrap().len(), 5);
     let only_done = ListFilter {
         status: vec![Status::Done],
         ..ListFilter::default()
     };
-    assert_eq!(keys(&store.list(&only_done)), ["LOC-4"]);
+    assert_eq!(keys(&store.list(&only_done).unwrap()), ["LOC-4"]);
 }
 
 #[test]
@@ -177,11 +177,14 @@ fn bug_keys_and_pr_lookup_read_only_live_matching_tickets() {
     seed_exact(&store, &archived_pr, true);
 
     assert_eq!(
-        store.bug_keys(),
+        store.bug_keys().unwrap(),
         ["LOC-1".to_string()].into_iter().collect()
     );
-    let found = store.find_by_pr("SVC", PR_NUMBER).unwrap();
+    let found = store.find_by_pr("SVC", PR_NUMBER).unwrap().unwrap();
     assert_eq!(found.key, "LOC-3");
-    assert!(store.find_by_pr("other", PR_NUMBER).is_none());
-    assert!(store.find_by_pr(SERVICE_A, PR_NUMBER + 1).is_none());
+    assert!(store.find_by_pr("other", PR_NUMBER).unwrap().is_none());
+    assert!(store
+        .find_by_pr(SERVICE_A, PR_NUMBER + 1)
+        .unwrap()
+        .is_none());
 }

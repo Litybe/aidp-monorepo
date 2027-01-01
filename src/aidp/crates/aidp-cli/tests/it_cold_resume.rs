@@ -3,7 +3,8 @@
 //! recorded while the run was live.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use crate::common::OutputViews;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;
@@ -77,10 +78,6 @@ fn record_from_result(ws: &TempWorkspace, run: &StartedRun, extra: &[&str]) -> O
     record_resume(ws, run, &args)
 }
 
-fn stdout_json(output: &Output) -> serde_json::Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
-}
-
 /// A run with no recorded anchor recovers the runId and the pending gate from an
 /// enveloped `awaiting_gate` result file.
 #[test]
@@ -98,7 +95,7 @@ fn cold_resume_rebuilds_anchor_from_enveloped_result() {
         "record-resume --from-result succeeds"
     );
 
-    let printed = stdout_json(&output);
+    let printed = output.json();
     assert_eq!(printed["workflow_run_id"], RECOVERED_RUN_ID);
     assert_eq!(printed["pending_gate"], GATE);
 
@@ -122,7 +119,7 @@ fn cold_resume_then_approve_resumes_from_recovered_run_id() {
     let output = cmd.output().expect("gate approve should execute");
     assert!(output.status.success(), "gate approve succeeds");
 
-    let resume = stdout_json(&output);
+    let resume = output.json();
     assert_eq!(resume["resumeFromRunId"], RECOVERED_RUN_ID);
     let approved: Vec<&str> = resume["args"]["approved_gates"]
         .as_array()

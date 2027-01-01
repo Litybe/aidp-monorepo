@@ -41,7 +41,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
  "ts-rs",
 ]
 
@@ -53,6 +52,7 @@ dependencies = [
  "aidp-testkit",
  "serde",
  "serde_json",
+ "sha2",
  "ts-rs",
 ]
 
@@ -61,9 +61,15 @@ name = "aidp-cli"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
+ "aidp-daemon-client",
  "aidp-flows",
  "aidp-gateway",
+ "aidp-gateway-base",
+ "aidp-gateway-flows",
+ "aidp-gateway-runs",
+ "aidp-gateway-sessions",
  "aidp-integrations",
  "aidp-memory",
  "aidp-state",
@@ -80,7 +86,6 @@ dependencies = [
  "glob",
  "insta",
  "junction",
- "predicates",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -97,6 +102,7 @@ dependencies = [
 name = "aidp-core"
 version = "8.9.0"
 dependencies = [
+ "aidp-agents",
  "aidp-state",
  "aidp-testkit",
  "aidp-util",
@@ -123,10 +129,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-daemon-client"
+version = "8.9.0"
+
+[[package]]
 name = "aidp-flows"
 version = "8.9.0"
 dependencies = [
  "aidp-fsm",
+ "aidp-util",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -148,6 +159,7 @@ dependencies = [
  "aidp-agents",
  "aidp-api-types",
  "aidp-core",
+ "aidp-daemon-client",
  "aidp-flows",
  "aidp-gateway",
  "aidp-gateway-base",
@@ -168,7 +180,6 @@ dependencies = [
  "chrono",
  "ctrlc",
  "flate2",
- "insta",
  "portable-pty",
  "rusqlite",
  "serde",
@@ -176,6 +187,7 @@ dependencies = [
  "serde_yaml",
  "sha2",
  "tempfile",
+ "thiserror 2.0.21",
  "tiny_http",
  "tracing",
  "tracing-subscriber",
@@ -190,6 +202,8 @@ version = "8.9.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
+ "aidp-daemon-client",
+ "aidp-flows",
  "aidp-integrations",
  "aidp-state",
  "aidp-testkit",
@@ -219,6 +233,7 @@ dependencies = [
  "aidp-agents",
  "aidp-api-types",
  "aidp-core",
+ "aidp-daemon-client",
  "aidp-flows",
  "aidp-fsm",
  "aidp-gateway-base",
@@ -236,7 +251,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tiny_http",
  "tracing",
@@ -261,12 +275,10 @@ dependencies = [
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
- "jsonschema",
  "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tiny_http",
@@ -281,8 +293,10 @@ dependencies = [
  "aidp-agents",
  "aidp-api-types",
  "aidp-core",
+ "aidp-daemon-client",
  "aidp-fsm",
  "aidp-gateway-base",
+ "aidp-integrations",
  "aidp-provider-antigravity",
  "aidp-provider-claude",
  "aidp-provider-gemini",
@@ -300,11 +314,11 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tiny_http",
  "tracing",
+ "tracing-subscriber",
  "ts-rs",
 ]
 
@@ -321,12 +335,9 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
- "insta",
  "regex",
  "serde",
  "serde_json",
- "serde_yaml",
- "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tiny_http",
@@ -342,10 +353,12 @@ name = "aidp-memory"
 version = "8.9.0"
 dependencies = [
  "aidp-core",
+ "aidp-daemon-client",
+ "aidp-state",
+ "aidp-testkit",
  "aidp-tickets",
  "aidp-util",
  "aidp-workspace-hack",
- "anyhow",
  "chrono",
  "glob",
  "jsonschema",
@@ -355,7 +368,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tiny_http",
@@ -370,6 +382,7 @@ name = "aidp-provider-antigravity"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-provider-stdio",
  "aidp-testkit",
@@ -379,7 +392,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "tempfile",
  "tracing",
 ]
 
@@ -388,7 +400,9 @@ name = "aidp-provider-claude"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
+ "aidp-provider-stdio",
  "aidp-testkit",
  "aidp-util",
  "aidp-workspace-hack",
@@ -398,7 +412,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
+ "ureq",
  "uuid",
 ]
 
@@ -407,6 +423,7 @@ name = "aidp-provider-gemini"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-provider-stdio",
  "aidp-testkit",
@@ -414,7 +431,6 @@ dependencies = [
  "aidp-workspace-hack",
  "serde",
  "serde_json",
- "tempfile",
  "tracing",
 ]
 
@@ -423,6 +439,7 @@ name = "aidp-provider-hermes"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-provider-stdio",
  "aidp-testkit",
@@ -442,11 +459,12 @@ name = "aidp-provider-stdio"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
- "aidp-testkit",
  "aidp-util",
  "aidp-workspace-hack",
- "tempfile",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 
@@ -462,6 +480,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -470,10 +491,15 @@ version = "8.9.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
+ "aidp-memory",
  "aidp-state",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
+ "serde_json",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -488,7 +514,6 @@ dependencies = [
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
- "insta",
  "regex",
  "rusqlite",
  "serde",
@@ -529,9 +554,13 @@ dependencies = [
 name = "aidp-util"
 version = "8.9.0"
 dependencies = [
- "aidp-workspace-hack",
  "chrono",
  "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -553,6 +582,8 @@ dependencies = [
  "once_cell",
  "proc-macro2",
  "quote",
+ "regex-automata",
+ "regex-syntax",
  "rusqlite",
  "rustix",
  "serde",
@@ -1287,15 +1318,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "float-cmp"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1880,12 +1902,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "normalize-line-endings"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
-
-[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2137,10 +2153,7 @@ checksum = "ada8f2932f28a27ee7b70dd6c1c39ea0675c55a36879ab92f3a715eaa1e63cfe"
 dependencies = [
  "anstyle",
  "difflib",
- "float-cmp",
- "normalize-line-endings",
  "predicates-core",
- "regex",
 ]
 
 [[package]]

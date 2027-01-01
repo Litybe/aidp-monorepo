@@ -2,29 +2,30 @@
 //! the old generators wrote. Anything not provably legacy stays.
 
 use super::notes;
-use crate::models::constants::flow_sql::{
-    FLOW_DIR, LEGACY_INDEX_DIR, LEGACY_INDEX_FILE, LEGACY_JOURNAL_FILE, LEGACY_RUNTIME_FILE,
-    LEGACY_STATE_FILE, PIPELINES_DIR,
-};
 use crate::models::constants::legacy_archive::*;
-use crate::models::constants::session_sql::SESSION_EXISTS;
 use crate::models::enums::ArchiveCategory;
 use crate::models::{LegacyArchiveEntry, LegacyArchiveIssue, LegacyArchivePlan};
 use aidp_core::models::constants::run_sql::{
     IMPORT_MAX_DEPTH, LEGACY_NATIVE_RUN_FILE, LEGACY_RUN_STATE_FILE, RUN_EXISTS,
 };
-use aidp_state::StateDb;
-use aidp_tickets::models::constants::state_keys::{
-    LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
+use aidp_core::models::constants::vault::NOTE_PREFIX;
+use aidp_gateway_base::models::constants::flow_sql::{
+    FLOW_DIR, LEGACY_INDEX_DIR, LEGACY_INDEX_FILE, LEGACY_JOURNAL_FILE, LEGACY_RUNTIME_FILE,
+    LEGACY_STATE_FILE,
 };
+use aidp_gateway_base::models::constants::session_sql::SESSION_EXISTS;
+use aidp_memory::models::constants::paths::MEMORY_DIR;
+use aidp_state::db::StateDb;
+use aidp_tickets::models::constants::state_keys::{
+    LEGACY_DISPATCHER_FILE, LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
+};
+use aidp_util::names::PIPELINES_DIR;
 use rusqlite::OptionalExtension;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const FLOW_STATE_DEFINITION_FIELD: &str = "def";
 const FLOW_EXISTS: &str = "SELECT COUNT(*) FROM flows WHERE key = ?1";
 const NOT_IN_DATABASE: &str = "not in the database";
-const NOT_A_FLOW_STATE: &str = "not a flow state: left in place as a document";
 
 enum FlowStateFile {
     Flow(String),
@@ -161,19 +162,13 @@ impl Scanner<'_> {
         if !todo.is_dir() {
             return;
         }
-        let skipped = self
-            .database
-            .read(|connection| {
-                Ok(aidp_tickets::state_access::meta_get(
-                    connection,
-                    META_TICKETS_REPORT,
-                )?)
-            })
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|report| report["bad_events"].as_u64())
-            .unwrap_or(0);
+        let skipped = match aidp_tickets::note_sync::stored_report(self.database) {
+            Ok(report) => report.map_or(0, |report| report.bad_events),
+            Err(error) => {
+                self.fail(ArchiveCategory::Todo, &todo, &format!("{error:#}"));
+                0
+            }
+        };
         if skipped > 0 {
             let journal = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
             self.fail(
@@ -188,7 +183,7 @@ impl Scanner<'_> {
             self.plan.listed.push(LegacyArchiveIssue {
                 category: ArchiveCategory::Todo,
                 path: path.display().to_string(),
-                reason: UNREAD_FILE_REASON.to_string(),
+                reason: "not read by any importer (nothing of it is in the database); it is moved with its folder".to_string(),
             });
         }
         self.add(ArchiveCategory::Todo, self.vault_root, &todo);
@@ -270,7 +265,11 @@ impl Scanner<'_> {
         };
         match flow_state_key(state) {
             FlowStateFile::Document => {
-                self.keep(ArchiveCategory::Flows, state, NOT_A_FLOW_STATE);
+                self.keep(
+                    ArchiveCategory::Flows,
+                    state,
+                    "not a flow state: left in place as a document",
+                );
                 return;
             }
             FlowStateFile::Unreadable => {
@@ -299,7 +298,7 @@ impl Scanner<'_> {
         }
         let small = fs::metadata(path).is_ok_and(|meta| meta.len() <= NOTE_MAX_BYTES);
         let text = small
-            .then(|| aidp_core::text::read_text_lenient(path).ok())
+            .then(|| aidp_util::text::read_text_file(path).ok())
             .flatten();
         match text.and_then(|text| notes::recognise(name, parent_name, depth, &text)) {
             Some(_) => self.add(ArchiveCategory::GeneratedNotes, self.vault_root, path),
@@ -339,7 +338,7 @@ impl Scanner<'_> {
                 self.add(ArchiveCategory::Indexes, self.state_dir, &path);
             }
         }
-        let dispatcher = self.state_dir.join(DISPATCHER_FILE);
+        let dispatcher = self.state_dir.join(LEGACY_DISPATCHER_FILE);
         if dispatcher.is_file() {
             self.add(ArchiveCategory::Dispatcher, self.state_dir, &dispatcher);
         }
@@ -347,13 +346,13 @@ impl Scanner<'_> {
 }
 
 fn json_text_field(path: &Path, field: &str) -> Option<String> {
-    let text = aidp_core::text::read_text_lenient(path).ok()?;
+    let text = aidp_util::text::read_text_file(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     value.get(field)?.as_str().map(str::to_string)
 }
 
 fn flow_state_key(path: &Path) -> FlowStateFile {
-    let Some(text) = aidp_core::text::read_text_lenient(path).ok() else {
+    let Some(text) = aidp_util::text::read_text_file(path).ok() else {
         return FlowStateFile::Unreadable;
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -362,7 +361,7 @@ fn flow_state_key(path: &Path) -> FlowStateFile {
     let Some(object) = value.as_object() else {
         return FlowStateFile::Document;
     };
-    if !object.contains_key(FLOW_STATE_DEFINITION_FIELD) {
+    if !object.contains_key("def") {
         return FlowStateFile::Document;
     }
     match serde_json::from_value::<aidp_flows::FlowState>(value) {

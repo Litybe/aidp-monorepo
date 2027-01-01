@@ -9,8 +9,8 @@ use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use aidp_core::models::assumption::Assumption;
 use aidp_core::models::constants::autonomy::ESCALATIONS_SIGNAL_KEY;
 use aidp_core::models::enums::auto_answer_reason::AutoAnswerReason;
+use aidp_core::models::enums::envelope_status::EnvelopeStatus;
 use aidp_core::models::escalation::Escalation;
-use aidp_core::run::EnvelopeStatus;
 
 /// True when the reply asks for a human: `blocked`, or questions still open.
 pub fn needs_auto_answer(status: EnvelopeStatus, questions: &[NativeQuestion]) -> bool {

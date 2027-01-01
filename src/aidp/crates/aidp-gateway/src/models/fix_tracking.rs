@@ -1,10 +1,14 @@
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Everything the end-of-session handler needs once the request is gone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FixTracking {
     pub repo: String,
     pub number: u64,
+    pub head_branch: String,
     pub session_id: String,
     pub threads: Vec<String>,
     pub worktree: PathBuf,

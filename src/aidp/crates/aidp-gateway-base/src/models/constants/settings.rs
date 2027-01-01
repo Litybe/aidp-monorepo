@@ -1,38 +1,21 @@
 //! Names, limits and field table of the settings routes.
 
-use crate::models::enums::FieldKind;
+use crate::models::enums::field_kind::FieldKind;
 use crate::models::setting_field::SettingField;
+use aidp_core::models::enums::ModelTier;
+use aidp_tickets::models::enums::unknown_policy::UnknownPolicy;
 
 /// First path segment of the routes.
 pub const SETTINGS_SEGMENT: &str = "settings";
-/// Dispatcher configuration file.
-pub const CONFIG_FILE: &str = "config.yaml";
-/// Routing file.
-pub const ROUTING_FILE: &str = "routing.yaml";
 /// Event published after a settings file changed.
 pub const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
-/// Key of the changed section in the event.
-pub const EVENT_SECTION_KEY: &str = "section";
-/// Extension suffix of the file written before the rename.
-pub const TEMP_SUFFIX: &str = "settings-tmp";
 
 pub const KEY_MODELS: &str = "models";
 pub const KEY_SYSTEM: &str = "system";
-/// Reply key: the range of every numeric setting, shaped like `system`.
-pub const KEY_LIMITS: &str = "limits";
 pub const KEY_MIN: &str = "min";
 pub const KEY_MAX: &str = "max";
-pub const MESSAGE_ABOVE_MAX: &str = "must be at most";
-pub const MESSAGE_BELOW_MIN: &str = "must be at least";
-pub const MESSAGE_NOT_WHOLE: &str = "must be a whole number";
-pub const MESSAGE_OVERLAP: &str = "must be smaller than markdown_max_chars";
-/// Reply key: settings keys of `config.yaml` that no setting has.
-pub const KEY_UNKNOWN: &str = "unknown";
-/// Reply key: the `system` values as written in `config.yaml`, before the accessors clamp them.
-pub const KEY_STORED: &str = "stored";
 /// Section and fields of the chunk size and its overlap.
 pub const SECTION_MEMORY: &str = "memory";
-pub const MEMORY_CHUNK_FIELD: &str = "markdown_max_chars";
 pub const MEMORY_OVERLAP_FIELD: &str = "markdown_overlap_chars";
 /// Sections of a `system` body, each a top-level key of `config.yaml`.
 pub const SYSTEM_SECTIONS: [&str; 7] = [
@@ -48,7 +31,6 @@ pub const SYSTEM_SECTIONS: [&str; 7] = [
 pub const SYSTEM_RESTART_SECTION: &str = "network";
 /// Section of a `system` update that only `config.yaml` can change.
 pub const SYSTEM_READ_ONLY_SECTION: &str = "programs";
-pub const MESSAGE_READ_ONLY: &str = "read-only over HTTP: edit config.yaml";
 pub const MESSAGE_NEGATIVE: &str = "must be a number >= 0";
 pub const MESSAGE_RATIO: &str = "must be between 0 and 1";
 pub const MESSAGE_MODEL_NAME: &str =
@@ -71,15 +53,13 @@ pub const KEY_MATCH: &str = "match";
 pub const KEY_SERVICE: &str = "service";
 pub const KEY_ROUTE: &str = "route";
 pub const KEY_TRACK: &str = "track";
-pub const KEY_TEMPLATE: &str = "template";
-pub const KEY_FLOW: &str = "flow";
 
 /// Sections of `routing.yaml` a `PUT` may carry.
 pub const ROUTING_SECTIONS: [&str; 3] = [KEY_DEFAULTS, KEY_RULES, KEY_REPOS];
 /// Keys of a `defaults` object.
 pub const DEFAULTS_KEYS: [&str; 1] = [KEY_TRACK];
 /// Keys of a `repos` entry.
-pub const REPO_KEYS: [&str; 4] = [KEY_TEMPLATE, KEY_TRACK, KEY_FLOW, KEY_ROUTE];
+pub const REPO_KEYS: [&str; 5] = ["template", KEY_TRACK, "flow", KEY_ROUTE, "test_flow"];
 /// Criteria of a rule that hold one text.
 pub const CRITERIA_TEXT_KEYS: [&str; 6] = [
     "component",
@@ -91,8 +71,6 @@ pub const CRITERIA_TEXT_KEYS: [&str; 6] = [
 ];
 /// Criteria of a rule that hold a list of texts.
 pub const CRITERIA_LIST_KEYS: [&str; 2] = ["labels", "keywords"];
-/// Key of the regular expression criterion.
-pub const CRITERIA_REGEX_KEY: &str = "summary_regex";
 
 /// Stage ids a model policy usually names.
 pub const MODEL_STAGES: [&str; 16] = [
@@ -114,7 +92,12 @@ pub const MODEL_STAGES: [&str; 16] = [
     "write",
 ];
 /// Model tiers a policy may use.
-pub const MODEL_TIERS: [&str; 4] = ["low", "medium", "high", "fabulous"];
+pub const MODEL_TIERS: [&str; 4] = [
+    ModelTier::Low.as_str(),
+    ModelTier::Medium.as_str(),
+    ModelTier::High.as_str(),
+    ModelTier::Fabulous.as_str(),
+];
 
 /// Most dispatcher slots a settings update accepts.
 pub const MAX_SLOTS: u64 = 32;
@@ -122,9 +105,6 @@ pub const MAX_SLOTS: u64 = 32;
 pub const MAX_HEAVY_WINDOW_MINUTES: u64 = 300;
 /// Highest percentage of `stop_at_7d_percent`.
 pub const MAX_PERCENT: f64 = 100.0;
-
-/// Accepted `budget.unknown_policy` words.
-pub const UNKNOWN_POLICIES: &[&str] = &["conservative", "allow", "block"];
 
 /// Every leaf `PUT /api/settings/budget` may set.
 pub const BUDGET_FIELDS: &[SettingField] = &[
@@ -146,7 +126,7 @@ pub const BUDGET_FIELDS: &[SettingField] = &[
     },
     SettingField {
         path: &["budget", "unknown_policy"],
-        kind: FieldKind::Choice(UNKNOWN_POLICIES),
+        kind: FieldKind::Choice(UnknownPolicy::LABELS),
     },
     SettingField {
         path: &["budget", "learn"],
@@ -224,7 +204,5 @@ pub const BUDGET_FIELDS: &[SettingField] = &[
 
 /// Reply key: the change needs a daemon restart to apply.
 pub const KEY_RELOAD_REQUIRED: &str = "reloadRequired";
-/// Reply key: the file was rewritten.
-pub const KEY_CHANGED: &str = "changed";
 /// Tracks a routing entry may use.
 pub const TRACK_NAMES: &str = "quick, standard, deep, bug";

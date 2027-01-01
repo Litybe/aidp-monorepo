@@ -1,6 +1,6 @@
 //! The daemon and the CLI both open a brand-new memory database at once: the schema is applied once.
 
-use aidp_memory::MemoryStore;
+use aidp_memory::store::MemoryStore;
 use std::path::Path;
 
 const THREADS: usize = 8;

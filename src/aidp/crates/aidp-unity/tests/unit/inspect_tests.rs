@@ -1,4 +1,5 @@
 use super::*;
+use aidp_testkit::write_file::write_file;
 use std::fs;
 use std::path::Path;
 
@@ -12,16 +13,10 @@ const G_PKG: &str = "77777777777777777777777777777777";
 const G_GONE: &str = "88888888888888888888888888888888";
 const G_SCENE: &str = "99999999999999999999999999999999";
 
-fn put(root: &Path, rel: &str, content: &[u8]) {
-    let path = root.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
-}
-
 fn meta(root: &Path, rel: &str, guid: &str, importer: &str) {
-    put(
+    write_file(
         root,
-        &format!("{rel}.meta"),
+        format!("{rel}.meta"),
         format!("fileFormatVersion: 2\nguid: {guid}\n{importer}").as_bytes(),
     );
 }
@@ -29,17 +24,17 @@ fn meta(root: &Path, rel: &str, guid: &str, importer: &str) {
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let r = dir.path();
-    put(r, "Assets/hero.png", b"png");
+    write_file(r, "Assets/hero.png", b"png");
     meta(r, "Assets/hero.png", G_HERO, &format!(
         "TextureImporter:\n  secondarySpriteTextures:\n  - name: _NormalMap\n    texture: {{fileID: 2800000, guid: {G_HERO_N}, type: 3}}\n  spritePixelsToUnits: 16\n  textureSettings:\n    filterMode: 1\n  textureCompression: 1\n  textureType: 8\n"));
-    put(r, "Assets/hero_n.png", b"png");
+    write_file(r, "Assets/hero_n.png", b"png");
     meta(
         r,
         "Assets/hero_n.png",
         G_HERO_N,
         "TextureImporter:\n  textureType: 1\n",
     );
-    put(r, "Assets/Prefabs/Hero.prefab", format!(
+    write_file(r, "Assets/Prefabs/Hero.prefab", format!(
         "%YAML 1.1\n--- !u!114 &1\nMonoBehaviour:\n  m_Script: {{fileID: 0}}\n  sprite: {{fileID: 21300000, guid: {G_HERO}, type: 3}}\n  other: {{fileID: 1, guid: {G_GONE}, type: 3}}\n  builtin: {{fileID: 10, guid: 0000000000000000f000000000000000, type: 0}}\n  pkg: {{fileID: 1, guid: {G_PKG}, type: 3}}\n").as_bytes());
     meta(
         r,
@@ -47,37 +42,37 @@ fn fixture() -> tempfile::TempDir {
         G_PREFAB,
         "PrefabImporter:\n  userData:\n",
     );
-    put(r, "Assets/Scenes/Main.unity", format!("%YAML 1.1\n--- !u!1 &1\n  prefab: {{fileID: 1, guid: {G_PREFAB}, type: 3}}\n  clip: {{fileID: 8300000, guid: {G_SFX}, type: 3}}\n").as_bytes());
+    write_file(r, "Assets/Scenes/Main.unity", format!("%YAML 1.1\n--- !u!1 &1\n  prefab: {{fileID: 1, guid: {G_PREFAB}, type: 3}}\n  clip: {{fileID: 8300000, guid: {G_SFX}, type: 3}}\n").as_bytes());
     meta(r, "Assets/Scenes/Main.unity", G_SCENE, "DefaultImporter:\n");
-    put(r, "Assets/Audio/music.wav", &[0u8; 3 * 1024 * 1024]);
+    write_file(r, "Assets/Audio/music.wav", vec![0u8; 3 * 1024 * 1024]);
     meta(
         r,
         "Assets/Audio/music.wav",
         G_BIG,
         "AudioImporter:\n  defaultSettings:\n    loadType: 0\n  forceToMono: 0\n",
     );
-    put(r, "Assets/Audio/step.ogg", b"ogg");
+    write_file(r, "Assets/Audio/step.ogg", b"ogg");
     meta(
         r,
         "Assets/Audio/step.ogg",
         G_SFX,
         "AudioImporter:\n  forceToMono: 0\n  defaultSettings:\n    loadType: 1\n",
     );
-    put(r, "Assets/Unused/orphan.png", &[0u8; 100]);
+    write_file(r, "Assets/Unused/orphan.png", [0u8; 100]);
     meta(
         r,
         "Assets/Unused/orphan.png",
         G_ORPHAN,
         "TextureImporter:\n  textureType: 0\n",
     );
-    put(r, "Assets/Resources/dyn.png", b"x");
+    write_file(r, "Assets/Resources/dyn.png", b"x");
     meta(
         r,
         "Assets/Resources/dyn.png",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "TextureImporter:\n",
     );
-    put(
+    write_file(
         r,
         "Packages/com.x/Thing.mat.meta",
         format!("guid: {G_PKG}\n").as_bytes(),
@@ -148,14 +143,14 @@ fn sprites_link_normal_maps() {
 fn sprites_fall_back_to_naming_convention() {
     let dir = tempfile::tempdir().unwrap();
     let r = dir.path();
-    put(r, "Assets/a.png", b"p");
+    write_file(r, "Assets/a.png", b"p");
     meta(
         r,
         "Assets/a.png",
         G_HERO,
         "TextureImporter:\n  textureType: 8\n",
     );
-    put(r, "Assets/a_normal.png", b"p");
+    write_file(r, "Assets/a_normal.png", b"p");
     meta(
         r,
         "Assets/a_normal.png",
@@ -167,6 +162,20 @@ fn sprites_fall_back_to_naming_convention() {
     assert_eq!(a.normal_map_path.as_deref(), Some("Assets/a_normal.png"));
     assert!(!a.normal_map_linked_in_meta);
     assert_eq!(a.normal_map_type_ok, Some(false));
+}
+
+#[test]
+fn an_aif_clip_is_listed_with_the_other_sounds() {
+    let dir = fixture();
+    write_file(dir.path(), "Assets/hit.aif", b"a");
+    meta(
+        dir.path(),
+        "Assets/hit.aif",
+        "abababababababababababababababab",
+        "AudioImporter:\n",
+    );
+    let clips = inspect_audio(dir.path()).unwrap();
+    assert!(clips.iter().any(|c| c.extension == "aif"));
 }
 
 #[test]
@@ -206,20 +215,20 @@ const ANIM: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!74 &740000
 fn prefab_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let r = dir.path();
-    put(r, "Assets/hero.png", b"png");
+    write_file(r, "Assets/hero.png", b"png");
     meta(r, "Assets/hero.png", G_SHEET, SHEET_META);
-    put(r, "Assets/Scripts/Move.cs", b"class Move {}");
+    write_file(r, "Assets/Scripts/Move.cs", b"class Move {}");
     meta(r, "Assets/Scripts/Move.cs", G_SCRIPT, "MonoImporter:\n");
-    put(r, "Assets/Prefabs/Hero.prefab", BASE_PREFAB.as_bytes());
+    write_file(r, "Assets/Prefabs/Hero.prefab", BASE_PREFAB.as_bytes());
     meta(r, "Assets/Prefabs/Hero.prefab", G_BASE, "PrefabImporter:\n");
-    put(r, "Assets/Prefabs/Red.prefab", VARIANT_PREFAB.as_bytes());
+    write_file(r, "Assets/Prefabs/Red.prefab", VARIANT_PREFAB.as_bytes());
     meta(
         r,
         "Assets/Prefabs/Red.prefab",
         G_VARIANT,
         "PrefabImporter:\n",
     );
-    put(r, "Assets/Anim/Run.anim", ANIM.as_bytes());
+    write_file(r, "Assets/Anim/Run.anim", ANIM.as_bytes());
     meta(r, "Assets/Anim/Run.anim", G_ANIM, "NativeFormatImporter:\n");
     dir
 }
@@ -340,7 +349,13 @@ fn patch_dry_run_leaves_the_file_and_apply_preserves_everything_else() {
         .replace("speed: 3.5", "speed: 9")
         .replace("m_SortingOrder: 4", "m_SortingOrder: 7");
     assert_eq!(text, expected);
-    assert!(!file.with_extension("prefab.aidp-tmp").exists());
+    assert!(fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
 }
 
 #[test]
@@ -454,7 +469,7 @@ const CONTROLLER: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!91 &
 #[test]
 fn animator_controller_reports_orphans_missing_motion_and_unknown_params() {
     let dir = prefab_project();
-    put(
+    write_file(
         dir.path(),
         "Assets/Anim/Visual.controller",
         CONTROLLER.as_bytes(),
@@ -532,7 +547,7 @@ fn data_project() -> tempfile::TempDir {
     ];
     for (i, (name, id, reward, extra)) in rows.iter().enumerate() {
         let rel = format!("Assets/Data/{name}.asset");
-        put(r, &rel, quest(name, id, *reward, extra).as_bytes());
+        write_file(r, &rel, quest(name, id, *reward, extra).as_bytes());
         meta(
             r,
             &rel,
@@ -653,21 +668,21 @@ const LDTK: &str = r##"{"worldLayout":"Free","defaultGridSize":16,"externalLevel
 fn scenes_report_tag_manager_scene_usage_and_ldtk_levels() {
     let dir = prefab_project();
     let r = dir.path();
-    put(
+    write_file(
         r,
         "ProjectSettings/TagManager.asset",
         TAG_MANAGER.as_bytes(),
     );
-    put(r, "Assets/Scenes/Main.unity", SCENE.as_bytes());
+    write_file(r, "Assets/Scenes/Main.unity", SCENE.as_bytes());
     meta(r, "Assets/Scenes/Main.unity", G_SCENE, "DefaultImporter:\n");
-    put(r, "Assets/Maps/m.ldtk", LDTK.as_bytes());
+    write_file(r, "Assets/Maps/m.ldtk", LDTK.as_bytes());
     meta(
         r,
         "Assets/Maps/m.ldtk",
         "dddd0000000000000000000000000001",
         "DefaultImporter:\n",
     );
-    put(r, "Assets/Maps/bad.ldtk", b"{not json");
+    write_file(r, "Assets/Maps/bad.ldtk", b"{not json");
     meta(
         r,
         "Assets/Maps/bad.ldtk",
@@ -747,31 +762,31 @@ fn palette_project() -> tempfile::TempDir {
             [255, 255, 255, 128],
         ],
     );
-    put(r, "Assets/hero.png", &hero);
+    write_file(r, "Assets/hero.png", &hero);
     meta(
         r,
         "Assets/hero.png",
         G_HERO,
         "TextureImporter:\n  textureType: 8\n",
     );
-    put(r, "Assets/hero_n.png", &hero);
+    write_file(r, "Assets/hero_n.png", &hero);
     meta(
         r,
         "Assets/hero_n.png",
         G_HERO_N,
         "TextureImporter:\n  textureType: 1\n",
     );
-    put(
+    write_file(
         r,
         "Assets/Palettes/db.gpl",
         b"GIMP Palette\nName: db\n#\n 17 17 17 dark\n255 255 255 white\n",
     );
-    put(
+    write_file(
         r,
         "Assets/Palettes/mini.hex",
         b"#111111\nffffff\nnot a color\n",
     );
-    put(r, "mono.pal", b"JASC-PAL\n0100\n2\n0 0 0\n255 255 255\n");
+    write_file(r, "mono.pal", b"JASC-PAL\n0100\n2\n0 0 0\n255 255 255\n");
     dir
 }
 
@@ -857,12 +872,12 @@ fn palette_files_are_discovered_and_loadable() {
 fn build_footprint_scenes_version_and_report_status() {
     let dir = fixture();
     let r = dir.path();
-    put(
+    write_file(
         r,
         "ProjectSettings/ProjectVersion.txt",
         b"m_EditorVersion: 6000.0.23f1\nm_EditorVersionWithRevision: 6000.0.23f1 (abc)\n",
     );
-    put(
+    write_file(
         r,
         "ProjectSettings/EditorBuildSettings.asset",
         format!("%YAML 1.1\nEditorBuildSettings:\n  m_Scenes:\n  - enabled: 1\n    path: Assets/Scenes/Main.unity\n    guid: {G_SCENE}\n  - enabled: 0\n    path: Assets/Scenes/Off.unity\n    guid: {G_GONE}\n").as_bytes(),
@@ -880,7 +895,7 @@ fn build_footprint_scenes_version_and_report_status() {
     assert_eq!(report.categories.len(), 10);
     let share: f64 = report.categories.iter().map(|c| c.share_pct).sum();
     assert!((share - 100.0).abs() < 1.0, "{share}");
-    put(
+    write_file(
         r,
         "Library/LastBuild.buildreport",
         b"%YAML 1.1\nsummary:\n  platform: 19\n  totalSize: 4096\n  totalTimeSeconds: 12.5\n",
@@ -890,7 +905,7 @@ fn build_footprint_scenes_version_and_report_status() {
     let last = report.last_build.unwrap();
     assert_eq!(last.total_size_bytes, Some(4096));
     assert_eq!(last.total_time_sec, Some(12.5));
-    put(r, "Library/LastBuild.buildreport", &[0u8, 1, 2, 3]);
+    write_file(r, "Library/LastBuild.buildreport", [0u8, 1, 2, 3]);
     let report = inspect_build(r).unwrap();
     assert_eq!(report.build_report_size_bytes, Some(4));
     assert!(report.last_build.is_none());
@@ -900,7 +915,7 @@ fn build_footprint_scenes_version_and_report_status() {
 fn profiler_snapshots_round_trip_and_cap_at_one_hundred() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("unity-profiler/px.json");
-    assert!(load_profiler_snapshots(&file).is_empty());
+    assert!(load_profiler_snapshots(&file).unwrap().is_empty());
     for index in 0..105 {
         let snapshot = ProfilerSnapshot {
             timestamp: format!("t{index}"),
@@ -913,10 +928,28 @@ fn profiler_snapshots_round_trip_and_cap_at_one_hundred() {
         };
         append_profiler_snapshot(&file, snapshot).unwrap();
     }
-    let all = load_profiler_snapshots(&file);
+    let all = load_profiler_snapshots(&file).unwrap();
     assert_eq!(all.len(), 100);
     assert_eq!(all[0].timestamp, "t5");
     assert_eq!(all[99].timestamp, "t104");
+}
+
+#[test]
+fn an_unreadable_profiler_history_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("px.json");
+    std::fs::write(&file, "[{ truncated").unwrap();
+    let snapshot = ProfilerSnapshot {
+        timestamp: "t0".to_string(),
+        label: "run".to_string(),
+        frame_time_ms: 1.0,
+        gc_alloc_kb: 1.0,
+        fps: None,
+        memory_mb: None,
+        draw_calls: None,
+    };
+    assert!(append_profiler_snapshot(&file, snapshot).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[{ truncated");
 }
 
 #[test]
@@ -926,7 +959,7 @@ fn index_cache_keeps_the_index_until_a_file_changes() {
     let mut cache = IndexCache::default();
     let first = cache.load(root).unwrap();
     assert!(std::sync::Arc::ptr_eq(&first, &cache.load(root).unwrap()));
-    put(
+    write_file(
         root,
         "Assets/Prefabs/Hero.prefab",
         format!(
@@ -944,4 +977,148 @@ fn index_cache_keeps_the_index_until_a_file_changes() {
     assert_eq!(second.references, fresh.references);
     assert_eq!(second.broken, fresh.broken);
     assert_eq!(second.missing_scripts, fresh.missing_scripts);
+}
+
+#[test]
+fn an_unreadable_scene_or_prefab_is_listed_with_its_error() {
+    let dir = fixture();
+    let r = dir.path();
+    write_file(
+        r,
+        "Assets/Scenes/Level..v2.unity",
+        b"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: A\n",
+    );
+    write_file(r, "Assets/Scenes/Binary.unity", [0xff, 0xfe]);
+    write_file(r, "Assets/Prefabs/Binary.prefab", [0xff, 0xfe]);
+    for (rel, guid) in [
+        ("Assets/Scenes/Level..v2.unity", "a".repeat(32)),
+        ("Assets/Scenes/Binary.unity", "b".repeat(32)),
+        ("Assets/Prefabs/Binary.prefab", "c".repeat(32)),
+    ] {
+        meta(r, rel, &guid, "DefaultImporter:\n");
+    }
+
+    let report = inspect_scenes(r).unwrap();
+    let scene = |name: &str| {
+        report
+            .scenes
+            .iter()
+            .find(|s| s.path.ends_with(name))
+            .unwrap()
+    };
+    let dotted = scene("Level..v2.unity");
+    assert_eq!((dotted.game_object_count, &dotted.error), (1, &None));
+    let binary = scene("Binary.unity").error.as_deref().unwrap();
+    assert!(binary.contains("not UTF-8"), "{binary}");
+    let index = ProjectIndex::build(r).unwrap();
+    let prefab = list_prefabs(r, &index)
+        .into_iter()
+        .find(|p| p.path.ends_with("Binary.prefab"))
+        .unwrap();
+    assert!(prefab.error.unwrap().contains("not UTF-8"));
+}
+
+#[test]
+fn a_palette_file_without_a_color_is_refused() {
+    let dir = palette_project();
+    write_file(dir.path(), "empty.hex", b"\n");
+    let options = PaletteOptions {
+        palette_file: Some("empty.hex".to_string()),
+        ..PaletteOptions::default()
+    };
+    let error = inspect_palette(dir.path(), &options).unwrap_err();
+    assert!(error.to_string().contains("holds no color"), "{error}");
+}
+
+#[test]
+fn a_prefab_component_with_an_engine_script_is_not_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write_file(
+        r,
+        "Assets/Ui.prefab",
+        b"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Component:\n  - component: {fileID: 2}\n  m_Name: Ui\n--- !u!114 &2\nMonoBehaviour:\n  m_GameObject: {fileID: 1}\n  m_Script: {fileID: 11500000, guid: 0000000000000000f000000000000000, type: 3}\n",
+    );
+    meta(r, "Assets/Ui.prefab", G_BASE, "PrefabImporter:\n");
+    let index = ProjectIndex::build(r).unwrap();
+    let list = list_prefabs(r, &index);
+    assert_eq!(
+        (list[0].component_count, list[0].missing_script_count),
+        (1, 0)
+    );
+}
+
+#[test]
+fn palette_text_without_a_color_is_no_custom_palette() {
+    let custom = |text| PaletteOptions::from_text(Some(text), None).map(|o| o.custom_palette);
+    assert_eq!(custom(" , ").unwrap(), None);
+    assert_eq!(custom("#FFF").unwrap(), Some(vec!["#ffffff".to_string()]));
+    assert!(custom("zz").is_err());
+}
+
+#[test]
+fn a_palette_in_a_folder_unity_ignores_is_not_proposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write_file(r, "root.hex", b"ffffff");
+    write_file(r, "Assets/kept.hex", b"ffffff");
+    write_file(r, "Assets/Samples~/hidden.hex", b"ffffff");
+    let index = ProjectIndex::build(r).unwrap();
+    let report = inspect_palette_with_index(r, &index, &PaletteOptions::default()).unwrap();
+    let paths: Vec<&str> = report
+        .palette_sources
+        .iter()
+        .map(|s| s.path.as_str())
+        .collect();
+    assert_eq!(paths, ["Assets/kept.hex", "root.hex"]);
+}
+
+#[test]
+fn a_table_of_one_type_does_not_read_the_assets_of_another_script() {
+    let dir = data_project();
+    let r = dir.path();
+    let other = "cccc0000000000000000000000000200";
+    write_file(r, "Assets/Scripts/Other.cs", b"class Other {}");
+    meta(r, "Assets/Scripts/Other.cs", other, "MonoImporter:\n");
+    let asset = format!(
+        "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {other}, type: 3}}\n  m_Name: Z\n"
+    );
+    write_file(r, "Assets/Data/Z.asset", asset.as_bytes());
+    meta(
+        r,
+        "Assets/Data/Z.asset",
+        "cccc0000000000000000000000000201",
+        "NativeFormatImporter:\n",
+    );
+    let index = ProjectIndex::build(r).unwrap();
+    let z = index.find_path("Assets/Data/Z.asset").unwrap();
+    let a = index.find_path("Assets/Data/A.asset").unwrap();
+    let named = |query| scriptables::scripts_named(&index, query);
+    assert!(!scriptables::may_hold(&index, z, &named("move")));
+    assert!(scriptables::may_hold(&index, z, &named("other")));
+    assert!(scriptables::may_hold(&index, a, &named("Move")));
+    let table = inspect_scriptable_table_with_index(r, &index, "Other").unwrap();
+    assert_eq!(table.rows.len(), 1);
+}
+
+#[test]
+fn a_table_of_a_package_type_keeps_the_assets_that_use_project_scripts() {
+    let dir = data_project();
+    let r = dir.path();
+    let package = "dddd0000000000000000000000000300";
+    let asset = format!(
+        "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {package}, type: 3}}\n  m_Name: R\n  m_EditorClassIdentifier: Pkg::RendererData\n--- !u!114 &2\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {G_SCRIPT}, type: 3}}\n"
+    );
+    write_file(r, "Assets/Data/R.asset", asset.as_bytes());
+    meta(
+        r,
+        "Assets/Data/R.asset",
+        "dddd0000000000000000000000000301",
+        "NativeFormatImporter:\n",
+    );
+    let index = ProjectIndex::build(r).unwrap();
+    for query in ["RendererData", package] {
+        let table = inspect_scriptable_table_with_index(r, &index, query).unwrap();
+        assert_eq!(table.rows.len(), 1);
+    }
 }

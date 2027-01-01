@@ -1,18 +1,20 @@
 //! The table of the MCP servers of every flow and pipeline of the skill, and the user's changes.
 
-use crate::catalog::PipelineCatalog;
-use crate::mcp_hub_store::McpHubStore;
-use crate::mcp_workflow::{declared_by_pipeline, flow_servers, pipeline_servers, rules};
-use crate::models::constants::mcp_hub::{
-    DENIED_SERVER, FRAGMENT_KIND, UNITY_SERVER, UNKNOWN_SERVER, UNKNOWN_WORKFLOW,
-};
+use crate::models::constants::mcp_hub::{DENIED_SERVER, UNKNOWN_WORKFLOW};
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::models::mcp_workflow_row::McpWorkflowRow;
 use crate::models::mcp_workflows_view::McpWorkflowsView;
-use aidp_core::DomainError;
-use aidp_flows::models::enums::{StepKind, WorkspaceMode};
+use crate::models::pipeline_catalog::PipelineCatalog;
+use aidp_core::domain_error::DomainError;
+use aidp_core::models::enums::pipeline_kind::PipelineKind;
+use aidp_flows::{models::enums::WorkspaceMode, StepKind};
 use aidp_flows::{FlowDef, Step};
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
+use aidp_gateway_sessions::mcp_hub_store::McpHubStore;
+use aidp_gateway_sessions::mcp_workflow::{
+    declared_by_pipeline, flow_servers, pipeline_servers, rules,
+};
+use aidp_gateway_sessions::models::constants::mcp_hub::UNITY_SERVER;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -78,7 +80,7 @@ pub fn list(store: &McpHubStore, skill_root: &Path) -> anyhow::Result<McpWorkflo
         catalog
             .templates()?
             .iter()
-            .filter(|template| template.pipeline.kind != FRAGMENT_KIND)
+            .filter(|template| template.pipeline.kind != PipelineKind::Fragment)
             .map(|template| pipeline_row(store, skill_root, &template.pipeline.id)),
     );
     Ok(McpWorkflowsView { workflows })
@@ -93,18 +95,26 @@ pub fn set_override(
     id: &str,
     enabled: Option<BTreeSet<String>>,
 ) -> anyhow::Result<McpWorkflowRow> {
+    let catalog = PipelineCatalog::new(skill_root.to_path_buf());
+    let flows = catalog.flows()?;
+    let templates = catalog.templates()?;
     let row = |store: &McpHubStore| -> anyhow::Result<McpWorkflowRow> {
-        list(store, skill_root)?
-            .workflows
-            .into_iter()
-            .find(|row| row.kind == kind && row.id == id)
-            .ok_or_else(|| DomainError::NotFound(format!("{UNKNOWN_WORKFLOW}: {id}")).into())
+        match kind {
+            McpWorkflowKind::Flow => flows
+                .iter()
+                .find(|flow| flow.id == id)
+                .map(|flow| flow_row(store, skill_root, flow)),
+            McpWorkflowKind::Pipeline => templates
+                .iter()
+                .map(|template| &template.pipeline)
+                .find(|pipeline| pipeline.kind != PipelineKind::Fragment && pipeline.id == id)
+                .map(|pipeline| pipeline_row(store, skill_root, &pipeline.id)),
+        }
+        .ok_or_else(|| DomainError::NotFound(format!("{UNKNOWN_WORKFLOW}: {id}")).into())
     };
     let current = row(store)?;
     for server in enabled.iter().flatten() {
-        if !definitions.contains_key(server) {
-            return Err(DomainError::NotFound(format!("{UNKNOWN_SERVER}: {server}")).into());
-        }
+        crate::mcp_hub_catalog::check_known(definitions, server)?;
         if current.denied.contains(server) {
             return Err(DomainError::Conflict(format!("{DENIED_SERVER}: {server}")).into());
         }

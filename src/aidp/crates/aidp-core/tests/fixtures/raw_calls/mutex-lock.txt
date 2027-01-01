@@ -1,0 +1,10 @@
+crates/aidp-cli/src/commands/mcp_control.rs
+crates/aidp-cli/src/commands/mcp_hub.rs
+crates/aidp-cli/src/commands/mcp_rag.rs
+crates/aidp-cli/src/commands/memory_hook.rs
+crates/aidp-cli/src/logging.rs
+crates/aidp-cli/src/output.rs
+crates/aidp-gateway-runs/src/native_runs/plan_slots.rs
+crates/aidp-memory/src/store.rs
+crates/aidp-state/src/db.rs
+crates/aidp-util/src/sync.rs

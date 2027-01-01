@@ -3,42 +3,25 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use aidp_agents::{ModelPrice, TokenUsage};
+use aidp_agents::models::model_price::price_of;
+use aidp_agents::models::{model_price::ModelPrice, token_usage::TokenUsage};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::models::constants::hermes_cost::{
-    BUSY_TIMEOUT, FREE_BILLING_PROVIDER, HERMES_DIR, HERMES_HIDDEN_DIR, HERMES_HOME_ENV, HOME_ENV,
-    LOCAL_APP_DATA_ENV, PRICE_EFFORT_SUFFIXES, SESSION_ARCHIVED_QUERY, SESSION_TREE_QUERY,
-    STATE_DB_FILE, SUBAGENT_USAGES_QUERY, USER_PROFILE_ENV,
+    BUSY_TIMEOUT, FREE_BILLING_PROVIDER, SESSION_ARCHIVED_QUERY, SESSION_TREE_QUERY, STATE_DB_FILE,
+    SUBAGENT_USAGES_QUERY,
 };
 use crate::models::{HermesSessionCostRow, HermesSubagentUsage};
 
 /// `$HERMES_HOME`, else `%LOCALAPPDATA%/hermes`, else `~/.hermes`.
 pub(crate) fn hermes_home(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    lookup(HERMES_HOME_ENV)
-        .map(PathBuf::from)
-        .or_else(|| lookup(LOCAL_APP_DATA_ENV).map(|dir| Path::new(&dir).join(HERMES_DIR)))
-        .or_else(|| {
-            lookup(HOME_ENV)
-                .or_else(|| lookup(USER_PROFILE_ENV))
-                .map(|dir| Path::new(&dir).join(HERMES_HIDDEN_DIR))
-        })
+    aidp_util::paths::hermes_homes(|name| lookup(name).map(Into::into))
+        .into_iter()
+        .next()
 }
 
 pub fn state_db_path(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(hermes_home(lookup)?.join(STATE_DB_FILE))
-}
-
-/// The price of `model` in `prices`: exact name, without its `provider/` prefix, then without its effort suffix.
-fn price_of<'a>(prices: &'a BTreeMap<String, ModelPrice>, model: &str) -> Option<&'a ModelPrice> {
-    let bare = model.rsplit('/').next().unwrap_or(model);
-    let unsuffixed = PRICE_EFFORT_SUFFIXES
-        .iter()
-        .find_map(|suffix| bare.strip_suffix(suffix))
-        .unwrap_or(bare);
-    [model, bare, unsuffixed]
-        .into_iter()
-        .find_map(|name| prices.get(name))
 }
 
 impl HermesSessionCostRow {
@@ -115,10 +98,7 @@ pub fn session_tree_cost(
     let mut cost = 0.0;
     for row in &rows {
         let usage = row.usage();
-        total.input += usage.input;
-        total.output += usage.output;
-        total.cache_creation += usage.cache_creation;
-        total.cache_read += usage.cache_read;
+        total.add(&usage);
         cost += row.cost(prices);
     }
     Ok(Some((total, cost)))

@@ -5,7 +5,7 @@
 
 use crate::config::PerTicketBudget;
 use crate::models::constants::state_keys::META_TICKET_CEILINGS;
-use crate::models::enums::BudgetRoute;
+use crate::models::enums::budget_route::BudgetRoute;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -46,12 +46,24 @@ impl TicketBudgetCheck {
 impl TicketCeilings {
     /// Loads the ceilings of the vault's state database; a missing or invalid document means none raised.
     pub fn load(vault_root: &Path) -> TicketCeilings {
-        crate::state_access::load_document(vault_root, META_TICKET_CEILINGS).unwrap_or_default()
+        crate::store::or_warn(crate::state_access::load_document(
+            vault_root,
+            META_TICKET_CEILINGS,
+        ))
+        .unwrap_or_default()
     }
 
     /// Persists the ceilings to the vault's state database.
     pub fn save(&self, vault_root: &Path) -> anyhow::Result<()> {
         crate::state_access::save_document(vault_root, META_TICKET_CEILINGS, self)
+    }
+
+    /// Changes the stored ceilings atomically.
+    pub fn update(
+        vault_root: &Path,
+        change: impl FnOnce(&mut TicketCeilings),
+    ) -> anyhow::Result<()> {
+        crate::state_access::update_document(vault_root, META_TICKET_CEILINGS, change)
     }
 
     /// The token ceiling of ticket `key` on `route`: the configured one, or the raised one if higher.

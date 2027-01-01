@@ -70,6 +70,8 @@ produce. Nothing enumerates ticket files; there are none.
   re-read and the events missing from `ticket_events` are inserted, an event being identified by
   (instant, key, from, to, actor, reason, session). Old files are never
   modified or deleted; the generated `_TODO.md` / `_<service>.md` boards are no longer written.
+  A folder, note or state file that exists but cannot be read is listed in `failures` and the marker is
+  not set: the next start imports again, keeping what the database already holds.
   The marker is set only when the `TODO/` folder exists and the vault is an existing directory: a wrong
   or unset `AIDP_VAULT` records nothing. A vault whose `TODO/` was imported and archived keeps its
   marker, so nothing re-runs. The content hash of each imported note is kept (`ticket_imported_notes`);
@@ -313,7 +315,7 @@ looks for a PR on `feat/<KEY>`, then falls back to a `gh pr list` search by key 
 closed without merging is ignored.
 
 Every transition is journalled to `.state/ticket-events.jsonl` as `{ts, key, from, to, actor, reason,
-session_id?}`. Four actors are written today: `flow` (see below), `human` (`aidp ticket status`, `aidp ticket cancel`), `cli`
+session_id?}`. Four actors are written today: `flow` (see below), `human` (`aidp ticket status`, `aidp ticket cancel`, creation over HTTP), `cli`
 (every other verb that changes status — `new`, `route`, `edit` when it moves service), and
 `dispatcher` (every transition in the table above, plus `todo → queued → in-progress` on launch).
 The actor `sync` is the GitHub sync.
@@ -605,7 +607,11 @@ so at most one `aidp:*` label sits on an issue. A flow sets the phase labels its
 action `gh.issue_label`. The label is also an intent: when you change it on GitHub since the last
 sync, the ticket follows (`aidp:ready` makes it `todo`, `aidp:skip` blocks it for good, any other
 state hands it over: `blocked: label:aidp:done`, so an issue worked outside aidp is never
-dispatched again). The label the sync wrote itself never overrides the local status.
+dispatched again). The label the sync wrote itself never overrides the local status. With several state
+labels on an issue, `aidp:skip` wins, then a label that hands the ticket over, then `aidp:to-test`,
+`aidp:ready`, `aidp:triage`. A mirror cancelled by hand stays `cancelled` until its issue is closed and
+reopened, or its state label changes. A mirror a human filed under a service (`route`, or a service
+change) counts as routed even when no rule matches.
 
 | Label | Ticket status |
 |---|---|
@@ -730,7 +736,7 @@ Since the decision of 2026-11-08 a flow-driven game ticket has a **phase**, `aut
 - A manual or forced start, and any flow launch, is no longer short-circuited by the adoption of an open PR: a ticket in
   the dev lane stays there until it is `to-test`.
 - `aidp:to-test` is a phase label (`github.phase_labels`): the sync keeps it on an `in-progress` ticket, and reads it on
-  an issue as "send to the test lane".
+  an issue as "send to the test lane". It reads `aidp:testing` as phase `testing`.
 
 `aidp gateway serve` runs a dispatcher loop that ticks every `dispatcher.tick_seconds` and on
 session events (start, end, gate question, gate answer). The timer tick also probes the PRs of
@@ -759,7 +765,7 @@ manual start bypasses it. If the blockers form a cycle, the ticket is launched a
 
 ### Launch mode
 
-`dispatcher.launch` selects what the dispatcher starts for a ticket: `session` (default) or `flow`, which runs the flow the ticket's route names in `routing.yaml`; a ticket naming none is skipped as `no-flow`. A ticket whose flow is active is skipped as `owned-by-flow` in `lastPlan.skipped`. With `flow` set and no flow engine attached, every ticket is skipped as `flow-unavailable`. The branch recorded for a flow-delivered ticket is `fix/<KEY>` for a Bug and `feat/<KEY>` for any other type. A manual start through `POST /api/tickets/:key/flow` ignores the dispatcher pause.
+`dispatcher.launch` selects what the dispatcher starts for a ticket: `session` (default) or `flow`, which runs the flow the ticket's route names in `routing.yaml`; a ticket naming none is skipped as `no-flow`. A ticket whose flow is active is skipped as `owned-by-flow` in `lastPlan.skipped`. With `flow` set and no flow engine attached, every ticket is skipped as `flow-unavailable`. In `session` mode, when the pull request check of a GitHub project fails before a launch, the ticket is skipped as `pr-check-failed`, with the error in `detail`, stays `todo`, and the next tick retries. The branch recorded for a flow-delivered ticket is `fix/<KEY>` for a Bug and `feat/<KEY>` for any other type. A manual start through `POST /api/tickets/:key/flow` ignores the dispatcher pause.
 
 ### Native runs
 

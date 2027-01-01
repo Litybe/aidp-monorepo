@@ -1,12 +1,12 @@
 //! The merged session list served by `GET /api/sessions/unified`: transcripts on disk and daemon chats.
 
-use crate::models::constants::unified_sessions::{
-    ARCHIVE_IDLE_DAYS, DEFAULT_PROVIDER, ORIGIN_EXTERNAL, STUDIO_CHAT,
-};
-use crate::models::enums::OriginKind;
-use crate::models::{SessionRecord, UnifiedSession};
+use crate::models::constants::unified_sessions::{ARCHIVE_IDLE_DAYS, ORIGIN_EXTERNAL};
+use crate::models::UnifiedSession;
+use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::ExternalSessionSummary;
 use aidp_core::vault::{checked_out_branch, is_linked_worktree};
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::session_record::SessionRecord;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -15,7 +15,7 @@ fn from_file(provider: String, file: ExternalSessionSummary) -> UnifiedSession {
         id: file.id,
         provider,
         origin: ORIGIN_EXTERNAL.to_string(),
-        cwd: aidp_state::plain_path_str(&file.cwd),
+        cwd: aidp_util::paths::plain_path_str(&file.cwd),
         git_branch: file.git_branch,
         first_prompt: file.first_prompt,
         started: file.started,
@@ -31,7 +31,7 @@ fn from_file(provider: String, file: ExternalSessionSummary) -> UnifiedSession {
 /// The daemon origin kinds a list request shows: those of the comma-separated `origin`, else the studio chats.
 pub fn daemon_origins(origin: Option<&str>) -> Vec<String> {
     origin
-        .unwrap_or(STUDIO_CHAT)
+        .unwrap_or(OriginKind::StudioChat.as_str())
         .split(',')
         .map(|kind| kind.trim().to_string())
         .collect()
@@ -61,7 +61,7 @@ pub fn follow_cli_archives(
 ) {
     let limit = idle_limit(now);
     for record in records {
-        if record.origin.kind != STUDIO_CHAT || record.pinned || !record.status.is_final() {
+        if !record.origin.is(OriginKind::StudioChat) || record.pinned || !record.status.is_final() {
             continue;
         }
         let known = record
@@ -99,7 +99,7 @@ fn from_record(mut record: SessionRecord) -> UnifiedSession {
         provider: record
             .provider
             .clone()
-            .unwrap_or_else(|| DEFAULT_PROVIDER.to_string()),
+            .unwrap_or_else(|| LEGACY_PROVIDER.to_string()),
         origin: record.origin.kind.clone(),
         cwd: record.cwd.clone(),
         git_branch: branch,

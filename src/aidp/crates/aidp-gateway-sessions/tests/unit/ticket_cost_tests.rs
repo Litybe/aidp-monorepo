@@ -1,5 +1,5 @@
 use super::*;
-use crate::sessions::RateLimitWindow;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use serde_json::json;
 
 const TICKET: &str = "GH-12";
@@ -205,30 +205,6 @@ fn a_tiny_window_share_reads_less_than_one_percent() {
 }
 
 #[test]
-fn run_footer_sums_the_stage_rows() {
-    let rows = vec![
-        StageRow {
-            stage: "a".into(),
-            tokens: TokenTotals {
-                input: 500_000,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-        StageRow {
-            stage: "b".into(),
-            tokens: TokenTotals {
-                output: 700_000,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    ];
-    assert!(run_footer(&rows, None)
-        .starts_with("Coût : 1,2 M tokens (in 0,5 M / out 0,7 M / cache 0,0 M)"));
-}
-
-#[test]
 fn contextual_usage_groups_by_ticket_and_route() {
     let all = vec![
         session(
@@ -323,7 +299,7 @@ fn anomalies_flag_the_ticket_far_above_the_others() {
         ));
     }
     let report = anomalies(&all, None, None);
-    assert_eq!(report.status, "ok");
+    assert_eq!(serde_json::to_value(&report).expect("json")["status"], "ok");
     assert!(report.any_flagged);
     let flagged: Vec<&str> = report
         .points
@@ -353,7 +329,10 @@ fn anomalies_need_three_tickets() {
         ),
     ];
     let report = anomalies(&all, None, None);
-    assert_eq!(report.status, "insufficient_data");
+    assert_eq!(
+        serde_json::to_value(&report).expect("json")["status"],
+        "insufficient_data"
+    );
     assert_eq!(report.n, 2);
 }
 

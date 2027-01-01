@@ -1,9 +1,7 @@
 //! Compatibility between the running `aidp` and the skill it drives: the skill's `SKILL.md`
 //! declares `min_aidp_version` in its frontmatter.
 
-use crate::models::constants::skill_compat::{
-    SKILL_MANIFEST_FILE, VERSION_SEPARATOR, VERSION_SUFFIX_MARKERS,
-};
+use crate::models::constants::skill_compat::{VERSION_SEPARATOR, VERSION_SUFFIX_MARKERS};
 use crate::models::enums::SkillCompat;
 use crate::models::skill_frontmatter::SkillFrontmatter;
 use aidp_util::text::split_frontmatter;
@@ -68,7 +66,7 @@ pub fn check_manifest(manifest: &str, running: &str) -> SkillCompat {
 
 /// Checks the skill at `skill_root` against the `running` version.
 pub fn check(skill_root: &Path, running: &str) -> SkillCompat {
-    let manifest_path = skill_root.join(SKILL_MANIFEST_FILE);
+    let manifest_path = skill_root.join(aidp_util::names::SKILL_MANIFEST);
     match std::fs::read_to_string(&manifest_path) {
         Ok(manifest) => check_manifest(&manifest, running),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => SkillCompat::Undeclared,

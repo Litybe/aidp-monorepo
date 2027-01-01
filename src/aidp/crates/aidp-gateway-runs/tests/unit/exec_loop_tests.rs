@@ -1,8 +1,9 @@
 use super::*;
-use crate::models::native_run_start::StartNativeRun;
-use aidp_core::process_runner::ProcessSpec;
-use aidp_core::run::{RunState, StageState, StageUsage};
-use aidp_testkit::FakeGit;
+use aidp_core::models::process::ProcessSpec;
+use aidp_core::models::run_state::{RunState, StageState, StageUsage};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_testkit::exit_status::exit_status;
+use aidp_testkit::fake_git::FakeGit;
 use serde_json::json;
 
 const BLOCKED_REPLY_WITH_ASSUMPTION: &str =
@@ -50,7 +51,7 @@ fn store_with_stage(dir: &std::path::Path, stage: &str) -> RunStore {
 
 #[test]
 fn false_condition_skips_the_stage_with_its_reason() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_REVIEW);
     let reason = when_skip_reason(CONDITION_TEXT);
     store.skip(STAGE_REVIEW, &reason).unwrap();
@@ -94,17 +95,13 @@ fn blocked_and_failed_replies_pause_the_run() {
 
 #[test]
 fn gate_pauses_unless_approved_or_auto_approved() {
-    assert!(gate_blocks(true, false, STAGE_PLAN, &[]));
-    assert!(!gate_blocks(true, true, STAGE_PLAN, &[]));
-    assert!(!gate_blocks(true, false, STAGE_PLAN, &gates(&[STAGE_PLAN])));
-    assert!(!gate_blocks(true, false, STAGE_PLAN, &gates(&["*"])));
-    assert!(gate_blocks(
-        true,
-        false,
-        STAGE_PLAN,
-        &gates(&[STAGE_REVIEW])
-    ));
-    assert!(!gate_blocks(false, false, STAGE_PLAN, &[]));
+    let pending = GateState::Pending;
+    assert!(gate_blocks(pending, STAGE_PLAN, &[]));
+    assert!(!gate_blocks(GateState::Approved, STAGE_PLAN, &[]));
+    assert!(!gate_blocks(pending, STAGE_PLAN, &gates(&[STAGE_PLAN])));
+    assert!(!gate_blocks(pending, STAGE_PLAN, &gates(&["*"])));
+    assert!(gate_blocks(pending, STAGE_PLAN, &gates(&[STAGE_REVIEW])));
+    assert!(!gate_blocks(GateState::Ungated, STAGE_PLAN, &[]));
 }
 
 #[test]
@@ -114,6 +111,15 @@ fn signal_is_set_reads_booleans_numbers_and_text() {
     assert!(!signal_is_set(Some(&json!(0))));
     assert!(!signal_is_set(Some(&json!(false))));
     assert!(!signal_is_set(None));
+}
+
+#[test]
+fn signal_is_set_counts_above_zero_and_reads_text_like_an_expression() {
+    assert!(!signal_is_set(Some(&json!(-1))));
+    assert!(!signal_is_set(Some(&json!("false"))));
+    assert!(!signal_is_set(Some(&json!("0"))));
+    assert!(signal_is_set(Some(&json!("yes"))));
+    assert!(signal_is_set(Some(&json!({"a": 1}))));
 }
 
 #[test]
@@ -156,13 +162,8 @@ fn parallel_cap_defaults_to_three_and_is_at_least_one() {
 }
 
 #[test]
-fn sub_rows_are_named_after_their_stage() {
-    assert_eq!(row_name("implement", "T1"), "implement#T1");
-}
-
-#[test]
 fn an_interrupted_row_restarts_once_then_fails() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
     store.begin(STAGE_PLAN).unwrap();
     assert_eq!(
@@ -191,7 +192,7 @@ stages:
 
 #[test]
 fn the_executor_freezes_the_knowledge_blocks_in_the_run_store() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let state_dir = dir.path().join("state");
     std::fs::create_dir_all(&state_dir).unwrap();
     let pipeline_path = dir.path().join("p.yaml");
@@ -214,11 +215,11 @@ fn the_executor_freezes_the_knowledge_blocks_in_the_run_store() {
         ..StartNativeRun::default()
     };
     let store = Arc::new(RunStore::create(state, &request, dir.path().to_path_buf()).unwrap());
-    let bus = Arc::new(crate::bus::Bus::new());
-    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let bus = Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(&state_dir));
     let runner: Arc<dyn aidp_core::process_runner::ProcessRunner> =
         Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new());
-    let sessions = crate::sessions::SessionManager::load_with_runner(
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::load_with_runner(
         &state_dir,
         bus.clone(),
         projects.clone(),
@@ -228,8 +229,8 @@ fn the_executor_freezes_the_knowledge_blocks_in_the_run_store() {
         sessions,
         projects,
         bus,
-        Arc::new(crate::models::budget_guard::AlwaysAllow),
-        Arc::new(crate::models::LocalLock::default()),
+        Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+        Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
         &state_dir,
         None,
     );
@@ -500,7 +501,7 @@ const BLOCKED_TWICE_VALUE: &str = "blocked-twice";
 /// A stage blocked twice is failed with the stable blocked-twice reason on its row.
 #[test]
 fn blocked_twice_fails_the_stage_with_its_reason() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
     store.begin(STAGE_PLAN).unwrap();
     store
@@ -514,7 +515,7 @@ fn blocked_twice_fails_the_stage_with_its_reason() {
 /// The first blocked reply's own assumptions are journaled with the auto-answers.
 #[test]
 fn first_reply_assumptions_are_journaled_on_a_block() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
     let envelope: NativeReplyEnvelope =
         serde_json::from_str(BLOCKED_REPLY_WITH_ASSUMPTION).unwrap();
@@ -552,9 +553,11 @@ fn an_isolated_task_gets_no_peer_file_allowance() {
         Ok(TaskOutcome::succeeded(None, Vec::new()))
     };
     drive_tasks(&slots, &tasks, &never_cancelled, false, &worker);
-    assert!(peer_files(&tasks[0], &schedule, &slots, true).is_empty());
+    let tree = Path::new("tree");
+    let isolated = TaskTree::Isolated(tree);
+    assert!(peer_files(&tasks[0], &schedule, &slots, isolated).is_empty());
     assert_eq!(
-        peer_files(&tasks[0], &schedule, &slots, false),
+        peer_files(&tasks[0], &schedule, &slots, TaskTree::Shared(tree)),
         vec!["src/b.rs".to_string()]
     );
 }
@@ -580,7 +583,7 @@ impl ProcessRunner for ApplyRunner {
             (0, "", "")
         };
         Ok(std::process::Output {
-            status: exit_code(code),
+            status: exit_status(code),
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
         })
@@ -594,20 +597,8 @@ impl ProcessRunner for ApplyRunner {
     }
 }
 
-#[cfg(windows)]
-fn exit_code(code: u32) -> std::process::ExitStatus {
-    use std::os::windows::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(code)
-}
-
-#[cfg(unix)]
-fn exit_code(code: i32) -> std::process::ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(code << 8)
-}
-
 fn apply_outcome(runner: &ApplyRunner) -> TaskOutcome {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let tree = TaskWorktree {
         path: dir.path().join("iso"),
         base: "base".to_string(),
@@ -649,7 +640,7 @@ fn a_git_failure_while_applying_back_fails_the_task() {
 }
 
 fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let git = FakeGit::new();
     git.seed(dir.path(), None, "main", &[("seed.txt", "seed")]);
     let tasks = vec![owning(TASK_A, "src/a.rs"), owning(TASK_B, "src/b.rs")];
@@ -669,18 +660,22 @@ fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
         Ok(TaskOutcome::succeeded(None, Vec::new()))
     };
     drive_tasks(&slots, &tasks, &never_cancelled, false, &worker);
-    let baseline = scope_guard::capture_task_baseline(dir.path(), &git, None);
+    let baseline = scope_guard::capture_task_baseline(dir.path(), &git, None).unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/b.rs"), "peer file").unwrap();
     let mut outcome = TaskOutcome::succeeded(None, Vec::new());
+    let tree = if isolated {
+        TaskTree::Isolated(dir.path())
+    } else {
+        TaskTree::Shared(dir.path())
+    };
     verify_task_scope(
         &git,
-        dir.path(),
-        &tasks[0],
         &schedule,
         &slots,
+        &tasks[0],
+        tree,
         &baseline,
-        isolated,
         &mut outcome,
     )
     .unwrap();
@@ -728,11 +723,11 @@ fn plan_exec(dir: &std::path::Path) -> (RunExec, Arc<RunStore>) {
         ..StartNativeRun::default()
     };
     let store = Arc::new(RunStore::create(state, &request, dir.to_path_buf()).unwrap());
-    let bus = Arc::new(crate::bus::Bus::new());
-    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let bus = Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(&state_dir));
     let runner: Arc<dyn aidp_core::process_runner::ProcessRunner> =
         Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new());
-    let sessions = crate::sessions::SessionManager::load_with_runner(
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::load_with_runner(
         &state_dir,
         bus.clone(),
         projects.clone(),
@@ -742,8 +737,8 @@ fn plan_exec(dir: &std::path::Path) -> (RunExec, Arc<RunStore>) {
         sessions,
         projects,
         bus,
-        Arc::new(crate::models::budget_guard::AlwaysAllow),
-        Arc::new(crate::models::LocalLock::default()),
+        Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+        Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
         &state_dir,
         None,
     );
@@ -781,7 +776,7 @@ fn plan_spec() -> StageSpec {
 
 #[test]
 fn a_failed_session_still_counts_its_tokens_in_the_run_cost() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let (exec, store) = plan_exec(dir.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.begin(STAGE_PLAN).unwrap();
@@ -806,11 +801,189 @@ fn a_failed_session_still_counts_its_tokens_in_the_run_cost() {
 
 #[test]
 fn an_error_before_any_session_settles_running_rows_as_failed() {
-    let dir = aidp_testkit::bound_tempdir();
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
     let (exec, store) = plan_exec(dir.path());
     store.begin(STAGE_PLAN).unwrap();
     exec.fail_running_rows(SESSION_FAILURE);
     let row = store.row(STAGE_PLAN).unwrap();
     assert_eq!(row.status, NativeStageStatus::Failed);
     assert_eq!(row.reason.as_deref(), Some(SESSION_FAILURE));
+}
+
+fn skipped_body(stage: &str) -> Vec<Step> {
+    vec![Step::Skipped {
+        stage: stage.to_string(),
+        reason: SkipReason::StaticWhen,
+    }]
+}
+
+fn settle_with_blocking(store: &RunStore, stage: &str, blocking: bool) {
+    let envelope = serde_json::from_value(json!({
+        "status": "completed",
+        "summary": "s",
+        "signals": { "has_blocking_findings": blocking },
+    }))
+    .unwrap();
+    store.begin(stage).unwrap();
+    store.settle(stage, &envelope, None, 0).unwrap();
+}
+
+fn fix_loop(max: u32, body: &[Step]) -> LoopContext<'_> {
+    LoopContext {
+        container: "fix_loop",
+        has_condition: true,
+        source_stage: Some("review"),
+        signal: Some("has_blocking_findings"),
+        body_producer: Some("fix"),
+        max,
+        continue_when_exhausted: false,
+        body,
+    }
+}
+
+#[test]
+fn a_counted_iteration_with_every_row_pending_is_run_not_recounted() {
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
+    let body = skipped_body(STAGE_PLAN);
+    exec.exec_loop(&LoopContext {
+        container: "fix_loop",
+        has_condition: false,
+        source_stage: None,
+        signal: None,
+        body_producer: None,
+        max: 1,
+        continue_when_exhausted: false,
+        body: &body,
+    })
+    .unwrap();
+    assert_eq!(
+        store.row_status(STAGE_PLAN),
+        Some(NativeStageStatus::Skipped)
+    );
+    assert_eq!(store.loop_iteration("fix_loop"), 1);
+}
+
+#[test]
+fn a_resumed_loop_reads_the_signals_its_body_produced() {
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    settle_with_blocking(&store, "review", true);
+    settle_with_blocking(&store, "fix", false);
+    store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
+    let status = exec.exec_loop(&fix_loop(1, &skipped_body("fix"))).unwrap();
+    assert_eq!(status, RunStatus::Running);
+    assert_eq!(store.row_status("fix_loop"), Some(NativeStageStatus::Done));
+}
+
+#[test]
+fn a_source_run_again_after_the_refresh_keeps_its_own_signals() {
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    settle_with_blocking(&store, "review", true);
+    settle_with_blocking(&store, "fix", false);
+    store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
+    store
+        .refresh_source_signals("fix_loop", "fix", "review")
+        .unwrap();
+    store
+        .set_loop_iteration("other_loop", 1, &["review".to_string()])
+        .unwrap();
+    settle_with_blocking(&store, "review", true);
+    exec.exec_loop(&fix_loop(2, &skipped_body("fix"))).unwrap();
+    assert_eq!(store.loop_iteration("fix_loop"), 2);
+}
+
+#[test]
+fn a_reply_the_run_refuses_is_stored_failed_in_one_write() {
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
+    let store = store_with_stage(dir.path(), STAGE_REVIEW);
+    let envelope = serde_json::from_value(json!({
+        "status": "completed",
+        "summary": "s",
+        "signals": { "unevaluated_checks": 1 },
+    }))
+    .unwrap();
+    store.begin(STAGE_REVIEW).unwrap();
+    store
+        .settle_failed(STAGE_REVIEW, &envelope, None, 0, "gap")
+        .unwrap();
+    let row = store.row(STAGE_REVIEW).unwrap();
+    assert_eq!(row.status, NativeStageStatus::Failed);
+    assert_eq!(row.reason.as_deref(), Some("gap"));
+    assert_eq!(row.signals, Some(json!({ "unevaluated_checks": 1 })));
+}
+
+#[test]
+fn a_cancelled_shard_still_counts_its_tokens() {
+    let dir = aidp_testkit::temp_workspace::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.begin(STAGE_PLAN).unwrap();
+    let label = format!("{STAGE_PLAN}#shard-1");
+    store.begin(&label).unwrap();
+    let run = SessionRun {
+        outcome: SessionOutcome::Cancelled,
+        usage: Some(StageUsage {
+            input: FAILED_STAGE_TOKENS,
+            ..StageUsage::default()
+        }),
+        duration_ms: 0,
+    };
+
+    exec.settle_sub_row(STAGE_PLAN, &label, run, None).unwrap();
+
+    let usage = store.state().stages[0]
+        .usage
+        .clone()
+        .expect("usage recorded");
+    assert_eq!(usage.input, FAILED_STAGE_TOKENS);
+}
+
+/// A freed slot takes the next item while a slower one still runs.
+#[test]
+fn a_bounded_run_refills_a_freed_slot_and_keeps_item_order() {
+    let (started_third, wait_third) = std::sync::mpsc::channel();
+    let wait_third = Mutex::new(wait_third);
+    let results = run_bounded(&[0, 1, 2], 2, "test", &|_| false, &|item| {
+        if *item == 2 {
+            started_third.send(())?;
+        }
+        if *item == 0 {
+            lock(&wait_third).recv_timeout(Duration::from_secs(10))?;
+            return Ok(RunStatus::Paused);
+        }
+        Ok(RunStatus::Running)
+    });
+    let statuses: Vec<RunStatus> = results.into_iter().map(Result::unwrap).collect();
+    assert_eq!(
+        statuses,
+        vec![RunStatus::Paused, RunStatus::Running, RunStatus::Running]
+    );
+}
+
+#[test]
+fn a_bounded_run_starts_its_whole_first_wave_despite_an_early_stop() {
+    let items: Vec<usize> = (0..64).collect();
+    let results = run_bounded(&items, 64, "test", &|result| result.is_err(), &|_| {
+        Err(anyhow::anyhow!("stop"))
+    });
+    assert_eq!(results.len(), 64);
+}
+
+#[test]
+fn a_bounded_run_starts_nothing_after_a_stop_and_reports_a_panic() {
+    let results = run_bounded(&[0, 1], 1, "test", &|result| result.is_err(), &|item| {
+        assert_ne!(*item, 0, "boom");
+        Ok(RunStatus::Running)
+    });
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].as_ref().unwrap_err().to_string(),
+        "a test thread panicked"
+    );
 }

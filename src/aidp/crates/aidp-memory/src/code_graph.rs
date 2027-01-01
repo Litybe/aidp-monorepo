@@ -1,28 +1,30 @@
 //! Code graph stored in SQLite: import of SCIP or graphify files and structural queries.
 
 use crate::error::{MemoryError, Result};
+use crate::files::{mtime_secs, upsert_file};
 use crate::graph::RawGraph;
-use crate::indexer::StoredFile;
 use crate::models::code_edge::CodeEdge;
 use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::{
-    GRAPHIFY_SOURCE_KIND, GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_LIMIT, MAX_PATH_VISITS,
-    MAX_SCIP_FILE_BYTES, SCIP_CANDIDATES, SCIP_SOURCE_KIND, UNKNOWN_KIND,
+    GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_INDEX_FILE_BYTES, MAX_LIMIT, MAX_PATH_VISITS,
+    SCIP_CANDIDATES, UNKNOWN_KIND,
 };
 use crate::models::constants::paths::GRAPH_FILE;
-use crate::models::enums::{GraphAction, GraphEdgeKind};
+use crate::models::enums::{
+    graph_action::GraphAction, graph_edge_kind::GraphEdgeKind, graph_source_kind::GraphSourceKind,
+};
 use crate::models::graph_import_report::GraphImportReport;
 use crate::models::graph_query::GraphQuery;
 use crate::models::graph_result::GraphResult;
 use crate::models::project_ref::ProjectRef;
+use crate::models::stored_file::StoredFile;
 use crate::store::MemoryStore;
 use crate::text::short_hash_bytes;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 const NODE_COLUMNS: &str = "id, name, kind, file_path, start_line, end_line, signature";
 const INCOMING: &str = "SELECT source_id, target_id, kind FROM code_edges \
@@ -34,15 +36,19 @@ const CALL_KINDS: &[GraphEdgeKind] = &[GraphEdgeKind::Calls, GraphEdgeKind::Refe
 
 /// Replaces the graph of `project` with the content of a SCIP index.
 pub fn import_scip(store: &MemoryStore, project: &str, path: &Path) -> Result<GraphImportReport> {
-    check_scip_size(std::fs::metadata(path)?.len())?;
-    let data = parse(SCIP_SOURCE_KIND, &std::fs::read(path)?)?;
-    replace(store, project, SCIP_SOURCE_KIND, &data, None)
+    check_index_size(GraphSourceKind::Scip, std::fs::metadata(path)?.len())?;
+    let data = parse(GraphSourceKind::Scip, &std::fs::read(path)?)?;
+    replace(store, project, GraphSourceKind::Scip, &data, None)
 }
 
-fn check_scip_size(size: u64) -> Result<()> {
-    if size > MAX_SCIP_FILE_BYTES {
+pub(crate) fn check_index_size(source_kind: GraphSourceKind, size: u64) -> Result<()> {
+    if size > MAX_INDEX_FILE_BYTES {
+        let label = match source_kind {
+            GraphSourceKind::Scip => "SCIP",
+            GraphSourceKind::Graphify => "graphify",
+        };
         return Err(MemoryError::Invalid(format!(
-            "the SCIP index is larger than {MAX_SCIP_FILE_BYTES} bytes"
+            "the {label} index is larger than {MAX_INDEX_FILE_BYTES} bytes"
         )));
     }
     Ok(())
@@ -54,8 +60,9 @@ pub fn import_graphify(
     project: &str,
     path: &Path,
 ) -> Result<GraphImportReport> {
-    let data = parse(GRAPHIFY_SOURCE_KIND, &std::fs::read(path)?)?;
-    replace(store, project, GRAPHIFY_SOURCE_KIND, &data, None)
+    check_index_size(GraphSourceKind::Graphify, std::fs::metadata(path)?.len())?;
+    let data = parse(GraphSourceKind::Graphify, &std::fs::read(path)?)?;
+    replace(store, project, GraphSourceKind::Graphify, &data, None)
 }
 
 /// Imports the graph file of a project when it changed; a SCIP index wins over graphify.
@@ -64,14 +71,14 @@ pub(crate) fn refresh(store: &MemoryStore, project: &ProjectRef, full: bool) -> 
         .iter()
         .filter(|candidate| project.root.join(candidate).is_file());
     for candidate in present {
-        if import_changed(store, project, candidate, SCIP_SOURCE_KIND, full)? {
+        if import_changed(store, project, candidate, GraphSourceKind::Scip, full)? {
             return Ok(());
         }
     }
     if !project.root.join(GRAPH_FILE).is_file() || has_scip_graph(store, &project.key)? {
         return Ok(());
     }
-    import_changed(store, project, GRAPH_FILE, GRAPHIFY_SOURCE_KIND, full)?;
+    import_changed(store, project, GRAPH_FILE, GraphSourceKind::Graphify, full)?;
     Ok(())
 }
 
@@ -80,16 +87,12 @@ fn import_changed(
     store: &MemoryStore,
     project: &ProjectRef,
     relative: &str,
-    source_kind: &str,
+    source_kind: GraphSourceKind,
     full: bool,
 ) -> Result<bool> {
     let path = project.root.join(relative);
     let metadata = std::fs::metadata(&path)?;
-    let mtime = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let mtime = mtime_secs(&metadata);
     let size = metadata.len() as i64;
     let previous = store.read(|connection| {
         Ok(connection
@@ -113,11 +116,9 @@ fn import_changed(
     {
         return Ok(true);
     }
-    if source_kind == SCIP_SOURCE_KIND {
-        if let Err(error) = check_scip_size(metadata.len()) {
-            tracing::warn!(path = %path.display(), %error, "code graph not imported");
-            return Ok(false);
-        }
+    if let Err(error) = check_index_size(source_kind, metadata.len()) {
+        tracing::warn!(path = %path.display(), %error, "code graph not imported");
+        return Ok(false);
     }
     let bytes = std::fs::read(&path)?;
     let current = StoredFile {
@@ -152,22 +153,18 @@ fn has_scip_graph(store: &MemoryStore, project: &str) -> Result<bool> {
     store.read(|connection| {
         Ok(connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM code_nodes WHERE project = ?1 AND source_kind = ?2)",
-            params![project, SCIP_SOURCE_KIND],
+            params![project, GraphSourceKind::Scip.as_str()],
             |row| row.get(0),
         )?)
     })
 }
 
 fn track(connection: &Connection, project: &str, path: &str, file: &StoredFile) -> Result<()> {
-    connection.execute(
-        "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![project, GRAPH_FILES_SOURCE, path, file.hash, file.mtime, file.size],
-    )?;
-    Ok(())
+    upsert_file(connection, project, GRAPH_FILES_SOURCE, path, file)
 }
 
-fn parse(source_kind: &str, bytes: &[u8]) -> Result<CodeGraphData> {
-    let data = if source_kind == SCIP_SOURCE_KIND {
+fn parse(source_kind: GraphSourceKind, bytes: &[u8]) -> Result<CodeGraphData> {
+    let data = if source_kind == GraphSourceKind::Scip {
         crate::scip::decode(bytes)?
     } else {
         graphify_data(serde_json::from_slice(bytes)?)
@@ -186,9 +183,8 @@ fn graphify_data(raw: RawGraph) -> CodeGraphData {
         .into_iter()
         .filter_map(|node| {
             let (file_path, line) = node.location()?;
-            let name = node.label.trim_start_matches('.').trim_end_matches("()");
             Some(CodeNode {
-                name: name.to_string(),
+                name: node.name().to_string(),
                 id: node.id,
                 kind: UNKNOWN_KIND.to_string(),
                 file_path,
@@ -217,7 +213,7 @@ fn graphify_data(raw: RawGraph) -> CodeGraphData {
 fn replace(
     store: &MemoryStore,
     project: &str,
-    source_kind: &str,
+    source_kind: GraphSourceKind,
     data: &CodeGraphData,
     tracked: Option<(&str, &StoredFile)>,
 ) -> Result<GraphImportReport> {
@@ -248,7 +244,7 @@ fn replace(
                 node.start_line,
                 node.end_line,
                 node.signature,
-                source_kind,
+                source_kind.as_str(),
             ])?;
         }
         let mut insert_edge = transaction.prepare(
@@ -267,7 +263,7 @@ fn replace(
             track(transaction, project, path, file)?;
         }
         Ok(GraphImportReport {
-            source_kind: source_kind.to_string(),
+            source_kind: source_kind.as_str().to_string(),
             nodes,
             edges,
             files: files.len(),
@@ -294,20 +290,22 @@ pub fn query(store: &MemoryStore, q: &GraphQuery) -> Result<GraphResult> {
             paths: Vec::new(),
             truncated: false,
         };
+        let walk = GraphWalk {
+            connection,
+            project: &q.project,
+            depth,
+            limit,
+        };
         if q.action == GraphAction::Path {
             let target = q.target.as_deref().ok_or_else(|| {
                 MemoryError::Invalid("a path query needs a target symbol".to_string())
             })?;
             let targets = find(connection, &q.project, target)?;
-            find_paths(
-                connection,
-                &q.project,
-                &seeds,
-                &targets,
-                depth,
-                limit,
-                &mut result,
-            )?;
+            let ends = PathEnds {
+                seeds: &seeds,
+                targets: &targets,
+            };
+            find_paths(&walk, &ends, &mut result)?;
             return Ok(result);
         }
         result.truncated = seeds.len() > limit;
@@ -316,20 +314,12 @@ pub fn query(store: &MemoryStore, q: &GraphQuery) -> Result<GraphResult> {
         let (statements, kinds, depth): (&[&str], &[GraphEdgeKind], usize) = match q.action {
             GraphAction::Callers => (&[INCOMING], CALL_KINDS, depth),
             GraphAction::Callees => (&[OUTGOING], CALL_KINDS, depth),
-            GraphAction::Impact => (&[INCOMING], GraphEdgeKind::ALL, depth),
+            GraphAction::Impact => (&[INCOMING], &GraphEdgeKind::ALL, depth),
             GraphAction::Symbol | GraphAction::Path => {
-                (&[INCOMING, OUTGOING], GraphEdgeKind::ALL, 1)
+                (&[INCOMING, OUTGOING], &GraphEdgeKind::ALL, 1)
             }
         };
-        expand(
-            connection,
-            &q.project,
-            statements,
-            kinds,
-            depth,
-            limit,
-            &mut result,
-        )?;
+        expand(&GraphWalk { depth, ..walk }, statements, kinds, &mut result)?;
         Ok(result)
     })
 }
@@ -398,24 +388,38 @@ fn edges_of(
     Ok(edges)
 }
 
-/// Breadth-first walk from the nodes already in `result`.
-fn expand(
-    connection: &Connection,
-    project: &str,
-    statements: &[&str],
-    kinds: &[GraphEdgeKind],
+/// Where a walk of the graph reads, and how far and how large it may grow.
+struct GraphWalk<'a> {
+    connection: &'a Connection,
+    project: &'a str,
     depth: usize,
     limit: usize,
+}
+
+/// The symbols a path query joins.
+struct PathEnds<'a> {
+    seeds: &'a [CodeNode],
+    targets: &'a [CodeNode],
+}
+
+/// The edge each visited symbol was first reached by; `None` for a seed.
+type Parents = HashMap<String, Option<CodeEdge>>;
+
+/// Breadth-first walk from the nodes already in `result`.
+fn expand(
+    walk: &GraphWalk,
+    statements: &[&str],
+    kinds: &[GraphEdgeKind],
     result: &mut GraphResult,
 ) -> Result<()> {
     let mut included: HashSet<String> = result.nodes.iter().map(|node| node.id.clone()).collect();
     let mut frontier: Vec<String> = result.nodes.iter().map(|node| node.id.clone()).collect();
     let mut seen_edges: HashSet<(String, String, GraphEdgeKind)> = HashSet::new();
-    for _ in 0..depth {
+    for _ in 0..walk.depth {
         let mut next = Vec::new();
         for id in &frontier {
             for statement in statements {
-                for edge in edges_of(connection, project, statement, id)? {
+                for edge in edges_of(walk.connection, walk.project, statement, id)? {
                     if !kinds.contains(&edge.kind) {
                         continue;
                     }
@@ -425,11 +429,11 @@ fn expand(
                         &edge.source_id
                     };
                     if !included.contains(other) {
-                        if result.nodes.len() >= limit {
+                        if result.nodes.len() >= walk.limit {
                             result.truncated = true;
                             continue;
                         }
-                        let Some(node) = load_node(connection, project, other)? else {
+                        let Some(node) = load_node(walk.connection, walk.project, other)? else {
                             continue;
                         };
                         included.insert(other.clone());
@@ -448,34 +452,41 @@ fn expand(
     Ok(())
 }
 
-/// Shortest dependency chain from any seed to each target reached within `depth` edges.
-fn find_paths(
-    connection: &Connection,
-    project: &str,
-    seeds: &[CodeNode],
-    targets: &[CodeNode],
-    depth: usize,
-    limit: usize,
-    result: &mut GraphResult,
-) -> Result<()> {
-    let wanted: HashSet<&str> = targets.iter().map(|node| node.id.as_str()).collect();
-    let mut parents: HashMap<String, Option<CodeEdge>> =
-        seeds.iter().map(|node| (node.id.clone(), None)).collect();
-    let mut frontier: Vec<String> = seeds.iter().map(|node| node.id.clone()).collect();
+/// Shortest dependency chain from any seed to each target reached within the walk's depth.
+fn find_paths(walk: &GraphWalk, ends: &PathEnds, result: &mut GraphResult) -> Result<()> {
+    let (parents, mut reached) = search_targets(walk, ends, &mut result.truncated)?;
+    result.truncated |= reached.len() > walk.limit;
+    reached.truncate(walk.limit);
+    add_paths(walk, &parents, reached, result)
+}
+
+/// The targets in the order the seeds reach them; sets `truncated` when the visit cap stops the search.
+fn search_targets(
+    walk: &GraphWalk,
+    ends: &PathEnds,
+    truncated: &mut bool,
+) -> Result<(Parents, Vec<String>)> {
+    let wanted: HashSet<&str> = ends.targets.iter().map(|node| node.id.as_str()).collect();
+    let mut parents: Parents = ends
+        .seeds
+        .iter()
+        .map(|node| (node.id.clone(), None))
+        .collect();
+    let mut frontier: Vec<String> = ends.seeds.iter().map(|node| node.id.clone()).collect();
     let mut reached: Vec<String> = frontier
         .iter()
         .filter(|id| wanted.contains(id.as_str()))
         .cloned()
         .collect();
-    'bfs: for _ in 0..depth {
+    'bfs: for _ in 0..walk.depth {
         let mut next = Vec::new();
         for id in &frontier {
-            for edge in edges_of(connection, project, OUTGOING, id)? {
+            for edge in edges_of(walk.connection, walk.project, OUTGOING, id)? {
                 if parents.contains_key(&edge.target_id) {
                     continue;
                 }
                 if parents.len() >= MAX_PATH_VISITS {
-                    result.truncated = true;
+                    *truncated = true;
                     break 'bfs;
                 }
                 let target = edge.target_id.clone();
@@ -488,8 +499,16 @@ fn find_paths(
         }
         frontier = next;
     }
-    result.truncated |= reached.len() > limit;
-    reached.truncate(limit);
+    Ok((parents, reached))
+}
+
+/// Adds the chain to each reached target whose symbols still fit the limit.
+fn add_paths(
+    walk: &GraphWalk,
+    parents: &Parents,
+    reached: Vec<String>,
+    result: &mut GraphResult,
+) -> Result<()> {
     let mut included = HashSet::new();
     for end in reached {
         let mut path = vec![end];
@@ -500,7 +519,7 @@ fn find_paths(
         }
         path.reverse();
         let added = path.iter().filter(|id| !included.contains(*id)).count();
-        if result.nodes.len() + added > limit {
+        if result.nodes.len() + added > walk.limit {
             result.truncated = true;
             continue;
         }
@@ -511,7 +530,9 @@ fn find_paths(
         }
         for id in &path {
             if included.insert(id.clone()) {
-                result.nodes.extend(load_node(connection, project, id)?);
+                result
+                    .nodes
+                    .extend(load_node(walk.connection, walk.project, id)?);
             }
         }
         result.paths.push(path);

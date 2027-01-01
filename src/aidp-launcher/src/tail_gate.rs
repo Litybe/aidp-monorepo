@@ -12,10 +12,11 @@
 //! line, reported through `take_forced`), so the periodic reads cannot go on forever.
 //! Builds are not operations of the gate: their output comes through pipes (`jobs::pump`).
 
+use crate::kind::Kind;
 use std::time::{Duration, Instant};
 
 /// Number of services.
-const N: usize = 3;
+const N: usize = Kind::COUNT;
 /// Period of the reads while an operation is in progress.
 pub const PERIOD: Duration = Duration::from_secs(1);
 /// Longest an operation may stay open. The longest legitimate ones are a daemon stop (30 s

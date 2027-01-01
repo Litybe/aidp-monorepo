@@ -1,13 +1,12 @@
 #![allow(dead_code)]
 
-pub mod gh_mock;
-
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::exit_status::exit_status;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Output};
+use std::process::Output;
 use std::sync::Arc;
 
 /// Gives the process the current directory a child would have had; restores it on drop.
@@ -28,7 +27,7 @@ impl Drop for CurrentDir {
     }
 }
 
-/// In-process replacement for `assert_cmd::Command` calling `aidp_cli::execute_embedded_with`.
+/// In-process replacement for `assert_cmd::Command` calling `aidp_cli::embedded::execute_embedded_with`.
 pub struct AidpCall {
     args: Vec<String>,
     cwd: Option<PathBuf>,
@@ -144,7 +143,7 @@ impl AidpCall {
             .get("AIDP_SKILL_ROOT")
             .and_then(|v| v.as_deref())
             .map(PathBuf::from);
-        let ports = aidp_cli::EmbeddedPorts {
+        let ports = aidp_cli::embedded::EmbeddedPorts {
             cwd: self.cwd.clone(),
             home,
             skill_root,
@@ -154,9 +153,9 @@ impl AidpCall {
             stdin: self.stdin.take(),
             capture_logs: true,
         };
-        let result = aidp_cli::execute_embedded_with(self.args.clone(), ports);
+        let result = aidp_cli::embedded::execute_embedded_with(self.args.clone(), ports);
         Ok(Output {
-            status: exit_status_from_code(result.exit_code),
+            status: exit_status(result.exit_code),
             stdout: result.stdout.into_bytes(),
             stderr: result.stderr.into_bytes(),
         })
@@ -169,20 +168,8 @@ impl Default for AidpCall {
     }
 }
 
-#[cfg(windows)]
-fn exit_status_from_code(code: i32) -> ExitStatus {
-    use std::os::windows::process::ExitStatusExt;
-    ExitStatus::from_raw(code as u32)
-}
-
-#[cfg(not(windows))]
-fn exit_status_from_code(code: i32) -> ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    ExitStatus::from_raw((code & 0xff) << 8)
-}
-
 /// A minimal but schema-valid prices grid. An invalid grid would not panic the
-/// child (`cost::load_error()` reports it and `run reconcile` degrades usage to
+/// child (`PriceTable::load_error` reports it and `run reconcile` degrades usage to
 /// unavailable); tests wanting a priced run need it to parse.
 const MINIMAL_PRICES_JSON: &str = r#"{"pricing_version":"test","tiers":{}}"#;
 
@@ -202,26 +189,6 @@ pub const RUN_FLAG: &str = "--run";
 pub const OUT_FLAG: &str = "--out";
 pub const STATE_ARG: &str = "state";
 pub const PLAN_STATUS_ARG: &str = "plan-status";
-const RUN_ID_DATE_LEN: usize = 8;
-const RUN_ID_TIME_LEN: usize = 6;
-const RUN_ID_PARTS: usize = 3;
-const RUN_ID_MIN_LEN: usize = 15;
-
-/// Tells whether a line has the `YYYYMMDD-HHMMSS-suffix` shape of a run id.
-pub fn is_run_id(line: &str) -> bool {
-    let parts: Vec<&str> = line.split('-').collect();
-    line.len() >= RUN_ID_MIN_LEN
-        && parts.len() == RUN_ID_PARTS
-        && parts[0].len() == RUN_ID_DATE_LEN
-        && parts[0].chars().all(|c| c.is_ascii_digit())
-        && parts[1].len() == RUN_ID_TIME_LEN
-        && parts[1].chars().all(|c| c.is_ascii_digit())
-        && !parts[2].is_empty()
-        && parts[2]
-            .chars()
-            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
-}
-
 /// Creates a new temporary workspace for testing.
 ///
 /// This thin wrapper around `TempWorkspace::new("cli-surface")` provides a
@@ -234,8 +201,8 @@ pub fn workspace() -> TempWorkspace {
 /// default one under its HOME, so a test seeds and reads what the child sees.
 pub fn bind_child_state(ws: &TempWorkspace, root: &std::path::Path) {
     let state = ws.child("home").join(".aidp").join("gateway");
-    if let Ok(database) = aidp_state::StateDb::shared(&aidp_state::db_path(&state)) {
-        aidp_state::bind_vault(root, database);
+    if let Ok(database) = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&state)) {
+        aidp_state::vault_binding::bind_vault(root, database);
     }
 }
 
@@ -264,7 +231,7 @@ pub fn aidp(ws: &TempWorkspace) -> AidpCall {
     // Build the in-process call
     let mut cmd = AidpCall::new();
     cmd.current_dir(ws.path());
-    cmd.git(Box::new(aidp_testkit::FakeGit::new()));
+    cmd.git(Box::new(aidp_testkit::fake_git::FakeGit::new()));
     for name in aidp_testkit::hermetic::inherited_aidp_variables() {
         cmd.env_remove(name);
     }
@@ -316,35 +283,9 @@ pub fn aidp(ws: &TempWorkspace) -> AidpCall {
     cmd
 }
 
-/// List of all 33 subcommand names in the expected order.
-pub const SUBCOMMANDS: [&str; 22] = [
-    "validate",
-    "pipeline",
-    "run",
-    "scope",
-    "agents",
-    "skills",
-    "topo",
-    "progress",
-    "gate",
-    "gh",
-    "mock",
-    "workflow",
-    "vault",
-    "knowledge",
-    "gateway",
-    "ticket",
-    "doctor",
-    "status",
-    "setup",
-    "cost",
-    "git",
-    "findings",
-];
-
 /// Normalize command output to make it portable between Windows and Linux.
 ///
-/// This function calls `aidp_testkit::normalize()` to replace workspace paths,
+/// This function calls `aidp_testkit::normalize::normalize()` to replace workspace paths,
 /// run IDs, and backslashes, then normalizes the binary name token so that
 /// both `aidp.exe` and `aidp` variants resolve to `<BIN>`.
 ///
@@ -353,7 +294,7 @@ pub const SUBCOMMANDS: [&str; 22] = [
 /// binary prints `Usage: aidp.exe ...` on Windows and `Usage: aidp ...` on Linux.
 pub fn normalize_output(raw: &str, ws: &TempWorkspace) -> String {
     // First apply the testkit's standard normalization
-    let normalized = aidp_testkit::normalize(raw, ws);
+    let normalized = aidp_testkit::normalize::normalize(raw, ws);
 
     // Then normalize the binary name token
     normalize_binary_name(&normalized)
@@ -746,9 +687,9 @@ pub fn gateway_dir(ws: &TempWorkspace) -> PathBuf {
 
 /// The ticket store of `ws`'s vault, on the database the `aidp` child uses.
 pub fn ticket_store(ws: &TempWorkspace) -> aidp_tickets::store::TicketStore {
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&gateway_dir(ws)))
+    let database = aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&gateway_dir(ws)))
         .expect("open the state database");
-    aidp_state::bind_vault(&ws.child("vault"), database.clone());
+    aidp_state::vault_binding::bind_vault(&ws.child("vault"), database.clone());
     aidp_tickets::store::TicketStore::open_with(&ws.child("vault"), database)
         .expect("open the ticket store")
 }
@@ -766,6 +707,55 @@ pub fn seed_ticket(
     ticket_store(ws)
         .save(&mut ticket, body, &serde_yaml::Mapping::new())
         .expect("seed a ticket");
+}
+
+/// Decoded views of the streams of a finished command.
+pub trait OutputViews {
+    fn json(&self) -> serde_json::Value;
+    fn stdout_text(&self) -> String;
+    fn stderr_text(&self) -> String;
+}
+
+impl OutputViews for Output {
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.stdout)
+            .unwrap_or_else(|error| panic!("stdout should be JSON ({error}): {self:?}"))
+    }
+
+    fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+}
+
+/// [`aidp`] with the gateway directory inside `ws`.
+pub fn isolated(ws: &TempWorkspace) -> AidpCall {
+    let mut command = aidp(ws);
+    command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
+    command
+}
+
+/// `aidp gh <args>` with `gh` answered by `mock`.
+pub fn run_gh(
+    mock: &aidp_testkit::scripted_runner::ScriptedRunner,
+    ws: &TempWorkspace,
+    args: &[&str],
+) -> Output {
+    aidp(ws)
+        .runner(mock.runner())
+        .arg("gh")
+        .args(args)
+        .output()
+        .expect("run aidp gh")
+}
+
+/// Runs one fake `git` command in `dir`, which must succeed.
+pub fn git_in(fake: &aidp_testkit::fake_git::FakeGit, dir: &Path, args: &[&str]) {
+    fake.run(dir, args)
+        .unwrap_or_else(|err| panic!("fake git {args:?} failed in {dir:?}: {err}"));
 }
 
 #[cfg(test)]
@@ -822,40 +812,6 @@ mod tests {
         let _cmd = aidp(&ws);
         // Just verify it builds; actual execution is left to integration tests
         // The fact that this doesn't panic means the command was built successfully
-    }
-
-    #[test]
-    fn subcommands_have_correct_count() {
-        assert_eq!(SUBCOMMANDS.len(), 22);
-    }
-
-    #[test]
-    fn subcommands_are_in_expected_order() {
-        let expected = vec![
-            "validate",
-            "pipeline",
-            "run",
-            "scope",
-            "agents",
-            "skills",
-            "topo",
-            "progress",
-            "gate",
-            "gh",
-            "mock",
-            "workflow",
-            "vault",
-            "knowledge",
-            "gateway",
-            "ticket",
-            "doctor",
-            "status",
-            "setup",
-            "cost",
-            "git",
-            "findings",
-        ];
-        assert_eq!(SUBCOMMANDS.to_vec(), expected);
     }
 
     #[test]

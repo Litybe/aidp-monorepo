@@ -1,19 +1,22 @@
 use super::*;
-use crate::models::constants::launch_policy::IMAGES_UNSUPPORTED;
-use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
-use aidp_agents::AgentHandle;
+use aidp_agents::models::agent_handle::AgentHandle;
 use aidp_agents::{AgentControl, Capabilities, ExitReason};
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_gateway_base::models::constants::launch_policy::IMAGES_UNSUPPORTED;
+use aidp_gateway_base::models::constants::session_elements::IMAGES_ONLY_PROMPT;
+use aidp_gateway_base::models::launch::Launch;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::pending_question::PendingQuestion;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Instant;
 
 const VAULT: &str = "AIDP_VAULT";
 const OFF: &str = "off";
 const PROVIDER_ID: &str = "claude";
 const PROMPT: &str = "hello";
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(10);
 const PROMPT_FAILURE: &str = "boom";
 const EXPECTED_PROMPT_FAILURE: &str = "Failed to send initial prompt: boom";
 const UNKNOWN_PROVIDER: &str = "no-such-provider";
@@ -226,11 +229,7 @@ impl Rig {
     }
 
     fn wait_for(&self, what: &str, condition: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + WAIT;
-        while !condition(self) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(POLL);
-        }
+        wait_until(what, WAIT, || condition(self));
     }
 }
 
@@ -301,8 +300,8 @@ fn a_held_message_is_reported_when_the_session_ends_first() {
     assert!(has_event(&rig, &id, "error", "message", HELD_MESSAGE_LOST));
 }
 
-fn launch_file(data_base64: &str) -> crate::models::launch_file::LaunchFile {
-    crate::models::launch_file::LaunchFile {
+fn launch_file(data_base64: &str) -> aidp_gateway_base::models::launch_file::LaunchFile {
+    aidp_gateway_base::models::launch_file::LaunchFile {
         filename: FILE_NAME.to_string(),
         data_base64: data_base64.to_string(),
     }
@@ -313,8 +312,8 @@ fn launch_file(data_base64: &str) -> crate::models::launch_file::LaunchFile {
 fn a_launch_sends_its_images_and_saves_its_files() {
     let rig = Rig::new("contract_launch_files", true, false);
     let id = rig.launch(StartRequest {
-        attachments: vec![crate::models::Attachment {
-            media_type: crate::models::enums::ImageMediaType::Png,
+        attachments: vec![aidp_gateway_base::models::attachment::Attachment {
+            media_type: aidp_gateway_base::models::enums::image_media_type::ImageMediaType::Png,
             data_base64: FILE_BASE64.to_string(),
         }],
         files: vec![launch_file(FILE_BASE64), launch_file(FILE_BASE64)],
@@ -345,8 +344,8 @@ fn a_launch_sends_its_images_and_saves_its_files() {
 #[test]
 fn a_launch_with_only_images_has_a_prompt_and_needs_the_capability() {
     let attachments = || {
-        vec![crate::models::Attachment {
-            media_type: crate::models::enums::ImageMediaType::Png,
+        vec![aidp_gateway_base::models::attachment::Attachment {
+            media_type: aidp_gateway_base::models::enums::image_media_type::ImageMediaType::Png,
             data_base64: FILE_BASE64.to_string(),
         }]
     };
@@ -502,8 +501,8 @@ fn an_unknown_project_wins_over_an_unknown_provider() {
         .err()
         .expect("the launch is refused");
     assert!(matches!(
-        error.downcast_ref::<aidp_core::DomainError>(),
-        Some(aidp_core::DomainError::NotFound(_))
+        error.downcast_ref::<aidp_core::domain_error::DomainError>(),
+        Some(aidp_core::domain_error::DomainError::NotFound(_))
     ));
 }
 
@@ -546,7 +545,10 @@ fn a_bad_deny_rule_is_refused_before_the_provider_is_resolved() {
     let error = rig
         .manager
         .start(StartRequest {
-            denied_shell_commands: vec![BAD_DENY_RULE.to_string()],
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                denied_shell_commands: vec![BAD_DENY_RULE.to_string()],
+                ..Default::default()
+            },
             provider: Some(UNKNOWN_PROVIDER.to_string()),
             ..rig.request()
         })
@@ -554,7 +556,7 @@ fn a_bad_deny_rule_is_refused_before_the_provider_is_resolved() {
         .expect("the launch is refused");
     assert_eq!(
         error.to_string(),
-        AgentError::Config(
+        AgentError::InvalidReply(
             aidp_agents::models::constants::launch_policy::INVALID_DENY_RULE.to_string()
         )
         .to_string()
@@ -888,7 +890,9 @@ fn permission_arriving_during_reply_never_replays_old_and_is_kept() {
         "Bash".to_string(),
         json!({ "command": "ls" }),
     );
-    let wording = crate::models::HostedPermissionWording::new(rig.manager.provider_label(&id));
+    let wording = crate::models::hosted_permission_wording::HostedPermissionWording::new(
+        rig.manager.provider_label(&id),
+    );
     rig.manager
         .reply(
             &id,
@@ -927,7 +931,9 @@ fn failed_permission_reply_keeps_request_and_restores_question() {
         "Bash".to_string(),
         json!({ "command": "ls" }),
     );
-    let wording = crate::models::HostedPermissionWording::new(rig.manager.provider_label(&id));
+    let wording = crate::models::hosted_permission_wording::HostedPermissionWording::new(
+        rig.manager.provider_label(&id),
+    );
     assert!(rig
         .manager
         .reply(
@@ -961,7 +967,9 @@ fn a_taken_over_session_stays_open_until_it_is_handed_back() {
     let rig = Rig::new("contract_take_over", true, false);
     let id = rig.launch(StartRequest {
         auto_close: Some(true),
-        origin: Some(Origin::new(crate::models::enums::OriginKind::Run.as_str())),
+        origin: Some(Origin::new(
+            aidp_gateway_base::models::enums::origin_kind::OriginKind::Run.as_str(),
+        )),
         ..rig.request()
     });
     let status = |rig: &Rig| rig.manager.get(&id).unwrap().status;
@@ -1006,7 +1014,8 @@ fn an_idle_session_ends_when_handed_back_and_a_chat_is_refused() {
     });
     assert!(rig.manager.hand_back(&id).is_err());
     rig.manager.update(&id, |record| {
-        record.origin = Origin::new(crate::models::enums::OriginKind::Run.as_str())
+        record.origin =
+            Origin::new(aidp_gateway_base::models::enums::origin_kind::OriginKind::Run.as_str())
     });
     rig.manager.hand_back(&id).unwrap();
     assert_eq!(lock(&rig.calls).closes, 1);

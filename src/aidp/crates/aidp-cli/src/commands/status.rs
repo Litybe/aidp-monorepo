@@ -1,9 +1,9 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use std::path::{Path, PathBuf};
 
+use aidp_core::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::models::run_record::RunFilter;
-use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
 
 pub struct StatusArgs {
     pub format: Option<aidp_core::Format>,
@@ -24,7 +24,7 @@ struct RunSummary {
 
 pub fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.cwd_or(args.workspace_root);
-    let mut runs = collect_runs(&workspace);
+    let mut runs = collect_runs(&workspace)?;
     runs.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     runs.dedup_by(|a, b| a.run_id == b.run_id);
     let rendered = crate::output::render_value(
@@ -36,14 +36,12 @@ pub fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<CommandOutput> {
 
 /// Every run of this repo (vault layout) and every legacy run of this workspace, from the
 /// state database.
-fn collect_runs(workspace: &Path) -> Vec<RunSummary> {
+fn collect_runs(workspace: &Path) -> anyhow::Result<Vec<RunSummary>> {
     let vault = aidp_core::vault::resolve(None, workspace);
-    let Ok(database) = aidp_core::run::database_for(
+    let database = aidp_core::run::database_for(
         vault.as_ref().map(|resolved| resolved.root.as_path()),
         workspace,
-    ) else {
-        return Vec::new();
-    };
+    )?;
     let mut filters = vec![RunFilter {
         workspace_root: Some(workspace.to_string_lossy().into_owned()),
         ..RunFilter::default()
@@ -54,38 +52,40 @@ fn collect_runs(workspace: &Path) -> Vec<RunSummary> {
             ..RunFilter::default()
         });
     }
-    filters
-        .iter()
-        .filter_map(|filter| aidp_core::run::list(&database, filter).ok())
-        .flatten()
-        .filter_map(|record| summarize_run(record.state))
-        .collect()
+    let mut runs = Vec::new();
+    for filter in &filters {
+        let records = aidp_core::run::list(&database, filter)?;
+        runs.extend(
+            records
+                .into_iter()
+                .filter_map(|record| summarize_run(record.state)),
+        );
+    }
+    Ok(runs)
 }
 
-fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
+fn summarize_run(run_state: aidp_core::models::run_state::RunState) -> Option<RunSummary> {
     let run_id = run_state.run_id.clone();
     let stages_done = run_state
         .stages
         .iter()
-        .filter(|s| {
-            matches!(
-                s.status,
-                aidp_core::run::StageStatus::Success
-                    | aidp_core::run::StageStatus::Cancel
-                    | aidp_core::run::StageStatus::Skipped
-            )
-        })
+        .filter(|s| s.status.is_terminal())
         .count();
     let current_stage = run_state
         .stages
         .iter()
-        .find(|s| matches!(s.status, aidp_core::run::StageStatus::InProgress))
+        .find(|s| {
+            matches!(
+                s.status,
+                aidp_core::models::run_state::StageStatus::InProgress
+            )
+        })
         .map(|s| s.name.clone())
         .or_else(|| {
             run_state
                 .stages
                 .iter()
-                .find(|s| matches!(s.status, aidp_core::run::StageStatus::Pending))
+                .find(|s| matches!(s.status, aidp_core::models::run_state::StageStatus::Pending))
                 .map(|s| s.name.clone())
         });
     let overall = aidp_core::run::overall_status(&run_state);
@@ -106,3 +106,7 @@ fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
         started_at: run_state.started_at,
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/status_tests.rs"]
+mod tests;

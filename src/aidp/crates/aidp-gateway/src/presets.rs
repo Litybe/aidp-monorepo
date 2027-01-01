@@ -1,15 +1,22 @@
 //! Launch presets: saved session-start configurations replayed by the CLI or the viewer.
 //! File plumbing mirrors `projects.rs`; upsert semantics mirror `automations.rs::upsert`.
 
-use crate::bus::Bus;
-use crate::ids::new_id;
-use crate::launcher::RunLauncher;
-use crate::models::enums::engine::Engine;
-use crate::models::launched_run::LaunchedRun;
-use crate::sessions::{Origin, StartRequest};
-use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
-use crate::sync::lock;
-use crate::time::now_iso;
+use crate::lenient_body::lenient_body;
+use crate::models::preset_input::PresetInput;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::ids::new_id;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::models::{origin::Origin, start_request::StartRequest};
+use aidp_gateway_base::store::{
+    document_error_of, ensure_writable, load_list, save_document, UnreadableDocument,
+};
+use aidp_gateway_base::time::now_iso;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_util::carried_error::CarriedError;
+use aidp_util::sync::lock;
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -18,20 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const PRESETS_FILE: &str = "presets.json";
-const ORIGIN_KIND_PRESET: &str = "preset";
-const EVENT_PRESET_SAVED: &str = "preset.saved";
-const NOT_FOUND_MESSAGE: &str = "preset not found";
-const KEY_ID: &str = "id";
-const KEY_NAME: &str = "name";
-const KEY_PROJECT_ID: &str = "projectId";
-const KEY_TEMPLATE_ID: &str = "templateId";
-const KEY_TARGET: &str = "target";
-const KEY_INPUTS: &str = "inputs";
-const KEY_PERMISSION_MODE: &str = "permissionMode";
-const KEY_MODEL: &str = "model";
-const KEY_EFFORT: &str = "effort";
-const KEY_ENGINE: &str = "engine";
-const KEY_AUTONOMOUS: &str = "autonomous";
+pub(crate) const NOT_FOUND_MESSAGE: &str = "preset not found";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -67,9 +61,10 @@ pub struct Presets {
     bus: Arc<Bus>,
 }
 
-fn opt_str(v: &Value, key: &str) -> Option<String> {
-    v.get(key)
-        .and_then(Value::as_str)
+/// The trimmed text of a field, `None` when nothing is left.
+fn trimmed(value: Option<String>) -> Option<String> {
+    value
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
@@ -92,15 +87,6 @@ impl Presets {
         }
     }
 
-    fn save(&self, list: &[Preset]) {
-        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
-            return;
-        }
-        if let Err(e) = write_json(&self.file, &list) {
-            tracing::warn!(error = %e, "cannot save presets");
-        }
-    }
-
     pub fn list(&self) -> Vec<Preset> {
         lock(&self.list).clone()
     }
@@ -112,30 +98,23 @@ impl Presets {
     /// Create or update from a JSON document (a non-empty `id` ⇒ update).
     pub fn upsert(&self, input: Value) -> anyhow::Result<Preset> {
         ensure_writable(&self.file, self.load_error.as_deref())?;
-        let id = input[KEY_ID]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
+        let input: PresetInput = lenient_body(&input);
+        let id = input.id.filter(|s| !s.is_empty());
         let existing = id.as_deref().and_then(|i| self.get(i));
-        let name = opt_str(&input, KEY_NAME).ok_or_else(|| anyhow!("{KEY_NAME} is required"))?;
-        let project_id = opt_str(&input, KEY_PROJECT_ID)
-            .ok_or_else(|| anyhow!("{KEY_PROJECT_ID} is required"))?;
-        let template_id = opt_str(&input, KEY_TEMPLATE_ID)
-            .ok_or_else(|| anyhow!("{KEY_TEMPLATE_ID} is required"))?;
-        let target = opt_str(&input, KEY_TARGET);
-        let inputs: Option<BTreeMap<String, String>> = input
-            .get(KEY_INPUTS)
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        let permission_mode = opt_str(&input, KEY_PERMISSION_MODE);
-        let model = opt_str(&input, KEY_MODEL);
-        let effort = opt_str(&input, KEY_EFFORT);
-        let engine = opt_str(&input, KEY_ENGINE)
-            .map(|name| Engine::parse(&name).ok_or_else(|| anyhow!("{KEY_ENGINE} is invalid")))
+        let name = trimmed(input.name).ok_or_else(|| anyhow!("name is required"))?;
+        let project_id =
+            trimmed(input.project_id).ok_or_else(|| anyhow!("projectId is required"))?;
+        let template_id =
+            trimmed(input.template_id).ok_or_else(|| anyhow!("templateId is required"))?;
+        let target = trimmed(input.target);
+        let inputs = input.inputs;
+        let permission_mode = trimmed(input.permission_mode);
+        let model = trimmed(input.model);
+        let effort = trimmed(input.effort);
+        let engine = trimmed(input.engine)
+            .map(|name| Engine::parse(&name).ok_or_else(|| anyhow!("engine is invalid")))
             .transpose()?;
-        let autonomous = input
-            .get(KEY_AUTONOMOUS)
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let autonomous = input.autonomous;
         let now = now_iso();
         let p = Preset {
             id: existing
@@ -161,29 +140,32 @@ impl Presets {
         };
         {
             let mut l = lock(&self.list);
-            if let Some(pos) = l.iter().position(|x| x.id == p.id) {
-                l[pos] = p.clone();
+            let mut next = l.clone();
+            if let Some(pos) = next.iter().position(|x| x.id == p.id) {
+                next[pos] = p.clone();
             } else {
-                l.push(p.clone());
+                next.push(p.clone());
             }
-            self.save(&l);
+            save_document(&self.file, self.load_error.as_deref(), &next)
+                .map_err(|error| anyhow::Error::new(CarriedError::new(error)))?;
+            *l = next;
         }
-        self.bus.emit(
-            EVENT_PRESET_SAVED,
-            json!({ "presetId": p.id, "name": p.name }),
-        );
+        self.bus
+            .emit("preset.saved", json!({ "presetId": p.id, "name": p.name }));
         Ok(p)
     }
 
-    pub fn remove(&self, id: &str) -> bool {
+    /// False when no preset has this id; a preset that cannot be saved as removed stays.
+    pub fn remove(&self, id: &str) -> Result<bool, StoreError> {
         let mut l = lock(&self.list);
-        let before = l.len();
-        l.retain(|p| p.id != id);
-        let removed = l.len() != before;
+        let mut next = l.clone();
+        next.retain(|p| p.id != id);
+        let removed = next.len() != l.len();
         if removed {
-            self.save(&l);
+            save_document(&self.file, self.load_error.as_deref(), &next)?;
+            *l = next;
         }
-        removed
+        Ok(removed)
     }
 
     /// The launch request of a preset; its engine decides native or legacy.
@@ -198,7 +180,7 @@ impl Presets {
             model: preset.model.clone(),
             effort: preset.effort.clone(),
             origin: Some(Origin {
-                kind: ORIGIN_KIND_PRESET.to_string(),
+                kind: OriginKind::Preset.as_str().to_string(),
                 r#ref: Some(preset.id.clone()),
                 label: Some(preset.name.clone()),
             }),
@@ -208,9 +190,9 @@ impl Presets {
 
     /// Starts a preset through the launcher: native unless its engine names the legacy path.
     pub fn start(&self, launcher: &RunLauncher, id: &str) -> anyhow::Result<LaunchedRun> {
-        let preset = self
-            .get(id)
-            .ok_or_else(|| aidp_core::DomainError::NotFound(NOT_FOUND_MESSAGE.to_string()))?;
+        let preset = self.get(id).ok_or_else(|| {
+            aidp_core::domain_error::DomainError::NotFound(NOT_FOUND_MESSAGE.to_string())
+        })?;
         launcher.launch(Self::start_request(&preset), preset.autonomous)
     }
 }

@@ -1,15 +1,16 @@
 //! The web UI build served on `/` by `aidp gateway serve --ui-dir`.
 //! `/api` stays first; a client route without a known extension falls back to `index.html`.
 
-use crate::models::constants::static_ui::{
-    API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, CURRENT_SEGMENT,
-    ENCODING_LIST_SEPARATOR, ENCODING_PARAM_SEPARATOR, EXTENSION_SEPARATOR,
-    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, PARENT_SEGMENT,
-    QUALITY_PREFIX, SEGMENT_SEPARATOR, UI_DIR_ENV, UI_DIR_NOT_A_DIRECTORY, UI_INDEX_MISSING,
-};
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::static_file::StaticFile;
+use aidp_gateway_base::models::constants::static_ui::{
+    API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, EXTENSION_SEPARATOR,
+    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, QUALITY_PREFIX,
+    SEGMENT_SEPARATOR,
+};
+use aidp_util::confined_file::confined_file;
+use aidp_util::env::UI_DIR_ENV;
 use flate2::{write::GzEncoder, Compression};
 use std::ffi::OsString;
 use std::io::Write;
@@ -33,11 +34,16 @@ impl StaticUi {
             .canonicalize()
             .ok()
             .filter(|path| path.is_dir())
-            .ok_or_else(|| anyhow::anyhow!("{UI_DIR_NOT_A_DIRECTORY}: {}", dir.display()))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "the UI directory is not an existing directory: {}",
+                    dir.display()
+                )
+            })?;
         if root.join(INDEX_FILE).is_file() {
             info!(dir = %dir.display(), "serving the web UI on /");
         } else {
-            warn!(dir = %dir.display(), "{UI_INDEX_MISSING}");
+            warn!(dir = %dir.display(), "the UI directory holds no index.html: client routes answer 404");
         }
         Ok(Self { root: Some(root) })
     }
@@ -87,9 +93,9 @@ pub fn ui_dir_or_env(flag: Option<PathBuf>) -> Option<PathBuf> {
 /// An item with `q=0` is refused; `*` is ignored, so only named encodings are sent.
 pub fn accepted_encodings(header: &str) -> Vec<ContentEncoding> {
     let allowed: Vec<String> = header
-        .split(ENCODING_LIST_SEPARATOR)
+        .split(',')
         .filter_map(|item| {
-            let mut parts = item.split(ENCODING_PARAM_SEPARATOR).map(str::trim);
+            let mut parts = item.split(';').map(str::trim);
             let name = parts.next()?.to_ascii_lowercase();
             let refused = parts
                 .filter_map(|param| param.strip_prefix(QUALITY_PREFIX))
@@ -115,11 +121,11 @@ pub fn decode_segments(path: &str) -> Option<Vec<String>> {
     let mut segments = Vec::new();
     for raw in path.split(SEGMENT_SEPARATOR) {
         let segment = aidp_util::url::decode_path_strict(raw)?;
-        if segment.is_empty() || segment == CURRENT_SEGMENT {
+        if segment.is_empty() || segment == "." {
             continue;
         }
         let only_dots = segment.trim_matches(EXTENSION_SEPARATOR).is_empty();
-        if segment == PARENT_SEGMENT
+        if segment == ".."
             || only_dots
             || segment.contains(SEGMENT_SEPARATOR)
             || segment.contains(FORBIDDEN_SEGMENT_CHARS)
@@ -159,7 +165,7 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
     let candidate = segments
         .iter()
         .fold(root.to_path_buf(), |path, segment| path.join(segment));
-    let resolved = inside(root, &candidate)?;
+    let resolved = confined_file(root, &candidate, true)?;
     let content_type = resolved
         .extension()
         .and_then(|extension| extension.to_str())
@@ -170,7 +176,7 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
         .find_map(|encoding| {
             let mut variant = OsString::from(resolved.as_os_str());
             variant.push(encoding.suffix());
-            let variant = inside(root, Path::new(&variant))?;
+            let variant = confined_file(root, Path::new(&variant), true)?;
             Some((std::fs::read(variant).ok()?, Some(*encoding)))
         })
         .or_else(|| Some((std::fs::read(&resolved).ok()?, None)))?;
@@ -199,12 +205,6 @@ pub fn encode_json(body: String, accept_encoding: &str) -> (Vec<u8>, Option<Cont
         Ok(packed) => (packed, Some(ContentEncoding::Gzip)),
         Err(_) => (body.into_bytes(), None),
     }
-}
-
-/// The canonical path of `candidate` when it is a regular file inside `root`.
-fn inside(root: &Path, candidate: &Path) -> Option<PathBuf> {
-    let resolved = candidate.canonicalize().ok()?;
-    (resolved.starts_with(root) && resolved.is_file()).then_some(resolved)
 }
 
 #[cfg(test)]

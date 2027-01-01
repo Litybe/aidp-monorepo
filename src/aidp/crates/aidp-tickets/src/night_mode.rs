@@ -2,14 +2,14 @@
 //! start in the night window and just after a reset of the 5-hour window, and nothing starts once
 //! the 7-day window passed its stop threshold. Pure: the local time and the clock come from the caller.
 
-use crate::budget::{RateSnapshot, Verdict, WindowKind};
+use crate::budget::{RateSnapshot, Verdict, WindowKind, RESET_GRACE_MS};
 use crate::config::NightConfig;
+use aidp_util::text::PERCENT;
+use aidp_util::time::MILLIS_PER_MINUTE;
 
 const MINUTES_PER_DAY: u32 = 24 * 60;
 const MINUTES_PER_HOUR: u32 = 60;
 const FIVE_HOUR_WINDOW_MS: i64 = 5 * 60 * 60 * 1000;
-const MINUTE_MS: i64 = 60 * 1000;
-const PERCENT: f64 = 100.0;
 
 /// Why a heavy run is held back, or that it may start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub fn heavy_decision(
     };
     let window_start_ms = resets_at_s * 1000 - FIVE_HOUR_WINDOW_MS;
     let since_reset_ms = now_ms - window_start_ms;
-    if (0..=i64::from(cfg.heavy_window_minutes) * MINUTE_MS).contains(&since_reset_ms) {
+    if (0..=i64::from(cfg.heavy_window_minutes) * MILLIS_PER_MINUTE).contains(&since_reset_ms) {
         NightDecision::Allow
     } else {
         NightDecision::WaitForReset
@@ -101,7 +101,7 @@ pub fn stop_at_7d(
     );
     if live && reached && open {
         Verdict::Wait {
-            until_ms: window.resets_at_s * 1000 + MINUTE_MS,
+            until_ms: window.resets_at_s * 1000 + RESET_GRACE_MS,
             window: WindowKind::SevenDay,
             utilization: window.utilization,
             limit: stop / PERCENT,

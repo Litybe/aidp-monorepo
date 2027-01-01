@@ -1,7 +1,7 @@
-use aidp_core::git::RecordingGit;
 use aidp_core::knowledge::FeatureNote;
 use aidp_core::knowledge_stale::{classify, stale_with, NoteFiles};
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::git::RecordingGit;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::PathBuf;
 
 fn note(slug: &str, updated: &str, files: Vec<&str>) -> FeatureNote {

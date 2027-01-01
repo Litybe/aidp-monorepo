@@ -4,35 +4,42 @@
 //! `TODO/` tree.
 
 use crate::config::{self, Config, Routing};
-use crate::model::{Source, Status, Ticket};
+use crate::ledger;
+use crate::model::{Actor, Source, Status, Ticket};
+use crate::models::constants::cli::UNROUTED_SERVICE;
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
     SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
 };
-use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
-use crate::models::enums::StateLabel;
-use crate::state_access::{self, meta_get, meta_set};
-use crate::{safe_name, ticket_rows};
-use aidp_state::StateDb;
+use crate::models::constants::state_keys::{LEGACY_ARCHIVE_DIR, META_COUNTER};
+use crate::models::enums::{state_label::StateLabel, ticket_error::TicketError};
+use crate::models::event::Event;
+use crate::models::list_filter::ListFilter;
+use crate::models::local_ticket::LocalTicket;
+use crate::state_access::{self, read_failed};
+use crate::{note, ticket_rows};
+use aidp_state::db::StateDb;
+use aidp_state::meta::{meta_get, meta_set};
 use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::Arc;
 
 /// Keys looked up per statement by [`TicketStore::statuses_of`].
 const STATUS_CHUNK: usize = 400;
 
-/// Per-service name reserved for the legacy archive folder; never a service.
-const ARCHIVE_DIR: &str = "archive";
-
-/// Sink for a mirror whose service could not be deduced. Not a real service.
-const UNROUTED_DIR: &str = "unrouted";
-
 /// Service names that can never be a real service, whatever `--allow-unknown-service` says.
-const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_DIR, ARCHIVE_DIR, STATE_DIR];
+const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_SERVICE, LEGACY_ARCHIVE_DIR, STATE_DIR];
+
+/// `read`, else the empty value and one warning, for a caller that carries on without it.
+pub fn or_warn<T: Default>(read: Result<T, TicketError>) -> T {
+    read.unwrap_or_else(|error| {
+        tracing::warn!("{:#}", anyhow::Error::new(error));
+        T::default()
+    })
+}
 
 /// The gateway over the ticket tables of the state database. Holds no ticket in memory across
 /// calls; the two YAML config files are cached by their modification stamp.
@@ -42,19 +49,6 @@ pub struct TicketStore {
     config_dir: Option<PathBuf>,
     config: Config,
     routing: Routing,
-}
-
-/// Filter for [`TicketStore::list`]; every set field is pushed into the SQL query.
-#[derive(Debug, Clone, Default)]
-pub struct ListFilter {
-    /// Empty means "any status".
-    pub status: Vec<Status>,
-    pub service: Option<String>,
-    pub source: Option<Source>,
-    /// Include archived tickets too. Default `false`.
-    pub archived: bool,
-    /// Only tickets written after this instant, in milliseconds.
-    pub updated_since_ms: Option<i64>,
 }
 
 impl TicketStore {
@@ -78,7 +72,7 @@ impl TicketStore {
 
     fn assemble(vault_root: &Path, state: state_access::VaultState) -> TicketStore {
         let (config, routing) = match &state.config_dir {
-            Some(dir) => load_configs(dir),
+            Some(dir) => config::load_configs(dir),
             None => (Config::default(), Routing::default()),
         };
         TicketStore {
@@ -116,37 +110,33 @@ impl TicketStore {
     }
 
     /// Tickets matching `filter`, in dequeue order ([`crate::order::sort_key`]).
-    /// A read failure is reported and yields an empty listing.
-    pub fn list(&self, filter: &ListFilter) -> Vec<Ticket> {
+    pub fn list(&self, filter: &ListFilter) -> Result<Vec<Ticket>, TicketError> {
         self.query(filter, false)
     }
 
     /// [`Self::list`] without the finished tickets: status `done` or `cancelled`, or the done
     /// state label.
-    pub fn list_live(&self, filter: &ListFilter) -> Vec<Ticket> {
+    pub fn list_live(&self, filter: &ListFilter) -> Result<Vec<Ticket>, TicketError> {
         let done_label = StateLabel::Done.label(&self.config.github.label_prefix);
-        let mut tickets = self.query(filter, true);
+        let mut tickets = self.query(filter, true)?;
         tickets.retain(|ticket| !ticket.labels.contains(&done_label));
-        tickets
+        Ok(tickets)
     }
 
-    fn query(&self, filter: &ListFilter, live: bool) -> Vec<Ticket> {
+    fn query(&self, filter: &ListFilter, live: bool) -> Result<Vec<Ticket>, TicketError> {
         self.database
             .read(|connection| ticket_rows::query(connection, filter, live))
-            .unwrap_or_else(|error| {
-                tracing::warn!("listing tickets failed: {error:#}");
-                Vec::new()
-            })
+            .map_err(read_failed("listing tickets"))
     }
 
     /// One ticket by key (a primary-key lookup, archived included): the ticket, its body and the
     /// frontmatter keys `Ticket` has no field for. An unsafe key is refused with the rule it broke.
     pub fn get(&self, key: &str) -> anyhow::Result<(Ticket, String, serde_yaml::Mapping)> {
-        safe_name::check("key", key)?;
+        aidp_core::safe_name::check("key", key)?;
         self.database
             .read(|connection| ticket_rows::fetch(connection, key))?
             .ok_or_else(|| {
-                aidp_core::DomainError::NotFound(
+                aidp_core::domain_error::DomainError::NotFound(
                     crate::models::constants::messages::ticket_not_found(key),
                 )
                 .into()
@@ -154,7 +144,7 @@ impl TicketStore {
     }
 
     /// True when the detail (body, extra keys, journal) of ticket `key` was purged.
-    pub fn detail_purged(&self, key: &str) -> bool {
+    pub fn detail_purged(&self, key: &str) -> Result<bool, TicketError> {
         self.database
             .read(|connection| {
                 Ok(connection
@@ -162,7 +152,7 @@ impl TicketStore {
                     .optional()?
                     .is_some_and(|purged| purged != 0))
             })
-            .unwrap_or(false)
+            .map_err(read_failed(format!("reading the purge mark of {key}")))
     }
 
     /// The ticket of `key` rendered as a note (frontmatter and body), for text and route retrieval.
@@ -174,7 +164,11 @@ impl TicketStore {
 
     /// The latest write time, in milliseconds, among the mirrors of `source` written after
     /// `since_ms`; `None` when none was. One indexed aggregate, no row is loaded.
-    pub fn latest_update_since(&self, source: Source, since_ms: i64) -> Option<i64> {
+    pub fn latest_update_since(
+        &self,
+        source: Source,
+        since_ms: i64,
+    ) -> Result<Option<i64>, TicketError> {
         self.database
             .read(|connection| {
                 Ok(connection.query_row(
@@ -183,12 +177,11 @@ impl TicketStore {
                     |row| row.get::<_, Option<i64>>(0),
                 )?)
             })
-            .ok()
-            .flatten()
+            .map_err(read_failed("reading the latest ticket update"))
     }
 
     /// Keys of the live (not archived) bug tickets, from one indexed query.
-    pub fn bug_keys(&self) -> std::collections::HashSet<String> {
+    pub fn bug_keys(&self) -> Result<std::collections::HashSet<String>, TicketError> {
         self.database
             .read(|connection| {
                 let mut statement = connection.prepare_cached(SELECT_BUG_KEYS)?;
@@ -197,14 +190,11 @@ impl TicketStore {
                     .collect::<Result<_, _>>()?;
                 Ok(keys)
             })
-            .unwrap_or_else(|error| {
-                tracing::warn!("listing bug tickets failed: {error:#}");
-                Default::default()
-            })
+            .map_err(read_failed("listing bug tickets"))
     }
 
     /// The status of each of `keys` that exists (archived included); unknown keys are absent.
-    pub fn statuses_of(&self, keys: &[String]) -> HashMap<String, Status> {
+    pub fn statuses_of(&self, keys: &[String]) -> Result<HashMap<String, Status>, TicketError> {
         let mut statuses = HashMap::new();
         for chunk in keys.chunks(STATUS_CHUNK) {
             let marks = vec!["?"; chunk.len()].join(", ");
@@ -217,17 +207,17 @@ impl TicketStore {
                     })?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             });
-            for (key, status) in found.unwrap_or_default() {
+            for (key, status) in found.map_err(read_failed("reading ticket statuses"))? {
                 if let Ok(status) = status.parse() {
                     statuses.insert(key, status);
                 }
             }
         }
-        statuses
+        Ok(statuses)
     }
 
     /// The live ticket of `service` (case-insensitive) whose recorded PR has this number.
-    pub fn find_by_pr(&self, service: &str, number: u64) -> Option<Ticket> {
+    pub fn find_by_pr(&self, service: &str, number: u64) -> Result<Option<Ticket>, TicketError> {
         self.database
             .read(|connection| {
                 let data: Option<String> = connection
@@ -237,13 +227,13 @@ impl TicketStore {
                         |row| row.get(0),
                     )
                     .optional()?;
-                Ok(data.and_then(|text| serde_json::from_str(&text).ok()))
+                Ok(data.map(|text| serde_json::from_str(&text)).transpose()?)
             })
-            .unwrap_or(None)
+            .map_err(read_failed(format!("looking up PR #{number} of {service}")))
     }
 
     /// Every ticket key, archived included. Only for callers that truly need all of them.
-    pub fn all_keys(&self) -> Vec<String> {
+    pub fn all_keys(&self) -> Result<Vec<String>, TicketError> {
         self.database
             .read(|connection| {
                 let mut statement = connection.prepare_cached(SELECT_ALL_KEYS)?;
@@ -252,12 +242,12 @@ impl TicketStore {
                     .collect::<Result<_, _>>()?;
                 Ok(keys)
             })
-            .unwrap_or_default()
+            .map_err(read_failed("listing ticket keys"))
     }
 
     /// True when a ticket with this key exists, archived or not.
     pub fn contains(&self, key: &str) -> bool {
-        safe_name::check("key", key).is_ok()
+        aidp_core::safe_name::check("key", key).is_ok()
             && self
                 .database
                 .read(|connection| {
@@ -303,21 +293,21 @@ impl TicketStore {
             &mut serde_yaml::Mapping,
         ) -> anyhow::Result<R>,
     ) -> anyhow::Result<(Ticket, R)> {
-        safe_name::check("key", key)?;
+        aidp_core::safe_name::check("key", key)?;
         self.database.write(|transaction| {
             let (mut ticket, mut body, mut extra) = ticket_rows::fetch(transaction, key)?
                 .ok_or_else(|| {
-                    aidp_core::DomainError::NotFound(
+                    aidp_core::domain_error::DomainError::NotFound(
                         crate::models::constants::messages::ticket_not_found(key),
                     )
                 })?;
             let before = (ticket.clone(), body.clone(), extra.clone());
             let result = apply(transaction, &mut ticket, &mut body, &mut extra)?;
-            if before == (ticket.clone(), body.clone(), extra.clone()) {
+            if before.0 == ticket && before.1 == body && before.2 == extra {
                 return Ok((ticket, result));
             }
-            safe_name::check("key", &ticket.key)?;
-            safe_name::check("service", &ticket.service)?;
+            aidp_core::safe_name::check("key", &ticket.key)?;
+            aidp_core::safe_name::check("service", &ticket.service)?;
             ticket.recompute_derived();
             ticket.updated = chrono::Utc::now();
             ticket_rows::write(transaction, &ticket, &body, &extra, false)?;
@@ -328,15 +318,15 @@ impl TicketStore {
     /// Recomputes derived fields, bumps `updated` and upserts the ticket in one transaction.
     /// Last writer wins: use it to create a ticket, [`Self::update`] to change one.
     ///
-    /// `ticket.key` and `ticket.service` are validated with [`safe_name::check`] first.
+    /// `ticket.key` and `ticket.service` are validated with [`aidp_core::safe_name::check`] first.
     pub fn save(
         &self,
         ticket: &mut Ticket,
         body: &str,
         extra: &serde_yaml::Mapping,
     ) -> anyhow::Result<()> {
-        safe_name::check("key", &ticket.key)?;
-        safe_name::check("service", &ticket.service)?;
+        aidp_core::safe_name::check("key", &ticket.key)?;
+        aidp_core::safe_name::check("service", &ticket.service)?;
         ticket.recompute_derived();
         ticket.updated = chrono::Utc::now();
         self.database
@@ -352,8 +342,8 @@ impl TicketStore {
         extra: &serde_yaml::Mapping,
         archived: bool,
     ) -> anyhow::Result<()> {
-        safe_name::check("key", &ticket.key)?;
-        safe_name::check("service", &ticket.service)?;
+        aidp_core::safe_name::check("key", &ticket.key)?;
+        aidp_core::safe_name::check("service", &ticket.service)?;
         self.database.write(|transaction| {
             ticket_rows::write(transaction, ticket, body, extra, archived)?;
             if archived {
@@ -380,38 +370,55 @@ impl TicketStore {
         })
     }
 
-    /// Moves a ticket to another service: updates `service` and the derived tags.
-    ///
-    /// `service`'s shape is validated with [`safe_name::check`]; `key` by [`Self::get`].
-    pub fn move_to_service(&self, key: &str, service: &str) -> anyhow::Result<()> {
-        safe_name::check("service", service)?;
-        self.update(key, |ticket, _, _| {
-            ticket.service = service.to_string();
-            Ok(())
-        })
+    /// Writes a new local `todo` ticket and journals its creation by `actor`; returns its key.
+    /// The service is checked by the caller.
+    pub fn create_local(&self, draft: LocalTicket, actor: Actor) -> anyhow::Result<String> {
+        let key = self.allocate_key()?;
+        let template = draft.template.or_else(|| {
+            self.routing()
+                .template_for(&draft.service)
+                .map(str::to_string)
+        });
+        let raw_body = draft
+            .body
+            .unwrap_or_else(|| note::default_body(&key, &draft.summary));
+        let mut ticket = Ticket {
+            r#type: draft.issue_type,
+            priority: draft.priority,
+            template,
+            track: draft.track,
+            labels: draft.labels,
+            epic: draft.epic,
+            ..Ticket::new(
+                key.clone(),
+                Source::Local,
+                draft.summary,
+                draft.service,
+                chrono::Utc::now(),
+            )
+        };
+        self.save(
+            &mut ticket,
+            &note::normalise_body(&raw_body),
+            &serde_yaml::Mapping::new(),
+        )?;
+        ledger::append(
+            self.vault_root(),
+            &Event::new(key.clone(), None, Status::Todo, actor),
+        );
+        Ok(key)
     }
 
-    /// Archives the given tickets that are `done`/`cancelled` and last updated more than
-    /// `config.local.archive_after_days` ago; returns how many were newly archived.
-    pub fn archive_entries(&self, tickets: &[Ticket]) -> anyhow::Result<usize> {
-        let cutoff = self.archive_cutoff();
-        let mut archived = 0usize;
-        self.database.write(|transaction| {
-            for ticket in tickets {
-                if safe_name::check("key", &ticket.key).is_err() {
-                    tracing::warn!("skipping entry with unsafe key {}", ticket.key);
-                    continue;
-                }
-                if !matches!(ticket.status, Status::Done | Status::Cancelled)
-                    || ticket.updated >= cutoff
-                {
-                    continue;
-                }
-                archived += transaction.execute(MARK_ARCHIVED, [&ticket.key])?;
-            }
+    /// Moves a ticket to another service: updates `service` and the derived tags.
+    ///
+    /// `service`'s shape is validated with [`aidp_core::safe_name::check`]; `key` by [`Self::get`].
+    pub fn move_to_service(&self, key: &str, service: &str) -> anyhow::Result<()> {
+        aidp_core::safe_name::check("service", service)?;
+        self.update(key, |ticket, _, _| {
+            ticket.service = service.to_string();
+            ticket.autopilot.routed_by_hand = service != UNROUTED_SERVICE;
             Ok(())
-        })?;
-        Ok(archived)
+        })
     }
 
     /// Archives every `done`/`cancelled` ticket older than `config.local.archive_after_days`
@@ -473,9 +480,9 @@ impl TicketStore {
     /// `unrouted/` is a sink for unroutable Jira mirrors, never a service.
     ///
     /// The shape half of this (starts with `_`/`.`, contains a separator,
-    /// contains `:`, control characters, anything `safe_name::check` catches
+    /// contains `:`, control characters, anything `aidp_core::safe_name::check` catches
     /// via the `Path` component invariant) is delegated to
-    /// [`safe_name::check`] — this function still raises the same "reserved
+    /// [`aidp_core::safe_name::check`] — this function still raises the same "reserved
     /// name" message for a shape violation as it always has, so its error
     /// text (and the two tests that pin it) do not change.
     pub fn check_service(
@@ -483,7 +490,7 @@ impl TicketStore {
         service: &str,
         allow_unknown: bool,
     ) -> anyhow::Result<()> {
-        if safe_name::check("service", service).is_err()
+        if aidp_core::safe_name::check("service", service).is_err()
             || RESERVED_SERVICE_NAMES.contains(&service)
         {
             anyhow::bail!(
@@ -507,56 +514,6 @@ impl TicketStore {
             "unknown service `{service}`: no `Pipelines/{service}` or `Knowledge/{service}` folder in the vault (known services: {listed}); pass --allow-unknown-service to bypass"
         );
     }
-}
-
-/// How many times each config directory was parsed, for the tests proving the cache holds.
-#[cfg(test)]
-pub(crate) static CONFIG_PARSES: std::sync::LazyLock<Mutex<HashMap<PathBuf, usize>>> =
-    std::sync::LazyLock::new(Mutex::default);
-
-pub(crate) type Stamp = Option<(SystemTime, u64)>;
-type ConfigCache = HashMap<PathBuf, ((Stamp, Stamp), Config, Routing)>;
-
-/// Parsed `config.yaml` and `routing.yaml` by directory, with the stamps they were read at.
-static CONFIG_CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
-
-pub(crate) fn stamp_of(path: &Path) -> Stamp {
-    fs::metadata(path)
-        .ok()
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
-}
-
-/// `config.yaml` of `dir`, re-read only when its stamp changed.
-pub(crate) fn cached_config(dir: &Path) -> Config {
-    load_configs(dir).0
-}
-
-fn load_configs(dir: &Path) -> (Config, Routing) {
-    let stamps = (
-        stamp_of(&dir.join(CONFIG_FILE)),
-        stamp_of(&dir.join(ROUTING_FILE)),
-    );
-    let mut cache = CONFIG_CACHE
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((known, config, routing)) = cache.get(dir) {
-        if *known == stamps {
-            return (config.clone(), routing.clone());
-        }
-    }
-    #[cfg(test)]
-    {
-        *CONFIG_PARSES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(dir.to_path_buf())
-            .or_default() += 1;
-    }
-    let config = config::load_dir(dir);
-    let routing = config::load_routing_dir(dir);
-    cache.insert(dir.to_path_buf(), (stamps, config.clone(), routing.clone()));
-    (config, routing)
 }
 
 #[cfg(test)]

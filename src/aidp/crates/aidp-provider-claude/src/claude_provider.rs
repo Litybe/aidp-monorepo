@@ -1,75 +1,87 @@
 //! Claude Code provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
-pub(crate) use aidp_agents::config::CLAUDE_PROGRAM;
+use aidp_agents::config::CLAUDE_HOME_DIR;
+use aidp_agents::config::CLAUDE_PROGRAM;
+use aidp_agents::config::CLAUDE_PROVIDER;
+use aidp_util::env::CLAUDE_PROJECTS_DIR_ENV;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
+use aidp_agents::models::constants::child_process::{NO_STDOUT_MESSAGE, PERSONA_SEPARATOR};
 use aidp_agents::{
-    AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
-    AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
-    PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout,
-    VoiceSetupReport, VoiceSupport,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentAnswer, AgentControl, AgentEvent, AgentImage, AgentProvider, Capabilities,
+    CompletionRequest, ExitReason, ExternalSession, ExternalSessionSummary, InteractiveCommand,
+    InteractiveRequest, OwnedSession, PermissionPolicy, ProbeCommand, ProviderEntry,
+    ProviderLayout, QuotaReport, QuotaSubscription, VoiceSetupReport, VoiceSupport,
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_core::sync::lock;
+use aidp_api_types::ModelChoice;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{for_each_line, wait_for_child, ProcessRunner},
+};
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
+use aidp_provider_stdio::streams::closed_input;
+use aidp_provider_stdio::ExitSignal;
+use aidp_util::sync::{lock, try_lock};
 use serde_json::Value;
 
-use crate::claude_stream::ClaudeStreamNormalizer;
+use crate::claude_paths;
+use crate::claude_stdin_lines;
+use crate::models::child_cell::ChildCell;
 use crate::models::claude_control::ClaudeControl;
-use crate::models::constants::agentic_method::PERSONA_SEPARATOR;
+use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
+use crate::models::constants::claude_oneshot::MODEL_FLAG;
+use crate::models::constants::claude_profile::{ALLOWED_TOOLS_FLAG, DISALLOWED_TOOLS_FLAG};
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
 use crate::models::constants::claude_workspace::{
     HOME_AGENTS_DIR, HOME_COMMANDS_DIR, HOME_SETTINGS_FILE, HOME_SKILLS_DIR, HOME_TRANSCRIPTS_DIR,
-    LOCAL_SETTINGS_FILE, TRANSCRIPTS_ENV, WORKSPACE_DIR,
+    LOCAL_SETTINGS_FILE,
 };
 use crate::models::enums::{
-    ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType,
-    TextBlockType,
+    ContentBlockType, ControlSubtype, PermissionBehavior, StreamMessageType, TextBlockType,
 };
-use crate::models::exit_signal::ExitSignal;
-pub use crate::models::ClaudeCodeProvider;
+use crate::models::permission_cell::PermissionCell;
+use crate::models::question_cell::QuestionCell;
+use crate::models::stdin_cell::StdinCell;
+use crate::models::stream_tool_input::StreamToolInput;
+use crate::models::tool_rules::ToolRules;
+use crate::models::ClaudeCodeProvider;
 use crate::models::{
-    ClaudeQuestionState, ContentBlock, ControlResponseBody, ControlResponseLine, ImageBlock,
-    ImageSource, InterruptRequestBody, InterruptRequestLine, PermissionDecision,
-    QuestionAnswersInput, ReplyContent, TextBlock, ToolResultBlock, UserMessageBody,
-    UserStreamMessage,
+    ContentBlock, ImageBlock, ImageSource, InterruptRequestBody, InterruptRequestLine,
+    PermissionDecision, QuestionAnswersInput, ReplyContent, TextBlock, ToolResultBlock,
 };
 
 /// Provider id of the Claude Code CLI.
-pub const CLAUDE_PROVIDER_ID: &str = "claude";
+pub const CLAUDE_PROVIDER_ID: &str = CLAUDE_PROVIDER;
 pub(crate) const BASE_CLAUDE_ARGS: &[&str] = &[
     "-p",
     "--output-format",
-    "stream-json",
+    STREAM_JSON,
     "--input-format",
-    "stream-json",
+    STREAM_JSON,
     "--verbose",
     "--permission-mode",
 ];
-const ALLOWED_TOOLS_FLAG: &str = "--allowedTools";
-const ADD_DIR_FLAG: &str = "--add-dir";
-const MODEL_FLAG: &str = "--model";
 const EFFORT_FLAG: &str = "--effort";
 const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
-const RESUME_FLAG: &str = "--resume";
 const FORK_SESSION_FLAG: &str = "--fork-session";
 const SESSION_ID_FLAG: &str = "--session-id";
 
 /// When an owned session started, as an RFC 3339 instant.
 fn started_iso(row: &OwnedSession) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(row.started_at_ms)
-        .unwrap_or_default()
-        .to_rfc3339()
+    aidp_util::time::iso_millis(
+        chrono::DateTime::from_timestamp_millis(row.started_at_ms).unwrap_or_default(),
+    )
 }
 
 /// The sessions of an alias in `project_path`: its registry rows, each enriched by the transcript scan when one has the id.
@@ -80,7 +92,7 @@ fn alias_sessions(
 ) -> Vec<ExternalSession> {
     owned
         .iter()
-        .filter(|row| aidp_agents::path_key::same_path(&row.cwd, project_path))
+        .filter(|row| aidp_util::paths::same_path(row.cwd.trim(), project_path.trim()))
         .map(|row| {
             scanned
                 .iter()
@@ -121,26 +133,7 @@ fn alias_summaries(
         })
         .collect()
 }
-const PERSONA_FLAG: &str = "--append-system-prompt";
-const NO_STDOUT_MESSAGE: &str = "no stdout";
-const INPUT_CLOSED_MESSAGE: &str = "session input closed";
-const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
-const DENY_MESSAGE: &str = "denied by the gateway";
-const DISPLAY_NAME: &str = "Claude";
 const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
-const INVALID_SESSION_ID: &str =
-    "cannot resume: stored claude session id is not a valid identifier";
-const ANSWERS_HEADING: &str = "User answers:";
-const ANSWER_ARROW: &str = "→";
-const ANSWER_NOTE_LABEL: &str = "note:";
-const NO_ANSWER: &str = "(no answer)";
-const LABEL_SEPARATOR: &str = ", ";
-const UNKNOWN_QUESTION: &str = "the question is no longer pending";
-
-pub type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
-pub type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
-pub type PermissionCell = Arc<Mutex<BTreeMap<String, Value>>>;
-pub type QuestionCell = Arc<Mutex<Vec<ClaudeQuestionState>>>;
 
 pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
     if let Some(branch) = spec
@@ -148,8 +141,7 @@ pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
         .as_deref()
         .filter(|_| spec.autonomous)
     {
-        crate::claude_profile::validate_push_branch(branch)
-            .map_err(|error| AgentError::Config(error.to_string()))?;
+        crate::claude_profile::validate_push_branch(branch)?;
     }
     if let Some(configuration) = &spec.mcp_configuration {
         configuration.validate()?;
@@ -176,7 +168,8 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     validate_policy_spec(spec)?;
     let headless = spec_policy(spec) == PermissionPolicy::Headless;
     let persona = headless_persona(spec.persona.as_deref(), headless);
-    let mut args = claude_args(&claude_tail(spec)?, persona.as_deref());
+    let rules = tool_rules(spec, headless)?;
+    let mut args = claude_args(&claude_tail(spec, &rules), persona.as_deref());
     if spec.strict_mcp_config == Some(true)
         || spec.mcp_servers.is_some()
         || spec.mcp_configuration.is_some()
@@ -184,40 +177,49 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     {
         args.push(crate::models::constants::launch_policy::STRICT_MCP_FLAG.to_string());
     }
+    if !spec.autonomous && !rules.deny.is_empty() {
+        args.push(DISALLOWED_TOOLS_FLAG.to_string());
+        args.extend(rules.deny);
+    }
+    Ok(args)
+}
+
+/// Every allow and deny rule of `spec`: the autonomous profile, then what the host adds.
+fn tool_rules(spec: &AgentSpec, headless: bool) -> Result<ToolRules, AgentError> {
+    let mut rules = if spec.autonomous {
+        crate::claude_profile::autonomous_rules(
+            spec.ask_questions,
+            spec.allowed_push_branch.as_deref(),
+        )?
+    } else {
+        ToolRules::default()
+    };
+    rules.allow.extend(spec.allowed_tools.iter().cloned());
+    rules
+        .allow
+        .extend(spec.additional_allowed_tools.iter().cloned());
     let headless_denied: &[&str] = if headless {
         aidp_agents::models::constants::launch_policy::HEADLESS_DENIED_COMMANDS
     } else {
         &[]
     };
-    let mut deny_rules = Vec::new();
     for command in spec
         .denied_shell_commands
         .iter()
         .map(String::as_str)
         .chain(headless_denied.iter().copied())
     {
-        deny_rules.extend([
+        rules.deny.extend([
             format!("Bash({command}:*)"),
             format!("Bash(rtk {command}:*)"),
         ]);
     }
     for (server, tools) in &spec.denied_mcp_tools {
-        deny_rules.extend(tools.iter().map(|tool| format!("mcp__{server}__{tool}")));
+        rules
+            .deny
+            .extend(tools.iter().map(|tool| format!("mcp__{server}__{tool}")));
     }
-    if !deny_rules.is_empty() {
-        let flag = crate::models::constants::claude_profile::DISALLOWED_TOOLS_FLAG;
-        if let Some(position) = args.iter().position(|argument| argument == flag) {
-            let end = args[position + 1..]
-                .iter()
-                .position(|argument| argument.starts_with("--"))
-                .map_or(args.len(), |offset| position + 1 + offset);
-            args.splice(end..end, deny_rules);
-        } else {
-            args.push(flag.to_string());
-            args.extend(deny_rules);
-        }
-    }
-    Ok(args)
+    Ok(rules)
 }
 
 /// The restricted argv of `spec`, relaying permission prompts over stdio only when its policy asks.
@@ -239,28 +241,10 @@ fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     Ok(args)
 }
 
-/// The value Claude Code's own `--permission-mode` flag takes for `mode`.
-pub(crate) const fn claude_mode_flag(mode: PermissionMode) -> &'static str {
-    use crate::models::constants::claude_permissions as flag;
-    match mode {
-        PermissionMode::Default => flag::MODE_DEFAULT,
-        PermissionMode::AcceptEdits => flag::MODE_ACCEPT_EDITS,
-        PermissionMode::Plan => flag::MODE_PLAN,
-        PermissionMode::Bypass => flag::MODE_BYPASS,
-        PermissionMode::DontAsk => flag::MODE_DONT_ASK,
-        PermissionMode::Auto => flag::MODE_AUTO,
-    }
-}
-
-/// The neutral spelling of a mode Claude Code reported, or the raw text when it is unknown.
-pub(crate) fn neutral_mode_name(reported: String) -> String {
-    PermissionMode::parse(&reported).map_or(reported, |mode| mode.as_wire_str().to_string())
-}
-
-/// The argv tail after [`BASE_CLAUDE_ARGS`]: mode, model, effort, budget, resume, autonomous rules,
-/// allowed tools (plus a push-branch launch's push rules), extra directories.
-pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
-    let mut tail = vec![claude_mode_flag(spec.permission_mode).to_string()];
+/// The argv tail after [`BASE_CLAUDE_ARGS`]: mode, model, effort, budget, resume, the autonomous
+/// denies, the allow rules, extra directories.
+pub(crate) fn claude_tail(spec: &AgentSpec, rules: &ToolRules) -> Vec<String> {
+    let mut tail = vec![spec.permission_mode.legacy_wire_str().to_string()];
     if let Some(model) = spec.model.as_deref().filter(|model| !model.is_empty()) {
         tail.extend([MODEL_FLAG.to_string(), model.to_string()]);
     }
@@ -271,42 +255,28 @@ pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
         tail.extend([MAX_BUDGET_FLAG.to_string(), budget.to_string()]);
     }
     if let Some(resume) = &spec.resume_session_id {
-        tail.extend([RESUME_FLAG.to_string(), resume.clone()]);
+        tail.extend(["--resume".to_string(), resume.clone()]);
         if spec.fork_session {
             tail.push(FORK_SESSION_FLAG.to_string());
         }
     }
     if spec.autonomous {
-        tail = crate::claude_profile::autonomous_tail(
-            tail,
-            spec.ask_questions,
-            spec.allowed_push_branch.as_deref(),
-        )?;
+        tail.push(DISALLOWED_TOOLS_FLAG.to_string());
+        tail.extend(rules.deny.iter().cloned());
     }
-    if !spec.allowed_tools.is_empty() || !spec.additional_allowed_tools.is_empty() {
+    if !rules.allow.is_empty() {
         tail.push(ALLOWED_TOOLS_FLAG.to_string());
-        tail.extend(spec.allowed_tools.iter().cloned());
-        tail.extend(spec.additional_allowed_tools.iter().cloned());
-        if let Some(branch) = spec
-            .allowed_push_branch
-            .as_deref()
-            .filter(|_| spec.autonomous)
-        {
-            tail.extend(
-                crate::claude_profile::push_branch_allow_rules(branch)
-                    .map_err(|error| AgentError::Config(error.to_string()))?,
-            );
-        }
+        tail.extend(rules.allow.iter().cloned());
     }
     if !spec.add_dirs.is_empty() {
-        tail.push(ADD_DIR_FLAG.to_string());
+        tail.push("--add-dir".to_string());
         tail.extend(
             spec.add_dirs
                 .iter()
                 .map(|dir| dir.to_string_lossy().to_string()),
         );
     }
-    Ok(tail)
+    tail
 }
 
 /// The full `claude` argv: base flags, the caller's tail, then the persona when one is set.
@@ -314,7 +284,7 @@ pub(crate) fn claude_args(tail: &[String], persona: Option<&str>) -> Vec<String>
     let mut args: Vec<String> = BASE_CLAUDE_ARGS.iter().map(|arg| arg.to_string()).collect();
     args.extend(tail.iter().cloned());
     if let Some(persona) = persona {
-        args.extend([PERSONA_FLAG.to_string(), persona.to_string()]);
+        args.extend(["--append-system-prompt".to_string(), persona.to_string()]);
     }
     args
 }
@@ -337,58 +307,20 @@ pub(crate) fn claude_process_spec(
     spec
 }
 
-/// One stream-json line carrying `prompt` as a user message.
-pub(crate) fn user_message_line(prompt: &str) -> String {
-    let line = UserStreamMessage {
-        message_type: StreamMessageType::User,
-        message: UserMessageBody {
-            role: MessageRole::User,
-            content: ReplyContent::Text(prompt.to_string()),
-        },
-    };
-    serde_json::to_string(&line).unwrap_or_default()
-        + "
-"
-}
-
-/// Wait for the child to exit, holding its mutex only for each poll so a cancel can still kill it.
-pub(crate) fn wait_for_child(child: &Mutex<Option<Box<dyn SpawnedChild>>>) -> Option<i32> {
-    loop {
-        let polled = {
-            let mut guard = lock(child);
-            let running = guard.as_mut()?;
-            let polled = running.try_wait();
-            if !matches!(polled, Ok(None)) {
-                guard.take();
-            }
-            polled
-        };
-        match polled {
-            Ok(Some(code)) => return Some(code),
-            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
-            Err(_) => return None,
-        }
-    }
-}
-
-/// The control response line allowing or denying the tool request `id`.
-fn permission_response_line(id: &str, allow: bool, input: Value) -> ControlResponseLine {
+/// The decision allowing or denying a tool request whose input is `input`.
+fn permission_decision(allow: bool, input: Value) -> PermissionDecision {
     let (behavior, message) = if allow {
         (PermissionBehavior::Allow, None)
     } else {
-        (PermissionBehavior::Deny, Some(DENY_MESSAGE.to_string()))
+        (
+            PermissionBehavior::Deny,
+            Some("denied by the gateway".to_string()),
+        )
     };
-    ControlResponseLine {
-        message_type: StreamMessageType::ControlResponse,
-        response: ControlResponseBody {
-            subtype: ControlSubtype::Success,
-            request_id: id.to_string(),
-            response: PermissionDecision {
-                behavior,
-                message,
-                updated_input: allow.then_some(input),
-            },
-        },
+    PermissionDecision {
+        behavior,
+        message,
+        updated_input: allow.then_some(input),
     }
 }
 
@@ -402,33 +334,6 @@ fn exit_reason(code: Option<i32>, cancelled: bool) -> ExitReason {
     }
 }
 
-impl ExitSignal {
-    fn new() -> Self {
-        Self {
-            reason: Mutex::new(None),
-            ended: Condvar::new(),
-        }
-    }
-
-    fn set(&self, reason: ExitReason) {
-        *lock(&self.reason) = Some(reason);
-        self.ended.notify_all();
-    }
-
-    fn wait(&self) -> ExitReason {
-        let mut guard = lock(&self.reason);
-        loop {
-            if let Some(reason) = *guard {
-                return reason;
-            }
-            guard = self
-                .ended
-                .wait(guard)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-    }
-}
-
 impl ClaudeControl {
     fn write(&self, line: &str) -> Result<(), AgentError> {
         let mut guard = lock(&self.stdin);
@@ -438,16 +343,11 @@ impl ClaudeControl {
         Ok(())
     }
 
-    fn write_value(&self, line: Value) -> Result<(), AgentError> {
-        self.write(&(line.to_string() + "\n"))
+    /// Writes `line` with its object keys sorted, the bytes of every line but the prompt and the permission.
+    fn write_sorted(&self, line: &str) -> Result<(), AgentError> {
+        let value: Value = serde_json::from_str(line).map_err(std::io::Error::other)?;
+        self.write(&claude_stdin_lines::line(&value)?)
     }
-}
-
-fn closed_input() -> AgentError {
-    AgentError::Io(std::io::Error::new(
-        std::io::ErrorKind::BrokenPipe,
-        INPUT_CLOSED_MESSAGE,
-    ))
 }
 
 fn to_value<T: serde::Serialize>(line: &T) -> Result<Value, AgentError> {
@@ -478,27 +378,20 @@ fn reply_content(text: &str, images: &[AgentImage]) -> ReplyContent {
     ReplyContent::Blocks(text_block.into_iter().chain(image_blocks).collect())
 }
 
-fn user_line(content: ReplyContent) -> UserStreamMessage {
-    UserStreamMessage {
-        message_type: StreamMessageType::User,
-        message: UserMessageBody {
-            role: MessageRole::User,
-            content,
-        },
-    }
-}
-
 fn answer_for(answers: &[AgentAnswer], index: usize) -> Option<&AgentAnswer> {
     answers.iter().find(|answer| answer.index == index)
 }
 
-fn question_texts(questions: &Value) -> Vec<&str> {
+fn question_texts(questions: &Value) -> Vec<String> {
     questions
         .as_array()
         .map(|questions| {
             questions
                 .iter()
-                .map(|question| question["question"].as_str().unwrap_or(""))
+                .map(|question| {
+                    let text = crate::claude_stream::read::<StreamToolInput>(question).question;
+                    text.as_str().unwrap_or("").to_string()
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -511,12 +404,12 @@ fn control_answers(questions: &Value, answers: &[AgentAnswer]) -> BTreeMap<Strin
         .enumerate()
         .filter_map(|(index, question)| {
             let answer = answer_for(answers, index)?;
-            let text = answer.labels.join(LABEL_SEPARATOR);
+            let text = answer.labels.join(", ");
             let text = match &answer.note {
                 Some(note) => format!("{text} ({note})"),
                 None => text,
             };
-            Some((question.to_string(), text))
+            Some((question, text))
         })
         .collect()
 }
@@ -528,28 +421,28 @@ fn fallback_text(questions: &Value, answers: &[AgentAnswer]) -> String {
         .enumerate()
         .map(|(index, question)| match answer_for(answers, index) {
             Some(answer) => format!(
-                "- {question}\n  {ANSWER_ARROW} {}{}",
-                answer.labels.join(LABEL_SEPARATOR),
+                "- {question}\n  → {}{}",
+                answer.labels.join(", "),
                 answer
                     .note
                     .as_ref()
-                    .map(|note| format!("\n  {ANSWER_NOTE_LABEL} {note}"))
+                    .map(|note| format!("\n  note: {note}"))
                     .unwrap_or_default()
             ),
-            None => format!("- {question}\n  {NO_ANSWER}"),
+            None => format!("- {question}\n  (no answer)"),
         })
         .collect();
-    format!("{ANSWERS_HEADING}\n{}", lines.join("\n"))
+    format!("User answers:\n{}", lines.join("\n"))
 }
 
 impl AgentControl for ClaudeControl {
     fn cancel(&self) -> Result<(), AgentError> {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut stdin) = self.stdin.try_lock() {
+        if let Some(mut stdin) = try_lock(&self.stdin) {
             stdin.take();
         }
         let killed = match lock(&self.child).as_mut() {
-            Some(child) => child.kill(),
+            Some(child) => child.kill_tree().or_else(|_| child.kill()),
             None => Ok(()),
         };
         lock(&self.stdin).take();
@@ -557,18 +450,16 @@ impl AgentControl for ClaudeControl {
     }
 
     fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError> {
-        let mut permissions = lock(&self.permissions);
-        let input = permissions.get(id).cloned().ok_or_else(|| {
-            AgentError::Config(
+        let input = lock(&self.permissions).remove(id).ok_or_else(|| {
+            AgentError::InvalidReply(
                 crate::models::constants::claude_permissions::INVALID_REQUEST.to_string(),
             )
         })?;
-        let line = serde_json::to_string(&permission_response_line(id, allow, input))
-            .map_err(std::io::Error::other)?
-            + "\n";
-        self.write(&line)?;
-        permissions.remove(id);
-        Ok(())
+        claude_stdin_lines::control_response(id, permission_decision(allow, input.clone()))
+            .and_then(|line| self.write(&line))
+            .inspect_err(|_| {
+                lock(&self.permissions).insert(id.to_string(), input);
+            })
     }
 
     fn wait(&self) -> Result<ExitReason, AgentError> {
@@ -576,15 +467,16 @@ impl AgentControl for ClaudeControl {
     }
 
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {
-        let message = user_line(reply_content(text, images));
-        self.write_value(to_value(&message)?)
+        self.write_sorted(&claude_stdin_lines::user_line(reply_content(text, images))?)
     }
 
     fn send_prompt(&self, text: &str) -> Result<(), AgentError> {
         if lock(&self.stdin).is_none() {
             return Ok(());
         }
-        self.write(&user_message_line(text))
+        self.write(&claude_stdin_lines::user_line(ReplyContent::Text(
+            text.to_string(),
+        ))?)
     }
 
     fn interrupt(&self) -> Result<(), AgentError> {
@@ -595,7 +487,7 @@ impl AgentControl for ClaudeControl {
                 subtype: ControlSubtype::Interrupt,
             },
         };
-        self.write_value(to_value(&request)?)
+        self.write_sorted(&claude_stdin_lines::line(&request)?)
     }
 
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {
@@ -603,44 +495,40 @@ impl AgentControl for ClaudeControl {
             .iter()
             .find(|state| state.id == id)
             .cloned()
-            .ok_or_else(|| AgentError::Config(UNKNOWN_QUESTION.to_string()))?;
+            .ok_or_else(|| {
+                AgentError::InvalidReply("the question is no longer pending".to_string())
+            })?;
         let line = match &state.control_request_id {
             Some(request_id) => {
                 let input = QuestionAnswersInput {
                     questions: state.questions.clone(),
                     answers: control_answers(&state.questions, answers),
                 };
-                to_value(&ControlResponseLine {
-                    message_type: StreamMessageType::ControlResponse,
-                    response: ControlResponseBody {
-                        subtype: ControlSubtype::Success,
-                        request_id: request_id.clone(),
-                        response: PermissionDecision {
-                            behavior: PermissionBehavior::Allow,
-                            message: None,
-                            updated_input: Some(to_value(&input)?),
-                        },
+                claude_stdin_lines::control_response(
+                    request_id,
+                    PermissionDecision {
+                        behavior: PermissionBehavior::Allow,
+                        message: None,
+                        updated_input: Some(to_value(&input)?),
                     },
-                })?
+                )?
             }
-            None => to_value(&user_line(ReplyContent::Blocks(vec![
+            None => claude_stdin_lines::user_line(ReplyContent::Blocks(vec![
                 ContentBlock::ToolResult(ToolResultBlock {
                     block_type: ContentBlockType::ToolResult,
                     tool_use_id: state.id.clone(),
                     content: fallback_text(&state.questions, answers),
                 }),
-            ])))?,
+            ]))?,
         };
-        self.write_value(line)?;
+        self.write_sorted(&line)?;
         lock(&self.questions).retain(|pending| pending.id != id);
         Ok(())
     }
 
     fn close_input(&self) -> Result<(), AgentError> {
-        let mut stdin = self
-            .stdin
-            .try_lock()
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::WouldBlock))?;
+        let mut stdin = try_lock(&self.stdin)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::WouldBlock))?;
         stdin.take();
         Ok(())
     }
@@ -651,7 +539,6 @@ fn pump(
     stdout: Box<dyn std::io::Read + Send>,
     events: Sender<AgentEvent>,
     control: ClaudeControl,
-    configuration: Option<Arc<aidp_agents::McpConfiguration>>,
     secrets: Vec<String>,
 ) {
     let ClaudeControl {
@@ -663,19 +550,19 @@ fn pump(
         ..
     } = control;
     let mut normalizer = ClaudeStreamNormalizer::with_questions(questions.clone());
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    for_each_line(stdout, |line| {
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            continue;
+            return ControlFlow::Continue(());
         }
         for event in normalizer.events_for_line(trimmed) {
             if let AgentEvent::PermissionRequest { id, input, .. } = &event {
                 lock(&permissions).insert(id.clone(), input.clone());
             }
-            let event = crate::mcp_provider::redact_event(configuration.as_deref(), event);
             let _ = events.send(aidp_agents::redact::redact_event(&secrets, event));
         }
-    }
+        ControlFlow::Continue(())
+    });
     lock(&questions).clear();
     let code = wait_for_child(&child);
     let reason = exit_reason(code, cancelled.load(Ordering::SeqCst));
@@ -709,6 +596,29 @@ impl ClaudeCodeProvider {
         }
     }
 
+    /// Where this provider's CLI keeps its transcripts: under the entry's `CLAUDE_CONFIG_DIR`, else
+    /// where [`claude_paths::projects_dir`] says.
+    fn transcripts_dir(&self) -> Option<std::path::PathBuf> {
+        let named = |name: &str| name.eq_ignore_ascii_case(CLAUDE_CONFIG_DIR_ENV);
+        self.alias
+            .as_ref()
+            .and_then(|entry| {
+                entry
+                    .env_from
+                    .iter()
+                    .find(|(name, _)| named(name))
+                    .and_then(|(_, source)| std::env::var(source).ok())
+                    .or_else(|| {
+                        let found = entry.env.iter().find(|(name, _)| named(name));
+                        found.map(|(_, value)| value.clone())
+                    })
+            })
+            .filter(|folder| !folder.is_empty())
+            .map(std::path::PathBuf::from)
+            .map(|folder| claude_paths::config_projects_dir(&folder))
+            .or_else(claude_paths::projects_dir)
+    }
+
     /// True for an alias whose entry names its own `program`: `AIDP_CLAUDE_BIN` does not replace it.
     fn pinned_program(&self) -> bool {
         self.alias
@@ -740,18 +650,13 @@ impl AgentProvider for ClaudeCodeProvider {
     fn display_name(&self) -> String {
         match &self.alias {
             Some(_) => self.id.clone(),
-            None => DISPLAY_NAME.to_string(),
+            None => "Claude".to_string(),
         }
     }
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            native_skills: true,
-            hooks: true,
-            permission_host: true,
-            structured_output: true,
             resume: true,
-            cost_reporting: true,
             fork: true,
             images: true,
         }
@@ -773,7 +678,9 @@ impl AgentProvider for ClaudeCodeProvider {
                 .collect()
         };
         let entry = self.alias.clone().unwrap_or_default();
-        aidp_agents::entry_catalog(&entry, built_in, |model| ModelChoice::new(model, &[]))
+        aidp_agents::model_catalog::entry_catalog(&entry, built_in, |model| {
+            ModelChoice::new(model, &[])
+        })
     }
 
     fn on_subscription(&self) -> bool {
@@ -796,7 +703,7 @@ impl AgentProvider for ClaudeCodeProvider {
     fn cost_usd(
         &self,
         model: Option<&str>,
-        usage: &aidp_agents::TokenUsage,
+        usage: &aidp_agents::models::token_usage::TokenUsage,
         reported: Option<f64>,
     ) -> Option<f64> {
         let endpoint_entry = self.alias.as_ref().filter(|_| self.own_endpoint());
@@ -813,16 +720,19 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn validate_session_id(&self, session_id: &str) -> Result<(), AgentError> {
-        if aidp_agents::identifier::is_safe_identifier(session_id) {
+        if crate::claude_sessions::valid_id(session_id) {
             return Ok(());
         }
-        Err(AgentError::Config(INVALID_SESSION_ID.to_string()))
+        Err(AgentError::Config(
+            aidp_agents::invalid_session_id_message!("claude", "session id").to_string(),
+        ))
     }
 
     fn find_session(&self, project_path: &str, session_id: &str) -> Result<String, AgentError> {
-        let home = aidp_util::paths::home_dir()
+        let folder = self
+            .transcripts_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
-        crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
+        crate::claude_sessions::find(&folder, project_path, session_id).map(|found| found.id)
     }
 
     fn session_history(
@@ -830,9 +740,10 @@ impl AgentProvider for ClaudeCodeProvider {
         cwd: &str,
         session_id: &str,
     ) -> Result<Vec<serde_json::Value>, AgentError> {
-        let home = aidp_util::paths::home_dir()
+        let folder = self
+            .transcripts_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
-        crate::claude_history::history(&home, cwd, session_id)
+        crate::claude_history::history(&folder, cwd, session_id)
     }
 
     fn list_external_sessions(
@@ -843,8 +754,9 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        let scanned = aidp_util::paths::home_dir()
-            .map(|home| crate::claude_sessions::list(&home, project_path))
+        let scanned = self
+            .transcripts_dir()
+            .map(|folder| crate::claude_sessions::list(&folder, project_path))
             .unwrap_or_default();
         if self.alias.is_none() {
             return scanned;
@@ -856,8 +768,9 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        let scanned = aidp_util::paths::home_dir()
-            .map(|home| crate::claude_sessions::list_all(&home))
+        let scanned = self
+            .transcripts_dir()
+            .map(|folder| crate::claude_sessions::list_all(&folder))
             .unwrap_or_default();
         if self.alias.is_none() {
             return scanned;
@@ -881,7 +794,7 @@ impl AgentProvider for ClaudeCodeProvider {
         };
         if let Some(id) = &session_id {
             let flag = if request.resume {
-                RESUME_FLAG
+                "--resume"
             } else {
                 SESSION_ID_FLAG
             };
@@ -891,31 +804,37 @@ impl AgentProvider for ClaudeCodeProvider {
         if let Some(model) = model {
             args.extend([MODEL_FLAG.to_string(), model.to_string()]);
         }
-        if let Some(effort) =
-            aidp_agents::accepted_effort(&self.models(), model, request.effort.as_deref())
-        {
+        if let Some(effort) = aidp_agents::model_catalog::accepted_effort(
+            &self.models(),
+            model,
+            request.effort.as_deref(),
+        ) {
             args.extend([EFFORT_FLAG.to_string(), effort.to_string()]);
         }
         args.extend(request.extra_args.iter().cloned());
-        let program = self
-            .executable()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| self.program.clone());
+        let program = self.executable()?.to_string_lossy().into_owned();
+        let env = self.provider_env()?;
+        let env_remove = crate::claude_credentials::removals(&env, self.own_endpoint());
         Ok(InteractiveCommand {
             program,
             args,
-            env: self.provider_env()?,
+            env,
+            env_remove,
             session_id,
         })
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
-        let program = if self.pinned_program() {
+        if self.pinned_program() {
             crate::claude_runner::claude_pinned_program(&self.program)
         } else {
             crate::claude_runner::claude_program(&self.program)
-        };
-        program.map_err(|error| AgentError::Spawn(error.to_string()))
+        }
+    }
+
+    /// Only an alias has an endpoint to ask: the built-in `claude` entry may not set an environment.
+    fn quota(&self, _known: Option<&QuotaSubscription>) -> Option<QuotaReport> {
+        crate::claude_quota::free_llm_report(&self.id, self.alias.as_ref()?)
     }
 
     /// Claude Code dictation is unavailable on an alias's own endpoint (it needs the login, not `ANTHROPIC_AUTH_TOKEN`).
@@ -960,7 +879,7 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn workspace_dir(&self) -> Option<String> {
-        Some(WORKSPACE_DIR.to_string())
+        Some(CLAUDE_HOME_DIR.to_string())
     }
 
     fn layout(&self) -> ProviderLayout {
@@ -971,7 +890,8 @@ impl AgentProvider for ClaudeCodeProvider {
             skills_dir: own(HOME_SKILLS_DIR),
             settings_file: own(HOME_SETTINGS_FILE),
             transcripts_dir: own(HOME_TRANSCRIPTS_DIR),
-            transcripts_env: own(TRANSCRIPTS_ENV),
+            transcripts_env: own(CLAUDE_PROJECTS_DIR_ENV),
+            ..ProviderLayout::default()
         }
     }
 
@@ -991,9 +911,15 @@ impl AgentProvider for ClaudeCodeProvider {
         args.extend(claude_session_args(&spec)?);
         let provider_env = self.provider_env()?;
         let mut secrets = aidp_agents::redact::secret_values(&provider_env);
-        secrets.extend(aidp_agents::redact::mcp_secret_values(
-            spec.mcp_hub.as_deref(),
-        ));
+        aidp_agents::redact::add_mcp_secrets(
+            &mut secrets,
+            [
+                &spec.mcp_configuration,
+                &spec.additional_mcp_configuration,
+                &spec.mcp_hub,
+            ]
+            .map(|configuration| configuration.as_deref()),
+        );
         let mut environment = spec.env.clone();
         environment.retain(|name, _| !crate::claude_credentials::is_reserved(name));
         environment.extend(provider_env.clone());
@@ -1019,13 +945,7 @@ impl AgentProvider for ClaudeCodeProvider {
             }
         }
         process.pinned_program = self.pinned_program();
-        let mut child = self.runner.spawn(&process).map_err(|error| {
-            if spec.mcp_configuration.is_some() {
-                AgentError::Spawn(crate::models::constants::mcp::CONFIGURATION_ERROR.to_string())
-            } else {
-                AgentError::Io(error)
-            }
-        })?;
+        let mut child = self.runner.spawn(&process)?;
         crate::mcp_provider::drain_stderr(
             child.as_mut(),
             spec.mcp_configuration.is_some(),
@@ -1037,7 +957,7 @@ impl AgentProvider for ClaudeCodeProvider {
         let stdin_cell: StdinCell = Arc::new(Mutex::new(child.take_stdin()));
         let child_cell: ChildCell = Arc::new(Mutex::new(Some(child)));
         let cancelled = Arc::new(AtomicBool::new(false));
-        let exit = Arc::new(ExitSignal::new());
+        let exit: Arc<ExitSignal> = Arc::default();
         let (sender, receiver) = mpsc::channel();
         let permissions: PermissionCell = Arc::new(Mutex::new(BTreeMap::new()));
         let questions: QuestionCell = Arc::new(Mutex::new(Vec::new()));
@@ -1050,15 +970,7 @@ impl AgentProvider for ClaudeCodeProvider {
             questions,
         };
         let pump_control = control.clone();
-        thread::spawn(move || {
-            pump(
-                stdout,
-                sender,
-                pump_control,
-                spec.mcp_configuration,
-                secrets,
-            );
-        });
+        thread::spawn(move || pump(stdout, sender, pump_control, secrets));
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
 }

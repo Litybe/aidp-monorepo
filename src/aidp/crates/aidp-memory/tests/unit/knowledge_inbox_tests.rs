@@ -1,5 +1,6 @@
 use super::*;
-use crate::models::enums::ProposalOutcome;
+use crate::models::constants::knowledge_proposals::KEY_SOURCE;
+use crate::models::enums::proposal_outcome::ProposalOutcome;
 
 const REPO: &str = "Mini";
 const TODAY: &str = "2026-11-11";
@@ -43,9 +44,9 @@ fn the_list_shows_the_pending_notes_only() {
     let entries = inbox(&vault).list().unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].path, "Knowledge/_inbox/a.md");
-    assert_eq!(entries[0].action, "add");
+    assert_eq!(entries[0].action, OpenLabel::Known(ProposalAction::Add));
     assert_eq!(entries[1].title, "Neuve");
-    assert_eq!(entries[1].domain, "unity");
+    assert_eq!(entries[1].domain, OpenLabel::Known(Domain::Unity));
     assert_eq!(
         entries[1].candidate_of.as_deref(),
         Some("Knowledge/_global/unity/x.md")
@@ -54,6 +55,20 @@ fn the_list_shows_the_pending_notes_only() {
         .list()
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn a_hand_written_label_is_listed_as_written() {
+    let vault = vault_with(&[(
+        "Knowledge/_inbox/rule.md",
+        inbox_note("action: Fusionner\n").replace("domain: unity", "domain: Unity"),
+    )]);
+    let entries = inbox(&vault).list().unwrap();
+    assert_eq!(entries[0].domain.to_string(), "Unity");
+    assert_eq!(entries[0].action.to_string(), "Fusionner");
+    let json = serde_json::to_value(&entries[0]).unwrap();
+    assert_eq!(json["domain"], "Unity");
+    assert_eq!(json["action"], "Fusionner");
 }
 
 #[test]
@@ -151,6 +166,28 @@ fn approving_a_supersede_marks_the_target() {
 }
 
 #[test]
+fn an_inbox_that_cannot_be_listed_is_not_read_as_empty() {
+    let vault = vault_with(&[("Knowledge/_inbox", "x".into())]);
+    assert!(matches!(
+        inbox(&vault).list().unwrap_err(),
+        MemoryError::Unreadable { .. }
+    ));
+}
+
+#[test]
+fn a_broken_frontmatter_is_listed_and_named_on_approval() {
+    let vault = vault_with(&[("Knowledge/_inbox/rule.md", inbox_note("tags: [\n"))]);
+    assert_eq!(inbox(&vault).list().unwrap().len(), 1);
+    let error = inbox(&vault).approve("rule").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("invalid inbox note frontmatter: "),
+        "{error}"
+    );
+}
+
+#[test]
 fn rejecting_moves_the_note_to_the_rejected_folder() {
     let vault = vault_with(&[
         ("Knowledge/_inbox/rule.md", inbox_note("")),
@@ -216,4 +253,20 @@ fn a_supersede_with_an_unusable_target_writes_nothing() {
             .exists());
         assert!(vault.path().join("Knowledge/_inbox/rule.md").exists());
     }
+}
+
+#[test]
+fn the_inbox_keys_are_fields_of_the_inbox_frontmatter() {
+    let fields = serde_json::to_value(InboxFrontmatter::default()).unwrap();
+    let mut keys: Vec<&str> = fields
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut expected = INBOX_KEYS.to_vec();
+    expected.extend(["domain", KEY_SOURCE, KEY_UPDATED]);
+    keys.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
 }

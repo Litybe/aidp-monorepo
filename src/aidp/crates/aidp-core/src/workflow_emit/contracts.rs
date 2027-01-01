@@ -1,10 +1,11 @@
 use crate::exec_plan::refs::{parse_fanout_from, parse_plan_from, plan_artifact_path};
 use crate::models::constants::review::AXIS_INPUT;
+use crate::models::enums::task_kind::TaskKind;
 use crate::models::enums::{ReviewAxis, ToolEnforcement};
-use crate::pipeline::{self, Pipeline};
+use crate::models::run_state::RunState;
 use crate::plan;
-use crate::run::RunState;
 use crate::toolset;
+use crate::{models::pipeline::Pipeline, pipeline};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every stage carrying `fan_out:` must declare exactly one shard source and
@@ -12,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn validate_fanout(pipe: &Pipeline) -> anyhow::Result<()> {
     for st in pipeline::flat_stages(pipe) {
         let Some(fo) = &st.fan_out else { continue };
-        if st.is_loop() || st.is_composite() {
+        if !st.is_plain_agent() {
             anyhow::bail!("stage `{}`: fan_out is only supported on plain agent stages, not loop/pipeline containers", st.name);
         }
         match (fo.items.is_empty(), fo.from.is_none()) {
@@ -72,7 +73,7 @@ pub(super) fn validate_plan_tasks(pipe: &Pipeline) -> anyhow::Result<()> {
             }
         }
         let Some(pt) = &st.plan_tasks else { continue };
-        if st.is_loop() || st.is_composite() {
+        if !st.is_plain_agent() {
             anyhow::bail!(
                 "stage `{}`: plan_tasks is only supported on plain agent stages, not loop/pipeline containers",
                 st.name
@@ -118,14 +119,14 @@ pub(super) fn validate_plan_tasks(pipe: &Pipeline) -> anyhow::Result<()> {
             );
         }
         for k in &pt.kinds {
-            if !plan::KINDS.contains(&k.as_str()) {
+            if matches!(k, TaskKind::Other(_)) {
                 anyhow::bail!(
                     "stage `{}`: plan_tasks.kinds has unknown kind `{k}` — expected one of {:?}",
                     st.name,
                     plan::KINDS
                 );
             }
-            if let Some(other) = claimed_kinds.insert(k.clone(), st.name.clone()) {
+            if let Some(other) = claimed_kinds.insert(k.to_string(), st.name.clone()) {
                 anyhow::bail!(
                     "stages `{other}` and `{}` both claim plan task kind `{k}` — plan_tasks.kinds must be disjoint",
                     st.name
@@ -165,7 +166,7 @@ pub(super) fn plan_contracts(
         let kinds: Vec<&str> = if pt.kinds.is_empty() {
             plan::KINDS.to_vec()
         } else {
-            pt.kinds.iter().map(|s| s.as_str()).collect()
+            pt.kinds.iter().map(TaskKind::as_str).collect()
         };
         let contract = format!(
             r#"
@@ -238,7 +239,7 @@ pub(super) fn validate_merge_findings(pipe: &Pipeline) -> anyhow::Result<()> {
         if st.merge_findings.is_none() {
             continue;
         }
-        if st.is_loop() || st.is_composite() || st.fan_out.is_some() || st.plan_tasks.is_some() {
+        if !st.is_plain_agent() || st.fan_out.is_some() || st.plan_tasks.is_some() {
             anyhow::bail!(
                 "stage `{}`: merge_findings is only supported on a plain sequential agent stage, not loop/pipeline/fan_out/plan_tasks",
                 st.name
@@ -334,7 +335,7 @@ pub(super) fn review_contracts(pipe: &Pipeline) -> BTreeMap<String, String> {
             .inputs
             .get(AXIS_INPUT)
             .and_then(|v| v.as_str())
-            .and_then(ReviewAxis::parse)
+            .and_then(ReviewAxis::from_label)
         else {
             continue;
         };

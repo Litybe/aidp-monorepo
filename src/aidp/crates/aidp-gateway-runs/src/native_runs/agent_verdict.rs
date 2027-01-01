@@ -1,13 +1,12 @@
 //! The pure decision about the result a host posted for an agent job.
 
 use super::reply::{read_reply, repair_instruction};
-use crate::models::constants::agent_jobs::{
-    REASON_REPLY_REJECTED, REASON_SESSION_FAILED, REASON_SESSION_RATE_LIMITED,
-    REASON_SESSION_TIMED_OUT,
-};
 use crate::models::enums::agent_outcome::AgentOutcome;
 use crate::models::enums::agent_verdict::AgentVerdict;
-use aidp_core::models::enums::agent_role::AgentRole;
+use aidp_core::models::enums::AgentRole;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    REASON_REPLY_REJECTED, REASON_SESSION_FAILED,
+};
 use std::path::Path;
 
 /// Attempt number of the first job of a label; a repair job is attempt two.
@@ -29,8 +28,8 @@ pub fn judge(
     match outcome {
         AgentOutcome::Cancelled => AgentVerdict::Cancelled,
         AgentOutcome::Failed => failure(REASON_SESSION_FAILED, reason),
-        AgentOutcome::Timeout => failure(REASON_SESSION_TIMED_OUT, reason),
-        AgentOutcome::RateLimited => failure(REASON_SESSION_RATE_LIMITED, reason),
+        AgentOutcome::Timeout => failure("session timed out", reason),
+        AgentOutcome::RateLimited => failure("session rate limited", reason),
         AgentOutcome::Completed => match read_reply(reply_dir, role, declared_outputs) {
             Ok(envelope) => AgentVerdict::Accepted(envelope),
             Err(error) if attempt > FIRST_ATTEMPT => {

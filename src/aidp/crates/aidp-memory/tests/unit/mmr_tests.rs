@@ -1,5 +1,6 @@
 use super::*;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
+use crate::models::enums::via::Via;
 
 fn hit(id: &str, score: f64, text: &str) -> Hit {
     Hit {
@@ -11,7 +12,7 @@ fn hit(id: &str, score: f64, text: &str) -> Hit {
         title: String::new(),
         score,
         text: text.into(),
-        via: "bm25".into(),
+        via: Via::Bm25,
     }
 }
 

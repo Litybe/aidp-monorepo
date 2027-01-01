@@ -1,4 +1,4 @@
-use crate::models::enums::{Domain, Route};
+use crate::models::enums::{domain::Domain, route::Route};
 
 /// The knowledge domains and the kind of work of a group of agent types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

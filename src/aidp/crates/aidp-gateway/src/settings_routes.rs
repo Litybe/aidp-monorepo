@@ -3,44 +3,45 @@
 //! is written (temporary file, then rename); the dispatcher rereads both files on every tick, so
 //! no restart is ever needed.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::budget_settings::BudgetSettings;
-use crate::models::constants::http_status::STATUS_OK;
-use crate::models::constants::settings::{
-    AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
-    CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
-    EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
-    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_STORED,
-    KEY_SYSTEM, KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
-    MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
-    MESSAGE_NEGATIVE, MESSAGE_NOT_WHOLE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY,
-    REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT,
-    SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS,
-    TEMP_SUFFIX, TRACK_NAMES,
-};
-use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
+use crate::models::enums::SettingsSection;
 use crate::models::models_settings::ModelsSettings;
-use crate::models::setting_issue::SettingIssue;
-use crate::provider_config_file::read_text;
 use crate::settings_yaml::{apply_to_value, patch_leaves, replace_section, LeafEdit};
-use crate::sync::lock;
 use aidp_core::model_policy::{load_policy, ModelPolicy};
+use aidp_core::models::agents_settings::{is_folder_name, is_model_name};
 use aidp_core::models::enums::ModelTier;
 use aidp_core::models::system_settings::SystemSettings;
 use aidp_core::settings::{Limit, LIMITS};
+use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::models::constants::settings::{
+    AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CRITERIA_LIST_KEYS,
+    CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SETTINGS_CHANGED, KEY_DEFAULTS, KEY_MATCH, KEY_MAX,
+    KEY_MIN, KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE,
+    KEY_SYSTEM, KEY_TRACK, MAX_PERCENT, MEMORY_OVERLAP_FIELD, MESSAGE_FOLDER_NAME,
+    MESSAGE_MODEL_NAME, MESSAGE_NEGATIVE, MESSAGE_RATIO, REPO_KEYS, ROUTING_SECTIONS,
+    SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION,
+    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TRACK_NAMES,
+};
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, field_kind::FieldKind, settings_failure::SettingsFailure,
+};
+use aidp_gateway_base::models::setting_issue::SettingIssue;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_gateway_sessions::provider_config_file::read_text;
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
+use aidp_tickets::models::rule::Rule;
 use aidp_tickets::models::token_amount::TokenAmount;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::night_mode::parse_hhmm;
-use aidp_tickets::routing::{summary_regex_error, Rule};
+use aidp_tickets::routing::summary_regex_error;
+use aidp_util::json_merge::merge_json;
+use aidp_util::names::{CONFIG_YAML_FILE as CONFIG_FILE, ROUTING_FILE};
 use serde_json::{json, Map, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tiny_http::Method;
-
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 type Outcome = Result<(Value, bool), SettingsFailure>;
 
@@ -48,22 +49,21 @@ fn failure(status: ApiStatus, message: impl ToString) -> SettingsFailure {
     SettingsFailure::Api(status, message.to_string())
 }
 
-fn issue(path: impl Into<String>, message: impl Into<String>) -> SettingIssue {
-    SettingIssue::new(path, message)
+/// The route names as a sentence lists them: "code, art, ... or audio".
+fn route_names() -> String {
+    let [first @ .., last] = BudgetRoute::ALL.map(BudgetRoute::as_str);
+    format!("{} or {last}", first.join(", "))
 }
 
 /// Answers `/api/settings/<section>`; `None` for any other route.
 pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let [SETTINGS_SEGMENT, name] = segments.as_slice() else {
         return None;
     };
     let section = SettingsSection::parse(name)?;
-    let vault = app.vault_root.as_path();
+    let vault = app.vault_root.as_deref();
     let outcome = match method {
         Method::Get => read(vault, section).map(|value| (value, false)),
         Method::Put => write(vault, section, body),
@@ -74,7 +74,7 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
             if changed {
                 app.bus.emit(
                     EVENT_SETTINGS_CHANGED,
-                    json!({ EVENT_SECTION_KEY: section.as_str() }),
+                    json!({ "section": section.as_str() }),
                 );
                 if section == SettingsSection::System {
                     // A raised session ceiling starts the launches it now admits.
@@ -87,37 +87,59 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
     })
 }
 
-fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure> {
-    ensure_vault(vault)?;
+fn read(vault: Option<&Path>, section: SettingsSection) -> Result<Value, SettingsFailure> {
+    let vault = ensure_vault(vault)?;
     match section {
         SettingsSection::Routing => {
-            ensure_readable(&todo_file(vault, ROUTING_FILE), "")?;
+            ensure_routing_readable(&todo_file(vault, ROUTING_FILE)?)?;
             Ok(routing_value(&config::load_routing(vault)))
         }
         SettingsSection::Budget => {
-            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE)?)?;
             to_json(&BudgetSettings::from(&config::load(vault)))
         }
         SettingsSection::System => {
-            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE)?)?;
             system_reply(vault)
         }
         SettingsSection::Models => {
-            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE)?)?;
             to_json(&ModelsSettings::new(load_policy(&todo_file(
                 vault,
                 CONFIG_FILE,
-            ))))
+            )?)))
         }
     }
 }
 
-fn ensure_readable(file: &Path, fallback: &str) -> Result<(), SettingsFailure> {
-    let text = read_text(file, fallback)?;
-    parse_document(file, &text).map(|_| ())
+/// The whole file must load as a [`Routing`]: the tolerant loader drops what it cannot read,
+/// so a later write would erase it.
+fn ensure_routing_readable(file: &Path) -> Result<(), SettingsFailure> {
+    let text = read_text(file, "")?;
+    let mut document = parse_document(file, &text)?;
+    if let Some(mapping) = document.as_mapping_mut() {
+        mapping.retain(|_, value| !value.is_null());
+    }
+    let refused = |detail: String| {
+        failure(
+            ApiStatus::Conflict,
+            format!("{ROUTING_FILE} cannot be edited: {detail}"),
+        )
+    };
+    let routing: Routing =
+        serde_yaml::from_value(document).map_err(|error| refused(error.to_string()))?;
+    let bad_regex = routing
+        .rules
+        .iter()
+        .filter_map(|rule| rule.r#match.summary_regex.as_deref())
+        .find_map(summary_regex_error);
+    match bad_regex {
+        Some(detail) => Err(refused(detail)),
+        None => Ok(()),
+    }
 }
 
-/// [`ensure_readable`], and the document must deserialize into a [`Config`].
+/// The document must deserialize into a [`Config`].
 fn ensure_config_readable(file: &Path) -> Result<(), SettingsFailure> {
     let text = read_text(file, config::default_yaml())?;
     let document = parse_document(file, &text)?;
@@ -131,8 +153,8 @@ fn ensure_config_readable(file: &Path) -> Result<(), SettingsFailure> {
         })
 }
 
-fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
-    ensure_vault(vault)?;
+fn write(vault: Option<&Path>, section: SettingsSection, body: &Value) -> Outcome {
+    let vault = ensure_vault(vault)?;
     let (mut reply, changed) = match section {
         SettingsSection::Routing => write_routing(vault, body)?,
         SettingsSection::Budget => write_budget(vault, body)?,
@@ -143,16 +165,13 @@ fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
         object
             .entry(KEY_RELOAD_REQUIRED.to_string())
             .or_insert(Value::Bool(false));
-        object.insert(KEY_CHANGED.to_string(), Value::Bool(changed));
+        object.insert("changed".to_string(), Value::Bool(changed));
     }
     Ok((reply, changed))
 }
 
-fn ensure_vault(vault: &Path) -> Result<(), SettingsFailure> {
-    if vault.as_os_str().is_empty() {
-        return Err(failure(ApiStatus::Config, "no vault configured"));
-    }
-    Ok(())
+fn ensure_vault(vault: Option<&Path>) -> Result<&Path, SettingsFailure> {
+    vault.ok_or_else(|| failure(ApiStatus::Config, NO_VAULT_MESSAGE))
 }
 
 fn to_json(value: &impl serde::Serialize) -> Result<Value, SettingsFailure> {
@@ -179,10 +198,10 @@ fn routing_value(routing: &Routing) -> Value {
         .unwrap_or_else(|_| Value::Object(Map::new()))
 }
 
-fn todo_file(vault: &Path, name: &str) -> PathBuf {
-    aidp_tickets::state_access::state_dir(vault)
-        .unwrap_or_default()
-        .join(name)
+fn todo_file(vault: &Path, name: &str) -> Result<PathBuf, SettingsFailure> {
+    let directory = aidp_tickets::state_access::state_dir(vault)
+        .map_err(|error| failure(ApiStatus::Internal, format!("{error:#}")))?;
+    Ok(directory.join(name))
 }
 
 fn parse_document(file: &Path, text: &str) -> Result<serde_yaml::Value, SettingsFailure> {
@@ -211,20 +230,7 @@ fn persist(file: &Path, text: &str) -> Result<(), SettingsFailure> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
-    let mut temporary = file.as_os_str().to_owned();
-    temporary.push(format!(".{TEMP_SUFFIX}"));
-    let temporary = PathBuf::from(temporary);
-    let written = std::fs::File::create(&temporary)
-        .and_then(|mut handle| {
-            handle.write_all(text.as_bytes())?;
-            handle.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, file));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(io(error));
-    }
-    Ok(())
+    aidp_util::fs::write_atomic(file, text.as_bytes()).map_err(io)
 }
 
 /// The patched text when it parses back to `expected`, else `expected` serialized whole.
@@ -248,8 +254,8 @@ fn write_budget(vault: &Path, body: &Value) -> Outcome {
     if !issues.is_empty() {
         return Err(SettingsFailure::Issues(issues));
     }
-    let file = todo_file(vault, CONFIG_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let file = todo_file(vault, CONFIG_FILE)?;
+    let _guard = config::lock_updates();
     let text = read_text(&file, config::default_yaml())?;
     let original = parse_document(&file, &text)?;
     let mut document = original.clone();
@@ -286,7 +292,7 @@ fn walk_budget(
     issues: &mut Vec<SettingIssue>,
 ) {
     let Some(object) = value.as_object() else {
-        issues.push(issue(prefix.join("."), "must be an object"));
+        issues.push(SettingIssue::new(prefix.join("."), "must be an object"));
         return;
     };
     for (key, child) in object {
@@ -309,12 +315,12 @@ fn walk_budget(
                     path: prefix.clone(),
                     value: checked,
                 }),
-                Err(message) => issues.push(issue(field.dotted(), message)),
+                Err(message) => issues.push(SettingIssue::new(field.dotted(), message)),
             }
         } else if BUDGET_FIELDS.iter().any(|field| is_parent(field.path)) {
             walk_budget(prefix, child, edits, issues);
         } else {
-            issues.push(issue(prefix.join("."), "unknown setting"));
+            issues.push(SettingIssue::new(prefix.join("."), "unknown setting"));
         }
         prefix.pop();
     }
@@ -412,7 +418,7 @@ fn blank(value: &Value) -> bool {
 
 fn normalize_defaults(value: &Value, issues: &mut Vec<SettingIssue>) -> Value {
     let Some(object) = value.as_object() else {
-        issues.push(issue(KEY_DEFAULTS, "must be an object"));
+        issues.push(SettingIssue::new(KEY_DEFAULTS, "must be an object"));
         return Value::Null;
     };
     let mut result = Map::new();
@@ -422,9 +428,12 @@ fn normalize_defaults(value: &Value, issues: &mut Vec<SettingIssue>) -> Value {
             continue;
         }
         if !DEFAULTS_KEYS.contains(&key.as_str()) {
-            issues.push(issue(path, "unknown setting"));
+            issues.push(SettingIssue::new(path, "unknown setting"));
         } else if serde_json::from_value::<Track>(child.clone()).is_err() {
-            issues.push(issue(path, format!("must be one of {TRACK_NAMES}")));
+            issues.push(SettingIssue::new(
+                path,
+                format!("must be one of {TRACK_NAMES}"),
+            ));
         } else {
             result.insert(key.clone(), child.clone());
         }
@@ -435,18 +444,21 @@ fn normalize_defaults(value: &Value, issues: &mut Vec<SettingIssue>) -> Value {
 fn normalize_rule(index: usize, entry: &Value, issues: &mut Vec<SettingIssue>) -> Option<Value> {
     let prefix = format!("{KEY_RULES}[{index}]");
     let Some(object) = entry.as_object() else {
-        issues.push(issue(prefix, "must be an object"));
+        issues.push(SettingIssue::new(prefix, "must be an object"));
         return None;
     };
     let before = issues.len();
     for key in object.keys() {
         if ![KEY_MATCH, KEY_SERVICE, KEY_ROUTE].contains(&key.as_str()) {
-            issues.push(issue(format!("{prefix}.{key}"), "unknown setting"));
+            issues.push(SettingIssue::new(
+                format!("{prefix}.{key}"),
+                "unknown setting",
+            ));
         }
     }
     let service = match (object.get(KEY_SERVICE), object.get(KEY_ROUTE)) {
         (Some(_), Some(_)) => {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{prefix}.{KEY_ROUTE}"),
                 "give either service or route, not both",
             ));
@@ -454,7 +466,7 @@ fn normalize_rule(index: usize, entry: &Value, issues: &mut Vec<SettingIssue>) -
         }
         (Some(name), None) | (None, Some(name)) if !blank(name) => name.as_str().map(str::trim),
         _ => {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{prefix}.{KEY_SERVICE}"),
                 "must name a route target",
             ));
@@ -469,7 +481,7 @@ fn normalize_rule(index: usize, entry: &Value, issues: &mut Vec<SettingIssue>) -
     match rule {
         Ok(rule) => serde_json::to_value(rule).ok().map(strip_nulls),
         Err(error) => {
-            issues.push(issue(prefix, error.to_string()));
+            issues.push(SettingIssue::new(prefix, error.to_string()));
             None
         }
     }
@@ -482,7 +494,7 @@ fn normalize_criteria(
 ) -> Value {
     let path = format!("{prefix}.{KEY_MATCH}");
     let Some(object) = value.and_then(Value::as_object) else {
-        issues.push(issue(path, "must be an object"));
+        issues.push(SettingIssue::new(path, "must be an object"));
         return Value::Null;
     };
     let mut result = Map::new();
@@ -497,13 +509,13 @@ fn normalize_criteria(
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
             {
-                Some(text) if key == CRITERIA_REGEX_KEY && summary_regex_error(text).is_some() => {
-                    issues.push(issue(here, "not a valid regular expression"));
+                Some(text) if key == "summary_regex" && summary_regex_error(text).is_some() => {
+                    issues.push(SettingIssue::new(here, "not a valid regular expression"));
                 }
                 Some(text) => {
                     result.insert(key.clone(), Value::String(text.to_string()));
                 }
-                None => issues.push(issue(here, "must be a non-empty text")),
+                None => issues.push(SettingIssue::new(here, "must be a non-empty text")),
             }
         } else if CRITERIA_LIST_KEYS.contains(&key.as_str()) {
             match string_list(child) {
@@ -511,14 +523,17 @@ fn normalize_criteria(
                     let trimmed: Vec<Value> = items.iter().map(|item| json!(item.trim())).collect();
                     result.insert(key.clone(), Value::Array(trimmed));
                 }
-                _ => issues.push(issue(here, "must be a non-empty list of non-empty texts")),
+                _ => issues.push(SettingIssue::new(
+                    here,
+                    "must be a non-empty list of non-empty texts",
+                )),
             }
         } else {
-            issues.push(issue(here, "unknown criterion"));
+            issues.push(SettingIssue::new(here, "unknown criterion"));
         }
     }
     if result.is_empty() && !issues.iter().any(|known| known.path.starts_with(&path)) {
-        issues.push(issue(path, "must set at least one criterion"));
+        issues.push(SettingIssue::new(path, "must set at least one criterion"));
     }
     Value::Object(result)
 }
@@ -526,7 +541,7 @@ fn normalize_criteria(
 fn normalize_repo(name: &str, entry: &Value, issues: &mut Vec<SettingIssue>) -> Option<Value> {
     let prefix = format!("{KEY_REPOS}.{name}");
     let Some(object) = entry.as_object() else {
-        issues.push(issue(prefix, "must be an object"));
+        issues.push(SettingIssue::new(prefix, "must be an object"));
         return None;
     };
     let before = issues.len();
@@ -537,22 +552,28 @@ fn normalize_repo(name: &str, entry: &Value, issues: &mut Vec<SettingIssue>) -> 
             continue;
         }
         if !REPO_KEYS.contains(&key.as_str()) {
-            issues.push(issue(path, "unknown setting"));
+            issues.push(SettingIssue::new(path, "unknown setting"));
         } else if key == KEY_TRACK {
             if serde_json::from_value::<Track>(child.clone()).is_ok() {
                 result.insert(key.clone(), child.clone());
             } else {
-                issues.push(issue(path, format!("must be one of {TRACK_NAMES}")));
+                issues.push(SettingIssue::new(
+                    path,
+                    format!("must be one of {TRACK_NAMES}"),
+                ));
             }
         } else if key == KEY_ROUTE {
             match child.as_str().and_then(BudgetRoute::parse) {
                 Some(route) => {
                     result.insert(key.clone(), json!(route.as_str()));
                 }
-                None => issues.push(issue(path, "must be code, art, map, doc or audio")),
+                None => issues.push(SettingIssue::new(
+                    path,
+                    format!("must be {}", route_names()),
+                )),
             }
         } else if blank(child) {
-            issues.push(issue(path, "must be a non-empty text"));
+            issues.push(SettingIssue::new(path, "must be a non-empty text"));
         } else if let Some(text) = child.as_str() {
             result.insert(key.clone(), json!(text.trim()));
         }
@@ -570,11 +591,14 @@ fn normalize_repo(name: &str, entry: &Value, issues: &mut Vec<SettingIssue>) -> 
 fn normalize_routing(body: &Value) -> Result<Vec<(&'static str, Value)>, Vec<SettingIssue>> {
     let mut issues = Vec::new();
     let Some(object) = body.as_object() else {
-        return Err(vec![issue("", "the body must be a JSON object")]);
+        return Err(vec![SettingIssue::new(
+            "",
+            "the body must be a JSON object",
+        )]);
     };
     for key in object.keys() {
         if !ROUTING_SECTIONS.contains(&key.as_str()) {
-            issues.push(issue(key.clone(), "unknown section"));
+            issues.push(SettingIssue::new(key.clone(), "unknown section"));
         }
     }
     let mut sections = Vec::new();
@@ -591,7 +615,7 @@ fn normalize_routing(body: &Value) -> Result<Vec<(&'static str, Value)>, Vec<Set
                     .collect();
                 sections.push((KEY_RULES, Value::Array(rules)));
             }
-            None => issues.push(issue(KEY_RULES, "must be a list")),
+            None => issues.push(SettingIssue::new(KEY_RULES, "must be a list")),
         }
     }
     if let Some(value) = object.get(KEY_REPOS) {
@@ -600,7 +624,7 @@ fn normalize_routing(body: &Value) -> Result<Vec<(&'static str, Value)>, Vec<Set
                 let mut repos = Map::new();
                 for (name, entry) in entries {
                     if name.trim().is_empty() {
-                        issues.push(issue(KEY_REPOS, "a route target needs a name"));
+                        issues.push(SettingIssue::new(KEY_REPOS, "a route target needs a name"));
                     } else if let Some(normalized) = normalize_repo(name.trim(), entry, &mut issues)
                     {
                         repos.insert(name.trim().to_string(), normalized);
@@ -608,7 +632,7 @@ fn normalize_routing(body: &Value) -> Result<Vec<(&'static str, Value)>, Vec<Set
                 }
                 sections.push((KEY_REPOS, Value::Object(repos)));
             }
-            None => issues.push(issue(KEY_REPOS, "must be an object")),
+            None => issues.push(SettingIssue::new(KEY_REPOS, "must be an object")),
         }
     }
     if issues.is_empty() {
@@ -645,8 +669,9 @@ fn rewrite_sections(
 
 fn write_routing(vault: &Path, body: &Value) -> Outcome {
     let sections = normalize_routing(body).map_err(SettingsFailure::Issues)?;
-    let file = todo_file(vault, ROUTING_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let file = todo_file(vault, ROUTING_FILE)?;
+    let _guard = config::lock_updates();
+    ensure_routing_readable(&file)?;
     let current = routing_value(&config::load_routing(vault));
     let mut changes = Vec::new();
     for (key, normalized) in sections {
@@ -670,13 +695,13 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
         .as_object()
         .filter(|object| object.contains_key(KEY_MODELS))
     else {
-        return Err(vec![issue(
+        return Err(vec![SettingIssue::new(
             KEY_MODELS,
             "the body must be an object with a models key",
         )]);
     };
     for key in object.keys().filter(|key| key.as_str() != KEY_MODELS) {
-        issues.push(issue(key.clone(), "unknown setting"));
+        issues.push(SettingIssue::new(key.clone(), "unknown setting"));
     }
     let routes = &object[KEY_MODELS];
     if routes.is_null() {
@@ -687,20 +712,20 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
         };
     }
     let Some(routes) = routes.as_object() else {
-        issues.push(issue(KEY_MODELS, "must be an object of routes"));
+        issues.push(SettingIssue::new(KEY_MODELS, "must be an object of routes"));
         return Err(issues);
     };
     for (route, stages) in routes {
         let route_path = format!("{KEY_MODELS}.{route}");
         let Some(known) = BudgetRoute::parse(route) else {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 route_path,
-                "unknown route, expected code, art, map, doc or audio",
+                format!("unknown route, expected {}", route_names()),
             ));
             continue;
         };
         let Some(stages) = stages.as_object() else {
-            issues.push(issue(route_path, "must be an object of stages"));
+            issues.push(SettingIssue::new(route_path, "must be an object of stages"));
             continue;
         };
         for (stage, tier) in stages {
@@ -710,7 +735,7 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
             if !valid_stage {
-                issues.push(issue(path, "not a stage id"));
+                issues.push(SettingIssue::new(path, "not a stage id"));
                 continue;
             }
             match serde_json::from_value::<ModelTier>(tier.clone()) {
@@ -720,7 +745,10 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
                         .or_default()
                         .insert(stage.clone(), tier);
                 }
-                Err(_) => issues.push(issue(path, "must be low, medium, high or fabulous")),
+                Err(_) => issues.push(SettingIssue::new(
+                    path,
+                    "must be low, medium, high or fabulous",
+                )),
             }
         }
     }
@@ -733,9 +761,9 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
 
 fn write_models(vault: &Path, body: &Value) -> Outcome {
     let policy = normalize_models(body).map_err(SettingsFailure::Issues)?;
-    let file = todo_file(vault, CONFIG_FILE);
-    let _guard = lock(&WRITE_LOCK);
-    let changed = load_policy(&todo_file(vault, CONFIG_FILE)) != policy;
+    let file = todo_file(vault, CONFIG_FILE)?;
+    let _guard = config::lock_updates();
+    let changed = load_policy(&todo_file(vault, CONFIG_FILE)?) != policy;
     if changed {
         let value = (!policy.is_empty())
             .then(|| serde_yaml::to_value(&policy))
@@ -747,7 +775,7 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
         to_json(&ModelsSettings::new(load_policy(&todo_file(
             vault,
             CONFIG_FILE,
-        ))))?,
+        )?)))?,
         changed,
     ))
 }
@@ -757,10 +785,10 @@ fn system_reply(vault: &Path) -> Result<Value, SettingsFailure> {
     let stored = config::load(vault).system();
     Ok(json!({
         KEY_SYSTEM: to_json(&stored.effective())?,
-        KEY_STORED: to_json(&stored)?,
+        "stored": to_json(&stored)?,
         KEY_DEFAULTS: to_json(&SystemSettings::default())?,
-        KEY_LIMITS: limits_json(),
-        KEY_UNKNOWN: config::unknown_system_settings(vault),
+        "limits": limits_json(),
+        "unknown": config::unknown_system_settings(vault),
     }))
 }
 
@@ -807,7 +835,7 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
                     .as_f64()
                     .is_some_and(|value| value >= 0.0 && value <= bound.max as f64);
             if fraction {
-                issues.push(issue(path, MESSAGE_NOT_WHOLE));
+                issues.push(SettingIssue::new(path, "must be a whole number"));
                 continue;
             }
         }
@@ -833,14 +861,17 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
                 Limit::Whole(bound) => bound.min.to_string(),
                 Limit::Real { min, .. } => min.to_string(),
             };
-            issues.push(issue(path.clone(), format!("{MESSAGE_BELOW_MIN} {min}")));
+            issues.push(SettingIssue::new(
+                path.clone(),
+                format!("must be at least {min}"),
+            ));
         }
         if above {
             let max = match entry.limit {
                 Limit::Whole(bound) => bound.max.to_string(),
                 Limit::Real { max, .. } => max.to_string(),
             };
-            issues.push(issue(path, format!("{MESSAGE_ABOVE_MAX} {max}")));
+            issues.push(SettingIssue::new(path, format!("must be at most {max}")));
         }
     }
 }
@@ -858,29 +889,13 @@ fn unknown_system_keys(
     for (key, child) in received {
         prefix.push(key.clone());
         match current.get(key) {
-            None => issues.push(issue(prefix.join("."), "unknown setting")),
+            None => issues.push(SettingIssue::new(prefix.join("."), "unknown setting")),
             Some(known) if known.is_object() && !child.is_object() => {
-                issues.push(issue(prefix.join("."), "must be an object"));
+                issues.push(SettingIssue::new(prefix.join("."), "must be an object"));
             }
             Some(known) => unknown_system_keys(prefix, child, known, issues),
         }
         prefix.pop();
-    }
-}
-
-fn merge_json(target: &mut Value, patch: &Value) {
-    match (target, patch) {
-        (Value::Object(target), Value::Object(patch)) => {
-            for (key, child) in patch {
-                match target.get_mut(key) {
-                    Some(slot) => merge_json(slot, child),
-                    None => {
-                        target.insert(key.clone(), child.clone());
-                    }
-                }
-            }
-        }
-        (slot, patch) => *slot = patch.clone(),
     }
 }
 
@@ -894,20 +909,10 @@ fn walk_numbers(prefix: &mut Vec<String>, value: &Value, issues: &mut Vec<Settin
             }
         }
         Value::Number(number) if number.as_f64().is_none_or(|n| !n.is_finite() || n < 0.0) => {
-            issues.push(issue(prefix.join("."), MESSAGE_NEGATIVE));
+            issues.push(SettingIssue::new(prefix.join("."), MESSAGE_NEGATIVE));
         }
         _ => {}
     }
-}
-
-fn is_model_name(name: &str) -> bool {
-    !name.trim().is_empty()
-        && !name.starts_with('-')
-        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
-fn is_folder_name(name: &str) -> bool {
-    is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
 /// Value rules of a `system` patch; `programs` may only be echoed unchanged, raw or effective.
@@ -929,9 +934,9 @@ fn validate_system_values(
                     == Some(value)
             };
             if !echoed(current) && !echoed(effective) {
-                issues.push(issue(
+                issues.push(SettingIssue::new(
                     format!("{SYSTEM_READ_ONLY_SECTION}.{key}"),
-                    MESSAGE_READ_ONLY,
+                    "read-only over HTTP: edit config.yaml",
                 ));
             }
         }
@@ -944,7 +949,7 @@ fn validate_system_values(
             .try_fold(patch, |node, key| node.get(key))
             .and_then(Value::as_f64);
         if found.is_some_and(|ratio| !(0.0..=1.0).contains(&ratio)) {
-            issues.push(issue(path, MESSAGE_RATIO));
+            issues.push(SettingIssue::new(path, MESSAGE_RATIO));
         }
     }
     let Some(agents) = patch.get(SECTION_AGENTS) else {
@@ -956,7 +961,7 @@ fn validate_system_values(
             .and_then(Value::as_str)
             .is_some_and(|name| !is_model_name(name))
         {
-            issues.push(issue(
+            issues.push(SettingIssue::new(
                 format!("{SECTION_AGENTS}.{field}"),
                 MESSAGE_MODEL_NAME,
             ));
@@ -967,7 +972,7 @@ fn validate_system_values(
         .and_then(Value::as_str)
         .is_some_and(|name| !is_folder_name(name))
     {
-        issues.push(issue(
+        issues.push(SettingIssue::new(
             format!("{SECTION_AGENTS}.{AGENT_EMBEDDING_FIELD}"),
             MESSAGE_FOLDER_NAME,
         ));
@@ -984,7 +989,7 @@ fn normalize_system(
         .and_then(|object| object.get(KEY_SYSTEM))
         .filter(|patch| patch.is_object())
     else {
-        return Err(vec![issue(
+        return Err(vec![SettingIssue::new(
             KEY_SYSTEM,
             "the body must be an object with a system object",
         )]);
@@ -994,7 +999,7 @@ fn normalize_system(
         .into_iter()
         .flat_map(|object| object.keys())
         .filter(|key| key.as_str() != KEY_SYSTEM)
-        .map(|key| issue(key.clone(), "unknown setting"))
+        .map(|key| SettingIssue::new(key.clone(), "unknown setting"))
         .collect();
     unknown_system_keys(&mut vec![], patch, current, &mut issues);
     if issues.is_empty() {
@@ -1010,25 +1015,25 @@ fn normalize_system(
     let mut merged = current.clone();
     merge_json(&mut merged, &writable);
     let settings = serde_json::from_value::<SystemSettings>(merged)
-        .map_err(|error| vec![issue(KEY_SYSTEM, error.to_string())])?;
+        .map_err(|error| vec![SettingIssue::new(KEY_SYSTEM, error.to_string())])?;
     let touched = patch.get(SECTION_MEMORY).is_some_and(|memory| {
-        memory.get(MEMORY_CHUNK_FIELD).is_some() || memory.get(MEMORY_OVERLAP_FIELD).is_some()
+        memory.get("markdown_max_chars").is_some() || memory.get(MEMORY_OVERLAP_FIELD).is_some()
     });
     if touched
         && settings.memory.markdown_overlap_chars as u64
             >= settings.memory.markdown_max_chars() as u64
     {
-        return Err(vec![issue(
+        return Err(vec![SettingIssue::new(
             format!("{SECTION_MEMORY}.{MEMORY_OVERLAP_FIELD}"),
-            MESSAGE_OVERLAP,
+            "must be smaller than markdown_max_chars",
         )]);
     }
     Ok(settings)
 }
 
 fn write_system(vault: &Path, body: &Value) -> Outcome {
-    let file = todo_file(vault, CONFIG_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let file = todo_file(vault, CONFIG_FILE)?;
+    let _guard = config::lock_updates();
     ensure_config_readable(&file)?;
     let before = config::load(vault).system();
     let before_json = to_json(&before)?;

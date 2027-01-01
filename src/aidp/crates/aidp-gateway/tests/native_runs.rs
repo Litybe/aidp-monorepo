@@ -6,28 +6,33 @@ pub mod fake_provider;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 use aidp_agents::{
-    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentProvider, Capabilities, ProvidersConfig,
 };
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::escalation::Escalation;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::registry::AlwaysAllow;
-use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
-use aidp_gateway::models::enums::{PermissionMode, RunMachineEvent, SessionStatus};
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::LocalLock;
-use aidp_gateway::native_runs::state::RunStore;
-use aidp_gateway::native_runs::{http_routes, NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
+use aidp_gateway_runs::models::enums::RunMachineEvent;
+use aidp_gateway_runs::native_runs::state::RunStore;
+use aidp_gateway_runs::native_runs::{http_routes, NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use fake_provider::{Behaviour, Call, Refusal, ScriptedProvider, BLOCKING_SIGNAL, PROVIDER_ID};
 use serde_json::Value;
 use tiny_http::Method;
@@ -89,7 +94,6 @@ const KEEP_FILE: &str = "allowed/keep.txt";
 const KEEP_CONTENTS: &str = "keep
 ";
 const SETTLE: Duration = Duration::from_secs(45);
-const POLL: Duration = Duration::from_millis(20);
 const RUN_POLL: Duration = Duration::from_millis(10);
 const APPROVE_PATH_PREFIX: &str = "/api/runs/";
 const OK_STATUS: u16 = 200;
@@ -145,8 +149,10 @@ fn client_request_id_reuses_one_run_concurrently_after_restart_and_completion() 
     different.autonomous = true;
     let error = restarted.manager.start(different).unwrap_err();
     assert_eq!(
-        aidp_gateway::models::ApiError::from(&error).status.status(),
-        aidp_gateway::models::enums::ApiStatus::Conflict.status()
+        aidp_gateway_base::models::api_error::ApiError::from(&error)
+            .status
+            .status(),
+        aidp_gateway_base::models::enums::api_status::ApiStatus::Conflict.status()
     );
     assert_eq!(restarted.manager.list().len(), 1);
 }
@@ -219,20 +225,24 @@ fn dev_exemple_template() -> PathBuf {
     aidp_testkit::fixtures::template(DEV_EXEMPLE_TEMPLATE_ID)
 }
 
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SETTLE;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
-}
-
 fn build_stack(
     state_dir: &Path,
     bus: &Arc<Bus>,
     projects: &Arc<Projects>,
     provider: &Arc<SpyProvider>,
     git: Arc<FakeGit>,
+) -> Stack {
+    let lock = Arc::new(LocalLock::default());
+    build_stack_with_lock(state_dir, bus, projects, provider, git, lock)
+}
+
+fn build_stack_with_lock(
+    state_dir: &Path,
+    bus: &Arc<Bus>,
+    projects: &Arc<Projects>,
+    provider: &Arc<SpyProvider>,
+    git: Arc<FakeGit>,
+    lock: Arc<dyn WorkspaceLock>,
 ) -> Stack {
     let runner: Arc<dyn ProcessRunner> = git.clone();
     let sessions =
@@ -244,7 +254,7 @@ fn build_stack(
         projects.clone(),
         bus.clone(),
         Arc::new(AlwaysAllow),
-        Arc::new(LocalLock::default()),
+        lock,
         state_dir,
         None,
     )
@@ -346,12 +356,14 @@ impl Harness {
     }
 
     fn wait_for_status(&self, run_id: &str, status: RunStatus) -> NativeRunView {
-        wait_until("the run status", || self.view(run_id).status == status);
+        wait_until("the run status", SETTLE, || {
+            self.view(run_id).status == status
+        });
         self.view(run_id)
     }
 
     fn wait_for_session(&self, run_id: &str, label: &str) {
-        wait_until("a running session", || {
+        wait_until("a running session", SETTLE, || {
             self.view(run_id).stage(label).is_some_and(|row| {
                 row.status == NativeStageStatus::Running && !row.session_ids.is_empty()
             })
@@ -405,12 +417,12 @@ fn state_keys(state: &Value) -> BTreeSet<String> {
 
 fn workflow_state(harness: &Harness) -> Value {
     let vault = aidp_core::vault::resolve_global();
-    let ports = aidp_core::run::RunPorts {
+    let ports = aidp_core::models::run_state::RunPorts {
         clock: &aidp_core::clock::SystemClock,
         ids: &aidp_core::id::SystemIdGen,
         git: harness.git.as_ref(),
         prices: &aidp_core::cost::PriceTable::from_env_or_embedded(),
-        usage: &aidp_core::usage_reader::NoUsage,
+        usage: &aidp_core::models::no_usage::NoUsage,
         runner: harness.git.as_ref(),
     };
     let state = aidp_core::run::init_with(
@@ -719,7 +731,7 @@ fn shutdown_joins_gated_executors_and_preserves_restart_state() {
     assert_eq!(harness.stack.manager.resume_all(), 0);
     let restarted = harness.restarted_stack();
     assert_eq!(restarted.manager.resume_all(), 1);
-    wait_until(GATE_STAGE, || {
+    wait_until(GATE_STAGE, SETTLE, || {
         restarted.manager.get(&run_id).unwrap().status == RunStatus::WaitingGate
     });
     restarted.manager.approve(&run_id, GATE_STAGE).unwrap();
@@ -786,7 +798,7 @@ fn ac6_cancel_stops_every_session_and_marks_the_run_cancelled() {
     assert_eq!(harness.provider.count(GATE_STAGE), 0);
     let session_ids = view.session_ids();
     assert!(!session_ids.is_empty());
-    wait_until("the sessions to stop", || {
+    wait_until("the sessions to stop", SETTLE, || {
         session_ids.iter().all(|id| {
             harness
                 .stack
@@ -1153,7 +1165,7 @@ fn permissions_explicit_refusal_never_relaunches_with_fallback() {
         .reason
         .as_deref()
         .unwrap_or_default()
-        .contains(aidp_gateway::models::constants::native_permissions::REFUSED_OVERRIDE));
+        .contains(aidp_gateway_runs::models::constants::native_permissions::REFUSED_OVERRIDE));
 }
 
 #[test]
@@ -1163,8 +1175,8 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
     request.model = Some(MODEL_OVERRIDE.to_string());
     request.effort = Some(EFFORT_OVERRIDE.to_string());
     request.permission_mode = Some(PermissionMode::Default.as_wire_str().to_string());
-    request.strict_mcp_config = Some(true);
-    request.mcp_servers = Some(Vec::new());
+    request.limits.strict_mcp_config = Some(true);
+    request.limits.mcp_servers = Some(Vec::new());
     let run_id = harness.stack.manager.start(request).unwrap();
     let view = harness.finish(&run_id);
     assert_done(&view);
@@ -1300,7 +1312,7 @@ fn step_outputs_template() -> PathBuf {
 
 fn merged_outputs(view: &NativeRunView) -> BTreeMap<String, Value> {
     let mut outputs = BTreeMap::new();
-    aidp_gateway::flows::step_outputs::merge_stage_outputs(&mut outputs, view);
+    aidp_gateway_flows::flows::step_outputs::merge_stage_outputs(&mut outputs, view);
     outputs
 }
 
@@ -1653,7 +1665,7 @@ fn lifecycle_restart_interrupts_a_running_stage_once_then_fails_it() {
     harness.wait_for_session(&run_id, FINISH_STAGE);
     let first = harness.restarted_stack();
     assert_eq!(first.manager.resume_all(), 1);
-    wait_until("the second launch", || {
+    wait_until("the second launch", SETTLE, || {
         harness.provider.count(FINISH_STAGE) == SECOND_LAUNCH
     });
     let second = harness.restarted_stack();
@@ -1826,7 +1838,7 @@ fn a_sibling_failing_beside_a_running_stage_pauses_the_run_without_failing_it() 
 }
 
 #[test]
-fn cancelling_a_busy_paused_run_stops_the_sibling_and_a_second_cancel_ends_the_run() {
+fn cancelling_a_busy_paused_run_stops_the_sibling_and_ends_the_run() {
     let harness = plain_harness("native-parallel-cancel", |call| match call.label.as_str() {
         LEFT_STAGE if call.nth == FIRST_LAUNCH => Behaviour::raw(FAILED_REPLY),
         RIGHT_STAGE => Behaviour::hang(),
@@ -1836,11 +1848,9 @@ fn cancelling_a_busy_paused_run_stops_the_sibling_and_a_second_cancel_ends_the_r
     harness.wait_for_status(&run_id, RunStatus::Paused);
     harness.stack.manager.cancel(&run_id).unwrap();
     let view = harness.finish(&run_id);
-    assert_eq!(view.status, RunStatus::Paused, "{}", describe(&view));
+    assert_eq!(view.status, RunStatus::Cancelled, "{}", describe(&view));
     assert_eq!(row_status(&view, RIGHT_STAGE), NativeStageStatus::Cancelled);
     assert_eq!(row_status(&view, LEFT_STAGE), NativeStageStatus::Failed);
-    harness.stack.manager.cancel(&run_id).unwrap();
-    assert_eq!(harness.view(&run_id).status, RunStatus::Cancelled);
     assert!(harness.stack.manager.cancel(&run_id).is_err());
 }
 
@@ -1887,4 +1897,130 @@ fn a_paused_run_with_a_pending_gate_is_approved_after_a_restart() {
     assert_eq!(harness.provider.count(DRAFT_STAGE), 1);
     assert_eq!(harness.provider.count(GATE_STAGE), 1);
     restarted.manager.shutdown();
+}
+
+#[test]
+fn a_run_finished_by_this_daemon_is_reported_as_newly_settled() {
+    let harness = dev_exemple_harness("native-settled-live");
+    let run_id = run_dev_exemple(&harness);
+
+    let found = harness.stack.manager.list_unsettled();
+
+    assert!(found.open.is_empty());
+    assert_eq!(found.newly_settled.len(), 1);
+    assert_eq!(found.newly_settled[0].run_id, run_id);
+}
+
+/// Holds the first release until the test lets it go.
+#[derive(Default)]
+struct HeldLock {
+    inner: LocalLock,
+    releasing: AtomicBool,
+    proceed: AtomicBool,
+}
+
+impl WorkspaceLock for HeldLock {
+    fn try_acquire(&self, workspace_key: &str) -> bool {
+        self.inner.try_acquire(workspace_key)
+    }
+
+    fn release(&self, workspace_key: &str) {
+        if !self.releasing.swap(true, Ordering::SeqCst) {
+            wait_until("the release to proceed", SETTLE, || {
+                self.proceed.load(Ordering::SeqCst)
+            });
+        }
+        self.inner.release(workspace_key);
+    }
+
+    fn is_busy(&self, workspace_key: &str) -> bool {
+        self.inner.is_busy(workspace_key)
+    }
+}
+
+#[test]
+fn a_cancel_received_while_the_executor_leaves_a_paused_run_still_cancels_it() {
+    let mut harness = plain_harness(LIFECYCLE_TAG, failing_draft);
+    let lock = Arc::new(HeldLock::default());
+    harness.stack = build_stack_with_lock(
+        &harness.state_dir,
+        &harness.bus,
+        &harness.projects,
+        &harness.spy,
+        harness.git.clone(),
+        lock.clone(),
+    );
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    wait_until("the executor to release the run", SETTLE, || {
+        lock.releasing.load(Ordering::SeqCst)
+    });
+    assert_eq!(harness.view(&run_id).status, RunStatus::Paused);
+
+    harness.stack.manager.cancel(&run_id).unwrap();
+    lock.proceed.store(true, Ordering::SeqCst);
+
+    assert_eq!(
+        harness
+            .wait_for_status(&run_id, RunStatus::Cancelled)
+            .status,
+        RunStatus::Cancelled
+    );
+}
+
+fn stage_output_tokens(harness: &Harness, run_id: &str, stage: &str) -> u64 {
+    let state = harness.state_json(run_id);
+    state["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["name"] == stage)
+        .and_then(|found| found["usage"]["output"].as_u64())
+        .unwrap_or_else(|| panic!("no usage for {stage}"))
+}
+
+#[test]
+fn autonomy_both_sessions_of_a_relaunched_stage_are_counted() {
+    for (tag, decide) in [
+        (
+            "native-auto-usage-once",
+            blocks_once as fn(&Call) -> Behaviour,
+        ),
+        ("native-auto-usage-twice", blocks_always),
+    ] {
+        let harness = plain_harness(tag, decide);
+        let run_id = harness.start_autonomous(&autonomy_template());
+        harness.finish(&run_id);
+        assert_eq!(harness.provider.count(ASK_STAGE), 2, "{tag}");
+        let relaunched = stage_output_tokens(&harness, &run_id, ASK_STAGE);
+
+        let single = plain_harness(&format!("{tag}-single"), |_| Behaviour::ok());
+        let single_id = single.start_autonomous(&autonomy_template());
+        assert_done(&single.finish(&single_id));
+
+        assert_eq!(
+            relaunched,
+            2 * stage_output_tokens(&single, &single_id, ASK_STAGE),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn autonomy_answers_a_blocked_plan_task_like_a_plain_stage() {
+    const BLOCKED_TASK: &str = "implementation#T1";
+    let harness = Harness::new(
+        "native-auto-task",
+        ScriptedProvider::new(Some(PLAN_JSON), |call| {
+            if call.label == BLOCKED_TASK && call.nth == 1 {
+                Behaviour::raw(BLOCKED_REPLY)
+            } else {
+                dev_exemple_behaviour(call)
+            }
+        }),
+    );
+    let run_id = harness.start_autonomous(&dev_exemple_template());
+    let view = harness.finish(&run_id);
+
+    assert_done(&view);
+    assert_eq!(harness.provider.count(BLOCKED_TASK), 2);
 }

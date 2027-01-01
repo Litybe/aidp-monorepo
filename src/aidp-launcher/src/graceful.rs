@@ -1,15 +1,11 @@
 //! Graceful stop of the daemon: `POST /api/gateway/shutdown`, then a wait on the process
 //! handle, then `TerminateProcess` only as a last resort. The decision logic is pure.
 
-use crate::process_handle::TerminateResult;
+use crate::process_handle::{ProcHandle, TerminateResult};
+use crate::send_error::SendError;
+use aidp_daemon_client::{loopback_url, SHUTDOWN_PATH, TOKEN_HEADER};
 use std::time::Duration;
 
-/// Path of the daemon's shutdown route.
-pub const SHUTDOWN_PATH: &str = "/api/gateway/shutdown";
-/// Header carrying the UI token.
-pub const TOKEN_HEADER: &str = "X-Aidp-Token";
-/// Host the request always targets: the daemon only accepts loopback callers.
-const LOOPBACK_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 80;
 /// Time given to the shutdown request itself (connect plus answer).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -50,21 +46,27 @@ pub fn build_request(
         .filter(|t| lan_access && !t.is_empty())
         .map(str::to_string);
     Some(ShutdownRequest {
-        url: format!("http://{LOOPBACK_HOST}:{port}{SHUTDOWN_PATH}"),
+        url: loopback_url(port, SHUTDOWN_PATH),
         token,
     })
 }
 
 /// Sends the request; any answer other than a success status is an error.
-pub fn send(request: &ShutdownRequest) -> Result<u16, String> {
+pub fn send(request: &ShutdownRequest) -> Result<u16, SendError> {
     let mut call = ureq::post(&request.url).timeout(REQUEST_TIMEOUT);
     if let Some(token) = &request.token {
         call = call.set(TOKEN_HEADER, token);
     }
     match call.send_string("") {
         Ok(response) => Ok(response.status()),
-        Err(ureq::Error::Status(code, _)) => Err(format!("HTTP {code}")),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(send_error(error)),
+    }
+}
+
+fn send_error(error: ureq::Error) -> SendError {
+    match error {
+        ureq::Error::Status(code, _) => SendError::Status(code),
+        error => SendError::Transport(Box::new(error)),
     }
 }
 
@@ -74,6 +76,16 @@ pub trait Stoppable {
     fn wait_exit(&self, timeout: Duration) -> bool;
     /// Hard kill.
     fn terminate(&self) -> TerminateResult;
+}
+
+impl Stoppable for ProcHandle {
+    fn wait_exit(&self, timeout: Duration) -> bool {
+        self.wait_timeout(Some(timeout))
+    }
+
+    fn terminate(&self) -> TerminateResult {
+        self.terminate_group()
+    }
 }
 
 /// How the stop ended.
@@ -91,9 +103,9 @@ pub enum Outcome {
 
 /// Runs the stop: `send` the request, wait through the handle, terminate as a last resort.
 /// `clock` returns the time elapsed since the start of the stop.
-pub fn stop_sequence(
+pub fn stop_sequence<E: std::fmt::Display>(
     process: &dyn Stoppable,
-    send: impl FnOnce() -> Result<u16, String>,
+    send: impl FnOnce() -> Result<u16, E>,
     clock: &dyn Fn() -> Duration,
 ) -> Outcome {
     let (wait, failure) = match send() {
@@ -115,6 +127,14 @@ pub fn stop_sequence(
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_refused_shutdown_keeps_its_status() {
+        let response = ureq::Response::new(403, "Forbidden", "").unwrap();
+        let error = send_error(ureq::Error::Status(403, response));
+        assert!(matches!(error, SendError::Status(403)));
+        assert_eq!(error.to_string(), "HTTP 403");
+    }
 
     /// Fake process: exits after `exits_after` of virtual time, records waits and kills.
     struct Fake {

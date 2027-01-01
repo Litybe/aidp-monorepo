@@ -19,11 +19,14 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
+thiserror.workspace = true
+tracing = { workspace = true }
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 
 [dev-dependencies]
 aidp-state = { path = ".", features = ["statement-trace"] }
+tracing-subscriber.workspace = true
 
 [[test]]
 name = "integration"

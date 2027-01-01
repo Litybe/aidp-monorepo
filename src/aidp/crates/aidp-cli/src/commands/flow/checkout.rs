@@ -3,51 +3,42 @@
 //! branch when absent), the second gives it back to the base branch.
 
 use super::{
-    branch_of, flow_ticket, foreign_authors, git_output, git_stdout, git_succeeds, issue_type_of,
-    typed, verify_args, CommandOutput, Ctx, GIT_FAILED_MESSAGE,
+    context_branch, foreign_authors, git_output, git_stdout, git_succeeds, own_base,
+    ticket_context, typed, verify_args, CommandOutput, Ctx, GIT_FAILED_MESSAGE,
 };
+use crate::models::checkout_outcome::CheckoutOutcome;
 use crate::models::constants::flow_git::*;
-use aidp_core::ExitStatus;
-use aidp_gateway::native_runs::scope_guard::{is_unity_editor_owned, is_unity_project};
-use serde_json::{json, Value};
+use crate::models::enums::checkout_reason::CheckoutReason;
+use crate::models::restore_outcome::RestoreOutcome;
+use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_core::tool_client::ToolClient;
+use aidp_gateway_runs::native_runs::scope_guard::is_unity_editor_owned;
+use aidp_unity::models::constants::diff::META_SUFFIX;
+use aidp_unity::models::constants::project::UNITY_PROJECT_MARKER;
+use aidp_unity::project::is_unity_project;
+use aidp_util::paths::path_key;
 use std::path::Path;
 
-const GIT_STATUS: &str = "status";
-const GIT_PORCELAIN: &str = "--porcelain";
 const GIT_NUL_SEPARATED: &str = "-z";
 /// Porcelain code of a tracked file modified in the work tree and not staged.
 const WORKTREE_MODIFIED_CODE: &str = " M";
-const GIT_UNTRACKED_ALL: &str = "-uall";
-const STATUS_CODE_LEN: usize = 2;
 const UNTRACKED_CODE: &str = "??";
-const META_SUFFIX: &str = ".meta";
 const OVERWRITTEN_HEADER: &str = "untracked working tree files would be overwritten";
 const GIT_SHOW_CURRENT: [&str; 2] = ["branch", "--show-current"];
-const GIT_ORIGIN_HEAD: [&str; 3] = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
-const GIT_NO_TRACK: &str = "--no-track";
+const GIT_ORIGIN_HEAD: [&str; 3] = [
+    git::SYMBOLIC_REF,
+    git::SHORT_FLAG,
+    git::ORIGIN_HEAD_FULL_REF,
+];
 const BASE_CANDIDATES: [&str; 2] = ["main", "master"];
-const GIT_FORCE_FLAG: &str = "--force";
-const GIT_UPDATE_INDEX: &str = "update-index";
-const SKIP_WORKTREE: &str = "--skip-worktree";
 const NO_SKIP_WORKTREE: &str = "--no-skip-worktree";
-const EDITOR_VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
-const GIT_FF_ONLY: &str = "--ff-only";
-const GIT_MERGE: &str = "merge";
 const FILES_SHOWN: usize = 20;
-const BLOCKED_DIRTY: &str = "dirty-checkout";
-const BLOCKED_STALE: &str = "stale-branch";
 const GIT_RESET: &str = "reset";
-const GIT_HARD_FLAG: &str = "--hard";
 
-/// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key.
+/// The working branch of ticket `key`.
 pub(super) fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
-    let ticket_key = flow_ticket(ctx, key)
-        .as_ref()
-        .and_then(|ticket| ticket.get(aidp_gateway::models::constants::flow_execution::TICKET_KEY))
-        .and_then(Value::as_str)
-        .unwrap_or(key)
-        .to_string();
-    Ok(branch_of(&ticket_key, issue_type_of(ctx, key)?))
+    Ok(context_branch(&ticket_context(ctx, key)))
 }
 
 /// The base branch: the remote's default branch, else `main`, else `master`.
@@ -75,57 +66,41 @@ fn current_branch(ctx: &Ctx, workspace: &Path) -> anyhow::Result<String> {
         .to_string())
 }
 
-/// The paths `git status` lists (untracked included), minus the Unity editor's own noise.
+/// The paths `git status` lists (untracked included), minus the Unity editor's own noise and the
+/// files changed only by line endings (Unity writes LF where `core.autocrlf` expects CRLF).
 fn dirty_files(ctx: &Ctx, workspace: &Path) -> anyhow::Result<Vec<String>> {
     let raw = git_stdout(
         ctx,
         workspace,
         &[
-            GIT_STATUS,
-            GIT_PORCELAIN,
+            git::STATUS,
+            git::PORCELAIN_FLAG,
             GIT_NUL_SEPARATED,
-            GIT_UNTRACKED_ALL,
+            git::UNTRACKED_ALL_FLAG,
         ],
     )?;
     let unity = is_unity_project(workspace);
-    Ok(parse_status(&raw)
+    let entries = aidp_core::git::parse_porcelain_z(&raw);
+    let changed = entries
+        .iter()
+        .any(|entry| entry.code == WORKTREE_MODIFIED_CODE)
+        .then(|| {
+            let git = ToolClient::git(ctx.runner.as_ref(), workspace);
+            aidp_core::git::unstaged_non_eol_changes(&git).ok()
+        })
+        .flatten();
+    Ok(entries
         .into_iter()
+        .map(|entry| (entry.code, entry.path))
         .filter(|(code, path)| !(unity && is_editor_noise(code, path)))
-        .filter(|(code, path)| !is_line_ending_only(ctx, workspace, code, path))
+        .filter(|(code, path)| {
+            code != WORKTREE_MODIFIED_CODE
+                || changed
+                    .as_ref()
+                    .is_none_or(|changed| changed.contains(path))
+        })
         .map(|(code, path)| format!("{code} {path}"))
         .collect())
-}
-
-/// True for a tracked file modified in the work tree only, whose diff vanishes once a carriage
-/// return at end of line is ignored: Unity writes LF where `core.autocrlf` expects CRLF.
-fn is_line_ending_only(ctx: &Ctx, workspace: &Path, code: &str, path: &str) -> bool {
-    code == WORKTREE_MODIFIED_CODE
-        && git_succeeds(
-            ctx,
-            workspace,
-            &["diff", "--ignore-cr-at-eol", "--quiet", "--", path],
-        )
-        .unwrap_or(false)
-}
-
-/// The `(XY, path)` entries of `git status --porcelain -z`. A rename or copy entry is followed by
-/// its origin path, which is dropped.
-fn parse_status(raw: &str) -> Vec<(String, String)> {
-    let mut entries = Vec::new();
-    let mut fields = raw.split('\0');
-    while let Some(field) = fields.next() {
-        let Some((code, path)) = field
-            .split_at_checked(STATUS_CODE_LEN)
-            .and_then(|(code, rest)| rest.strip_prefix(' ').map(|path| (code, path)))
-        else {
-            continue;
-        };
-        if code.contains(['R', 'C']) {
-            fields.next();
-        }
-        entries.push((code.to_string(), path.to_string()));
-    }
-    entries
 }
 
 /// What an open Unity editor produces on its own: the `.meta` of an asset that arrived without
@@ -164,7 +139,7 @@ fn switch(ctx: &Ctx, workspace: &Path, args: &[&str]) -> anyhow::Result<()> {
 fn switch_with(ctx: &Ctx, workspace: &Path, args: &[&str], force: bool) -> anyhow::Result<()> {
     let mut forced: Vec<&str> = args.to_vec();
     if force {
-        forced.insert(1, GIT_FORCE_FLAG);
+        forced.insert(1, git::FORCE_FLAG);
     }
     let args = forced.as_slice();
     let output = git_output(ctx, workspace, args)?;
@@ -184,7 +159,9 @@ fn switch_with(ctx: &Ctx, workspace: &Path, args: &[&str], force: bool) -> anyho
         ));
     }
     for meta in metas {
-        let _ = std::fs::remove_file(workspace.join(meta));
+        if let Err(error) = std::fs::remove_file(workspace.join(&meta)) {
+            tracing::warn!(%meta, %error, "cannot remove the untracked meta file");
+        }
     }
     git_stdout(ctx, workspace, args).map(|_| ())
 }
@@ -201,12 +178,20 @@ fn files_text(files: &[String]) -> String {
     lines.join("\n")
 }
 
-fn output(value: Value) -> anyhow::Result<CommandOutput> {
-    Ok(CommandOutput::text(value.to_string()))
+fn output(value: &impl serde::Serialize) -> anyhow::Result<CommandOutput> {
+    Ok(CommandOutput::text(serde_json::to_string(value)?))
 }
 
 fn switched(branch: &str, base: &str, created: bool) -> anyhow::Result<CommandOutput> {
-    output(json!({ "branch": branch, "base": base, "created": created, "blocked": false }))
+    output(&CheckoutOutcome {
+        base,
+        blocked: false,
+        blocked_reason: None,
+        branch,
+        created,
+        files: None,
+        message: None,
+    })
 }
 
 /// Puts the main checkout on the branch of the ticket. A dirty checkout on another branch is
@@ -219,22 +204,15 @@ pub(super) fn git_checkout(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput
 /// True when `workspace` is the test checkout of a registered project: a disposable clone owned by
 /// the Unity harness, whose local changes (the editor rewrites tracked files) are discarded.
 fn is_test_checkout(workspace: &Path) -> bool {
-    let Ok(state_dir) = aidp_gateway::paths::state_dir() else {
+    let Ok(state_dir) = aidp_gateway_base::paths::state_dir() else {
         return false;
     };
-    let wanted = normalized(workspace);
-    aidp_gateway::projects::Projects::load(&state_dir)
+    let wanted = path_key(&workspace.to_string_lossy());
+    aidp_gateway_sessions::projects::Projects::load(&state_dir)
         .list()
         .iter()
         .filter_map(|project| project.test_checkout.as_deref())
-        .any(|path| normalized(Path::new(path)) == wanted)
-}
-
-fn normalized(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_lowercase()
+        .any(|path| path_key(path) == wanted)
 }
 
 /// Runs `body`; with `force`, the editor's `ProjectSettings/ProjectVersion.txt` survives the
@@ -249,23 +227,38 @@ fn keeping_editor_version<T>(
         return body();
     }
     let workspace = ctx.workspace();
-    let file = workspace.join(EDITOR_VERSION_FILE);
-    let saved = std::fs::read(&file).ok();
-    let _ = git_output(
-        ctx,
-        &workspace,
-        &[GIT_UPDATE_INDEX, NO_SKIP_WORKTREE, EDITOR_VERSION_FILE],
-    );
+    let file = workspace.join(UNITY_PROJECT_MARKER);
+    let saved = match std::fs::read(&file) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(editor_version_error("read", &file, &error)),
+    };
+    mark_editor_version(ctx, &workspace, NO_SKIP_WORKTREE);
     let result = body();
-    if let Some(bytes) = saved {
-        let _ = std::fs::write(&file, bytes);
-        let _ = git_output(
-            ctx,
-            &workspace,
-            &[GIT_UPDATE_INDEX, SKIP_WORKTREE, EDITOR_VERSION_FILE],
-        );
+    let Some(bytes) = saved else {
+        return result;
+    };
+    if let Err(error) = std::fs::write(&file, bytes) {
+        tracing::warn!(file = %file.display(), %error, "editor version not restored");
+        return result.and(Err(editor_version_error("restore", &file, &error)));
     }
+    mark_editor_version(ctx, &workspace, git::SKIP_WORKTREE_FLAG);
     result
+}
+
+fn editor_version_error(action: &str, file: &Path, error: &std::io::Error) -> anyhow::Error {
+    typed(
+        ExitStatus::Internal,
+        format!("cannot {action} {}: {error}", file.display()),
+    )
+}
+
+/// Sets `flag` on the editor version file in the index; a refusal is only logged.
+fn mark_editor_version(ctx: &Ctx, workspace: &Path, flag: &str) {
+    let args = [git::UPDATE_INDEX, flag, UNITY_PROJECT_MARKER];
+    if let Err(error) = git_stdout(ctx, workspace, &args) {
+        tracing::warn!(%flag, %error, "cannot mark the editor version file");
+    }
 }
 
 /// Brings the checked-out `branch` to `origin/<branch>`: a fast-forward, else a hard reset in a
@@ -279,31 +272,80 @@ fn sync_with_origin(
 ) -> anyhow::Result<Option<CommandOutput>> {
     let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
     if !git_succeeds(ctx, workspace, &verify_args(&remote_ref))?
-        || git_succeeds(ctx, workspace, &[GIT_MERGE, GIT_FF_ONLY, &remote_ref])?
+        || git_succeeds(
+            ctx,
+            workspace,
+            &[git::MERGE, git::FF_ONLY_FLAG, &remote_ref],
+        )?
     {
         return Ok(None);
     }
     if force {
-        git_stdout(ctx, workspace, &[GIT_RESET, GIT_HARD_FLAG, &remote_ref])?;
+        git_stdout(ctx, workspace, &[GIT_RESET, git::HARD_FLAG, &remote_ref])?;
         return Ok(None);
     }
+    if git_succeeds(
+        ctx,
+        workspace,
+        &[
+            git::MERGE_BASE,
+            git::IS_ANCESTOR_FLAG,
+            git::HEAD_REF,
+            &remote_ref,
+        ],
+    )? {
+        let files = dirty_files(ctx, workspace)?;
+        if !files.is_empty() {
+            return blocked_dirty(branch, base, branch, files).map(Some);
+        }
+    }
+    let reason = CheckoutReason::Stale;
     let message = format!(
-        "blocked: {BLOCKED_STALE}. `{branch}` ne peut pas avancer jusqu'à `{remote_ref}` (historique divergent) : le test ne tournerait pas sur le dernier code."
+        "blocked: {reason}. `{branch}` ne peut pas avancer jusqu'à `{remote_ref}` (historique divergent) : le test ne tournerait pas sur le dernier code."
     );
-    output(json!({
-        "branch": branch, "base": base, "created": false, "blocked": true,
-        "blocked_reason": BLOCKED_STALE, "message": message,
-    }))
+    output(&CheckoutOutcome {
+        base,
+        blocked: true,
+        blocked_reason: Some(reason),
+        branch,
+        created: false,
+        files: None,
+        message: Some(message),
+    })
     .map(Some)
+}
+
+/// The checkout is left alone: `current` has local changes to commit or drop first.
+fn blocked_dirty(
+    branch: &str,
+    base: &str,
+    current: &str,
+    files: Vec<String>,
+) -> anyhow::Result<CommandOutput> {
+    let reason = CheckoutReason::Dirty;
+    let message = format!(
+        "blocked: {reason}. Le checkout principal a des modifications locales sur `{current}` :\n{}\nValide-les ou jette-les, puis relance.",
+        files_text(&files)
+    );
+    output(&CheckoutOutcome {
+        base,
+        blocked: true,
+        blocked_reason: Some(reason),
+        branch,
+        created: false,
+        files: Some(files),
+        message: Some(message),
+    })
 }
 
 fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     // The branch comes from a dev worktree and was pushed: it may not exist in this clone yet.
     // Best effort, a clone without network goes on with the refs it has.
-    let _ = git_output(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE]);
-    let branch = ticket_branch(ctx, key)?;
-    let base = match super::base_branch_of(ctx, key) {
+    let _ = git_output(ctx, &workspace, &[git::FETCH, ORIGIN_REMOTE]);
+    let ticket = ticket_context(ctx, key);
+    let branch = context_branch(&ticket);
+    let base = match own_base(ticket.local.as_ref()) {
         Some(own) => own,
         None => base_branch(ctx, &workspace)?,
     };
@@ -326,18 +368,11 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
         dirty_files(ctx, &workspace)?
     };
     if !files.is_empty() {
-        let message = format!(
-            "blocked: {BLOCKED_DIRTY}. Le checkout principal a des modifications locales sur `{current}` :\n{}\nValide-les ou jette-les, puis relance.",
-            files_text(&files)
-        );
-        return output(json!({
-            "branch": branch, "base": base, "created": false, "blocked": true,
-            "blocked_reason": BLOCKED_DIRTY, "message": message, "files": files,
-        }));
+        return blocked_dirty(&branch, &base, &current, files);
     }
     let local_ref = format!("{LOCAL_REF_PREFIX}{branch}");
     if git_succeeds(ctx, &workspace, &verify_args(&local_ref))? {
-        switch_with(ctx, &workspace, &[GIT_SWITCH, &branch], force)?;
+        switch_with(ctx, &workspace, &[git::SWITCH, &branch], force)?;
         // Pushed fixes of the dev worktree reach a branch reused from an earlier test.
         if let Some(blocked) = sync_with_origin(ctx, &workspace, &branch, &base, force)? {
             return Ok(blocked);
@@ -347,10 +382,10 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
     let listed = git_stdout(
         ctx,
         &workspace,
-        &[GIT_LS_REMOTE, GIT_HEADS_FLAG, ORIGIN_REMOTE, &branch],
+        &[git::LS_REMOTE, GIT_HEADS_FLAG, ORIGIN_REMOTE, &branch],
     )?;
     if listed.trim().is_empty() {
-        let _ = git_output(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE, &base]);
+        let _ = git_output(ctx, &workspace, &[git::FETCH, ORIGIN_REMOTE, &base]);
         let remote_base = format!("{ORIGIN_REMOTE}/{base}");
         let start = if git_succeeds(ctx, &workspace, &verify_args(&remote_base))? {
             remote_base
@@ -360,29 +395,52 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
         switch_with(
             ctx,
             &workspace,
-            &[GIT_SWITCH, GIT_CREATE_FLAG, &branch, GIT_NO_TRACK, &start],
+            &[
+                git::SWITCH,
+                GIT_CREATE_FLAG,
+                &branch,
+                git::NO_TRACK_FLAG,
+                &start,
+            ],
             force,
         )?;
         return switched(&branch, &base, true);
     }
-    git_stdout(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE, &branch])?;
+    git_stdout(ctx, &workspace, &[git::FETCH, ORIGIN_REMOTE, &branch])?;
     let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
-    let base_ref = format!("{EXCLUDE_MARK}{ORIGIN_REMOTE}/{base}");
+    let base_ref = format!("{ORIGIN_REMOTE}/{base}");
+    refuse_foreign_commits(ctx, &workspace, &remote_ref, &base_ref)?;
+    switch_with(ctx, &workspace, &[git::SWITCH, &branch], force)?;
+    switched(&branch, &base, false)
+}
+
+/// Refuses `remote_ref` when a commit of it outside `base_ref` has another author.
+pub(super) fn refuse_foreign_commits(
+    ctx: &Ctx,
+    workspace: &Path,
+    remote_ref: &str,
+    base_ref: &str,
+) -> anyhow::Result<()> {
+    let excluded_base = format!("{EXCLUDE_MARK}{base_ref}");
     let emails = git_stdout(
         ctx,
-        &workspace,
-        &[GIT_LOG, &remote_ref, &base_ref, GIT_AUTHOR_EMAIL_FORMAT],
+        workspace,
+        &[
+            git::LOG,
+            remote_ref,
+            &excluded_base,
+            GIT_AUTHOR_EMAIL_FORMAT,
+        ],
     )?;
-    let own_email = git_stdout(ctx, &workspace, &[GIT_CONFIG, GIT_USER_EMAIL])?;
+    let own_email = git_stdout(ctx, workspace, &[GIT_CONFIG, git::USER_EMAIL_KEY])?;
     let foreign = foreign_authors(&emails, &own_email);
-    if !foreign.is_empty() {
-        return Err(typed(
-            ExitStatus::NegativeVerdict,
-            format!("{remote_ref} carries commits from {}", foreign.join(", ")),
-        ));
+    if foreign.is_empty() {
+        return Ok(());
     }
-    switch_with(ctx, &workspace, &[GIT_SWITCH, &branch], force)?;
-    switched(&branch, &base, false)
+    Err(typed(
+        ExitStatus::NegativeVerdict,
+        format!("{remote_ref} carries commits from {}", foreign.join(", ")),
+    ))
 }
 
 /// Gives the main checkout back to the base branch when it is clean. Otherwise it stays as it is
@@ -401,29 +459,39 @@ fn restore_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput
     }
     if current.is_empty() || current == base {
         let pulled = pull_base(ctx, &workspace, &base);
-        return output(
-            json!({ "restored": false, "reason": "already-on-base", "base": base, "pulled": pulled }),
-        );
+        return output(&RestoreOutcome {
+            base: &base,
+            pulled: Some(pulled),
+            reason: Some(CheckoutReason::AlreadyOnBase),
+            ..RestoreOutcome::default()
+        });
     }
-    let files = if force {
-        Vec::new()
-    } else {
-        dirty_files(ctx, &workspace)?
-    };
+    let files = dirty_files(ctx, &workspace)?;
     if !files.is_empty() {
         let message = format!(
             "Le checkout principal reste sur `{current}` (base `{base}`) : il a des modifications locales.\n{}",
             files_text(&files)
         );
         let commented = comment_on_issue(ctx, key, &message);
-        return output(json!({
-            "restored": false, "reason": BLOCKED_DIRTY, "branch": current, "base": base,
-            "message": message, "commented": commented, "files": files,
-        }));
+        return output(&RestoreOutcome {
+            base: &base,
+            branch: Some(&current),
+            commented: Some(commented),
+            files: Some(files),
+            message: Some(message),
+            reason: Some(CheckoutReason::Dirty),
+            ..RestoreOutcome::default()
+        });
     }
-    switch_with(ctx, &workspace, &[GIT_SWITCH, &base], force)?;
+    switch_with(ctx, &workspace, &[git::SWITCH, &base], force)?;
     let pulled = pull_base(ctx, &workspace, &base);
-    output(json!({ "restored": true, "from": current, "base": base, "pulled": pulled }))
+    output(&RestoreOutcome {
+        base: &base,
+        from: Some(&current),
+        pulled: Some(pulled),
+        restored: true,
+        ..RestoreOutcome::default()
+    })
 }
 
 /// A test checkout detaches on the fetched `origin/<base>`: another worktree (the interactive
@@ -434,7 +502,7 @@ fn detach_on_base(
     base: &str,
     current: &str,
 ) -> anyhow::Result<CommandOutput> {
-    let pulled = git_succeeds(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, base]).unwrap_or(false);
+    let pulled = git_succeeds(ctx, workspace, &[git::FETCH, ORIGIN_REMOTE, base]).unwrap_or(false);
     let remote_base = format!("{ORIGIN_REMOTE}/{base}");
     let target = if git_succeeds(ctx, workspace, &verify_args(&remote_base))? {
         remote_base
@@ -444,10 +512,16 @@ fn detach_on_base(
     switch_with(
         ctx,
         workspace,
-        &[GIT_SWITCH, GIT_DETACH_FLAG, &target],
+        &[git::SWITCH, git::DETACH_FLAG, &target],
         true,
     )?;
-    output(json!({ "restored": true, "from": current, "base": base, "pulled": pulled }))
+    output(&RestoreOutcome {
+        base,
+        from: Some(current),
+        pulled: Some(pulled),
+        restored: true,
+        ..RestoreOutcome::default()
+    })
 }
 
 /// Explicit fetch then `git merge --ff-only origin/<base>` (never `pull`: concurrent fetches
@@ -455,8 +529,13 @@ fn detach_on_base(
 /// Best effort: false when it could not (no network, diverged, dirty).
 fn pull_base(ctx: &Ctx, workspace: &Path, base: &str) -> bool {
     let remote_ref = format!("{ORIGIN_REMOTE}/{base}");
-    git_succeeds(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, base]).unwrap_or(false)
-        && git_succeeds(ctx, workspace, &[GIT_MERGE, GIT_FF_ONLY, &remote_ref]).unwrap_or(false)
+    git_succeeds(ctx, workspace, &[git::FETCH, ORIGIN_REMOTE, base]).unwrap_or(false)
+        && git_succeeds(
+            ctx,
+            workspace,
+            &[git::MERGE, git::FF_ONLY_FLAG, &remote_ref],
+        )
+        .unwrap_or(false)
 }
 
 /// Best effort: a comment that cannot be posted never fails the restore.

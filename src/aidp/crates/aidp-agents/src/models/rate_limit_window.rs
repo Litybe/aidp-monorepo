@@ -10,6 +10,13 @@ pub struct RateLimitWindow {
     pub resets_at: i64,
 }
 
+impl RateLimitWindow {
+    /// At or over `limit` in a window not yet reset at `now_s`; a reset of 0 is unknown and still counts.
+    pub fn is_saturated(&self, limit: f64, now_s: i64) -> bool {
+        self.utilization >= limit && (self.resets_at <= 0 || self.resets_at > now_s)
+    }
+}
+
 /// Adds `level`, derived from `utilization`, so snapshots stored before it existed carry it too.
 impl Serialize for RateLimitWindow {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -20,3 +27,7 @@ impl Serialize for RateLimitWindow {
         window.end()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/rate_limit_window_tests.rs"]
+mod tests;

@@ -1,4 +1,6 @@
-use super::{Engine, SessionEvent, SessionEventKind, SessionStatus};
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_gateway_base::models::enums::{engine::Engine, session_status::SessionStatus};
+use aidp_gateway_sessions::models::enums::session_event::SessionEvent;
 use serde_json::json;
 
 #[test]
@@ -17,6 +19,8 @@ fn session_event_kind_variants_serialize_to_their_snake_case_string() {
         (SessionEventKind::Error, "error"),
         (SessionEventKind::UserReply, "user_reply"),
         (SessionEventKind::UserMessage, "user_message"),
+        (SessionEventKind::Model, "model"),
+        (SessionEventKind::Image, "image"),
     ];
     for (variant, expected) in cases {
         assert_eq!(serde_json::to_value(variant).unwrap(), json!(expected));
@@ -38,9 +42,9 @@ fn session_status_variants_serialize_to_their_lowercase_name_and_parse_back() {
     for (variant, expected) in cases {
         assert_eq!(serde_json::to_value(variant).unwrap(), json!(expected));
         assert_eq!(variant.as_str(), expected);
-        assert_eq!(SessionStatus::parse(expected), Some(variant));
+        assert_eq!(SessionStatus::from_label(expected), Some(variant));
     }
-    assert_eq!(SessionStatus::parse("unknown"), None);
+    assert_eq!(SessionStatus::from_label("unknown"), None);
 }
 
 const ENGINE_V7_NAME: &str = "v7";

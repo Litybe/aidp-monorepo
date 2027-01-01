@@ -1,5 +1,5 @@
 use super::Projects;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::PathBuf;
 
 const GIT_DIR: &str = ".git";
@@ -192,4 +192,49 @@ fn a_corrupt_projects_file_is_never_overwritten_and_is_reported() {
         .map(|document| document.file)
         .collect();
     assert_eq!(files, vec![PROJECTS_FILE_NAME.to_string()]);
+}
+
+#[test]
+fn a_registry_that_cannot_be_saved_refuses_every_change() {
+    let workspace = TempWorkspace::new("projects_unsaved");
+    let dir = workspace.path();
+    std::fs::write(dir.join(PROJECTS_FILE_NAME), CORRUPT_DOCUMENT).unwrap();
+    let projects = Projects::load(dir);
+    let checkout = repo(&workspace, ALPHA);
+    let path = checkout.to_string_lossy();
+
+    assert!(projects.try_add(&path).is_err());
+    assert!(projects
+        .try_discover(&[workspace.child(CODE_DIR)], None)
+        .is_err());
+    assert!(projects.list().is_empty());
+}
+
+#[test]
+fn a_trailing_slash_does_not_register_a_checkout_twice() {
+    let workspace = TempWorkspace::new("projects_trailing_slash");
+    let projects = Projects::load(&workspace.child(STATE_DIR));
+    let path = repo(&workspace, ALPHA).to_string_lossy().replace('\\', "/");
+
+    let first = projects.add(&path);
+    let again = projects.add(&format!("{path}/"));
+    let mut copy = first.clone();
+    copy.id = BETA.to_string();
+    copy.path = format!("{path}/");
+
+    assert_eq!(again.id, first.id);
+    assert_eq!(projects.import(vec![copy]), 0);
+    assert_eq!(projects.list().len(), 1);
+}
+
+#[test]
+fn a_repo_name_finds_its_project_whatever_the_case() {
+    let workspace = TempWorkspace::new("projects_by_repo");
+    let projects = Projects::load(&workspace.child(STATE_DIR));
+    let added = projects.add(&repo(&workspace, ALPHA).to_string_lossy());
+    let found = projects
+        .by_repo(&ALPHA.to_uppercase())
+        .map(|project| project.id);
+    assert_eq!(found, Some(added.id));
+    assert!(projects.by_repo(BETA).is_none());
 }

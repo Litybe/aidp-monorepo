@@ -1,4 +1,13 @@
 use super::*;
+use crate::models::enums::complexity_bucket::ComplexityBucket;
+use crate::models::enums::gate_decision_kind::GateDecisionKind;
+use crate::models::enums::usage_source::UsageSource;
+use crate::models::run_state::GateDecision;
+use crate::models::run_state::LoopState;
+use crate::models::run_state::RunCost;
+use crate::models::run_state::StageState;
+use crate::models::run_state::StageStatus;
+use crate::models::run_state::StageUsage;
 
 #[test]
 fn stage_segment_keeps_real_stage_names() {
@@ -50,7 +59,11 @@ fn run_state_validates_against_schema() {
     let mut outputs = BTreeMap::new();
     outputs.insert("context".to_string(), PathBuf::from("/abs/context.md"));
     let mut loops = BTreeMap::new();
-    loops.insert("correction_loop".to_string(), LoopState { iter: 1 });
+    let looped = LoopState {
+        iter: 1,
+        ..LoopState::default()
+    };
+    loops.insert("correction_loop".to_string(), looped);
     let st = RunState {
         run_id: "20260619-101010-abcd".into(),
         pipeline_path: PathBuf::from("templates/dev.yaml"),
@@ -167,7 +180,7 @@ fn run_state_validates_against_schema() {
             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
         ],
-        scope_violations: vec![crate::scope::Violation {
+        scope_violations: vec![crate::models::scope::Violation {
             path: "src/OutOfScope.cs".into(),
             reason: "not in tests: src/OutOfScope.cs".into(),
         }],
@@ -543,7 +556,7 @@ fn render_shows_cache_tokens_only_with_usage() {
         ..Default::default()
     };
     assert!(!render_summary(&st).contains("cache"));
-    st.stages[0].usage = Some(crate::run::StageUsage {
+    st.stages[0].usage = Some(crate::models::run_state::StageUsage {
         cache_read: 2_000,
         cache_creation: 300,
         ..Default::default()

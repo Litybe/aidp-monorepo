@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::SessionRecord;
+use aidp_gateway_base::models::session_record::SessionRecord;
 use serde_json::json;
 
 fn sample_projects() -> Vec<Project> {
@@ -128,4 +128,37 @@ fn search_respects_provider_days_role_and_pagination() {
     assert_eq!(resp.total_hits, 1);
     assert_eq!(resp.groups[0].hits[0].role, SessionSearchRole::Tool);
     assert!(resp.next_offset.is_none());
+}
+
+#[test]
+fn an_answer_to_a_question_is_searchable_as_the_user() {
+    let event = json!({ "kind": "user_reply", "answers": { "Which way?": "left" }, "ts": 5 });
+
+    assert_eq!(
+        extract_event_entry(&event),
+        Some((
+            SessionSearchRole::User,
+            r#"{"Which way?":"left"}"#.to_string(),
+            Some(5)
+        ))
+    );
+}
+
+#[test]
+fn a_days_bound_older_than_the_calendar_keeps_every_session() {
+    let now = chrono::Utc::now();
+
+    assert!(within_days("2020-01-01T00:00:00Z", Some(u32::MAX), now));
+}
+
+#[test]
+fn a_blank_title_names_the_session_by_its_prompt_then_its_target() {
+    let mut record = sample_record("s1", "   ", "done");
+    record.target = Some("#42".to_string());
+    assert_eq!(record.display_title(Some("fix it")), Some("fix it"));
+    assert_eq!(record.display_title(Some(" ")), Some("#42"));
+    assert_eq!(record.display_title(None), Some("#42"));
+    record.target = None;
+    record.template_id = None;
+    assert_eq!(record.display_title(None), None);
 }

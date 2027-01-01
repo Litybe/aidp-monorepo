@@ -1,5 +1,7 @@
 use crate::models::constants::knowledge_proposals::DEFAULT_PROPOSAL_IMPORTANCE;
-use crate::models::enums::{Domain, ProposalAction, ProposalScope};
+use crate::models::enums::{
+    domain::Domain, proposal_action::ProposalAction, proposal_scope::ProposalScope,
+};
 use serde::{Deserialize, Serialize};
 
 fn default_importance() -> f64 {

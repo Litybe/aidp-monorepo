@@ -1,4 +1,7 @@
 use super::*;
+use crate::indexer::insert_chunks;
+use crate::models::enums::chunk_kind::ChunkKind;
+use crate::models::raw_chunk::RawChunk;
 use crate::test_support::{indexed_store, PROJECT};
 use rusqlite::params;
 
@@ -60,13 +63,13 @@ fn graph_expansion_adds_called_neighbours_with_damped_score() {
     let dir = tempfile::tempdir().unwrap();
     let (store, project) = indexed_store(dir.path());
     let without = search(&store, None, "jumpHeight Jump");
-    assert!(without.iter().all(|h| h.via == "bm25"));
+    assert!(without.iter().all(|h| h.via == Via::Bm25));
     let with = search(&store, Some(project.root), "Jump");
     let neighbour = with
         .iter()
         .find(|h| h.title == "Health.ApplyDamage")
         .expect("neighbour via calls edge");
-    assert_eq!(neighbour.via, "graph");
+    assert_eq!(neighbour.via, Via::Graph);
     let direct = with
         .iter()
         .find(|h| h.title == "PlayerMovement.Jump")
@@ -165,7 +168,7 @@ fn a_changed_source_weight_changes_the_lookup() {
         title: String::new(),
         score: 1.0,
         text: String::new(),
-        via: String::new(),
+        via: Via::Bm25,
     };
     assert_eq!(source_weight(&hit), 3.0);
 }
@@ -185,7 +188,32 @@ fn an_out_of_range_source_weight_is_bounded() {
         title: String::new(),
         score: 1.0,
         text: String::new(),
-        via: String::new(),
+        via: Via::Bm25,
     };
     assert_eq!(source_weight(&hit), 1000.0);
+}
+
+#[test]
+fn equal_scores_are_ordered_by_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, project) = indexed_store(dir.path());
+    let chunk = [RawChunk {
+        title: "Tie".into(),
+        text: "quetzalcoatl".into(),
+        line_start: 1,
+        line_end: 1,
+        kind: ChunkKind::Section,
+        symbol: None,
+    }];
+    store
+        .write(|transaction| {
+            for path in ["Docs/z.md", "Docs/a.md"] {
+                insert_chunks(transaction, &project, Source::Doc, path, 0, &chunk, None)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let hits = search(&store, None, "quetzalcoatl");
+    let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert_eq!(paths, ["Docs/a.md", "Docs/z.md"]);
 }

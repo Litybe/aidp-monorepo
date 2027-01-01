@@ -19,3 +19,13 @@ fn unsafe_archive_entries_are_refused() {
         assert!(ensure_safe_entries(entry).is_err(), "{entry}");
     }
 }
+
+#[test]
+fn only_the_missing_release_answer_of_gh_is_typed_as_no_release() {
+    let quiet = release_failure(anyhow!("release not found"));
+    assert!(quiet.is::<UpdateError>());
+    assert_eq!(quiet.to_string(), "no release was found yet");
+    let loud = release_failure(anyhow!("HTTP 401: Bad credentials"));
+    assert!(!loud.is::<UpdateError>());
+    assert_eq!(loud.to_string(), "HTTP 401: Bad credentials");
+}

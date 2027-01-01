@@ -1,6 +1,8 @@
 //! The provider and runtime-environment side of the session manager: registry, config reload, rate limits.
 
 use super::*;
+use aidp_agents::models::model_map::ModelMap;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 
 impl SessionManager {
     /// Gives child agents this instance's environment, overriding conflicting launch values.
@@ -43,13 +45,14 @@ impl SessionManager {
             .or_else(skill_root)
     }
 
-    pub(super) fn configured_vault(&self) -> anyhow::Result<Option<aidp_core::vault::Vault>> {
+    pub(super) fn configured_vault(
+        &self,
+    ) -> anyhow::Result<Option<aidp_core::models::vault::Vault>> {
         let environment = lock(&self.runtime_environment);
         let Some(environment) = environment.as_ref() else {
             return Ok(aidp_core::vault::resolve_global());
         };
-        let Some(value) = environment.get(crate::models::constants::flow_execution::VAULT_ENV)
-        else {
+        let Some(value) = environment.get(aidp_util::env::VAULT_ENV) else {
             return Ok(None);
         };
         if aidp_core::vault::is_disabled(value) || value.trim().is_empty() {
@@ -57,7 +60,7 @@ impl SessionManager {
         }
         let root = Path::new(value);
         if !root.is_absolute() {
-            bail!(crate::models::constants::launch_policy::INVALID_SCOPED_VAULT);
+            bail!("instance AIDP_VAULT must be an absolute path or off");
         }
         Ok(aidp_core::vault::resolve(Some(root), root))
     }
@@ -115,7 +118,7 @@ impl SessionManager {
         {
             Some(name) => bail!(
                 "{}: {name}",
-                crate::models::constants::launch_policy::RESERVED_ENV_REFUSAL
+                "env sets a variable only a provider entry may set; name it in config.json providers"
             ),
             None => Ok(()),
         }
@@ -145,6 +148,45 @@ impl SessionManager {
         lock(&self.providers).values().cloned().collect()
     }
 
+    /// The provider registered under `id`.
+    pub fn provider_by_id(&self, id: &str) -> Option<Arc<dyn AgentProvider>> {
+        lock(&self.providers).get(id).cloned()
+    }
+
+    /// The delegation options of the first provider that has some, else those of Hermes' own config.
+    pub fn model_map(&self) -> ModelMap {
+        self.providers()
+            .iter()
+            .find_map(|provider| provider.model_map())
+            .or_else(|| self.unconfigured_hermes().model_map())
+            .unwrap_or_default()
+    }
+
+    /// The sub-agent transcript at `requested`, from whichever provider owns it.
+    pub fn subagent_transcript(&self, requested: &str) -> Option<String> {
+        self.providers()
+            .iter()
+            .find_map(|provider| provider.subagent_transcript(requested))
+            .or_else(|| self.unconfigured_hermes().subagent_transcript(requested))
+    }
+
+    /// The sub-agents of a session that ran on `provider_id`, registered or recorded as `hermes`.
+    pub fn subagent_usages(
+        &self,
+        provider_id: &str,
+        parent_session_id: &str,
+    ) -> Vec<aidp_api_types::SubagentUsage> {
+        let hermes = aidp_agents::ProviderRunner::Hermes.as_str();
+        self.provider_by_id(provider_id)
+            .or_else(|| (provider_id == hermes).then(|| self.unconfigured_hermes()))
+            .map(|provider| provider.subagent_usages(parent_session_id))
+            .unwrap_or_default()
+    }
+
+    fn unconfigured_hermes(&self) -> Arc<dyn AgentProvider> {
+        crate::builtin_providers::unconfigured_hermes(self.runner.clone())
+    }
+
     /// Capabilities reported by `provider_id`, or `None` when unknown.
     pub fn provider_capabilities(
         &self,
@@ -154,6 +196,14 @@ impl SessionManager {
         lock(&self.providers)
             .get(id)
             .map(|provider| provider.capabilities())
+    }
+
+    /// Whether rewinding `record` can rewind its conversation too, which takes a fork of it.
+    pub fn can_fork(&self, record: &SessionRecord) -> bool {
+        record.session_id_for_resume().is_some()
+            && self
+                .provider_capabilities(record.provider.as_deref())
+                .is_some_and(|capabilities| capabilities.fork)
     }
 
     /// The directories the registered providers keep inside a repository or worktree.
@@ -177,8 +227,10 @@ impl SessionManager {
                 ..AgentSpec::default()
             })
             .map_err(|error| match error {
-                AgentError::Config(message) => message,
-                other => other.to_string(),
+                aidp_agents::models::enums::agent_error::AgentError::InvalidReply(message) => {
+                    message
+                }
+                other => other.config_message().unwrap_or_else(|| other.to_string()),
             })
     }
 
@@ -209,7 +261,8 @@ impl SessionManager {
 
     /// Stores `next`, keeping the current window a window-less `next` does not carry until it resets.
     pub fn on_rate_limit(&self, mut next: RateLimitInfo) {
-        if let Some(current) = lock(&self.rate_limit).as_ref() {
+        let mut held = lock(&self.rate_limit);
+        if let Some(current) = held.as_ref() {
             let now_secs = next.observed_at / 1000;
             let keep = |window: &mut Option<RateLimitWindow>, old: &Option<RateLimitWindow>| {
                 if window.is_none() {
@@ -219,32 +272,27 @@ impl SessionManager {
             keep(&mut next.five_hour, &current.five_hour);
             keep(&mut next.seven_day, &current.seven_day);
         }
-        let changed = {
-            let cur = lock(&self.rate_limit);
-            match cur.as_ref() {
-                None => true,
-                Some(c) => {
-                    c.status != next.status
-                        || c.five_hour.as_ref().map(|w| w.utilization)
-                            != next.five_hour.as_ref().map(|w| w.utilization)
-                        || c.seven_day.as_ref().map(|w| w.utilization)
-                            != next.seven_day.as_ref().map(|w| w.utilization)
-                }
-            }
-        };
+        let changed = held.as_ref().is_none_or(|c| {
+            c.status != next.status
+                || c.five_hour.as_ref().map(|w| w.utilization)
+                    != next.five_hour.as_ref().map(|w| w.utilization)
+                || c.seven_day.as_ref().map(|w| w.utilization)
+                    != next.seven_day.as_ref().map(|w| w.utilization)
+        });
+        *held = Some(next.clone());
+        drop(held);
         if changed {
             self.bus.emit(
                 EVENT_RATE_LIMIT,
-                json!({
-                    "status": next.status,
-                    "fiveHour": next.five_hour.as_ref().map(|w| w.utilization),
-                    "sevenDay": next.seven_day.as_ref().map(|w| w.utilization),
-                    "isUsingOverage": next.is_using_overage,
+                json!(crate::models::rate_limit_event::RateLimitEvent {
+                    five_hour: next.five_hour.as_ref().map(|w| w.utilization),
+                    is_using_overage: next.is_using_overage,
+                    seven_day: next.seven_day.as_ref().map(|w| w.utilization),
+                    status: &next.status,
                 }),
             );
             crate::usage::append_rate_limit(&self.state_dir, &next);
         }
-        *lock(&self.rate_limit) = Some(next);
     }
 
     /// Persisted rate-limit snapshot history, newest first (see `usage.rs`).

@@ -1,9 +1,11 @@
 //! Claude Code voice dictation: `voice` in `~/.claude/settings.json` and a `voice:pushToTalk` key in
 //! `~/.claude/keybindings.json` (`{ "bindings": [ { "context": "Chat", "bindings": { key: action } } ] }`).
 
-use std::path::{Path, PathBuf};
+use crate::models::constants::claude_workspace::HOME_SETTINGS_FILE;
+use std::path::Path;
 
-use aidp_agents::{AgentError, VoiceSetupReport};
+use aidp_agents::{models::enums::agent_error::AgentError, VoiceSetupReport};
+use aidp_core::user_settings;
 use serde_json::{json, Value};
 
 /// The key the client presses in the CLI.
@@ -11,17 +13,14 @@ pub(crate) const VOICE_KEY: &str = "F5";
 const BINDING_KEY: &str = "f5";
 const ACTION: &str = "voice:pushToTalk";
 const CONTEXT: &str = "Chat";
-const LANGUAGE: &str = "fr";
-const SETTINGS_FILE: &str = ".claude/settings.json";
 const KEYBINDINGS_FILE: &str = ".claude/keybindings.json";
-const BACKUP_SUFFIX: &str = ".bak";
 
 fn config_error(message: String) -> AgentError {
     AgentError::Config(message)
 }
 
 fn read(path: &Path, absent: Value) -> Result<Value, AgentError> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match user_settings::read_text(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(absent),
         Err(error) => return Err(config_error(format!("{}: {error}", path.display()))),
@@ -62,7 +61,7 @@ fn f5_bound(keys: &Value) -> bool {
 
 /// True when dictation is enabled and F5 toggles it.
 pub(crate) fn is_ready(home: &Path) -> bool {
-    let settings = read(&home.join(SETTINGS_FILE), json!({}));
+    let settings = read(&home.join(HOME_SETTINGS_FILE), json!({}));
     let keys = read(&home.join(KEYBINDINGS_FILE), json!({}));
     matches!((settings, keys), (Ok(s), Ok(k))
         if s.pointer("/voice/enabled") == Some(&Value::Bool(true)) && f5_bound(&k))
@@ -108,30 +107,23 @@ fn enable(settings: &mut Value) -> Result<(), AgentError> {
     let voice = object.entry("voice").or_insert_with(|| json!({}));
     let voice = voice
         .as_object_mut()
-        .ok_or_else(|| config_error(format!("`voice` of {SETTINGS_FILE} is not an object")))?;
+        .ok_or_else(|| config_error(format!("`voice` of {HOME_SETTINGS_FILE} is not an object")))?;
     voice.insert("enabled".to_string(), json!(true));
     voice.entry("mode").or_insert_with(|| json!("tap"));
-    object.entry("language").or_insert_with(|| json!(LANGUAGE));
+    object.entry("language").or_insert_with(|| json!("fr"));
     Ok(())
 }
 
 fn write(path: &Path, doc: &Value) -> Result<(), AgentError> {
-    let fail = |error: std::io::Error| config_error(format!("{}: {error}", path.display()));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(fail)?;
-    }
-    let backup = PathBuf::from(format!("{}{BACKUP_SUFFIX}", path.display()));
-    if path.is_file() && !backup.exists() {
-        std::fs::copy(path, &backup).map_err(fail)?;
-    }
     let text =
         serde_json::to_string_pretty(doc).map_err(|error| config_error(error.to_string()))?;
-    std::fs::write(path, format!("{text}\n")).map_err(fail)
+    user_settings::replace(path, &format!("{text}\n"))
+        .map_err(|error| config_error(format!("{}: {error}", path.display())))
 }
 
 /// Writes what voice dictation needs under `home`; nothing is written when either file cannot be changed safely.
 pub(crate) fn setup(home: &Path) -> Result<VoiceSetupReport, AgentError> {
-    let settings_path = home.join(SETTINGS_FILE);
+    let settings_path = home.join(HOME_SETTINGS_FILE);
     let keys_path = home.join(KEYBINDINGS_FILE);
     let settings_before = read(&settings_path, json!({}))?;
     let keys_before = read(&keys_path, default_keybindings())?;

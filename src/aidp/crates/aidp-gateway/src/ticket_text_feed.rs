@@ -2,10 +2,10 @@
 
 use crate::models::constants::ticket_text::{
     CLEAR_PENDING, META_TICKET_TEXT_SEEDED, PENDING_BATCH, PENDING_EXISTS, SEED_PENDING,
-    SELECT_META, UPSERT_META,
 };
 use crate::models::pending_ticket_text::{PendingText, PendingTicketText};
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
+use aidp_state::meta::{meta_get, meta_set};
 use rusqlite::OptionalExtension;
 
 /// Whether any ticket text waits to be indexed; one indexed read.
@@ -60,22 +60,17 @@ pub fn clear(database: &StateDb, batch: &[PendingTicketText]) -> anyhow::Result<
 
 /// Queues the text of every existing ticket, once per database.
 pub fn seed_once(database: &StateDb) -> anyhow::Result<bool> {
-    let seeded = database.read(|connection| {
-        Ok(connection
-            .query_row(SELECT_META, [META_TICKET_TEXT_SEEDED], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?
-            .is_some())
-    })?;
+    let seeded =
+        database.read(|connection| Ok(meta_get(connection, META_TICKET_TEXT_SEEDED)?.is_some()))?;
     if seeded {
         return Ok(false);
     }
     database.write(|transaction| {
         let queued = transaction.execute(SEED_PENDING, [])?;
-        transaction.execute(
-            UPSERT_META,
-            [META_TICKET_TEXT_SEEDED, &chrono::Utc::now().to_rfc3339()],
+        meta_set(
+            transaction,
+            META_TICKET_TEXT_SEEDED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
         )?;
         tracing::info!(tickets = queued, "ticket texts queued for the memory index");
         Ok(true)

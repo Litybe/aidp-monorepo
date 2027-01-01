@@ -1,12 +1,12 @@
 //! The pure agent job machine: phase transitions and the failures they request.
 
-use crate::models::constants::agent_jobs::{
-    REASON_HOST_TIMEOUT, REASON_INTERRUPTED_TWICE, REASON_NO_HOST,
-};
 use crate::models::enums::AgentJobPhase::{self, Cancelled, Claimed, Consumed, Done, Pending};
 use crate::models::enums::{AgentJobEffect, AgentJobEvent, AgentJobReject};
 use crate::models::AgentJobMachineState;
 use aidp_fsm::Machine;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    REASON_HOST_TIMEOUT, REASON_INTERRUPTED_TWICE, REASON_NO_HOST,
+};
 
 /// Claims after which an expired lease fails the job instead of returning it to pending.
 pub const MAX_CLAIMS: u32 = 2;

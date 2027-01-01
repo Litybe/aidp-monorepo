@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use aidp_agents::{AgentControl, AgentError, AgentImage, ExitReason};
+use aidp_agents::{models::enums::agent_error::AgentError, AgentControl, AgentImage, ExitReason};
 
 /// What a scripted agent does with each message it receives.
 pub(crate) type MessageHook = Box<dyn Fn(&str) + Send + Sync>;

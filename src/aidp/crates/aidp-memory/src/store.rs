@@ -6,21 +6,23 @@ use crate::models::constants::limits::{PRUNE_BATCH, RETIRED_RUN_SOURCE};
 use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
 use crate::models::constants::sessions::JOURNAL_DIR;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::prune_report::PruneReport;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
-use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
+use aidp_state::migrations::run_migrations;
+use aidp_state::models::constants::pragmas::WAL_CHECKPOINT_TRUNCATE;
+use aidp_state::models::constants::schema::PRAGMA_USER_VERSION;
+use aidp_state::wal::enable_wal;
+use aidp_util::sync::{lock, try_lock};
+use rusqlite::{params, Connection, OpenFlags, Transaction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
 
-const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
 /// Merges the FTS segments, dropping the tombstones the deletions left (most of the index after a prune).
 const OPTIMIZE_CHUNKS_FTS: &str = "INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')";
-const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 const READER_UNAVAILABLE: &str = "the shared read connection vanished";
 
 /// Path of the database under a gateway state directory.
@@ -58,7 +60,10 @@ impl MemoryStore {
 
     fn prepare(connection: Connection, path: Option<PathBuf>) -> Result<Self> {
         connection.busy_timeout(aidp_core::settings::current().memory.busy_timeout())?;
-        Self::enable_wal(&connection)?;
+        enable_wal(
+            &connection,
+            aidp_core::settings::current().memory.busy_timeout(),
+        )?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let store = Self {
@@ -71,53 +76,19 @@ impl MemoryStore {
         Ok(store)
     }
 
-    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
-    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
-    fn enable_wal(connection: &Connection) -> Result<()> {
-        let deadline =
-            std::time::Instant::now() + aidp_core::settings::current().memory.busy_timeout();
-        loop {
-            match connection.pragma_update(None, "journal_mode", "WAL") {
-                Err(rusqlite::Error::SqliteFailure(error, _))
-                    if error.code == rusqlite::ErrorCode::DatabaseBusy
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                other => return Ok(other?),
-            }
-        }
-    }
-
     fn migrate(&self) -> Result<()> {
-        let mut connection = self.lock();
-        let current: usize = connection.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
-        for (index, script) in MIGRATIONS.iter().enumerate().skip(current) {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let applied: usize =
-                transaction.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
-            if applied > index {
-                continue;
-            }
-            transaction.execute_batch(script)?;
-            transaction.pragma_update(None, USER_VERSION, index + 1)?;
-            transaction.commit()?;
-        }
-        Ok(())
+        Ok(run_migrations(&mut self.lock(), MIGRATIONS)?)
     }
 
     /// Schema version stored in the database.
     pub fn schema_version(&self) -> Result<usize> {
         Ok(self
             .lock()
-            .pragma_query_value(None, USER_VERSION, |row| row.get(0))?)
+            .pragma_query_value(None, PRAGMA_USER_VERSION, |row| row.get(0))?)
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.connection)
     }
 
     /// Path of the database file; `None` for an in-memory database.
@@ -132,7 +103,7 @@ impl MemoryStore {
         let Some(path) = &self.path else {
             return work(&self.lock());
         };
-        let Ok(mut shared) = self.reader.try_lock() else {
+        let Some(mut shared) = try_lock(&self.reader) else {
             return work(&Self::open_reader(path)?);
         };
         if shared.is_none() {
@@ -155,7 +126,7 @@ impl MemoryStore {
         if self.path.is_none() {
             return Ok(());
         }
-        if let Ok(mut shared) = self.reader.try_lock() {
+        if let Some(mut shared) = try_lock(&self.reader) {
             *shared = None;
         }
         self.lock()

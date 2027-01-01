@@ -1,9 +1,10 @@
-use crate::models::constants::mcp_configuration::{
-    INVALID_CONFIGURATION, INVALID_ID, MAX_ID_BYTES, UNKNOWN_REFERENCE,
-};
+use crate::models::enums::mcp_config_error::McpConfigError;
 use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
-use crate::sync::lock;
-pub use aidp_agents::McpConfiguration;
+use aidp_agents::models::constants::mcp::INVALID_CONFIGURATION;
+use aidp_agents::models::mcp_configuration::McpConfiguration;
+use aidp_gateway_base::models::constants::mcp_configuration::MAX_ID_BYTES;
+use aidp_util::carried_error::CarriedError;
+use aidp_util::sync::lock;
 use std::sync::Arc;
 
 impl McpConfigurationRegistry {
@@ -13,18 +14,21 @@ impl McpConfigurationRegistry {
         configuration_id: String,
         configuration: McpConfiguration,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !configuration_id.is_empty()
-                && configuration_id.len() <= MAX_ID_BYTES
-                && configuration_id
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric()
-                        || matches!(character, '-' | '_' | '.')),
-            INVALID_ID
-        );
-        configuration
-            .validate()
-            .map_err(|_| anyhow::anyhow!(INVALID_CONFIGURATION))?;
+        let valid_id = !configuration_id.is_empty()
+            && configuration_id.len() <= MAX_ID_BYTES
+            && configuration_id.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+            });
+        if !valid_id {
+            return Err(CarriedError::new(McpConfigError::InvalidId).into());
+        }
+        configuration.validate().map_err(|error| {
+            CarriedError::new(McpConfigError::InvalidConfiguration(
+                error
+                    .config_message()
+                    .unwrap_or_else(|| INVALID_CONFIGURATION.to_string()),
+            ))
+        })?;
         lock(&self.configurations).insert(configuration_id, Arc::new(configuration));
         Ok(())
     }
@@ -39,7 +43,7 @@ impl McpConfigurationRegistry {
                 lock(&self.configurations)
                     .get(configuration_id)
                     .cloned()
-                    .ok_or_else(|| anyhow::anyhow!(UNKNOWN_REFERENCE))
+                    .ok_or_else(|| CarriedError::new(McpConfigError::UnknownReference).into())
             })
             .transpose()
     }

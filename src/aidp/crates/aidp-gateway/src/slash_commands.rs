@@ -1,10 +1,19 @@
 //! Skills, slash commands and MCP servers a session can use, merged from its events and the disk.
 //! Every directory walk is bounded in depth and in entries.
 
-use crate::models::constants::hermes_home::{HERMES_DIR, HERMES_HOME_DIR, LOCAL_APP_DATA_ENV};
+use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::slash_command_kind::SlashCommandKind;
 use crate::models::slash_command_item::SlashCommandItem;
+use crate::skill_discovery;
+use aidp_agents::config::CLAUDE_HOME_JSON;
+use aidp_agents::models::constants::mcp::SERVERS_KEY;
+use aidp_agents::{ProviderRunner, ProvidersConfig};
+use aidp_gateway_sessions::builtin_providers::layout_of;
+use aidp_util::names::AGENTS_DIR;
+use aidp_util::names::CONFIG_YAML_FILE;
+use aidp_util::names::SKILLS_DIR;
+use aidp_util::{env::LOCAL_APP_DATA_ENV, paths::HERMES_HOME_DIR};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +25,8 @@ pub struct SlashCommandSources<'a> {
     pub cwd: &'a Path,
     pub home: Option<&'a Path>,
     pub local_app_data: Option<&'a Path>,
+    /// `$HERMES_HOME`: when set, the only Hermes folder read.
+    pub hermes_home: Option<&'a Path>,
     pub registered_servers: Vec<String>,
 }
 
@@ -24,25 +35,33 @@ pub fn local_app_data() -> Option<PathBuf> {
     std::env::var_os(LOCAL_APP_DATA_ENV).map(PathBuf::from)
 }
 
-/// Merges events and disk, deduplicated by kind and name, sorted by name (case-insensitive) then kind.
-pub fn collect(events: &[Value], sources: &SlashCommandSources) -> Vec<SlashCommandItem> {
-    collect_for_provider(events, sources, None)
+/// The `HERMES_HOME` directory of the daemon, when set and not empty.
+pub fn hermes_home_override() -> Option<PathBuf> {
+    std::env::var_os(aidp_util::env::HERMES_HOME_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
-/// Same as [`collect`], adding provider built-in commands such as `compact` for providers that support them.
+/// Merges events and disk, deduplicated by kind and name, sorted by name (case-insensitive) then kind.
+pub fn collect(events: &[Value], sources: &SlashCommandSources) -> Vec<SlashCommandItem> {
+    collect_for_provider(events, sources, &ProvidersConfig::default(), None)
+}
+
+/// Same as [`collect`], adding `compact` when `provider` runs on the Claude runner.
 pub fn collect_for_provider(
     events: &[Value],
     sources: &SlashCommandSources,
+    config: &ProvidersConfig,
     provider: Option<&str>,
 ) -> Vec<SlashCommandItem> {
     let mut merged = Merged::new();
     from_events(events, &mut merged);
-    if provider == Some(PROVIDER_CLAUDE) {
+    if provider.and_then(|id| config.runner_of(id)) == Some(ProviderRunner::Claude) {
         add(
             &mut merged,
             SlashCommandKind::Command,
-            COMPACT_COMMAND,
-            Some(COMPACT_DESCRIPTION),
+            "compact",
+            Some("Compacter le contexte de la session"),
         );
     }
     let cwd = sources.cwd;
@@ -54,12 +73,15 @@ pub fn collect_for_provider(
     if let Some(home) = sources.home {
         skill_roots.push(home.join(CLAUDE_DIR).join(SKILLS_DIR));
         skill_roots.push(home.join(AGENTS_DIR).join(SKILLS_DIR));
-        skill_roots.push(home.join(HERMES_HOME_DIR).join(SKILLS_DIR));
         command_roots.push(home.join(CLAUDE_DIR).join(COMMANDS_DIR));
     }
-    if let Some(local) = sources.local_app_data {
-        skill_roots.push(local.join(HERMES_DIR).join(SKILLS_DIR));
-    }
+    let hermes = layout_of(ProviderRunner::Hermes);
+    skill_roots.extend(
+        hermes
+            .skill_roots
+            .iter()
+            .filter_map(|root| root.resolve(sources.home, sources.local_app_data)),
+    );
     for root in &skill_roots {
         disk_skills(root, &mut merged);
     }
@@ -101,16 +123,12 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 fn from_events(events: &[Value], merged: &mut Merged) {
     for event in events
         .iter()
-        .filter(|e| text(e, KEY_KIND) == Some(KIND_SYSTEM))
+        .filter(|e| text(e, "kind") == Some(KIND_SYSTEM))
     {
         let lists = [
-            (
-                KEY_SLASH_COMMANDS,
-                SlashCommandKind::Command,
-                KEY_DESCRIPTION,
-            ),
+            ("slashCommands", SlashCommandKind::Command, KEY_DESCRIPTION),
             (KEY_SKILLS, SlashCommandKind::Skill, KEY_DESCRIPTION),
-            (KEY_MCP_SERVERS, SlashCommandKind::Mcp, KEY_STATUS),
+            (SERVERS_KEY, SlashCommandKind::Mcp, "status"),
         ];
         for (key, kind, description_key) in lists {
             let Some(entries) = event.get(key).and_then(Value::as_array) else {
@@ -153,20 +171,12 @@ fn walk(root: &Path) -> Vec<(PathBuf, usize)> {
 }
 
 pub(crate) fn read_bounded(path: &Path) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    if size > MAX_FILE_BYTES {
-        return None;
-    }
-    std::fs::read_to_string(path).ok()
+    aidp_util::fs::read_text_capped(path, MAX_FILE_BYTES).ok()
 }
 
 /// An agent configuration file: `~/.claude.json` alone outgrows the cap of a skill file.
 pub(crate) fn read_config(path: &Path) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    if size > MAX_CONFIG_BYTES {
-        return None;
-    }
-    std::fs::read_to_string(path).ok()
+    aidp_util::fs::read_text_capped(path, MAX_CONFIG_BYTES).ok()
 }
 
 pub(crate) fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
@@ -174,32 +184,15 @@ pub(crate) fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
 }
 
 fn disk_skills(root: &Path, merged: &mut Merged) {
-    for (path, _) in walk(root) {
-        if path.file_name().and_then(|n| n.to_str()) != Some(SKILL_MANIFEST) {
-            continue;
+    for path in skill_discovery::manifests(root, MAX_DEPTH - 1) {
+        if let Some((name, description)) = skill_discovery::describe(&path) {
+            add(
+                merged,
+                SlashCommandKind::Skill,
+                &name,
+                description.as_deref(),
+            );
         }
-        let Some(content) = read_bounded(&path) else {
-            continue;
-        };
-        let meta = frontmatter(&content);
-        let field = |key: &str| {
-            meta.as_ref()
-                .and_then(|m| m.get(key))
-                .and_then(serde_yaml::Value::as_str)
-                .map(str::to_string)
-        };
-        let folder = path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let name = field(FRONTMATTER_NAME).unwrap_or_else(|| folder.to_string());
-        add(
-            merged,
-            SlashCommandKind::Skill,
-            &name,
-            field(FRONTMATTER_DESCRIPTION).as_deref(),
-        );
     }
 }
 
@@ -222,7 +215,7 @@ pub(crate) fn command_files(root: &Path) -> Vec<(String, PathBuf)> {
             .and_then(Path::file_name)
             .and_then(|n| n.to_str());
         let name = match namespace {
-            Some(namespace) => format!("{namespace}{COMMAND_NAMESPACE_SEPARATOR}{stem}"),
+            Some(namespace) => format!("{namespace}:{stem}"),
             None => stem.to_string(),
         };
         found.push((name, path));
@@ -237,15 +230,18 @@ fn disk_commands(root: &Path, merged: &mut Merged) {
 }
 
 fn json_servers(value: &Value, merged: &mut Merged) {
-    if let Some(servers) = value.get(KEY_MCP_SERVERS).and_then(Value::as_object) {
+    if let Some(servers) = value.get(SERVERS_KEY).and_then(Value::as_object) {
         for name in servers.keys() {
             add(merged, SlashCommandKind::Mcp, name, None);
         }
     }
 }
 
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read_config(path)?).ok()
+/// A JSON config file within the size cap of [`read_config`]; one that does not parse is logged.
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&read_config(path)?)
+        .inspect_err(|error| tracing::warn!("{} cannot be read: {error}", path.display()))
+        .ok()
 }
 
 fn yaml_servers(path: &Path, merged: &mut Merged) {
@@ -265,12 +261,14 @@ fn yaml_servers(path: &Path, merged: &mut Merged) {
 }
 
 fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
-    if let Some(project) = read_json(&sources.cwd.join(MCP_JSON_FILE)) {
+    if let Some(project) = read_json(&sources.cwd.join(MCP_FILE)) {
         json_servers(&project, merged);
     }
     if let Some(home) = sources.home {
-        yaml_servers(&home.join(HERMES_HOME_DIR).join(HERMES_CONFIG_FILE), merged);
-        if let Some(user) = read_json(&home.join(CLAUDE_JSON_FILE)) {
+        if sources.hermes_home.is_none() {
+            yaml_servers(&home.join(HERMES_HOME_DIR).join(CONFIG_YAML_FILE), merged);
+        }
+        if let Some(user) = read_json(&home.join(CLAUDE_HOME_JSON)) {
             json_servers(&user, merged);
             let cwd_key = sources.cwd.to_string_lossy();
             if let Some(entry) = user.get(KEY_PROJECTS).and_then(|p| p.get(cwd_key.as_ref())) {
@@ -278,8 +276,12 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
             }
         }
     }
-    if let Some(local) = sources.local_app_data {
-        yaml_servers(&local.join(HERMES_DIR).join(HERMES_CONFIG_FILE), merged);
+    let installed = layout_of(ProviderRunner::Hermes)
+        .mcp_config
+        .and_then(|file| file.resolve(None, sources.local_app_data));
+    let overridden = sources.hermes_home.map(|dir| dir.join(CONFIG_YAML_FILE));
+    if let Some(file) = overridden.or(installed) {
+        yaml_servers(&file, merged);
     }
 }
 

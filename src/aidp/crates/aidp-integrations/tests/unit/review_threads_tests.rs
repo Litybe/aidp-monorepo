@@ -16,7 +16,7 @@ fn node(index: usize) -> Value {
 }
 
 fn derive(index: usize, handed: &HashSet<String>) -> ReviewThread {
-    derive_review_thread(&node(index), VIEWER, handed)
+    derive_review_thread(&node(index), VIEWER, handed).unwrap()
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn legacy_fields_stay_in_the_serialized_thread() {
 fn more_than_fifty_comments_set_the_truncated_flag() {
     let mut raw = node(0);
     raw["comments"]["totalCount"] = Value::from(51);
-    let thread = derive_review_thread(&raw, VIEWER, &HashSet::new());
+    let thread = derive_review_thread(&raw, VIEWER, &HashSet::new()).unwrap();
     assert!(thread.comments_truncated);
     assert_eq!(
         serde_json::to_value(thread).unwrap()["commentsTruncated"],

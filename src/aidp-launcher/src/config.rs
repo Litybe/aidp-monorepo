@@ -1,5 +1,31 @@
+use crate::write_private::write_private;
+use aidp_api_types::models::constants::update_package::UPDATES_DIR;
+use aidp_daemon_client::DEFAULT_GATEWAY_URL;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+const BYTE_ORDER_MARK: char = '\u{feff}';
+/// Checkout the defaults point at, as `start-daemon.ps1` does.
+const DEFAULT_ROOT: &str = "D:\\AIDP";
+
+/// Why the config file on disk cannot be used; the file is then left as it is.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("{path} illisible : {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path} invalide : {source}")]
+    Parse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("{0}")]
+    Serialize(#[from] serde_json::Error),
+    #[error("{0}")]
+    Write(#[from] std::io::Error),
+}
 
 /// Services started automatically at launch.
 #[derive(Clone, Serialize, Deserialize)]
@@ -61,21 +87,22 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        let under_root = |rest: &str| format!("{DEFAULT_ROOT}\\{rest}");
         Self {
-            repo_root: "D:\\AIDP".into(),
-            daemon_pid_file: "D:\\AIDP\\gateway\\daemon.pid".into(),
-            gateway_dir: "D:\\AIDP\\gateway".into(),
-            skill_root: "D:\\AIDP\\skill".into(),
-            vault: "D:\\AIDP\\Vault".into(),
-            source_root: "D:\\AIDP\\src\\aidp".into(),
-            ui_dir: "D:\\AIDP\\src\\aidp-studio\\dist".into(),
+            repo_root: DEFAULT_ROOT.into(),
+            daemon_pid_file: under_root("gateway\\daemon.pid"),
+            gateway_dir: under_root("gateway"),
+            skill_root: under_root("skill"),
+            vault: under_root("Vault"),
+            source_root: under_root("src\\aidp"),
+            ui_dir: under_root("src\\aidp-studio\\dist"),
             lan_access: true,
-            ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
-            bin_dir: "D:\\AIDP\\bin".into(),
-            daemon_url: "http://127.0.0.1:3001".into(),
+            ui_token_file: under_root("gateway\\ui-token.txt"),
+            bin_dir: under_root("bin"),
+            daemon_url: DEFAULT_GATEWAY_URL.into(),
             web_cmd: "npm run dev".into(),
             web_url: "http://127.0.0.1:5173".into(),
-            desk_args: vec!["--url".into(), "http://127.0.0.1:3001".into()],
+            desk_args: vec!["--url".into(), DEFAULT_GATEWAY_URL.into()],
             autostart: Autostart::default(),
             auto_update_on_start: true,
             theme: Theme::default(),
@@ -91,6 +118,11 @@ pub fn config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("aidp-launcher.json"))
 }
 
+/// Where the daemon stages update packages for this launcher.
+pub fn updates_dir(cfg: &Config) -> PathBuf {
+    Path::new(&cfg.gateway_dir).join(UPDATES_DIR)
+}
+
 /// Directory for the launcher's own state (pid files of desk and web).
 pub fn data_dir() -> PathBuf {
     config_path()
@@ -100,17 +132,57 @@ pub fn data_dir() -> PathBuf {
 }
 
 impl Config {
-    /// Loads the config, creating the file with defaults when missing or invalid.
-    pub fn load() -> Self {
-        let path = config_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<Config>(&text) {
-                return cfg;
-            }
+    /// The Studio front of the checkout.
+    pub fn studio_dir(&self) -> PathBuf {
+        self.sources().join("aidp-studio")
+    }
+
+    /// The Rust workspace of the daemon and CLI.
+    pub fn crate_dir(&self) -> PathBuf {
+        self.sources().join("aidp")
+    }
+
+    /// The desk shell crate.
+    pub fn tauri_dir(&self) -> PathBuf {
+        self.sources().join("aidp-desk-web").join("src-tauri")
+    }
+
+    fn sources(&self) -> PathBuf {
+        Path::new(&self.repo_root).join("src")
+    }
+
+    /// Loads the config, creating the file with defaults only when it is missing.
+    pub fn load() -> Result<Self, ConfigError> {
+        Self::load_from(&config_path())
+    }
+
+    fn load_from(path: &Path) -> Result<Self, ConfigError> {
+        if let Some(cfg) = Self::read(path)? {
+            return Ok(cfg);
         }
         let cfg = Config::default();
-        let _ = cfg.save();
-        cfg
+        let _ = cfg.save_to(path);
+        Ok(cfg)
+    }
+
+    /// The config of `path`, `None` when the file does not exist.
+    fn read(path: &Path) -> Result<Option<Self>, ConfigError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.to_path_buf(),
+                    source,
+                })
+            }
+        };
+        serde_json::from_str(text.trim_start_matches(BYTE_ORDER_MARK))
+            .map(Some)
+            .map_err(|source| ConfigError::Parse {
+                path: path.to_path_buf(),
+                source,
+            })
     }
 
     /// Test config: every path lives under `dir`, nothing points at the prod tree.
@@ -131,10 +203,15 @@ impl Config {
         }
     }
 
-    /// Writes the config as pretty JSON.
-    pub fn save(&self) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(config_path(), text).map_err(|e| e.to_string())
+    /// Writes the config as pretty JSON; an unusable file on disk is never replaced.
+    pub fn save(&self) -> Result<(), ConfigError> {
+        self.save_to(&config_path())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
+        Self::read(path)?;
+        let text = serde_json::to_string_pretty(self)?;
+        Ok(write_private(path, &text)?)
     }
 }
 
@@ -180,6 +257,50 @@ mod tests {
         assert_eq!(c.repo_root, "E:\\X");
         assert_eq!(c.gateway_dir, Config::default().gateway_dir);
         assert_eq!(c.theme, Theme::Dark);
+    }
+
+    fn temp_config(name: &str) -> (PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("aidp-launcher-cfg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aidp-launcher.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn an_invalid_file_is_reported_and_never_replaced() {
+        let (dir, path) = temp_config("invalid");
+        let broken = r#"{"repo_root":"E:\\X",}"#;
+        std::fs::write(&path, broken).unwrap();
+        assert!(matches!(
+            Config::load_from(&path),
+            Err(ConfigError::Parse { .. })
+        ));
+        assert!(Config::default().save_to(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_over_an_unreadable_file_says_it_was_not_read() {
+        let (dir, path) = temp_config("unreadable");
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(matches!(
+            Config::default().save_to(&path),
+            Err(ConfigError::Read { .. })
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_accepted_and_a_missing_file_is_created() {
+        let (dir, path) = temp_config("bom");
+        assert!(Config::load_from(&path).is_ok());
+        assert!(path.is_file());
+        std::fs::write(&path, "\u{feff}{\"repo_root\":\"E\"}").unwrap();
+        assert_eq!(Config::load_from(&path).unwrap().repo_root, "E");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

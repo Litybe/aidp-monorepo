@@ -1,4 +1,4 @@
-use crate::models::enums::SessionStatus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
 use serde::{Deserialize, Serialize};
 
 /// The state of the session machine: its status and whether it was already resumed once.

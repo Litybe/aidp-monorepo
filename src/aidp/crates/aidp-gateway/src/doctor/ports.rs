@@ -1,10 +1,9 @@
 //! What the doctor reaches outside the flow engine through.
 
-use crate::models::constants::doctor::NO_MODAL_CHANNEL;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::unsettled_runs::UnsettledRuns;
-use crate::native_runs::NativeRunManager;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::unsettled_runs::UnsettledRuns;
+use aidp_gateway_runs::native_runs::NativeRunManager;
 use aidp_tickets::config::DoctorConfig;
 use serde_json::Value;
 use std::sync::Arc;
@@ -91,7 +90,7 @@ pub struct NoUnityModals;
 
 impl UnityModals for NoUnityModals {
     fn dismiss(&self, _project_id: &str) -> Result<String, String> {
-        Err(NO_MODAL_CHANNEL.to_string())
+        Err("no channel closes a Unity modal window: the playtest package cannot run while the editor's main thread is blocked".to_string())
     }
 }
 

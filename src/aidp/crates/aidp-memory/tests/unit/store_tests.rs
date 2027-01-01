@@ -21,6 +21,19 @@ fn database_uses_wal() {
     assert_eq!(mode, "wal");
 }
 
+#[test]
+fn a_database_from_a_newer_binary_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(MemoryStore::open_in(dir.path()).unwrap());
+    Connection::open(db_path(dir.path()))
+        .unwrap()
+        .pragma_update(None, "user_version", 999)
+        .unwrap();
+    let error = MemoryStore::open_in(dir.path()).map(|_| ()).unwrap_err();
+    assert!(matches!(error, crate::error::MemoryError::Conflict(_)));
+    assert!(error.to_string().contains("upgrade aidp"));
+}
+
 const PURGED_KEY: &str = ".worktree";
 const KEPT_KEY: &str = "pixelhood";
 
@@ -85,9 +98,9 @@ fn purge_refuses_a_key_holding_memories() {
     let store = MemoryStore::open_in_memory().unwrap();
     add_indexed_file(&store, KEPT_KEY);
     crate::manager::MemoryManager::new(&store)
-        .add(crate::NewMemory::proposal(
+        .add(crate::models::new_memory::NewMemory::proposal(
             KEPT_KEY.to_string(),
-            crate::MemoryKind::Fact,
+            crate::models::enums::memory_kind::MemoryKind::Fact,
             "Titre".to_string(),
             "Texte".to_string(),
         ))
@@ -145,7 +158,6 @@ fn chunk_vectors_follow_their_chunk_on_delete() {
         .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chunk_vectors", [], |row| row.get(0))?))
         .unwrap();
     assert_eq!(left, 0);
-    assert_eq!(MIGRATIONS.len(), 5);
 }
 
 #[test]

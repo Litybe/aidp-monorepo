@@ -13,7 +13,13 @@ name = "aidp"
 path = "src/main.rs"
 
 [dependencies]
+aidp-gateway-base = { path = "../aidp-gateway-base" }
+aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
+aidp-gateway-runs = { path = "../aidp-gateway-runs" }
+aidp-gateway-flows = { path = "../aidp-gateway-flows" }
 aidp-util = { path = "../aidp-util" }
+aidp-api-types = { path = "../aidp-api-types" }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
@@ -39,16 +45,15 @@ ureq.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
-aidp-testkit.workspace = true
+aidp-testkit = { workspace = true, features = ["embedder"] }
 tempfile.workspace = true
 assert_cmd.workspace = true
-predicates.workspace = true
 insta.workspace = true
 ureq.workspace = true
 
 [[test]]
 name = "it_gh_pr_status"
-path = "src/tests/units/it_gh_pr_status.rs"
+path = "tests/it_gh_pr_status.rs"
 
 [[test]]
 name = "integration"

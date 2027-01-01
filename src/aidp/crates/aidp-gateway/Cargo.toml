@@ -14,11 +14,12 @@ ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-gat
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
 aidp-gateway-base = { path = "../aidp-gateway-base" }
 aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
 aidp-gateway-runs = { path = "../aidp-gateway-runs" }
 aidp-gateway-flows = { path = "../aidp-gateway-flows" }
-ts-rs = { version = "12", optional = true }
+ts-rs = { workspace = true, optional = true }
 tracing = { workspace = true }
 aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
@@ -32,14 +33,15 @@ aidp-flows = { path = "../aidp-flows" }
 serde.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
-base64 = "0.22"
+base64.workspace = true
 serde_yaml.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
 chrono.workspace = true
 ureq.workspace = true
-tiny_http = "0.12"
+tiny_http.workspace = true
 flate2 = "1"
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 sha2.workspace = true
 ctrlc.workspace = true
 portable-pty = "0.8"
@@ -48,20 +50,19 @@ aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 [dev-dependencies]
 aidp-provider-claude = { path = "../aidp-provider-claude" }
 aidp-gateway = { path = ".", features = ["ts"] }
-ts-rs = "12"
+ts-rs.workspace = true
 aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
-aidp-testkit.workspace = true
+aidp-testkit = { workspace = true, features = ["embedder"] }
 tempfile.workspace = true
 tracing-subscriber = { workspace = true }
-insta.workspace = true
 
 [[test]]
 name = "pr_routes"
-path = "src/tests/units/pr_routes.rs"
+path = "tests/pr_routes.rs"
 
 [[test]]
 name = "pr_detail_http"
-path = "src/tests/units/pr_detail_http.rs"
+path = "tests/pr_detail_http.rs"
 
 [[test]]
 name = "integration"

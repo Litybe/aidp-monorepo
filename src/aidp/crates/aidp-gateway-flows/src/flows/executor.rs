@@ -1,58 +1,72 @@
 //! Effect loop: run what `advance` says, feed the result back.
 //! State is written before the effect; an applied id is never replayed.
 
-use super::action_processes::FlowActionProcesses;
 use super::events;
 use super::facts;
-use super::lock::{workspace_key, WorkspaceGuard};
+use super::lock::workspace_key;
 use super::map_flow_error;
 use super::pipeline_inputs;
-use super::recovery::FlowWorker;
-use super::registry::{
-    ActionContext, PipelineLaunch, ProbeContext, Registry, SessionStart, SessionState,
-    DEFAULT_AUTONOMOUS, WITH_AUTONOMOUS, WITH_AUTO_APPROVE_GATES, WITH_ENGINE,
-};
-use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
-use super::FlowEngineError;
+use super::registry::{Registry, DEFAULT_AUTONOMOUS};
+use super::store::FlowStore;
+use crate::flows::merge_policy::merge_authority;
 use crate::models::action_job::ID_SEPARATOR;
-use crate::models::constants::flow_actions::{
-    ACTION_GH_MERGE, EVENT_FLOW_MERGED, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
-};
-use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
-use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
+use crate::models::constants::flow_inbox_context::CONTEXT_OUTPUT_KEYS;
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::flow_probes::OUTPUT_PASSED;
-use crate::models::constants::pr_status_keys::KEY_STATE;
-use crate::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
-use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
-use crate::models::enums::agent_executor::AgentExecutor;
-use crate::models::enums::engine::Engine;
-use crate::models::enums::FlowTicketReason;
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
-use crate::models::ticket_status_event::TicketStatusEvent;
+use crate::models::enums::merge_authority::MergeAuthority;
+use crate::models::enums::FlowWorker;
+use crate::models::flow_action_processes::FlowActionProcesses;
 use crate::models::PendingAgentQuestion;
-pub use crate::models::Ports;
-use crate::models::{ActionJob, ExternalManualEntry, IndexEntry};
-use crate::pr_workspace_holder;
-use crate::sync::lock;
-use crate::threads;
-use crate::time::now_iso_with;
-use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
+use crate::models::Ports;
+use crate::models::WorkspaceGuard;
+use crate::models::{enums::SessionStart, PipelineLaunch, ProbeContext};
+use crate::models::{ActionJob, ExternalManualEntry, IndexEntry, StepLaunch};
+use crate::models::{InboxItem, JournalLine, Runtime, WaitRecord};
+use aidp_agents::models::constants::launch_policy::DENY_ALL_TOOLS;
+use aidp_flows::machine::inbox_id;
+use aidp_flows::machine::step_at_cursor;
+use aidp_flows::models::constants::merge::{
+    MERGE_ACTION as ACTION_GH_MERGE, OUTPUT_CONFLICT, OUTPUT_MERGED,
+};
 use aidp_flows::models::constants::resource;
-pub use aidp_flows::step_at_cursor;
 use aidp_flows::{
-    effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowMachine, FlowState,
-    FlowStatus, HumanDecision, PipelineRunStatus, Step, StepKind, StepReason, StepStatus,
-    MANUAL_PREFIX,
+    machine::{effect_id, FlowMachine, MANUAL_PREFIX},
+    models::enums::StepReason,
+    ActionOutcome, Effect, EffectKind, EffectName, Event, FlowState, FlowStatus, HumanDecision,
+    PipelineRunStatus, Step, StepKind, StepStatus,
 };
 use aidp_fsm::Machine;
+use aidp_gateway_base::models::constants::flow_actions::{EVENT_FLOW_MERGED, WITH_IGNORE_CHECKS};
+use aidp_gateway_base::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
+use aidp_gateway_base::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::flow_ticket_reason::FlowTicketReason;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::ticket_status_event::TicketStatusEvent;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, enums::session_state::SessionState,
+};
+use aidp_gateway_base::threads;
+use aidp_gateway_base::time::now_iso_with;
+use aidp_gateway_runs::pr_workspace_holder;
+use aidp_integrations::pr::PrStatus;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
+use aidp_tickets::models::event::Event as TicketEvent;
 use aidp_tickets::store::TicketStore;
+use aidp_unity::{
+    lock::ResourceManager,
+    models::{enums::Acquire, Change, ResourceHolder},
+};
+use aidp_util::ascii_json::write_ascii_json;
+use aidp_util::file_names::file_safe;
+use aidp_util::sync::{lock, read, write};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
@@ -64,12 +78,6 @@ mod project_checkout;
 
 const LOCK_POLL: Duration = Duration::from_millis(25);
 const LOCK_POLL_MAX: Duration = Duration::from_millis(200);
-const FLOWS_ACTION_LOOP: &str = "flows-action";
-const PANIC_MESSAGE: &str = "action panicked";
-const UNKNOWN_ACTION_PREFIX: &str = "unknown action";
-/// Bus event published when a ticket reaches its token or Pixellab ceiling.
-pub const TICKET_BUDGET_EVENT: &str = "ticket.budget_exceeded";
-const NO_PROJECT_MESSAGE: &str = "no project matches the ticket";
 
 pub struct Executor {
     pub(super) store: FlowStore,
@@ -91,9 +99,6 @@ pub struct Executor {
     /// Runs being aborted: no pipeline starts for them while the abort waits for the key lock.
     aborting: Mutex<HashSet<String>>,
 }
-
-/// MCP server of the Unity editor, denied to the pipeline steps of worktree flows.
-const UNITY_MCP_ALL_TOOLS: &str = "*";
 
 /// True for the effects that need no later step: a journal line and a bus event.
 fn is_light(effect: &Effect) -> bool {
@@ -121,35 +126,6 @@ fn settle_light_effects(state: &mut FlowState, effects: &[Effect]) -> Vec<Journa
         }
     }
     lines
-}
-
-/// Escapes every non-ASCII character as `\uXXXX`, so the file survives any shell or code page.
-pub fn ascii_json(value: &Value) -> String {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default();
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_ascii() {
-            escaped.push(character);
-            continue;
-        }
-        let mut units = [0u16; 2];
-        for unit in character.encode_utf16(&mut units) {
-            let _ = write!(escaped, "\\u{unit:04x}");
-        }
-    }
-    escaped
-}
-
-fn file_safe(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 /// True when `id` names a step of `steps` or of any step nested in a body.
@@ -194,7 +170,7 @@ pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
 
 /// The step the machine is positioned on: the top frame's step at its index.
 fn gates_of(with: &BTreeMap<String, Value>) -> Option<Vec<String>> {
-    let list = with.get(WITH_AUTO_APPROVE_GATES)?.as_array()?;
+    let list = with.get("autoApproveGates")?.as_array()?;
     Some(
         list.iter()
             .filter_map(|gate| gate.as_str().map(str::to_string))
@@ -224,17 +200,14 @@ impl Executor {
 
     pub(super) fn require_running(&self) -> anyhow::Result<()> {
         if self.stopping.load(Ordering::SeqCst) {
-            return Err(aidp_core::DomainError::ShuttingDown.into());
+            return Err(aidp_core::domain_error::DomainError::ShuttingDown.into());
         }
         Ok(())
     }
 
     pub(super) fn transition(&self) -> anyhow::Result<RwLockReadGuard<'_, ()>> {
         self.require_running()?;
-        let guard = self
-            .transitions
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = read(&self.transitions);
         self.require_running()?;
         Ok(guard)
     }
@@ -242,10 +215,7 @@ impl Executor {
     pub(super) fn shutdown(&self) -> anyhow::Result<()> {
         self.stopping.store(true, Ordering::SeqCst);
         {
-            let _transitions = self
-                .transitions
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _transitions = write(&self.transitions);
             let _admission = lock(&self.action_admission);
             self.store.freeze();
         }
@@ -257,7 +227,7 @@ impl Executor {
         }
         anyhow::ensure!(
             !join_failed,
-            crate::models::constants::flow_shutdown::JOIN_FAILED
+            aidp_gateway_base::models::constants::flow_shutdown::JOIN_FAILED
         );
         self.action_processes.shutdown()
     }
@@ -307,9 +277,13 @@ impl Executor {
 
     /// The repo segment and state of run `key`.
     pub fn load(&self, key: &str) -> anyhow::Result<(String, FlowState)> {
-        let not_found = || FlowEngineError::NotFound(format!("no flow run for `{key}`"));
-        let repo = self.store.index_get(key).ok_or_else(not_found)?.repo;
-        let state = self.store.load_state(&repo, key).ok_or_else(not_found)?;
+        let not_found = || FlowEngineError::NotFound(format!("no flow run for `{key}`")).carried();
+        let repo = self
+            .store
+            .read_index_entry(key)?
+            .ok_or_else(not_found)?
+            .repo;
+        let state = self.store.read_state(key)?.ok_or_else(not_found)?;
         Ok((repo, state))
     }
 
@@ -348,18 +322,18 @@ impl Executor {
     /// or refused result is dropped, not reported.
     fn deliver_quiet(self: &Arc<Self>, key: &str, event: Event) {
         if let Err(error) = self.deliver(key, event) {
-            tracing::debug!(key, %error, "flow event dropped");
+            tracing::warn!(key, %error, "flow event dropped");
         }
     }
 
     /// A conflict when the detail of the final flow `key` was purged: it can no longer be replayed or advanced.
     pub(super) fn refuse_purged(&self, key: &str) -> anyhow::Result<()> {
-        if self.store.detail_purged(key) {
+        if self.store.detail_purged(key)? {
             return Err(FlowEngineError::Conflict {
                 message: format!("the detail of flow `{key}` was purged: start a new run"),
                 existing: None,
             }
-            .into());
+            .carried());
         }
         Ok(())
     }
@@ -371,8 +345,13 @@ impl Executor {
     ) -> anyhow::Result<FlowState> {
         self.refuse_purged(key)?;
         let (repo, state) = self.load(key)?;
-        self.raise_ceiling_on_approval(&state, &event);
+        let raises_ceiling = approves_ceiling(&state, &event);
         let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
+        if raises_ceiling {
+            self.ports
+                .budget
+                .raise_ticket_ceiling(pipeline_inputs::ticket_key(&next))?;
+        }
         let lines = settle_light_effects(&mut next, &effects);
         self.store
             .save_state_with_journal(&repo, &next, &self.now(), &lines)?;
@@ -423,7 +402,7 @@ impl Executor {
             if target == Status::Blocked {
                 let refused = state.steps.values().any(|step| {
                     step.status == StepStatus::Escalated
-                        && step.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
+                        && step.has_reason(StepReason::TicketBudget)
                 });
                 let reason = if refused {
                     FlowTicketReason::Budget
@@ -440,15 +419,8 @@ impl Executor {
         if let Some((from, true)) = from {
             ledger::append(
                 vault,
-                &ledger::Event {
-                    ts: chrono::Utc::now(),
-                    key: ticket_key.to_string(),
-                    from: Some(from),
-                    to: target,
-                    actor: Actor::Flow,
-                    reason: Some(FlowTicketReason::StatusSync.as_str().to_string()),
-                    session_id: None,
-                },
+                &TicketEvent::new(ticket_key, Some(from), target, Actor::Flow)
+                    .with_reason(FlowTicketReason::StatusSync.as_str().to_string()),
             );
             self.ports.bus.emit(
                 EVENT_TICKET_STATUS,
@@ -473,11 +445,12 @@ impl Executor {
             if !light && state.effects_applied.contains(&effect.id) {
                 continue;
             }
-            if let Err(error) = self.apply_effect(repo, &state, &effect) {
-                tracing::warn!(key, effect = %effect.id, %error, "flow effect failed");
-            }
-            if !light {
-                self.mark_applied(repo, key, &[effect.id])?;
+            match self.apply_effect(repo, &state, &effect) {
+                Ok(()) if !light => self.mark_applied(repo, key, &[effect.id])?,
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::warn!(key, effect = %effect.id, %error, "flow effect failed");
+                }
             }
         }
         Ok(())
@@ -538,11 +511,13 @@ impl Executor {
             } => self.start_pipeline(
                 repo,
                 state,
-                &effect.id,
-                step,
-                template,
-                with,
-                effort.as_deref(),
+                StepLaunch {
+                    effect: &effect.id,
+                    step,
+                    template,
+                    with,
+                    effort: effort.as_deref(),
+                },
             )?,
             EffectKind::CancelSession { step } => self.cancel_session(repo, state, step)?,
             EffectKind::CreateInboxEntry {
@@ -594,17 +569,14 @@ impl Executor {
             threads::guarded(FlowWorker::Action.as_str(), || executor.run_job(&job));
             lock(&executor.inflight).remove(&job.inflight_id());
         });
+        self.track_worker(worker);
+    }
+
+    /// Keeps `worker` to be joined at shutdown, forgetting the ones that finished.
+    fn track_worker(&self, worker: JoinHandle<()>) {
         let mut workers = lock(&self.action_workers);
-        let mut running = Vec::new();
-        for completed in workers.drain(..) {
-            if completed.is_finished() {
-                let _ = completed.join();
-            } else {
-                running.push(completed);
-            }
-        }
-        running.push(worker);
-        *workers = running;
+        workers.retain(|worker| !worker.is_finished());
+        workers.push(worker);
     }
 
     fn run_job(self: &Arc<Self>, job: &ActionJob) {
@@ -620,7 +592,7 @@ impl Executor {
         };
         let merged = matches!(&outcome, ActionOutcome::Ok(outputs)
             if outputs.get(OUTPUT_MERGED).and_then(Value::as_bool) == Some(true));
-        if job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE && merged {
+        if job.name == ACTION_GH_MERGE && merged {
             self.ports.bus.emit(
                 EVENT_FLOW_MERGED,
                 serde_json::json!({ "key": job.key, "repo": job.repo }),
@@ -642,43 +614,28 @@ impl Executor {
             .is_some_and(|status| status_is_merged(&status))
     }
 
-    /// Fails a `gh.merge` of an automated step when the run holds no approved human step.
-    /// A merge asked by hand (manual effect) is a human act and is not held back.
-    fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
-        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
-        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
+    /// The authority behind a `gh.merge` job; `None` for every other action.
+    fn merge_authority(&self, job: &ActionJob) -> Option<MergeAuthority> {
+        if job.name != ACTION_GH_MERGE {
             return None;
         }
-        let approved = self
-            .load(&job.key)
-            .is_ok_and(|(_, state)| aidp_flows::approval::merge_is_authorized(&state));
-        (!approved && !self.pr_already_merged(&job.key)).then(|| {
+        let manual = job.effect_id.starts_with(MANUAL_PREFIX);
+        let state = (!manual).then(|| self.load(&job.key).ok()).flatten();
+        Some(merge_authority(
+            state.as_ref().map(|(_, state)| state),
+            manual,
+        ))
+    }
+
+    /// Fails a `gh.merge` of an automated step that nothing authorizes, unless it is already merged.
+    fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
+        let refused = self.merge_authority(job) == Some(MergeAuthority::Refused);
+        (refused && !self.pr_already_merged(&job.key)).then(|| {
             ActionOutcome::BusinessError(
-                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+                aidp_gateway_base::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+                    .to_string(),
             )
         })
-    }
-
-    /// The commit a `gh.merge` of an automated step is pinned to when only the approvals policy
-    /// authorizes it: the one the policy read, so a branch that moved since is refused.
-    fn policy_merge_pin(&self, job: &ActionJob) -> Option<String> {
-        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
-        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
-            return None;
-        }
-        let (_, state) = self.load(&job.key).ok()?;
-        aidp_flows::approval::policy_merge_pin(&state)
-    }
-
-    /// True for a `gh.merge` a human asked by hand or approved: failing checks do not stop it.
-    fn merge_ignores_checks(&self, job: &ActionJob) -> bool {
-        if job.name != ACTION_GH_MERGE {
-            return false;
-        }
-        job.effect_id.starts_with(MANUAL_PREFIX)
-            || self
-                .load(&job.key)
-                .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state))
     }
 
     /// Runs the action. `None` means the workspace stayed busy: the step
@@ -689,7 +646,7 @@ impl Executor {
         }
         let Some(action) = self.registry.action(&job.name) else {
             return Some(ActionOutcome::TechnicalError(format!(
-                "{UNKNOWN_ACTION_PREFIX} `{}`",
+                "unknown action `{}`",
                 job.name
             )));
         };
@@ -709,19 +666,22 @@ impl Executor {
             .map(|(_, state)| state)
             .filter(project_checkout::is_project_flow)
             .and_then(|state| self.project_checkout_path(&state));
-        let workspace = project_dir
-            .unwrap_or_else(|| crate::worktrees::worktree_path(vault, &job.repo, &job.key));
+        let workspace = project_dir.unwrap_or_else(|| {
+            aidp_gateway_sessions::worktrees::worktree_path(vault, &job.repo, &job.key)
+        });
         let action_key = job.key.as_str();
         let context = ActionContext {
             key: action_key,
             workspace: workspace.is_dir().then_some(workspace.as_path()),
             runner: &self.action_processes,
         };
-        let outcome = crate::threads::guarded(FLOWS_ACTION_LOOP, || {
+        let outcome = aidp_gateway_base::threads::guarded("flows-action", || {
             let with = self.with_facts(job, action.placeholders(), true);
             action.run(&context, &with)
         });
-        Some(outcome.unwrap_or_else(|| ActionOutcome::TechnicalError(PANIC_MESSAGE.to_string())))
+        Some(
+            outcome.unwrap_or_else(|| ActionOutcome::TechnicalError("action panicked".to_string())),
+        )
     }
 
     /// The job's `with`, completed with the run's facts for every placeholder it leaves out.
@@ -733,10 +693,14 @@ impl Executor {
         live: bool,
     ) -> BTreeMap<String, Value> {
         let mut with = job.with.clone();
-        if let Some(pinned) = self.policy_merge_pin(job) {
-            with.insert(FACT_SHA.to_string(), Value::String(pinned));
+        let authority = self.merge_authority(job);
+        if let Some(MergeAuthority::Policy(Some(pinned))) = &authority {
+            with.insert(FACT_SHA.to_string(), Value::String(pinned.clone()));
         }
-        if self.merge_ignores_checks(job) {
+        if matches!(
+            authority,
+            Some(MergeAuthority::Manual | MergeAuthority::Human)
+        ) {
             with.insert(WITH_IGNORE_CHECKS.to_string(), Value::Bool(true));
         } else {
             with.remove(WITH_IGNORE_CHECKS);
@@ -800,27 +764,29 @@ impl Executor {
             return guard;
         }
         let repo = job.repo.clone();
-        guard.on_release(move || pr_workspace_holder::remove(&vault, &repo, number))
+        guard.on_release(move || pr_workspace_holder::release(&vault, &repo, number, &holder))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_pipeline(
         self: &Arc<Self>,
         repo: &str,
         state: &FlowState,
-        effect: &str,
-        step: &str,
-        template: &str,
-        with: &BTreeMap<String, Value>,
-        effort: Option<&str>,
+        start: StepLaunch<'_>,
     ) -> anyhow::Result<()> {
+        let StepLaunch {
+            effect,
+            step,
+            template,
+            with,
+            effort,
+        } = start;
         let key = state.key.as_str();
         if lock(&self.aborting).contains(key) {
             return Ok(());
         }
         let policy = self
             .store
-            .load_runtime(repo, key)
+            .read_runtime(repo, key)?
             .start_request
             .and_then(|request| request.policy);
         if !self.ports.budget.allows(template) {
@@ -845,7 +811,11 @@ impl Executor {
             return Ok(());
         }
         let Some(project) = self.ports.sessions.project_for(&state.ticket) else {
-            return self.pipeline_start_failed(key, effect, NO_PROJECT_MESSAGE.to_string());
+            return self.pipeline_start_failed(
+                key,
+                effect,
+                "no project matches the ticket".to_string(),
+            );
         };
         if let Some(name) = self.wait_for_resource(state, step) {
             return self
@@ -874,23 +844,19 @@ impl Executor {
             ticket_key: pipeline_inputs::ticket_key(state).to_string(),
             provider: None,
             permission_mode: None,
-            strict_mcp_config: None,
-            mcp_config_id: None,
-            mcp_servers: None,
-            denied_shell_commands: Vec::new(),
-            denied_mcp_tools: BTreeMap::new(),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits::default(),
             step: step.to_string(),
             template: template.to_string(),
             project,
             inputs_file,
             auto_approve_gates: gates_of(with),
             autonomous: with
-                .get(WITH_AUTONOMOUS)
+                .get("autonomous")
                 .and_then(Value::as_bool)
                 .unwrap_or(DEFAULT_AUTONOMOUS),
             headless: false,
             engine: with
-                .get(WITH_ENGINE)
+                .get("engine")
                 .and_then(Value::as_str)
                 .and_then(Engine::parse),
             effort: effort.map(str::to_string),
@@ -905,11 +871,7 @@ impl Executor {
             launch.auto_approve_gates = Some(policy.auto_approve_gates);
             launch.provider = policy.provider;
             launch.permission_mode = policy.permission_mode;
-            launch.strict_mcp_config = policy.strict_mcp_config;
-            launch.mcp_config_id = policy.mcp_config_id;
-            launch.mcp_servers = policy.mcp_servers;
-            launch.denied_shell_commands = policy.denied_shell_commands;
-            launch.denied_mcp_tools = policy.denied_mcp_tools;
+            launch.limits = policy.limits;
             launch.headless = policy.headless;
             if policy.external_agents {
                 launch.agent_executor = AgentExecutor::External;
@@ -919,17 +881,18 @@ impl Executor {
             // The Unity MCP drives the one editor open on the test checkout: a worktree flow
             // (dev or bug lane) must not touch it.
             let tools = launch
+                .limits
                 .denied_mcp_tools
-                .entry(crate::models::constants::mcp_hub::UNITY_SERVER.to_string())
+                .entry(aidp_gateway_sessions::models::constants::mcp_hub::UNITY_SERVER.to_string())
                 .or_default();
-            if !tools.iter().any(|tool| tool == UNITY_MCP_ALL_TOOLS) {
-                tools.push(UNITY_MCP_ALL_TOOLS.to_string());
+            if !tools.iter().any(|tool| tool == DENY_ALL_TOOLS) {
+                tools.push(DENY_ALL_TOOLS.to_string());
             }
         }
         match self.ports.sessions.start(&launch) {
             Ok(SessionStart::Started(session_id)) => {
                 lock(&self.start_waits).remove(key);
-                let mut runtime = self.store.load_runtime(repo, key);
+                let mut runtime = self.store.read_runtime(repo, key)?;
                 runtime.sessions.insert(effect.to_string(), session_id);
                 self.store.save_runtime(repo, key, &runtime)
             }
@@ -1023,7 +986,7 @@ impl Executor {
             return Ok(false);
         }
         let previous = effect_id(step, iteration - 1, EffectName::StartPipeline.as_str());
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         let Some(run_id) = runtime.sessions.get(&previous).cloned() else {
             return Ok(false);
         };
@@ -1066,12 +1029,23 @@ impl Executor {
         let body = self.ticket_body(pipeline_inputs::ticket_key(state));
         let report = pipeline_inputs::report_path(state, with)
             .and_then(|path| std::fs::read_to_string(path).ok());
-        let inputs = pipeline_inputs::build(state, body.as_deref(), report.as_deref(), with);
+        let label_prefix = aidp_tickets::config::load(self.store.vault_root())
+            .github
+            .label_prefix;
+        let inputs = pipeline_inputs::build(
+            state,
+            body.as_deref(),
+            report.as_deref(),
+            with,
+            &label_prefix,
+        );
         let dir = self.store.inputs_dir(repo, &state.key);
-        std::fs::create_dir_all(&dir)?;
         let launch_id = self.ports.ids.new_run_id(self.ports.clock.as_ref());
-        let file = dir.join(format!("{}-{iteration}-{launch_id}.json", file_safe(step)));
-        std::fs::write(&file, ascii_json(&Value::Object(inputs)))?;
+        let file = dir.join(format!(
+            "{}-{iteration}-{launch_id}.json",
+            file_safe(step, "")
+        ));
+        write_ascii_json(&file, &Value::Object(inputs))?;
         Ok(file)
     }
 
@@ -1085,7 +1059,7 @@ impl Executor {
         let launches: Vec<String> = (0..=state.steps.get(step).map_or(0, |s| s.iteration))
             .map(|iteration| effect_id(step, iteration, EffectName::StartPipeline.as_str()))
             .collect();
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         let mut cancelled = false;
         for effect in launches {
             if let Some(session_id) = runtime.sessions.remove(&effect) {
@@ -1104,22 +1078,36 @@ impl Executor {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let Ok((repo, _)) = self.load(key) else {
-            return;
-        };
-        let mut runtime = self.store.load_runtime(&repo, key);
-        let manual: Vec<String> = runtime
-            .sessions
-            .keys()
-            .filter(|effect| effect.starts_with(MANUAL_PREFIX))
-            .cloned()
-            .collect();
-        for effect in manual {
-            if let Some(session_id) = runtime.sessions.remove(&effect) {
-                self.ports.sessions.cancel(&session_id);
+        match self.forget_manual_sessions(key) {
+            Ok(sessions) => {
+                for session_id in sessions {
+                    self.ports.sessions.cancel(&session_id);
+                }
+            }
+            Err(error) => tracing::warn!(key, %error, "manual sessions not cancelled"),
+        }
+    }
+
+    /// Removes the manual sessions from the runtime of run `key`, under its lock, and returns them.
+    fn forget_manual_sessions(&self, key: &str) -> anyhow::Result<Vec<String>> {
+        let guard = self.key_lock(key);
+        let _held = lock(&guard);
+        let (repo, _) = self.load(key)?;
+        let mut runtime = self.store.read_runtime(&repo, key)?;
+        let mut sessions = Vec::new();
+        runtime.sessions.retain(|effect, session_id| {
+            let manual = effect.starts_with(MANUAL_PREFIX);
+            if manual {
+                sessions.push(session_id.clone());
+            }
+            !manual
+        });
+        if !sessions.is_empty() {
+            if let Err(error) = self.store.save_runtime(&repo, key, &runtime) {
+                tracing::warn!(key, %error, "flow runtime not saved");
             }
         }
-        let _ = self.store.save_runtime(&repo, key, &runtime);
+        Ok(sessions)
     }
 
     /// Asks "continue?" instead of starting a pipeline step for a ticket past its token ceiling.
@@ -1134,7 +1122,7 @@ impl Executor {
             return Ok(false);
         };
         self.ports.bus.emit(
-            TICKET_BUDGET_EVENT,
+            "ticket.budget_exceeded",
             serde_json::json!({
                 "key": key,
                 "ticket": ticket,
@@ -1155,23 +1143,6 @@ impl Executor {
         Ok(true)
     }
 
-    /// An approved "continue?" lifts the ceilings of the ticket before the step starts again.
-    fn raise_ceiling_on_approval(&self, state: &FlowState, event: &Event) {
-        let Event::HumanDecision { step, decision, .. } = event else {
-            return;
-        };
-        let held = state.steps.get(step).is_some_and(|held| {
-            held.status == StepStatus::WaitingHuman
-                && held.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
-        });
-        let approved = HumanDecision::parse(decision).is_some_and(HumanDecision::is_ok);
-        if held && approved {
-            self.ports
-                .budget
-                .raise_ticket_ceiling(pipeline_inputs::ticket_key(state));
-        }
-    }
-
     fn create_inbox(
         &self,
         repo: &str,
@@ -1181,7 +1152,7 @@ impl Executor {
         choices: Vec<String>,
     ) -> anyhow::Result<()> {
         let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         let known = runtime
             .inbox
             .iter()
@@ -1189,7 +1160,7 @@ impl Executor {
         if known {
             return Ok(());
         }
-        let id = [&state.key, step, &iteration.to_string()].join(ID_SEPARATOR);
+        let id = inbox_id(&state.key, step, iteration);
         runtime.inbox.push(InboxItem {
             id,
             step: step.to_string(),
@@ -1205,7 +1176,7 @@ impl Executor {
     }
 
     fn resolve_inbox(&self, repo: &str, key: &str, step: &str) -> anyhow::Result<()> {
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         let now = self.now();
         for item in runtime
             .inbox
@@ -1226,7 +1197,7 @@ impl Executor {
         probe: &str,
         with: &BTreeMap<String, Value>,
     ) -> anyhow::Result<()> {
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         let record = WaitRecord {
             step: step.to_string(),
             probe: probe.to_string(),
@@ -1262,7 +1233,7 @@ impl Executor {
             pr_status: self.registry.pr_status_source(),
         };
         let outcome = probe.poll(&context, &record.with);
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         if !outcome.satisfied {
             self.remember_probe_state(&mut runtime, repo, key, effect, outcome.state)?;
             return Ok(());
@@ -1347,7 +1318,7 @@ impl Executor {
             .then(|| resource::UNITY_EDITOR.to_string())
         })?;
         let project = self.ports.sessions.project_for(&state.ticket)?;
-        Some((unity_lock::resource_key(&name, &project.id), name))
+        Some((aidp_unity::lock::resource_key(&name, &project.id), name))
     }
 
     /// What run `state` does with resources: the key it holds (its pipeline step runs) and the
@@ -1373,10 +1344,7 @@ impl Executor {
             StepStatus::Running => (Some(key), None),
             StepStatus::WaitingExternal
                 if project_checkout::wants_resource(state.status)
-                    && step_state
-                        .reason
-                        .as_deref()
-                        .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
+                    && step_state.waits_for_resource() =>
             {
                 (None, Some(key))
             }
@@ -1437,7 +1405,7 @@ impl Executor {
         let mut wake: Vec<String> = Vec::new();
         for change in changes {
             self.ports.bus.emit(
-                unity_lock::EVENT_LOCK_CHANGED,
+                aidp_unity::lock::EVENT_LOCK_CHANGED,
                 serde_json::to_value(&change).unwrap_or_default(),
             );
             if change.released {
@@ -1455,9 +1423,7 @@ impl Executor {
                 }
             }
         });
-        let mut workers = lock(&self.action_workers);
-        workers.retain(|worker| !worker.is_finished());
-        workers.push(worker);
+        self.track_worker(worker);
     }
 
     /// Frees a resource whoever holds it, journals it on the holder's run and publishes the change.
@@ -1493,16 +1459,18 @@ impl Executor {
             (StepKind::Pipeline, StepStatus::Running) => {
                 self.reconcile_pipeline(&repo, &state, &step_id, iteration, &step)
             }
+            (StepKind::Pipeline | StepKind::Action, StepStatus::WaitingExternal)
+                if state.pause_requested =>
+            {
+                Ok(())
+            }
             (StepKind::Pipeline, StepStatus::WaitingExternal)
-                if step_state.reason.as_deref() == Some(StepReason::Budget.as_str()) =>
+                if step_state.has_reason(StepReason::Budget) =>
             {
                 self.retry_when_budget_allows(key, &step_id, &step)
             }
             (StepKind::Pipeline, StepStatus::WaitingExternal)
-                if step_state
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
+                if step_state.waits_for_resource() =>
             {
                 self.retry_when_resource_free(&state, &step_id, &step)
             }
@@ -1512,7 +1480,7 @@ impl Executor {
                 self.retry_project_when_free(&state, &step_id)
             }
             (StepKind::Pipeline, StepStatus::WaitingHuman)
-                if step_state.reason.as_deref() == Some(StepReason::TicketBudget.as_str()) =>
+                if step_state.has_reason(StepReason::TicketBudget) =>
             {
                 self.create_inbox(
                     &repo,
@@ -1556,14 +1524,27 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         let effect = effect_id(step_id, iteration, EffectName::StartPipeline.as_str());
-        let runtime = self.store.load_runtime(repo, key);
+        let runtime = self.store.read_runtime(repo, key)?;
         let Some(session_id) = runtime.sessions.get(&effect) else {
+            let ticket_key = pipeline_inputs::ticket_key(state);
+            if let Some(found) = self.ports.sessions.live_run_of(key, ticket_key, step_id) {
+                let mut runtime = self.store.load_runtime(repo, key);
+                runtime.sessions.insert(effect, found);
+                return self.store.save_runtime(repo, key, &runtime);
+            }
             let template = step.use_.clone().unwrap_or_default();
-            let effort = (iteration > 0)
+            let effort = state
+                .is_retry(step_id)
                 .then_some(step.retry_effort.as_deref())
                 .flatten();
-            return self
-                .start_pipeline(repo, state, &effect, step_id, &template, &step.with, effort);
+            let start = StepLaunch {
+                effect: &effect,
+                step: step_id,
+                template: &template,
+                with: &step.with,
+                effort,
+            };
+            return self.start_pipeline(repo, state, start);
         };
         let event = match self.ports.sessions.state(session_id) {
             SessionState::Running => {
@@ -1574,7 +1555,7 @@ impl Executor {
                 outputs,
             } => Event::PipelineFinished {
                 effect_id: effect,
-                run_status: PipelineRunStatus::from(run_status),
+                run_status,
                 outputs,
                 at: self.now(),
             },
@@ -1597,8 +1578,7 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         let row = state.steps.get(step_id);
-        let waiting = row
-            .is_some_and(|row| row.reason.as_deref() == Some(StepReason::AgentQuestion.as_str()));
+        let waiting = row.is_some_and(|row| row.has_reason(StepReason::AgentQuestion));
         match self.ports.sessions.pending_question(session_id) {
             Some(question) => {
                 self.create_question_inbox(repo, state, step_id, &question)?;
@@ -1638,14 +1618,12 @@ impl Executor {
         question: &PendingAgentQuestion,
     ) -> anyhow::Result<()> {
         let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let id = [
-            state.key.as_str(),
-            step,
-            &iteration.to_string(),
-            &question.tool_use_id,
-        ]
-        .join(ID_SEPARATOR);
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let id = format!(
+            "{}{ID_SEPARATOR}{}",
+            inbox_id(&state.key, step, iteration),
+            question.tool_use_id
+        );
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         if runtime.inbox.iter().any(|item| item.id == id) {
             return Ok(());
         }
@@ -1725,7 +1703,7 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         let effect = effect_id(step_id, iteration, EffectName::StartWait.as_str());
-        let runtime = self.store.load_runtime(repo, key);
+        let runtime = self.store.read_runtime(repo, key)?;
         match runtime.waits.get(&effect) {
             Some(record) => self.poll_wait(repo, key, &effect, record),
             None => {
@@ -1737,7 +1715,7 @@ impl Executor {
 
     /// Reports the end of sessions started by manual requests, then forgets them.
     fn reconcile_manual(self: &Arc<Self>, repo: &str, key: &str) -> anyhow::Result<()> {
-        let runtime: Runtime = self.store.load_runtime(repo, key);
+        let runtime: Runtime = self.store.read_runtime(repo, key)?;
         let manual: Vec<(String, String)> = runtime
             .sessions
             .iter()
@@ -1750,7 +1728,7 @@ impl Executor {
                 SessionState::Ended {
                     run_status,
                     outputs,
-                } => (PipelineRunStatus::from(run_status), outputs),
+                } => (run_status, outputs),
                 SessionState::Gone => (PipelineRunStatus::Orphaned, BTreeMap::new()),
             };
             let outcome = self.deliver_locked(
@@ -1762,10 +1740,17 @@ impl Executor {
                     at: self.now(),
                 },
             );
-            if let Err(error) = outcome {
-                tracing::debug!(key, %error, "manual pipeline result dropped");
+            match outcome {
+                Ok(_) => {}
+                Err(error) if FlowEngineError::of(&error).is_some() => {
+                    tracing::debug!(key, %error, "manual pipeline result dropped");
+                }
+                Err(error) => {
+                    tracing::warn!(key, %error, "manual pipeline result kept for a retry");
+                    continue;
+                }
             }
-            let mut fresh = self.store.load_runtime(repo, key);
+            let mut fresh = self.store.read_runtime(repo, key)?;
             fresh.sessions.remove(&effect);
             self.store.save_runtime(repo, key, &fresh)?;
         }
@@ -1776,8 +1761,10 @@ impl Executor {
 /// Allow-listed outputs of the latest finished step that has some, tagged with that step's id.
 /// None for a budget-held step: its prompt is the budget detail, not a previous step's verdict.
 fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
-    if state.steps.get(gate).and_then(|s| s.reason.as_deref())
-        == Some(StepReason::TicketBudget.as_str())
+    if state
+        .steps
+        .get(gate)
+        .is_some_and(|s| s.has_reason(StepReason::TicketBudget))
     {
         return None;
     }
@@ -1795,20 +1782,23 @@ fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
         .filter(|(_, _, context)| !context.is_empty())
         .max_by(|left, right| left.1.cmp(&right.1))
         .map(|(id, _, context)| (id, context))?;
-    context.insert(
-        CONTEXT_FROM_STEP.to_string(),
-        Value::String(step_id.clone()),
-    );
+    context.insert("from_step".to_string(), Value::String(step_id.clone()));
     Some(Value::Object(context))
 }
 
-/// Whether a pull request status document reports the `merged` state.
-pub(super) fn status_is_merged(status: &Value) -> bool {
-    status
-        .get(KEY_STATE)
-        .and_then(Value::as_str)
-        .and_then(PrState::from_wire)
-        == Some(PrState::Merged)
+/// Whether `event` approves the "continue?" of a step held by the ceilings of the ticket.
+fn approves_ceiling(state: &FlowState, event: &Event) -> bool {
+    let Event::HumanDecision { step, decision, .. } = event else {
+        return false;
+    };
+    state.steps.get(step).is_some_and(|held| {
+        held.status == StepStatus::WaitingHuman && held.has_reason(StepReason::TicketBudget)
+    }) && HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok)
+}
+
+/// Whether a pull request status reports the `merged` state.
+pub(super) fn status_is_merged(status: &PrStatus) -> bool {
+    status.state.ticket_state() == Some(PrState::Merged)
 }
 
 #[cfg(test)]

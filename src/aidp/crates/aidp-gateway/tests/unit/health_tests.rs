@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -11,11 +11,11 @@ const EMBEDDED_DOCTOR_SKILL: &str = "packaged/skill";
 fn embedded_doctor_uses_the_command_adapter_and_scoped_environment() {
     let environment = std::collections::BTreeMap::from([
         (
-            crate::aidp_bin::AIDP_BIN_ENV.to_string(),
+            aidp_util::env::AIDP_BIN_ENV.to_string(),
             EMBEDDED_DOCTOR_PROGRAM.to_string(),
         ),
         (
-            crate::models::constants::flow_execution::SKILL_ROOT_ENV.to_string(),
+            aidp_util::env::SKILL_ROOT_ENV.to_string(),
             EMBEDDED_DOCTOR_SKILL.to_string(),
         ),
     ]);
@@ -191,7 +191,7 @@ fn seed_probe_caches() {
     ));
     *lock(&login_probe_slot().value) = Some((Instant::now(), None));
     *lock(&aidp_binary_slot().value) = Some((Instant::now(), aidp_binary_unavailable()));
-    *lock(&providers_slot().value) = Some((Instant::now(), Value::Array(Vec::new())));
+    *lock(&providers_slot().value) = Some((Instant::now(), Vec::new()));
 }
 
 /// Error text used to seed the doctor cache in tests that only need
@@ -234,21 +234,24 @@ fn health_json_body_carries_a_threads_object() {
     let workspace = TempWorkspace::new("health-threads");
     let state_dir = workspace.path();
     let home = state_dir.to_str().unwrap();
-    let _env = aidp_testkit::EnvGuard::with(&[("USERPROFILE", Some(home)), ("HOME", Some(home))]);
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
+        ("USERPROFILE", Some(home)),
+        ("HOME", Some(home)),
+    ]);
     std::fs::create_dir_all(state_dir).unwrap();
-    let bus = Arc::new(crate::bus::Bus::new());
-    let projects = Arc::new(crate::projects::Projects::load(state_dir));
+    let bus = Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(state_dir));
     let sessions = SessionManager::load_with_runner(
         state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     seed_probe_caches();
     let started = Instant::now();
     let body = health_json(state_dir, &sessions, false);
     assert!(started.elapsed() < Duration::from_secs(1));
-    assert!(body.get(THREADS_KEY).is_some_and(Value::is_object));
+    assert!(body.get("threads").is_some_and(Value::is_object));
     assert!(body.get("doctor").is_some());
     assert!(body.get("claudeLogin").is_some());
     assert_eq!(body["providerLogin"]["claude"], body["claudeLogin"]);
@@ -297,8 +300,55 @@ fn aidp_binary_report_json_has_exactly_the_documented_keys() {
 }
 
 #[test]
-fn aidp_binary_key_does_not_collide_with_the_status_payload_key() {
-    assert_eq!(AIDP_BINARY_KEY, "aidpBinary");
+fn health_report_keeps_its_wire_text() {
+    let login = LoginReport {
+        checked_at: "2026-01-01T00:00:00Z".to_string(),
+        detail: None,
+        source: "probe",
+        state: "ok",
+    };
+    let report = HealthReport {
+        ok: true,
+        providers_config: ProvidersConfigStatus {
+            ok: true,
+            error: None,
+        },
+        doctor: Value::Null,
+        hooks: HooksStatus {
+            webhooks_enabled: true,
+            hooks_installed: false,
+        },
+        claude_login: &login,
+        provider_login: Default::default(),
+        state_dir: StateDirInfo {
+            path: "s".to_string(),
+        },
+        sessions: SessionCounts {
+            running: 1,
+            orphaned: 2,
+        },
+        aidp_binary: Value::Null,
+        providers: Vec::new(),
+        worktrees_remove_failed: Vec::new(),
+        threads: json!({}),
+    };
+    assert_eq!(
+        serde_json::to_value(&report).unwrap(),
+        json!({
+            "ok": true,
+            "providersConfig": { "ok": true, "error": null },
+            "doctor": null,
+            "hooks": { "webhooksEnabled": true, "hooksInstalled": false },
+            "claudeLogin": { "checkedAt": "2026-01-01T00:00:00Z", "detail": null, "source": "probe", "state": "ok" },
+            "providerLogin": {},
+            "stateDir": { "path": "s" },
+            "sessions": { "running": 1, "orphaned": 2 },
+            "aidpBinary": null,
+            "providers": [],
+            "worktreesRemoveFailed": [],
+            "threads": {},
+        })
+    );
 }
 
 const HEALTH_TEST_KEY: &str = "HEALTH-RF-1";
@@ -321,20 +371,20 @@ fn a_recorded_remove_failure_is_visible_in_the_health_body() {
     let workspace = TempWorkspace::new("health-remove-failed");
     let state_dir = workspace.path();
     std::fs::create_dir_all(state_dir).unwrap();
-    let bus = Arc::new(crate::bus::Bus::new());
-    let projects = Arc::new(crate::projects::Projects::load(state_dir));
+    let bus = Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(state_dir));
     let sessions = SessionManager::load_with_runner(
         state_dir,
         bus,
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     seed_probe_caches();
     record_worktree_remove_failure(remove_failure_of(HEALTH_TEST_KEY, 3));
 
     let body = health_json(state_dir, &sessions, false);
 
-    let entries = body[WORKTREES_REMOVE_FAILED_KEY]
+    let entries = body["worktreesRemoveFailed"]
         .as_array()
         .expect("the health body carries the failed removals");
     let entry = entries
@@ -396,6 +446,25 @@ fn cleanup_body_carries_purged_sessions_and_the_worktree_sweep() {
     assert_eq!(body["worktrees"]["failed"][0]["attempts"], 3);
 }
 
+#[test]
+fn the_login_and_cleanup_reports_keep_their_wire_text() {
+    let login = serde_json::to_value(crate::models::login_report::LoginReport {
+        checked_at: "2026-01-01T00:00:00Z".to_string(),
+        detail: None,
+        source: "probe",
+        state: "ok",
+    })
+    .unwrap();
+    assert_eq!(
+        login.to_string(),
+        r#"{"checkedAt":"2026-01-01T00:00:00Z","detail":null,"source":"probe","state":"ok"}"#
+    );
+    assert_eq!(
+        cleanup_json(&["s-1".to_string()], &WorktreeSweepReport::default()).to_string(),
+        r#"{"count":1,"ok":true,"purged":["s-1"],"worktrees":{"failed":[],"removed":[]}}"#
+    );
+}
+
 struct RecordingProbeRunner {
     calls: std::sync::Mutex<Vec<Vec<String>>>,
 }
@@ -403,7 +472,7 @@ struct RecordingProbeRunner {
 impl aidp_core::process_runner::ProcessRunner for RecordingProbeRunner {
     fn output(
         &self,
-        _spec: &aidp_core::process_runner::ProcessSpec,
+        _spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<std::process::Output> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
@@ -413,17 +482,43 @@ impl aidp_core::process_runner::ProcessRunner for RecordingProbeRunner {
 
     fn spawn(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::models::process::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         self.calls.lock().unwrap().push(spec.args.clone());
-        Ok(Box::new(ExitedProbe))
+        Ok(Box::new(
+            aidp_testkit::scripted_child::ScriptedChild::default(),
+        ))
     }
 }
 
-/// A probe that already exited with success and printed nothing.
-struct ExitedProbe;
+#[test]
+fn it_login_report_runs_the_claude_auth_status_probe() {
+    let workspace = TempWorkspace::new("health-login");
+    let state_dir = workspace.path();
+    let _home = aidp_testkit::env_guard::EnvGuard::home(state_dir);
+    let _env = aidp_testkit::env_guard::EnvGuard::unset("AIDP_CLAUDE_BIN");
+    *lock(&login_probe_slot().value) = None;
+    let runner = Arc::new(RecordingProbeRunner {
+        calls: Default::default(),
+    });
+    let _installed = aidp_core::host_runner::install(runner.clone());
+    let bus = Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(state_dir));
+    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, runner.clone());
 
-impl aidp_core::process_runner::SpawnedChild for ExitedProbe {
+    let report = login_report(cached_login_probe(&sessions), &sessions);
+    let login = serde_json::to_value(report).unwrap();
+
+    let calls = runner.calls.lock().unwrap().clone();
+    assert_eq!(calls, vec![vec!["auth".to_string(), "status".to_string()]]);
+    assert_eq!(login["state"], json!("ok"));
+    assert_eq!(login["source"], json!("probe"));
+    assert_eq!(login["detail"], Value::Null);
+}
+
+struct HungChild(Arc<AtomicUsize>);
+
+impl aidp_core::process_runner::SpawnedChild for HungChild {
     fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
         None
     }
@@ -437,38 +532,45 @@ impl aidp_core::process_runner::SpawnedChild for ExitedProbe {
     }
 
     fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
+        Ok(1)
     }
 
     fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
+        Ok(None)
     }
 
     fn kill(&mut self) -> std::io::Result<()> {
+        self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }
 
+struct HungRunner(Arc<AtomicUsize>);
+
+impl aidp_core::process_runner::ProcessRunner for HungRunner {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        Err(std::io::Error::other("a version probe spawns"))
+    }
+
+    fn spawn(
+        &self,
+        _spec: &ProcessSpec,
+    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
+        Ok(Box::new(HungChild(self.0.clone())))
+    }
+}
+
 #[test]
-fn it_login_state_runs_the_claude_auth_status_probe() {
-    let workspace = TempWorkspace::new("health-login");
-    let state_dir = workspace.path();
-    let _home = aidp_testkit::EnvGuard::home(state_dir);
-    let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
-    *lock(&login_probe_slot().value) = None;
-    let runner = Arc::new(RecordingProbeRunner {
-        calls: Default::default(),
-    });
-    let _installed = aidp_core::host_runner::install(runner.clone());
-    let bus = Arc::new(crate::bus::Bus::new());
-    let projects = Arc::new(crate::projects::Projects::load(state_dir));
-    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, runner.clone());
-
-    let login = login_state(&sessions);
-
-    let calls = runner.calls.lock().unwrap().clone();
-    assert_eq!(calls, vec![vec!["auth".to_string(), "status".to_string()]]);
-    assert_eq!(login["state"], json!("ok"));
-    assert_eq!(login["source"], json!("probe"));
-    assert_eq!(login["detail"], Value::Null);
+fn a_hung_provider_version_probe_is_stopped_at_its_limit() {
+    let kills = Arc::new(AtomicUsize::new(0));
+    let _installed = aidp_core::host_runner::install(Arc::new(HungRunner(kills.clone())));
+    let program = std::env::current_exe().unwrap();
+    let version = probe_provider_version(
+        &aidp_agents::ProvidersConfig::default(),
+        "unlisted-provider",
+        &program.to_string_lossy(),
+        Duration::from_millis(10),
+    );
+    assert_eq!(version, None);
+    assert_eq!(kills.load(Ordering::SeqCst), 1);
 }

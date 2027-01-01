@@ -84,3 +84,25 @@ fn with_graph_borrows_the_pipeline_unchanged() {
     assert_eq!(kept.stages[0].skills[0], GRAPHIFY_CONTEXT_SKILL);
     assert!(warnings.is_empty());
 }
+
+#[test]
+fn the_listed_skills_are_the_ones_resolve_finds() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["beta", "alpha"] {
+        std::fs::create_dir_all(root.path().join(name)).unwrap();
+        std::fs::write(root.path().join(name).join("SKILL.md"), "x").unwrap();
+    }
+    std::fs::create_dir_all(root.path().join("empty")).unwrap();
+    std::fs::write(root.path().join("SKILL.md"), "x").unwrap();
+
+    let listed = super::list(&[root.path()]);
+
+    let names: Vec<&str> = listed.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "beta"]);
+    for skill in &listed {
+        assert_eq!(
+            super::resolve(&skill.name, &[root.path()]),
+            Some(skill.path.clone())
+        );
+    }
+}

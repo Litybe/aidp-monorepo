@@ -1,10 +1,10 @@
 //! Art gallery: art runs only, newest first, cover choice, score, filters, cursor.
 
 use super::{gallery, is_art, ticket_of, ArtQuery};
-use crate::models::native_run_view::NativeRunView;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::write_file::write_file;
 use serde_json::json;
-use std::fs;
 
 fn view(
     ws: &TempWorkspace,
@@ -28,12 +28,6 @@ fn view(
     .unwrap()
 }
 
-fn put(ws: &TempWorkspace, rel: &str, bytes: &[u8]) {
-    let path = ws.child(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
-}
-
 fn query() -> ArtQuery {
     ArtQuery {
         limit: 10,
@@ -43,18 +37,18 @@ fn query() -> ArtQuery {
 
 fn fixture() -> (TempWorkspace, Vec<NativeRunView>) {
     let ws = TempWorkspace::new("art-assets");
-    put(&ws, "r1/generate/a.png", b"png");
-    put(&ws, "r1/fix/b.png", b"png");
-    put(&ws, "r1/export/final.png", b"png");
-    put(&ws, "r1/verify/preview_1x.png", b"png");
-    put(
-        &ws,
+    write_file(ws.path(), "r1/generate/a.png", b"png");
+    write_file(ws.path(), "r1/fix/b.png", b"png");
+    write_file(ws.path(), "r1/export/final.png", b"png");
+    write_file(ws.path(), "r1/verify/preview_1x.png", b"png");
+    write_file(
+        ws.path(),
         "r1/verify/findings.json",
         br#"{"verdict":{"score_out_of_10":7.5}}"#,
     );
-    put(&ws, "r2/generate/c.png", b"png");
-    put(&ws, "r3/generate/d.png", b"png");
-    put(&ws, "r4/report/notes.md", b"x");
+    write_file(ws.path(), "r2/generate/c.png", b"png");
+    write_file(ws.path(), "r3/generate/d.png", b"png");
+    write_file(ws.path(), "r4/report/notes.md", b"x");
     let runs = vec![
         view(
             &ws,
@@ -186,8 +180,9 @@ fn paginates_with_a_cursor() {
 fn the_scan_cache_keeps_only_the_most_recent_runs() {
     use super::{remember, Scan};
     use std::collections::HashMap;
+    use std::sync::Arc;
     const CAP: usize = 5;
-    let mut cache: HashMap<String, Scan> = HashMap::new();
+    let mut cache: HashMap<String, Arc<Scan>> = HashMap::new();
     for index in 0..40 {
         let scan = Scan {
             stamp: "done".to_string(),
@@ -203,6 +198,47 @@ fn the_scan_cache_keeps_only_the_most_recent_runs() {
     assert_eq!(cache.len(), CAP);
     assert!(cache.contains_key("run-39") && cache.contains_key("run-35"));
     assert!(!cache.contains_key("run-34") && !cache.contains_key("run-0"));
+}
+
+#[test]
+fn a_run_of_another_issue_is_never_scanned() {
+    let ws = TempWorkspace::new("art-other-issue");
+    write_file(ws.path(), "unscanned-run/generate/a.png", b"png");
+    let runs = vec![view(
+        &ws,
+        "unscanned-run",
+        "art-produce",
+        "done",
+        "2026-11-01T10:00:00Z",
+        "GH-1",
+    )];
+    let (found, _) = gallery(
+        &runs,
+        &ArtQuery {
+            issue: Some("2".into()),
+            ..query()
+        },
+    );
+    assert_eq!(found.len(), 0);
+    assert!(!aidp_util::sync::lock(super::cache()).contains_key("unscanned-run"));
+}
+
+#[test]
+fn the_scan_of_a_finished_run_is_shared_not_copied() {
+    let ws = TempWorkspace::new("art-shared-scan");
+    write_file(ws.path(), "shared-scan-run/generate/a.png", b"png");
+    let run = view(
+        &ws,
+        "shared-scan-run",
+        "art-produce",
+        "done",
+        "2026-11-01T10:00:00Z",
+        "GH-1",
+    );
+    assert!(std::sync::Arc::ptr_eq(
+        &super::scan(&run),
+        &super::scan(&run)
+    ));
 }
 
 #[test]
@@ -225,4 +261,32 @@ fn a_purged_art_run_keeps_its_ticket_and_route() {
     assert!(purged.detail_purged);
     assert!(is_art(&purged));
     assert_eq!(ticket_of(&purged).as_deref(), Some("AB-9"));
+}
+
+#[test]
+fn a_page_boundary_between_two_runs_of_the_same_instant_keeps_both() {
+    let ws = TempWorkspace::new("art-cursor-tie");
+    write_file(ws.path(), "a/generate/a.png", b"png");
+    write_file(ws.path(), "b/generate/b.png", b"png");
+    let at = "2026-11-01T10:00:00Z";
+    let runs = vec![
+        view(&ws, "a", "art-fix", "done", at, "GH-1"),
+        view(&ws, "b", "art-fix", "done", at, "GH-2"),
+    ];
+    let page = |before| {
+        gallery(
+            &runs,
+            &ArtQuery {
+                limit: 1,
+                before,
+                ..query()
+            },
+        )
+    };
+
+    let (first, next) = page(None);
+    assert_eq!(first[0].run_id, "b");
+    let (second, _) = page(next);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].run_id, "a");
 }

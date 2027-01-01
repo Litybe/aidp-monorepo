@@ -1,20 +1,21 @@
 //! Loads model update proposals and triggers the fixed `model_bump.py` script in the background.
 
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::inbox::InboxEntry;
-use crate::models::constants::flow_execution::GATEWAY_DIR_ENV;
 use crate::models::constants::model_update::*;
-use crate::models::enums::inbox_action::InboxAction;
-use crate::models::enums::inbox_kind::InboxKind;
 use crate::models::enums::model_update_decision::ModelUpdateDecision;
 use crate::models::enums::model_update_error::ModelUpdateError;
 use crate::models::enums::model_update_status::ModelUpdateStatus;
 use crate::models::model_update_proposal::ModelUpdateProposal;
+use aidp_gateway_base::models::constants::inbox_urgency::PROPOSAL_URGENCY;
+use aidp_gateway_base::models::enums::inbox_action::InboxAction;
+use aidp_gateway_base::models::enums::inbox_kind::InboxKind;
+use aidp_gateway_base::models::inbox_entry::InboxEntry;
+use aidp_util::env::GATEWAY_DIR_ENV;
 
 struct InFlightGuard(Arc<AtomicBool>);
 
@@ -29,11 +30,12 @@ pub fn proposal_path(state_dir: &Path) -> PathBuf {
 }
 
 pub fn load_proposal(state_dir: &Path) -> Result<Option<ModelUpdateProposal>, String> {
-    crate::store::read_json_checked(&proposal_path(state_dir))
+    aidp_gateway_base::store::read_json_checked(&proposal_path(state_dir))
 }
 
 pub fn save_proposal(state_dir: &Path, proposal: &ModelUpdateProposal) -> Result<(), String> {
-    crate::store::write_json(&proposal_path(state_dir), proposal).map_err(|error| error.to_string())
+    aidp_gateway_base::store::write_json(&proposal_path(state_dir), proposal)
+        .map_err(|error| error.to_string())
 }
 
 /// Builds the inbox entry for an active proposal; returns `None` once applied or ignored.
@@ -48,7 +50,7 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
                 .message
                 .clone()
                 .filter(|msg| !msg.trim().is_empty())
-                .unwrap_or_else(|| FAILED_DETAIL_FALLBACK.to_string()),
+                .unwrap_or_else(|| "Échec de l’application.".to_string()),
         ),
         ModelUpdateStatus::Pending => {
             let mut parts: Vec<String> = proposal
@@ -64,9 +66,9 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
         ModelUpdateStatus::Applied | ModelUpdateStatus::Ignored => return None,
     };
     Some(InboxEntry {
-        kind: InboxKind::ModelUpdate.as_str().to_string(),
-        action: InboxAction::Decide.as_str().to_string(),
-        title: DEFAULT_TITLE.to_string(),
+        kind: InboxKind::ModelUpdate,
+        action: InboxAction::Decide,
+        title: "Nouveau modèle disponible".to_string(),
         detail,
         session_id: None,
         fingerprint: Some(proposal.id.clone()),
@@ -74,7 +76,7 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
         project_id: None,
         project_name: None,
         at: proposal.updated_at.clone(),
-        urgency: INBOX_URGENCY,
+        urgency: PROPOSAL_URGENCY,
     })
 }
 
@@ -97,12 +99,12 @@ pub fn validate_map(
 }
 
 pub fn script_path() -> Option<PathBuf> {
-    crate::hermes_home::find_file(&PathBuf::from(SCRIPTS_DIR).join(SCRIPT_FILE_NAME))
+    aidp_gateway_base::hermes_home::find_file(&PathBuf::from(SCRIPTS_DIR).join(SCRIPT_FILE_NAME))
 }
 
 fn python_binary() -> Option<PathBuf> {
-    aidp_core::program::resolve_program(PYTHON_PROGRAM)
-        .or_else(|| aidp_core::program::resolve_program(PYTHON3_PROGRAM))
+    aidp_core::program::resolve_program("python")
+        .or_else(|| aidp_core::program::resolve_program("python3"))
 }
 
 fn build_args(
@@ -128,7 +130,10 @@ fn build_args(
 
 /// Fails a proposal left `applying` by a previous daemon, so that it can be decided again.
 pub fn recover_interrupted(state_dir: &Path) {
-    mark_failed_if_still_applying(state_dir, INTERRUPTED_MESSAGE.to_string());
+    mark_failed_if_still_applying(
+        state_dir,
+        "application interrompue par un redémarrage du daemon".to_string(),
+    );
 }
 
 fn mark_failed_if_still_applying(state_dir: &Path, message: String) {
@@ -147,8 +152,14 @@ fn mark_failed_if_still_applying(state_dir: &Path, message: String) {
     if latest.status == ModelUpdateStatus::Applying {
         latest.status = ModelUpdateStatus::Failed;
         latest.message = Some(message);
-        latest.updated_at = crate::time::now_iso();
-        let _ = save_proposal(state_dir, &latest);
+        latest.updated_at = aidp_gateway_base::time::now_iso();
+        if let Err(error) = save_proposal(state_dir, &latest) {
+            tracing::error!(
+                path = %proposal_path(state_dir).display(),
+                error = %error,
+                "failed to save model update proposal"
+            );
+        }
     }
 }
 
@@ -178,13 +189,15 @@ pub fn decide(
     if decision == ModelUpdateDecision::Apply {
         validate_map(&proposal, map)?;
     }
-    let script = script_path()
-        .ok_or_else(|| ModelUpdateError::Unavailable(SCRIPT_MISSING_MESSAGE.to_string()))?;
-    let python = python_binary()
-        .ok_or_else(|| ModelUpdateError::Unavailable(PYTHON_MISSING_MESSAGE.to_string()))?;
+    let script = script_path().ok_or_else(|| {
+        ModelUpdateError::Unavailable("script model_bump.py introuvable".to_string())
+    })?;
+    let python = python_binary().ok_or_else(|| {
+        ModelUpdateError::Unavailable("exécutable python introuvable".to_string())
+    })?;
     proposal.status = ModelUpdateStatus::Applying;
     proposal.message = None;
-    proposal.updated_at = crate::time::now_iso();
+    proposal.updated_at = aidp_gateway_base::time::now_iso();
     save_proposal(state_dir, &proposal).map_err(ModelUpdateError::Io)?;
     let args = build_args(&script, decision, map);
     let dir = state_dir.to_path_buf();
@@ -199,7 +212,10 @@ pub fn decide(
         let result = runner.output(&spec);
         match result {
             Err(error) => {
-                mark_failed_if_still_applying(&dir, format!("{SPAWN_FAILED_MESSAGE} : {error}"));
+                mark_failed_if_still_applying(
+                    &dir,
+                    format!("échec du lancement du script model_bump.py : {error}"),
+                );
             }
             Ok(output) if !output.status.success() => {
                 let stderr = String::from_utf8_lossy(&output.stderr);

@@ -11,7 +11,7 @@ pub fn detail_cutoff() -> Option<DateTime<Utc>> {
 }
 
 /// Drops, in one batch, the body, extra keys and journal of the tickets archived over the retention period ago; their rows stay. Returns how many.
-pub fn purge_archived_tickets(database: &aidp_state::StateDb) -> usize {
+pub fn purge_archived_tickets(database: &aidp_state::db::StateDb) -> usize {
     let Some(cutoff) = detail_cutoff() else {
         return 0;
     };

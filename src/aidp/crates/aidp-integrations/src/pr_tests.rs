@@ -1,6 +1,7 @@
 //! Reads the CI test run of a pull request, its artifacts and its test rounds, through `gh`.
 
 use crate::gh::{gh, pr_resolve_checked};
+use crate::models::constants::gh_args::{BRANCH_FLAG, JSON_FLAG, WORKFLOW_FLAG};
 use crate::models::constants::pr_tests::*;
 use crate::models::constants::workflow_run::*;
 use crate::models::pr_tests_fetch::PrTestsFetch;
@@ -9,7 +10,7 @@ use crate::models::workflow_run_request::WorkflowRunRequest;
 use crate::pr_comments::count_conversation_comments;
 use crate::workflow_run::artifact_names_args;
 use crate::IntegrationError;
-use serde_json::Value;
+use aidp_util::paths::file_stem_string;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -22,10 +23,9 @@ fn run_gh(args: &[&str], repo: Option<&str>) -> Result<String, IntegrationError>
     gh(args, repo).map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
-fn field<'a>(resolved: &'a Value, key: &str) -> Result<&'a str, IntegrationError> {
-    resolved
-        .get(key)
-        .and_then(Value::as_str)
+fn required<'a>(value: &'a Option<String>, key: &str) -> Result<&'a str, IntegrationError> {
+    value
+        .as_deref()
         .ok_or_else(|| IntegrationError::upstream(format!("pull request without {key}")))
 }
 
@@ -38,13 +38,13 @@ fn newest_run(
         &[
             COMMAND_RUN,
             COMMAND_LIST,
-            FLAG_WORKFLOW,
+            WORKFLOW_FLAG,
             workflow,
-            FLAG_BRANCH,
+            BRANCH_FLAG,
             branch,
             FLAG_LIMIT,
             LIST_LIMIT,
-            FLAG_JSON,
+            JSON_FLAG,
             COMMIT_LIST_FIELDS,
         ],
         repo,
@@ -83,10 +83,7 @@ fn download(
             .map_err(|error| IntegrationError::upstream(error.to_string()))?
             .into_path();
         if path.extension().is_some_and(|found| found == extension) {
-            let stem = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let stem = file_stem_string(&path);
             files.insert(stem, std::fs::read_to_string(&path)?);
         }
     }
@@ -137,10 +134,10 @@ pub fn pr_tests(
 ) -> Result<PrTestsFetch, IntegrationError> {
     let resolved = pr_resolve_checked(Some(&number.to_string()), repo)?
         .ok_or_else(|| IntegrationError::not_found(NO_PULL_REQUEST))?;
-    let slug = field(&resolved, REPO_KEY)?;
+    let slug = required(&resolved.repo, REPO_KEY)?;
     let mut fetch = PrTestsFetch {
-        head_sha: field(&resolved, HEAD_SHA_KEY)?.to_string(),
-        run: newest_run(workflow, field(&resolved, HEAD_REF_KEY)?, repo)?,
+        head_sha: required(&resolved.head_sha, HEAD_SHA_KEY)?.to_string(),
+        run: newest_run(workflow, required(&resolved.head_ref, HEAD_REF_KEY)?, repo)?,
         test_rounds: count_conversation_comments(slug, number, TEST_ROUND_MARKER)?,
         ..PrTestsFetch::default()
     };

@@ -4,19 +4,22 @@
 use crate::clock::FixedClock;
 use crate::cost::PriceTable;
 use crate::exec_plan::test_support::{CaseCollector, FixturePlanSource, GoldenCase, GoldenMeta};
-use crate::git::RecordingGit;
 use crate::id::FixedIdGen;
 use crate::models::case_task::CaseTask;
 use crate::models::enums::CaseKind;
+use crate::models::git::RecordingGit;
+use crate::models::no_usage::NoUsage;
 use crate::models::port::PlanSource;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::plan::{self, Plan};
-use crate::run::{apply_resume, init_with, RunState};
 use crate::skills;
-use crate::usage_reader::NoUsage;
-use crate::workflow_emit::{compile_with_source, Emitted};
-use aidp_testkit::EnvGuard;
+use crate::{
+    models::run_state::RunState,
+    run::{apply_resume, init_with},
+};
+use crate::{models::workflow_emit::Emitted, workflow_emit::compile_with_source};
+use aidp_testkit::env_guard::EnvGuard;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -88,7 +91,7 @@ fn discovered_templates() -> Vec<PathBuf> {
     paths
 }
 
-fn base_inputs(pipe: &pipeline::Pipeline) -> BTreeMap<String, Value> {
+fn base_inputs(pipe: &crate::models::pipeline::Pipeline) -> BTreeMap<String, Value> {
     let mut inputs = BTreeMap::new();
     for (name, spec) in &pipe.inputs {
         if !spec.required {
@@ -106,7 +109,7 @@ fn base_inputs(pipe: &pipeline::Pipeline) -> BTreeMap<String, Value> {
     inputs
 }
 
-fn enum_values(pipe: &pipeline::Pipeline, input: &str) -> Vec<String> {
+fn enum_values(pipe: &crate::models::pipeline::Pipeline, input: &str) -> Vec<String> {
     pipe.inputs
         .get(input)
         .filter(|spec| spec.kind == KIND_ENUM)
@@ -517,7 +520,8 @@ fn stub_declared_skills(home: &Path, templates: &[PathBuf]) {
 #[test]
 fn it_every_template_compiles_to_its_golden_workflow() {
     let sandbox = TempDir::new().expect("temp sandbox");
-    let _isolated = aidp_state::IsolatedState::bind(sandbox.path()).expect("bind the sandbox");
+    let _isolated =
+        aidp_state::vault_binding::IsolatedState::bind(sandbox.path()).expect("bind the sandbox");
     let home = sandbox.path().join("home");
     let templates = discovered_templates();
     stub_declared_skills(&home, &templates);

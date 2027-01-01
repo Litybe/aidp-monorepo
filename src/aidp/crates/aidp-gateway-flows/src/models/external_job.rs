@@ -1,5 +1,5 @@
-use crate::models::agent_job_listing::AgentJobListing;
 use crate::models::enums::ExternalJobKind;
+use aidp_gateway_base::models::agent_job_listing::AgentJobListing;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

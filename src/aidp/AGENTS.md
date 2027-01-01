@@ -15,7 +15,7 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `src/aidp-e2e`.
 
 | Path | Holds |
 |---|---|
-| `crates/` | `aidp-cli` (only crate that parses args and prints), `aidp-core`, `aidp-gateway` (daemon) over its layers `aidp-gateway-base` < `-sessions` < `-runs` < `-flows` (each re-exported by the ones above), `aidp-integrations`, `aidp-tickets`, `aidp-memory` (RAG + memory), `aidp-flows` (pure), `aidp-agents` (leaf), `aidp-provider-claude` (Claude Code provider), `aidp-provider-gemini` (Gemini CLI provider), `aidp-provider-antigravity` (Antigravity CLI provider), `aidp-provider-hermes` (Hermes Agent CLI provider), `aidp-testkit` (dev only), `aidp-workspace-hack` (cargo hakari) |
+| `crates/` | `aidp-cli` (only crate that parses args and prints), `aidp-core`, `aidp-gateway` (daemon) over its layers `aidp-gateway-base` < `-sessions` < `-runs` < `-flows`, `aidp-integrations`, `aidp-tickets`, `aidp-memory` (RAG + memory), `aidp-flows` (pure), `aidp-agents` (leaf), `aidp-api-types` (shared wire types), `aidp-daemon-client` (how another process reaches the daemon), `aidp-fsm` (`Machine` trait), `aidp-state` (the SQLite database), `aidp-unity` (Unity test runs and editor readiness), `aidp-util` (leaf helpers), `aidp-provider-stdio` (base of the one-process-per-message providers), `aidp-provider-claude` (Claude Code provider), `aidp-provider-gemini` (Gemini CLI provider), `aidp-provider-antigravity` (Antigravity CLI provider), `aidp-provider-hermes` (Hermes Agent CLI provider), `aidp-testkit` (dev only), `aidp-workspace-hack` (cargo hakari) |
 | `schema/` | JSON schemas `aidp` embeds and validates against |
 | `fixtures/` | Test inputs: the frozen skill (`skill/`), mock answers (`mocks/`), template inputs |
 | `scripts/`, `bootstrap.*` | Toolchain on D: (`setup-gamedev-toolchain.ps1`); build, install into `AIDP_INSTALL_DIR` (`D:\AIDP\bin`), PATH |
@@ -71,13 +71,17 @@ Run from `src/aidp`.
 
 ## Code conventions (enforced in review)
 
-- No `//` comments in new code: `///` or `//!` docs only, two lines at most.
+- No new `//` comment: `///` or `//!` docs only, two lines at most.
 - No ticket or PR references (`LOC-xx`, `#nn`) in code or docs.
-- No magic strings: constants for file names, input names and expected values, tests included.
-  Constants live in the crate's `src/models/constants/`, one file per concept, at the top of files.
-- Closed sets are enums in `src/models/enums/`, one enum per file; one data struct per file in
-  `src/models/`, named after the type. Reuse an existing type before creating one.
-- Serialize request bodies from a serde struct, never a hand-built `json!{}`.
+- A constant only for a value used in several files or with a domain meaning. It lives in the crate's
+  `src/models/constants/`, one file per concept.
+- JSON keys are serde fields: a struct, never a hand-built `json!{}` or a key constant.
+- One type per file: enums (closed sets) in `src/models/enums/`, structs in `src/models/`, named after the type.
+  Reuse an existing type before creating one.
+- No blocking size limit on files or functions. Clippy lints are enabled one at a time; an exception is
+  `#[expect(lint, reason = "...")]`.
+- Typed errors: no new `anyhow` or `Result<_, String>`.
+- One public path per item: a crate root or a `mod.rs` may re-export its private modules, and nothing re-exports an item that already has a public path.
 - Explicit names everywhere, emitted JavaScript included (`reply`, `promptText`, not `r`, `p`).
 - Unit tests: `tests/unit/<file>_tests.rs`, attached with
   `#[cfg(test)] #[path = "../tests/unit/<file>_tests.rs"] mod tests;`. Never an inline test module.
@@ -89,9 +93,26 @@ Run from `src/aidp`.
 
 ## Shared pieces: use them, do not write another
 
-- Text, dates, URLs, home folder, frontmatter, env variable and folder names: `aidp-util`.
+- Text, dates, URLs, home folder, frontmatter, env variable and folder names: `aidp-util`. Comparing or spelling a path (`path_key`, `same_path`, `to_forward_slashes`): `aidp_util::paths`.
+- Locks: `aidp_util::sync`, which recovers a poisoned lock; clippy bans `Mutex::lock` and `RwLock::read`/`write` elsewhere.
+- Write a file atomically or read one with a size cap: `aidp_util::fs`; read text of any encoding: `aidp_util::text::read_text_file`.
+- A closed set with labels: `aidp_util::string_enum!`, refused label `UnknownVariant`.
+- A typed error above the gateway base keeps its kind through `anyhow`: `aidp_util::carried_error::CarriedError`.
+- SHA-256: `aidp_util::hash`. Safe identifier or path segment: `aidp_util::identifier`.
+- A slug, a safe file name, a free numbered path, a path from parts or confined to a root: `aidp_util::{slug, file_names, first_free, join_parts, confined_file}`.
+- JSON as ASCII, deep merge, a model's JSON reply, truthiness: `aidp_util::{ascii_json, json_merge, json_reply, truth}`.
+- Program names: `aidp_util::programs`. HTTP header names: `aidp_util::http`. Masking a secret: `aidp_util::redaction`.
+- A gateway store that cannot be read or written: `aidp_gateway_base::models::enums::store_error::StoreError`.
+- A GitHub repository or pull request written as text: `aidp_util::repo_slug::RepoSlug`, `aidp_util::pr_reference`.
+- Time, ids, git, processes: the ports of `aidp_core::{clock, id, git, process_runner}`; no runner at hand: `aidp_core::host_runner::current()`.
 - Run a command with a time limit: `aidp_core::bounded_process`; call `git` or `gh`: `aidp_core::tool_client`.
 - A failure with an HTTP status and an exit code: `aidp_core::DomainError`. State of a run: `RunStatus`.
+- HTTP agent: `aidp_gateway::net::{agent, long_agent}`.
+- A sleep that stops at shutdown: `aidp_gateway_base::shutdown::Shutdown::sleep`.
+- The address and bearer of the daemon: `aidp_daemon_client`.
+- The SQLite state, its migrations and metadata: `aidp_state`.
+- Test fakes, waits and file helpers: `aidp_testkit`.
+- A list saved by a daemon command: `aidp_gateway_base::store::save_document`.
 - A JSON file of the daemon: `JsonStore`. A CLI argument with a closed list of values: `Choices`.
 - A new HTTP route goes in the module of its domain, `aidp-gateway/src/http/<domain>.rs`; `http.rs` only dispatches.
 - A type the Studio reads is generated from Rust, never copied by hand:
@@ -102,9 +123,9 @@ Run from `src/aidp`.
 
 - No `clap` in `aidp-integrations`, `aidp-gateway`, its four layers, `aidp-tickets`; no `derive(Subcommand)` there.
 - `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`; the leaf `aidp-fsm` (the `Machine` trait) is allowed.
-- No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing).
-- `cargo deny check` and `cargo hakari verify` pass. Copied blocks stay under the ceiling of `.jscpd.json`.
-- `aidp-util` depends on no other workspace crate; `aidp-agents` only on `aidp-util` and `aidp-api-types`. `aidp-provider-claude`, `aidp-provider-gemini`, `aidp-provider-antigravity` and `aidp-provider-hermes` implement its traits, never depend on `aidp-gateway` nor on each other (`aidp-provider-stdio` is a shared base); in the gateway and the cli only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name them.
+- No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing). `deny.toml` bans it, and `clap` outside `aidp-cli`.
+- `cargo deny check` and `cargo hakari verify` pass. Copied blocks stay under the ceilings of `.jscpd.json` and, for the tests directories, `.jscpd.tests.json`.
+- `aidp-util` depends on no other workspace crate; `aidp-agents` only on `aidp-util` and `aidp-api-types`; `aidp-flows` only on `aidp-fsm`, `aidp-api-types` and `aidp-util`. `aidp-provider-claude`, `aidp-provider-gemini`, `aidp-provider-antigravity` and `aidp-provider-hermes` implement its traits, never depend on `aidp-gateway` nor on each other (`aidp-provider-stdio` is a shared base); in the gateway and the cli only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name them.
 - Every crate inherits workspace lints and has `license.workspace = true`.
 
 ## Changing schemas or behavior

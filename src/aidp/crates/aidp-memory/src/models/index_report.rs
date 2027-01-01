@@ -1,3 +1,4 @@
+use crate::models::enums::source::Source;
 use serde::{Deserialize, Serialize};
 
 /// Result of one indexing pass.
@@ -18,5 +19,5 @@ pub struct IndexReport {
     pub embedded: usize,
     pub duration_ms: u64,
     /// Requested sources that have no directory to read.
-    pub skipped_sources: Vec<String>,
+    pub skipped_sources: Vec<Source>,
 }

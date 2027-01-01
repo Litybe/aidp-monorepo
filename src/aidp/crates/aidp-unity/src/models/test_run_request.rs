@@ -1,7 +1,7 @@
 use super::constants::report::{
     DEFAULT_MAX_FLAKY_RERUNS, DEFAULT_POLL_MILLIS, DEFAULT_TIMEOUT_SECONDS,
 };
-use super::enums::{TestMode, TestPlatform};
+use crate::{TestMode, TestPlatform};
 use std::path::PathBuf;
 
 /// What `run_tests` needs: where and how to run, what to run, where to write.

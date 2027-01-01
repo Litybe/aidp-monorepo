@@ -1,38 +1,17 @@
+use crate::models::enums::word_error::WordError;
 use serde::{Deserialize, Serialize};
-use std::fmt;
 use std::str::FromStr;
 
-const QUICK: &str = "quick";
-const STANDARD: &str = "standard";
-const DEEP: &str = "deep";
-const BUG: &str = "bug";
 const EXPECTED: &str = "quick/standard/deep/bug";
 
-/// Run depth a ticket is dispatched with; `bug` writes the failing repro test first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Track {
-    Quick,
-    Standard,
-    Deep,
-    Bug,
-}
-
-impl Track {
-    /// The wire form, e.g. `standard`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Track::Quick => QUICK,
-            Track::Standard => STANDARD,
-            Track::Deep => DEEP,
-            Track::Bug => BUG,
-        }
-    }
-}
-
-impl fmt::Display for Track {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+aidp_util::string_enum! {
+    /// Run depth a ticket is dispatched with; `bug` writes the failing repro test first.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum Track {
+        Quick = "quick",
+        Standard = "standard",
+        Deep = "deep",
+        Bug = "bug",
     }
 }
 
@@ -41,13 +20,13 @@ impl FromStr for Track {
 
     /// Case-insensitive, surrounding whitespace ignored.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            QUICK => Ok(Track::Quick),
-            STANDARD => Ok(Track::Standard),
-            DEEP => Ok(Track::Deep),
-            BUG => Ok(Track::Bug),
-            _ => anyhow::bail!("unknown track `{s}`: expected {EXPECTED}"),
-        }
+        Self::from_label(&s.trim().to_ascii_lowercase()).ok_or_else(|| {
+            WordError::Track {
+                word: s.to_string(),
+                expected: EXPECTED,
+            }
+            .into()
+        })
     }
 }
 

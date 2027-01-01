@@ -4,22 +4,24 @@ use crate::native_runs::fake_provider;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aidp_agents::ProvidersConfig;
+use aidp_core::models::constants::run_inputs::INPUT_TARGET;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::registry::AlwaysAllow;
-use aidp_gateway::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_TARGET};
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::models::pr_workspace_holder::PrWorkspaceHolder;
-use aidp_gateway::models::LocalLock;
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::pr_workspace_holder;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::constants::pr_workspace_holder::INPUT_PR;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_runs::pr_workspace_holder;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use fake_provider::{Behaviour, Call, ScriptedProvider, PROVIDER_ID};
 use serde_json::Value;
 
@@ -37,7 +39,6 @@ const PR_NUMBER: u64 = 321;
 const PR_URL: &str = "https://github.com/acme/svc/pull/321";
 const HOLD: Duration = Duration::from_millis(1500);
 const SETTLE: Duration = Duration::from_secs(45);
-const POLL: Duration = Duration::from_millis(20);
 const RUN_POLL: Duration = Duration::from_millis(10);
 
 struct Harness {
@@ -47,14 +48,6 @@ struct Harness {
     workspace: PathBuf,
     _root: TempWorkspace,
     _env: EnvGuard,
-}
-
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SETTLE;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
 }
 
 impl Harness {
@@ -136,7 +129,7 @@ impl Harness {
     }
 
     fn wait_for_holder_stage(&self, stage: &str) -> PrWorkspaceHolder {
-        wait_until("the holder stage", || {
+        wait_until("the holder stage", SETTLE, || {
             self.holder().is_some_and(|holder| holder.stage == stage)
         });
         self.holder().unwrap()

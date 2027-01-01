@@ -1,7 +1,5 @@
 //! Constants of the web UI build served by `aidp gateway serve --ui-dir`.
 
-/// Environment variable naming the UI directory when `--ui-dir` is absent.
-pub const UI_DIR_ENV: &str = "AIDP_UI_DIR";
 /// Path prefix that always routes to the API, never to the UI.
 pub const API_PREFIX: &str = "/api";
 /// Entry document of the UI, the fallback of every client-side route.
@@ -20,10 +18,6 @@ pub const MIME_HTML: &str = "text/html; charset=utf-8";
 pub const EXTENSION_SEPARATOR: char = '.';
 /// Path segment separator of a URL.
 pub const SEGMENT_SEPARATOR: char = '/';
-/// Segment naming the current directory, ignored.
-pub const CURRENT_SEGMENT: &str = ".";
-/// Segment naming the parent directory, refused.
-pub const PARENT_SEGMENT: &str = "..";
 /// Characters a decoded segment may not hold: separators, drive marks and NUL.
 pub const FORBIDDEN_SEGMENT_CHARS: &[char] = &['\\', ':', '\0'];
 /// Request header listing the encodings the client accepts.
@@ -42,16 +36,8 @@ pub const GZIP_MIN_BYTES: usize = 1024;
 pub const BROTLI_SUFFIX: &str = ".br";
 /// File name suffix of a gzip variant.
 pub const GZIP_SUFFIX: &str = ".gz";
-/// Separator of the `Accept-Encoding` list.
-pub const ENCODING_LIST_SEPARATOR: char = ',';
-/// Separator of the parameters of one `Accept-Encoding` item.
-pub const ENCODING_PARAM_SEPARATOR: char = ';';
 /// Quality parameter prefix of one `Accept-Encoding` item.
 pub const QUALITY_PREFIX: &str = "q=";
-/// Startup error when the UI directory is not an existing directory.
-pub const UI_DIR_NOT_A_DIRECTORY: &str = "the UI directory is not an existing directory";
-/// Startup warning when the UI directory holds no `index.html`.
-pub const UI_INDEX_MISSING: &str = "the UI directory holds no index.html: client routes answer 404";
 
 /// Known extensions and their content types; a missing file with one of them is a 404.
 pub const MIME_TYPES: &[(&str, &str)] = &[

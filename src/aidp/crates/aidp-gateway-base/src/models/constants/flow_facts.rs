@@ -21,6 +21,9 @@ pub const OUTPUT_BRANCH: &str = "branch";
 /// Output of a native pipeline step pointing at the `pr.json` a stage wrote. The key `pr`
 /// of a pipeline step is the pull request number read from `result.json`.
 pub const OUTPUT_PR_FILE: &str = "pr_file";
+pub const OUTPUT_RUN_ID: &str = "runId";
+pub const OUTPUT_RUN_DIR: &str = "runDir";
+pub const OUTPUT_SESSION_ID: &str = "sessionId";
 /// Output of the `gh.pr_create` action pointing at the `pr.json` it wrote. A path when a string.
 pub const OUTPUT_PR_ACTION_FILE: &str = "pr";
 /// Output of a native pipeline step pointing at the `pr-body.md` a stage wrote.
@@ -39,15 +42,3 @@ pub const PR_FILE_REPO_KEYS: &[&str] = &["repository", "repo"];
 pub const PR_FILE_BRANCH_KEYS: &[&str] = &["branch", "head"];
 /// `pr.json` keys of the head commit, by preference.
 pub const PR_FILE_SHA_KEYS: &[&str] = &["commit_sha", "head_sha", "commit"];
-/// `pr.json` key of a nested pull request object (`{pr: {number, url}}`).
-pub const PR_FILE_NESTED_KEY: &str = "pr";
-/// Marker of a pull request path in its URL, before the number.
-pub const PULL_URL_MARKER: &str = "/pull/";
-/// Host prefix of a GitHub URL, before `owner/name`.
-pub const GITHUB_URL_HOST: &str = "github.com/";
-/// Separator of the `owner/name` repository.
-pub const REPO_SEPARATOR: char = '/';
-/// Flow view key listing the session or native run of each pipeline effect.
-pub const VIEW_SESSIONS: &str = "sessions";
-/// Flow view key carrying the pull request the run opened.
-pub const VIEW_PR: &str = "pr";

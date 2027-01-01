@@ -2,7 +2,7 @@
 
 use super::cold;
 use super::import::ensure_imported;
-use super::{overall_status, RunState, StageState};
+use super::overall_status;
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
 use crate::models::constants::run_cold::{
@@ -10,20 +10,20 @@ use crate::models::constants::run_cold::{
     SELECT_RUN_DATA_NATIVE_COLD, UPSERT_RUN_COLD,
 };
 use crate::models::constants::run_sql::*;
+use crate::models::enums::run_error::RunError;
+use crate::models::enums::run_mode::RunMode;
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use crate::models::run_split::RunSplit;
+use crate::models::run_state::{RunState, StageState};
 use crate::models::run_summary::RunSummary;
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use aidp_util::time::millis_of;
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-
-/// The input of a run that names its budget route.
-const ROUTE_INPUT: &str = "route";
 
 /// The database serving a run: the one bound to its vault, else to its workspace (a legacy
 /// `.aidp/pipelines` run), else the default state database of the process. Imports the run
@@ -33,7 +33,7 @@ pub fn database_for(
     workspace_root: &Path,
 ) -> anyhow::Result<Arc<StateDb>> {
     let anchor = vault_root.unwrap_or(workspace_root);
-    let (database, _) = aidp_state::resolve_for_vault(anchor)?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(anchor)?;
     ensure_imported(&database, vault_root, workspace_root);
     Ok(database)
 }
@@ -43,7 +43,7 @@ fn now_ms() -> i64 {
 }
 
 fn path_text(path: &Path) -> String {
-    aidp_state::plain_path_str(&path.to_string_lossy())
+    aidp_util::paths::plain_path_str(&path.to_string_lossy())
 }
 
 fn plain_columns(state: &RunState) -> (String, bool) {
@@ -58,7 +58,7 @@ pub fn save(state: &RunState) -> anyhow::Result<()> {
     save_in(&database, state, None)
 }
 
-/// Inserts the row of a new run; a run that already has this id is a [`crate::Error::Conflict`]
+/// Inserts the row of a new run; a run that already has this id is a [`RunError::Conflict`]
 /// and nothing is written. Every creation path uses this, never [`save`].
 pub fn create(state: &RunState) -> anyhow::Result<()> {
     let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
@@ -77,7 +77,7 @@ pub fn create_in(
             .optional()?
             .is_some();
         if taken {
-            return Err(anyhow::Error::new(crate::Error::Conflict(format!(
+            return Err(anyhow::Error::new(RunError::Conflict(format!(
                 "run {} already exists in the state database",
                 state.run_id
             ))));
@@ -116,7 +116,7 @@ pub fn write_run_at(
 }
 
 fn run_not_found(run_id: &str) -> anyhow::Error {
-    anyhow::Error::new(crate::Error::NotFound(format!(
+    anyhow::Error::new(RunError::NotFound(format!(
         "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
     )))
 }
@@ -307,7 +307,7 @@ fn write_split(
     });
     let route_input = state
         .inputs
-        .get(ROUTE_INPUT)
+        .get(crate::models::constants::run_inputs::INPUT_ROUTE)
         .and_then(|value| value.as_str())
         .map(str::to_string);
     transaction.execute(
@@ -317,7 +317,7 @@ fn write_split(
             state.pipeline_id,
             state.repo,
             state.feature,
-            state.mode,
+            state.mode.as_ref().map(RunMode::as_str),
             route_input,
             path_text(&state.run_dir),
             path_text(&state.workspace_root),
@@ -502,20 +502,51 @@ fn build(parts: RunRecordParts) -> anyhow::Result<RunRecord> {
     })
 }
 
+/// The rows that decode; an unreadable one is left out of a listing and reported.
 fn select_records(
     connection: &Connection,
     clause: &str,
     arguments: &[&dyn rusqlite::ToSql],
 ) -> anyhow::Result<Vec<RunRecord>> {
+    let rows = decode_records(connection, clause, arguments)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            row.map_err(|error| tracing::warn!(%error, "a run is left out of the list"))
+                .ok()
+        })
+        .collect())
+}
+
+/// The first matching row, an error when it is there but cannot be decoded.
+fn select_one(
+    connection: &Connection,
+    clause: &str,
+    arguments: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Option<RunRecord>> {
+    let first = decode_records(connection, clause, arguments)?
+        .into_iter()
+        .next();
+    Ok(first.transpose()?)
+}
+
+fn decode_records(
+    connection: &Connection,
+    clause: &str,
+    arguments: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Vec<Result<RunRecord, RunError>>> {
     let sql = format!("SELECT {RUN_FULL_COLUMNS} FROM {RUNS_WITH_COLD} {clause}");
     let mut statement = connection.prepare_cached(&sql)?;
-    let rows = statement.query_map(arguments, record_of)?;
+    let rows = statement.query_map(arguments, |row| {
+        Ok((row.get::<_, String>(0)?, record_of(row)?))
+    })?;
     let mut records = Vec::new();
     for row in rows {
-        match build(row?) {
-            Ok(record) => records.push(record),
-            Err(error) => tracing::warn!(%error, "a stored run state is unreadable"),
-        }
+        let (run_id, parts) = row?;
+        records.push(build(parts).map_err(|error| RunError::Unreadable {
+            run_id,
+            cause: format!("{error:#}"),
+        }));
     }
     Ok(records)
 }
@@ -552,11 +583,7 @@ fn select_summaries(
 
 /// The run `run_id`, by primary key.
 pub fn find(database: &StateDb, run_id: &str) -> anyhow::Result<Option<RunRecord>> {
-    database.read(|connection| {
-        Ok(select_records(connection, "WHERE run_id = ?1", &[&run_id])?
-            .into_iter()
-            .next())
-    })
+    database.read(|connection| select_one(connection, "WHERE run_id = ?1", &[&run_id]))
 }
 
 /// The columns and daemon view of run `run_id`, without its state document.
@@ -573,11 +600,7 @@ pub fn find_summary(database: &StateDb, run_id: &str) -> anyhow::Result<Option<R
 /// The run stored for `run_dir`, if any.
 pub fn find_by_dir(database: &StateDb, run_dir: &Path) -> anyhow::Result<Option<RunRecord>> {
     let dir = path_text(run_dir);
-    database.read(|connection| {
-        Ok(select_records(connection, "WHERE run_dir = ?1", &[&dir])?
-            .into_iter()
-            .next())
-    })
+    database.read(|connection| select_one(connection, "WHERE run_dir = ?1", &[&dir]))
 }
 
 /// The run whose Workflow tool run id is `workflow_run_id`, the newest when several match.
@@ -586,10 +609,27 @@ pub fn find_by_workflow_run_id(
     workflow_run_id: &str,
 ) -> anyhow::Result<Option<RunRecord>> {
     database.read(|connection| {
-        Ok(select_records(
+        select_one(
             connection,
             "WHERE workflow_run_id = ?1 ORDER BY started_at_ms DESC LIMIT 1",
             &[&workflow_run_id],
+        )
+    })
+}
+
+/// The newest daemon run started with `client_request_id`, read without decoding the others.
+pub fn find_by_client_request_id(
+    database: &StateDb,
+    client_request_id: &str,
+) -> anyhow::Result<Option<RunSummary>> {
+    database.read(|connection| {
+        Ok(select_summaries(
+            connection,
+            "WHERE native IS NOT NULL AND COALESCE(\
+             CASE WHEN json_valid(c.request) THEN json_extract(c.request, '$.clientRequestId') END, \
+             CASE WHEN json_valid(native) THEN json_extract(native, '$.request.clientRequestId') END\
+             ) = ?1 ORDER BY started_at_ms DESC, run_id DESC LIMIT 1",
+            &[&client_request_id],
         )?
         .into_iter()
         .next())
@@ -790,7 +830,7 @@ pub fn record_pixellab(
 
 /// Loads a run's persisted state through the database of its vault or workspace.
 pub fn load_in(
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     workspace_root: &Path,
     run_id: &str,
 ) -> anyhow::Result<RunState> {
@@ -798,26 +838,33 @@ pub fn load_in(
     load_from(&database, run_id)
 }
 
-/// Loads run `run_id` from `database`; a [`crate::Error::NotFound`] when it holds none.
+/// Loads run `run_id` from `database`; a [`RunError::NotFound`] when it holds none.
 pub fn load_from(database: &StateDb, run_id: &str) -> anyhow::Result<RunState> {
     find(database, run_id)?
         .map(|record| record.state)
         .ok_or_else(|| {
-            anyhow::Error::new(crate::Error::NotFound(format!(
+            anyhow::Error::new(RunError::NotFound(format!(
                 "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
             )))
         })
 }
 
-/// The run directory recorded for `run_id`, else the legacy path under the workspace.
+/// The run directory recorded for `run_id`, else, when there is no such run, the legacy path
+/// under the workspace. A state that cannot be read is an error.
 pub fn run_dir_for_in(
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     workspace_root: &Path,
     run_id: &str,
-) -> std::path::PathBuf {
-    load_in(vault, workspace_root, run_id)
-        .map(|state| state.run_dir)
-        .unwrap_or_else(|_| workspace_root.join(LEGACY_WORKSPACE_PIPELINES).join(run_id))
+) -> anyhow::Result<std::path::PathBuf> {
+    match load_in(vault, workspace_root, run_id) {
+        Ok(state) => Ok(state.run_dir),
+        Err(error) if matches!(error.downcast_ref(), Some(RunError::NotFound(_))) => {
+            Ok(workspace_root
+                .join(aidp_util::names::LEGACY_PIPELINES_DIR)
+                .join(run_id))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@ use crate::models::squad_pr::SquadPr;
 use crate::pr::{ChecksVerdict, Mergeable, ReviewDecision, StatusContextState};
 use crate::squad::review_state::my_review_state;
 
-/// Key of a pull request in the marks file: `owner/repo#number`.
-pub fn mark_key(repo: &str, number: u64) -> String {
+/// Key of a pull request in the stores: `owner/repo#number`.
+pub fn pr_key(repo: &str, number: u64) -> String {
     format!("{repo}#{number}")
 }
 
@@ -18,7 +18,7 @@ pub fn checks_verdict_of(rollup_state: Option<StatusContextState>) -> ChecksVerd
         Some(StatusContextState::Failure | StatusContextState::Error) => ChecksVerdict::Failed,
         Some(StatusContextState::Pending | StatusContextState::Expected) => ChecksVerdict::Pending,
         Some(StatusContextState::Success) => ChecksVerdict::Passed,
-        _ => ChecksVerdict::None,
+        Some(StatusContextState::Unknown) | None => ChecksVerdict::None,
     }
 }
 

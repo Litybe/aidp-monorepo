@@ -1,10 +1,12 @@
-use super::sessions::sanitize_auto_approve_gates;
+use super::sessions::{live_statuses, resume_request, sanitize_auto_approve_gates};
 use super::tickets::*;
 use super::*;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use aidp_integrations::IntegrationError;
-use aidp_testkit::TempWorkspace;
-use aidp_tickets::Track;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_tickets::model::Autopilot;
+use aidp_tickets::models::track::Track;
 
 const FIELD_MODE_KEY: &str = "mode";
 const FIELD_TEMPLATE_ID_KEY: &str = "templateId";
@@ -35,13 +37,13 @@ fn it_http_instances_use_their_configured_vaults_when_ambient_vault_is_disabled(
     let home = workspace.child(INSTANCE_HOME_DIR);
     std::fs::create_dir_all(&home).unwrap();
     let skill = aidp_testkit::fixtures::skill_root();
-    let _environment = aidp_testkit::EnvGuard::with(&[
+    let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
         (INSTANCE_HOME_ENV, Some(home.to_str().unwrap())),
         (INSTANCE_USERPROFILE_ENV, Some(home.to_str().unwrap())),
         (INSTANCE_SKILL_ENV, Some(skill.to_str().unwrap())),
         (
-            crate::models::constants::flow_execution::VAULT_ENV,
-            Some(crate::models::constants::flow_execution::VAULT_DISABLED),
+            aidp_util::env::VAULT_ENV,
+            Some(aidp_core::vault::VAULT_DISABLED),
         ),
     ]);
     let mut handles = Vec::new();
@@ -56,12 +58,9 @@ fn it_http_instances_use_their_configured_vaults_when_ambient_vault_is_disabled(
         let handle = serve_on(
             listener,
             HttpConfig {
-                state_dir,
-                vault_root: vault_root.clone(),
                 hook_token: String::new(),
                 ui_token: String::new(),
-                read_only: false,
-                allowed_origins: Vec::new(),
+                ..crate::test_config::config(state_dir, vault_root.clone())
             },
         )
         .unwrap();
@@ -107,15 +106,15 @@ fn it_external_flow_locator_resolves_execution_workspace_without_local_ticket() 
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(project_path.to_str().unwrap());
     let repo = aidp_core::vault::repo_segment(&project_path);
-    let flows = crate::flows::store::FlowStore::new(vault.clone(), state_dir.clone());
+    let flows = aidp_gateway_flows::flows::store::FlowStore::new(vault.clone(), state_dir.clone());
     let mut state = aidp_flows::FlowState::new(EXTERNAL_FLOW_KEY, aidp_flows::FlowDef::default());
     state.ticket = json!({
-        crate::models::constants::flow_execution::TICKET_KEY: EXTERNAL_TICKET_KEY,
-        crate::models::constants::flow_execution::TICKET_PROJECT: project.name,
-        crate::models::constants::flow_inputs::TICKET_SUMMARY: EXTERNAL_TICKET_SUMMARY,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_KEY: EXTERNAL_TICKET_KEY,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_PROJECT: project.name,
+        aidp_gateway_base::models::constants::flow_inputs::TICKET_SUMMARY: EXTERNAL_TICKET_SUMMARY,
     });
     flows
-        .save_state(&repo, &state, &crate::time::now_iso())
+        .save_state(&repo, &state, &aidp_gateway_base::time::now_iso())
         .unwrap();
     let locator = ticket_locator(vault.clone(), state_dir, projects);
     let (ticket, path) = locator(EXTERNAL_FLOW_KEY).unwrap();
@@ -327,6 +326,53 @@ fn a_manual_transition_publishes_ticket_status_for_the_viewers_and_the_dispatche
 }
 
 #[test]
+fn a_manual_start_never_overwrites_a_status_that_moved_since_it_was_read() {
+    let _ws = temp_vault("manual-start-race");
+    let store = TicketStore::open(_ws.path()).expect("TicketStore::open must succeed");
+    let body = json!({ "service": "svc", "summary": "Busy", "allowUnknownService": true });
+    let key = create_local_ticket(&store, &body).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store
+        .update(&key, |ticket, _, _| {
+            ticket.status = Status::InProgress;
+            Ok(())
+        })
+        .unwrap();
+
+    assert!(queue_for_manual_start(&store, &key, false, &StartOverrides::default()).is_err());
+    assert_eq!(store.get(&key).unwrap().0.status, Status::InProgress);
+}
+
+#[test]
+fn a_ticket_created_over_http_is_journalled_as_a_human() {
+    let ws = temp_vault("create-local-actor");
+    let store = TicketStore::open(ws.path()).expect("TicketStore::open must succeed");
+    let body = json!({ "service": "svc", "summary": "Mine", "allowUnknownService": true });
+
+    let created = create_local_ticket(&store, &body).unwrap();
+
+    let key = created["key"].as_str().unwrap();
+    let events = aidp_tickets::ledger::read(ws.path(), Some(key), 10);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].actor, Actor::Human);
+}
+
+#[test]
+fn an_unknown_track_consumes_no_ticket_number() {
+    let _ws = temp_vault("create-local-bad-track");
+    let store = TicketStore::open(_ws.path()).expect("TicketStore::open must succeed");
+    let mut body = json!({ "service": "svc", "summary": "Track", "allowUnknownService": true });
+    body["track"] = json!("no-such-track");
+    assert!(create_local_ticket(&store, &body).is_err());
+    body.as_object_mut().unwrap().remove("track");
+    let created = create_local_ticket(&store, &body).unwrap();
+    let key = created["key"].as_str().unwrap();
+    assert!(key.ends_with("-1"), "{key}");
+}
+
+#[test]
 fn a_refused_transition_publishes_nothing() {
     let _ws = temp_vault("transition-refused");
     let store = TicketStore::open(_ws.path()).expect("TicketStore::open must succeed");
@@ -432,6 +478,26 @@ fn dispatcher_route_shapes_are_stable_and_distinct() {
     assert_ne!(budget, pause);
     assert_ne!(budget, resume);
     assert_ne!(budget, tick);
+}
+
+fn gate(
+    origin: OriginCheck<'_>,
+    is_loopback: bool,
+    ui_token: &str,
+    given: &str,
+    read_only: bool,
+    method: &Method,
+    segs: &[&str],
+) -> Gate {
+    super::gate(&GateContext {
+        origin,
+        is_loopback,
+        ui_token,
+        given,
+        read_only,
+        method,
+        segs,
+    })
 }
 
 const NO_ORIGIN: OriginCheck<'static> = OriginCheck {
@@ -965,12 +1031,13 @@ fn socket_addr_joins_ip_and_port() {
 
 mod leak_guards {
     use crate::http::{serve_on, HttpConfig};
-    use aidp_testkit::TempWorkspace;
+    use aidp_testkit::shared_logs::{install_shared_subscriber, shared_log_lines};
+    use aidp_testkit::temp_workspace::TempWorkspace;
     use serde_json::{json, Value};
     use std::fs;
     use std::net::TcpListener;
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const SENTINEL_TOKEN: &str = "s3cr3t-sentinelle";
     const SENTINEL_SECRET: &str = "SENTINELLE-XYZ";
@@ -984,6 +1051,8 @@ mod leak_guards {
     const DURATION_FIELD: &str = "duration_ms";
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
     const WEBHOOK_HOST: &str = "example.invalid";
+    const DELIVERY_ERROR_PREFIX: &str = "delivery: ";
+    const EVENTS_POLL_INTERVAL: Duration = Duration::from_millis(50);
     const RUNS_FILE: &str = "automation-runs.jsonl";
     const STEP_ACTION: &str = "action";
     const API_AUTOMATIONS: &str = "/api/automations";
@@ -994,50 +1063,11 @@ mod leak_guards {
     const KEY_STEP: &str = "step";
     const KEY_DATA: &str = "data";
 
-    /// Appends every event of the process to one file so any thread is captured.
-    fn shared_log_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "aidp-gateway-test-log-{}.jsonl",
-            std::process::id()
-        ))
-    }
-
-    /// Installs the process-wide JSON subscriber once; later calls are no-ops.
-    fn install_shared_subscriber() {
-        static INSTALLED: std::sync::Once = std::sync::Once::new();
-        INSTALLED.call_once(|| {
-            let path = shared_log_path();
-            let subscriber = tracing_subscriber::fmt()
-                .json()
-                .with_writer(move || {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .expect("shared log file")
-                })
-                .finish();
-            let _ = tracing::subscriber::set_global_default(subscriber);
-        });
-    }
-
-    /// The JSON log lines written so far by the process.
-    fn shared_log_lines() -> Vec<serde_json::Value> {
-        std::fs::read_to_string(shared_log_path())
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    }
-
     fn config(state_dir: PathBuf, ui_token: &str) -> HttpConfig {
         HttpConfig {
-            state_dir,
-            vault_root: PathBuf::new(),
             hook_token: HOOK_TOKEN.to_string(),
             ui_token: ui_token.to_string(),
-            read_only: false,
-            allowed_origins: vec![],
+            ..crate::test_config::config(state_dir, PathBuf::new())
         }
     }
 
@@ -1133,11 +1163,19 @@ mod leak_guards {
             "runs file leaks the secret"
         );
 
-        let events = ureq::get(&api_url(port, API_EVENTS))
-            .call()
-            .expect("events")
-            .into_string()
-            .expect("events body");
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let events = loop {
+            let body = ureq::get(&api_url(port, API_EVENTS))
+                .call()
+                .expect("events")
+                .into_string()
+                .expect("events body");
+            if body.contains(DELIVERY_ERROR_PREFIX) {
+                break body;
+            }
+            assert!(Instant::now() < deadline, "no delivery error: {body}");
+            std::thread::sleep(EVENTS_POLL_INTERVAL);
+        };
         assert!(
             !events.contains(SENTINEL_SECRET),
             "event bus leaks the secret"
@@ -1153,9 +1191,11 @@ const FIELD_OK: &str = "ok";
 const FIELD_ENGINE_KEY: &str = "engine";
 
 fn native_reply_body() -> Value {
-    let reply = launched_reply(crate::models::launched_run::LaunchedRun::Native {
-        run_id: RUN_ID.to_string(),
-    });
+    let reply = launched_reply(
+        aidp_gateway_base::models::enums::launched_run::LaunchedRun::Native {
+            run_id: RUN_ID.to_string(),
+        },
+    );
     match reply {
         Reply::Json(status, body) => {
             assert_eq!(status, STATUS_OK);
@@ -1173,7 +1213,7 @@ fn native_launch_replies_with_the_run_id_and_the_native_mode() {
     assert_eq!(
         body[FIELD_MODE_KEY],
         Value::String(
-            crate::models::enums::engine::Engine::Native
+            aidp_gateway_base::models::enums::engine::Engine::Native
                 .as_str()
                 .to_string()
         )
@@ -1183,7 +1223,7 @@ fn native_launch_replies_with_the_run_id_and_the_native_mode() {
 #[test]
 fn template_start_without_engine_drops_the_engine_key() {
     let body = json!({
-        FIELD_ENGINE_KEY: crate::models::constants::engine::ENGINE_V7_ALIAS,
+        FIELD_ENGINE_KEY: aidp_gateway_base::models::constants::engine::ENGINE_V7_ALIAS,
         FIELD_TEMPLATE_ID_KEY: DEV_TEMPLATE_ID,
     });
     let adjusted = crate::client::with_template_engine(body, None);
@@ -1192,7 +1232,7 @@ fn template_start_without_engine_drops_the_engine_key() {
 
 #[test]
 fn template_start_with_workflow_engine_keeps_the_session_path() {
-    let engine = crate::models::constants::engine::ENGINE_WORKFLOW.to_string();
+    let engine = aidp_gateway_base::models::constants::engine::ENGINE_WORKFLOW.to_string();
     let adjusted = crate::client::with_template_engine(json!({}), Some(engine.clone()));
     assert_eq!(adjusted[FIELD_ENGINE_KEY], Value::String(engine));
 }
@@ -1254,7 +1294,7 @@ fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
     let state_dir = workspace.child("state");
     let run_dir = vault.join("Pipelines/game/LOC-1").join(RUN_ID);
     std::fs::create_dir_all(&run_dir).unwrap();
-    let state = aidp_core::run::RunState {
+    let state = aidp_core::models::run_state::RunState {
         run_id: RUN_ID.to_string(),
         pipeline_id: "dev".to_string(),
         workspace_root: vault.clone(),
@@ -1267,13 +1307,14 @@ fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
         serde_json::to_string(&state).unwrap(),
     )
     .unwrap();
-    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&state_dir)).unwrap();
-    aidp_state::bind_vault(&vault, database.clone());
+    let database =
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&state_dir)).unwrap();
+    aidp_state::vault_binding::bind_vault(&vault, database.clone());
 
     import_legacy_state(&database, &vault, &state_dir);
 
     let found = aidp_core::run::find(&database, RUN_ID).unwrap();
-    aidp_state::unbind_vault(&vault);
+    aidp_state::vault_binding::unbind_vault(&vault);
     assert!(found.is_some());
 }
 
@@ -1298,15 +1339,15 @@ fn hostname_of_strips_scheme_port_and_brackets() {
 #[test]
 fn stream_slots_are_bounded_and_released_on_drop() {
     let counter = Arc::new(AtomicUsize::new(0));
-    let held: Vec<StreamSlot> = (0..3)
-        .map(|_| StreamSlot::try_acquire(&counter, 3).expect("within the limit"))
+    let held: Vec<CounterSlot> = (0..3)
+        .map(|_| CounterSlot::try_acquire(&counter, 3).expect("within the limit"))
         .collect();
     assert_eq!(counter.load(Ordering::SeqCst), 3);
-    assert!(StreamSlot::try_acquire(&counter, 3).is_none());
+    assert!(CounterSlot::try_acquire(&counter, 3).is_none());
     assert_eq!(counter.load(Ordering::SeqCst), 3);
     drop(held);
     assert_eq!(counter.load(Ordering::SeqCst), 0);
-    assert!(StreamSlot::try_acquire(&counter, 3).is_some());
+    assert!(CounterSlot::try_acquire(&counter, 3).is_some());
 }
 
 #[test]
@@ -1341,4 +1382,152 @@ fn a_resume_keeps_the_folder_and_the_ticket_of_its_parent() {
     assert_eq!(request.target.as_deref(), Some("GH-1"));
     assert_eq!(request.resume_from.as_deref(), Some("parent"));
     assert_eq!(request.auto_close, Some(false));
+}
+
+#[test]
+fn the_to_test_list_puts_a_bug_before_an_older_story() {
+    let ticket = |key: &str, kind: &str, updated: &str| {
+        let mut ticket: aidp_tickets::model::Ticket = serde_json::from_value(serde_json::json!({
+            "key": key, "source": "local", "type": kind, "summary": "A summary",
+            "status": "todo", "priority": "Medium", "priority_rank": 3,
+            "service": "svc", "created": updated, "updated": updated
+        }))
+        .unwrap();
+        ticket
+            .autopilot
+            .set_phase(aidp_tickets::model::Phase::ToTest, ticket.updated);
+        ticket
+    };
+    let mut tickets = vec![
+        ticket("LOC-1", "Story", "2026-11-10T09:00:00Z"),
+        ticket("LOC-2", "Bug", "2026-11-10T10:00:00Z"),
+    ];
+
+    order_to_test_lane(&mut tickets);
+
+    let keys: Vec<&str> = tickets.iter().map(|t| t.key.as_str()).collect();
+    assert_eq!(keys, ["LOC-2", "LOC-1"]);
+}
+
+#[test]
+fn an_event_already_replayed_is_not_sent_again_by_the_live_stream() {
+    let bus = aidp_gateway_base::bus::Bus::new();
+    let live = bus.subscribe();
+    bus.emit("x.first", serde_json::json!({}));
+    let replayed = bus.recent(100, 0);
+    let last = replayed.last().and_then(|ev| ev["id"].as_u64()).unwrap();
+    bus.emit("x.second", serde_json::json!({}));
+
+    let sent: Vec<serde_json::Value> = live
+        .try_iter()
+        .filter(|ev| super::system::not_replayed(ev, last))
+        .collect();
+
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["type"], "x.second");
+}
+
+#[test]
+fn an_upload_at_the_file_limit_fits_the_body_limit_of_its_route() {
+    use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BYTES;
+    let encoded = MAX_UPLOAD_BYTES.div_ceil(3) * 4;
+    let segments = ["sessions", "s1", "files"];
+
+    assert!(route_body_limit(&Method::Post, &segments, MAX_BODY_BYTES) > encoded);
+    assert_eq!(route_body_limit(&Method::Post, &segments, 1024), 1024);
+    let reply = ["sessions", "s1", "reply"];
+    assert!(route_body_limit(&Method::Post, &reply, MAX_BODY_BYTES) > encoded);
+    assert_eq!(
+        route_body_limit(&Method::Post, &["tickets"], MAX_BODY_BYTES),
+        MAX_BODY_BYTES
+    );
+}
+
+#[test]
+fn the_slow_request_warning_masks_the_local_view_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let log = directory.path().join("access.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::sync::Arc::new(std::fs::File::create(&log).unwrap()))
+        .finish();
+    let started = Instant::now()
+        .checked_sub(Duration::from_millis(
+            crate::models::constants::slow_request::SLOW_REQUEST_THRESHOLD_MS,
+        ))
+        .unwrap();
+    tracing::subscriber::with_default(subscriber, || {
+        record_access(
+            &Reply::Empty(STATUS_OK),
+            started,
+            &Method::Get,
+            "/api/local-view/s3cret/a.html",
+        );
+    });
+    let written = std::fs::read_to_string(&log).unwrap();
+    assert!(written.contains("/api/local-view/***/a.html"));
+    assert!(!written.contains("s3cret"));
+}
+
+/// A rewind is refused while another session works in the same checkout, however its path is spelled.
+#[test]
+fn a_checkout_is_shared_whatever_the_spelling_of_its_path() {
+    let record = |id: &str, cwd: &str| -> SessionRecord {
+        serde_json::from_value(json!({
+            "id": id, "projectId": "p", "projectName": "p", "cwd": cwd, "engine": "v7",
+            "prompt": "go", "permissionMode": "default", "status": "running",
+            "startedAt": "2026-10-01T00:00:00Z", "turns": 0, "origin": { "kind": "ui" },
+            "autoClose": false, "eventCount": 0, "pinned": false, "archived": false,
+            "unread": false,
+        }))
+        .unwrap()
+    };
+    let others = [record("other", "d:/work/repo/")];
+    assert!(super::sessions::shares_cwd(
+        &others,
+        "self",
+        r"D:\Work\Repo"
+    ));
+    assert!(!super::sessions::shares_cwd(
+        &others,
+        "other",
+        r"D:\Work\Repo"
+    ));
+    assert!(!super::sessions::shares_cwd(
+        &others,
+        "self",
+        r"D:\Work\Repo2"
+    ));
+}
+
+#[test]
+fn the_merged_list_asks_for_every_live_status() {
+    let asked: Vec<SessionStatus> = live_statuses().collect();
+    assert!(asked.contains(&SessionStatus::Starting));
+    assert!(asked.contains(&SessionStatus::Cancelling));
+    assert!(asked.iter().all(|status| status.is_live()));
+}
+
+struct CutStream;
+
+impl std::io::Read for CutStream {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::ConnectionReset.into())
+    }
+}
+
+#[test]
+fn a_failed_or_short_body_read_is_not_taken_as_the_body() {
+    assert!(matches!(
+        read_bounded(CutStream, None, 64),
+        Err(BodyError::Read(_))
+    ));
+    assert!(matches!(
+        read_bounded(&b"{}"[..], Some(10), 64),
+        Err(BodyError::Truncated {
+            declared: 10,
+            received: 2
+        })
+    ));
+    assert_eq!(read_bounded(&b"{}"[..], Some(2), 64).unwrap(), b"{}");
 }

@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const SETTINGS_NAME: &str = "settings.json";
 const RUN_SUMMARY_ONLY: &str = r#"{
@@ -35,5 +35,19 @@ fn retired_ci_hooks_alone_are_not_aidp_hooks() {
     let workspace = TempWorkspace::new("hook-detect-ci");
     let path = workspace.child(SETTINGS_NAME);
     std::fs::write(&path, RETIRED_CI_HOOKS_ONLY).unwrap();
+    assert!(!settings_has_aidp_hook(&path));
+}
+
+/// A permission naming the skill, or a removed guard, is not an installed hook.
+#[test]
+fn a_mention_outside_the_hook_commands_is_not_an_installed_hook() {
+    let workspace = TempWorkspace::new("hook-detect-mention");
+    let path = workspace.child(SETTINGS_NAME);
+    let settings = r#"{
+      "permissions": { "allow": ["Read(~/.claude/skills/ai-dev-pipeline/**)", "Bash(aidp run summary)"] },
+      "hooks": { "PostToolUse": [ { "hooks": [ { "type": "command", "command": "aidp scope check" } ] } ] }
+    }"#;
+    std::fs::write(&path, settings).unwrap();
+
     assert!(!settings_has_aidp_hook(&path));
 }

@@ -1,4 +1,15 @@
 use super::*;
+use crate::models::enums::StepReason;
+use crate::FlowDef;
+use crate::FlowError;
+use crate::FlowState;
+use crate::FlowStatus;
+use crate::OnError;
+use crate::Step;
+use crate::StepKind;
+use crate::StepState;
+use crate::StepStatus;
+use serde_json::json;
 
 const BASIC: &str = include_str!("../fixtures/basic.yaml");
 const LOOP_MAX: &str = include_str!("../fixtures/loop_max.yaml");
@@ -98,4 +109,88 @@ fn terminal_statuses_are_done_failed_escalated_aborted() {
     assert!(FlowStatus::Aborted.is_terminal());
     assert!(!FlowStatus::Paused.is_terminal());
     assert!(!FlowStatus::Running.is_terminal());
+}
+
+#[test]
+fn all_steps_walks_the_blocks_and_the_loop_bodies() {
+    let mut repeat = Step::new("repeat", StepKind::Loop);
+    repeat.body = vec![Step::new("inner", StepKind::Human)];
+    let def = FlowDef {
+        steps: vec![repeat],
+        blocks: [("ci".to_string(), vec![Step::new("check", StepKind::Action)])].into(),
+        ..FlowDef::default()
+    };
+    let mut ids: Vec<&str> = def.all_steps().map(|step| step.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["check", "inner", "repeat"]);
+    assert_eq!(leaf_id("ci@repeat/inner"), "inner");
+    assert_eq!(leaf_id("check"), "check");
+}
+
+#[test]
+fn an_effect_id_splits_back_into_the_parts_it_was_built_from() {
+    let id = crate::machine::effect_id("ci@dev/check", 2, "run_action");
+    assert_eq!(id, "ci@dev/check:2:run_action");
+    assert_eq!(
+        crate::models::EffectId::parse(&id),
+        Some(crate::models::EffectId {
+            step: "ci@dev/check",
+            iteration: 2,
+            kind: "run_action",
+        })
+    );
+    assert_eq!(crate::models::EffectId::parse("flow:journal"), None);
+    assert_eq!(
+        crate::machine::inbox_id("LOC-1", "approve", 0),
+        "LOC-1:approve:0"
+    );
+}
+
+#[test]
+fn a_step_state_reads_its_stored_reason() {
+    let mut step = StepState {
+        reason: Some(StepReason::TicketBudget),
+        ..StepState::default()
+    };
+
+    assert!(step.has_reason(StepReason::TicketBudget));
+    assert!(!step.has_reason(StepReason::Budget));
+    assert!(!step.waits_for_resource());
+
+    step.reason = Some(StepReason::from("resource:unity-editor".to_string()));
+    assert!(step.waits_for_resource());
+    assert!(!StepState::default().waits_for_resource());
+}
+
+#[test]
+fn a_step_reason_keeps_its_stored_text() {
+    for label in StepReason::LABELS {
+        let reason = StepReason::from(label.to_string());
+        assert_eq!(reason.as_str(), *label);
+        assert!(!matches!(reason, StepReason::Other(_)), "{label}");
+    }
+    let stored = json!(["budget", "resource:unity-editor", "from-a-newer-build"]);
+    let read: Vec<StepReason> = serde_json::from_value(stored.clone()).unwrap();
+
+    assert_eq!(
+        read,
+        [
+            StepReason::Budget,
+            StepReason::waiting_for("unity-editor"),
+            StepReason::Other("from-a-newer-build".to_string()),
+        ]
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), stored);
+}
+
+#[test]
+fn a_definition_error_keeps_the_yaml_error_behind_it() {
+    let error = FlowDef::from_yaml(UNKNOWN_FIELD_YAML).unwrap_err();
+    let source = std::error::Error::source(&error).expect("the yaml error");
+
+    assert!(source.is::<serde_yaml::Error>());
+    assert_eq!(
+        error.to_string(),
+        format!("flow definition error: {source}")
+    );
 }

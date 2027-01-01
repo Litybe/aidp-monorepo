@@ -1,10 +1,10 @@
 use super::*;
 use crate::indexer::Indexer;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::index_options::IndexOptions;
 use crate::test_support::{fixture_project, HashEmbedder, FAKE_MODEL, PROJECT};
 
-fn hit(id: &str, via: &str) -> Hit {
+fn hit(id: &str, via: Via) -> Hit {
     Hit {
         id: id.to_string(),
         source: Source::Doc,
@@ -14,7 +14,7 @@ fn hit(id: &str, via: &str) -> Hit {
         title: id.to_string(),
         score: 0.0,
         text: id.to_string(),
-        via: via.to_string(),
+        via,
     }
 }
 
@@ -37,8 +37,8 @@ fn indexed_with(embedder_id: &str) -> (MemoryStore, tempfile::TempDir) {
 #[test]
 fn rrf_scores_each_list_by_reciprocal_rank() {
     let fused = rrf_fuse(
-        vec![hit("a", "bm25"), hit("b", "bm25")],
-        vec![hit("c", "vector"), hit("a", "vector")],
+        vec![hit("a", Via::Bm25), hit("b", Via::Bm25)],
+        vec![hit("c", Via::Vector), hit("a", Via::Vector)],
     );
     let expected_a = 1.0 / 61.0 + 1.0 / 62.0;
     assert!((score_of(&fused, "a") - expected_a).abs() < 1e-12);
@@ -49,19 +49,19 @@ fn rrf_scores_each_list_by_reciprocal_rank() {
 #[test]
 fn rrf_puts_the_hit_found_by_both_lists_first_and_marks_it_hybrid() {
     let fused = rrf_fuse(
-        vec![hit("a", "bm25"), hit("b", "bm25")],
-        vec![hit("c", "vector"), hit("a", "vector")],
+        vec![hit("a", Via::Bm25), hit("b", Via::Bm25)],
+        vec![hit("c", Via::Vector), hit("a", Via::Vector)],
     );
     let order: Vec<&str> = fused.iter().map(|hit| hit.id.as_str()).collect();
     assert_eq!(order, vec!["a", "c", "b"]);
-    assert_eq!(fused[0].via, "hybrid");
-    assert_eq!(fused[1].via, "vector");
-    assert_eq!(fused[2].via, "bm25");
+    assert_eq!(fused[0].via, Via::Hybrid);
+    assert_eq!(fused[1].via, Via::Vector);
+    assert_eq!(fused[2].via, Via::Bm25);
 }
 
 #[test]
 fn rrf_with_an_empty_side_keeps_the_other_order() {
-    let fused = rrf_fuse(vec![hit("a", "bm25"), hit("b", "bm25")], Vec::new());
+    let fused = rrf_fuse(vec![hit("a", Via::Bm25), hit("b", Via::Bm25)], Vec::new());
     let order: Vec<&str> = fused.iter().map(|hit| hit.id.as_str()).collect();
     assert_eq!(order, vec!["a", "b"]);
 }
@@ -77,7 +77,7 @@ fn vectors_find_a_synonym_that_bm25_misses() {
     assert!(hits
         .iter()
         .any(|hit| hit.title == "Capacités de l'héroïne > Double saut"));
-    assert!(hits.iter().all(|hit| hit.via == "vector"));
+    assert!(hits.iter().all(|hit| hit.via == Via::Vector));
 }
 
 #[test]

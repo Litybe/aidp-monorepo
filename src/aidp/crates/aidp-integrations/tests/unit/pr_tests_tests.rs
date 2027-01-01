@@ -1,8 +1,7 @@
 use super::*;
 use crate::gh::with_runner;
-use aidp_core::models::process::{ProcessSpec, ScriptedOutput};
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
-use std::sync::Arc;
+use aidp_core::models::process::ScriptedOutput;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 
 const NUMBER: u64 = 7;
 const REPO: &str = "o/r";
@@ -16,16 +15,10 @@ const REPORT: &str = "{}";
 const AUTH_FAILURE: &str = "HTTP 401: Bad credentials";
 
 /// A `gh` whose run holds the report artifact only; `download` writes its file.
-struct FakeGh {
-    failing_command: Option<&'static str>,
-}
-
-impl ProcessRunner for FakeGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+fn fake_gh(failing_command: Option<&'static str>) -> ScriptedRunner {
+    ScriptedRunner::new().answering(move |spec| {
         let args: Vec<&str> = spec.args.iter().map(String::as_str).collect();
-        let failed = self
-            .failing_command
-            .is_some_and(|command| args.contains(&command));
+        let failed = failing_command.is_some_and(|command| args.contains(&command));
         let stdout = match args.as_slice() {
             ["pr", "view", ..] => PR_VIEW,
             ["run", "list", ..] => RUNS,
@@ -39,22 +32,16 @@ impl ProcessRunner for FakeGh {
             ["api", path, ..] if path.ends_with("artifacts") => REPORTS_ARTIFACT,
             _ => COMMENTS,
         };
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: i32::from(failed),
-                stdout: stdout.as_bytes().to_vec(),
-                stderr: AUTH_FAILURE.as_bytes().to_vec(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("spawn is not scripted"))
-    }
+        Ok(ScriptedOutput {
+            status_code: i32::from(failed),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: AUTH_FAILURE.as_bytes().to_vec(),
+        })
+    })
 }
 
 fn fetch_with(failing_command: Option<&'static str>) -> Result<PrTestsFetch, IntegrationError> {
-    with_runner(Arc::new(FakeGh { failing_command }), || {
+    with_runner(fake_gh(failing_command).runner(), || {
         pr_tests(NUMBER, Some(REPO), WORKFLOW)
     })
 }

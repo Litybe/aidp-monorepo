@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use aidp_agents::RateWindowSignal;
 
-use crate::models::RateLimitInfo;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 /// What the session manager remembers for routing: cooldown ends, the last quotas each provider
 /// reported, the providers the budget holds with their reopening (ms), and auto-routed live sessions.

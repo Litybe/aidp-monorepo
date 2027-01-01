@@ -1,5 +1,7 @@
 //! The Antigravity CLI (`agy`) provider: argv, env, one-prompt turns and the stream translator behind `aidp-agents`.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod antigravity_catalog;
 pub mod antigravity_events;
 pub mod antigravity_launch;

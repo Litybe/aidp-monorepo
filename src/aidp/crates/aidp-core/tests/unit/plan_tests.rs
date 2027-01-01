@@ -69,3 +69,19 @@ fn normalize_plan_path_lowercases() {
 fn normalize_plan_path_trims_whitespace_and_edge_slashes() {
     assert_eq!(normalize_plan_path(PADDED_PATH), SLASH_PATH);
 }
+
+#[test]
+fn the_plan_kinds_match_the_plan_schema() {
+    let schema: serde_json::Value = serde_json::from_str(SCHEMA).unwrap();
+    let kinds = &schema["definitions"]["task"]["properties"]["kind"]["enum"];
+    assert_eq!(kinds, &serde_json::json!(KINDS));
+}
+
+#[test]
+fn a_plan_that_is_not_json_is_a_typed_error() {
+    let error = parse("x").unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<PlanError>(),
+        Some(PlanError::Invalid(_))
+    ));
+}

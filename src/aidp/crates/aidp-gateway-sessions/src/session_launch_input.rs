@@ -1,6 +1,7 @@
 //! The input side of a session launch: prompt building, validation, titles and chain-depth rules.
 
 use super::*;
+use aidp_gateway_base::models::start_request::StartRequest;
 
 pub(super) fn build_prompt(req: &StartRequest, engine: &str, generation: &str) -> String {
     if engine == ENGINE_PROMPT {
@@ -106,7 +107,9 @@ pub(super) fn resolve_title(req: &StartRequest) -> Option<String> {
 }
 
 /// Attachments of a reply body; empty when the field is missing.
-pub(super) fn parse_attachments(body: &Value) -> anyhow::Result<Vec<crate::models::Attachment>> {
+pub(super) fn parse_attachments(
+    body: &Value,
+) -> anyhow::Result<Vec<aidp_gateway_base::models::attachment::Attachment>> {
     let values: Vec<Value> = match body.get(ATTACHMENTS_FIELD) {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(values)) => values.clone(),
@@ -116,26 +119,16 @@ pub(super) fn parse_attachments(body: &Value) -> anyhow::Result<Vec<crate::model
         .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))
 }
 
-/// Permission modes a launch may request.
-pub const PERMISSION_MODES: &[&str] = &[
-    PermissionMode::Default.as_wire_str(),
-    PermissionMode::AcceptEdits.as_wire_str(),
-    PermissionMode::Bypass.as_wire_str(),
-    PermissionMode::Plan.as_wire_str(),
-    PermissionMode::Auto.as_wire_str(),
-    PermissionMode::DontAsk.as_wire_str(),
-];
-
 /// The usual effort levels; a provider may offer others (its catalog lists them).
 pub const EFFORTS: &[&str] = &[
-    EFFORT_LOW,
-    EFFORT_MEDIUM,
-    EFFORT_HIGH,
-    EFFORT_XHIGH,
-    EFFORT_MAX,
+    EffortLevel::Low.as_str(),
+    EffortLevel::Medium.as_str(),
+    EffortLevel::High.as_str(),
+    EffortLevel::Xhigh.as_str(),
+    EffortLevel::Max.as_str(),
 ];
 
-/// Reject a `permissionMode` outside [`PERMISSION_MODES`].
+/// Reject a `permissionMode` that names no [`PermissionMode`].
 pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
     match PermissionMode::parse(v) {
         Some(_) => Ok(()),
@@ -146,7 +139,9 @@ pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
 pub(super) fn invalid_permission_mode(v: &str) -> anyhow::Error {
     anyhow!(
         "permissionMode must be one of: {} (got {:?})",
-        PERMISSION_MODES.join(", "),
+        PermissionMode::OFFERED
+            .map(PermissionMode::as_wire_str)
+            .join(", "),
         v
     )
 }

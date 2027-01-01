@@ -1,10 +1,8 @@
-use super::CommandOutput;
-use crate::args::VaultOp;
-use crate::ctx::Ctx;
+use crate::args::vault::VaultOp;
+use crate::ctx::{require_vault_at, Ctx};
+use crate::models::command_output::CommandOutput;
 use aidp_util::names::OBSIDIAN_DIR;
 use std::path::{Path, PathBuf};
-
-const DEFAULT_VAULT_REMEDY: &str = "no vault resolved. Pass --vault <path>, set AIDP_VAULT, or create an Obsidian vault next to your repos (a directory containing .obsidian/).";
 
 pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -52,15 +50,17 @@ pub struct VaultStatus {
     pub legacy_runs: usize,
 }
 
-pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> VaultStatus {
+/// The status, and the failure to read the run database if any; its counts are then zero.
+pub fn collect_vault_status(
+    workspace_root: &Path,
+    explicit: Option<&Path>,
+) -> (VaultStatus, anyhow::Result<()>) {
     let resolved_vault = aidp_core::vault::resolve(explicit, workspace_root);
-    let (mut repos, mut runs) = (0usize, 0usize);
-    if let Some(vault) = &resolved_vault {
-        if let Ok(database) = aidp_core::run::database_for(Some(&vault.root), workspace_root) {
-            repos = aidp_core::run::repos(&database).map_or(0, |found| found.len());
-            runs = aidp_core::run::count(&database, None).map_or(0, |total| total as usize);
-        }
-    }
+    let (counts, read) = match run_counts(resolved_vault.as_ref(), workspace_root) {
+        Ok(counts) => (counts, Ok(())),
+        Err(error) => ((0, 0, 0), Err(error)),
+    };
+    let (repos, runs, legacy_runs) = counts;
     let repo_seg = aidp_core::vault::repo_segment(workspace_root);
     let knowledge = resolved_vault
         .as_ref()
@@ -69,26 +69,7 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
         .as_deref()
         .map(|d| read_child_dirs(d).len())
         .unwrap_or(0);
-    let legacy_runs = aidp_core::run::database_for(None, workspace_root)
-        .ok()
-        .and_then(|database| {
-            aidp_core::run::list_summaries(
-                &database,
-                &aidp_core::models::run_record::RunFilter {
-                    workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
-                    ..Default::default()
-                },
-            )
-            .ok()
-        })
-        .map_or(0, |found| {
-            found
-                .iter()
-                .filter(|record| record.vault_root.is_none())
-                .count()
-        });
-
-    VaultStatus {
+    let status = VaultStatus {
         configured: resolved_vault.is_some(),
         root: resolved_vault
             .as_ref()
@@ -100,7 +81,7 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
             .unwrap_or(false),
         is_obsidian_vault: resolved_vault
             .as_ref()
-            .map(|vault| vault.root.join(".obsidian").is_dir())
+            .map(|vault| vault.root.join(OBSIDIAN_DIR).is_dir())
             .unwrap_or(false),
         pipelines_dir: resolved_vault
             .as_ref()
@@ -115,25 +96,40 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
             .and_then(|vault| vault.ambiguity.clone()),
         config_file: aidp_core::vault::config_file().map(|p| p.display().to_string()),
         legacy_runs,
+    };
+    (status, read)
+}
+
+/// The repos and runs of the vault, and the legacy runs of the workspace.
+fn run_counts(
+    vault: Option<&aidp_core::models::vault::Vault>,
+    workspace_root: &Path,
+) -> anyhow::Result<(usize, usize, usize)> {
+    let (mut repos, mut runs) = (0, 0);
+    if let Some(vault) = vault {
+        let database = aidp_core::run::database_for(Some(&vault.root), workspace_root)?;
+        repos = aidp_core::run::repos(&database)?.len();
+        runs = aidp_core::run::count(&database, None)? as usize;
     }
+    let database = aidp_core::run::database_for(None, workspace_root)?;
+    let filter = aidp_core::models::run_record::RunFilter {
+        workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let legacy_runs = aidp_core::run::list_summaries(&database, &filter)?
+        .iter()
+        .filter(|record| record.vault_root.is_none())
+        .count();
+    Ok((repos, runs, legacy_runs))
 }
 
 fn read_child_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut paths: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .map(|n| !n.starts_with('.'))
-                .unwrap_or(false)
-        })
-        .collect();
-    paths.sort();
+    let mut paths = aidp_util::paths::child_dirs(dir);
+    paths.retain(|p| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| !n.starts_with('.'))
+    });
     paths
 }
 
@@ -144,7 +140,8 @@ fn status(
     vault: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.cwd_or(workspace_root);
-    let vault_status = collect_vault_status(&workspace, vault.as_deref());
+    let (vault_status, read) = collect_vault_status(&workspace, vault.as_deref());
+    read?;
     let value = serde_json::to_value(&vault_status)?;
     let rendered = crate::output::render_value(format.unwrap_or_default(), &value)?;
     Ok(CommandOutput::text(rendered))
@@ -156,21 +153,27 @@ fn write_vault_config(vault_root: &Path) -> anyhow::Result<PathBuf> {
     let cfg = aidp_core::vault::config_file().ok_or_else(|| {
         anyhow::anyhow!("cannot locate the home directory for ~/.aidp/config.json")
     })?;
-    if let Some(parent) = cfg.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut doc: serde_json::Value = std::fs::read_to_string(&cfg)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
+    write_vault_key(&cfg, vault_root)?;
+    Ok(cfg)
+}
+
+/// Sets `vault` in the config file `cfg`; a file that is not a JSON object is refused and kept.
+fn write_vault_key(cfg: &Path, vault_root: &Path) -> anyhow::Result<()> {
+    let refused = |failure: aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure| {
+        let (_, body) = failure.into_reply();
+        let reason = body["error"].as_str().unwrap_or_default();
+        anyhow::anyhow!("{}: {reason}", cfg.display())
+    };
+    let _guard = aidp_gateway_sessions::provider_config_file::lock_updates();
+    let mut doc =
+        aidp_gateway_sessions::provider_config_file::load_document(cfg).map_err(refused)?;
     if let serde_json::Value::Object(m) = &mut doc {
         m.insert(
             "vault".into(),
             serde_json::Value::String(vault_root.display().to_string()),
         );
     }
-    std::fs::write(&cfg, serde_json::to_vec_pretty(&doc)?)?;
-    Ok(cfg)
+    aidp_gateway_sessions::provider_config_file::write_document(cfg, &doc).map_err(refused)
 }
 
 fn init(
@@ -180,8 +183,7 @@ fn init(
     no_config: bool,
 ) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.cwd_or(workspace_root);
-    let resolved = aidp_core::vault::resolve(vault.as_deref(), &workspace)
-        .ok_or_else(|| anyhow::anyhow!(DEFAULT_VAULT_REMEDY))?;
+    let resolved = require_vault_at(vault.as_deref(), &workspace)?;
     resolved.ensure_skeleton()?;
     let obsidian = resolved.root.join(OBSIDIAN_DIR);
     let created_vault_marker = !obsidian.exists();
@@ -235,12 +237,10 @@ fn archive_legacy(
     force: bool,
     state_dir: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
-    let vault = ctx
-        .vault_override()
-        .ok_or_else(|| anyhow::anyhow!(DEFAULT_VAULT_REMEDY))?;
+    let vault = ctx.require_vault()?;
     let state_dir = match state_dir {
         Some(dir) => dir,
-        None => aidp_state::state_dir()?,
+        None => aidp_gateway_base::paths::state_dir()?,
     };
     let options = aidp_gateway::models::LegacyArchiveOptions {
         vault_root: vault.root,
@@ -259,7 +259,7 @@ fn archive_legacy(
     let output = CommandOutput::text(rendered);
     if !report.errors.is_empty() {
         return Ok(output
-            .with_exit(aidp_core::ExitStatus::Internal)
+            .with_exit(aidp_core::models::enums::exit_status::ExitStatus::Internal)
             .with_failure(anyhow::anyhow!(
                 "{} item(s) could not be moved",
                 report.errors.len()
@@ -267,7 +267,7 @@ fn archive_legacy(
     }
     if apply && !force && !report.blocked.is_empty() {
         return Ok(output
-            .with_exit(aidp_core::ExitStatus::PolicyRefusal)
+            .with_exit(aidp_core::models::enums::exit_status::ExitStatus::PolicyRefusal)
             .with_diagnostics(vec![format!(
                 "{} blocker(s) kept their category from being archived (see the report; --force archives it as is)",
                 report.blocked.len()
@@ -361,3 +361,7 @@ fn render_archive_text(
 #[cfg(test)]
 #[path = "../../tests/unit/vault_archive_render_tests.rs"]
 mod archive_render_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/vault_config_tests.rs"]
+mod config_tests;

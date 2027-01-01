@@ -1,50 +1,12 @@
 //! Names, routes, limits and texts of the `aidp mcp control` server.
 
+use crate::models::enums::control_tool::ControlTool;
 use crate::models::tool_spec::ToolSpec;
 
 pub const SERVER_NAME: &str = "aidp-control";
-pub const TOOL_HEALTH: &str = "aidp_health";
-pub const TOOL_UPDATE_STATUS: &str = "aidp_update_status";
-pub const TOOL_UPDATE_APPLY: &str = "aidp_update_apply";
-pub const TOOL_SESSIONS_LIST: &str = "aidp_sessions_list";
-pub const TOOL_SESSION_GET: &str = "aidp_session_get";
-pub const TOOL_SESSION_START: &str = "aidp_session_start";
-pub const TOOL_SESSION_SEND: &str = "aidp_session_send";
-pub const TOOL_RUNS_LIST: &str = "aidp_runs_list";
-pub const TOOL_RUN_GET: &str = "aidp_run_get";
-pub const TOOL_TICKETS_LIST: &str = "aidp_tickets_list";
-pub const TOOL_FLOWS_LIST: &str = "aidp_flows_list";
-pub const TOOL_DIAGNOSTICS: &str = "aidp_diagnostics";
-pub const TOOL_UNITY_HEALTH: &str = "unity_health";
-pub const TOOL_UNITY_ASSET_DEPS: &str = "unity_asset_deps";
-pub const TOOL_UNITY_SPRITES: &str = "unity_sprites";
-pub const TOOL_UNITY_AUDIO: &str = "unity_audio";
-pub const TOOL_UNITY_PREFABS: &str = "unity_prefabs";
-pub const TOOL_UNITY_PREFAB_INSPECT: &str = "unity_prefab_inspect";
-pub const TOOL_UNITY_PREFAB_PATCH: &str = "unity_prefab_patch";
-pub const TOOL_UNITY_ANIMS: &str = "unity_anims";
-pub const TOOL_UNITY_ANIM_INSPECT: &str = "unity_anim_inspect";
-pub const TOOL_UNITY_ANIMATORS: &str = "unity_animators";
-pub const TOOL_UNITY_ANIMATOR_INSPECT: &str = "unity_animator_inspect";
-pub const TOOL_UNITY_SCRIPTABLES: &str = "unity_scriptables";
-pub const TOOL_UNITY_SCRIPTABLE_TABLE: &str = "unity_scriptable_table";
-pub const TOOL_UNITY_SCRIPTABLE_PATCH: &str = "unity_scriptable_patch";
-pub const TOOL_UNITY_SCENES: &str = "unity_scenes";
-pub const TOOL_UNITY_PALETTE: &str = "unity_palette";
-pub const TOOL_UNITY_BUILD: &str = "unity_build";
-pub const TOOL_UNITY_PROFILER_RECORD: &str = "unity_profiler_record";
-pub const UNKNOWN_TOOL: &str = "unknown tool";
 
-pub const METHOD_GET: &str = "GET";
-pub const METHOD_POST: &str = "POST";
-pub const HEALTH_PATH: &str = "/api/health";
-pub const UPDATE_PATH: &str = "/api/update";
 pub const UPDATE_APPLY_PATH: &str = "/api/update/apply";
-pub const SESSIONS_PATH: &str = "/api/sessions";
-pub const PROJECTS_PATH: &str = "/api/projects";
 pub const RUNS_PATH: &str = "/api/runs";
-pub const TICKETS_PATH: &str = "/api/tickets";
-pub const FLOWS_PATH: &str = "/api/flows";
 pub const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
 pub const UNITY_HEALTH_PATH: &str = "/api/unity/health";
 pub const UNITY_DEPS_PATH: &str = "/api/unity/deps";
@@ -65,9 +27,6 @@ pub const UNITY_PALETTE_PATH: &str = "/api/unity/palette";
 pub const UNITY_BUILD_PATH: &str = "/api/unity/build";
 pub const UNITY_PROFILER_SNAPSHOT_PATH: &str = "/api/unity/profiler/snapshot";
 pub const EVENTS_SEGMENT: &str = "events";
-pub const REPLY_SEGMENT: &str = "reply";
-pub const ENGINE_PROMPT: &str = "prompt";
-pub const WHEN_VALUES: [&str; 2] = ["idle", "now"];
 
 pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 200;
@@ -78,7 +37,6 @@ pub const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
 pub const READ_TIMEOUT_SECS: u64 = 30;
 pub const CONNECT_TIMEOUT_MS: u64 = 1000;
 pub const TRUNCATED_MARKER: &str = "\n... [truncated, ";
-pub const ENTRIES_KEY: &str = "entries";
 
 const SCHEMA_NONE: &str = r#"{"type":"object","properties":{},"additionalProperties":false}"#;
 const SCHEMA_LIMIT_STATUS: &str = r#"{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Maximum entries returned (default 20)."},"status":{"type":"string","description":"Keep only this status."}},"additionalProperties":false}"#;
@@ -99,152 +57,152 @@ const SCHEMA_UNITY_PROFILER_RECORD: &str = r#"{"type":"object","properties":{"pr
 
 pub const TOOLS: [ToolSpec; 30] = [
     ToolSpec {
-        name: TOOL_HEALTH,
+        name: ControlTool::Health.as_str(),
         description: "Liveness of the AIDP daemon: ok, version, startedAt and uptime.",
         schema: SCHEMA_NONE,
     },
     ToolSpec {
-        name: TOOL_UPDATE_STATUS,
+        name: ControlTool::UpdateStatus.as_str(),
         description: "AIDP update status: current and latest version, state (idle, downloading, downloaded, pending, applying, error), pending apply time and whether the daemon is idle.",
         schema: SCHEMA_NONE,
     },
     ToolSpec {
-        name: TOOL_UPDATE_APPLY,
+        name: ControlTool::UpdateApply.as_str(),
         description: "Ask the launcher to apply an already downloaded update, when the daemon is idle or immediately. Interrupts running work when `now`. Fails with 409 when no verified package exists.",
         schema: SCHEMA_UPDATE_APPLY,
     },
     ToolSpec {
-        name: TOOL_SESSIONS_LIST,
+        name: ControlTool::SessionsList.as_str(),
         description: "List agent sessions, newest first, with their status, project, provider and cost.",
         schema: SCHEMA_LIMIT_STATUS,
     },
     ToolSpec {
-        name: TOOL_SESSION_GET,
+        name: ControlTool::SessionGet.as_str(),
         description: "One session: its record and its most recent events (the tail only).",
         schema: SCHEMA_ID,
     },
     ToolSpec {
-        name: TOOL_SESSION_START,
+        name: ControlTool::SessionStart.as_str(),
         description: "Start an autonomous agent session with a prompt in the registered project whose checkout is `cwd`. Returns the new session record.",
         schema: SCHEMA_SESSION_START,
     },
     ToolSpec {
-        name: TOOL_SESSION_SEND,
+        name: ControlTool::SessionSend.as_str(),
         description: "Send a follow-up message to a running session.",
         schema: SCHEMA_SESSION_SEND,
     },
     ToolSpec {
-        name: TOOL_RUNS_LIST,
+        name: ControlTool::RunsList.as_str(),
         description: "List native pipeline runs with their status and stages.",
         schema: SCHEMA_LIMIT,
     },
     ToolSpec {
-        name: TOOL_RUN_GET,
+        name: ControlTool::RunGet.as_str(),
         description: "One native pipeline run: status, stages, current gate, assumptions.",
         schema: SCHEMA_ID,
     },
     ToolSpec {
-        name: TOOL_TICKETS_LIST,
+        name: ControlTool::TicketsList.as_str(),
         description: "List tickets in dequeue order, without done or cancelled ones unless `state` names them.",
         schema: SCHEMA_TICKETS,
     },
     ToolSpec {
-        name: TOOL_FLOWS_LIST,
+        name: ControlTool::FlowsList.as_str(),
         description: "List flow runs (ticket key, flow, current step, status).",
         schema: SCHEMA_LIMIT,
     },
     ToolSpec {
-        name: TOOL_DIAGNOSTICS,
+        name: ControlTool::Diagnostics.as_str(),
         description: "One-shot rollup of the daemon health: disk, sessions, queue and configuration problems.",
         schema: SCHEMA_NONE,
     },
     ToolSpec {
-        name: TOOL_UNITY_HEALTH,
+        name: ControlTool::UnityHealth.as_str(),
         description: "Static health report of a Unity project's Assets: missing scripts, broken GUIDs, pixel-art and audio import problems, unused assets.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_ASSET_DEPS,
+        name: ControlTool::UnityAssetDeps.as_str(),
         description: "GUID dependencies of one Unity asset: what it references and what references it.",
         schema: SCHEMA_UNITY_DEPS,
     },
     ToolSpec {
-        name: TOOL_UNITY_SPRITES,
+        name: ControlTool::UnitySprites.as_str(),
         description: "Sprites and textures of a Unity project with import settings and normal map links.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_AUDIO,
+        name: ControlTool::UnityAudio.as_str(),
         description: "Audio clips of a Unity project with import settings, references and warnings.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_PREFABS,
+        name: ControlTool::UnityPrefabs.as_str(),
         description: "Prefabs of a Unity project with component counts, variant and missing script flags.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_PREFAB_INSPECT,
+        name: ControlTool::UnityPrefabInspect.as_str(),
         description: "One prefab: GameObject hierarchy, components with editable fields, variant overrides and 2D gizmos.",
         schema: SCHEMA_UNITY_DEPS,
     },
     ToolSpec {
-        name: TOOL_UNITY_PREFAB_PATCH,
+        name: ControlTool::UnityPrefabPatch.as_str(),
         description: "Edit prefab fields by fileID as a surgical YAML text patch; dry_run returns the diff only.",
         schema: SCHEMA_UNITY_PREFAB_PATCH,
     },
     ToolSpec {
-        name: TOOL_UNITY_ANIMS,
+        name: ControlTool::UnityAnims.as_str(),
         description: "Animation clips of a Unity project with frame, event and collider curve counts.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_ANIM_INSPECT,
+        name: ControlTool::UnityAnimInspect.as_str(),
         description: "One animation clip: frames resolved to spritesheet rects, events and animated collider curves.",
         schema: SCHEMA_UNITY_DEPS,
     },
     ToolSpec {
-        name: TOOL_UNITY_ANIMATORS,
+        name: ControlTool::UnityAnimators.as_str(),
         description: "Animator controllers of a Unity project with state, parameter, orphan state and missing motion counts.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_ANIMATOR_INSPECT,
+        name: ControlTool::UnityAnimatorInspect.as_str(),
         description: "One animator controller: parameters, layers, states with motion clips, transitions with conditions and issues.",
         schema: SCHEMA_UNITY_DEPS,
     },
     ToolSpec {
-        name: TOOL_UNITY_SCRIPTABLES,
+        name: ControlTool::UnityScriptables.as_str(),
         description: "ScriptableObject types of a Unity project (.asset grouped by script) with counts, folders and anomaly counts.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_SCRIPTABLE_TABLE,
+        name: ControlTool::UnityScriptableTable.as_str(),
         description: "Data table of one ScriptableObject type: columns, rows with field values and anomalies.",
         schema: SCHEMA_UNITY_SCRIPT,
     },
     ToolSpec {
-        name: TOOL_UNITY_SCRIPTABLE_PATCH,
+        name: ControlTool::UnityScriptablePatch.as_str(),
         description: "Edit ScriptableObject .asset fields by fileID as a surgical YAML text patch; dry_run returns the diff only.",
         schema: SCHEMA_UNITY_SCRIPTABLE_PATCH,
     },
     ToolSpec {
-        name: TOOL_UNITY_SCENES,
+        name: ControlTool::UnityScenes.as_str(),
         description: "Sorting layers, scenes (renderers, Light2D count, missing scripts) and LDtk maps with levels.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_PALETTE,
+        name: ControlTool::UnityPalette.as_str(),
         description: "Palette and pixel-art guard: partial alpha pixels, off-palette pixels per sprite, dominant colors and detected palette files.",
         schema: SCHEMA_UNITY_PALETTE,
     },
     ToolSpec {
-        name: TOOL_UNITY_BUILD,
+        name: ControlTool::UnityBuild.as_str(),
         description: "Asset footprint of Assets/ (categories, folders, heaviest assets, unused bytes), build scenes, Unity version, LastBuild.buildreport status and stored profiler snapshots.",
         schema: SCHEMA_UNITY_PROJECT,
     },
     ToolSpec {
-        name: TOOL_UNITY_PROFILER_RECORD,
+        name: ControlTool::UnityProfilerRecord.as_str(),
         description: "Record one profiler reading (frame time ms, GC alloc KB, optional fps, memory, draw calls) for the project trend graph.",
         schema: SCHEMA_UNITY_PROFILER_RECORD,
     },

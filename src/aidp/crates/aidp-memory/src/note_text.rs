@@ -2,15 +2,15 @@
 
 use crate::knowledge_note::split_frontmatter;
 use crate::models::constants::knowledge_proposals::{
-    EVIDENCE_BULLET, EVIDENCE_HEADING, NOTE_TYPE, SECTION_PREFIX, TITLE_HEADING_PREFIX,
+    EVIDENCE_BULLET, EVIDENCE_HEADING, KEY_SOURCE, KEY_STATUS, KEY_UPDATED, NOTE_TYPE,
 };
-use crate::models::constants::notes::FRONTMATTER_FENCE;
+use crate::models::constants::markdown::{SECTION_PREFIX, TITLE_PREFIX};
 use crate::models::note_draft::NoteDraft;
+use aidp_util::text::{upsert_frontmatter, FRONTMATTER_FENCE};
 
 const LINE_BREAK: &str = "\n";
 const FIELD_SEPARATOR: char = ':';
 const LIST_SEPARATOR: &str = ", ";
-const WORD_SEPARATOR: &str = " ";
 
 fn is_plain(item: &str) -> bool {
     !item.is_empty()
@@ -40,10 +40,10 @@ pub fn render_note(draft: &NoteDraft) -> String {
         format!("domain: {}", draft.domain),
         format!("tags: {}", list(&draft.tags)),
         format!("agents: {}", list(&draft.agents)),
-        format!("status: {}", draft.status),
+        format!("{KEY_STATUS}: {}", draft.status),
         format!("importance: {}", draft.importance),
-        format!("updated: {}", draft.updated),
-        format!("source: {}", draft.source),
+        format!("{KEY_UPDATED}: {}", draft.updated),
+        format!("{KEY_SOURCE}: {}", draft.source),
     ];
     lines.extend(
         draft
@@ -58,7 +58,7 @@ pub fn render_note(draft: &NoteDraft) -> String {
 /// Title, body and evidence section of a note, as they follow the frontmatter.
 pub fn render_body(title: &str, body: &str, evidence: &[String]) -> String {
     let mut lines = vec![
-        format!("{TITLE_HEADING_PREFIX}{title}"),
+        format!("{TITLE_PREFIX}{title}"),
         String::new(),
         strip_title(body, title),
     ];
@@ -74,7 +74,7 @@ pub fn render_body(title: &str, body: &str, evidence: &[String]) -> String {
 fn strip_title(body: &str, title: &str) -> String {
     let trimmed = body.trim();
     match trimmed.split_once(LINE_BREAK) {
-        Some((first, rest)) if first.trim() == format!("{TITLE_HEADING_PREFIX}{title}") => {
+        Some((first, rest)) if first.trim() == format!("{TITLE_PREFIX}{title}") => {
             rest.trim().to_string()
         }
         _ => trimmed.to_string(),
@@ -82,10 +82,7 @@ fn strip_title(body: &str, title: &str) -> String {
 }
 
 fn evidence_line(text: &str) -> String {
-    let text = &text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(WORD_SEPARATOR);
+    let text = &text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.starts_with(EVIDENCE_BULLET) {
         text.to_string()
     } else {
@@ -107,16 +104,7 @@ fn has_key(line: &str, key: &str) -> bool {
 
 /// Sets a frontmatter field to a raw YAML value, adding it when absent; a file without frontmatter is returned unchanged.
 pub fn set_field(content: &str, key: &str, value: &str) -> String {
-    let Some((yaml, body)) = split_frontmatter(content) else {
-        return content.to_string();
-    };
-    let line = format!("{key}{FIELD_SEPARATOR} {value}");
-    let mut lines: Vec<String> = yaml.lines().map(str::to_string).collect();
-    match lines.iter_mut().find(|existing| has_key(existing, key)) {
-        Some(existing) => *existing = line,
-        None => lines.push(line),
-    }
-    rebuild(&lines, &body)
+    upsert_frontmatter(content, &[(key, value)]).unwrap_or_else(|| content.to_string())
 }
 
 /// Drops the frontmatter lines of the given keys.
@@ -223,7 +211,7 @@ pub fn append_evidence(content: &str, text: &str) -> String {
         }
         None => format!(
             "{}{LINE_BREAK}{LINE_BREAK}{EVIDENCE_HEADING}{LINE_BREAK}{bullet}{LINE_BREAK}",
-            content.trim_end()
+            content.replace("\r\n", LINE_BREAK).trim_end()
         ),
     }
 }

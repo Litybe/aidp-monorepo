@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -24,7 +25,8 @@ fn responder(
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let handle = std::thread::spawn(move || {
-        let requests = results_dir(&project).join(TEST_REQUESTS_DIR);
+        let results = join_parts(&project, &TEST_RESULTS_DIR);
+        let requests = results.join(TEST_REQUESTS_DIR);
         let mut seen = Vec::new();
         let mut handled = HashSet::new();
         while !flag.load(Ordering::SeqCst) {
@@ -38,7 +40,7 @@ fn responder(
                     if name.to_string_lossy().ends_with(".tmp") || !handled.insert(name.clone()) {
                         continue;
                     }
-                    std::fs::write(results_dir(&project).join(&name), answer(&value)).unwrap();
+                    std::fs::write(results.join(&name), answer(&value)).unwrap();
                     seen.push(value);
                 }
             }
@@ -51,7 +53,7 @@ fn responder(
 
 fn request(project: &Path) -> TestRunRequest {
     let mut request = TestRunRequest::new(
-        crate::models::enums::TestMode::Editor,
+        crate::TestMode::Editor,
         TestPlatform::EditMode,
         project.to_path_buf(),
         project.join("out"),

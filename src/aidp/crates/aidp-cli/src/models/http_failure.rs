@@ -1,14 +1,15 @@
 use std::fmt;
 
-/// A daemon call that failed: the HTTP status (0 when the daemon did not answer) and its message.
+/// A daemon call that failed: its HTTP status, `None` when the daemon did not answer, and its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpFailure {
-    pub status: u16,
+    pub status: Option<u16>,
     pub message: String,
 }
 
 impl fmt::Display for HttpFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "HTTP {}: {}", self.status, self.message)
+        let status = self.status.unwrap_or_default();
+        write!(formatter, "HTTP {status}: {}", self.message)
     }
 }

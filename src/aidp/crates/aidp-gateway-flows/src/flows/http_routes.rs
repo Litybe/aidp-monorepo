@@ -1,95 +1,68 @@
 //! HTTP handlers of the ticket flow routes. [`handle`] answers every
 //! `/api/flows` request and returns `None` for any other path.
 
-use super::{FlowEngine, FlowEngineError};
+use super::FlowEngine;
 use crate::models::constants::flow_external::AGENT_ID_PREFIX;
 use crate::models::constants::flow_manual::{BODY_PUBLISH, INVALID_PUBLISH};
-use crate::models::constants::http_status::STATUS_CREATED;
-pub use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
-use crate::models::enums::ApiStatus;
-pub use crate::models::enums::FlowVerb;
 use crate::models::step_reject_request::StepRejectRequest;
-use crate::models::ApiError;
-pub use crate::models::FlowReply;
-use aidp_core::models::enums::HasErrorKind;
 use aidp_flows::ManualRequest;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::http_api::{
+    FLOWS_SEGMENT, QUERY_SERVICE, QUERY_STATUS, RESULT_SEGMENT,
+};
+use aidp_gateway_base::models::constants::http_status::STATUS_CREATED;
+use aidp_gateway_base::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::flow_verb::FlowVerb;
+use aidp_gateway_base::models::error_body::ErrorBody;
+use aidp_gateway_base::models::flow_reply::FlowReply;
+use aidp_util::error_kind::HasErrorKind;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tiny_http::Method;
 
-/// Collection segment of the flow routes.
-pub const FLOWS_SEGMENT: &str = "flows";
-/// Segment of the journal route.
-pub const JOURNAL_SEGMENT: &str = "journal";
-/// Segment of the manual request route.
-pub const MANUAL_SEGMENT: &str = "manual";
 /// Segment introducing a step.
 pub const STEPS_SEGMENT: &str = "steps";
 /// Segment of the external jobs route.
 pub const EXTERNAL_SEGMENT: &str = "external";
-/// Last segment of the external job result route.
-pub const RESULT_SEGMENT: &str = "result";
-/// Last segment of the agent job claim route.
-pub const CLAIM_SEGMENT: &str = "claim";
-/// Last segment of the agent job lease renewal route.
-pub const HEARTBEAT_SEGMENT: &str = "heartbeat";
 
-const QUERY_STATUS: &str = "status";
-const QUERY_SERVICE: &str = "service";
 /// Body key of the ticket.
 pub const BODY_TICKET: &str = "ticket";
-/// Body key of the flow name.
-pub const BODY_FLOW: &str = "flow";
-/// Body key of the run settings.
-pub const BODY_SETTINGS: &str = "settings";
-pub const BODY_ACTOR: &str = "actor";
 /// Body key of a verdict outcome.
 pub const BODY_OK: &str = "ok";
 /// Body key of a verdict report.
 pub const BODY_REPORT: &str = "report";
-pub const BODY_ACTION: &str = "action";
 pub const BODY_PIPELINE: &str = "pipeline";
-pub const BODY_WITH: &str = "with";
-pub const BODY_EXISTING: &str = "existing";
-const BODY_ERROR: &str = "error";
-const BODY_CODE: &str = "code";
-const KEY_FIELD: &str = "key";
-const JOBS_FIELD: &str = "jobs";
 const JOB_ID_SEPARATOR: &str = "/";
 const ENTRIES_FIELD: &str = "entries";
 const DEFAULT_ACTOR: &str = "api";
 
-const MISSING_TICKET: &str = "ticket is required";
-const MISSING_OK: &str = "ok must be a boolean";
-const MISSING_MANUAL: &str = "action or pipeline is required";
-const INVALID_WITH: &str = "with must be a JSON object";
-
 /// Maps a failure to its reply. A start conflict carries the run already
 /// holding the ticket under `existing`.
 fn error_reply(error: &anyhow::Error) -> FlowReply {
-    let engine_error = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<FlowEngineError>());
-    let (status, existing) = match engine_error {
-        Some(typed) => {
-            let existing = match typed {
-                FlowEngineError::Conflict { existing, .. } => existing.clone(),
-                _ => None,
-            };
-            (ApiStatus::from(typed.kind()), existing)
-        }
-        None => (ApiError::from(error).status, None),
+    let engine_error = FlowEngineError::of(error);
+    let status = engine_error.map_or_else(
+        || ApiError::from(error).status,
+        |typed| ApiStatus::from(typed.kind()),
+    );
+    let existing = match engine_error {
+        Some(FlowEngineError::Conflict { existing, .. }) => existing.clone(),
+        _ => None,
     };
     let message = engine_error.map_or_else(|| error.to_string(), ToString::to_string);
     let code = match engine_error {
         Some(FlowEngineError::Refused { code, .. }) => *code,
         _ => status.code(),
     };
-    let mut body = json!({ BODY_ERROR: message, BODY_CODE: code });
+    let mut body = serde_json::to_value(ErrorBody {
+        error: message,
+        code,
+    })
+    .unwrap_or(Value::Null);
     if let Some(existing) = existing {
-        body[BODY_EXISTING] = existing;
+        body["existing"] = existing;
     }
     FlowReply {
         status: status.status(),
@@ -105,7 +78,7 @@ fn state_reply(result: anyhow::Result<aidp_flows::FlowState>, engine: &FlowEngin
 }
 
 fn actor_of(body: &Value) -> String {
-    body.get(BODY_ACTOR)
+    body.get("actor")
         .and_then(Value::as_str)
         .filter(|actor| !actor.is_empty())
         .unwrap_or(DEFAULT_ACTOR)
@@ -118,12 +91,19 @@ fn bad_request(message: &str) -> FlowReply {
 
 fn start(engine: &Arc<FlowEngine>, body: &Value) -> FlowReply {
     let Some(_) = body.get(BODY_TICKET).filter(|value| value.is_object()) else {
-        return bad_request(MISSING_TICKET);
+        return bad_request("ticket is required");
     };
-    let request: crate::models::TicketFlowRequest = match serde_json::from_value(body.clone()) {
-        Ok(request) => request,
-        Err(error) => return bad_request(&error.to_string()),
-    };
+    match serde_json::from_value(body.clone()) {
+        Ok(request) => start_reply(engine, request),
+        Err(error) => bad_request(&error.to_string()),
+    }
+}
+
+/// Starts `request` and answers `201` with the run.
+pub(super) fn start_reply(
+    engine: &Arc<FlowEngine>,
+    request: aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest,
+) -> FlowReply {
     let result = engine
         .start_request(request)
         .and_then(|state| engine.view(&state.key));
@@ -152,12 +132,12 @@ fn manual_request(body: &Value) -> Result<ManualRequest, FlowReply> {
         Some(Value::Bool(publish)) => *publish,
         Some(_) => return Err(bad_request(INVALID_PUBLISH)),
     };
-    let with = match body.get(BODY_WITH) {
+    let with = match body.get("with") {
         None | Some(Value::Null) => BTreeMap::new(),
         Some(Value::Object(map)) => map.clone().into_iter().collect(),
-        Some(_) => return Err(bad_request(INVALID_WITH)),
+        Some(_) => return Err(bad_request("with must be a JSON object")),
     };
-    if let Some(name) = body.get(BODY_ACTION).and_then(Value::as_str) {
+    if let Some(name) = body.get("action").and_then(Value::as_str) {
         return Ok(ManualRequest::Action {
             name: name.to_string(),
             with,
@@ -169,19 +149,19 @@ fn manual_request(body: &Value) -> Result<ManualRequest, FlowReply> {
             publish,
             with,
         }),
-        None => Err(bad_request(MISSING_MANUAL)),
+        None => Err(bad_request("action or pipeline is required")),
     }
 }
 
 fn run_control(engine: &FlowEngine, key: &str, verb: &str, body: &Value) -> Option<FlowReply> {
     let actor = actor_of(body);
-    if verb == MANUAL_SEGMENT {
+    if verb == "manual" {
         return Some(match manual_request(body) {
             Ok(request) => state_reply(engine.manual(key, request, &actor), engine),
             Err(reply) => reply,
         });
     }
-    let result = match FlowVerb::parse(verb)? {
+    let result = match FlowVerb::from_label(verb)? {
         FlowVerb::Pause => engine.pause(key, &actor),
         FlowVerb::Resume => engine.resume(key, &actor),
         FlowVerb::Abort => engine.abort(key, &actor),
@@ -198,7 +178,7 @@ fn step_decision(
     body: &Value,
 ) -> Option<FlowReply> {
     let actor = actor_of(body);
-    let result = match FlowVerb::parse(verb)? {
+    let result = match FlowVerb::from_label(verb)? {
         FlowVerb::Retry => engine.retry(key, step, &actor),
         FlowVerb::Skip => engine.skip(key, step, &actor),
         FlowVerb::Approve => engine.approve(key, step, &actor),
@@ -223,14 +203,14 @@ fn step_decision(
                 Err(error) => return Some(error_reply(&error)),
             };
             if let Some(error) = comment_error {
-                view[FIELD_COMMENT_ERROR] = Value::String(error);
+                view["commentError"] = Value::String(error);
             }
             return Some(FlowReply::ok(view));
         }
         FlowVerb::Click => engine.click(key, step, &actor),
         FlowVerb::Verdict => {
             let Some(ok) = body.get(BODY_OK).and_then(Value::as_bool) else {
-                return Some(bad_request(MISSING_OK));
+                return Some(bad_request("ok must be a boolean"));
             };
             let report = body.get(BODY_REPORT).and_then(Value::as_str);
             engine.verdict(key, step, ok, report, &actor)
@@ -242,7 +222,7 @@ fn step_decision(
 
 fn read_external_jobs(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.external_jobs(key) {
-        Ok(jobs) => FlowReply::ok(json!({ KEY_FIELD: key, JOBS_FIELD: jobs })),
+        Ok(jobs) => FlowReply::ok(json!({ "key": key, "jobs": jobs })),
         Err(error) => error_reply(&error),
     }
 }
@@ -285,7 +265,9 @@ fn agent_reply<T: serde::Serialize>(result: anyhow::Result<T>) -> FlowReply {
 }
 
 fn agent_result(engine: &FlowEngine, key: &str, job_id: &str, body: &Value) -> FlowReply {
-    match serde_json::from_value::<crate::models::agent_job_result::AgentJobResult>(body.clone()) {
+    match serde_json::from_value::<aidp_gateway_base::models::agent_job_result::AgentJobResult>(
+        body.clone(),
+    ) {
         Ok(result) => agent_reply(engine.agent_result(key, job_id, &result)),
         Err(error) => bad_request(&error.to_string()),
     }
@@ -314,7 +296,7 @@ fn agent_heartbeat(
     }
 }
 
-fn read_run(engine: &FlowEngine, key: &str) -> FlowReply {
+pub(super) fn read_run(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.view(key) {
         Ok(view) => FlowReply::ok(view),
         Err(error) => error_reply(&error),
@@ -323,7 +305,7 @@ fn read_run(engine: &FlowEngine, key: &str) -> FlowReply {
 
 fn read_journal(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.journal(key) {
-        Ok(lines) => FlowReply::ok(json!({ KEY_FIELD: key, ENTRIES_FIELD: lines })),
+        Ok(lines) => FlowReply::ok(json!({ "key": key, ENTRIES_FIELD: lines })),
         Err(error) => error_reply(&error),
     }
 }
@@ -338,7 +320,7 @@ pub fn handle(
     body: &Value,
 ) -> Option<FlowReply> {
     let trimmed = path.strip_prefix(API_PREFIX)?.trim_matches('/');
-    let decoded = crate::path_segments::split(trimmed);
+    let decoded = aidp_gateway_base::path_segments::split(trimmed);
     let segments: Vec<&str> = decoded.iter().map(String::as_str).collect();
     if segments.first() != Some(&FLOWS_SEGMENT) {
         return None;
@@ -347,15 +329,15 @@ pub fn handle(
         (Method::Get, []) => Some(list(engine, query)),
         (Method::Post, []) => Some(start(engine, body)),
         (Method::Get, [key]) => Some(read_run(engine, key)),
-        (Method::Get, [key, JOURNAL_SEGMENT]) => Some(read_journal(engine, key)),
+        (Method::Get, [key, "journal"]) => Some(read_journal(engine, key)),
         (Method::Get, [key, EXTERNAL_SEGMENT]) => Some(read_external_jobs(engine, key)),
         (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., RESULT_SEGMENT]) if !id.is_empty() => {
             Some(external_result(engine, key, id, body))
         }
-        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., CLAIM_SEGMENT]) if !id.is_empty() => {
+        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., "claim"]) if !id.is_empty() => {
             Some(agent_claim(engine, key, id, body))
         }
-        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., HEARTBEAT_SEGMENT]) if !id.is_empty() => {
+        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., "heartbeat"]) if !id.is_empty() => {
             Some(agent_heartbeat(engine, key, id, body))
         }
         (Method::Post, [key, verb]) => run_control(engine, key, verb, body),

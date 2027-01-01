@@ -11,13 +11,6 @@ use crate::models::squad_prs_query::SquadPrsQuery;
 use crate::pr_detail_routes as prd;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 
-pub(super) const QUERY_NUMBER: &str = "number";
-pub(super) const QUERY_UNREAD: &str = "unread";
-pub(super) const QUERY_UNREAD_ON: &str = "true";
-pub(super) const ATTENTION_READ_EVENT: &str = "pr.attention_read";
-pub(super) const ATTENTION_READ_MESSAGE: &str = "fingerprints or all=true is required";
-pub(super) const PR_PARAMS_MESSAGE: &str = "repo and a numeric number are required";
-
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
         app,
@@ -30,12 +23,12 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let qs = |key: &str| text_param(q, key);
     Ok(match (method.clone(), segs) {
         (Method::Get, ["prs", "status"]) => {
-            let number = qs(QUERY_NUMBER).and_then(|raw| raw.parse::<u64>().ok());
-            let (Some(repo), Some(number)) = (qs(QUERY_REPO), number) else {
-                return Ok(err(STATUS_BAD_REQUEST, PR_PARAMS_MESSAGE));
+            let (repo, number) = match PrDetailQuery::pr_ref(&qs) {
+                Ok(named) => named,
+                Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
-            let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
-            pr_reply(crate::prs::handle_status(
+            let refresh = flag_param(q, QUERY_REFRESH, false);
+            pr_reply(aidp_gateway_flows::prs::handle_status(
                 &app.pr_status,
                 &repo,
                 number,
@@ -62,10 +55,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             &app.pr_marks,
             &app.pr_attention,
             &app.bus,
+            &app.pr_status,
             app.flows.as_deref(),
         )),
         (Method::Get, ["prs", "attention"]) => {
-            let unread = qs(QUERY_UNREAD).as_deref() == Some(QUERY_UNREAD_ON);
+            let unread = flag_param(q, "unread", false);
             let items = app.pr_attention.list(unread);
             Reply::Json(
                 STATUS_OK,
@@ -73,25 +67,28 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             )
         }
         (Method::Post, ["prs", "attention", "read"]) => {
-            let request: AttentionReadRequest = match serde_json::from_value(body) {
+            let request: AttentionReadRequest = match parse_body(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(api_err(error)),
             };
             let has_fingerprints = request.fingerprints.as_ref().is_some_and(|f| !f.is_empty());
             if request.all != Some(true) && !has_fingerprints {
-                return Ok(err(STATUS_BAD_REQUEST, ATTENTION_READ_MESSAGE));
+                return Ok(err(
+                    STATUS_BAD_REQUEST,
+                    "fingerprints or all=true is required",
+                ));
             }
             let response = AttentionReadResponse {
                 count: app.pr_attention.mark_read(&request),
             };
             let payload = serde_json::to_value(response)?;
-            app.bus.emit(ATTENTION_READ_EVENT, payload.clone());
+            app.bus.emit("pr.attention_read", payload.clone());
             Reply::Json(STATUS_OK, payload)
         }
         (Method::Post, ["prs", "marks"]) => {
-            let request: PrMarkRequest = match serde_json::from_value(body) {
+            let request: PrMarkRequest = match parse_body(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(api_err(error)),
             };
             pr_reply(crate::squad_prs::handle_mark(
                 &app.squad_prs,
@@ -101,9 +98,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             ))
         }
         (Method::Get, ["prs", "comments", "state"]) => {
-            let number = qs(QUERY_NUMBER).and_then(|raw| raw.parse::<u64>().ok());
-            let (Some(repo), Some(number)) = (qs(QUERY_REPO), number) else {
-                return Ok(err(STATUS_BAD_REQUEST, PR_PARAMS_MESSAGE));
+            let (repo, number) = match PrDetailQuery::pr_ref(&qs) {
+                Ok(named) => named,
+                Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
             match app.pr_comment_state.read(&repo, number) {
                 Ok(state) => Reply::Json(STATUS_OK, serde_json::to_value(state)?),
@@ -111,9 +108,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Post, ["prs", "comments", "state"]) => {
-            let request: CommentStateRequest = match serde_json::from_value(body) {
+            let request: CommentStateRequest = match parse_body(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(api_err(error)),
             };
             match app.pr_comment_state.set_point(
                 &request.repo,
@@ -126,13 +123,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Post, ["prs", "fix"]) => {
-            let request: crate::models::pr_fix_request::PrFixRequest =
-                match serde_json::from_value(body) {
-                    Ok(request) => request,
-                    Err(error) => {
-                        return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}")))
-                    }
-                };
+            let request: crate::models::pr_fix_request::PrFixRequest = match parse_body(body) {
+                Ok(request) => request,
+                Err(error) => return Ok(api_err(error)),
+            };
             pr_reply(crate::pr_fix::handle_fix(app, request))
         }
         (Method::Get, ["prs", "detail"]) => {
@@ -204,7 +198,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 
 /// Parses a request body, mapping a failure onto the message of a 400.
 pub(super) fn pr_body<R: serde::de::DeserializeOwned>(body: Value) -> Result<R, String> {
-    serde_json::from_value(body).map_err(|error| format!("invalid body: {error}"))
+    parse_body(body).map_err(|error| error.message)
 }
 
 /// Reads the PR page query parameters.
@@ -224,18 +218,18 @@ pub(super) fn pr_action<R: serde::de::DeserializeOwned>(
     app: &App,
     body: Value,
     handler: fn(
-        &crate::pr_actions::PrActionContext<'_>,
+        &crate::models::PrActionContext<'_>,
         R,
-    ) -> Result<Value, crate::prs::PrRouteError>,
+    ) -> Result<Value, aidp_gateway_flows::prs::PrRouteError>,
 ) -> Reply {
-    let request: R = match serde_json::from_value(body) {
+    let request: R = match parse_body(body) {
         Ok(request) => request,
-        Err(error) => return err(STATUS_BAD_REQUEST, format!("invalid body: {error}")),
+        Err(error) => return api_err(error),
     };
-    let ctx = crate::pr_actions::PrActionContext {
+    let ctx = crate::models::PrActionContext {
         cache: &app.pr_status,
         bus: &app.bus,
-        vault_root: &app.vault_root,
+        vault_root: app.vault_root.as_deref(),
     };
     pr_reply(handler(&ctx, request))
 }

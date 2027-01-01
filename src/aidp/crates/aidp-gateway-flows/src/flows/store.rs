@@ -1,21 +1,24 @@
 //! Flow persistence: the `flows` and `flow_journal` tables of the state database. Reports and
 //! inputs stay documents under `Pipelines/<repo>/<KEY>/flow/`.
 
-use crate::models::constants::flow_sql::*;
+use super::ticket_snapshot::ticket_service;
 use crate::models::flow_split_state::FlowSplitState;
-pub use crate::models::Runtime;
-pub use crate::models::{InboxItem, IndexEntry, JournalLine, WaitRecord};
-use crate::sync::lock;
+use crate::models::flow_store_error::FlowStoreError;
+use crate::models::Runtime;
+use crate::models::{IndexEntry, JournalLine};
 use aidp_flows::{FlowDef, FlowState, FlowStatus, StepStatus};
-use aidp_state::StateDb;
+use aidp_gateway_base::models::constants::flow_sql::*;
+use aidp_state::db::StateDb;
+use aidp_util::carried_error::CarriedError;
+use aidp_util::first_free::first_free;
+use aidp_util::names::PIPELINES_DIR;
+use aidp_util::sync::lock;
 use rusqlite::{params, OptionalExtension, Row};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-
-const TICKET_SERVICE: &str = "service";
 
 /// The stored state, runtime and journal of one flow, as text for an evidence bundle.
 pub struct FlowExport {
@@ -89,15 +92,6 @@ fn join_state(
     Ok(value)
 }
 
-fn ticket_service(state: &FlowState) -> Option<String> {
-    state
-        .ticket
-        .get(TICKET_SERVICE)
-        .and_then(Value::as_str)
-        .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
-        .map(str::to_string)
-}
-
 /// Serialises every flow write of the process, so `freeze` waits for the one in progress.
 static IO_GUARD: Mutex<()> = Mutex::new(());
 
@@ -116,7 +110,10 @@ fn flow_row(row: &Row<'_>) -> rusqlite::Result<IndexEntry> {
         repo: row.get(1)?,
         service: row.get(2)?,
         flow: row.get(3)?,
-        status: serde_json::from_value(Value::String(status)).unwrap_or(FlowStatus::Failed),
+        status: FlowStatus::from_label(&status).unwrap_or_else(|| {
+            tracing::warn!(%status, "unknown stored flow status read as failed");
+            FlowStatus::Failed
+        }),
         current: row.get(5)?,
         updated_at: row.get(6)?,
     })
@@ -140,7 +137,7 @@ impl FlowStore {
 
     fn require_writable(&self) -> anyhow::Result<()> {
         if self.frozen.load(Ordering::SeqCst) {
-            return Err(aidp_core::DomainError::ShuttingDown.into());
+            return Err(aidp_core::domain_error::DomainError::ShuttingDown.into());
         }
         Ok(())
     }
@@ -151,7 +148,7 @@ impl FlowStore {
         if let Some(database) = slot.as_ref() {
             return Ok(database.clone());
         }
-        let database = StateDb::shared(&aidp_state::db_path(&self.state_dir))?;
+        let database = StateDb::shared(&aidp_state::paths::db_path(&self.state_dir))?;
         if let Err(error) =
             super::import::import_vault(&database, &self.vault_root, &self.state_dir)
         {
@@ -179,47 +176,47 @@ impl FlowStore {
         self.flow_dir(repo, key).join(INPUTS_DIR)
     }
 
-    fn query_text(&self, sql: &str, key: &str) -> Option<String> {
-        let database = self.database().ok()?;
-        database
-            .read(|connection| {
-                Ok(connection
-                    .query_row(sql, [key], |row| row.get::<_, String>(0))
-                    .optional()?)
-            })
-            .map_err(|error| tracing::warn!(%error, key, "flow row not read"))
+    fn query_text(&self, sql: &str, key: &str) -> anyhow::Result<Option<String>> {
+        self.database()?.read(|connection| {
+            Ok(connection
+                .query_row(sql, [key], |row| row.get::<_, String>(0))
+                .optional()?)
+        })
+    }
+
+    /// The stored state of `key` with its cold part put back; `None` when it has no row.
+    fn stored_state(&self, key: &str) -> anyhow::Result<Option<Value>> {
+        let row = self.database()?.read(|connection| {
+            Ok(connection
+                .query_row(SELECT_STATE, [key], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .optional()?)
+        })?;
+        row.map(|(hot, def, ticket, flow)| {
+            join_state(&hot, def.as_deref(), ticket.as_deref(), &flow)
+        })
+        .transpose()
+    }
+
+    /// The state of run `key`; `None` only when it has none, an unreadable row being an error.
+    pub fn read_state(&self, key: &str) -> Result<Option<FlowState>, CarriedError> {
+        self.stored_state(key)
+            .and_then(|value| Ok(value.map(serde_json::from_value).transpose()?))
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
+    }
+
+    /// [`Self::read_state`] for displays: an unreadable state is logged and shown as absent.
+    pub fn load_state(&self, _repo: &str, key: &str) -> Option<FlowState> {
+        self.read_state(key)
+            .map_err(|error| tracing::warn!(%error, "flow state not shown"))
             .ok()
             .flatten()
-    }
-
-    /// The stored state of `key` with its cold part put back.
-    fn stored_state(&self, key: &str) -> Option<Value> {
-        let database = self.database().ok()?;
-        let (hot, def, ticket, flow) = database
-            .read(|connection| {
-                Ok(connection
-                    .query_row(SELECT_STATE, [key], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                            row.get::<_, String>(3)?,
-                        ))
-                    })
-                    .optional()?)
-            })
-            .map_err(|error| tracing::warn!(%error, key, "flow row not read"))
-            .ok()
-            .flatten()?;
-        join_state(&hot, def.as_deref(), ticket.as_deref(), &flow)
-            .map_err(|error| tracing::warn!(%error, key, "flow state unreadable"))
-            .ok()
-    }
-
-    pub fn load_state(&self, _repo: &str, key: &str) -> Option<FlowState> {
-        serde_json::from_value(self.stored_state(key)?)
-            .map_err(|error| tracing::warn!(%error, key, "flow state unreadable"))
-            .ok()
     }
 
     /// Upserts the flow row: state, status, current step and activity flag; the definition and
@@ -246,7 +243,7 @@ impl FlowStore {
                 params![
                     state.key,
                     repo,
-                    ticket_service(state),
+                    ticket_service(&state.ticket),
                     state.def.id,
                     status,
                     state.current,
@@ -285,32 +282,44 @@ impl FlowStore {
         }
     }
 
-    pub fn read_journal(&self, _repo: &str, key: &str) -> Vec<JournalLine> {
-        let Ok(database) = self.database() else {
-            return Vec::new();
-        };
-        database
-            .read(|connection| {
-                let mut statement = connection.prepare_cached(SELECT_JOURNAL)?;
-                let lines = statement
-                    .query_map([key], |row| {
-                        Ok(JournalLine {
-                            at: row.get(0)?,
-                            line: row.get(1)?,
-                            actor: row.get(2)?,
-                            id: row.get(3)?,
-                        })
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(lines)
+    pub fn read_journal(&self, _repo: &str, key: &str) -> Result<Vec<JournalLine>, CarriedError> {
+        self.database()
+            .and_then(|database| {
+                database.read(|connection| {
+                    let mut statement = connection.prepare_cached(SELECT_JOURNAL)?;
+                    let lines = statement
+                        .query_map([key], |row| {
+                            Ok(JournalLine {
+                                at: row.get(0)?,
+                                line: row.get(1)?,
+                                actor: row.get(2)?,
+                                id: row.get(3)?,
+                            })
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(lines)
+                })
             })
-            .unwrap_or_default()
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
-    pub fn load_runtime(&self, _repo: &str, key: &str) -> Runtime {
+    /// The runtime of run `key`, empty when it has none. Read it this way before writing it back:
+    /// an unreadable row is an error.
+    pub fn read_runtime(&self, _repo: &str, key: &str) -> Result<Runtime, CarriedError> {
         self.query_text(SELECT_RUNTIME, key)
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .and_then(|text| match text {
+                Some(text) => Ok(serde_json::from_str(&text)?),
+                None => Ok(Runtime::default()),
+            })
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
+    }
+
+    /// [`Self::read_runtime`] for displays: an unreadable runtime is logged and shown as empty.
+    pub fn load_runtime(&self, repo: &str, key: &str) -> Runtime {
+        self.read_runtime(repo, key).unwrap_or_else(|error| {
+            tracing::warn!(%error, "flow runtime not shown");
+            Runtime::default()
+        })
     }
 
     pub fn save_runtime(&self, repo: &str, key: &str, runtime: &Runtime) -> anyhow::Result<()> {
@@ -345,25 +354,24 @@ impl FlowStore {
         for (repo, key) in &purged {
             if !repo.is_empty() && !key.is_empty() {
                 let reports = self.flow_dir(repo, key).join(REPORTS_DIR);
-                crate::purge_paths::remove_dir(&reports, REPORTS_DIR, false);
+                aidp_gateway_base::purge_paths::remove_dir(&reports, REPORTS_DIR, false);
             }
         }
         Ok(purged.into_iter().map(|(_, key)| key).collect())
     }
 
     /// True once the detail of the final flow `key` was purged: it has no definition or journal left.
-    pub fn detail_purged(&self, key: &str) -> bool {
-        let Ok(database) = self.database() else {
-            return false;
-        };
-        database
-            .read(|connection| {
-                Ok(connection
-                    .query_row(SELECT_FLOW_PURGED, [key], |row| row.get::<_, bool>(0))
-                    .optional()?
-                    .unwrap_or(false))
+    pub fn detail_purged(&self, key: &str) -> Result<bool, CarriedError> {
+        self.database()
+            .and_then(|database| {
+                database.read(|connection| {
+                    Ok(connection
+                        .query_row(SELECT_FLOW_PURGED, [key], |row| row.get::<_, bool>(0))
+                        .optional()?
+                        .unwrap_or(false))
+                })
             })
-            .unwrap_or(false)
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
     /// Stores a test report as `reports/<n>.md`, numbered by the counter of the flow row.
@@ -372,18 +380,15 @@ impl FlowStore {
         self.require_writable()?;
         let dir = self.flow_dir(repo, key).join(REPORTS_DIR);
         std::fs::create_dir_all(&dir)?;
-        let mut number: i64 = self.database()?.write(|transaction| {
+        let number: i64 = self.database()?.write(|transaction| {
             Ok(transaction
                 .query_row(BUMP_REPORT_COUNT, [key], |row| row.get(0))
                 .optional()?
                 .unwrap_or(1))
         })?;
-        let mut path = dir.join(format!("{number}.{REPORT_EXTENSION}"));
-        while path.exists() {
-            number += 1;
-            path = dir.join(format!("{number}.{REPORT_EXTENSION}"));
-        }
-        std::fs::write(&path, text)?;
+        let path =
+            first_free(|attempt| dir.join(format!("{}.{REPORT_EXTENSION}", number + attempt - 1)));
+        aidp_util::fs::write_atomic(&path, text.as_bytes())?;
         Ok(path)
     }
 
@@ -416,16 +421,42 @@ impl FlowStore {
         self.entries(SELECT_ACTIVE_FLOWS)
     }
 
-    pub fn index_get(&self, key: &str) -> Option<IndexEntry> {
-        let database = self.database().ok()?;
+    /// The active flows that may serve ticket `ticket`, most recently updated first.
+    pub fn index_active_naming(&self, ticket: &str) -> Vec<IndexEntry> {
+        let Ok(database) = self.database() else {
+            return Vec::new();
+        };
         database
             .read(|connection| {
-                Ok(connection
-                    .query_row(SELECT_ONE_FLOW, [key], flow_row)
-                    .optional()?)
+                let mut statement = connection.prepare_cached(SELECT_ACTIVE_FLOWS_NAMING)?;
+                let rows = statement
+                    .query_map([ticket], flow_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
             })
-            .ok()
-            .flatten()
+            .map_err(|error| tracing::warn!(%error, "flow index not read"))
+            .unwrap_or_default()
+    }
+
+    /// The index row of run `key`; an unreadable row is an error.
+    pub fn read_index_entry(&self, key: &str) -> Result<Option<IndexEntry>, CarriedError> {
+        self.database()
+            .and_then(|database| {
+                database.read(|connection| {
+                    Ok(connection
+                        .query_row(SELECT_ONE_FLOW, [key], flow_row)
+                        .optional()?)
+                })
+            })
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
+    }
+
+    /// [`Self::read_index_entry`] for displays: an unreadable row is logged and shown as unknown.
+    pub fn index_get(&self, key: &str) -> Option<IndexEntry> {
+        self.read_index_entry(key).unwrap_or_else(|error| {
+            tracing::warn!(%error, "flow index row not shown");
+            None
+        })
     }
 
     /// The state, runtime and journal of a flow as text, for the doctor evidence bundle.
@@ -452,6 +483,10 @@ impl FlowStore {
             .unwrap_or(hot);
         let journal = self
             .read_journal(repo, key)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "flow journal not exported");
+                Vec::new()
+            })
             .iter()
             .filter_map(|line| serde_json::to_string(line).ok())
             .collect::<Vec<_>>()

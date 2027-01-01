@@ -1,14 +1,16 @@
 //! The models `agy` offers: a slug split into a model and its effort for the catalog, joined back at launch.
 
+use aidp_core::models::enums::EffortLevel;
 use std::path::Path;
 
-use aidp_agents::{ModelChoice, ProviderEntry};
+use aidp_agents::ProviderEntry;
+use aidp_api_types::ModelChoice;
 use aidp_provider_stdio::models::constants::child_process::LIST_MODELS_TIMEOUT;
 use aidp_provider_stdio::streams::run_listing;
 
 use crate::models::constants::antigravity_catalog::{
-    AGY_EFFORTS, BUILT_IN_EFFORTS, BUILT_IN_MODELS, DEFAULT_EFFORT, EFFORT_SEPARATOR,
-    LABEL_EFFORT_CLOSE, LABEL_EFFORT_OPEN, LIST_MODELS_ARG, SLUG_LABEL_SEPARATOR,
+    AGY_EFFORTS, BUILT_IN_EFFORTS, BUILT_IN_MODELS, EFFORT_SEPARATOR, LABEL_EFFORT_CLOSE,
+    LABEL_EFFORT_OPEN, LIST_MODELS_ARG, SLUG_LABEL_SEPARATOR,
 };
 
 /// `slug` as (model, effort) when it ends with a known effort, else (slug, none).
@@ -24,7 +26,7 @@ pub fn split_slug(slug: &str) -> (&str, Option<&str>) {
 fn default_effort(efforts: &[String]) -> Option<String> {
     efforts
         .iter()
-        .find(|effort| effort.as_str() == DEFAULT_EFFORT)
+        .find(|effort| effort.as_str() == EffortLevel::Medium.as_str())
         .or(efforts.first())
         .cloned()
 }
@@ -105,7 +107,7 @@ pub fn antigravity_catalog(entry: &ProviderEntry, listed: &[ModelChoice]) -> Vec
     } else {
         listed.to_vec()
     };
-    aidp_agents::entry_catalog(entry, base, |slug| match split_slug(slug) {
+    aidp_agents::model_catalog::entry_catalog(entry, base, |slug| match split_slug(slug) {
         (model, Some(effort)) => choice(model, &[effort]),
         (model, None) => choice(model, &[]),
     })
@@ -123,7 +125,7 @@ pub fn launch_slug(
         return Some(model.to_string());
     }
     Some(
-        match aidp_agents::accepted_effort(catalog, Some(model), effort) {
+        match aidp_agents::model_catalog::accepted_effort(catalog, Some(model), effort) {
             Some(effort) => format!("{model}{EFFORT_SEPARATOR}{effort}"),
             None => model.to_string(),
         },

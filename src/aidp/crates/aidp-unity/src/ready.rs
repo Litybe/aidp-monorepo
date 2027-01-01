@@ -1,23 +1,36 @@
 //! Makes the editor ready for a test run: right branch, editor open and idle, compile gate green.
 
-use crate::bridge_file::{read_json, unique_id, write_atomic};
+use crate::bridge_file::{read_json, request_and_wait, unique_id};
+use crate::checkout::{checkout_branch, fast_forward, is_editor_noise};
 use crate::error::UnityError;
-use crate::git::{git, git_succeeds};
-use crate::models::constants::batch::DEFAULT_EDITOR;
-use crate::models::constants::bridge::{EMPTY_REQUEST_BODY, JSON_EXTENSION};
+use crate::git::git;
+use crate::models::constants::batch::{DEFAULT_EDITOR, FLAG_PROJECT_PATH};
+use crate::models::constants::bridge::EMPTY_REQUEST_BODY;
 use crate::models::constants::ready::*;
-use crate::models::{CompileResult, Heartbeat, UnityReadyReport, UnityReadyRequest};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use crate::models::enums::{CheckoutRule, HeartbeatState, ReadyBlock};
+use crate::refresh::{request_file, result_file};
+use crate::{
+    models::{CompileResult, Heartbeat},
+    UnityReadyReport, UnityReadyRequest,
+};
+use aidp_core::git::unstaged_non_eol_changes;
+use aidp_core::models::constants::git::{CHECKOUT, FETCH, ORIGIN_REMOTE, PATH_SEPARATOR_ARG};
+use aidp_core::tool_client::ToolClient;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::join_parts::join_parts;
+use aidp_util::names::GIT_DIR;
 use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// True when the heartbeat is newer than `max(staleAfterSeconds * 2, stale_seconds)` and carries a state.
+/// True when the heartbeat is newer than `max(staleAfterSeconds * 2, stale_seconds)` and carries a state
+/// other than the one a closing editor writes last.
 pub fn heartbeat_is_fresh(heartbeat: &Heartbeat, now: DateTime<Utc>, stale_seconds: i64) -> bool {
-    let has_state = heartbeat
-        .state
-        .as_deref()
-        .is_some_and(|state| !state.is_empty());
+    let has_state = match &heartbeat.state {
+        Some(HeartbeatState::Idle) => true,
+        Some(HeartbeatState::Other(state)) => !state.is_empty(),
+        Some(HeartbeatState::Quitting) | None => false,
+    };
     let Some(at) = heartbeat
         .at
         .as_deref()
@@ -31,19 +44,14 @@ pub fn heartbeat_is_fresh(heartbeat: &Heartbeat, now: DateTime<Utc>, stale_secon
     has_state && now.signed_duration_since(at).num_seconds() <= limit
 }
 
-pub(crate) fn join_parts(project: &Path, parts: &[&str]) -> PathBuf {
-    parts
-        .iter()
-        .fold(project.to_path_buf(), |path, part| path.join(part))
+/// The editor's last heartbeat, `None` when it is absent, unreadable or still being written.
+pub(crate) fn read_heartbeat(project: &Path) -> Option<Heartbeat> {
+    read_json(&join_parts(project, &HEARTBEAT_FILE))
 }
 
-pub(crate) fn read_heartbeat(project: &Path) -> Heartbeat {
-    read_json(&join_parts(project, &HEARTBEAT_FILE)).unwrap_or_default()
-}
-
-fn blocked(mut report: UnityReadyReport, reason: &str, message: String) -> UnityReadyReport {
+fn blocked(mut report: UnityReadyReport, reason: ReadyBlock, message: String) -> UnityReadyReport {
     report.ok = false;
-    report.blocked = Some(reason.to_string());
+    report.blocked = Some(reason);
     report.message = message;
     report
 }
@@ -73,28 +81,28 @@ fn ensure_ready_pausing(
                     report.pulled = pulled;
                 }
                 Err(error) => {
-                    return Ok(blocked(report, BLOCKED_GIT_FAILED, error.to_string()));
+                    return Ok(blocked(report, ReadyBlock::GitFailed, error.to_string()));
                 }
             }
         }
     }
     let poll = Duration::from_millis(request.poll_millis);
     if !heartbeat_is_fresh(
-        &read_heartbeat(&request.project),
+        &read_heartbeat(&request.project).unwrap_or_default(),
         Utc::now(),
         request.stale_seconds,
     ) {
         if !request.open_if_closed {
             return Ok(blocked(
                 report,
-                BLOCKED_EDITOR_CLOSED,
+                ReadyBlock::EditorClosed,
                 format!("no fresh editor heartbeat in {}", request.project.display()),
             ));
         }
         if let Err(error) = spawn_editor(runner, request) {
             return Ok(blocked(
                 report,
-                BLOCKED_EDITOR_OPEN_FAILED,
+                ReadyBlock::EditorOpenFailed,
                 error.to_string(),
             ));
         }
@@ -102,7 +110,7 @@ fn ensure_ready_pausing(
         if !wait_idle(request, poll, pause) {
             return Ok(blocked(
                 report,
-                BLOCKED_EDITOR_TIMEOUT,
+                ReadyBlock::EditorTimeout,
                 format!("editor not idle after {} s", request.timeout_seconds),
             ));
         }
@@ -114,28 +122,24 @@ fn ensure_ready_pausing(
     } else {
         Ok(blocked(
             report,
-            BLOCKED_COMPILE_FAILED,
+            ReadyBlock::CompileFailed,
             MESSAGE_COMPILE_FAILED.to_string(),
         ))
     }
 }
 
-fn is_editor_noise(runner: &dyn ProcessRunner, project: &Path, path: &str) -> bool {
-    let settings_asset = path.starts_with(NOISE_DIR_PREFIX) && path.ends_with(NOISE_EXTENSION);
-    settings_asset || {
-        let mut args: Vec<&str> = GIT_DIFF_IGNORE_EOL.to_vec();
-        args.extend([GIT_PATH_SEPARATOR, path]);
-        git_succeeds(runner, project, &args)
-    }
-}
-
 fn discard_editor_noise(runner: &dyn ProcessRunner, project: &Path) -> Result<(), UnityError> {
     let listed = git(runner, project, &GIT_DIFF_NAMES)?;
-    for path in listed
-        .split(NUL_SEPARATOR)
-        .filter(|path| !path.is_empty() && is_editor_noise(runner, project, path))
-    {
-        git(runner, project, &[GIT_CHECKOUT, GIT_PATH_SEPARATOR, path])?;
+    let changed = unstaged_non_eol_changes(&ToolClient::git(runner, project)).ok();
+    for path in listed.split(NUL_SEPARATOR).filter(|path| !path.is_empty()) {
+        let noise = is_editor_noise(path, CheckoutRule::Ready)
+            || changed
+                .as_ref()
+                .is_some_and(|changed| !changed.contains(path));
+        if !noise {
+            continue;
+        }
+        git(runner, project, &[CHECKOUT, PATH_SEPARATOR_ARG, path])?;
     }
     Ok(())
 }
@@ -145,34 +149,17 @@ fn sync_branch(
     project: &Path,
     branch: &str,
 ) -> Result<(String, bool), UnityError> {
-    git(runner, project, &[GIT_FETCH[0], GIT_FETCH[1], branch])?;
+    git(runner, project, &[FETCH, ORIGIN_REMOTE, branch])?;
     let remote = format!("{GIT_REMOTE_PREFIX}{branch}");
     let before = git(runner, project, &GIT_REV_PARSE)?;
     let target = git(runner, project, &[GIT_VERIFY[0], GIT_VERIFY[1], &remote])?;
-    let current = git(runner, project, &GIT_SHOW_CURRENT)?;
+    let current = git(runner, project, &["branch", "--show-current"])?;
     if current != branch || before != target {
         discard_editor_noise(runner, project)?;
         if current != branch {
-            let local = format!("{GIT_LOCAL_REF_PREFIX}{branch}");
-            if git_succeeds(
-                runner,
-                project,
-                &[GIT_VERIFY[0], GIT_VERIFY[1], GIT_QUIET, &local],
-            ) {
-                git(runner, project, &[GIT_CHECKOUT, branch])?;
-            } else {
-                git(
-                    runner,
-                    project,
-                    &[GIT_CHECKOUT, GIT_CHECKOUT_NEW, branch, GIT_TRACK, &remote],
-                )?;
-            }
+            checkout_branch(runner, project, branch, CheckoutRule::Ready)?;
         }
-        git(
-            runner,
-            project,
-            &[GIT_MERGE_FF_ONLY[0], GIT_MERGE_FF_ONLY[1], &remote],
-        )?;
+        fast_forward(runner, project, branch)?;
     }
     let head = git(runner, project, &GIT_REV_PARSE)?;
     let pulled = head != before;
@@ -200,8 +187,8 @@ fn spawn_editor(runner: &dyn ProcessRunner, request: &UnityReadyRequest) -> Resu
 fn wait_idle(request: &UnityReadyRequest, poll: Duration, pause: &dyn Fn(Duration)) -> bool {
     let deadline = Instant::now() + Duration::from_secs(request.timeout_seconds);
     loop {
-        let heartbeat = read_heartbeat(&request.project);
-        let idle = heartbeat.state.as_deref() == Some(HEARTBEAT_STATE_IDLE);
+        let heartbeat = read_heartbeat(&request.project).unwrap_or_default();
+        let idle = heartbeat.state == Some(HeartbeatState::Idle);
         if idle && heartbeat_is_fresh(&heartbeat, Utc::now(), request.stale_seconds) {
             return true;
         }
@@ -220,22 +207,16 @@ fn refresh_compile(
     pause: &dyn Fn(Duration),
 ) -> Result<bool, UnityError> {
     let id = unique_id(COMPILE_REQUEST_PREFIX);
-    let file = format!("{id}.{JSON_EXTENSION}");
-    write_atomic(
-        &join_parts(project, &COMPILE_REQUESTS_DIR).join(&file),
+    let answer = request_and_wait::<CompileResult>(
+        &request_file(project, &id),
+        &result_file(project, &id),
         EMPTY_REQUEST_BODY,
+        Duration::from_secs(timeout_seconds),
+        poll,
+        pause,
+        &mut || false,
     )?;
-    let result_path = join_parts(project, &COMPILE_RESULTS_DIR).join(&file);
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        if let Some(result) = read_json::<CompileResult>(&result_path) {
-            return Ok(result.ok);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        pause(poll);
-    }
+    Ok(answer.is_some_and(|result| result.ok))
 }
 
 #[cfg(test)]

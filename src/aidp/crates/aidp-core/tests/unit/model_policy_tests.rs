@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const PIPELINE: &str = r#"
 version: 5
@@ -120,6 +120,15 @@ fn a_run_is_heavy_while_an_opus_stage_remains() {
 }
 
 #[test]
+fn the_provider_alias_table_covers_every_tier_with_the_same_alias() {
+    let table = aidp_agents::models::constants::model_tier::TIER_ALIASES;
+    assert_eq!(table.len(), ModelTier::ALL.len());
+    for tier in ModelTier::ALL {
+        assert!(table.contains(&(tier.as_str(), tier.claude_alias())));
+    }
+}
+
+#[test]
 fn legacy_claude_aliases_still_deserialize_and_serialize_as_tier_names() {
     for (legacy, tier) in [
         ("haiku", ModelTier::Low),
@@ -139,4 +148,32 @@ fn legacy_claude_aliases_still_deserialize_and_serialize_as_tier_names() {
         parse_cli_overrides(&["a=opus".to_string()]).unwrap()["a"],
         ModelTier::High
     );
+}
+
+#[test]
+fn opus_and_fable_tiers_are_heavy() {
+    assert!(ModelTier::High.is_heavy());
+    assert!(ModelTier::Fabulous.is_heavy());
+    assert!(!ModelTier::Medium.is_heavy());
+    assert!(!ModelTier::Low.is_heavy());
+    let fable = BTreeMap::from([("executor".to_string(), ModelTier::Fabulous)]);
+    assert!(is_heavy(&pipe(), &fable));
+}
+
+#[test]
+fn an_unreadable_or_invalid_config_is_warned_with_its_path() {
+    let vault = TempWorkspace::new("policy-warned");
+    let file = vault.path().join("config.yaml");
+    assert_eq!(
+        crate::captured_logs::logs_of(|| assert!(load_policy(&file).is_empty())),
+        ""
+    );
+    for bytes in [&b"models: [unclosed"[..], &[0xC3, 0x28]] {
+        std::fs::write(&file, bytes).unwrap();
+        let logs = crate::captured_logs::logs_of(|| assert!(load_policy(&file).is_empty()));
+        assert!(
+            logs.contains("WARN") && logs.contains("config.yaml"),
+            "{logs}"
+        );
+    }
 }

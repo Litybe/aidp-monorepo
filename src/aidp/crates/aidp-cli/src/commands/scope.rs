@@ -1,16 +1,14 @@
 use super::run::vault_leak_lines;
 use super::run_loader::load_run;
-use super::CommandOutput;
-use crate::args::ScopeOp;
+use crate::args::scope::ScopeOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::OkEnvelope;
 use crate::models::scope_check_refusal::ScopeCheckRefusal;
 use crate::output::to_spaced_json;
-use aidp_core::ExitStatus;
-use aidp_util::env::RUN_ENV;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_util::env::{RUN_ENV, STAGE_ENV};
 use std::path::PathBuf;
-
-const STAGE_ENV: &str = "AIDP_STAGE";
 
 pub fn run(ctx: &Ctx, op: ScopeOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -24,7 +22,7 @@ fn resolve(ctx: &Ctx, run: &str, stage: &str) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     let run_state = load_run(ctx, &workspace, run)?;
     let scope_report = aidp_core::scope::scope_json(&run_state, stage)?;
-    aidp_core::scope::write_scope_json(&run_state, stage, &scope_report)?;
+    aidp_core::scope::write_scope_json(&scope_report)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(
         &scope_report,
     )?))

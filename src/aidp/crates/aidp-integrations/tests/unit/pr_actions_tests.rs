@@ -1,18 +1,15 @@
 use super::*;
-use crate::gh::{install_runner, GhRunnerGuard};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
-use std::process::{ExitStatus, Output};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
-const VIEW_DRAFT: &str = include_str!("../../src/tests/units/fixtures/pr_actions_view.json");
-const REPO_ALLOWS_SQUASH: &str =
-    include_str!("../../src/tests/units/fixtures/pr_actions_repo.json");
+const VIEW_DRAFT: &str = include_str!("fixtures/pr_actions_view.json");
+const REPO_ALLOWS_SQUASH: &str = include_str!("fixtures/pr_actions_repo.json");
 const REPO_DENIES_SQUASH: &str = r#"{"allow_squash_merge":false,"allow_merge_commit":true}"#;
-const GRAPHQL_OPEN: &str =
-    include_str!("../../src/tests/units/fixtures/pr/graphql_open_pending.json");
-const RULES_NONE: &str = include_str!("../../src/tests/units/fixtures/pr/rules_none.json");
+const GRAPHQL_OPEN: &str = include_str!("fixtures/pr/graphql_open_pending.json");
+const RULES_NONE: &str = include_str!("fixtures/pr/rules_none.json");
 
 const REPO: &str = "o/r";
 const PR_NUMBER: u64 = 123;
@@ -39,10 +36,6 @@ const UPDATE_CONFLICT_ERROR: &str =
     "GraphQL: merge conflict between base and head (updatePullRequestBranch)";
 
 const MERGE_CONFLICT_ERROR: &str = "GraphQL: Pull Request has merge conflicts (mergePullRequest)";
-
-const NO_RULE_STDERR: &str = "no rule matches";
-const NO_RULE_CODE: i32 = 99;
-const NO_SPAWN: &str = "the gh fake only answers `output`";
 
 static RUNNER_LOCK: Mutex<()> = Mutex::new(());
 
@@ -72,45 +65,9 @@ fn failure(needle: &'static str, stderr: &'static str) -> Rule {
     }
 }
 
-#[cfg(windows)]
-fn exit_status(code: i32) -> ExitStatus {
-    std::os::windows::process::ExitStatusExt::from_raw(code as u32)
-}
-
-#[cfg(unix)]
-fn exit_status(code: i32) -> ExitStatus {
-    std::os::unix::process::ExitStatusExt::from_raw(code << 8)
-}
-
-/// Logs each argv and replays the first rule whose needle it contains.
-struct GhScript {
-    rules: Vec<Rule>,
-    calls: Mutex<Vec<String>>,
-}
-
-impl ProcessRunner for GhScript {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        let line = spec.args.join(" ");
-        let rule = self.rules.iter().find(|rule| line.contains(rule.needle));
-        self.calls.lock().unwrap().push(line);
-        let (code, stdout, stderr) = rule.map_or((NO_RULE_CODE, "", NO_RULE_STDERR), |rule| {
-            (rule.code, rule.stdout.as_str(), rule.stderr)
-        });
-        Ok(Output {
-            status: exit_status(code),
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        })
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other(NO_SPAWN))
-    }
-}
-
 /// An in-memory `gh`, installed for the lifetime of the value.
 struct FakeGh {
-    script: Arc<GhScript>,
+    script: ScriptedRunner,
     _runner: GhRunnerGuard,
     _lock: MutexGuard<'static, ()>,
 }
@@ -120,19 +77,19 @@ impl FakeGh {
         let lock = RUNNER_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let script = Arc::new(GhScript {
-            rules: rules.to_vec(),
-            calls: Mutex::default(),
-        });
+        let script = ScriptedRunner::new().strict();
+        for rule in rules {
+            script.add(rule.needle, rule.code, &rule.stdout, rule.stderr);
+        }
         FakeGh {
-            _runner: install_runner(script.clone()),
+            _runner: install_runner(script.runner()),
             script,
             _lock: lock,
         }
     }
 
     fn calls(&self) -> Vec<String> {
-        self.script.calls.lock().unwrap().clone()
+        self.script.calls()
     }
 
     fn called(&self, needle: &str) -> bool {
@@ -162,6 +119,10 @@ fn compare_behind(behind_by: u64) -> String {
     json!({"ahead_by": 1, "behind_by": behind_by, "status": "ahead"}).to_string()
 }
 
+fn rebased_view(mergeable: &str) -> String {
+    json!({"headRefOid": REBASED_SHA, "mergeable": mergeable}).to_string()
+}
+
 fn merge_rules(
     graphql: String,
     repo: &str,
@@ -174,7 +135,7 @@ fn merge_rules(
         answer(NEEDLE_RULES, RULES_NONE),
         answer(NEEDLE_GRAPHQL, &graphql),
         answer(NEEDLE_UPDATE, ""),
-        answer(NEEDLE_VIEW, &json!({"headRefOid": REBASED_SHA}).to_string()),
+        answer(NEEDLE_VIEW, &rebased_view("MERGEABLE")),
         merge,
         delete,
         answer(NEEDLE_REPO, repo),
@@ -245,7 +206,7 @@ fn merge_is_refused_with_the_gate_reason_when_the_gate_is_closed() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap_err();
     let IntegrationError::Domain(DomainError::Conflict(reason)) = error else {
         panic!("expected a conflict");
     };
@@ -263,7 +224,7 @@ fn merge_stops_when_squash_is_disabled_and_tries_no_other_strategy() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap_err();
     assert_eq!(error.to_string(), "squash disabled on this repository");
     assert!(!fake.called(NEEDLE_MERGE));
     assert!(!fake.called("--rebase"));
@@ -283,10 +244,14 @@ fn merge_on_a_behind_branch_rebases_then_really_merges_on_the_rebased_head() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
-    assert!(outcome.merged);
-    assert!(outcome.rebased);
-    assert_eq!(outcome.sha.as_deref(), Some(REBASED_SHA));
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap();
+    assert!(
+        matches!(
+            &outcome,
+            MergeOutcome::Merged { rebased: true, sha: Some(sha), .. } if sha == REBASED_SHA
+        ),
+        "{outcome:?}"
+    );
     let calls = fake.calls();
     let update = calls
         .iter()
@@ -297,6 +262,11 @@ fn merge_on_a_behind_branch_rebases_then_really_merges_on_the_rebased_head() {
         .position(|line| line.contains(NEEDLE_MERGE))
         .unwrap();
     assert!(update < merge);
+    let status_reads = calls
+        .iter()
+        .filter(|line| line.contains(NEEDLE_GRAPHQL))
+        .count();
+    assert_eq!(status_reads, 1, "{calls:?}");
     assert!(calls[merge].contains(REBASED_SHA));
     assert!(!calls[merge].contains(HEAD_SHA));
 }
@@ -325,15 +295,23 @@ fn a_rebase_conflict_updates_the_branch_by_merging_the_base() {
 #[test]
 fn merge_after_a_rebase_fails_when_github_never_computes_mergeable() {
     let unknown = mergeable_graphql().replace("\"MERGEABLE\"", "\"UNKNOWN\"");
-    let fake = FakeGh::install(&merge_rules(
+    let mut rules = vec![answer(NEEDLE_VIEW, &rebased_view("UNKNOWN"))];
+    rules.extend(merge_rules(
         unknown,
         REPO_ALLOWS_SQUASH,
         2,
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error =
-        pr_merge_polling(PR_NUMBER, Some(REPO), HEAD_SHA, false, false, FAST_POLL).unwrap_err();
+    let fake = FakeGh::install(&rules);
+    let error = pr_merge_polling(
+        PR_NUMBER,
+        Some(REPO),
+        HEAD_SHA,
+        options(BranchFate::Delete),
+        FAST_POLL,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("mergeable"), "{error}");
     assert!(fake.called(NEEDLE_UPDATE));
     assert!(!fake.called(NEEDLE_MERGE));
@@ -395,7 +373,7 @@ fn merge_reports_a_moved_head() {
         ),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap_err();
     assert_eq!(error.to_string(), "the branch moved since you read it");
     assert!(!fake.called(NEEDLE_DELETE));
 }
@@ -403,11 +381,16 @@ fn merge_reports_a_moved_head() {
 #[test]
 fn merge_squashes_pins_the_head_and_deletes_through_the_api() {
     let fake = FakeGh::install(&happy_rules());
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
-    assert!(outcome.merged);
-    assert!(!outcome.rebased);
-    assert!(outcome.branch_deleted);
-    assert_eq!(outcome.sha.as_deref(), Some(HEAD_SHA));
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap();
+    assert_eq!(
+        outcome,
+        MergeOutcome::Merged {
+            rebased: false,
+            sha: Some(HEAD_SHA.to_string()),
+            branch_deleted: true,
+            detail: Vec::new(),
+        }
+    );
     let calls = fake.calls();
     let merge_call = calls
         .iter()
@@ -422,12 +405,45 @@ fn merge_squashes_pins_the_head_and_deletes_through_the_api() {
     }));
 }
 
+fn options(branch: BranchFate) -> MergeOptions {
+    MergeOptions {
+        branch,
+        checks: CheckPolicy::Require,
+    }
+}
+
+#[test]
+fn merge_outcomes_keep_their_flat_wire_form() {
+    let conflict = MergeOutcome::Conflict {
+        detail: vec!["x".to_string()],
+    };
+    assert_eq!(
+        serde_json::to_string(&conflict).unwrap(),
+        r#"{"merged":false,"conflict":true,"rebased":false,"sha":null,"branchDeleted":false,"detail":["x"]}"#
+    );
+    let merged = MergeOutcome::Merged {
+        rebased: true,
+        sha: Some("abc".to_string()),
+        branch_deleted: true,
+        detail: Vec::new(),
+    };
+    assert_eq!(
+        serde_json::to_string(&merged).unwrap(),
+        r#"{"merged":true,"conflict":false,"rebased":true,"sha":"abc","branchDeleted":true,"detail":[]}"#
+    );
+}
+
 #[test]
 fn merge_keeps_the_branch_when_asked() {
     let fake = FakeGh::install(&happy_rules());
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, true, false).unwrap();
-    assert!(outcome.merged);
-    assert!(!outcome.branch_deleted);
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Keep)).unwrap();
+    assert!(matches!(
+        outcome,
+        MergeOutcome::Merged {
+            branch_deleted: false,
+            ..
+        }
+    ));
     assert!(!fake.called(NEEDLE_DELETE));
 }
 
@@ -440,11 +456,18 @@ fn merge_survives_a_refused_branch_deletion() {
         answer(NEEDLE_MERGE, ""),
         failure(NEEDLE_DELETE, "Reference cannot be deleted"),
     ));
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
-    assert!(outcome.merged);
-    assert!(!outcome.branch_deleted);
-    assert_eq!(outcome.detail.len(), 1);
-    assert!(outcome.detail[0].contains("Reference cannot be deleted"));
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap();
+    let MergeOutcome::Merged {
+        branch_deleted,
+        detail,
+        ..
+    } = outcome
+    else {
+        panic!("not merged");
+    };
+    assert!(!branch_deleted);
+    assert_eq!(detail.len(), 1);
+    assert!(detail[0].contains("Reference cannot be deleted"));
 }
 
 #[test]
@@ -454,7 +477,7 @@ fn thread_resolve_records_a_failure_and_still_runs_the_rest() {
         answer(NEEDLE_GRAPHQL, "{}"),
     ]);
     let ids = ["T_A", "T_B", "T_C"].map(String::from);
-    let results = thread_resolve(&ids, false);
+    let results = thread_resolve(&ids, ThreadAction::Resolve);
     let summary: Vec<(&str, bool)> = results
         .iter()
         .map(|entry| (entry.id.as_str(), entry.ok))
@@ -483,7 +506,7 @@ fn a_gate_closed_by_a_conflict_alone_is_a_base_conflict() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap_err();
     assert!(
         matches!(error, IntegrationError::BaseConflict(_)),
         "{error:?}"
@@ -500,7 +523,7 @@ fn a_gate_closed_by_a_conflict_and_red_checks_stays_a_plain_conflict() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap_err();
     assert!(
         matches!(error, IntegrationError::Domain(DomainError::Conflict(_))),
         "{error:?}"
@@ -518,10 +541,12 @@ fn reporting_merge_turns_a_base_conflict_into_an_unmerged_outcome() {
         answer(NEEDLE_DELETE, ""),
     ));
     let outcome =
-        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
-    assert!(!outcome.merged);
-    assert!(outcome.conflict);
-    assert_eq!(outcome.detail.len(), 1, "{outcome:?}");
+        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete))
+            .unwrap();
+    assert!(
+        matches!(&outcome, MergeOutcome::Conflict { detail } if detail.len() == 1),
+        "{outcome:?}"
+    );
     assert!(!fake.called(NEEDLE_MERGE));
 }
 
@@ -535,9 +560,10 @@ fn reporting_merge_turns_a_refusal_by_github_for_conflicts_into_an_unmerged_outc
         answer(NEEDLE_DELETE, ""),
     ));
     let outcome =
-        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
-    assert!(!outcome.merged);
-    assert!(outcome.conflict);
+        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete))
+            .unwrap();
+    assert!(!outcome.merged());
+    assert!(matches!(outcome, MergeOutcome::Conflict { .. }));
     assert!(fake.called(NEEDLE_MERGE));
     assert!(!fake.called(NEEDLE_DELETE));
 }
@@ -552,7 +578,8 @@ fn reporting_merge_keeps_other_refusals_as_errors() {
         answer(NEEDLE_DELETE, ""),
     ));
     let error =
-        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete))
+            .unwrap_err();
     assert!(
         matches!(error, IntegrationError::Domain(DomainError::Conflict(_))),
         "{error:?}"
@@ -573,7 +600,7 @@ fn a_behind_branch_whose_update_conflicts_is_a_base_conflict() {
         answer(NEEDLE_DELETE, ""),
     ));
     let fake = FakeGh::install(&rules);
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, options(BranchFate::Delete)).unwrap_err();
     assert!(
         matches!(error, IntegrationError::BaseConflict(_)),
         "{error:?}"

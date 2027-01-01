@@ -1,6 +1,6 @@
 use aidp_agents::RateWindowSignal;
 
-use crate::models::RateLimitInfo;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 /// Normalized quota signals extracted for one configured provider from a quota probe report.
 #[derive(Debug, Clone)]

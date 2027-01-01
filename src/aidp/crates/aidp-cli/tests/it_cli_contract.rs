@@ -2,9 +2,9 @@
 //! bounded numbers, exclusive flags, NDJSON output and gate validation.
 
 use crate::common;
-use aidp_core::ExitStatus;
-use aidp_testkit::TempWorkspace;
-use common::{aidp, aidp_with_fixture_skill, workspace};
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use common::{aidp, aidp_with_fixture_skill, workspace, OutputViews};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -22,20 +22,12 @@ struct InitializedRun {
     workspace_root: PathBuf,
 }
 
-fn stdout_of(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr_of(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 fn usage_code() -> Option<i32> {
     Some(ExitStatus::Usage.code() as i32)
 }
 
-fn init_git_repo(root: &Path) -> aidp_testkit::FakeGit {
-    let git = aidp_testkit::FakeGit::new();
+fn init_git_repo(root: &Path) -> aidp_testkit::fake_git::FakeGit {
+    let git = aidp_testkit::fake_git::FakeGit::new();
     git.seed(root, None, "main", &[]);
     git
 }
@@ -57,10 +49,14 @@ fn initialized_run(ws: &TempWorkspace) -> InitializedRun {
         .arg(&workspace_root)
         .output()
         .expect("run init should execute");
-    assert!(output.status.success(), "run init: {}", stderr_of(&output));
+    assert!(
+        output.status.success(),
+        "run init: {}",
+        output.stderr_text()
+    );
 
     InitializedRun {
-        run_id: stdout_of(&output).trim().to_string(),
+        run_id: output.stdout_text().trim().to_string(),
         vault,
         workspace_root,
     }
@@ -151,8 +147,8 @@ fn a_run_written_in_an_explicit_vault_is_read_back_with_the_same_vault() {
 
     let output = run_state_after_verb(&ws, &run);
 
-    assert!(output.status.success(), "{}", stderr_of(&output));
-    assert!(stdout_of(&output).contains("| plan |"));
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert!(output.stdout_text().contains("| plan |"));
     assert!(!run.workspace_root.join(".aidp").join("pipelines").exists());
 }
 
@@ -164,8 +160,8 @@ fn global_flags_are_accepted_before_and_after_the_verb() {
     let before = run_state_before_verb(&ws, &run);
     let after = run_state_after_verb(&ws, &run);
 
-    assert!(before.status.success(), "{}", stderr_of(&before));
-    assert!(after.status.success(), "{}", stderr_of(&after));
+    assert!(before.status.success(), "{}", before.stderr_text());
+    assert!(after.status.success(), "{}", after.stderr_text());
     assert_eq!(before.stdout, after.stdout);
 }
 
@@ -188,20 +184,26 @@ fn an_invalid_track_is_refused_before_any_write_and_a_valid_one_is_stored() {
     let refused = new_ticket("bogus");
 
     assert_eq!(refused.status.code(), usage_code());
-    assert!(stderr_of(&refused).contains("[possible values: quick, standard, deep, bug]"));
+    assert!(refused
+        .stderr_text()
+        .contains("[possible values: quick, standard, deep, bug]"));
     let store = || {
         let database =
-            aidp_state::StateDb::shared(&aidp_state::db_path(&common::gateway_dir(&ws))).unwrap();
+            aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&common::gateway_dir(&ws)))
+                .unwrap();
         aidp_tickets::store::TicketStore::open_with(&vault, database).unwrap()
     };
-    assert!(store().list(&Default::default()).is_empty());
+    assert!(store().list(&Default::default()).unwrap().is_empty());
 
     let accepted = new_ticket("deep");
 
-    assert!(accepted.status.success(), "{}", stderr_of(&accepted));
-    let tickets = store().list(&Default::default());
+    assert!(accepted.status.success(), "{}", accepted.stderr_text());
+    let tickets = store().list(&Default::default()).unwrap();
     assert_eq!(tickets.len(), 1);
-    assert_eq!(tickets[0].track, Some(aidp_tickets::Track::Deep));
+    assert_eq!(
+        tickets[0].track,
+        Some(aidp_tickets::models::track::Track::Deep)
+    );
 }
 
 #[test]
@@ -219,7 +221,7 @@ fn out_of_range_git_outcomes_bounds_are_refused() {
         .expect("git outcomes should execute");
 
     assert_eq!(overlap.status.code(), usage_code());
-    assert!(stderr_of(&overlap).contains("0..=1"));
+    assert!(overlap.stderr_text().contains("0..=1"));
     assert_eq!(window.status.code(), usage_code());
 }
 
@@ -241,10 +243,10 @@ fn ndjson_output_is_line_delimited_json() {
         .output()
         .expect("vault status should execute");
 
-    assert!(stats.status.success(), "{}", stderr_of(&stats));
-    assert_every_line_is_json(&stdout_of(&stats));
-    assert!(status.status.success(), "{}", stderr_of(&status));
-    assert_every_line_is_json(&stdout_of(&status));
+    assert!(stats.status.success(), "{}", stats.stderr_text());
+    assert_every_line_is_json(&stats.stdout_text());
+    assert!(status.status.success(), "{}", status.stderr_text());
+    assert_every_line_is_json(&status.stdout_text());
 }
 
 #[test]
@@ -256,8 +258,8 @@ fn run_summary_is_machine_readable_and_text_keeps_the_default_rendering() {
     let text = run_summary(&ws, &run, Some("text"));
     let default = run_summary(&ws, &run, None);
 
-    assert!(compact.status.success(), "{}", stderr_of(&compact));
-    let compact_out = stdout_of(&compact);
+    assert!(compact.status.success(), "{}", compact.stderr_text());
+    let compact_out = compact.stdout_text();
     assert_eq!(compact_out.trim().lines().count(), 1);
     let value: serde_json::Value =
         serde_json::from_str(compact_out.trim()).expect("summary should be JSON");
@@ -265,9 +267,9 @@ fn run_summary_is_machine_readable_and_text_keeps_the_default_rendering() {
     assert_eq!(text.stdout, default.stdout);
     insta::assert_snapshot!(
         SUMMARY_TEXT_SNAPSHOT,
-        normalize_summary_text(&stdout_of(&text), &run.run_id)
+        normalize_summary_text(&text.stdout_text(), &run.run_id)
     );
-    assert!(stdout_of(&text).starts_with("# Summary"));
+    assert!(text.stdout_text().starts_with("# Summary"));
 }
 
 #[test]
@@ -292,7 +294,7 @@ fn knowledge_stale_works_on_a_fresh_vault_and_rejects_the_removed_flag() {
         .output()
         .expect("knowledge stale should execute");
 
-    assert!(stale.status.success(), "{}", stderr_of(&stale));
+    assert!(stale.status.success(), "{}", stale.stderr_text());
     let cache = fs::read_to_string(knowledge_dir.join(".aidp-stale.json"))
         .expect("stale cache should be written");
     serde_json::from_str::<serde_json::Value>(&cache).expect("stale cache should be JSON");
@@ -321,16 +323,16 @@ fn an_unknown_gate_is_refused_before_any_emission() {
     let refused = approve(UNKNOWN_GATE);
 
     assert!(!refused.status.success());
-    let stderr = stderr_of(&refused);
+    let stderr = refused.stderr_text();
     assert!(stderr.contains(UNKNOWN_GATE), "{stderr}");
     assert!(stderr.contains("plan"), "{stderr}");
     assert!(!workflow_js.exists());
 
     let accepted = approve("plan");
 
-    assert!(accepted.status.success(), "{}", stderr_of(&accepted));
+    assert!(accepted.status.success(), "{}", accepted.stderr_text());
     let envelope: serde_json::Value =
-        serde_json::from_str(stdout_of(&accepted).trim()).expect("envelope should be JSON");
+        serde_json::from_str(accepted.stdout_text().trim()).expect("envelope should be JSON");
     for key in ["scriptPath", "resumeFromRunId", "args"] {
         assert!(envelope.get(key).is_some(), "missing key {key}: {envelope}");
     }
@@ -350,8 +352,8 @@ fn mutually_exclusive_flags_are_refused_by_clap() {
         .expect("ticket route should execute");
 
     assert_eq!(validate.status.code(), usage_code());
-    assert!(stderr_of(&validate).contains("--all"));
-    assert!(stderr_of(&validate).contains("--inputs"));
+    assert!(validate.stderr_text().contains("--all"));
+    assert!(validate.stderr_text().contains("--inputs"));
     assert_eq!(route.status.code(), usage_code());
 }
 
@@ -365,7 +367,7 @@ fn format_documents_its_possible_values_and_rejects_others_alike() {
             .output()
             .expect("help should run");
         assert!(
-            stdout_of(&help).contains(POSSIBLE_FORMATS),
+            help.stdout_text().contains(POSSIBLE_FORMATS),
             "{help_path:?} lacks the possible values"
         );
     }
@@ -382,6 +384,8 @@ fn format_documents_its_possible_values_and_rejects_others_alike() {
     assert_eq!(doctor.status.code(), usage_code());
     assert_eq!(list.status.code(), usage_code());
     for output in [&doctor, &list] {
-        assert!(stderr_of(output).contains("invalid value 'bogus' for '--format <FORMAT>'"));
+        assert!(output
+            .stderr_text()
+            .contains("invalid value 'bogus' for '--format <FORMAT>'"));
     }
 }

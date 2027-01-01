@@ -1,14 +1,14 @@
 use std::path::Path;
 
-use aidp_agents::{ProvidersConfig, RouteKind};
-use aidp_gateway::routing::{decisions_file, preview, save_cooldowns};
+use aidp_agents::{models::enums::permission_mode::PermissionMode, ProvidersConfig, RouteKind};
+use aidp_gateway_sessions::routing::{decisions_file, preview, save_cooldowns};
 
 use super::{delegated_launch, route_request};
+use crate::models::delegation_request::DelegationRequest;
 
 const CONFIG: &str = include_str!("../fixtures/agent_routing/config.json");
 const NOW_MS: i64 = 5_000_000;
 const TIER: &str = "sonnet";
-const PERMISSION_MODE: &str = "acceptEdits";
 
 fn config() -> ProvidersConfig {
     let json: serde_json::Value = serde_json::from_str(CONFIG).unwrap();
@@ -73,11 +73,13 @@ fn the_chosen_provider_becomes_a_delegated_launch() {
     let decision = preview(None, &config(), &request, NOW_MS);
     let (_, spec) = delegated_launch(
         &config(),
-        &decision.chosen,
-        TIER,
-        PERMISSION_MODE,
-        None,
-        Path::new("."),
+        &DelegationRequest {
+            provider: &decision.chosen,
+            tier: TIER,
+            permission_mode: PermissionMode::AcceptEdits,
+            persona: None,
+            work_dir: Path::new("."),
+        },
     )
     .unwrap();
     assert_eq!(spec.model.as_deref(), Some("auto:coding"));

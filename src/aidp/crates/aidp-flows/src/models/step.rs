@@ -1,4 +1,4 @@
-use crate::models::enums::{OnError, StepKind};
+use crate::{OnError, StepKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

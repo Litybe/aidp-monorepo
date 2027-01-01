@@ -1,3 +1,4 @@
+use crate::models::enums::mcp_server_source::McpServerSource;
 use aidp_agents::McpTransport;
 use serde::Serialize;
 
@@ -16,5 +17,5 @@ pub struct McpServerSummary {
     pub env_keys: Vec<String>,
     pub header_keys: Vec<String>,
     pub enabled: bool,
-    pub source: String,
+    pub source: McpServerSource,
 }

@@ -1,11 +1,11 @@
 //! What the daemon accepts from a diagnosis. The agent proposes; this decides.
 
-use crate::models::constants::doctor::{
+use crate::models::enums::{DoctorAction, DoctorCategory};
+use crate::models::{DoctorActionOutcome, DoctorDiagnosis};
+use aidp_gateway_base::models::constants::doctor::{
     MAX_ACTIONS_PER_INCIDENT, MIN_CONFIDENCE_REVERSIBLE, PARAM_CRITERION, PARAM_DEFECT,
     PARAM_DEFECT_FILE, UNKNOWN_FIELD,
 };
-use crate::models::enums::{DoctorAction, DoctorCategory};
-use crate::models::{DoctorActionOutcome, DoctorDiagnosis};
 
 /// The daemon's answer to a diagnosis.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,15 +144,6 @@ pub fn dedicated_action(category: DoctorCategory) -> Option<DoctorAction> {
 /// human. A product bug goes straight to the bug ticket. A rung already taken is skipped except
 /// the resumption, which repeats up to its cap. `None` when no rung is left or the incident used
 /// its actions.
-pub fn next_rung(
-    done: &[DoctorActionOutcome],
-    category: DoctorCategory,
-    test_lane: bool,
-) -> Option<DoctorAction> {
-    next_rung_with(done, category, test_lane, RungOptions::default())
-}
-
-/// [`next_rung`] with the options the settings give.
 pub fn next_rung_with(
     done: &[DoctorActionOutcome],
     category: DoctorCategory,

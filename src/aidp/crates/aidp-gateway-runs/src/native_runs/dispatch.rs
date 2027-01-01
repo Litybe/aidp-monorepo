@@ -4,45 +4,54 @@ use super::agent_job_builder::build_agent_job;
 use super::external_session::{external_attempts, ExternalSpec};
 use super::reply::{read_reply, repair_instruction, REPLY_FILE};
 use super::scope_guard;
-use super::state::{RunControl, RunStore};
+use super::state::{merge_usage, RunControl, RunStore};
 use super::NativeDeps;
 use crate::models::awaited_session::AwaitedSession;
-use crate::models::constants::agent_jobs::{
-    ENV_DISABLE_ADVISOR, ENV_DISABLE_ADVISOR_ENABLED, ENV_RUN, ENV_STAGE, REPAIR_HEADING,
-    RESUME_HEADING, RESUME_INSTRUCTION,
-};
 use crate::models::constants::native_permissions::REFUSED_OVERRIDE;
-use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
-use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::scope_consequence::ScopeConsequence;
 use crate::models::enums::session_outcome::SessionOutcome;
-use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{Engine, OriginKind, PermissionMode, SessionStatus};
-use crate::models::native_run_view::NativeRunView;
 use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::session_job::SessionJob;
 use crate::models::session_run::SessionRun;
-use crate::models::WorkspaceRequest;
-use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
-use aidp_agents::{resolve_provider, ResolveRequest, RouteKind, RouteRequest};
+use aidp_agents::models::enums::permission_mode::PermissionMode;
+use aidp_agents::{resolve::resolve_provider, ResolveRequest, RouteKind, RouteRequest};
 use aidp_core::cost::PriceTable;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
 use aidp_core::models::constants::cost::UNKNOWN_TIER;
 use aidp_core::models::prompt_form::PromptForm;
-use aidp_core::pipeline::{self, Pipeline};
+use aidp_core::models::{
+    enums::{complexity_bucket::ComplexityBucket, usage_source::UsageSource},
+    run_state::{StageState, StageUsage},
+};
 use aidp_core::prompt::build_prompt_text_with_form;
-use aidp_core::run::{ComplexityBucket, StageUsage, UsageSource};
 use aidp_core::scope;
 use aidp_core::tokens::TokenUsage;
+use aidp_core::{models::pipeline::Pipeline, pipeline};
+use aidp_gateway_base::models::constants::agent_jobs::{
+    ENV_DISABLE_ADVISOR, ENV_DISABLE_ADVISOR_ENABLED, REPAIR_HEADING, RESUME_HEADING,
+    RESUME_INSTRUCTION,
+};
+use aidp_gateway_base::models::constants::session_profile::AUTONOMOUS_ENABLED;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::enums::{
+    engine::Engine, origin_kind::OriginKind, session_status::SessionStatus,
+};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_base::models::{
+    launch::Launch, origin::Origin, session_record::SessionRecord, start_request::StartRequest,
+};
+use aidp_util::env::AUTONOMOUS_ENV;
+use aidp_util::env::{RUN_ENV as ENV_RUN, STAGE_ENV as ENV_STAGE};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
-const PERSONA_EXTENSION: &str = "md";
-const TITLE_SEPARATOR: &str = " / ";
 const LAUNCH_RETRY_FIRST: Duration = Duration::from_millis(500);
 const LAUNCH_RETRY_MAX: Duration = Duration::from_secs(5);
 const BUDGET_WAIT: Duration = Duration::from_secs(2);
@@ -57,6 +66,24 @@ pub struct Dispatcher {
     store: Arc<RunStore>,
     pipe: Arc<Pipeline>,
     control: Arc<RunControl>,
+}
+
+/// `prompt` closed by the note of a resumed session, added once.
+pub(super) fn with_resume_note(prompt: &str) -> String {
+    if prompt.ends_with(RESUME_INSTRUCTION) {
+        prompt.to_string()
+    } else {
+        format!("{prompt}{RESUME_HEADING}{RESUME_INSTRUCTION}")
+    }
+}
+
+/// The directory the run state gives `stage`, else `<run_dir>/<stage>`.
+pub fn stage_dir(run_dir: &Path, stages: &[StageState], stage: &str) -> PathBuf {
+    stages
+        .iter()
+        .find(|state| state.name == stage)
+        .map(|state| state.stage_dir.clone())
+        .unwrap_or_else(|| run_dir.join(stage))
 }
 
 /// What a scope verdict does to a stage: a read-only stage that completed and whose stray writes
@@ -90,7 +117,7 @@ pub fn permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool
 fn requested_permission_mode(requested: Option<&str>) -> anyhow::Result<Option<PermissionMode>> {
     requested
         .map(|requested| {
-            crate::sessions::validate_permission_mode(requested)?;
+            aidp_gateway_sessions::sessions::validate_permission_mode(requested)?;
             PermissionMode::parse(requested).ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
         })
         .transpose()
@@ -208,17 +235,23 @@ pub fn priced_usage(
     }
 }
 
+/// What is left of the run cap once `spent` is paid, `None` without a cap; an error once it is used up.
+pub fn remaining_budget(cap: Option<f64>, spent: f64) -> Result<Option<f64>, DomainError> {
+    let Some(cap) = cap.filter(|cap| *cap > 0.0) else {
+        return Ok(None);
+    };
+    if spent >= cap {
+        return Err(DomainError::Conflict(format!(
+            "run budget of {cap} USD is used up ({spent:.2} USD spent)"
+        )));
+    }
+    Ok(Some(cap - spent))
+}
+
 pub fn add_usage(total: Option<StageUsage>, extra: Option<StageUsage>) -> Option<StageUsage> {
-    match (total, extra) {
-        (Some(mut sum), Some(more)) => {
-            sum.input += more.input;
-            sum.output += more.output;
-            sum.cache_creation += more.cache_creation;
-            sum.cache_read += more.cache_read;
-            sum.cost_usd = Some(sum.cost_usd.unwrap_or(0.0) + more.cost_usd.unwrap_or(0.0));
-            Some(sum)
-        }
-        (sum, more) => sum.or(more),
+    match extra {
+        Some(more) => Some(merge_usage(total, &more)),
+        None => total,
     }
 }
 
@@ -238,7 +271,10 @@ impl Dispatcher {
     }
 
     /// The file-form prompt of `stage`, preceded by the persona of its role.
-    pub fn stage_prompt(&self, stage: &aidp_core::exec_plan::StageSpec) -> anyhow::Result<String> {
+    pub fn stage_prompt(
+        &self,
+        stage: &aidp_core::models::stage_spec::StageSpec,
+    ) -> anyhow::Result<String> {
         let state = self.store.state();
         let base = build_prompt_text_with_form(&self.pipe, &state, &stage.name, PromptForm::File)?;
         let prompt = match self.persona(stage.agent.as_str()) {
@@ -253,19 +289,13 @@ impl Dispatcher {
     }
 
     fn persona(&self, role: &str) -> Option<String> {
-        let file = aidp_core::toolset::registry_dir()?.join(format!("{role}.{PERSONA_EXTENSION}"));
+        let file = aidp_core::toolset::registry_dir()?.join(format!("{role}.md"));
         std::fs::read_to_string(file).ok()
     }
 
     /// Directory of the stage in the vault, from the run state.
     pub fn stage_dir(&self, stage: &str) -> PathBuf {
-        self.store
-            .state()
-            .stages
-            .iter()
-            .find(|state| state.name == stage)
-            .map(|state| state.stage_dir.clone())
-            .unwrap_or_else(|| self.store.run_dir().join(stage))
+        self.store.stage_dir(stage)
     }
 
     /// Runs the job: launch, wait, validate the reply, relaunch once to repair it, check the scope.
@@ -274,14 +304,11 @@ impl Dispatcher {
         let view = self.store.view();
         let external = view.request.agent_executor == AgentExecutor::External;
         let workspace = view.workspace;
-        let exempt = scope_guard::write_exemption(
-            &workspace,
-            &view.run_dir,
-            self.store.state().vault_root.as_deref(),
-        );
+        let exempt = self.store.write_exemption();
         let baseline = job
             .guard_scope
-            .then(|| scope_guard::snapshot(&workspace, self.deps.git.as_ref(), exempt.as_deref()));
+            .then(|| scope_guard::snapshot(&workspace, self.deps.git.as_ref(), exempt.as_deref()))
+            .transpose()?;
         std::fs::create_dir_all(&job.reply_dir)?;
         let mut run = if external {
             self.run_external(job)?
@@ -443,7 +470,8 @@ impl Dispatcher {
         let requested = requested_stage_mode(request.permission_mode.as_deref(), request.headless)?;
         loop {
             let mode = self.control.permission_mode(requested);
-            let Some(id) = self.launch(job, prompt, mode, resume_from)? else {
+            let unrecorded = usage.as_ref().and_then(|used| used.cost_usd);
+            let Some(id) = self.launch(job, prompt, mode, resume_from, unrecorded)? else {
                 return Ok(None);
             };
             self.store.attach_session(&job.label, &id)?;
@@ -479,7 +507,7 @@ impl Dispatcher {
             .row(&job.label)
             .is_some_and(|row| row.resumed && row.attempts > 0);
         if resumed {
-            format!("{}{RESUME_HEADING}{RESUME_INSTRUCTION}", job.prompt)
+            with_resume_note(&job.prompt)
         } else {
             job.prompt.clone()
         }
@@ -514,6 +542,7 @@ impl Dispatcher {
         prompt: &str,
         mode: PermissionMode,
         resume_from: Option<&str>,
+        unrecorded_cost: Option<f64>,
     ) -> anyhow::Result<Option<String>> {
         let view = self.store.view();
         let provider = self.provider_for(&job.stage, &view)?;
@@ -526,11 +555,24 @@ impl Dispatcher {
                 self.control.wait_for_wake(BUDGET_WAIT);
                 continue;
             }
-            let request = self.start_request(job, prompt, &view, &provider, mode, resume_from);
+            let mut request = self.start_request(job, prompt, &view, &provider, mode, resume_from);
+            let spent: f64 = self
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter_map(|row| row.cost_usd)
+                .sum();
+            request.max_budget_usd = remaining_budget(
+                view.request.max_budget_usd,
+                spent + unrecorded_cost.unwrap_or(0.0),
+            )?;
             match self.deps.sessions.start(request)? {
                 Launch::Started(record) => return Ok(Some(record.id)),
                 Launch::Queued(queued) => {
-                    let _ = self.deps.sessions.queue_cancel(&queued.id);
+                    if !self.deps.sessions.withdraw_queued(&queued.id)? {
+                        return Ok(Some(queued.id));
+                    }
                     self.control.wait_for_wake(retry);
                     retry = (retry * 2).min(LAUNCH_RETRY_MAX);
                 }
@@ -562,13 +604,17 @@ impl Dispatcher {
                 .clone()
                 .or_else(|| Some(job.stage.model.as_str().to_string())),
             effort: view.request.effort.clone(),
-            strict_mcp_config: view.request.strict_mcp_config,
-            mcp_config_id: view.request.mcp_config_id.clone(),
-            mcp_servers: view.request.mcp_servers.clone(),
-            denied_shell_commands: view.request.denied_shell_commands.clone(),
-            denied_mcp_tools: view.request.denied_mcp_tools.clone(),
+            limits: view.request.limits.clone(),
             workflow_mcp: view.request.workflow_mcp.clone(),
-            rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
+            context_from: view
+                .request
+                .context_from
+                .clone()
+                .filter(|_| resume_from.is_none()),
+            rag_project: aidp_gateway_sessions::rag_mcp::project_of(
+                &self.pipe.settings,
+                &view.request.project_id,
+            ),
             provider: resume_from.is_none().then(|| provider.to_string()),
             route_role: Some(job.stage.agent.as_str().to_string()),
             route_stage: Some(job.stage.name.clone()),
@@ -579,7 +625,7 @@ impl Dispatcher {
             }),
             env: session_env(&view.run_id, &job.stage.name, view.autonomous),
             auto_close: Some(true),
-            title: Some(format!("{}{TITLE_SEPARATOR}{}", view.run_id, job.label)),
+            title: Some(format!("{} / {}", view.run_id, job.label)),
             workspace: Some(WorkspaceRequest {
                 kind: WorkspaceKind::Path,
                 ticket: None,
@@ -593,7 +639,7 @@ impl Dispatcher {
             shared_writer_group: Some(view.run_id.clone()),
             add_dirs: stage_add_dirs(
                 &view.run_dir,
-                self.store.state().vault_root.as_deref(),
+                self.store.vault_root().as_deref(),
                 view.request.headless,
             ),
             headless: view.request.headless,
@@ -605,7 +651,7 @@ impl Dispatcher {
     /// The provider of a stage: the stage's own, the template's per role, the run's, the config default.
     fn provider_for(
         &self,
-        stage: &aidp_core::exec_plan::StageSpec,
+        stage: &aidp_core::models::stage_spec::StageSpec,
         view: &NativeRunView,
     ) -> anyhow::Result<String> {
         let request = ResolveRequest {

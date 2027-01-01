@@ -67,7 +67,7 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
   // public local view, and has no way out for the others.
   const apkView = isApk() && browser !== null && VIEWABLE_FILE.test(element.target)
   const openOutside = () => {
-    // The shell never opens a script (.js, .ps1…), which Windows would run: its folder instead.
+    // The shell opens documents only and shows any other type (.js, .ps1…, which Windows would run) in its folder.
     if (IS_DESK) void openLocalFile(element.target).catch(() => revealInExplorer(element.target)).catch(() => undefined)
     else if (apkView) void browser.localViewUrl(element.target).then(openExternal, () => undefined)
     else window.open(url, '_blank', 'noopener')

@@ -1,10 +1,11 @@
-use crate::bus::Bus;
 use crate::pr_comment_state::PrCommentState;
 use crate::pr_fix::{PrFixGithub, PrFixHost, Sleeper};
+use crate::pr_fix_tracking::PrFixTrackings;
 use crate::pr_marks::PrMarks;
-use crate::projects::Project;
 use aidp_core::clock::Clock;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_sessions::projects::Project;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ pub struct PrFixPorts<'a> {
     pub clock: &'a dyn Clock,
     pub marks: &'a PrMarks,
     pub comment_state: &'a PrCommentState,
+    pub tracked: Arc<PrFixTrackings>,
     pub vault_root: &'a Path,
     pub skill_root: &'a Path,
     pub project: &'a Project,

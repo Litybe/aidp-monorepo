@@ -1,7 +1,7 @@
 //! Lists `Assets/` and the package folders, and reads again only the files that changed since the last call.
 
 use super::{skipped, ProjectIndex, ASSETS_DIR, EXTERNAL_DIRS};
-use crate::UnityError;
+use crate::error::UnityError;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

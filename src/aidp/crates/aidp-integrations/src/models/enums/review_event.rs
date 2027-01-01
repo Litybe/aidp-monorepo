@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-/// Verdict attached when a review is submitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ReviewEvent {
-    Approve,
-    RequestChanges,
-    Comment,
+aidp_util::string_enum! {
+    /// Verdict attached when a review is submitted.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum ReviewEvent {
+        Approve = "APPROVE",
+        RequestChanges = "REQUEST_CHANGES",
+        Comment = "COMMENT",
+    }
 }

@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::pr_marks::{PrMarks, MARKS_FILE};
+use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::models::notifications_pr_config::NotificationsPrConfig;
 use aidp_integrations::models::squad_comment::SquadComment;
+use aidp_integrations::pr::StatusContextState;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -37,7 +39,7 @@ impl Clock for TickingClock {
         chrono::DateTime::from_timestamp_millis(self.0.load(Ordering::SeqCst)).unwrap()
     }
     fn now_rfc3339(&self) -> String {
-        self.now_utc().to_rfc3339()
+        aidp_util::time::iso_millis(self.now_utc())
     }
     fn now_ms(&self) -> i64 {
         self.0.load(Ordering::SeqCst)
@@ -100,7 +102,7 @@ fn query_of(pairs: &[(&str, &str)]) -> SquadPrsQuery {
 }
 
 fn first_review_key() -> String {
-    mark_key(REPO_SVC, NUMBER_FIRST_REVIEW)
+    pr_key(REPO_SVC, NUMBER_FIRST_REVIEW)
 }
 
 #[test]
@@ -498,7 +500,7 @@ const MARK_KEYS: [&str; 3] = ["mark", "number", "repo"];
 #[test]
 fn flow_ref_maps_active_ticket_branch() {
     let phases = BTreeMap::from([(FLOW_KEY.to_string(), FLOW_PHASE.to_string())]);
-    let found = flow_ref(&phases, &format!("{BRANCH_PREFIX}{FLOW_KEY}"));
+    let found = flow_ref(&phases, &format!("{FEATURE_BRANCH_PREFIX}{FLOW_KEY}"));
     assert_eq!(
         found,
         Some(PrFlowRef {
@@ -508,13 +510,20 @@ fn flow_ref_maps_active_ticket_branch() {
     );
 }
 
+#[test]
+fn flow_ref_maps_a_bug_fix_branch() {
+    let phases = BTreeMap::from([(FLOW_KEY.to_string(), FLOW_PHASE.to_string())]);
+    let found = flow_ref(&phases, &format!("{FIX_BRANCH_PREFIX}{FLOW_KEY}"));
+    assert_eq!(found.map(|flow| flow.key).as_deref(), Some(FLOW_KEY));
+}
+
 /// A branch without the prefix, or a ticket with no active flow, has no flow ref.
 #[test]
 fn flow_ref_is_none_without_prefix_or_flow() {
     let phases = BTreeMap::from([(FLOW_KEY.to_string(), FLOW_PHASE.to_string())]);
     assert_eq!(flow_ref(&phases, PLAIN_BRANCH), None);
     assert_eq!(
-        flow_ref(&phases, &format!("{BRANCH_PREFIX}{OTHER_KEY}")),
+        flow_ref(&phases, &format!("{FEATURE_BRANCH_PREFIX}{OTHER_KEY}")),
         None
     );
     assert!(active_phases(None).is_empty());
@@ -605,7 +614,7 @@ fn seen_at(at: &str) -> BTreeMap<String, PrMark> {
         ignored: false,
         ..PrMark::default()
     };
-    BTreeMap::from([(mark_key(ATTENTION_REPO, ATTENTION_NUMBER), mark)])
+    BTreeMap::from([(pr_key(ATTENTION_REPO, ATTENTION_NUMBER), mark)])
 }
 
 struct AttentionRun<'a> {
@@ -619,6 +628,7 @@ impl AttentionRun<'_> {
         let context = AttentionContext {
             config: &self.config,
             bot_authors: &[],
+            rules: &no_rules,
         };
         process_attention(data, marks, self.store, self.bus, &context);
     }
@@ -723,7 +733,33 @@ fn first_evaluation_without_marks_is_stored_as_read() {
 
 fn gate_of(rows: &SquadPrs, number: u64) -> bool {
     let pr = rows.prs.iter().find(|row| row.number == number).unwrap();
-    gate_ok(pr)
+    gate_ok(pr, &no_rules)
+}
+
+fn no_rules(_: &str, _: &str) -> BranchRules {
+    BranchRules::default()
+}
+
+#[test]
+fn gate_ok_applies_the_branch_rules() {
+    let rows: SquadPrs = serde_json::from_str(REVIEW_DECISION_ROWS_JSON).unwrap();
+    let mut pr = rows
+        .prs
+        .into_iter()
+        .find(|row| row.number == NUMBER_NO_DECISION)
+        .unwrap();
+    let approval = |_: &str, _: &str| BranchRules {
+        required_approving_review_count: 1,
+        ..BranchRules::default()
+    };
+    let threads = |_: &str, _: &str| BranchRules {
+        require_thread_resolution: true,
+        ..BranchRules::default()
+    };
+    assert_eq!(gate_ok(&pr, &approval), GATE_CLOSED);
+    pr.unresolved_threads = 1;
+    assert_eq!(gate_ok(&pr, &threads), GATE_CLOSED);
+    assert_eq!(gate_ok(&pr, &no_rules), GATE_OPEN);
 }
 
 #[test]
@@ -749,4 +785,19 @@ fn lane_id_matches_serde_form_for_every_lane() {
         let serde_form = serde_json::to_value(lane).unwrap();
         assert_eq!(serde_form.as_str().unwrap(), lane_id(lane));
     }
+}
+
+#[test]
+fn a_pr_first_seen_without_a_signal_notifies_its_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, bus) = (PrAttention::new(dir.path()), Bus::new());
+    let run = run_over(&store, &bus);
+    run.pass(&squad_of(own_pr(Vec::new())), &BTreeMap::new());
+
+    let mut pr = own_pr(Vec::new());
+    pr.review_decision = Some(ReviewDecision::ChangesRequested);
+    run.pass(&squad_of(pr), &BTreeMap::new());
+
+    assert_eq!(store.list(true).len(), 1);
+    assert_eq!(attention_events(&bus), 1);
 }

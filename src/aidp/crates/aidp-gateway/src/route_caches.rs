@@ -1,7 +1,7 @@
 //! The stale-while-revalidate caches of the slow read routes, held by the `App`.
 
-use crate::swr_cache::SwrCache;
 use aidp_core::settings::current;
+use aidp_gateway_base::swr_cache::SwrCache;
 use serde_json::Value;
 
 /// A status and a JSON body, as the memory routes answer.

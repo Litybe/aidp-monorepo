@@ -41,7 +41,7 @@ impl AgentsSettings {
     /// The configured folder name, or the default when it is a path or an option.
     pub fn embedding_model(&self) -> &str {
         let name = trimmed_or(&self.embedding_model, DEFAULT_EMBEDDING_MODEL);
-        if is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".." {
+        if is_folder_name(name) {
             name
         } else {
             DEFAULT_EMBEDDING_MODEL
@@ -57,8 +57,16 @@ impl AgentsSettings {
     }
 }
 
-fn is_model_name(name: &str) -> bool {
-    !name.starts_with('-') && !name.chars().any(char::is_whitespace)
+/// A model name that cannot be read as a command-line option or split into arguments.
+pub fn is_model_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.starts_with('-')
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A model name that is also one folder, not a path.
+pub fn is_folder_name(name: &str) -> bool {
+    is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
 impl Default for AgentsSettings {
@@ -72,3 +80,7 @@ impl Default for AgentsSettings {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/agents_settings_tests.rs"]
+mod tests;

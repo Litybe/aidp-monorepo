@@ -1,4 +1,4 @@
-use aidp_core::exec_plan::StageSpec;
+use aidp_core::models::stage_spec::StageSpec;
 use std::path::PathBuf;
 
 /// One session to run for a stage, a plan task or a shard.

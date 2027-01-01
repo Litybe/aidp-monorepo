@@ -1,4 +1,4 @@
-use crate::models::enums::RejectReason;
+use crate::RejectReason;
 use thiserror::Error;
 
 /// Typed failures of the flow crate. Parsing, evaluation and definition
@@ -10,7 +10,7 @@ pub enum FlowError {
     #[error("expression evaluation error: {0}")]
     Eval(String),
     #[error("flow definition error: {0}")]
-    Definition(String),
+    Definition(#[source] serde_yaml::Error),
     #[error("{detail}")]
     Rejected {
         reason: RejectReason,

@@ -4,18 +4,21 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use aidp_testkit::FakeGit;
+use aidp_testkit::fake_git::FakeGit;
 
 use crate::clock::SystemClock;
 use crate::cost::PriceTable;
 use crate::git::GitRunner;
 use crate::id::SystemIdGen;
-use crate::models::constants::settings_programs::PROGRAM_GIT;
+use crate::models::no_usage::NoUsage;
 use crate::models::run_state::RunPorts;
-use crate::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use crate::run::{init_with, RunState};
-use crate::usage_reader::NoUsage;
-use crate::vault::Vault;
+use crate::models::vault::Vault;
+use crate::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use crate::{models::run_state::RunState, run::init_with};
+use aidp_util::programs::GIT_PROGRAM as PROGRAM_GIT;
 
 const REFUSED: &str = "unit tests start no process";
 

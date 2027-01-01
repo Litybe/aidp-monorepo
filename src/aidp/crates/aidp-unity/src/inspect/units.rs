@@ -1,17 +1,35 @@
-use crate::UnityError;
+use super::{ProjectIndex, BUILTIN_GUIDS};
+use crate::assets::resolve_asset;
+use crate::error::UnityError;
 use regex::Regex;
 use serde_yaml::Value;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-pub(super) const ASSETS: &str = "Assets";
+pub(super) const CLASS_GAME_OBJECT: u32 = 1;
+pub(super) const CLASS_ANIMATION_CLIP: u32 = 74;
+pub(super) const CLASS_ANIMATOR_CONTROLLER: u32 = 91;
+pub(super) const CLASS_MONO_BEHAVIOUR: u32 = 114;
+pub(super) const CLASS_SPRITE_RENDERER: u32 = 212;
+pub(super) const CLASS_PREFAB_INSTANCE: u32 = 1001;
+/// Serialization bookkeeping of every Unity object, never shown as a field.
+pub(super) const INTERNAL_FIELDS: [&str; 8] = [
+    "m_ObjectHideFlags",
+    "m_CorrespondingSourceObject",
+    "m_PrefabInstance",
+    "m_PrefabAsset",
+    "m_GameObject",
+    "m_Script",
+    "m_EditorHideFlags",
+    "m_EditorClassIdentifier",
+];
 const MAX_YAML_BYTES: u64 = 64 * 1024 * 1024;
 
-static HEADER_RE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static HEADER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^--- !u!(\d+) &(-?\d+)( stripped)?[ \t]*\r?$")
         .unwrap_or_else(|_| unreachable!("static pattern"))
 });
-static GUID_QUOTE_RE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static GUID_QUOTE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"guid: ([0-9a-f]{32})").unwrap_or_else(|_| unreachable!("static pattern"))
 });
 
@@ -125,34 +143,22 @@ pub(super) fn flag(value: Option<&Value>, default: bool) -> bool {
     }
 }
 
+/// True when the script `guid` of a `MonoBehaviour` names no asset of the project, of the engine or of
+/// its packages.
+pub(super) fn script_is_missing(guid: &str, index: &ProjectIndex) -> bool {
+    index.find_guid(guid).is_none()
+        && !BUILTIN_GUIDS.contains(&guid)
+        && !index.external.contains(guid)
+}
+
 /// The regular file `rel` names under `project`, confined to `Assets/` and to the extension `ext`.
 pub(super) fn safe_asset(project: &Path, rel: &str, ext: &str) -> Result<PathBuf, UnityError> {
     let bad = || invalid("path", rel);
-    if rel.contains('\0') || rel.contains('\\') || rel.contains("..") {
-        return Err(bad());
-    }
-    let relative = Path::new(rel);
-    let mut parts = relative.components();
-    let under_assets = matches!(parts.next(), Some(Component::Normal(first)) if first == ASSETS);
-    if !under_assets
-        || !parts.all(|c| matches!(c, Component::Normal(_)))
-        || relative.components().count() < 2
-        || !rel.ends_with(ext)
-    {
-        return Err(bad());
-    }
-    let mut current = project.to_path_buf();
-    for part in relative.components() {
-        current.push(part);
-        let meta = std::fs::symlink_metadata(&current).map_err(|_| bad())?;
-        if meta.file_type().is_symlink() {
-            return Err(bad());
-        }
-    }
-    let assets = project.join(ASSETS).canonicalize().map_err(|_| bad())?;
-    let resolved = current.canonicalize().map_err(|_| bad())?;
+    let resolved = resolve_asset(project, rel)
+        .filter(|_| rel.ends_with(ext))
+        .ok_or_else(bad)?;
     let size = std::fs::metadata(&resolved).map_err(|_| bad())?.len();
-    if !resolved.starts_with(assets) || !resolved.is_file() || size > MAX_YAML_BYTES {
+    if size > MAX_YAML_BYTES {
         return Err(bad());
     }
     Ok(resolved)

@@ -1,0 +1,319 @@
+//! Handler decisions: foreign comments, lines outside the diff and own-PR verdicts never reach GitHub.
+
+use super::*;
+use crate::pr_drafts::PrDrafts;
+use crate::pr_viewed::PrViewed;
+use crate::squad_prs::{SquadFetcher, SquadPrsCache};
+use aidp_core::clock::FixedClock;
+use aidp_core::models::enums::diff_side::DiffSide;
+use aidp_core::process_runner::ProcessRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_flows::prs::PrStatusCache;
+use aidp_integrations::models::squad_prs::SquadPrs;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+
+const REPO: &str = "acme/svc";
+const NUMBER: u64 = 7;
+const COMMENT_ID: u64 = 42;
+const NOW: &str = "2026-01-01T00:00:00Z";
+const HEAD_SHA: &str = "abc123";
+const HEAD_REF: &str = "feat/x";
+const ME: &str = "alice";
+const OTHER: &str = "bob";
+const FILE_PATH: &str = "src/a.rs";
+const WRITE_METHOD_FLAG: &str = "-X";
+const COMMENT_AUTHOR_BODY: &str = r#"{"user":{"login":"bob"}}"#;
+const FILES_BODY: &str = r#"[{"filename":"src/a.rs","status":"modified","additions":1,"deletions":0,"patch":"@@ -1,2 +1,3 @@\n a\n+b\n c\n","sha":"blob1"}]"#;
+const REVIEW_REPLY: &str = r#"{"id":9,"state":"COMMENTED","html_url":"u"}"#;
+const DRAFT_ID: &str = "d1";
+const DRAFT_BODY: &str = "nit";
+const VALID_LINE: u32 = 2;
+const OUTSIDE_LINE: u32 = 99;
+
+fn replying(stdout: &str) -> ScriptedRunner {
+    ScriptedRunner::new().with_default_stdout(stdout)
+}
+
+/// Every call exits with code 1.
+fn failing() -> ScriptedRunner {
+    ScriptedRunner::new().fail("", "boom")
+}
+
+fn wrote(runner: &ScriptedRunner) -> bool {
+    runner
+        .argvs()
+        .iter()
+        .any(|args| args.iter().any(|arg| arg == WRITE_METHOD_FLAG))
+}
+
+struct NoFetch;
+
+impl SquadFetcher for NoFetch {
+    fn fetch(&self, _previous: Option<&SquadPrs>) -> Result<SquadPrs, String> {
+        Err(String::new())
+    }
+}
+
+struct Fixture {
+    cache: PrStatusCache,
+    bus: Bus,
+    squad: SquadPrsCache,
+    drafts: PrDrafts,
+    viewed: PrViewed,
+    _dir: tempfile::TempDir,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    Fixture {
+        cache: PrStatusCache::new(Box::new(FixedClock::from_rfc3339(NOW))),
+        bus: Bus::new(),
+        squad: SquadPrsCache::new(Box::new(FixedClock::from_rfc3339(NOW)), Box::new(NoFetch)),
+        drafts: PrDrafts::new(dir.path()),
+        viewed: PrViewed::new(dir.path()),
+        _dir: dir,
+    }
+}
+
+fn context<'a>(fixture: &'a Fixture, runner: &'a dyn ProcessRunner) -> PrDetailContext<'a> {
+    PrDetailContext {
+        cache: &fixture.cache,
+        bus: &fixture.bus,
+        squad: &fixture.squad,
+        drafts: &fixture.drafts,
+        viewed: &fixture.viewed,
+        runner,
+        workspace_root: None,
+        bot_authors: &[],
+    }
+}
+
+fn state(author: &str) -> PrWriteState {
+    PrWriteState {
+        head_sha: HEAD_SHA.to_string(),
+        head_ref: HEAD_REF.to_string(),
+        author: Some(author.to_string()),
+        viewer: Some(ME.to_string()),
+    }
+}
+
+fn draft(line: u32) -> ReviewDraft {
+    ReviewDraft {
+        id: DRAFT_ID.to_string(),
+        path: FILE_PATH.to_string(),
+        line,
+        side: DiffSide::Right,
+        start_line: None,
+        start_side: None,
+        body: DRAFT_BODY.to_string(),
+    }
+}
+
+fn comment_request() -> PrCommentRequest {
+    PrCommentRequest {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        body: DRAFT_BODY.to_string(),
+    }
+}
+
+fn review_request(event: ReviewEvent) -> PrReviewRequest {
+    PrReviewRequest {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        event,
+        body: String::new(),
+    }
+}
+
+fn status_of(result: Result<Value, PrRouteError>) -> u16 {
+    result.expect_err("an error reply").status()
+}
+
+#[test]
+fn editing_a_foreign_comment_is_forbidden_without_a_write() {
+    let fixture = fixture();
+    let runner = replying(COMMENT_AUTHOR_BODY);
+    let ctx = context(&fixture, &runner);
+    let result = comment_edit_with_state(
+        &ctx,
+        &state(OTHER),
+        CommentKind::Conversation,
+        COMMENT_ID,
+        comment_request(),
+    );
+    assert_eq!(status_of(result), ApiStatus::Forbidden.status());
+    assert!(!wrote(&runner));
+}
+
+#[test]
+fn deleting_a_foreign_comment_is_forbidden_without_a_write() {
+    let fixture = fixture();
+    let runner = replying(COMMENT_AUTHOR_BODY);
+    let ctx = context(&fixture, &runner);
+    let query = PrDetailQuery {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        path: None,
+        page: None,
+    };
+    let result =
+        comment_delete_with_state(&ctx, &state(OTHER), CommentKind::Review, COMMENT_ID, &query);
+    assert_eq!(status_of(result), ApiStatus::Forbidden.status());
+    assert!(!wrote(&runner));
+}
+
+#[test]
+fn inline_comment_outside_the_diff_is_rejected_before_any_write() {
+    let fixture = fixture();
+    let runner = replying(FILES_BODY);
+    let ctx = context(&fixture, &runner);
+    let request = PrReviewCommentRequest {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        path: FILE_PATH.to_string(),
+        line: OUTSIDE_LINE,
+        side: DiffSide::Right,
+        start_line: None,
+        start_side: None,
+        body: DRAFT_BODY.to_string(),
+    };
+    let result = review_comment_create_with_state(&ctx, &state(OTHER), request);
+    assert_eq!(status_of(result), ApiStatus::BadRequest.status());
+    assert!(!wrote(&runner));
+}
+
+#[test]
+fn approving_your_own_pull_request_is_a_conflict_with_the_own_pr_reason() {
+    let fixture = fixture();
+    let runner = replying(REVIEW_REPLY);
+    let ctx = context(&fixture, &runner);
+    let result = review_submit_with_state(&ctx, &state(ME), review_request(ReviewEvent::Approve));
+    let error = result.expect_err("an error reply");
+    assert_eq!(error.status(), ApiStatus::Conflict.status());
+    assert_eq!(error.reason, Some(PrRefusalReason::OwnPr));
+    assert_eq!(runner.calls().len(), 0);
+}
+
+#[test]
+fn a_failed_submit_keeps_the_drafts_and_publishes_nothing() {
+    let fixture = fixture();
+    fixture
+        .drafts
+        .put(REPO, NUMBER, vec![draft(VALID_LINE)])
+        .unwrap();
+    let files = failing();
+    let ctx = context(&fixture, &files);
+    let result =
+        review_submit_with_state(&ctx, &state(OTHER), review_request(ReviewEvent::Comment));
+    assert!(result.is_err());
+    assert_eq!(fixture.drafts.get(REPO, NUMBER).len(), 1);
+}
+
+#[test]
+fn a_review_lists_the_files_once_for_all_its_drafts() {
+    let fixture = fixture();
+    let other = ReviewDraft {
+        id: "d2".to_string(),
+        path: "src/b.rs".to_string(),
+        ..draft(VALID_LINE)
+    };
+    fixture
+        .drafts
+        .put(REPO, NUMBER, vec![other, draft(OUTSIDE_LINE)])
+        .unwrap();
+    let files = format!(
+        "{},{}",
+        FILES_BODY.trim_end_matches(']'),
+        FILES_BODY
+            .trim_start_matches('[')
+            .replace(FILE_PATH, "src/b.rs")
+    );
+    let runner = replying(&files);
+    let ctx = context(&fixture, &runner);
+
+    let result =
+        review_submit_with_state(&ctx, &state(OTHER), review_request(ReviewEvent::Comment));
+
+    assert_eq!(status_of(result), ApiStatus::BadRequest.status());
+    assert_eq!(runner.calls().len(), 1);
+}
+
+#[test]
+fn a_draft_outside_the_diff_blocks_the_submit() {
+    let fixture = fixture();
+    fixture
+        .drafts
+        .put(REPO, NUMBER, vec![draft(OUTSIDE_LINE)])
+        .unwrap();
+    let runner = replying(FILES_BODY);
+    let ctx = context(&fixture, &runner);
+    let result =
+        review_submit_with_state(&ctx, &state(OTHER), review_request(ReviewEvent::Comment));
+    assert_eq!(status_of(result), ApiStatus::BadRequest.status());
+    assert!(!wrote(&runner));
+    assert_eq!(fixture.drafts.get(REPO, NUMBER).len(), 1);
+}
+
+#[test]
+fn comment_ids_must_be_numeric() {
+    assert_eq!(parse_comment_id("42").ok(), Some(42));
+    for raw in ["state", "send", "", "4x2", "-1"] {
+        assert_eq!(
+            status_of(parse_comment_id(raw).map(Value::from)),
+            ApiStatus::BadRequest.status()
+        );
+    }
+}
+
+#[test]
+fn an_empty_comment_review_is_rejected() {
+    let fixture = fixture();
+    let runner = replying(REVIEW_REPLY);
+    let ctx = context(&fixture, &runner);
+    let result =
+        review_submit_with_state(&ctx, &state(OTHER), review_request(ReviewEvent::Comment));
+    assert_eq!(status_of(result), ApiStatus::BadRequest.status());
+    assert_eq!(runner.calls().len(), 0);
+}
+
+#[test]
+fn handle_diff_returns_structured_hunks_and_lines() {
+    let fixture = fixture();
+    let runner = replying(FILES_BODY);
+    let ctx = context(&fixture, &runner);
+    let query = PrDetailQuery {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        page: None,
+        path: None,
+    };
+    let value = handle_diff(&ctx, &query).expect("structured diff");
+    assert_eq!(value["repo"], REPO);
+    assert_eq!(value["number"], NUMBER);
+    assert_eq!(value["insertions"], 1);
+    let files = value["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], FILE_PATH);
+    assert_eq!(files[0]["hunks"][0]["lines"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn drafts_that_cannot_be_written_are_a_local_failure() {
+    let mut fixture = fixture();
+    let blocker = fixture._dir.path().join("blocker");
+    std::fs::write(&blocker, b"").unwrap();
+    fixture.drafts = PrDrafts::new(&blocker);
+    let runner = replying(FILES_BODY);
+    let ctx = context(&fixture, &runner);
+    let request = PrDraftsRequest {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        drafts: vec![draft(VALID_LINE)],
+    };
+    assert_eq!(
+        status_of(handle_drafts_put(&ctx, request)),
+        ApiStatus::Io.status()
+    );
+}

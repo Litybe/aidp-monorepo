@@ -84,20 +84,21 @@ pub fn parse(expr: &str) -> Result<Schedule, String> {
     parse_field(fields[1], 0, 23, &mut s.hour)?;
     s.dom_star = parse_field(fields[2], 1, 31, &mut s.dom)?;
     parse_field(fields[3], 1, 12, &mut s.month)?;
-    // dow: accept 7 as Sunday
-    let dow_spec = fields[4].replace('7', "0");
     let mut dow8 = [false; 8];
-    s.dow_star = parse_field(&dow_spec, 0, 6, &mut dow8)?;
+    s.dow_star = parse_field(fields[4], 0, 7, &mut dow8)?;
+    dow8[0] |= dow8[7];
     s.dow[..7].copy_from_slice(&dow8[..7]);
     Ok(s)
 }
 
 impl Schedule {
     pub fn matches(&self, t: &DateTime<Local>) -> bool {
-        if !self.minute[t.minute() as usize]
-            || !self.hour[t.hour() as usize]
-            || !self.month[t.month() as usize]
-        {
+        self.minute[t.minute() as usize] && self.matches_hour(t)
+    }
+
+    /// True when some minute of the hour of `t` may match.
+    fn matches_hour(&self, t: &DateTime<Local>) -> bool {
+        if !self.hour[t.hour() as usize] || !self.month[t.month() as usize] {
             return false;
         }
         let dom = self.dom[t.day() as usize];
@@ -112,48 +113,36 @@ impl Schedule {
 
     /// First matching minute strictly after `from` (searches up to one year ahead).
     pub fn next_after(&self, from: DateTime<Local>) -> Option<DateTime<Local>> {
-        let mut t = from.with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
-        for _ in 0..(366 * 24 * 60) {
-            if self.matches(&t) {
-                return Some(t);
+        self.search(from).0
+    }
+
+    /// The next match and how many instants were examined to find it.
+    fn search(&self, from: DateTime<Local>) -> (Option<DateTime<Local>>, usize) {
+        let Some(start) = from.with_second(0).and_then(|t| t.with_nanosecond(0)) else {
+            return (None, 0);
+        };
+        let mut t = start + Duration::minutes(1);
+        let end = t + Duration::minutes(366 * 24 * 60);
+        let mut examined = 0;
+        while t < end {
+            examined += 1;
+            let hour_matches = self.matches_hour(&t);
+            if hour_matches && self.minute[t.minute() as usize] {
+                return (Some(t), examined);
             }
-            t += Duration::minutes(1);
+            let mut next = t + Duration::minutes(1);
+            if !hour_matches {
+                let next_hour = t + Duration::minutes(i64::from(60 - t.minute()));
+                if next_hour.offset() == t.offset() {
+                    next = next_hour;
+                }
+            }
+            t = next;
         }
-        None
+        (None, examined)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    #[test]
-    fn weekday_morning() {
-        let s = parse("0 8 * * 1-5").unwrap();
-        let from = Local.with_ymd_and_hms(2026, 9, 4, 9, 0, 0).unwrap(); // Friday 09:00
-        let next = s.next_after(from).unwrap();
-        assert_eq!(
-            (
-                next.weekday().num_days_from_sunday(),
-                next.hour(),
-                next.minute()
-            ),
-            (1, 8, 0)
-        ); // Monday 08:00
-    }
-
-    #[test]
-    fn steps_and_lists() {
-        let s = parse("*/15 9,17 * * *").unwrap();
-        let from = Local.with_ymd_and_hms(2026, 9, 4, 9, 20, 0).unwrap();
-        let next = s.next_after(from).unwrap();
-        assert_eq!((next.hour(), next.minute()), (9, 30));
-    }
-
-    #[test]
-    fn rejects_garbage() {
-        assert!(parse("60 * * * *").is_err());
-        assert!(parse("* * *").is_err());
-    }
-}
+#[path = "../tests/unit/cron_tests.rs"]
+mod tests;

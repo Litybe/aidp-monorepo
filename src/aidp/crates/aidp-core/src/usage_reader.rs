@@ -3,8 +3,6 @@
 use crate::tokens::{AgentUsage, TokenUsage};
 use std::path::Path;
 
-pub use crate::models::no_usage::NoUsage;
-
 /// Reads the usage of the agents a run launched; the provider owns where and how its transcripts are kept.
 pub trait UsageReader: Send + Sync {
     /// The agents attributed to `run_id` in `workspace_root` whose transcripts were written since

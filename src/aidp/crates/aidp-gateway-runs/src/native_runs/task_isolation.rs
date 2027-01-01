@@ -4,20 +4,19 @@
 
 use super::scope_guard::is_exempt;
 use crate::models::constants::task_isolation::{
-    ADD_ARG, ALLOW_EMPTY_FLAG, ALL_FLAG, APPLY_ARG, AUTHOR_EMAIL_CONFIG, AUTHOR_NAME_CONFIG,
-    BASE_COMMIT_MESSAGE, BINARY_FLAG, CACHED_FLAG, CHECK_FLAG, COMMIT_ARG, CONFIG_FLAG,
-    DETACH_FLAG, DIFF_ARG, ERROR_PREFIX, EXCLUDE_STANDARD_FLAG, FORCE_FLAG, FULL_INDEX_FLAG,
-    GIT_PROGRAM, ISOLATION_DIR, LS_FILES_ARG, MESSAGE_FLAG, NO_AUTOCRLF_CONFIG, NO_SIGN_CONFIG,
-    NO_VERIFY_FLAG, OTHERS_FLAG, PATCH_EXTENSION, PATCH_FAILED_PREFIX, PATH_ERROR_SUFFIXES,
-    PATH_LINE_SEPARATOR, PRUNE_ARG, QUIET_FLAG, REMOVE_ARG, SHOW_TOPLEVEL_FLAG, STATE_PATCH_SUFFIX,
-    WORKTREE_ARG,
+    ISOLATION_DIR, NO_AUTOCRLF_CONFIG, PATCH_EXTENSION, PATH_ERROR_SUFFIXES, STATE_PATCH_SUFFIX,
 };
-use crate::models::constants::task_scope::{
-    HEAD_REF, NUL_SEPARATED_FLAG, NUL_SEPARATOR, REV_PARSE_ARG,
-};
+use crate::models::constants::task_scope::{NUL_SEPARATED_FLAG, NUL_SEPARATOR};
 use crate::models::enums::apply_verdict::ApplyVerdict;
 use crate::models::task_worktree::TaskWorktree;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::models::constants::git::{
+    ADD, BINARY_FLAG, CACHED_FLAG, CHECK_FLAG, CONFIG_FLAG, DETACH_FLAG, DIFF, FORCE_FLAG,
+    HEAD_REF, LS_FILES, MESSAGE_FLAG, NO_VERIFY_FLAG, PRUNE, QUIET_SHORT_FLAG, REV_PARSE,
+    SHOW_TOPLEVEL_FLAG, WORKTREE,
+};
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM;
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tracing::warn;
@@ -35,14 +34,11 @@ pub fn should_isolate(alone: bool, effective_parallel: usize) -> bool {
 /// The root of the checkout `ticket` belongs to: a patch names paths from that root, so `git apply`
 /// must run there. Falls back to `ticket` when git names no folder.
 fn checkout_root(ticket: &Path, runner: &dyn ProcessRunner) -> PathBuf {
-    output_of(
-        runner,
-        &git(ticket).args([REV_PARSE_ARG, SHOW_TOPLEVEL_FLAG]),
-    )
-    .ok()
-    .map(|stdout| PathBuf::from(String::from_utf8_lossy(&stdout).trim()))
-    .filter(|root| root.is_dir())
-    .unwrap_or_else(|| ticket.to_path_buf())
+    output_of(runner, &git(ticket).args([REV_PARSE, SHOW_TOPLEVEL_FLAG]))
+        .ok()
+        .map(|stdout| PathBuf::from(String::from_utf8_lossy(&stdout).trim()))
+        .filter(|root| root.is_dir())
+        .unwrap_or_else(|| ticket.to_path_buf())
 }
 
 /// Builds the isolated worktree of `task_id` from the current state of `ticket`: its HEAD plus
@@ -79,33 +75,22 @@ fn build(
     let target = path.to_string_lossy().into_owned();
     run_checked(
         runner,
-        &git(ticket).args([
-            WORKTREE_ARG,
-            ADD_ARG,
-            DETACH_FLAG,
-            target.as_str(),
-            HEAD_REF,
-        ]),
+        &git(ticket).args([WORKTREE, ADD, DETACH_FLAG, target.as_str(), HEAD_REF]),
     )?;
     let state = output_of(
         runner,
         &git(ticket).args([
             CONFIG_FLAG,
             NO_AUTOCRLF_CONFIG,
-            DIFF_ARG,
+            DIFF,
             HEAD_REF,
             BINARY_FLAG,
-            FULL_INDEX_FLAG,
+            "--full-index",
         ]),
     )?;
     let listing = output_of(
         runner,
-        &git(ticket).args([
-            LS_FILES_ARG,
-            OTHERS_FLAG,
-            EXCLUDE_STANDARD_FLAG,
-            NUL_SEPARATED_FLAG,
-        ]),
+        &git(ticket).args([LS_FILES, "-o", "--exclude-standard", NUL_SEPARATED_FLAG]),
     )?;
     let untracked: Vec<String> = String::from_utf8_lossy(&listing)
         .split(NUL_SEPARATOR)
@@ -124,7 +109,7 @@ fn build(
     if !state.is_empty() || !untracked.is_empty() {
         commit_base(runner, path)?;
     }
-    let head = output_of(runner, &git(path).args([REV_PARSE_ARG, HEAD_REF]))?;
+    let head = output_of(runner, &git(path).args([REV_PARSE, HEAD_REF]))?;
     Ok(TaskWorktree {
         path: path.to_path_buf(),
         base: String::from_utf8_lossy(&head).trim().to_string(),
@@ -149,7 +134,7 @@ fn carry_state(
         &git(path).args([
             CONFIG_FLAG,
             NO_AUTOCRLF_CONFIG,
-            APPLY_ARG,
+            "apply",
             patch.to_string_lossy().as_ref(),
         ]),
     );
@@ -161,23 +146,23 @@ fn carry_state(
 fn commit_base(runner: &dyn ProcessRunner, path: &Path) -> anyhow::Result<()> {
     run_checked(
         runner,
-        &git(path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD_ARG, ALL_FLAG]),
+        &git(path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD, "-A"]),
     )?;
     run_checked(
         runner,
         &git(path).args([
             CONFIG_FLAG,
-            AUTHOR_NAME_CONFIG,
+            "user.name=aidp",
             CONFIG_FLAG,
-            AUTHOR_EMAIL_CONFIG,
+            "user.email=aidp@localhost",
             CONFIG_FLAG,
-            NO_SIGN_CONFIG,
-            COMMIT_ARG,
+            "commit.gpgsign=false",
+            "commit",
             NO_VERIFY_FLAG,
-            ALLOW_EMPTY_FLAG,
-            QUIET_FLAG,
+            "--allow-empty",
+            QUIET_SHORT_FLAG,
             MESSAGE_FLAG,
-            BASE_COMMIT_MESSAGE,
+            "aidp: state of the ticket worktree when the task started",
         ]),
     )
 }
@@ -194,17 +179,17 @@ pub fn apply_back(
     let ticket = ticket.as_path();
     run_checked(
         runner,
-        &git(&tree.path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD_ARG, ALL_FLAG]),
+        &git(&tree.path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD, "-A"]),
     )?;
     let patch = output_of(
         runner,
         &git(&tree.path).args([
             CONFIG_FLAG,
             NO_AUTOCRLF_CONFIG,
-            DIFF_ARG,
+            DIFF,
             CACHED_FLAG,
             BINARY_FLAG,
-            FULL_INDEX_FLAG,
+            "--full-index",
             tree.base.as_str(),
         ]),
     )?;
@@ -215,7 +200,7 @@ pub fn apply_back(
     std::fs::write(&file, &patch)?;
     let target = file.to_string_lossy().into_owned();
     for check in [true, false] {
-        let mut spec = git(ticket).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, APPLY_ARG]);
+        let mut spec = git(ticket).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, "apply"]);
         if check {
             spec = spec.arg(CHECK_FLAG);
         }
@@ -236,12 +221,11 @@ pub fn apply_back(
 pub fn conflict_paths(stderr: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for line in stderr.lines() {
-        let Some(text) = line.trim().strip_prefix(ERROR_PREFIX) else {
+        let Some(text) = line.trim().strip_prefix("error: ") else {
             continue;
         };
-        let path = if let Some(rest) = text.strip_prefix(PATCH_FAILED_PREFIX) {
-            rest.rsplit_once(PATH_LINE_SEPARATOR)
-                .map_or(rest, |(path, _)| path)
+        let path = if let Some(rest) = text.strip_prefix("patch failed: ") {
+            rest.rsplit_once(':').map_or(rest, |(path, _)| path)
         } else if let Some(suffix) = PATH_ERROR_SUFFIXES
             .iter()
             .find(|suffix| text.ends_with(**suffix))
@@ -288,13 +272,17 @@ pub fn sweep(ticket: &Path, root: &Path, runner: &dyn ProcessRunner) {
 
 fn remove_tree(ticket: &Path, path: &Path, runner: &dyn ProcessRunner) {
     let target = path.to_string_lossy().into_owned();
-    let spec = git(ticket).args([WORKTREE_ARG, REMOVE_ARG, FORCE_FLAG, target.as_str()]);
+    let spec = git(ticket).args([WORKTREE, "remove", FORCE_FLAG, target.as_str()]);
     if let Err(error) = run_checked(runner, &spec) {
         warn!(path = %path.display(), %error, "could not remove the isolated task worktree");
     }
     if path.exists() {
         let delete = |dir: &Path| std::fs::remove_dir_all(dir);
-        let removed = crate::worktrees::remove_dir_with_retries(path, &std::thread::sleep, &delete);
+        let removed = aidp_gateway_sessions::worktrees::remove_dir_with_retries(
+            path,
+            &std::thread::sleep,
+            &delete,
+        );
         if let Err(error) = removed {
             warn!(path = %path.display(), %error, "could not delete the isolated task folder");
         }
@@ -302,7 +290,7 @@ fn remove_tree(ticket: &Path, path: &Path, runner: &dyn ProcessRunner) {
 }
 
 fn prune(ticket: &Path, runner: &dyn ProcessRunner) {
-    if let Err(error) = run_checked(runner, &git(ticket).args([WORKTREE_ARG, PRUNE_ARG])) {
+    if let Err(error) = run_checked(runner, &git(ticket).args([WORKTREE, PRUNE])) {
         warn!(%error, "could not prune the worktree list");
     }
 }
@@ -322,7 +310,8 @@ fn output_of(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<V
 }
 
 fn run_checked(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<()> {
-    output_of(runner, spec).map(|_| ())
+    aidp_core::git_retry::checked_retrying(runner, &std::thread::sleep, spec)?;
+    Ok(())
 }
 
 /// Releases the isolated tree when dropped: on success, failure, cancel and panic alike.
@@ -353,10 +342,7 @@ impl<'a> IsolatedTask<'a> {
 
 impl Drop for IsolatedTask<'_> {
     fn drop(&mut self) {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = lock(self.lock);
         release(self.ticket, &self.tree.path, self.runner);
     }
 }

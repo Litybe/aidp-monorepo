@@ -1,0 +1,8 @@
+# Production crates opt in with `#![cfg_attr(not(test), warn(clippy::disallowed_methods))]`.
+disallowed-methods = [
+    { path = "chrono::DateTime::to_rfc3339", reason = "write instants with aidp_util::time::iso_millis" },
+    { path = "chrono::DateTime::to_rfc3339_opts", reason = "write instants with aidp_util::time::iso_millis" },
+    { path = "std::sync::Mutex::lock", reason = "use aidp_util::sync::lock" },
+    { path = "std::sync::RwLock::read", reason = "use aidp_util::sync::read" },
+    { path = "std::sync::RwLock::write", reason = "use aidp_util::sync::write" },
+]

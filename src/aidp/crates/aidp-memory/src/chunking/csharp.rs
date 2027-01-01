@@ -4,14 +4,11 @@
 //! "members" chunks, and a doc comment or attribute stays with its member.
 
 use super::pack_lines;
+use crate::models::enums::chunk_kind::ChunkKind;
 use crate::models::raw_chunk::RawChunk;
 use regex::Regex;
 use std::sync::LazyLock;
 
-const KIND_METHOD: &str = "method";
-const KIND_TYPE: &str = "type";
-const KIND_MEMBERS: &str = "members";
-const KIND_TEXT: &str = "text";
 const MEMBERS_SUFFIX: &str = " (members)";
 const NAMESPACE_KEYWORD: &str = "namespace ";
 const QUALIFIER: char = '.';
@@ -86,14 +83,12 @@ pub fn chunk_csharp(source: &str, file_stem: &str) -> Vec<RawChunk> {
             aidp_core::settings::current().memory.code_max_chars(),
             0,
         ) {
-            parser.chunks.push(RawChunk {
-                title: file_stem.to_string(),
-                text: piece.text,
-                line_start: piece.line_start,
-                line_end: piece.line_end,
-                kind: KIND_TEXT,
-                symbol: None,
-            });
+            parser.chunks.push(RawChunk::from_piece(
+                piece,
+                file_stem,
+                ChunkKind::Text,
+                None,
+            ));
         }
     }
     parser.chunks
@@ -253,7 +248,7 @@ impl Parser<'_> {
             FrameKind::Method => {
                 let owner = self.owner_name();
                 let title = format!("{owner}{QUALIFIER}{}", frame.name);
-                self.emit_range(frame.start_line, number, &title, KIND_METHOD, &title);
+                self.emit_range(frame.start_line, number, &title, ChunkKind::Method, &title);
                 self.add_span(frame.start_line, number);
             }
             FrameKind::Type => {
@@ -277,7 +272,7 @@ impl Parser<'_> {
             if kind == FrameKind::Method {
                 let start = self.header_start.unwrap_or(number);
                 let title = format!("{}{QUALIFIER}{name}", self.owner_name());
-                self.emit_range(start, number, &title, KIND_METHOD, &title);
+                self.emit_range(start, number, &title, ChunkKind::Method, &title);
                 self.add_span(start, number);
             }
         }
@@ -302,14 +297,7 @@ impl Parser<'_> {
         }
     }
 
-    fn emit_range(
-        &mut self,
-        start: usize,
-        end: usize,
-        title: &str,
-        kind: &'static str,
-        symbol: &str,
-    ) {
+    fn emit_range(&mut self, start: usize, end: usize, title: &str, kind: ChunkKind, symbol: &str) {
         let end = end.min(self.lines.len());
         if start == 0 || start > end {
             return;
@@ -320,14 +308,8 @@ impl Parser<'_> {
             aidp_core::settings::current().memory.code_max_chars(),
             0,
         ) {
-            self.chunks.push(RawChunk {
-                title: title.to_string(),
-                text: piece.text,
-                line_start: piece.line_start,
-                line_end: piece.line_end,
-                kind,
-                symbol: Some(symbol.to_string()),
-            });
+            self.chunks
+                .push(RawChunk::from_piece(piece, title, kind, Some(symbol)));
         }
     }
 
@@ -355,9 +337,12 @@ impl Parser<'_> {
                         (start..=stop).all(|n| TRIVIAL_LINES.contains(&self.lines[n - 1].trim()));
                     if !trivial {
                         let (title, kind) = if first {
-                            (frame.name.clone(), KIND_TYPE)
+                            (frame.name.clone(), ChunkKind::Type)
                         } else {
-                            (format!("{}{MEMBERS_SUFFIX}", frame.name), KIND_MEMBERS)
+                            (
+                                format!("{}{MEMBERS_SUFFIX}", frame.name),
+                                ChunkKind::Members,
+                            )
                         };
                         self.emit_range(start, stop, &title, kind, &frame.name);
                         first = false;

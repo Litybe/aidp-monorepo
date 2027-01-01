@@ -59,7 +59,7 @@ fn a_normalised_path_never_carries_a_verbatim_prefix() {
         vault.path().join("not").join("there"),
     ] {
         let text = normalize(&path).display().to_string();
-        assert_eq!(crate::plain_path::plain_path_str(&text), text);
+        assert_eq!(aidp_util::paths::plain_path_str(&text), text);
     }
 }
 
@@ -82,4 +82,16 @@ fn only_an_isolated_database_skips_the_disk_sync() {
         (level(&throwaway), level(&durable)),
         (OFF_LEVEL, NORMAL_LEVEL)
     );
+}
+
+#[test]
+fn the_refused_default_database_is_a_typed_error() {
+    let vault = tempfile::tempdir().unwrap();
+    let error = resolve_for_vault(vault.path())
+        .err()
+        .expect("the fallback must be refused");
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(crate::state_error::StateError::DefaultStateForbidden)
+    ));
 }

@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const BROKEN_NOTE: &str = "not a ticket note";
 
@@ -27,7 +27,7 @@ fn an_import_given_up_is_named_in_a_check_with_the_retry_command() {
     std::fs::create_dir_all(&vault).unwrap();
     let _state = aidp_state::vault_binding::IsolatedState::bind(&vault).unwrap();
     assert!(import_given_up_check(&vault.display().to_string()).is_none());
-    let (database, _) = aidp_state::resolve_for_vault(&vault).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(&vault).unwrap();
     for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
         aidp_state::import_state::note_failure(&database, "flows:/vault", "disk full", &[])
             .unwrap();

@@ -1,6 +1,7 @@
 //! One writer per workspace; the lock is shared with session admission.
 
-use crate::worktrees::{worktree_path, Workspace, WorkspaceKind};
+use aidp_gateway_base::models::{enums::workspace_kind::WorkspaceKind, workspace::Workspace};
+use aidp_gateway_sessions::worktrees::worktree_path;
 use std::path::Path;
 
 /// Admission key of the worktree of ticket `key`, the same key sessions use.
@@ -13,6 +14,3 @@ pub fn workspace_key(vault: &Path, repo: &str, key: &str) -> String {
     }
     .key()
 }
-
-pub use crate::models::workspace_lock::WorkspaceLock;
-pub use crate::models::{LocalLock, SessionLock, WorkspaceGuard};

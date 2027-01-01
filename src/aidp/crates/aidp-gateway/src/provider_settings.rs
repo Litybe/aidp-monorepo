@@ -1,24 +1,18 @@
 //! `/api/settings/providers`: the providers and the routing matrix of `~/.aidp/config.json`, read
 //! and replaced as one document. A write reloads the running daemon, so no restart is needed.
 
-use crate::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::path_segments::api_segments;
 use std::net::IpAddr;
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
-use aidp_agents::{AgentError, ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
+use aidp_agents::{ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
 use serde_json::Value;
 use tiny_http::Method;
 
-use crate::bus::Bus;
+use crate::app_state::{shutdown_peer_allowed, App};
 use crate::health::{cached_provider_health, invalidate_provider_probe};
-use crate::http::{shutdown_peer_allowed, App};
-use crate::models::constants::provider_settings::{
-    DEFAULT_PREVIEW_ROLE, MASK, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
-    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
-};
-use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
-use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
 use crate::models::provider_env_from_view::ProviderEnvFromView;
 use crate::models::provider_env_view::ProviderEnvView;
 use crate::models::provider_health::ProviderHealth;
@@ -26,24 +20,33 @@ use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::provider_settings_view::ProviderSettingsView;
 use crate::models::provider_view::ProviderView;
 use crate::models::route_preview_request::RoutePreviewRequest;
-use crate::models::routing_status::RoutingStatus;
 use crate::models::routing_view::RoutingView;
-use crate::models::setting_issue::SettingIssue;
 use crate::models::settings_changed_event::SettingsChangedEvent;
-use crate::provider_config_file::{
-    config_file, load_document, require_config_file, write_document,
-};
 use crate::provider_settings_input::{
-    is_secret_name, prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
+    prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
 };
-use crate::sessions::SessionManager;
-use crate::sync::lock;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
+use aidp_gateway_base::models::constants::{
+    http_api::PROVIDERS_SEGMENT as SEGMENT_PROVIDERS,
+    provider_settings::{
+        DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP,
+        SESSION_PICKABLE, TIERS,
+    },
+};
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, provider_settings_failure::ProviderSettingsFailure,
+};
+use aidp_gateway_base::models::routing_status::RoutingStatus;
+use aidp_gateway_base::models::setting_issue::SettingIssue;
+use aidp_gateway_sessions::provider_config_file::{
+    config_file, load_document, lock_updates, require_config_file, write_document,
+};
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_util::redaction::is_secret_name;
 
 const UNKNOWN_PROVIDER: &str = "unknown provider";
-const INVALID_PREVIEW: &str = "invalid route preview body";
-const INVALID_CONFIG: &str = "config.json holds providers or routing the daemon refuses";
-
-static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 type Failure = ProviderSettingsFailure;
 
@@ -55,11 +58,8 @@ pub fn handle(
     body: &Value,
     peer: Option<IpAddr>,
 ) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, rest @ ..] = segments.as_slice() else {
         return None;
     };
@@ -69,7 +69,7 @@ pub fn handle(
         (Method::Put, []) => replace(&app.sessions, &app.bus, body, secrets_writable)
             .and_then(|config| render(app, &config, secrets_writable)),
         (Method::Post, [SEGMENT_ROUTE_PREVIEW]) => preview(app, body),
-        (Method::Delete, [id, SEGMENT_COOLDOWN]) => clear_cooldown(app, id, secrets_writable),
+        (Method::Delete, [id, "cooldown"]) => clear_cooldown(app, id, secrets_writable),
         (Method::Post, [id, SEGMENT_VOICE_SETUP]) => voice_setup(id, secrets_writable),
         _ => return None,
     };
@@ -95,7 +95,10 @@ fn stored_providers(document: &Value) -> Result<ProvidersConfig, Failure> {
     ProvidersConfig::from_config_json(document).map_err(|error| {
         Failure::Api(
             ApiStatus::Conflict,
-            format!("{INVALID_CONFIG}: {}", redact_quoted(&error.to_string())),
+            format!(
+                "config.json holds providers or routing the daemon refuses: {}",
+                redact_quoted(&error.to_string())
+            ),
         )
     })
 }
@@ -218,7 +221,7 @@ fn provider_view(
         version: probe.filter(|_| local).and_then(|row| row.version.clone()),
         cooldown_until,
         unavailable_reason: routing.and_then(|row| row.unavailable.clone()),
-        voice: crate::builtin_providers::provider_for(config, id)
+        voice: aidp_gateway_sessions::builtin_providers::provider_for(config, id)
             .and_then(|provider| provider.voice()),
     }
 }
@@ -253,12 +256,16 @@ pub fn replace(
     body: &Value,
     secrets_writable: bool,
 ) -> Result<ProvidersConfig, Failure> {
-    let request: ProviderSettingsRequest = serde_json::from_value(body.clone())
-        .map_err(|_| Failure::Invalid(vec![SettingIssue::new("", MESSAGE_BAD_SHAPE)]))?;
+    let request: ProviderSettingsRequest = serde_json::from_value(body.clone()).map_err(|_| {
+        Failure::Invalid(vec![SettingIssue::new(
+            "",
+            "the body is not a provider settings document",
+        )])
+    })?;
     refuse_remote_secrets(&request, secrets_writable)?;
     let file = require_config_file()?;
     let config = {
-        let _guard = lock(&WRITE_LOCK);
+        let _guard = lock_updates();
         let current = load_document(&file)?;
         let prepared = prepare(&request, &current)?;
         if !secrets_writable {
@@ -281,8 +288,12 @@ pub fn replace(
 }
 
 fn preview(app: &App, body: &Value) -> Result<Value, Failure> {
-    let request: RoutePreviewRequest = serde_json::from_value(body.clone())
-        .map_err(|_| Failure::Api(ApiStatus::BadRequest, INVALID_PREVIEW.to_string()))?;
+    let request: RoutePreviewRequest = serde_json::from_value(body.clone()).map_err(|_| {
+        Failure::Api(
+            ApiStatus::BadRequest,
+            "invalid route preview body".to_string(),
+        )
+    })?;
     let route = RouteRequest {
         role: request
             .role
@@ -317,12 +328,14 @@ pub fn voice_setup(id: &str, local: bool) -> Result<Value, Failure> {
             "{SECTION_PROVIDERS}.{id}.{SEGMENT_VOICE_SETUP}"
         )));
     }
-    let provider = crate::builtin_providers::provider_for(&stored_config()?, id)
+    let provider = aidp_gateway_sessions::builtin_providers::provider_for(&stored_config()?, id)
         .ok_or_else(|| Failure::Api(ApiStatus::NotFound, format!("{UNKNOWN_PROVIDER} `{id}`")))?;
     match provider.setup_voice() {
         Ok(report) => to_value(&report),
-        Err(AgentError::Config(message)) => Err(Failure::Api(ApiStatus::Conflict, message)),
-        Err(error) => Err(Failure::Api(ApiStatus::BadRequest, error.to_string())),
+        Err(error) => {
+            let api = ApiError::from(anyhow::Error::from(error));
+            Err(Failure::Api(api.status, api.message))
+        }
     }
 }
 

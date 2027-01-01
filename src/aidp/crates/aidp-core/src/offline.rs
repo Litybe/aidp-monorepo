@@ -2,9 +2,10 @@
 //! action runs, so a daemon started on a copy of a vault cannot touch the real repository.
 
 use crate::models::constants::offline::{
-    ANNOUNCEMENT, ENABLED_VALUES, GH_PROGRAM_STEM, GIT_OPTIONS_WITH_VALUE, GIT_PROGRAM_STEM,
-    NETWORK_GIT_VERBS, OFFLINE_ENV, REFUSAL,
+    ANNOUNCEMENT, GIT_OPTIONS_WITH_VALUE, NETWORK_GIT_VERBS, REFUSAL,
 };
+use aidp_util::env::OFFLINE_ENV;
+use aidp_util::programs::{GH_PROGRAM, GIT_PROGRAM};
 use std::ffi::OsStr;
 use std::sync::Once;
 
@@ -12,7 +13,7 @@ use std::sync::Once;
 pub fn is_enabled_value(value: Option<&OsStr>) -> bool {
     value
         .and_then(OsStr::to_str)
-        .is_some_and(|text| ENABLED_VALUES.contains(&text.trim().to_ascii_lowercase().as_str()))
+        .is_some_and(aidp_util::env::is_enabled)
 }
 
 /// True when the switch is on in this process.
@@ -32,14 +33,14 @@ pub fn ensure_online() -> anyhow::Result<()> {
 pub fn is_gh_program(program: &str) -> bool {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     let stem = name.split('.').next().unwrap_or(name);
-    stem.eq_ignore_ascii_case(GH_PROGRAM_STEM)
+    stem.eq_ignore_ascii_case(GH_PROGRAM)
 }
 
 /// True when `program` is `git` and its subcommand, found after the global options, talks to a remote.
 pub fn is_network_git(program: &str, args: &[String]) -> bool {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     let stem = name.split('.').next().unwrap_or(name);
-    stem.eq_ignore_ascii_case(GIT_PROGRAM_STEM)
+    stem.eq_ignore_ascii_case(GIT_PROGRAM)
         && git_verb(args).is_some_and(|verb| NETWORK_GIT_VERBS.contains(&verb))
 }
 

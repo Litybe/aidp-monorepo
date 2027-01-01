@@ -1,4 +1,4 @@
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::index_root::IndexRoot;
 
 /// What `Indexer::index` should do.

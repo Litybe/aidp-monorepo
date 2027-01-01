@@ -1,5 +1,9 @@
 //! SQL and JSON keys of the purge of the detail of old final daemon runs and of old legacy imports.
 
+use crate::models::constants::run_inputs::{
+    INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_ROUTE, INPUT_TARGET,
+};
+
 /// Final daemon runs ended before `?1` whose detail is not purged yet, oldest first; `runs_purgeable` serves it.
 pub const SELECT_PURGEABLE_RUNS: &str = "SELECT num, run_id, run_dir, data, native, (SELECT request FROM run_cold WHERE run = runs.num) FROM runs WHERE is_final = 1 AND detail_purged = 0 AND native IS NOT NULL AND status IN ('done', 'failed', 'cancelled') AND ended_at_ms > 0 AND ended_at_ms < ?1 ORDER BY ended_at_ms LIMIT ?2";
 /// Marks a run purged and bumps its revision and update instant so a cached copy refreshes.
@@ -40,8 +44,14 @@ pub const KEPT_REQUEST_KEYS: [&str; 7] = [
 /// Key of the inputs of a launch request.
 pub const REQUEST_INPUTS_KEY: &str = "inputs";
 /// Inputs a purged run keeps: the art route, the ticket fallbacks (`feature`, `jira_key`) and the pull request references.
-pub const KEPT_INPUT_KEYS: [&str; 6] =
-    ["route", "feature", "jira_key", "pr_number", "pr", "target"];
+pub const KEPT_INPUT_KEYS: [&str; 6] = [
+    INPUT_ROUTE,
+    INPUT_FEATURE,
+    INPUT_JIRA_KEY,
+    "pr_number",
+    "pr",
+    INPUT_TARGET,
+];
 /// Key marking a purged run in its daemon view.
 pub const VIEW_PURGED_KEY: &str = "detailPurged";
 /// Key of the stages of a stored `RunState`.

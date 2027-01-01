@@ -2,16 +2,20 @@
 //! reports, never by the model: what each bug changed, which test-infrastructure files the branch
 //! changed, how far it lags behind `main`, and the errors several tickets share.
 
-use crate::models::constants::doctor::{
-    BUG_COMMITS_MAX, CAUSE_WORD_MIN_CHARS, HARNESS_BASE, HARNESS_REMOTE, PARENT_BRANCH_PREFIX,
-    SAME_CAUSE_PERCENT, SHARED_PATTERNS_MAX, SHARED_PATTERN_MIN_TICKETS, SIGNATURE_MAX_CHARS,
-    SIGNATURE_MIN_CHARS, STAT_MAX_CHARS, SUSPECT_SIZE_PERCENT, TEST_INFRA_PATHS,
-};
+use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::{
     DoctorBugFix, DoctorFileChange, DoctorInfraFile, DoctorPrLag, DoctorSharedPattern,
 };
+use aidp_core::models::constants::git::ORIGIN_REMOTE as HARNESS_REMOTE;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_gateway_base::models::constants::doctor::{
+    BUG_COMMITS_MAX, CAUSE_WORD_MIN_CHARS, HARNESS_BASE, SAME_CAUSE_PERCENT, SHARED_PATTERNS_MAX,
+    SHARED_PATTERN_MIN_TICKETS, SIGNATURE_MAX_CHARS, SIGNATURE_MIN_CHARS, STAT_MAX_CHARS,
+    SUSPECT_SIZE_PERCENT, TEST_INFRA_PATHS,
+};
+use aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX as PARENT_BRANCH_PREFIX;
+use aidp_integrations::pr::{wire_name, PrStatus};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,8 +32,6 @@ const HEX_ID_MIN_CHARS: usize = 8;
 const TOKEN_EDGES: [char; 10] = ['.', ',', ';', ':', '\'', '"', '(', ')', '[', ']'];
 const MERGE_CLEAN_CODE: i32 = 0;
 const MERGE_CONFLICT_CODE: i32 = 1;
-pub const STATUS_ADDED: &str = "A";
-const STATUS_DELETED: &str = "D";
 const BINARY_COUNT: &str = "-";
 const NO_ERROR_FRAGMENTS: [&str; 3] = ["0 error", "no error", "errors: 0"];
 const ERROR_WORDS: [&str; 2] = ["error", "exception"];
@@ -43,7 +45,6 @@ const EXIT_ONE_FRAGMENTS: [&str; 7] = [
     "exit status 1",
     "exit=1",
 ];
-const FIDELITY_KEY: &str = "fidelity_exit_1";
 const KNOWN_SIGNATURES: [(&str, &str); 2] = [
     ("no_player_in_scene", "no player in the scene"),
     (
@@ -98,9 +99,9 @@ pub fn base_of(git: &Git<'_>) -> Option<String> {
     tip_of(git, HARNESS_BASE)
 }
 
-/// Brings the remote refs of `main` and of `branch` up to date; the working tree is not touched.
-pub fn fetch(git: &Git<'_>, branch: &str) {
-    let _ = git.run(&["fetch", HARNESS_REMOTE, HARNESS_BASE, branch]);
+/// Brings the remote ref of `branch` up to date; the working tree is not touched.
+pub fn fetch(git: &Git<'_>, branch: &str) -> Result<(), String> {
+    git.run(&["fetch", HARNESS_REMOTE, branch]).map(drop)
 }
 
 fn leading_key(text: &str) -> Option<String> {
@@ -232,11 +233,12 @@ pub fn infra_changes(git: &Git<'_>, base: &str, tip: &str) -> Vec<DoctorInfraFil
     listing
         .lines()
         .filter_map(|line| {
-            let (status, path) = line.split_once('\t')?;
-            let before_bytes = (status != STATUS_ADDED)
+            let (letter, path) = line.split_once('\t')?;
+            let status = FileChangeStatus::from_label(letter)?;
+            let before_bytes = (status != FileChangeStatus::Added)
                 .then(|| size_at(git, &merge_base, path))
                 .flatten();
-            let after_bytes = (status != STATUS_DELETED)
+            let after_bytes = (status != FileChangeStatus::Deleted)
                 .then(|| size_at(git, tip, path))
                 .flatten();
             let shrunk = match (before_bytes, after_bytes) {
@@ -245,10 +247,10 @@ pub fn infra_changes(git: &Git<'_>, base: &str, tip: &str) -> Vec<DoctorInfraFil
             };
             Some(DoctorInfraFile {
                 path: path.to_string(),
-                status: status.to_string(),
+                status,
                 before_bytes,
                 after_bytes,
-                suspect: status == STATUS_DELETED || shrunk,
+                suspect: status == FileChangeStatus::Deleted || shrunk,
             })
         })
         .collect()
@@ -260,7 +262,7 @@ pub fn pr_lag(
     branch: &str,
     base: &str,
     tip: &str,
-    pr_status: Option<&Value>,
+    pr_status: Option<&PrStatus>,
 ) -> DoctorPrLag {
     let behind_by = git
         .run(&["rev-list", "--count", &format!("{tip}..{base}")])
@@ -289,9 +291,7 @@ pub fn pr_lag(
         behind_by,
         mergeable,
         conflicts,
-        pr_mergeable: pr_status
-            .and_then(|status| status.get("mergeable"))
-            .cloned(),
+        pr_mergeable: pr_status.map(|status| Value::String(wire_name(status.mergeable))),
         unavailable: None,
     }
 }
@@ -338,6 +338,15 @@ pub fn normalize_line(line: &str) -> String {
     aidp_util::text::head(&words.join(" "), SIGNATURE_MAX_CHARS).to_string()
 }
 
+/// A "no error" fragment that is not the tail of a larger count, as "0 error" is in "10 errors".
+fn reports_no_error(lower: &str) -> bool {
+    NO_ERROR_FRAGMENTS.iter().any(|fragment| {
+        lower
+            .match_indices(fragment)
+            .any(|(at, _)| !lower[..at].ends_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
 /// The error signatures of `text`, one entry per key: the known ones by name, then every line
 /// that names an error or an exception, normalized.
 pub fn signatures(text: &str) -> Vec<(String, String)> {
@@ -355,12 +364,8 @@ pub fn signatures(text: &str) -> Vec<(String, String)> {
         let key = if let Some(key) = known {
             key
         } else if fidelity {
-            FIDELITY_KEY.to_string()
-        } else if ERROR_WORDS.iter().any(|word| lower.contains(word))
-            && !NO_ERROR_FRAGMENTS
-                .iter()
-                .any(|fragment| lower.contains(fragment))
-        {
+            "fidelity_exit_1".to_string()
+        } else if ERROR_WORDS.iter().any(|word| lower.contains(word)) && !reports_no_error(&lower) {
             normalize_line(line)
         } else {
             continue;
@@ -443,9 +448,17 @@ pub struct Gathered {
 
 /// Fetches `main` and the branch of `ticket`, then reads what its bugs changed, which
 /// test-infrastructure files it changed, and how far it lags behind `main`.
-pub fn gather(git: &Git<'_>, ticket: &str, pr_status: Option<&Value>) -> Result<Gathered, String> {
+pub fn gather(
+    git: &Git<'_>,
+    ticket: &str,
+    pr_status: Option<&PrStatus>,
+) -> Result<Gathered, String> {
     let branch = parent_branch(ticket);
-    fetch(git, &branch);
+    for name in [HARNESS_BASE, &branch] {
+        if let Err(error) = fetch(git, name) {
+            tracing::warn!(branch = name, %error, "evidence read from refs that were not fetched");
+        }
+    }
     let tip = tip_of(git, &branch).ok_or_else(|| format!("branch `{branch}` is unknown"))?;
     let base = base_of(git).ok_or_else(|| format!("`{HARNESS_BASE}` is unknown"))?;
     Ok(Gathered {

@@ -105,7 +105,7 @@ and `docs/adr/loc-39-cli-flag-contract.md`.
 | `aidp doctor` | Health-check the install (binary, templates, hooks, schemas, **vault**). Its `aidp_on_path` check verifies that the first `aidp` on PATH is the running, up-to-date release binary. Exits 6 on a failed check. Its `providers` check verifies each configured agent provider's binary is present and answers `--version` (`docs/providers.md`). | status |
 
 Vault maintenance (not part of a run): `aidp vault init --vault <path>` creates the skeleton, creates
-`.obsidian/` if missing, and pins the path in `~/.aidp/config.json`. Run, ticket and flow state lives in
+`.obsidian/` if missing, and pins the path in `~/.aidp/config.json` (a config that is not a JSON object is refused and left as is). Run, ticket and flow state lives in
 the state database, not in notes of the vault, so there is nothing to regenerate per run;
 `aidp vault archive-legacy` moves the old state files and generated notes out of the vault (dry run unless `--apply`).
 
@@ -155,7 +155,7 @@ comments split into points: `##` to `####` headings, else top-level items; code 
 excluded) and `aidp gh pr-review-threads --all` (adds `comments[]`, `lastBy`, `addressed`
 `direct|indirect|no` as advisory only, `waitingOnReviewer`, `startLine`), `aidp gh pr-detail|pr-files|pr-file-diff`
 (read a PR in full), `aidp gh comment-create|comment-edit|comment-delete|review-comment-create|review-comment-edit|review-comment-delete|review-submit`
-and `aidp gh run-rerun --failed` (PR write actions), `aidp gh pr-ready|pr-update-branch|pr-merge|thread-reply|thread-resolve`
+(PR write actions), `aidp gh pr-ready|pr-update-branch|pr-merge|thread-reply|thread-resolve`
 and `pr-create --draft` (PR actions, `docs/gateway-api.md` "PR actions — Lot 13a").
 `pr-create` takes exactly one of `--body <text>` or `--body-file <path|->` (`-` reads stdin).
 `aidp gh pr-checks [pr] --watch [--timeout-minutes 90] [--poll-seconds 20]` waits until no check is pending,
@@ -620,7 +620,7 @@ give one to every input a run might have to ask about. Referenced in stages as `
 | `inputs` | object | Templated map fed to the sub-agent, e.g. `{ context: "{{ stages.discover.outputs.context }}" }`. |
 | `outputs` | string[] \| object[] | Declared artifact filenames the sub-agent must produce in its stage dir. |
 | `with` | object | Stage-mode params, e.g. planner `{ mode: feature }` (§8). |
-| `when` | string\|bool | Conditional execution. Expression over `inputs`/`stages`/`settings`. Supports `in`, `==`, `not`/`and`/`or`, `> < >= <=`, `default()`. |
+| `when` | string\|bool | Conditional execution. Expression over `inputs`/`stages`/`settings`. Supports `in`, `==`, `not`/`and`/`or`, `> < >= <=`, `default()`. A v7 Workflow script evaluates a `when:` that reads `stages.` only on a `loop` container; on any other stage it is ignored (the stage runs) and `aidp workflow emit` warns. |
 | `gate` | string\|bool\|object | Human approval point. `true`, or an expression (e.g. `"{{ inputs.track == 'deep' }}"`). Compiles to an `awaiting_gate` return (§6). |
 | `scope` | object | Write permissions for `executor` stages (§10). `{ mode: production\|tests\|stage_dir_only\|repo_wide\|custom, allowed/denied/... }`. |
 | `knowledge` | bool \| `service`\|`feature`\|`all` | **v7 only.** Write this stage's artefacts to the per-project knowledge base `<vault>/Knowledge/<repo>/` instead of the run folder, and tell the agent to update the existing notes in place. Picks the **layer**: `service` = the transverse notes at the base root (architecture, events, data, domain, operations) — what the service *is*; `feature` = `Knowledge/<repo>/Features/<slug>.md`, **one note per business feature** — how a business capability actually works, the granularity an agent implementing a ticket needs; `all` (and the legacy `true`) = both. A `feature` stage's `stage_dir` is `Features/` itself, so `scope: stage_dir_only` keeps it out of the transverse notes, and `aidp` injects the note contract plus the **pre-computed** create-or-update decision (§10.1). That output becomes an input every later research/planning stage reads first. |
@@ -821,7 +821,8 @@ with accents folded and stopwords dropped. The verdict is `update` (≥ 0.78, wi
 `ambiguous` (≥ 0.42, with the candidates to read), `create` (with the exact path to write, named
 after the feature and never after a ticket), or `supersede` — the best-matching note is itself
 superseded, so its score is capped at `0.50` (still a candidate, never an update target) and the
-target is the note named by that note's `superseded_by`. Every `knowledge: feature` stage receives that verdict
+target is the end of that note's `superseded_by` chain. A new note whose file name is already taken
+gets a `-v2`, `-v3`... suffix, and at equal score a current note wins over a superseded one. Every `knowledge: feature` stage receives that verdict
 **already computed** in its prompt, derived from the run's own `feature` input (and, when the
 template declares them, its ticket keys and topic) — so the agent is told the filename rather than choosing it.
 
@@ -955,7 +956,8 @@ Every sub-agent returns this object:
 > `max_stage_retries` never retries a skills failure either. A plan task is held only to the skills its `skills_by_kind` left in its prompt. Upstream,
 > `aidp validate` exits 1 on any declared skill `skills::resolve` cannot find (`skills`, every
 > `skills_by` bucket, every `skills_by_kind` list), naming the stage and the skill; with no skill root
-> at all (a hermetic HOME, a CI runner) it only warns.
+> at all (a hermetic HOME, a CI runner) it only warns. With `--inputs`, each key the pipeline does not
+> declare is listed in the `warnings` of the result.
 
 > **Native autonomy:** in an autonomous native run, a reply may carry `assumptions[]` (choice, reason,
 > rejected alternative, optional `question_id` and `question` for auto-answered questions) and, when a
@@ -1064,7 +1066,7 @@ not this allowlist; do not describe `strict` as preventing an out-of-scope write
 
 ### 10.0 Flow-owned tickets
 
-`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through the flow its route names in `routing.yaml` (`docs/flows.md`). There is no default flow: a ticket naming none is skipped as `no-flow`, and a manual start names it (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`, else `400`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead.
+`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through the flow its route names in `routing.yaml` (`docs/flows.md`). There is no default flow: a ticket naming none is skipped as `no-flow`, and a manual start names it (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`, else `400`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead. In `session` mode, a GitHub project whose pull request check fails before a launch is skipped as `pr-check-failed` (error in `detail`, ticket left `todo`, retried at the next tick).
 
 ### 10.2 Logging and stderr
 

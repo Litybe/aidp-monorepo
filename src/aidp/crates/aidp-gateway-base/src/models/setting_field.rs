@@ -1,4 +1,4 @@
-use crate::models::enums::FieldKind;
+use crate::models::enums::field_kind::FieldKind;
 
 /// One editable leaf of `config.yaml`: its key path and how it is validated.
 #[derive(Debug, Clone, Copy)]

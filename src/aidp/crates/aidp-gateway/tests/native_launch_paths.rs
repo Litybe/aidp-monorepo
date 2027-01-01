@@ -1,6 +1,7 @@
 //! Every daemon launch path creates a native run; the workflow engine stays a session.
 
 use crate::native_runs::fake_provider;
+use aidp_util::names::TEMPLATES_DIR;
 #[path = "common_native/mcp_recording_provider.rs"]
 mod mcp_recording_provider;
 use mcp_recording_provider::McpRecordingProvider;
@@ -8,32 +9,41 @@ use mcp_recording_provider::McpRecordingProvider;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::automations::AutomationEngine;
-use aidp_gateway::bus::Bus;
 use aidp_gateway::dispatcher::Dispatcher;
-use aidp_gateway::flows::registry::{
-    AlwaysAllow, ManagerSessions, SessionPort, SessionStart, SessionState,
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::{budget_guard::AlwaysAllow, enums::session_state::SessionState};
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_base::models::{local_lock::LocalLock, project_ref::ProjectRef};
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_flows::models::PipelineLaunch;
+use aidp_gateway_flows::{
+    flows::registry::{ManagerSessions, SessionPort},
+    models::enums::SessionStart,
 };
-use aidp_gateway::launcher::RunLauncher;
-use aidp_gateway::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
-use aidp_gateway::models::enums::agent_executor::AgentExecutor;
-use aidp_gateway::models::launched_run::LaunchedRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::{LocalLock, PipelineLaunch, ProjectRef};
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
-use aidp_gateway::worktrees::worktree_path;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_gateway_sessions::worktrees::worktree_path;
 use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
-use aidp_testkit::{EnvGuard, FakeGit, HeldAgentRunner, TempWorkspace};
-use aidp_tickets::lifecycle::{self, PrState};
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::{
+    env_guard::EnvGuard, fake_git::FakeGit, held_agent_runner::HeldAgentRunner,
+    temp_workspace::TempWorkspace,
+};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_tickets::{lifecycle, models::enums::pr_state::PrState};
 use fake_provider::{Behaviour, ScriptedProvider, PROVIDER_ID};
 use serde_json::{json, Value};
 
@@ -43,7 +53,6 @@ const MCP_SECRET: &str = "runtime-only-private-value";
 
 const TEMPLATE_SOURCE: &str = include_str!("fixtures/autonomy/launch_paths.yaml");
 const TEMPLATE_ID: &str = "native-autonomous";
-const TEMPLATES_DIR: &str = "templates";
 const TEMPLATE_EXTENSION: &str = "yaml";
 const VAULT_ENV: &str = "AIDP_VAULT";
 const HOME_ENV: &str = "HOME";
@@ -75,7 +84,6 @@ const OUTPUT_RUN_ID: &str = "runId";
 const OUTPUT_RUN_DIR: &str = "runDir";
 const SESSION_STATE_DONE: &str = "done";
 const SETTLE: Duration = Duration::from_secs(45);
-const POLL: Duration = Duration::from_millis(20);
 const RUN_POLL: Duration = Duration::from_millis(10);
 const STUB_SLEEP_SECONDS: u32 = 30;
 
@@ -96,7 +104,7 @@ struct Stack {
 
 /// The canonical form of an existing directory, so two spellings of one path compare equal.
 fn same_dir(path: &Path) -> PathBuf {
-    aidp_state::plain_path(&std::fs::canonicalize(path).expect("the directory exists"))
+    aidp_util::paths::plain_path(&std::fs::canonicalize(path).expect("the directory exists"))
 }
 
 /// A stub `claude` that stays alive without doing anything.
@@ -132,6 +140,11 @@ fn write_providers_config(home: &Path, config: &ProvidersConfig) {
 
 /// The in-process daemon: sessions, native manager and launcher over a fake provider.
 fn build_stack(tag: &str) -> Stack {
+    build_stack_behaving(tag, Behaviour::ok())
+}
+
+/// [`build_stack`] whose sessions all play `behaviour`.
+fn build_stack_behaving(tag: &str, behaviour: Behaviour) -> Stack {
     let root = TempWorkspace::new(tag);
     let vault = root.child("vault");
     let home = root.child("home");
@@ -174,7 +187,8 @@ fn build_stack(tag: &str) -> Stack {
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(workspace.to_str().unwrap());
     let bus = Arc::new(Bus::new());
-    let provider = McpRecordingProvider::new(ScriptedProvider::new(None, |_| Behaviour::ok()));
+    let provider =
+        McpRecordingProvider::new(ScriptedProvider::new(None, move |_| behaviour.clone()));
     let runner: Arc<dyn ProcessRunner> = Arc::new(HeldAgentRunner::new(FakeGit::clone(&git)));
     let config = ProvidersConfig {
         default: Some(PROVIDER_ID.to_string()),
@@ -271,15 +285,6 @@ fn native_run_id(launched: LaunchedRun) -> String {
         LaunchedRun::Session(launch) => {
             panic!("expected a native run, got session {}", launch.id())
         }
-    }
-}
-
-/// Polls `condition` until it holds or the settle deadline passes.
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SETTLE;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
     }
 }
 
@@ -393,6 +398,44 @@ fn ticket_start_creates_a_native_run_and_follows_the_pull_request_to_done() {
 }
 
 #[test]
+fn a_live_native_run_of_the_dispatcher_holds_a_slot() {
+    let stack = build_stack_behaving("launch-paths-slots", Behaviour::hang());
+    seed_ticket(&stack.vault, &stack.project_name);
+    let dispatcher = stack.dispatcher();
+    dispatcher.tick_local("test");
+    let run_id = stored_ticket(&stack.vault)
+        .autopilot
+        .run_id
+        .expect("the run id is recorded");
+
+    dispatcher.tick_local("again");
+
+    let state = dispatcher.state_json();
+    assert_eq!(state["slots"]["used"], json!(1), "{state}");
+    assert_eq!(state["running"][0]["sessionId"], json!(run_id));
+    assert_eq!(state["running"][0]["project"], json!(stack.project_name));
+    stack.launcher.native().cancel(&run_id).unwrap();
+}
+
+#[test]
+fn a_run_that_ended_before_a_restart_is_not_swept_as_an_orphan() {
+    let stack = build_stack("launch-paths-restart");
+    seed_ticket(&stack.vault, &stack.project_name);
+    stack.dispatcher().tick_local("test");
+    let run_id = stored_ticket(&stack.vault)
+        .autopilot
+        .run_id
+        .expect("the run id is recorded");
+    assert_eq!(stack.finish(&run_id).status, RunStatus::Done);
+
+    stack.dispatcher().tick("restart");
+
+    let ticket = stored_ticket(&stack.vault);
+    assert_eq!(ticket.status, Status::Blocked);
+    assert_eq!(ticket.autopilot.blocked_reason.as_deref(), Some("no-pr"));
+}
+
+#[test]
 fn automation_trigger_creates_an_autonomous_native_run() {
     let stack = build_stack("launch-paths-automation");
     let engine = stack.automations();
@@ -421,6 +464,67 @@ fn automation_trigger_creates_an_autonomous_native_run() {
 }
 
 #[test]
+fn the_automation_run_of_a_native_run_is_closed_when_the_run_ends() {
+    let stack = build_stack("launch-paths-automation-end");
+    let engine = stack.automations();
+    let shutdown = Arc::new(Shutdown::new());
+    engine.start_threads(shutdown.clone());
+    let automation = engine
+        .upsert(json!({
+            "name": AUTOMATION_NAME,
+            "trigger": { "kind": "webhook" },
+            "action": {
+                "kind": "launch",
+                "projectId": stack.project_id,
+                "templateId": TEMPLATE_ID,
+                "inputs": { FEATURE_INPUT: FEATURE_VALUE },
+                "autonomous": true
+            }
+        }))
+        .unwrap();
+
+    let run = engine.handle_webhook(&automation.id, json!({})).unwrap();
+
+    assert_eq!(run.status, "started");
+    stack.finish(&run.session_id.expect("the native run id is recorded"));
+    wait_until("the automation run to close", SETTLE, || {
+        engine.list_runs(Some(&automation.id), 1)[0].status == "done"
+    });
+    shutdown.set();
+}
+
+#[test]
+fn a_native_run_that_ended_while_the_daemon_was_stopped_is_closed_at_restart() {
+    let stack = build_stack("launch-paths-automation-restart");
+    let stopped = stack.automations();
+    let automation = stopped
+        .upsert(json!({
+            "name": AUTOMATION_NAME,
+            "trigger": { "kind": "webhook" },
+            "action": {
+                "kind": "launch",
+                "projectId": stack.project_id,
+                "templateId": TEMPLATE_ID,
+                "inputs": { FEATURE_INPUT: FEATURE_VALUE },
+                "autonomous": true
+            }
+        }))
+        .unwrap();
+    let run = stopped
+        .run_automation(&automation.id, "test", json!({}))
+        .unwrap();
+    assert_eq!(run.status, "started");
+    stack.finish(&run.session_id.expect("the native run id is recorded"));
+
+    let restarted = stack.automations();
+
+    assert_eq!(
+        restarted.list_runs(Some(&automation.id), 1)[0].status,
+        "done"
+    );
+}
+
+#[test]
 fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
     let stack = build_stack("launch-paths-flow");
     stack
@@ -428,7 +532,7 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         .mcp_configurations()
         .upsert(
             MCP_CONFIGURATION_ID.to_string(),
-            aidp_agents::McpConfiguration {
+            aidp_agents::models::mcp_configuration::McpConfiguration {
                 servers: Vec::new(),
                 environment: BTreeMap::from([(
                     MCP_ENVIRONMENT_KEY.to_string(),
@@ -453,11 +557,13 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         ticket_key: FLOW_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: None,
+            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            mcp_servers: None,
+            denied_shell_commands: Vec::new(),
+            denied_mcp_tools: BTreeMap::new(),
+        },
         step: FLOW_STEP.to_string(),
         template: TEMPLATE_ID.to_string(),
         project: ProjectRef {
@@ -482,11 +588,13 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
     };
 
     let mut ended = None;
-    wait_until("the flow step to end", || match port.state(&run_id) {
-        SessionState::Running => false,
-        other => {
-            ended = Some(other);
-            true
+    wait_until("the flow step to end", SETTLE, || {
+        match port.state(&run_id) {
+            SessionState::Running => false,
+            other => {
+                ended = Some(other);
+                true
+            }
         }
     });
     let Some(SessionState::Ended {
@@ -496,11 +604,11 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
     else {
         panic!("the flow step must end");
     };
-    assert_eq!(run_status, SESSION_STATE_DONE);
+    assert_eq!(run_status.as_str(), SESSION_STATE_DONE);
     assert_eq!(outputs[OUTPUT_RUN_ID], json!(run_id));
     let view = stack.finish(&run_id);
     assert_eq!(
-        view.request.mcp_config_id.as_deref(),
+        view.request.limits.mcp_config_id.as_deref(),
         Some(MCP_CONFIGURATION_ID)
     );
     let snapshots = stack.mcp_provider.configurations();

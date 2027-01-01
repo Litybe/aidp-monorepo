@@ -1,13 +1,8 @@
 use super::*;
+use aidp_testkit::write_file::write_file;
 use serde_json::json;
 
 const SECRET: &str = "s3cr3tValue0123456789abcdef";
-
-fn write(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
 
 fn server<'a>(tools: &'a AgentTools, name: &str) -> &'a AgentMcpServer {
     tools.mcp_servers.iter().find(|s| s.name == name).unwrap()
@@ -43,36 +38,36 @@ fn servers_are_merged_by_name_with_one_state_per_agent_and_no_secret() {
     let local = tempfile::tempdir().unwrap();
     let shared =
         json!({"command": "run", "args": ["--token", SECRET, "${DEFINED}"], "env": {"A": SECRET}});
-    write(
+    write_file(
         home.path(),
         ".claude.json",
-        &json!({"mcpServers": {"shared": shared}}).to_string(),
+        json!({"mcpServers": {"shared": shared}}).to_string(),
     );
-    write(
+    write_file(
         cwd.path(),
         ".mcp.json",
-        &json!({"mcpServers": {"pending": {"command": "a"}, "approved": {"command": "b"}}})
+        json!({"mcpServers": {"pending": {"command": "a"}, "approved": {"command": "b"}}})
             .to_string(),
     );
-    write(
+    write_file(
         cwd.path(),
         ".claude/settings.local.json",
         r#"{"enabledMcpjsonServers":["approved"]}"#,
     );
-    write(
+    write_file(
         local.path(),
         "hermes/config.yaml",
         "mcp_servers:\n  shared:\n    command: run\n    env:\n      A: ${MISSING}\n  off:\n    command: x\n    enabled: false\n",
     );
-    write(
+    write_file(
         local.path(),
         "hermes/cache/mcp_schema_cache.json",
         r#"{"shared":{"tools":[{"name":"one"},{"name":"two"}]}}"#,
     );
-    write(
+    write_file(
         home.path(),
         ".gemini/config/mcp_config.json",
-        &json!({"mcpServers": {"web": {"serverUrl": format!("https://host.test/sse/{SECRET}?t=1"), "headers": {"Authorization": SECRET}}}}).to_string(),
+        json!({"mcpServers": {"web": {"serverUrl": format!("https://host.test/sse/{SECRET}?t=1"), "headers": {"Authorization": SECRET}}}}).to_string(),
     );
     let tools = collect_in(cwd.path(), home.path(), local.path());
     let shared = server(&tools, "shared");
@@ -172,29 +167,29 @@ fn skills_and_commands_name_the_agents_that_see_them() {
     let home = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
     let manifest = "---\nname: shared\ndescription: both\n---\n";
-    write(home.path(), ".claude/skills/shared/SKILL.md", manifest);
-    write(home.path(), ".gemini/skills/shared/SKILL.md", manifest);
-    write(
+    write_file(home.path(), ".claude/skills/shared/SKILL.md", manifest);
+    write_file(home.path(), ".gemini/skills/shared/SKILL.md", manifest);
+    write_file(
         local.path(),
         "hermes/skills/category/deep/SKILL.md",
         "no frontmatter",
     );
-    write(
+    write_file(
         local.path(),
         "hermes/skills/category/muted/SKILL.md",
         "no frontmatter",
     );
-    write(
+    write_file(
         local.path(),
         "hermes/skills/.archive/old/SKILL.md",
         "no frontmatter",
     );
-    write(
+    write_file(
         local.path(),
         "hermes/config.yaml",
         "skills:\n  external_dirs:\n    - ~/.claude/skills\n  disabled:\n    - muted\n",
     );
-    write(
+    write_file(
         cwd.path(),
         ".claude/commands/team/review.md",
         "---\ndescription: Review\n---\n",
@@ -224,8 +219,8 @@ fn skills_and_commands_name_the_agents_that_see_them() {
 fn unreadable_sources_are_left_out() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    write(cwd.path(), ".mcp.json", "not json");
-    write(home.path(), "hermes/config.yaml", ": : :");
+    write_file(cwd.path(), ".mcp.json", "not json");
+    write_file(home.path(), "hermes/config.yaml", ": : :");
     let tools = collect_in(cwd.path(), home.path(), home.path());
     assert_eq!(tools.mcp_servers.len(), 1);
 }

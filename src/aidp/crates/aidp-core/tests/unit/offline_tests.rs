@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::offline::OFFLINE_ENV;
+use aidp_util::env::OFFLINE_ENV;
 use std::ffi::OsString;
 
 #[test]
@@ -39,13 +39,13 @@ fn gh_is_recognised_by_its_file_stem() {
 fn the_real_runner_refuses_gh_and_only_gh_while_the_switch_is_on() {
     use crate::models::process::ProcessSpec;
     use crate::process_runner::{OsProcessRunner, ProcessRunner};
-    let _offline = aidp_testkit::EnvGuard::set(OFFLINE_ENV, "1");
+    let _offline = aidp_testkit::env_guard::EnvGuard::set(OFFLINE_ENV, "1");
     let refused = OsProcessRunner
         .output(&ProcessSpec::new("gh").args(vec!["api".to_string(), "user".to_string()]))
         .unwrap_err();
     assert!(refused.to_string().contains(OFFLINE_ENV), "{refused}");
     assert!(ensure_online().is_err());
-    let _online = aidp_testkit::EnvGuard::unset(OFFLINE_ENV);
+    let _online = aidp_testkit::env_guard::EnvGuard::unset(OFFLINE_ENV);
     assert!(ensure_online().is_ok());
 }
 
@@ -53,8 +53,8 @@ fn the_real_runner_refuses_gh_and_only_gh_while_the_switch_is_on() {
 fn the_real_runner_refuses_git_push_fetch_and_pull_while_the_switch_is_on() {
     use crate::models::process::ProcessSpec;
     use crate::process_runner::{refuse_gh_when_offline, OsProcessRunner, ProcessRunner};
-    let _offline = aidp_testkit::EnvGuard::set(OFFLINE_ENV, "1");
-    let scratch = aidp_testkit::TempWorkspace::new("offline-git");
+    let _offline = aidp_testkit::env_guard::EnvGuard::set(OFFLINE_ENV, "1");
+    let scratch = aidp_testkit::temp_workspace::TempWorkspace::new("offline-git");
     for verb in ["push", "fetch", "pull"] {
         let mut spec = ProcessSpec::new("git").args(vec![verb.to_string()]);
         spec.cwd = Some(scratch.path().to_path_buf());

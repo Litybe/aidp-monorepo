@@ -1,11 +1,12 @@
-//! Log line classification, filtering and syntax colouring (always on the dark terminal bg).
+//! Log line classification and syntax colouring (always on the dark terminal bg).
+use crate::theme::DARK;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId};
 
-pub const ERR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x7a);
-pub const WARN: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x7d);
-pub const MUTED: Color32 = Color32::from_rgb(0xb0, 0xa4, 0x8c);
-pub const SOFT: Color32 = Color32::from_rgb(0xd7, 0xcc, 0xb6);
+pub const ERR: Color32 = DARK.err;
+pub const WARN: Color32 = DARK.code_k;
+pub const MUTED: Color32 = DARK.ink_muted;
+pub const SOFT: Color32 = DARK.ink_soft;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Level {
@@ -48,11 +49,6 @@ pub fn classify(line: &str) -> Level {
     level
 }
 
-/// Case-insensitive substring filter; an empty filter keeps everything.
-pub fn matches(line: &str, filter: &str) -> bool {
-    filter.is_empty() || line.to_lowercase().contains(&filter.to_lowercase())
-}
-
 pub fn layout(line: &str, font: &FontId) -> LayoutJob {
     let n = prefix_len(line);
     let body = match classify(line) {
@@ -84,12 +80,9 @@ mod tests {
     }
 
     #[test]
-    fn prefix_and_filter() {
+    fn the_prefix_is_a_tag_or_a_time() {
         assert_eq!(prefix_len("[a b] x"), 5);
         assert_eq!(prefix_len("12:00:01 x"), 8);
         assert_eq!(prefix_len("x [a]"), 0);
-        assert!(matches("[Daemon] Hello", "daemon"));
-        assert!(matches("abc", ""));
-        assert!(!matches("abc", "z"));
     }
 }

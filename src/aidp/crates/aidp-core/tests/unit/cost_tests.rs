@@ -1,5 +1,5 @@
 use super::{parse_prices, PricesOrigin, EMBEDDED_PRICES_JSON};
-use crate::models::constants::cost::MODEL_PRICES_ENV;
+use aidp_util::env::MODEL_PRICES_ENV;
 use std::path::PathBuf;
 
 const INVALID_PRICES_JSON: &str = include_str!("../fixtures/prices/invalid-prices.json");

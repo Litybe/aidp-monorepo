@@ -52,7 +52,8 @@ fn run_state_mode_round_trips_and_defaults_to_none() {
     let mut state = fixture_state();
     let json = serde_json::to_string(&state).unwrap();
     assert!(!json.contains("\"mode\""));
-    state.mode = Some("native".into());
+    state.mode = Some(crate::models::enums::run_mode::RunMode::Native);
     let restored: RunState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
-    assert_eq!(restored.mode.as_deref(), Some("native"));
+    let mode = restored.mode.as_ref().map(|mode| mode.as_str());
+    assert_eq!(mode, Some("native"));
 }

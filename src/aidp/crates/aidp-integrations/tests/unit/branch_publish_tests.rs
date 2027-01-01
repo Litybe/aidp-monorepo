@@ -1,6 +1,10 @@
 use super::*;
-use aidp_core::DomainError;
-use aidp_testkit::TempWorkspace;
+use aidp_core::domain_error::DomainError;
+use aidp_core::process_runner::SpawnedChild;
+use aidp_testkit::exit_status::exit_status;
+use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_testkit::{recording_writer::RecordingWriter, temp_workspace::TempWorkspace};
+use aidp_util::programs::GH_PROGRAM;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
@@ -71,6 +75,7 @@ struct FakeTools {
     git: Mutex<HashMap<String, Answer>>,
     graphql: Mutex<VecDeque<Answer>>,
     calls: Mutex<Vec<String>>,
+    inputs: Mutex<Vec<RecordingWriter>>,
     bodies: Mutex<Vec<Value>>,
 }
 
@@ -89,6 +94,15 @@ impl FakeTools {
         self.calls.lock().unwrap().clone()
     }
 
+    /// What each spawned process was given on stdin.
+    fn inputs(&self) -> Vec<String> {
+        let inputs = self.inputs.lock().unwrap();
+        inputs
+            .iter()
+            .map(|input| String::from_utf8(input.0.lock().unwrap().clone()).unwrap())
+            .collect()
+    }
+
     fn bodies(&self) -> Vec<Value> {
         self.bodies.lock().unwrap().clone()
     }
@@ -98,25 +112,9 @@ impl FakeTools {
     }
 }
 
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code << 8)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
-    }
-}
-
 impl ProcessRunner for FakeTools {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        let line = std::iter::once(spec.program.clone())
-            .chain(spec.args.iter().cloned())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let line = command_line(spec);
         self.calls.lock().unwrap().push(line.clone());
         let answer = if spec.program == GH_PROGRAM {
             let body_path = spec.args.last().expect("gh gets a body file");
@@ -137,12 +135,26 @@ impl ProcessRunner for FakeTools {
         })
     }
 
-    fn spawn(
-        &self,
-        _spec: &ProcessSpec,
-    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
-        Err(std::io::Error::other("publishing never spawns"))
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        let line = command_line(spec);
+        self.calls.lock().unwrap().push(line.clone());
+        let answer = self.git.lock().unwrap().get(&line).cloned();
+        let answer = answer.unwrap_or_else(|| Answer::failed(GIT_ERROR_EXIT));
+        let child = ScriptedChild {
+            stdout: answer.stdout,
+            exit_code: answer.code,
+            ..ScriptedChild::default()
+        };
+        self.inputs.lock().unwrap().push(child.stdin.clone());
+        Ok(Box::new(child))
     }
+}
+
+fn command_line(spec: &ProcessSpec) -> String {
+    std::iter::once(spec.program.clone())
+        .chain(spec.args.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn git_line(args: &[&str]) -> String {
@@ -152,12 +164,18 @@ fn git_line(args: &[&str]) -> String {
         .join(" ")
 }
 
-fn object(path: &str) -> String {
-    format!("{HEAD}{OBJECT_SEPARATOR}{path}")
+/// The `cat-file --batch-check` line of a blob of `content`.
+fn checked(content: &str) -> String {
+    format!("{NEW_SHA} blob {}\n", content.len())
+}
+
+/// The `cat-file --batch` record of a blob of `content`.
+fn blob(content: &str) -> String {
+    format!("{}{content}\n", checked(content))
 }
 
 fn remote_ref(branch: &str) -> String {
-    format!("{REMOTE_REF_PREFIX}{branch}")
+    format!("{ORIGIN_REF_PREFIX}{branch}")
 }
 
 fn diff_args(base: &str) -> Vec<&str> {
@@ -166,44 +184,79 @@ fn diff_args(base: &str) -> Vec<&str> {
         LITERAL_PATHS,
         DIFF,
         NO_RENAMES_FLAG,
-        NAME_STATUS_FLAG,
+        RAW_FLAG,
+        NO_ABBREV_FLAG,
         NUL_FLAG,
         base,
-        HEAD,
+        HEAD_REF,
     ]
+}
+
+const FILE_MODE: &str = "100644";
+const NO_MODE: &str = "000000";
+const NEW_SHA: &str = "2222222";
+
+fn raw_record(mode: &str, status: &str, path: &str) -> String {
+    format!(":{FILE_MODE} {mode} 1111111 {NEW_SHA} {status}\0{path}\0")
 }
 
 fn listing(records: &[(&str, &str)]) -> String {
     records
         .iter()
-        .flat_map(|(status, path)| [*status, *path])
-        .map(|token| format!("{token}\0"))
+        .map(|(status, path)| {
+            let mode = match *path {
+                SUBMODULE_PATH => GITLINK_MODE,
+                _ if *status == DELETED_STATUS_TEXT => NO_MODE,
+                _ => FILE_MODE,
+            };
+            raw_record(mode, status, path)
+        })
         .collect()
+}
+
+/// A file git cannot size fails the publish instead of leaving it out of the commit.
+#[test]
+fn a_file_git_cannot_read_fails_the_publish() {
+    let tools = on_branch(BRANCH)
+        .with_git(
+            &[MERGE_BASE, HEAD_REF, &remote_ref(DEFAULT_BRANCH)],
+            Answer::ok(BASE_OID),
+        )
+        .with_git(
+            &diff_args(BASE_OID),
+            Answer::ok(&listing(&[(MODIFIED_STATUS, CHANGED_PATH)])),
+        )
+        .with_git(
+            &[CAT_FILE, BATCH_CHECK_FLAG],
+            Answer::ok(&format!("{NEW_SHA} missing\n")),
+        );
+
+    let error = publish_with(&tools, Some(BRANCH)).unwrap_err();
+
+    assert!(error.to_string().contains(CHANGED_PATH), "{error}");
+    assert_eq!(tools.bodies().len(), 1);
 }
 
 /// A worktree on `branch`, its origin on GitHub with `master` as default branch.
 fn on_branch(branch: &str) -> FakeTools {
     FakeTools::default()
         .with_git(
-            &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD],
+            &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD_REF],
             Answer::ok(&format!("{branch}\n")),
         )
         .with_git(
             &[CONFIG, GET_FLAG, ORIGIN_URL_KEY],
             Answer::ok(ORIGIN_HTTPS),
         )
-        .with_git(&[FETCH, ORIGIN, PRUNE_FLAG], Answer::ok(""))
+        .with_git(&[FETCH, ORIGIN_REMOTE, PRUNE_FLAG], Answer::ok(""))
         .with_graphql(REPOSITORY_REPLY)
 }
 
 /// A first publish: the branch is absent on GitHub and `HEAD` changes, adds and deletes files.
 fn first_publish() -> FakeTools {
-    let changed = object(CHANGED_PATH);
-    let added = object(ADDED_PATH);
-    let submodule = object(SUBMODULE_PATH);
     let default_ref = remote_ref(DEFAULT_BRANCH);
     on_branch(BRANCH)
-        .with_git(&[MERGE_BASE, HEAD, &default_ref], Answer::ok(BASE_OID))
+        .with_git(&[MERGE_BASE, HEAD_REF, &default_ref], Answer::ok(BASE_OID))
         .with_git(
             &diff_args(BASE_OID),
             Answer::ok(&listing(&[
@@ -214,33 +267,26 @@ fn first_publish() -> FakeTools {
             ])),
         )
         .with_git(
-            &[CAT_FILE, SIZE_FLAG, &changed],
-            Answer::ok(&CHANGED_CONTENT.len().to_string()),
-        )
-        .with_git(&[CAT_FILE, BLOB, &changed], Answer::ok(CHANGED_CONTENT))
-        .with_git(
-            &[CAT_FILE, SIZE_FLAG, &added],
-            Answer::ok(&ADDED_CONTENT.len().to_string()),
-        )
-        .with_git(&[CAT_FILE, BLOB, &added], Answer::ok(ADDED_CONTENT))
-        .with_git(
-            &[CAT_FILE, SIZE_FLAG, &submodule],
-            Answer::failed(GIT_ERROR_EXIT),
+            &[CAT_FILE, BATCH_CHECK_FLAG],
+            Answer::ok(&(checked(CHANGED_CONTENT) + &checked(ADDED_CONTENT))),
         )
         .with_git(
-            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD],
+            &[CAT_FILE, BATCH_FLAG],
+            Answer::ok(&(blob(CHANGED_CONTENT) + &blob(ADDED_CONTENT))),
+        )
+        .with_git(
+            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF],
             Answer::ok(&format!("{HEADLINE}\n\n{BODY}\n")),
         )
         .with_graphql(REF_REPLY)
         .with_graphql(COMMIT_REPLY)
-        .with_git(&[FETCH, ORIGIN, BRANCH], Answer::ok(""))
+        .with_git(&[FETCH, ORIGIN_REMOTE, BRANCH], Answer::ok(""))
         .with_git(&[RESET, SOFT_FLAG, SIGNED_OID], Answer::ok(""))
 }
 
 /// A publish onto a branch GitHub has: `REMOTE_OID` is its head and an ancestor of `HEAD`.
 fn existing_branch_publish() -> FakeTools {
     let branch_ref = remote_ref(BRANCH);
-    let changed = object(CHANGED_PATH);
     on_branch(BRANCH)
         .with_git(
             &[REV_PARSE, VERIFY_FLAG, QUIET_FLAG, &branch_ref],
@@ -251,16 +297,16 @@ fn existing_branch_publish() -> FakeTools {
             Answer::ok(&listing(&[(MODIFIED_STATUS, CHANGED_PATH)])),
         )
         .with_git(
-            &[CAT_FILE, SIZE_FLAG, &changed],
-            Answer::ok(&CHANGED_CONTENT.len().to_string()),
+            &[CAT_FILE, BATCH_CHECK_FLAG],
+            Answer::ok(&checked(CHANGED_CONTENT)),
         )
-        .with_git(&[CAT_FILE, BLOB, &changed], Answer::ok(CHANGED_CONTENT))
+        .with_git(&[CAT_FILE, BATCH_FLAG], Answer::ok(&blob(CHANGED_CONTENT)))
         .with_git(
-            &[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD],
+            &[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD_REF],
             Answer::ok(""),
         )
         .with_git(
-            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD],
+            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF],
             Answer::ok(&format!(
                 "{HEADLINE}
 
@@ -269,7 +315,7 @@ fn existing_branch_publish() -> FakeTools {
             )),
         )
         .with_graphql(COMMIT_REPLY)
-        .with_git(&[FETCH, ORIGIN, BRANCH], Answer::ok(""))
+        .with_git(&[FETCH, ORIGIN_REMOTE, BRANCH], Answer::ok(""))
         .with_git(&[RESET, SOFT_FLAG, SIGNED_OID], Answer::ok(""))
 }
 
@@ -314,18 +360,24 @@ fn every_github_origin_form_names_the_owner_and_the_repository() {
     assert_eq!(expected.name_with_owner(), format!("{OWNER}/{NAME}"));
 }
 
-/// A NUL-separated listing reads as status and path pairs, paths with spaces kept whole.
+/// A NUL-separated listing reads as mode, status and path, paths with spaces kept whole.
 #[test]
-fn name_status_listing_reads_as_status_and_path_pairs() {
+fn raw_listing_reads_as_mode_status_and_path() {
     let text = listing(&[
         (MODIFIED_STATUS, SPACED_PATH),
         (DELETED_STATUS_TEXT, DELETED_PATH),
     ]);
+    let entry = |mode: &str, status: &str, path: &str| DiffEntry {
+        new_mode: mode.to_string(),
+        new_sha: NEW_SHA.to_string(),
+        status: status.to_string(),
+        path: path.to_string(),
+    };
     assert_eq!(
-        name_status_entries(text.as_bytes()),
+        raw_entries(text.as_bytes()).unwrap(),
         vec![
-            (MODIFIED_STATUS.to_string(), SPACED_PATH.to_string()),
-            (DELETED_STATUS_TEXT.to_string(), DELETED_PATH.to_string()),
+            entry(FILE_MODE, MODIFIED_STATUS, SPACED_PATH),
+            entry(NO_MODE, DELETED_STATUS_TEXT, DELETED_PATH),
         ]
     );
 }
@@ -376,11 +428,14 @@ fn a_first_publish_creates_the_branch_then_one_signed_commit() {
     assert_eq!(
         tail,
         vec![
-            git_line(&[FETCH, ORIGIN, BRANCH]),
+            git_line(&[FETCH, ORIGIN_REMOTE, BRANCH]),
             git_line(&[RESET, SOFT_FLAG, SIGNED_OID]),
         ]
     );
-    assert!(!tools.called(&[CAT_FILE, BLOB, &object(SUBMODULE_PATH)]));
+    let reads = calls.iter().filter(|line| line.contains(CAT_FILE)).count();
+    assert_eq!(reads, 2, "{calls:?}");
+    let both_files = format!("{NEW_SHA}\n{NEW_SHA}\n");
+    assert_eq!(tools.inputs(), [both_files.clone(), both_files]);
 }
 
 /// A publish onto an existing remote branch skips createRef, expects the remote head and resets onto the returned sha.
@@ -398,7 +453,7 @@ fn a_publish_onto_an_existing_branch_commits_on_the_remote_head() {
             changed: true,
         }
     );
-    assert!(tools.called(&[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD]));
+    assert!(tools.called(&[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD_REF]));
     let bodies = tools.bodies();
     assert_eq!(bodies.len(), 2);
     let input = &bodies[1]["variables"]["input"];
@@ -431,7 +486,7 @@ fn the_worktree_lands_on_the_sha_github_returned() {
 fn a_new_branch_with_nothing_to_publish_is_a_negative_verdict() {
     let tools = on_branch(BRANCH)
         .with_git(
-            &[MERGE_BASE, HEAD, &remote_ref(DEFAULT_BRANCH)],
+            &[MERGE_BASE, HEAD_REF, &remote_ref(DEFAULT_BRANCH)],
             Answer::ok(BASE_OID),
         )
         .with_git(&diff_args(BASE_OID), Answer::ok(""));
@@ -453,7 +508,7 @@ fn the_default_branch_is_refused() {
 
     assert!(is_conflict(&error), "{error}");
     assert!(error.to_string().contains(DEFAULT_BRANCH_REFUSED));
-    assert!(!tools.called(&[FETCH, ORIGIN, PRUNE_FLAG]));
+    assert!(!tools.called(&[FETCH, ORIGIN_REMOTE, PRUNE_FLAG]));
     assert_eq!(tools.bodies().len(), 1);
 }
 
@@ -500,15 +555,14 @@ fn nothing_to_publish_repeats_without_creating_a_commit() {
     let repeated = publish_with(&tools, Some(BRANCH)).unwrap();
     assert_eq!(repeated, report);
     assert_eq!(tools.bodies().len(), 2);
-    assert!(!tools.called(&[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD]));
-    assert!(!tools.called(&[FETCH, ORIGIN, BRANCH]));
+    assert!(!tools.called(&[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF]));
+    assert!(!tools.called(&[FETCH, ORIGIN_REMOTE, BRANCH]));
 }
 
 /// Commits pushed by someone else since the worktree last synced are never overwritten.
 #[test]
 fn a_remote_branch_ahead_of_the_worktree_is_refused() {
     let branch_ref = remote_ref(BRANCH);
-    let changed = object(CHANGED_PATH);
     let tools = on_branch(BRANCH)
         .with_git(
             &[REV_PARSE, VERIFY_FLAG, QUIET_FLAG, &branch_ref],
@@ -519,10 +573,10 @@ fn a_remote_branch_ahead_of_the_worktree_is_refused() {
             Answer::ok(&listing(&[(MODIFIED_STATUS, CHANGED_PATH)])),
         )
         .with_git(
-            &[CAT_FILE, SIZE_FLAG, &changed],
-            Answer::ok(&CHANGED_CONTENT.len().to_string()),
+            &[CAT_FILE, BATCH_CHECK_FLAG],
+            Answer::ok(&checked(CHANGED_CONTENT)),
         )
-        .with_git(&[CAT_FILE, BLOB, &changed], Answer::ok(CHANGED_CONTENT));
+        .with_git(&[CAT_FILE, BATCH_FLAG], Answer::ok(&blob(CHANGED_CONTENT)));
 
     let error = publish_with(&tools, Some(BRANCH)).unwrap_err();
 
@@ -534,23 +588,25 @@ fn a_remote_branch_ahead_of_the_worktree_is_refused() {
 /// A file over the per-file ceiling stops the publish before its content is read.
 #[test]
 fn an_oversized_file_is_refused_before_it_is_read() {
-    let changed = object(CHANGED_PATH);
     let tools = on_branch(BRANCH)
         .with_git(
-            &[MERGE_BASE, HEAD, &remote_ref(DEFAULT_BRANCH)],
+            &[MERGE_BASE, HEAD_REF, &remote_ref(DEFAULT_BRANCH)],
             Answer::ok(BASE_OID),
         )
         .with_git(
             &diff_args(BASE_OID),
             Answer::ok(&listing(&[(MODIFIED_STATUS, CHANGED_PATH)])),
         )
-        .with_git(&[CAT_FILE, SIZE_FLAG, &changed], Answer::ok(OVERSIZED));
+        .with_git(
+            &[CAT_FILE, BATCH_CHECK_FLAG],
+            Answer::ok(&format!("{NEW_SHA} blob {OVERSIZED}\n")),
+        );
 
     let error = publish_with(&tools, Some(BRANCH)).unwrap_err();
 
     assert!(is_conflict(&error), "{error}");
     assert!(error.to_string().contains(FILE_TOO_LARGE));
-    assert!(!tools.called(&[CAT_FILE, BLOB, &changed]));
+    assert!(!tools.called(&[CAT_FILE, BATCH_FLAG]));
 }
 
 /// A GraphQL error reply is an upstream failure, so the flow may retry the publish.

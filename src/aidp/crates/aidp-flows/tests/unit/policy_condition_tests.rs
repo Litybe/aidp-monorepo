@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::constants::ai_reviewer::DEFAULT_DIFF_CHECK;
-use crate::models::enums::FileChange;
+use crate::models::enums::{Fact, FileChange, ListFact, NumberFact};
 use crate::models::{AiReviewer, ChangedFile, FileCounts};
 
 const AUTHOR: &str = "ana-acme";
@@ -176,4 +176,32 @@ fn the_diff_check_of_the_reviewer_is_ordered() {
     };
     let condition = parse_condition("gamma/diff <= same_intent").expect("parses");
     assert_eq!(scope.answer(&condition), ConditionAnswer::True);
+}
+
+#[test]
+fn a_number_fact_compared_to_a_non_number_is_refused_at_parse() {
+    assert!(parse_condition("pr/diff_lines > 5oo").is_err());
+    assert!(parse_condition("pr/diff_lines > 500").is_ok());
+    assert!(parse_condition("rule/files_changed = pr/files_changed").is_ok());
+}
+
+#[test]
+fn a_fact_is_resolved_once_at_parse() {
+    let cases = [
+        ("pr/diff_lines > 1", Fact::Number(NumberFact::PrDiffLines)),
+        ("ANY pr/authors = humans", Fact::List(ListFact::Authors)),
+        ("pr/approved_by = empty", Fact::List(ListFact::ApprovedBy)),
+        ("pr/base = main", Fact::Base),
+        ("pr/opened_by = bots", Fact::OpenedBy),
+        ("pr/unknown = x", Fact::Classifier("pr/unknown".to_string())),
+    ];
+    for (text, expected) in cases {
+        assert!(
+            matches!(
+                parse_condition(text),
+                Ok(PolicyCondition::Compare { left, .. }) if left == expected
+            ),
+            "{text}"
+        );
+    }
 }

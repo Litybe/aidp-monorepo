@@ -1,4 +1,6 @@
-use crate::models::constants::session_events::{EVENT_FLUSH_COUNT, EVENT_FLUSH_INTERVAL};
+use aidp_gateway_base::models::constants::session_events::{
+    EVENT_FLUSH_COUNT, EVENT_FLUSH_INTERVAL,
+};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -30,10 +32,11 @@ impl EventLog {
 
     /// Buffers one event line; the file is written when `flush_now`, or when the count or time bound is reached.
     pub fn append(&mut self, event: &Value, flush_now: bool) {
-        let mut line = match serde_json::to_string(event) {
-            Ok(line) => line,
-            Err(error) => return self.warn(&error),
-        };
+        self.append_line(event.to_string(), flush_now);
+    }
+
+    /// [`Self::append`] of an event already serialized.
+    pub fn append_line(&mut self, mut line: String, flush_now: bool) {
         line.push('\n');
         if self.writer.is_none() && !self.open() {
             return;
@@ -83,7 +86,7 @@ impl EventLog {
 
     fn open(&mut self) -> bool {
         if let Some(dir) = self.path.parent() {
-            crate::store::ensure_dir(dir);
+            aidp_gateway_base::store::ensure_dir(dir);
         }
         match OpenOptions::new()
             .create(true)
@@ -104,7 +107,7 @@ impl EventLog {
     }
 
     fn warn(&self, error: &dyn std::fmt::Display) {
-        tracing::warn!(path = %self.path.display(), error = %error, "{}", crate::store::APPEND_FAILED_MESSAGE);
+        tracing::warn!(path = %self.path.display(), error = %error, "{}", aidp_gateway_base::store::APPEND_FAILED_MESSAGE);
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::fs;
 
 const MATCH_BY_RUN_ID_WIRE: &str = "run_id";
@@ -152,18 +152,22 @@ fn env_dependent_cases() {
     );
     assert!(!normalized["currentGate"].is_null());
 
-    let for_sess = for_session_with_run_id(
-        "sess-1",
-        "C:/code/repo-a",
-        "2026-01-01T10:00:00Z",
-        Some("wf-a"),
-    )
+    let for_sess = for_session_with_run_id(RunLookup {
+        session_id: "sess-1",
+        cwd: "C:/code/repo-a",
+        started_at: "2026-01-01T10:00:00Z",
+        workflow_run_id: Some("wf-a"),
+    })
     .unwrap();
     assert_eq!(for_sess["sessionId"], json!("sess-1"));
     assert_eq!(for_sess["match"]["by"], json!(MATCH_BY_RUN_ID_WIRE));
-    assert!(
-        for_session_with_run_id("sess-2", "C:/code/repo-a", "2026-01-01T10:00:00Z", None).is_none()
-    );
+    assert!(for_session_with_run_id(RunLookup {
+        session_id: "sess-2",
+        cwd: "C:/code/repo-a",
+        started_at: "2026-01-01T10:00:00Z",
+        workflow_run_id: None,
+    })
+    .is_none());
 }
 
 #[test]
@@ -378,7 +382,7 @@ fn sleep_unless_stopped_returns_early_on_shutdown() {
     use std::thread;
     use std::time::Instant;
 
-    let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+    let shutdown = Arc::new(aidp_gateway_base::shutdown::Shutdown::new());
     let shutdown_clone = Arc::clone(&shutdown);
 
     // Spawn a thread to set the flag after ~50ms
@@ -587,4 +591,28 @@ fn read_run_state_skips_file_missing_a_required_field() {
 
     assert!(read_run_state(&run_dir).is_none());
     assert!(normalize(&run_dir).is_none());
+}
+
+#[test]
+fn many_large_documents_share_the_budget_without_an_open_fence() {
+    let labels = [
+        "a/study.md",
+        "b/plan.md",
+        "c/context.md",
+        "d/exploration.md",
+    ];
+    let a = ChainArtefacts {
+        documents: labels
+            .iter()
+            .map(|label| (label.to_string(), "a".repeat(CHAIN_DOC_MAX_CHARS)))
+            .collect(),
+        ..ChainArtefacts::default()
+    };
+
+    let block = build_context_block(&a);
+
+    assert!(block.chars().count() <= CHAIN_BLOCK_MAX_CHARS);
+    assert!(block.ends_with("````\n"));
+    assert_eq!(block.matches("````").count(), labels.len() * 2);
+    assert!(labels.iter().all(|label| block.contains(label)));
 }

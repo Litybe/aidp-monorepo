@@ -8,7 +8,9 @@ pub trait BudgetGuard: Send + Sync {
         None
     }
     /// Lifts the ceilings of `ticket` after a human approved to continue.
-    fn raise_ticket_ceiling(&self, _ticket: &str) {}
+    fn raise_ticket_ceiling(&self, _ticket: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 /// A guard that never refuses.

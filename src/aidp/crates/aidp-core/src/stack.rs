@@ -65,17 +65,11 @@ fn is_rust(dir: &Path) -> bool {
 
 /// The visible subdirectories of `dir`, minus [`SKIP_DIRS`].
 fn child_dirs(dir: &Path) -> impl Iterator<Item = std::path::PathBuf> {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| !n.starts_with('.') && !SKIP_DIRS.contains(&n))
-        })
+    aidp_util::paths::child_dirs(dir).into_iter().filter(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| !n.starts_with('.') && !SKIP_DIRS.contains(&n))
+    })
 }
 
 /// True when a file with extension `ext` sits in `dir` or up to `depth`

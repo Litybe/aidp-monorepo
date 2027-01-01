@@ -1,47 +1,6 @@
 use super::*;
 use std::io::Cursor;
 
-struct Child(Vec<std::io::Result<Option<i32>>>);
-
-impl SpawnedChild for Child {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        None
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        None
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        self.0.remove(0)
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn slot(polls: Vec<std::io::Result<Option<i32>>>) -> Mutex<Option<Box<dyn SpawnedChild>>> {
-    Mutex::new(Some(Box::new(Child(polls))))
-}
-
-#[test]
-fn wait_for_child_returns_the_exit_code_and_empties_the_slot() {
-    let running = slot(vec![Ok(None), Ok(Some(7))]);
-    assert_eq!(wait_for_child(&running), Some(7));
-    assert!(lock(&running).is_none());
-}
-
-#[test]
-fn wait_for_child_is_none_for_an_empty_slot_or_a_failed_poll() {
-    assert_eq!(wait_for_child(&Mutex::new(None)), None);
-    let failing = slot(vec![Err(std::io::Error::other("poll"))]);
-    assert_eq!(wait_for_child(&failing), None);
-}
-
 #[test]
 fn stderr_keeps_a_redacted_tail_and_hands_out_complete_lines() {
     let text = format!(
@@ -66,4 +25,92 @@ fn stderr_keeps_a_redacted_tail_and_hands_out_complete_lines() {
     let lines: Vec<String> = lines.iter().collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[1], "key SECRETVALUE");
+}
+
+fn stderr_of(text: String, secret: &str) -> (String, Vec<String>) {
+    let (sender, lines) = mpsc::channel();
+    let tail = collect_stderr_lines(
+        Box::new(Cursor::new(text.into_bytes())),
+        vec![secret.to_string()],
+        "test stderr",
+        move |line| {
+            let _ = sender.send(line.to_string());
+        },
+    )
+    .join()
+    .unwrap();
+    (tail, lines.iter().collect())
+}
+
+#[test]
+fn a_secret_straddling_the_tail_cut_leaves_no_suffix() {
+    let text = format!("SECRETVALUE{}", "y".repeat(STDERR_TAIL_CHARS - 5));
+    let (tail, _) = stderr_of(text, "SECRETVALUE");
+    assert!(!tail.contains("VALUE"), "{tail}");
+}
+
+#[test]
+fn a_character_split_between_two_reads_stays_whole() {
+    let line = format!("{}\u{e9}", "a".repeat(STDERR_READ_BYTES - 1));
+    let (_, lines) = stderr_of(format!("{line}\n"), "SECRETVALUE");
+    assert_eq!(lines, [line]);
+}
+
+#[test]
+fn an_endless_line_is_not_held_nor_handed_out() {
+    let text = format!("{}\nnext\n", "z".repeat(2 * STDERR_LINE_BYTES));
+    let (tail, lines) = stderr_of(text, "SECRETVALUE");
+    assert_eq!(lines, ["next"]);
+    assert!(tail.ends_with("next\n"), "{tail}");
+}
+
+#[test]
+fn a_collector_whose_pipe_stays_open_is_not_waited_for() {
+    let (held, pipe) = mpsc::channel::<()>();
+    let collector = thread::spawn(move || {
+        let _ = pipe.recv();
+        "late".to_string()
+    });
+    assert_eq!(join_within(Some(collector), Duration::from_millis(100)), "");
+    drop(held);
+    let done = thread::spawn(|| "tail".to_string());
+    assert_eq!(join_within(Some(done), Duration::from_secs(5)), "tail");
+}
+
+#[test]
+fn lines_are_read_until_stdout_ends_or_the_reader_breaks() {
+    let (sender, lines) = mpsc::channel();
+    sender.send(b"first".to_vec()).unwrap();
+    sender.send(b"second".to_vec()).unwrap();
+    drop(sender);
+    let mut seen = Vec::new();
+    let broke = read_until_end(
+        &lines,
+        || false,
+        |line, _| {
+            seen.extend(line.map(<[u8]>::to_vec));
+            ControlFlow::<()>::Continue(())
+        },
+    );
+    assert_eq!(broke, None);
+    assert_eq!(seen, [b"first".to_vec(), b"second".to_vec()]);
+    let (_open, silent) = mpsc::channel();
+    let gone = read_until_end(&silent, || true, |_, _| ControlFlow::<()>::Continue(()));
+    assert_eq!(gone, None);
+    let broke = read_until_end(&silent, || false, |_, exited| ControlFlow::Break(exited));
+    assert_eq!(broke, Some(false));
+}
+
+#[test]
+fn a_usage_run_tells_a_timeout_from_a_failed_exit_and_keeps_what_was_printed() {
+    let ended = |code| {
+        usage_end(BoundedOutput {
+            code,
+            stdout: b"limits".to_vec(),
+            stderr: Vec::new(),
+        })
+    };
+    assert!(matches!(ended(Some(0)), Ok(stdout) if stdout == "limits"));
+    assert!(matches!(ended(Some(2)), Err(UsageError::Failed { stdout }) if stdout == "limits"));
+    assert!(matches!(ended(None), Err(UsageError::TimedOut { stdout }) if stdout == "limits"));
 }

@@ -1,5 +1,5 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::pipelines::resolve_pipeline_ref;
 
 pub struct TopoArgs {

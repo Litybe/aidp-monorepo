@@ -4,8 +4,10 @@
 use crate::models::constants::focus::*;
 use crate::models::UnityFocusReport;
 use aidp_core::models::constants::settings_programs::PROGRAM_POWERSHELL_EXE;
+use aidp_core::models::process::ProcessSpec;
+use aidp_util::join_parts::join_parts;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Runs the embedded script on the editor of `workspace` and reads its verdict.
 pub fn focus_editor(workspace: &Path) -> UnityFocusReport {
@@ -37,22 +39,17 @@ fn run_script(workspace: &Path) -> std::io::Result<String> {
 }
 
 fn run_file(script: &Path, workspace: &Path) -> std::io::Result<String> {
-    let log = FOCUS_LOG
-        .iter()
-        .fold(workspace.to_path_buf(), |path: PathBuf, part| {
-            path.join(part)
-        });
-    aidp_core::process_runner::refuse_in_tests(PROGRAM_POWERSHELL_EXE.as_ref())?;
-    let output =
-        std::process::Command::new(aidp_core::program::configured_now(PROGRAM_POWERSHELL_EXE))
-            .args(POWERSHELL_ARGS)
-            .arg(POWERSHELL_FILE_FLAG)
-            .arg(script)
-            .arg(POWERSHELL_PROJECT_FLAG)
-            .arg(workspace)
-            .arg(POWERSHELL_LOG_FLAG)
-            .arg(log)
-            .output()?;
+    let log = join_parts(workspace, &FOCUS_LOG);
+    let mut spec = ProcessSpec::new(PROGRAM_POWERSHELL_EXE)
+        .args(POWERSHELL_ARGS)
+        .arg(POWERSHELL_FILE_FLAG)
+        .arg(script.to_string_lossy())
+        .arg(POWERSHELL_PROJECT_FLAG)
+        .arg(workspace.to_string_lossy())
+        .arg(POWERSHELL_LOG_FLAG)
+        .arg(log.to_string_lossy());
+    spec.timeout = Some(FOCUS_TIMEOUT);
+    let output = aidp_core::host_runner::current().output(&spec)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

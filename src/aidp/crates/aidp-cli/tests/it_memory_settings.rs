@@ -18,7 +18,7 @@ fn chunks_after_index(config: Option<&str>) -> u64 {
     if let Some(config) = config {
         let file = {
             drop(ticket_store(&ws));
-            aidp_tickets::config::config_file(&ws.child("vault")).unwrap()
+            aidp_tickets::state_access::config_file(&ws.child("vault")).unwrap()
         };
         std::fs::write(file, config).unwrap();
     }

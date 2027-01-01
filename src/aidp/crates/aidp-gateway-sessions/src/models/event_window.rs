@@ -1,4 +1,4 @@
-use crate::models::constants::session_events::{MAX_LIVE_EVENTS, MAX_LIVE_EVENT_BYTES};
+use aidp_gateway_base::models::constants::session_events::{MAX_LIVE_EVENTS, MAX_LIVE_EVENT_BYTES};
 use serde_json::Value;
 use std::collections::VecDeque;
 
@@ -22,9 +22,8 @@ impl EventWindow {
         }
     }
 
-    /// Appends `event`, then drops the oldest ones while over a bound; the newest always stays.
-    pub fn push(&mut self, event: Value) {
-        let size = event.to_string().len();
+    /// Appends `event`, `size` bytes once serialized, then drops the oldest ones while over a bound; the newest always stays.
+    pub fn push(&mut self, event: Value, size: usize) {
         self.bytes += size;
         self.recent.push_back((event, size));
         while self.recent.len() > 1

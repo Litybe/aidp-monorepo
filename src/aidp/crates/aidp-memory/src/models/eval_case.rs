@@ -16,5 +16,5 @@ pub struct EvalCase {
     pub sources: Option<String>,
     /// Route of the issue, filled from its ticket before the run.
     #[serde(skip)]
-    pub issue_route: Option<crate::models::enums::Route>,
+    pub issue_route: Option<crate::models::enums::route::Route>,
 }

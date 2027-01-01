@@ -11,16 +11,18 @@ use crate::models::constants::cow::{
     PROBE_SRC_FILE, REFS_MAX, ROBOCOPY_BASE_FLAGS, ROBOCOPY_EXCLUDE_DIRS_FLAG,
     ROBOCOPY_EXCLUDE_FILES_FLAG, ROBOCOPY_MAX_OK_EXIT, ROBOCOPY_PROGRAM, TREE_EXCLUDE,
 };
-use crate::models::constants::ready::{GIT_CHANGE_DIR, GIT_PROGRAM};
 use crate::models::enums::{CowHydrateAction, CowInterlockStatus};
 use crate::models::{
     CowDoctorReport, CowGoldenMeta, CowHydrateReport, CowProbeReport, CowSeedReport,
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use crate::project::editor_version;
+use aidp_core::models::constants::git::{GIT_DIR_FLAG, HEAD_REF, REV_PARSE};
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use crate::project::is_unity_project;
+use crate::project::is_unity_project;
 
 fn base_cache_root(git_common_dir: &Path, cache_root_override: Option<&Path>) -> PathBuf {
     if let Some(root) = cache_root_override {
@@ -49,23 +51,7 @@ pub fn resolve_git_common_dir(
     runner: &dyn ProcessRunner,
     project: &Path,
 ) -> Result<PathBuf, UnityError> {
-    let spec = ProcessSpec::new(GIT_PROGRAM).args([
-        GIT_CHANGE_DIR,
-        &project.to_string_lossy(),
-        "rev-parse",
-        "--git-common-dir",
-    ]);
-    let output = runner.output(&spec).map_err(|source| UnityError::Spawn {
-        program: GIT_PROGRAM.to_string(),
-        source,
-    })?;
-    if !output.status.success() {
-        return Err(UnityError::Git {
-            command: "rev-parse --git-common-dir".to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let raw = crate::git::git(runner, project, &["rev-parse", "--git-common-dir"])?;
     let path = PathBuf::from(raw);
     if path.is_absolute() {
         Ok(path)
@@ -137,24 +123,27 @@ pub const fn is_robocopy_success(exit_code: i32) -> bool {
     exit_code >= 0 && exit_code <= ROBOCOPY_MAX_OK_EXIT
 }
 
-/// Parses copied file paths from robocopy `/BYTES /FP` stdout above `min_bytes`.
-pub fn parse_robocopy_copied_files(stdout: &str, min_bytes: u64, limit: usize) -> Vec<PathBuf> {
-    if limit == 0 {
-        return Vec::new();
-    }
+fn clone_sample(files: &[(u64, PathBuf)], min_bytes: u64, limit: usize) -> Vec<PathBuf> {
+    files
+        .iter()
+        .filter(|(bytes, _)| *bytes >= min_bytes)
+        .take(limit)
+        .map(|(_, path)| path.clone())
+        .collect()
+}
+
+/// Every file robocopy `/BYTES /FP` reports as copied, with its size.
+fn parse_robocopy_files(stdout: &str) -> Vec<(u64, PathBuf)> {
     let mut files = Vec::new();
     for raw_line in stdout.lines() {
-        if files.len() >= limit {
-            break;
-        }
         let line = raw_line.trim();
         if line.is_empty() || line.ends_with('/') || line.ends_with('\\') {
             continue;
         }
         let parsed = parse_robocopy_tab_line(line).or_else(|| parse_robocopy_space_line(line));
         if let Some((bytes, path)) = parsed {
-            if bytes >= min_bytes && !path.is_empty() {
-                files.push(PathBuf::from(path));
+            if !path.is_empty() {
+                files.push((bytes, PathBuf::from(path)));
             }
         }
     }
@@ -313,6 +302,7 @@ fn robocopy_spec(
         .arg(src.to_string_lossy().to_string())
         .arg(dst.to_string_lossy().to_string())
         .args(ROBOCOPY_BASE_FLAGS);
+    spec.timeout = None;
     if !exclude_dirs.is_empty() {
         spec = spec
             .arg(ROBOCOPY_EXCLUDE_DIRS_FLAG)
@@ -377,89 +367,106 @@ fn verify_clone_refcounts(
     Ok((files.len(), max_ref))
 }
 
+struct VerifiedClone {
+    files: Vec<(u64, PathBuf)>,
+    sampled: usize,
+    max_refcount: u64,
+}
+
+fn verify_clone(runner: &dyn ProcessRunner, stdout: &str) -> Result<VerifiedClone, UnityError> {
+    let files = parse_robocopy_files(stdout);
+    let sample = clone_sample(&files, MIN_CLONE_CHECK_BYTES, MAX_CLONE_CHECK_FILES);
+    if sample.is_empty() && !stdout.trim().is_empty() {
+        return Err(UnityError::CowUnverified {
+            detail: format!(
+                "no file of at least {MIN_CLONE_CHECK_BYTES} bytes among the {} copied",
+                files.len()
+            ),
+        });
+    }
+    let (sampled, max_refcount) = verify_clone_refcounts(runner, &sample)?;
+    Ok(VerifiedClone {
+        files,
+        sampled,
+        max_refcount,
+    })
+}
+
+fn head_commit(runner: &dyn ProcessRunner, project: &Path) -> Option<String> {
+    let spec = ProcessSpec::new(GIT_PROGRAM).args([
+        GIT_DIR_FLAG,
+        &project.to_string_lossy(),
+        REV_PARSE,
+        HEAD_REF,
+    ]);
+    let output = runner.output(&spec).ok()?;
+    let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !commit.is_empty()).then_some(commit)
+}
+
 /// Probes whether `dir` supports ReFS block cloning via `robocopy` and `fsutil`, then cleans up.
 pub fn cow_probe(runner: &dyn ProcessRunner, dir: &Path) -> CowProbeReport {
     let probe_dir = dir.join(format!("{PROBE_DIR_PREFIX}{}", std::process::id()));
-    let src_dir = probe_dir.join("src");
-    let dst_dir = probe_dir.join(PROBE_DST_DIR);
-    let src_file = src_dir.join(PROBE_SRC_FILE);
-    let dst_file = dst_dir.join(PROBE_SRC_FILE);
-    let report = run_probe_inner(runner, dir, &src_dir, &dst_dir, &src_file, &dst_file);
+    let (robocopy_exit, refcount, detail) = match run_probe(runner, &probe_dir) {
+        Ok((exit, refcount)) => (Some(exit), Some(refcount), None),
+        Err(failure) => (failure.exit, failure.refcount, Some(failure.detail)),
+    };
     let _ = fs::remove_dir_all(&probe_dir);
-    report
+    CowProbeReport {
+        ok: detail.is_none(),
+        dir: dir.to_path_buf(),
+        robocopy_exit,
+        refcount,
+        detail,
+    }
 }
 
-fn run_probe_inner(
-    runner: &dyn ProcessRunner,
-    base_dir: &Path,
-    src_dir: &Path,
-    dst_dir: &Path,
-    src_file: &Path,
-    dst_file: &Path,
-) -> CowProbeReport {
-    if let Err(err) = fs::create_dir_all(src_dir).and_then(|()| fs::create_dir_all(dst_dir)) {
-        return CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: None,
+/// Why a probe did not prove cloning, with what it had measured by then.
+struct ProbeFailure {
+    exit: Option<i32>,
+    refcount: Option<u64>,
+    detail: String,
+}
+
+impl ProbeFailure {
+    fn before_copy(error: impl std::fmt::Display) -> Self {
+        Self {
+            exit: None,
             refcount: None,
-            detail: Some(err.to_string()),
-        };
-    }
-    if let Err(err) = fs::write(src_file, vec![0u8; PROBE_BYTES]) {
-        return CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: None,
-            refcount: None,
-            detail: Some(err.to_string()),
-        };
-    }
-    let output = match runner.output(&robocopy_spec(src_dir, dst_dir, &[], &[])) {
-        Ok(out) => out,
-        Err(err) => {
-            return CowProbeReport {
-                ok: false,
-                dir: base_dir.to_path_buf(),
-                robocopy_exit: None,
-                refcount: None,
-                detail: Some(err.to_string()),
-            };
+            detail: error.to_string(),
         }
-    };
+    }
+}
+
+/// The `robocopy` exit code and clone refcount of a probe that cloned.
+fn run_probe(runner: &dyn ProcessRunner, probe_dir: &Path) -> Result<(i32, u64), ProbeFailure> {
+    let src_dir = probe_dir.join("src");
+    let dst_dir = probe_dir.join(PROBE_DST_DIR);
+    fs::create_dir_all(&src_dir)
+        .and_then(|()| fs::create_dir_all(&dst_dir))
+        .and_then(|()| fs::write(src_dir.join(PROBE_SRC_FILE), vec![0u8; PROBE_BYTES]))
+        .map_err(ProbeFailure::before_copy)?;
+    let output = runner
+        .output(&robocopy_spec(&src_dir, &dst_dir, &[], &[]))
+        .map_err(ProbeFailure::before_copy)?;
     let exit = output.status.code().unwrap_or(-1);
+    let failed = |refcount, detail| ProbeFailure {
+        exit: Some(exit),
+        refcount,
+        detail,
+    };
     if !is_robocopy_success(exit) {
-        return CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: None,
-            detail: Some(format!("robocopy exited with {exit}")),
-        };
+        return Err(failed(None, format!("robocopy exited with {exit}")));
     }
-    match query_refcount(runner, dst_file) {
-        Ok(refcount) if refcount >= MIN_CLONE_REFCOUNT => CowProbeReport {
-            ok: true,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: Some(refcount),
-            detail: None,
-        },
-        Ok(refcount) => CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: Some(refcount),
-            detail: Some(format!("refcount {refcount} < {MIN_CLONE_REFCOUNT}")),
-        },
-        Err(err) => CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: None,
-            detail: Some(err.to_string()),
-        },
+    let refcount = query_refcount(runner, &dst_dir.join(PROBE_SRC_FILE))
+        .map_err(|err| failed(None, err.to_string()))?;
+    if refcount < MIN_CLONE_REFCOUNT {
+        return Err(failed(
+            Some(refcount),
+            format!("refcount {refcount} < {MIN_CLONE_REFCOUNT}"),
+        ));
     }
+    Ok((exit, refcount))
 }
 
 /// Reports copy-on-write readiness for `project` and its golden cache.
@@ -517,32 +524,17 @@ fn swap_dir(target: &Path, staged: &Path, backup: &Path) -> Result<(), UnityErro
     Ok(())
 }
 
-fn write_index_file(index_path: &Path, copied_files: &[PathBuf]) -> Result<(), UnityError> {
+fn write_index_file(index_path: &Path, copied_files: &[(u64, PathBuf)]) -> Result<(), UnityError> {
     if let Some(parent) = index_path.parent() {
         fs::create_dir_all(parent)?;
     }
     let content = copied_files
         .iter()
-        .map(|path| path.to_string_lossy().to_string())
+        .map(|(_, path)| path.to_string_lossy().to_string())
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(index_path, content)?;
     Ok(())
-}
-
-fn read_unity_version(project: &Path) -> Option<String> {
-    let text =
-        fs::read_to_string(project.join(crate::models::constants::project::UNITY_PROJECT_MARKER))
-            .ok()?;
-    for line in text.lines() {
-        if let Some(version) = line.strip_prefix("m_EditorVersion:") {
-            let trimmed = version.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
 }
 
 fn run_robocopy_clone(
@@ -610,28 +602,27 @@ pub fn seed(
     exclude_dirs.extend_from_slice(LIBRARY_DENY);
     exclude_dirs.extend_from_slice(TREE_EXCLUDE);
     let stdout = run_robocopy_clone(runner, &library, &golden_new, &exclude_dirs, &[])?;
-    let copied = parse_robocopy_copied_files(&stdout, MIN_CLONE_CHECK_BYTES, MAX_CLONE_CHECK_FILES);
-    let (sampled_files, max_refcount) = verify_clone_refcounts(runner, &copied)?;
+    let clone = verify_clone(runner, &stdout)?;
     swap_dir(&golden, &golden_new, &golden_old)?;
     let index_path = golden_index_path(git_common_dir, cache_root);
-    write_index_file(&index_path, &copied)?;
+    write_index_file(&index_path, &clone.files)?;
     let meta = CowGoldenMeta {
-        commit: None,
-        unity_version: read_unity_version(project),
+        commit: head_commit(runner, project),
+        unity_version: editor_version(project),
         source: Some(project.display().to_string()),
-        created_at: Some(chrono::Utc::now().to_rfc3339()),
-        files: copied.len() as u64,
-        bytes: 0,
+        created_at: Some(aidp_util::time::iso_millis(chrono::Utc::now())),
+        files: clone.files.len() as u64,
+        bytes: clone.files.iter().map(|(bytes, _)| bytes).sum(),
     };
     fs::write(&golden_meta_path, format_golden_meta(&meta))?;
     Ok(CowSeedReport {
         ok: true,
         project: project.to_path_buf(),
         golden_root: golden,
-        files_copied: copied.len(),
-        sampled_files,
-        max_refcount,
-        refs_headroom: refs_headroom(max_refcount),
+        files_copied: clone.files.len(),
+        sampled_files: clone.sampled,
+        max_refcount: clone.max_refcount,
+        refs_headroom: refs_headroom(clone.max_refcount),
         meta,
     })
 }
@@ -682,14 +673,14 @@ pub fn hydrate(
     fs::create_dir_all(&staged)?;
     let exclude_files = [GOLDEN_META_FILE];
     let stdout = run_robocopy_clone(runner, &golden, &staged, &[], &exclude_files)?;
-    let copied = parse_robocopy_copied_files(&stdout, MIN_CLONE_CHECK_BYTES, MAX_CLONE_CHECK_FILES);
-    let (sampled_files, max_refcount) = verify_clone_refcounts(runner, &copied)?;
+    let clone = verify_clone(runner, &stdout)?;
+    let max_refcount = clone.max_refcount;
     swap_dir(&library, &staged, &backup)?;
     let marker = worktree.join(HYDRATION_MARKER);
     let marker_content = format!(
         "golden={}\nhydrated_at={}\nmax_refcount={max_refcount}\n",
         golden.display(),
-        chrono::Utc::now().to_rfc3339()
+        aidp_util::time::iso_millis(chrono::Utc::now())
     );
     fs::write(&marker, marker_content)?;
     Ok(CowHydrateReport {
@@ -697,8 +688,8 @@ pub fn hydrate(
         action: CowHydrateAction::Hydrated,
         worktree: worktree.to_path_buf(),
         golden_root: golden,
-        files_copied: copied.len(),
-        sampled_files,
+        files_copied: clone.files.len(),
+        sampled_files: clone.sampled,
         max_refcount,
         refs_headroom: refs_headroom(max_refcount),
         marker: Some(marker),

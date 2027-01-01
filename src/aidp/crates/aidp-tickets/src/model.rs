@@ -3,14 +3,9 @@
 //! no I/O. Parsing/rendering the note format lives in `note.rs`; ordering
 //! lives in `order.rs`; journalling a transition lives in `ledger.rs`.
 
-use crate::models::constants::cli::{
-    ISSUE_BUG, ISSUE_SPIKE, ISSUE_STORY, ISSUE_TASK, SOURCE_EXPECTED, SOURCE_GITHUB, SOURCE_LOCAL,
-    STATUS_BLOCKED, STATUS_CANCELED, STATUS_CANCELLED, STATUS_DONE, STATUS_EXPECTED,
-    STATUS_IN_PROGRESS, STATUS_IN_PROGRESS_FLAT, STATUS_IN_PROGRESS_SNAKE, STATUS_IN_REVIEW,
-    STATUS_IN_REVIEW_FLAT, STATUS_IN_REVIEW_SNAKE, STATUS_QUEUED, STATUS_TODO,
-};
 use crate::models::enums::adoption_reason::AdoptionReason;
 use crate::models::enums::pr_state::PrState;
+use crate::models::enums::word_error::WordError;
 use crate::models::track::Track;
 use chrono::{DateTime, Utc};
 use serde::de::{self, Visitor};
@@ -18,42 +13,30 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
-/// A ticket's lifecycle state (vision §6).
-///
-/// `failed` is deliberately **not** a variant here, even though the state
-/// diagram in vision §6 draws a `failed` node. It is not a status a ticket
-/// ever sits in — it is one of the `autopilot.blocked_reason` values
-/// (`needs-routing`, `failed`, `gate:<stage>`, `no-pr`, `pr-closed`,
-/// `cancelled-by-user`). The lot's decision: a retry is modelled as the
-/// ordinary transition `in-progress -> todo`, with the caller setting
-/// `reason: "failed"` on the journalled event and incrementing
-/// `autopilot.attempts` — see `retry_is_in_progress_to_todo` below.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Status {
-    Todo,
-    Queued,
-    InProgress,
-    InReview,
-    Done,
-    Blocked,
-    Cancelled,
+aidp_util::string_enum! {
+    /// A ticket's lifecycle state (vision §6).
+    ///
+    /// `failed` is deliberately **not** a variant here, even though the state
+    /// diagram in vision §6 draws a `failed` node. It is not a status a ticket
+    /// ever sits in — it is one of the `autopilot.blocked_reason` values
+    /// (`needs-routing`, `failed`, `gate:<stage>`, `no-pr`, `pr-closed`,
+    /// `cancelled-by-user`). The lot's decision: a retry is modelled as the
+    /// ordinary transition `in-progress -> todo`, with the caller setting
+    /// `reason: "failed"` on the journalled event and incrementing
+    /// `autopilot.attempts` — see `retry_is_in_progress_to_todo` below.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum Status {
+        Todo = "todo",
+        Queued = "queued",
+        InProgress = "in-progress",
+        InReview = "in-review",
+        Done = "done",
+        Blocked = "blocked",
+        Cancelled = "cancelled",
+    }
 }
 
 impl Status {
-    /// The wire form (also used in tags and error messages), e.g. `in-progress`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Status::Todo => "todo",
-            Status::Queued => "queued",
-            Status::InProgress => "in-progress",
-            Status::InReview => "in-review",
-            Status::Done => "done",
-            Status::Blocked => "blocked",
-            Status::Cancelled => "cancelled",
-        }
-    }
-
     /// The explicit adjacency matrix from vision §6. Not a heuristic: every
     /// legal edge is listed, and anything not listed (including every
     /// self-edge) is illegal.
@@ -68,6 +51,11 @@ impl Status {
             Done => &[Todo, Cancelled],
             Cancelled => &[Todo],
         }
+    }
+
+    /// `done` or `cancelled`: the work on the ticket is over.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Status::Done | Status::Cancelled)
     }
 
     /// Is `from -> to` a legal edge of the matrix?
@@ -89,55 +77,28 @@ impl FromStr for Status {
     /// Case-insensitive; `in_progress`, `inprogress` and `canceled` are accepted too. The command
     /// line and the HTTP API both read a status here.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            STATUS_TODO => Ok(Status::Todo),
-            STATUS_QUEUED => Ok(Status::Queued),
-            STATUS_IN_PROGRESS | STATUS_IN_PROGRESS_SNAKE | STATUS_IN_PROGRESS_FLAT => {
-                Ok(Status::InProgress)
-            }
-            STATUS_IN_REVIEW | STATUS_IN_REVIEW_SNAKE | STATUS_IN_REVIEW_FLAT => {
-                Ok(Status::InReview)
-            }
-            STATUS_DONE => Ok(Status::Done),
-            STATUS_BLOCKED => Ok(Status::Blocked),
-            STATUS_CANCELLED | STATUS_CANCELED => Ok(Status::Cancelled),
-            _ => anyhow::bail!("unknown status `{s}`: expected {STATUS_EXPECTED}"),
+        let lowered = s.trim().to_ascii_lowercase();
+        if let Some(status) = Status::from_label(&lowered) {
+            return Ok(status);
+        }
+        match lowered.as_str() {
+            "in_progress" | "inprogress" => Ok(Status::InProgress),
+            "in_review" | "inreview" => Ok(Status::InReview),
+            "canceled" => Ok(Status::Cancelled),
+            _ => Err(WordError::Status(s.to_string()).into()),
         }
     }
 }
 
-impl fmt::Display for Status {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Who is asking for a transition. Recorded on every journalled event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Actor {
-    Cli,
-    Dispatcher,
-    Sync,
-    Human,
-    Flow,
-}
-
-impl Actor {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Actor::Cli => "cli",
-            Actor::Dispatcher => "dispatcher",
-            Actor::Sync => "sync",
-            Actor::Human => "human",
-            Actor::Flow => "flow",
-        }
-    }
-}
-
-impl fmt::Display for Actor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+aidp_util::string_enum! {
+    /// Who is asking for a transition. Recorded on every journalled event.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum Actor {
+        Cli = "cli",
+        Dispatcher = "dispatcher",
+        Sync = "sync",
+        Human = "human",
+        Flow = "flow",
     }
 }
 
@@ -173,7 +134,7 @@ pub fn guard_with_reason(
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        return Err(aidp_core::DomainError::Conflict(
+        return Err(aidp_core::domain_error::DomainError::Conflict(
             crate::models::constants::messages::illegal_transition(
                 &from.to_string(),
                 &to.to_string(),
@@ -183,7 +144,7 @@ pub fn guard_with_reason(
         .into());
     }
     if actor == Actor::Human && from == Status::InProgress && !force {
-        return Err(aidp_core::DomainError::Conflict(
+        return Err(aidp_core::domain_error::DomainError::Conflict(
             crate::models::constants::messages::force_required(
                 &from.to_string(),
                 &to.to_string(),
@@ -214,22 +175,23 @@ fn is_adoption(from: Status, to: Status, actor: Actor, reason: Option<AdoptionRe
     )
 }
 
-/// Ticket priority, most to least urgent (`prio:*` labels map onto it).
-///
-/// `Deserialize` is hand-written below (delegating to [`FromStr`]) rather
-/// than derived: the derived impl would only accept the exact `PascalCase`
-/// wire form, so a hand-edited `priority: high` in Obsidian would fail
-/// `serde_yaml::from_value::<Ticket>` and drop the *whole ticket* from every
-/// listing (see `note::parse` / `store::collect_notes`). `Serialize` stays
-/// derived: rendered notes still write the canonical `High` etc.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum Priority {
-    Highest,
-    High,
-    Medium,
-    Low,
-    Lowest,
+aidp_util::string_enum! {
+    /// Ticket priority, most to least urgent (`prio:*` labels map onto it).
+    ///
+    /// `Deserialize` is hand-written below (delegating to [`FromStr`]) rather
+    /// than derived: the derived impl would only accept the exact `PascalCase`
+    /// wire form, so a hand-edited `priority: high` in Obsidian would fail
+    /// `serde_yaml::from_value::<Ticket>` and drop the *whole ticket* from every
+    /// listing (see `note::parse` / `store::collect_notes`). `Serialize` stays
+    /// derived: rendered notes still write the canonical `High` etc.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    pub enum Priority {
+        Highest = "Highest",
+        High = "High",
+        Medium = "Medium",
+        Low = "Low",
+        Lowest = "Lowest",
+    }
 }
 
 impl Priority {
@@ -241,19 +203,6 @@ impl Priority {
             Priority::Medium => 3,
             Priority::Low => 4,
             Priority::Lowest => 5,
-        }
-    }
-
-    /// The serde wire form, e.g. `High` — the single source of truth for a
-    /// priority's label, used by both `cli.rs::list_text_line` and
-    /// `index.rs::dequeue_table` instead of each hand-rolling its own match.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Priority::Highest => "Highest",
-            Priority::High => "High",
-            Priority::Medium => "Medium",
-            Priority::Low => "Low",
-            Priority::Lowest => "Lowest",
         }
     }
 }
@@ -269,9 +218,7 @@ impl FromStr for Priority {
             "medium" | "p3" | "3" => Ok(Priority::Medium),
             "low" | "p4" | "4" => Ok(Priority::Low),
             "lowest" | "p5" | "5" => Ok(Priority::Lowest),
-            _ => anyhow::bail!(
-                "unknown priority `{s}`: expected highest/high/medium/low/lowest, P1..P5, or 1..5"
-            ),
+            _ => Err(WordError::Priority(s.to_string()).into()),
         }
     }
 }
@@ -330,23 +277,17 @@ impl<'de> Deserialize<'de> for Priority {
     }
 }
 
-/// Where a ticket's frontmatter came from — a mirror of a GitHub issue, or
-/// authored locally by `aidp ticket new`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Source {
-    Github,
-    Local,
+aidp_util::string_enum! {
+    /// Where a ticket's frontmatter came from — a mirror of a GitHub issue, or
+    /// authored locally by `aidp ticket new`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum Source {
+        Github = "github",
+        Local = "local",
+    }
 }
 
 impl Source {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Source::Github => "github",
-            Source::Local => "local",
-        }
-    }
-
     /// GitHub ranks ahead of Local in the dequeue order: 0, 1.
     pub fn rank(self) -> u8 {
         match self {
@@ -361,43 +302,35 @@ impl FromStr for Source {
 
     /// Case-insensitive `github` or `local`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            SOURCE_GITHUB => Ok(Source::Github),
-            SOURCE_LOCAL => Ok(Source::Local),
-            _ => anyhow::bail!("unknown source `{s}`: expected {SOURCE_EXPECTED}"),
-        }
+        Source::from_label(&s.trim().to_ascii_lowercase())
+            .ok_or_else(|| WordError::Source(s.to_string()).into())
     }
 }
 
-impl fmt::Display for Source {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+aidp_util::string_enum! {
+    /// Ticket type (a `bug` label makes a GitHub mirror a `Bug`).
+    ///
+    /// `Deserialize` is hand-written below, for the same reason as [`Priority`]:
+    /// the derived impl only accepts exact `PascalCase`, and a hand-edited
+    /// `type: bug` in Obsidian must not sink the whole ticket. `Serialize` stays
+    /// derived.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    pub enum IssueType via wire_name {
+        Story = "Story",
+        Task = "Task",
+        Bug = "Bug",
+        Spike = "Spike",
     }
-}
-
-/// Ticket type (a `bug` label makes a GitHub mirror a `Bug`).
-///
-/// `Deserialize` is hand-written below, for the same reason as [`Priority`]:
-/// the derived impl only accepts exact `PascalCase`, and a hand-edited
-/// `type: bug` in Obsidian must not sink the whole ticket. `Serialize` stays
-/// derived.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum IssueType {
-    Story,
-    Task,
-    Bug,
-    Spike,
 }
 
 impl IssueType {
     /// The lowercase name, as routing rules match it.
     pub fn as_str(self) -> &'static str {
         match self {
-            IssueType::Story => ISSUE_STORY,
-            IssueType::Task => ISSUE_TASK,
-            IssueType::Bug => ISSUE_BUG,
-            IssueType::Spike => ISSUE_SPIKE,
+            IssueType::Story => "story",
+            IssueType::Task => "task",
+            IssueType::Bug => "bug",
+            IssueType::Spike => "spike",
         }
     }
 }
@@ -407,11 +340,11 @@ impl FromStr for IssueType {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            ISSUE_STORY => Ok(IssueType::Story),
-            ISSUE_TASK => Ok(IssueType::Task),
-            ISSUE_BUG => Ok(IssueType::Bug),
-            ISSUE_SPIKE => Ok(IssueType::Spike),
-            _ => anyhow::bail!("unknown issue type `{s}`: expected story/task/bug/spike"),
+            "story" => Ok(IssueType::Story),
+            "task" => Ok(IssueType::Task),
+            "bug" => Ok(IssueType::Bug),
+            "spike" => Ok(IssueType::Spike),
+            _ => Err(WordError::IssueType(s.to_string()).into()),
         }
     }
 }
@@ -450,30 +383,22 @@ pub struct Pr {
     pub commented: bool,
 }
 
-/// Lane of a ticket: `dev` (worktree flows, in parallel), `to-test` (dev done, waits for the Unity
-/// test lane) or `testing` (the test flow runs in the main checkout of the project).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Phase {
-    #[default]
-    Dev,
-    ToTest,
-    Testing,
+aidp_util::string_enum! {
+    /// Lane of a ticket: `dev` (worktree flows, in parallel), `to-test` (dev done, waits for the Unity
+    /// test lane) or `testing` (the test flow runs in the main checkout of the project).
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum Phase {
+        #[default]
+        Dev = "dev",
+        ToTest = "to-test",
+        Testing = "testing",
+    }
 }
 
 impl Phase {
-    /// The wire form: `dev`, `to-test`, `testing`.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Phase::Dev => "dev",
-            Phase::ToTest => "to-test",
-            Phase::Testing => "testing",
-        }
-    }
-
     /// The phase named `text`, ignoring case.
     pub fn parse(text: &str) -> Option<Phase> {
-        [Phase::Dev, Phase::ToTest, Phase::Testing]
+        Self::ALL
             .into_iter()
             .find(|phase| phase.as_str().eq_ignore_ascii_case(text.trim()))
     }
@@ -519,6 +444,9 @@ pub struct Autopilot {
     /// dispatcher lot implements the jump.
     #[serde(default)]
     pub manual_priority: Option<bool>,
+    /// True once a human filed the ticket under a service: the GitHub sync then treats it as routed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routed_by_hand: bool,
     /// True when the ticket was found already delivered and moved to
     /// review or done without a run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -616,6 +544,40 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// A `todo` task of medium priority created at `now`, every optional field empty.
+    pub fn new(
+        key: impl Into<String>,
+        source: Source,
+        summary: impl Into<String>,
+        service: impl Into<String>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            source,
+            r#type: IssueType::Task,
+            summary: summary.into(),
+            status: Status::Todo,
+            priority: Priority::Medium,
+            priority_rank: 0,
+            service: service.into(),
+            template: None,
+            track: None,
+            route: None,
+            flow: None,
+            labels: Vec::new(),
+            components: Vec::new(),
+            epic: None,
+            assignee: None,
+            milestone: None,
+            created: now,
+            updated: now,
+            github: None,
+            autopilot: Autopilot::default(),
+            tags: Vec::new(),
+        }
+    }
+
     /// Recompute `priority_rank` and `tags` from the ticket's current
     /// `priority`, `status`, `service` and `source`.
     ///
@@ -647,314 +609,8 @@ impl Ticket {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_ticket() -> Ticket {
-        let now = Utc::now();
-        Ticket {
-            key: "LOC-1".to_string(),
-            source: Source::Local,
-            r#type: IssueType::Task,
-            summary: "Sample ticket".to_string(),
-            status: Status::Todo,
-            priority: Priority::Medium,
-            priority_rank: 0,
-            service: "aidp-viewer".to_string(),
-            template: None,
-            track: None,
-            route: None,
-            flow: None,
-            labels: Vec::new(),
-            components: Vec::new(),
-            epic: None,
-            assignee: None,
-            milestone: None,
-            created: now,
-            updated: now,
-            github: None,
-            autopilot: Autopilot::default(),
-            tags: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn status_kebab_case_round_trip() {
-        let cases = [
-            (Status::Todo, "\"todo\""),
-            (Status::Queued, "\"queued\""),
-            (Status::InProgress, "\"in-progress\""),
-            (Status::InReview, "\"in-review\""),
-            (Status::Done, "\"done\""),
-            (Status::Blocked, "\"blocked\""),
-            (Status::Cancelled, "\"cancelled\""),
-        ];
-        for (status, expected_json) in cases {
-            let json = serde_json::to_string(&status).unwrap();
-            assert_eq!(json, expected_json, "serialising {status:?}");
-            let back: Status = serde_json::from_str(&json).unwrap();
-            assert_eq!(back, status);
-        }
-    }
-
-    #[test]
-    fn transition_matrix_legal_and_illegal() {
-        use Status::*;
-
-        // One legal edge per source state, taken straight from the matrix.
-        assert!(Status::can_transition(Todo, Queued, Actor::Cli));
-        assert!(Status::can_transition(
-            Queued,
-            InProgress,
-            Actor::Dispatcher
-        ));
-        assert!(Status::can_transition(
-            InProgress,
-            InReview,
-            Actor::Dispatcher
-        ));
-        assert!(Status::can_transition(InReview, Done, Actor::Sync));
-        assert!(Status::can_transition(Blocked, Todo, Actor::Human));
-        assert!(Status::can_transition(Done, Todo, Actor::Cli));
-        assert!(Status::can_transition(Cancelled, Todo, Actor::Human));
-
-        // No self-edges, for any state.
-        for s in [Todo, Queued, InProgress, InReview, Done, Blocked, Cancelled] {
-            assert!(
-                !Status::can_transition(s, s, Actor::Cli),
-                "{s:?} -> {s:?} must be illegal"
-            );
-        }
-
-        // Edges absent from the matrix.
-        assert!(!Status::can_transition(Todo, Done, Actor::Cli));
-        assert!(!Status::can_transition(InReview, Queued, Actor::Cli));
-        assert!(!Status::can_transition(Done, Blocked, Actor::Cli));
-        assert!(!Status::can_transition(Cancelled, Done, Actor::Cli));
-        assert!(!Status::can_transition(Cancelled, Blocked, Actor::Cli));
-    }
-
-    #[test]
-    fn human_needs_force_to_leave_in_progress() {
-        let refused = guard(Status::InProgress, Status::Done, Actor::Human, false).unwrap_err();
-        let msg = refused.to_string();
-        assert!(msg.contains("force"), "message should mention force: {msg}");
-        assert!(msg.contains("in-progress"));
-        assert!(
-            refused.downcast_ref::<aidp_core::DomainError>().is_some(),
-            "the --force refusal must downcast to DomainError, got: {refused:?}"
-        );
-
-        assert!(guard(Status::InProgress, Status::Done, Actor::Human, true).is_ok());
-
-        // Non-human actors are not subject to the force rule.
-        assert!(guard(Status::InProgress, Status::Done, Actor::Dispatcher, false).is_ok());
-
-        // An illegal transition is refused regardless of actor or force.
-        let illegal = guard(Status::Todo, Status::Done, Actor::Human, true).unwrap_err();
-        assert!(illegal.to_string().contains("not a legal transition"));
-    }
-
-    #[test]
-    fn retry_is_in_progress_to_todo() {
-        // The lot's retry transition: in-progress -> todo. The dispatcher is
-        // not subject to the human/force rule, so a retry never needs it.
-        assert!(Status::can_transition(
-            Status::InProgress,
-            Status::Todo,
-            Actor::Dispatcher
-        ));
-        assert!(guard(Status::InProgress, Status::Todo, Actor::Dispatcher, false).is_ok());
-
-        let mut autopilot = Autopilot {
-            attempts: 0,
-            ..Default::default()
-        };
-        autopilot.attempts += 1;
-        autopilot.blocked_reason = Some("failed".to_string());
-        assert_eq!(autopilot.attempts, 1);
-        assert_eq!(autopilot.blocked_reason.as_deref(), Some("failed"));
-    }
-
-    #[test]
-    fn priority_parse_tolerant() {
-        for s in ["High", "high", "P2", "p2", "2"] {
-            assert_eq!(
-                s.parse::<Priority>().unwrap(),
-                Priority::High,
-                "parsing {s:?}"
-            );
-        }
-        assert_eq!("1".parse::<Priority>().unwrap(), Priority::Highest);
-        assert_eq!("p5".parse::<Priority>().unwrap(), Priority::Lowest);
-        assert!("6".parse::<Priority>().is_err());
-        assert!("urgent".parse::<Priority>().is_err());
-    }
-
-    #[test]
-    fn issue_type_parse_tolerant() {
-        for s in ["Bug", "bug", "BUG", "bUg"] {
-            assert_eq!(
-                s.parse::<IssueType>().unwrap(),
-                IssueType::Bug,
-                "parsing {s:?}"
-            );
-        }
-        assert_eq!("story".parse::<IssueType>().unwrap(), IssueType::Story);
-        assert!("epic".parse::<IssueType>().is_err());
-    }
-
-    #[test]
-    fn derived_tags_and_priority_rank() {
-        let mut t = sample_ticket();
-        t.priority = Priority::High;
-        t.status = Status::InProgress;
-        t.service = "cheat-alerts-service".to_string();
-        t.source = Source::Github;
-
-        t.recompute_derived();
-
-        assert_eq!(t.priority_rank, 2);
-        assert_eq!(
-            t.tags,
-            vec![
-                "aidp/ticket".to_string(),
-                "aidp/ticket/in-progress".to_string(),
-                "service/cheat-alerts-service".to_string(),
-                "source/github".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn priority_deserializes_case_insensitively() {
-        let base = match serde_yaml::to_value(sample_ticket()).unwrap() {
-            serde_yaml::Value::Mapping(m) => m,
-            _ => unreachable!("Ticket always serialises to a YAML mapping"),
-        };
-
-        for s in ["high", "HIGH", "High"] {
-            let mut mapping = base.clone();
-            mapping.insert(
-                serde_yaml::Value::String("priority".to_string()),
-                serde_yaml::Value::String(s.to_string()),
-            );
-            let parsed: Ticket = serde_yaml::from_value(serde_yaml::Value::Mapping(mapping))
-                .unwrap_or_else(|e| {
-                    panic!("a ticket with `priority: {s}` must still deserialize: {e}")
-                });
-            assert_eq!(parsed.priority, Priority::High, "priority {s:?}");
-        }
-    }
-
-    #[test]
-    fn priority_deserializes_an_unquoted_yaml_integer() {
-        let base = match serde_yaml::to_value(sample_ticket()).unwrap() {
-            serde_yaml::Value::Mapping(m) => m,
-            _ => unreachable!("Ticket always serialises to a YAML mapping"),
-        };
-
-        let with_priority = |value: serde_yaml::Value| -> anyhow::Result<Ticket> {
-            let mut mapping = base.clone();
-            mapping.insert(serde_yaml::Value::String("priority".to_string()), value);
-            serde_yaml::from_value(serde_yaml::Value::Mapping(mapping)).map_err(Into::into)
-        };
-
-        // An unquoted YAML integer — `Value::Number`, not `Value::String` —
-        // is what a hand-edited `priority: 1` actually deserializes to.
-        let parsed = with_priority(serde_yaml::Value::Number(1.into()))
-            .unwrap_or_else(|e| panic!("`priority: 1` (unquoted) must still deserialize: {e}"));
-        assert_eq!(parsed.priority, Priority::Highest);
-
-        let parsed = with_priority(serde_yaml::Value::Number(5.into()))
-            .unwrap_or_else(|e| panic!("`priority: 5` (unquoted) must still deserialize: {e}"));
-        assert_eq!(parsed.priority, Priority::Lowest);
-
-        // The quoted form keeps working too.
-        let parsed = with_priority(serde_yaml::Value::String("1".to_string()))
-            .unwrap_or_else(|e| panic!("`priority: \"1\"` (quoted) must still deserialize: {e}"));
-        assert_eq!(parsed.priority, Priority::Highest);
-
-        // Out of range still fails.
-        assert!(
-            with_priority(serde_yaml::Value::Number(9.into())).is_err(),
-            "priority `9` is out of the 1..5 range and must be refused"
-        );
-    }
-
-    #[test]
-    fn issue_type_deserializes_case_insensitively() {
-        let base = match serde_yaml::to_value(sample_ticket()).unwrap() {
-            serde_yaml::Value::Mapping(m) => m,
-            _ => unreachable!("Ticket always serialises to a YAML mapping"),
-        };
-
-        for s in ["bug", "BUG", "Bug"] {
-            let mut mapping = base.clone();
-            mapping.insert(
-                serde_yaml::Value::String("type".to_string()),
-                serde_yaml::Value::String(s.to_string()),
-            );
-            let parsed: Ticket = serde_yaml::from_value(serde_yaml::Value::Mapping(mapping))
-                .unwrap_or_else(|e| {
-                    panic!("a ticket with `type: {s}` must still deserialize: {e}")
-                });
-            assert_eq!(parsed.r#type, IssueType::Bug, "type {s:?}");
-        }
-    }
-
-    #[test]
-    fn issue_type_refuses_an_unquoted_integer() {
-        // Unlike `Priority`, `IssueType` advertises no numeric shorthand —
-        // this pins the deliberate asymmetry so a future reader does not
-        // "fix" it by giving `IssueType` the same Visitor as `Priority`.
-        let base = match serde_yaml::to_value(sample_ticket()).unwrap() {
-            serde_yaml::Value::Mapping(m) => m,
-            _ => unreachable!("Ticket always serialises to a YAML mapping"),
-        };
-
-        let mut mapping = base;
-        mapping.insert(
-            serde_yaml::Value::String("type".to_string()),
-            serde_yaml::Value::Number(1.into()),
-        );
-        let result: Result<Ticket, _> = serde_yaml::from_value(serde_yaml::Value::Mapping(mapping));
-        assert!(
-            result.is_err(),
-            "`type: 1` (unquoted) has no numeric shorthand and must still be refused"
-        );
-    }
-
-    #[test]
-    fn priority_as_str_matches_the_serde_wire_form() {
-        for p in [
-            Priority::Highest,
-            Priority::High,
-            Priority::Medium,
-            Priority::Low,
-            Priority::Lowest,
-        ] {
-            let yaml = serde_yaml::to_string(&p).unwrap();
-            assert_eq!(yaml.trim(), p.as_str(), "serialising {p:?}");
-        }
-    }
-
-    #[test]
-    fn autopilot_defaults_when_fields_absent() {
-        // An explicit empty object.
-        let from_empty: Autopilot = serde_json::from_str("{}").unwrap();
-        assert_eq!(from_empty, Autopilot::default());
-
-        // An absent `autopilot` key entirely, on the containing struct.
-        #[derive(Debug, Deserialize)]
-        struct Wrapper {
-            #[serde(default)]
-            autopilot: Autopilot,
-        }
-        let wrapper: Wrapper = serde_json::from_str("{}").unwrap();
-        assert_eq!(wrapper.autopilot, Autopilot::default());
-    }
-}
+#[path = "../tests/unit/model_core_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/model_tests.rs"]

@@ -1,4 +1,5 @@
-use aidp_agents::{QuotaSubscription, RateLimitWindow};
+use aidp_agents::{models::rate_limit_window::RateLimitWindow, QuotaSubscription};
+use aidp_testkit::strings::strings;
 
 use super::{parse_usage, provider_flag};
 
@@ -9,10 +10,6 @@ const AT_HUNDRED: &str = include_str!("../fixtures/usage/anthropic_at_hundred.js
 const SESSION_RESET_SECS: i64 = 1_798_488_000;
 const WEEK_RESET_SECS: i64 = 1_799_067_600;
 const FETCHED_AT_SECS: i64 = 1_798_218_610;
-
-fn args(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
-}
 
 #[test]
 fn anthropic_windows_feed_the_subscription() {
@@ -102,12 +99,12 @@ fn empty_output_is_no_report_and_garbage_is_an_error() {
 #[test]
 fn provider_flag_reads_both_spellings() {
     assert_eq!(
-        provider_flag(&args(&["--provider", "anthropic"])),
+        provider_flag(&strings(&["--provider", "anthropic"])),
         Some("anthropic")
     );
     assert_eq!(
-        provider_flag(&args(&["--provider=freellm"])),
+        provider_flag(&strings(&["--provider=freellm"])),
         Some("freellm")
     );
-    assert_eq!(provider_flag(&args(&["-m", "x"])), None);
+    assert_eq!(provider_flag(&strings(&["-m", "x"])), None);
 }

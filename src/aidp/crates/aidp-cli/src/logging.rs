@@ -1,5 +1,6 @@
 //! The only subscriber of the workspace: every log goes to stderr, never to stdout.
 
+use aidp_util::env::LOG_ENV;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,7 +12,6 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{fmt, EnvFilter, Layer};
 
 const RUST_LOG_VAR: &str = "RUST_LOG";
-const AIDP_LOG_VAR: &str = "AIDP_LOG";
 /// Verbosity requested with `-v`, `-vv` and `-vvv`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Verbosity {
@@ -84,6 +84,10 @@ fn stderr_layer() -> Box<dyn Layer<Registry> + Send + Sync> {
 pub struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
 impl LogBuffer {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the shared helper logs, and logging writes through this mutex"
+    )]
     fn bytes(&self) -> MutexGuard<'_, Vec<u8>> {
         self.0
             .lock()
@@ -122,7 +126,7 @@ fn environment_filter(verbose: u8, default_level: LevelFilter) -> EnvFilter {
     build_filter(
         verbose,
         std::env::var(RUST_LOG_VAR).ok(),
-        std::env::var(AIDP_LOG_VAR).ok(),
+        std::env::var(LOG_ENV).ok(),
         default_level,
     )
 }
@@ -135,16 +139,20 @@ pub fn init_logging(verbose: u8, file_layer_dir: Option<&Path>) -> Option<Worker
     } else {
         LevelFilter::WARN
     };
-    let file = file_layer_dir.and_then(|dir| aidp_gateway::observability::file_layer(dir).ok());
-    let (file_layer, guard) = match file {
-        Some((layer, guard)) => (Some(layer), Some(guard)),
-        None => (None, None),
-    };
+    let (file_layer, guard, file_error) =
+        match file_layer_dir.map(aidp_gateway_base::observability::file_layer) {
+            Some(Ok((layer, guard))) => (Some(layer), Some(guard), None),
+            Some(Err(error)) => (None, None, Some(error)),
+            None => (None, None, None),
+        };
     let _ = tracing_subscriber::registry()
         .with(stderr_layer())
         .with(file_layer)
         .with(environment_filter(verbose, default_level))
         .try_init();
+    if let Some(error) = file_error {
+        tracing::warn!(error = %format!("{error:#}"), "daemon log file not opened");
+    }
     guard
 }
 

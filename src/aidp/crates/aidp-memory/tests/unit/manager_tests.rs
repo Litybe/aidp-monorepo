@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::{RefType, Source};
+use crate::models::enums::{ref_type::RefType, source::Source};
 use crate::test_support::{HashEmbedder, FAKE_MODEL};
 use std::sync::{Arc, Mutex};
 
@@ -261,7 +261,7 @@ fn edit_validates_and_updates() {
     manager.add(proposal("Titre", "texte", &[], 0.7)).unwrap();
     let patch = MemoryPatch {
         title: Some("Autre".into()),
-        route: Some(crate::models::enums::Route::Code),
+        route: Some(crate::models::enums::route::Route::Code),
         tags: Some(vec!["physics".into()]),
         ..Default::default()
     };
@@ -458,7 +458,10 @@ fn a_dry_run_gc_lists_without_changing_anything() {
     let (manager, now) = clocked(&store);
     two_old_active(&manager, &now);
     assert_eq!(
-        manager.gc_filtered(PROJECT, 60, None, true).unwrap().len(),
+        manager
+            .gc_filtered(PROJECT, 60, None, GcMode::Preview)
+            .unwrap()
+            .len(),
         2
     );
     assert_eq!(
@@ -466,7 +469,10 @@ fn a_dry_run_gc_lists_without_changing_anything() {
         MemoryStatus::Active
     );
     assert_eq!(
-        manager.gc_filtered(PROJECT, 60, None, false).unwrap().len(),
+        manager
+            .gc_filtered(PROJECT, 60, None, GcMode::Apply)
+            .unwrap()
+            .len(),
         2
     );
 }
@@ -477,7 +483,7 @@ fn gc_by_kind_only_touches_that_kind() {
     let (manager, now) = clocked(&store);
     two_old_active(&manager, &now);
     let stale = manager
-        .gc_filtered(PROJECT, 60, Some(MemoryKind::Incident), false)
+        .gc_filtered(PROJECT, 60, Some(MemoryKind::Incident), GcMode::Apply)
         .unwrap();
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].id, "M-2");
@@ -493,11 +499,14 @@ fn gc_respects_the_days_override() {
     let (manager, now) = clocked(&store);
     two_old_active(&manager, &now);
     assert!(manager
-        .gc_filtered(PROJECT, 365, None, false)
+        .gc_filtered(PROJECT, 365, None, GcMode::Apply)
         .unwrap()
         .is_empty());
     assert_eq!(
-        manager.gc_filtered(PROJECT, 30, None, false).unwrap().len(),
+        manager
+            .gc_filtered(PROJECT, 30, None, GcMode::Apply)
+            .unwrap()
+            .len(),
         2
     );
 }
@@ -514,4 +523,41 @@ fn an_active_vector_twin_is_refused_but_a_close_one_is_flagged() {
     close.status = MemoryStatus::Active;
     let outcome = manager.add_checked(close, Some(&embedder)).unwrap();
     assert_eq!(outcome.similar.as_deref(), Some("M-1"));
+}
+
+#[test]
+fn a_non_ascii_id_is_refused_not_a_crash() {
+    assert!(matches!(parse_id("aé"), Err(MemoryError::Invalid(_))));
+}
+
+#[test]
+fn gc_refuses_a_number_of_days_outside_the_calendar() {
+    let store = MemoryStore::open_in_memory().unwrap();
+
+    let error = MemoryManager::new(&store)
+        .gc_after(PROJECT, i64::MAX)
+        .unwrap_err();
+
+    assert!(matches!(error, crate::error::MemoryError::Invalid(_)));
+}
+
+#[test]
+fn a_row_stored_in_the_older_whole_second_form_still_ages_next_to_new_rows() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    let mut first = proposal("Vieille", "mémoire ancienne jamais utilisée", &[], 0.7);
+    first.status = MemoryStatus::Active;
+    let added = manager.add(first).unwrap();
+    assert_eq!(added.memory.updated_at, "2026-01-01T00:00:00.000Z");
+    store
+        .write(|connection| {
+            connection.execute(
+                "UPDATE memories SET updated_at = '2026-01-01T00:00:00Z'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    *now.lock().unwrap() = "2026-03-10T00:00:00Z".parse().unwrap();
+    assert_eq!(manager.gc(PROJECT).unwrap()[0].id, "M-1");
 }

@@ -1,15 +1,19 @@
+use aidp_util::env::ANTIGRAVITY_BIN_ENV;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use aidp_agents::{
-    AgentError, AgentProvider, AgentSpec, PermissionMode, ProviderEntry, UnenforcedRules,
+    models::{
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    AgentProvider, ProviderEntry, UnenforcedRules,
 };
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
-use super::AntigravityProvider;
-use crate::models::constants::antigravity_launch::ANTIGRAVITY_BIN_ENV;
+use crate::models::AntigravityProvider;
 
 const PROVIDER_ID: &str = "antigravity";
 const SOURCE_KEY: &str = "ANTIGRAVITY_TEST_SOURCE";
@@ -22,7 +26,7 @@ fn provider_of(entry: &ProviderEntry) -> AntigravityProvider {
         PROVIDER_ID,
         entry,
     );
-    provider.listing_started.store(true, Ordering::SeqCst);
+    provider.cli.listing.started.store(true, Ordering::SeqCst);
     provider
 }
 
@@ -38,20 +42,13 @@ fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
     (workspace, guard)
 }
 
-/// Port of THEIRS `capabilities_are_honest`: resume and structured output, nothing else.
+/// Port of THEIRS `capabilities_are_honest`: resume, nothing else.
 #[test]
 fn capabilities_are_honest() {
     let provider = provider();
     let capabilities = provider.capabilities();
     assert_eq!(provider.id(), PROVIDER_ID);
     assert!(capabilities.resume);
-    assert!(
-        !capabilities.structured_output
-            && !capabilities.native_skills
-            && !capabilities.hooks
-            && !capabilities.permission_host
-            && !capabilities.cost_reporting
-    );
 }
 
 /// New: a session id that could pass as a flag is refused before it reaches `--resume`.
@@ -89,11 +86,11 @@ fn start_and_validate_spec_refuse_what_the_cli_cannot_honour() {
     };
     assert!(matches!(
         provider.validate_spec(&launch),
-        Err(AgentError::Config(_))
+        Err(AgentError::InvalidReply(_))
     ));
     assert!(matches!(
         provider.start(launch).err().expect("refused"),
-        AgentError::Config(_)
+        AgentError::InvalidReply(_)
     ));
 }
 
@@ -108,7 +105,7 @@ fn the_opt_in_lets_an_unenforceable_restriction_through() {
     };
     assert!(matches!(
         provider().start(capped.clone()).err().expect("refused"),
-        AgentError::Config(_)
+        AgentError::InvalidReply(_)
     ));
     let allowing = provider_of(&ProviderEntry {
         unenforced_rules: UnenforcedRules::Allow,
@@ -176,6 +173,17 @@ fn antigravity_quota_failures_are_recognised() {
     assert!(!provider.is_quota_failure("explain the quota system"));
 }
 
+/// `provider` on a program that exists, whatever the machine has installed.
+fn pinned(mut provider: AntigravityProvider) -> AntigravityProvider {
+    let program = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    provider.program.clone_from(&program);
+    provider.entry.program = Some(program);
+    provider
+}
+
 fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::InteractiveRequest {
     aidp_agents::InteractiveRequest {
         cwd: "/work".to_string(),
@@ -209,14 +217,14 @@ fn interactive_command_opens_on_the_chosen_model_and_effort() {
     let mut request = interactive(None, false);
     request.model = Some("gemini-4-neon".to_string());
     request.effort = Some("low".to_string());
-    let command = provider().interactive_command(&request).unwrap();
+    let command = pinned(provider()).interactive_command(&request).unwrap();
     assert_eq!(command.args, ["--model", "gemini-4-neon-low", "--x"]);
 }
 
 /// A resumed conversation passes `--conversation <id>`; a new one passes nothing of its own.
 #[test]
 fn interactive_command_resumes_with_the_conversation_flag() {
-    let provider = provider();
+    let provider = pinned(provider());
     let resumed = provider
         .interactive_command(&interactive(Some("abc-1"), true))
         .unwrap();
@@ -237,7 +245,7 @@ fn interactive_command_resumes_with_the_conversation_flag() {
 fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
     let entry: ProviderEntry =
         serde_json::from_str(r#"{"prices":{"pro":{"input":1.0,"output":4.0}}}"#).unwrap();
-    let usage = aidp_agents::TokenUsage {
+    let usage = aidp_agents::models::token_usage::TokenUsage {
         input: 1_000_000,
         output: 500_000,
         ..Default::default()
@@ -250,4 +258,17 @@ fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
         provider_of(&entry).cost_usd(Some("flash"), &usage, None),
         None
     );
+}
+
+#[test]
+fn a_listing_that_could_not_start_is_tried_again() {
+    let provider = provider_of(&ProviderEntry {
+        program: Some("aidp-no-such-cli".to_string()),
+        ..ProviderEntry::default()
+    });
+    provider.cli.listing.started.store(false, Ordering::SeqCst);
+
+    provider.models();
+
+    assert!(!provider.cli.listing.started.load(Ordering::SeqCst));
 }

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use aidp_agents::models::model_map_option::ModelMapOption;
 use serde_yaml::Value;
 
 /// One `provider` + `model` pair Hermes can run.
@@ -22,28 +23,19 @@ impl CatalogEntry {
     }
 }
 
-/// A `delegation.backends.model_map` option: the model and effort a subagent `option` resolves to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapOption {
-    pub name: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-}
-
-/// `%LOCALAPPDATA%/hermes/config.yaml`, else `~/.hermes/config.yaml`; `None` when neither exists.
+/// The first `config.yaml` of the Hermes folders; `None` when there is none.
 pub fn config_path() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("hermes"));
-    let home = aidp_util::paths::home_dir().map(|dir| dir.join(".hermes"));
-    [local, home]
+    aidp_util::paths::hermes_homes(|name| std::env::var_os(name))
         .into_iter()
-        .flatten()
         .map(|dir| dir.join("config.yaml"))
         .find(|path| path.is_file())
 }
 
 /// The `config.yaml` text; `None` when absent or unreadable.
 pub fn read_config() -> Option<String> {
-    std::fs::read_to_string(config_path()?).ok()
+    std::fs::read_to_string(config_path()?)
+        .inspect_err(|error| tracing::warn!(%error, "cannot read the Hermes config.yaml"))
+        .ok()
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -114,38 +106,29 @@ pub fn parse_catalog(yaml: &str) -> Vec<CatalogEntry> {
     out
 }
 
-/// The `delegation.backends.model_map.options` of the config.
-pub fn parse_model_map(yaml: &str) -> Vec<MapOption> {
+/// The `delegation.backends.model_map` of the config: its options, then its `default` option name.
+pub fn parse_model_map(yaml: &str) -> (Vec<ModelMapOption>, Option<String>) {
     let Ok(root) = serde_yaml::from_str::<Value>(yaml) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let options = root
+    let map = root
         .get("delegation")
         .and_then(|d| d.get("backends"))
-        .and_then(|b| b.get("model_map"))
+        .and_then(|b| b.get("model_map"));
+    let options = map
         .and_then(|m| m.get("options"))
-        .and_then(Value::as_sequence);
-    options
+        .and_then(Value::as_sequence)
         .into_iter()
         .flatten()
         .filter_map(|option| {
-            Some(MapOption {
+            Some(ModelMapOption {
                 name: option.get("name").and_then(text)?,
                 model: option.get("model").and_then(text),
                 effort: option.get("reasoning_effort").and_then(text),
             })
         })
-        .collect()
-}
-
-/// The `delegation.backends.model_map.default` option name of the config, when set.
-pub fn parse_default_map_option(yaml: &str) -> Option<String> {
-    let root = serde_yaml::from_str::<Value>(yaml).ok()?;
-    root.get("delegation")?
-        .get("backends")?
-        .get("model_map")?
-        .get("default")
-        .and_then(text)
+        .collect();
+    (options, map.and_then(|m| m.get("default")).and_then(text))
 }
 
 fn collect_variables(
@@ -155,13 +138,7 @@ fn collect_variables(
 ) {
     match value {
         Value::String(text) => {
-            for part in text.split("${").skip(1) {
-                let Some((reference, _)) = part.split_once('}') else {
-                    continue;
-                };
-                let name = reference
-                    .split_once(":-")
-                    .map_or(reference, |(name, _)| name);
+            for (name, _) in aidp_util::env::references(text) {
                 if let Some(value) = lookup(name) {
                     found.insert(name.to_string(), value);
                 }
@@ -219,64 +196,5 @@ pub fn read_transcript(requested: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn transcript_stays_inside_the_live_folder() {
-        let base = std::env::temp_dir().join(format!("hcfg-{}", std::process::id()));
-        let live = base.join("live");
-        std::fs::create_dir_all(&live).unwrap();
-        std::fs::write(live.join("a.txt"), "hi").unwrap();
-        std::fs::write(base.join("secret.txt"), "no").unwrap();
-        assert_eq!(
-            read_transcript_in(&live, live.join("a.txt").to_str().unwrap()).as_deref(),
-            Some("hi")
-        );
-        let escape = live.join("..").join("secret.txt");
-        assert!(read_transcript_in(&live, escape.to_str().unwrap()).is_none());
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    const YAML: &str = "model:\n  default: m0\n  provider: anthropic\n  api_key: SECRET-A\nproviders:\n  free:\n    name: free\n    key: SECRET-B\n    models:\n      auto: {}\n      big: {}\ncustom_providers:\n  - name: mine\n    api_key: SECRET-C\n    model: x1\ndelegation:\n  backends:\n    model_map:\n      options:\n        - name: lecture\n          model: auto\n          reasoning_effort: low\n";
-
-    #[test]
-    fn catalog_lists_providers_and_models_without_secrets() {
-        let ids: Vec<String> = parse_catalog(YAML).iter().map(CatalogEntry::id).collect();
-        assert_eq!(ids, ["free:auto", "free:big", "mine:x1", "anthropic:m0"]);
-        assert!(!ids.join(" ").contains("SECRET"));
-    }
-
-    #[test]
-    fn model_map_resolves_model_and_effort() {
-        let map = parse_model_map(YAML);
-        assert_eq!(map[0].name, "lecture");
-        assert_eq!(map[0].model.as_deref(), Some("auto"));
-        assert_eq!(map[0].effort.as_deref(), Some("low"));
-        assert!(parse_default_map_option(YAML).is_none());
-        assert_eq!(
-            parse_default_map_option(
-                "delegation:\n  backends:\n    model_map:\n      default: lecture\n"
-            )
-            .as_deref(),
-            Some("lecture")
-        );
-    }
-
-    #[test]
-    fn mcp_variables_are_the_known_ones_of_the_servers() {
-        let yaml = "model:\n  api_key: ${OTHER}\nmcp_servers:\n  art:\n    headers:\n      Authorization: Bearer ${KEY}\n  local:\n    args: ['${ROOT:-.}', '${UNSET}', '${broken']\n";
-        let lookup = |name: &str| (name != "UNSET").then(|| format!("value of {name}"));
-
-        let found = mcp_variables(yaml, &lookup);
-
-        let expected = ["KEY", "ROOT"].map(|name| (name.to_string(), format!("value of {name}")));
-        assert_eq!(found, BTreeMap::from(expected));
-        assert!(mcp_variables(": [", &lookup).is_empty());
-    }
-
-    #[test]
-    fn broken_yaml_gives_nothing() {
-        assert!(parse_catalog(": [").is_empty());
-    }
-}
+#[path = "../tests/unit/hermes_config_tests.rs"]
+mod tests;

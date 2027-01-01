@@ -1,4 +1,7 @@
 use super::*;
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
+use aidp_agents::McpTransport;
+use aidp_util::env::AIDP_BIN_ENV;
 
 const SESSION: &str = "session";
 const BINARY: &str = "aidp";
@@ -21,11 +24,17 @@ fn the_hub_is_bound_to_its_session_and_needs_a_binary() {
 fn a_launch_with_its_own_mcp_settings_gets_no_hub() {
     assert!(wanted(&StartRequest::default()));
     assert!(!wanted(&StartRequest {
-        strict_mcp_config: Some(true),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: Some(true),
+            ..Default::default()
+        },
         ..StartRequest::default()
     }));
     assert!(!wanted(&StartRequest {
-        mcp_servers: Some(Vec::new()),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+            mcp_servers: Some(Vec::new()),
+            ..Default::default()
+        },
         ..StartRequest::default()
     }));
 }

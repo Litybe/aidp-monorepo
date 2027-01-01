@@ -1,11 +1,12 @@
 //! The holder of a pull request branch, kept as a state file in the vault.
 
-use crate::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
-use crate::models::constants::pr_workspace_holder::{
-    HOLDER_FILE_NAME, HOLDER_TEMP_SUFFIX, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET,
-    PR_REFERENCE_PREFIX, PULL_URL_SEGMENT,
+use aidp_core::models::constants::run_inputs::INPUT_TARGET;
+use aidp_gateway_base::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
+use aidp_gateway_base::models::constants::pr_workspace_holder::{
+    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER,
 };
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_util::pr_reference::pr_reference;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,23 +33,24 @@ fn pr_number_from_value(value: &Value) -> Option<u64> {
 
 fn pr_number_from_text(text: &str) -> Option<u64> {
     let trimmed = text.trim().trim_end_matches('/');
-    let digits = match trimmed.rsplit_once(PULL_URL_SEGMENT) {
-        Some((_, tail)) => tail,
-        None => trimmed.strip_prefix(PR_REFERENCE_PREFIX).unwrap_or(trimmed),
-    };
-    digits.parse().ok()
+    match trimmed.rsplit_once("/pull/") {
+        Some((_, tail)) if !tail.bytes().all(|byte| byte.is_ascii_digit()) => None,
+        _ => pr_reference(trimmed)
+            .map(|(_, number)| number)
+            .or_else(|| trimmed.parse().ok()),
+    }
 }
 
 /// `<vault>/Pipelines/<repo>/PR-<number>/workspace-holder.json`.
 pub fn holder_path(vault: &Path, repo_segment: &str, number: u64) -> PathBuf {
     vault
-        .join(aidp_core::vault::PIPELINES_DIR)
+        .join(aidp_util::names::PIPELINES_DIR)
         .join(repo_segment)
         .join(format!("{PR_WORKTREE_DIR_PREFIX}{number}"))
         .join(HOLDER_FILE_NAME)
 }
 
-/// Writes the holder file atomically: a temporary sibling renamed over the target.
+/// Writes the holder file atomically.
 pub fn write(
     vault: &Path,
     repo_segment: &str,
@@ -59,9 +61,7 @@ pub fn write(
     if let Some(directory) = target.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let temporary = target.with_file_name(format!("{HOLDER_FILE_NAME}{HOLDER_TEMP_SUFFIX}"));
-    std::fs::write(&temporary, serde_json::to_vec_pretty(holder)?)?;
-    std::fs::rename(&temporary, &target)
+    aidp_util::fs::write_atomic(&target, &serde_json::to_vec_pretty(holder)?)
 }
 
 /// The recorded holder, `None` when the file is absent or unreadable.
@@ -84,6 +84,17 @@ pub fn remove(vault: &Path, repo_segment: &str, number: u64) {
         if error.kind() != std::io::ErrorKind::NotFound {
             warn!(path = %path.display(), %error, "workspace holder file not removed");
         }
+    }
+}
+
+/// Removes the holder file unless another run or action has written it since `owner` did.
+pub fn release(vault: &Path, repo_segment: &str, number: u64, owner: &PrWorkspaceHolder) {
+    let taken_over = read(vault, repo_segment, number).is_some_and(|current| match owner.run_id {
+        Some(_) => current.run_id != owner.run_id,
+        None => current != *owner,
+    });
+    if !taken_over {
+        remove(vault, repo_segment, number);
     }
 }
 

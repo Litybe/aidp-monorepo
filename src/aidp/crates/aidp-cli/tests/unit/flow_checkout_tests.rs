@@ -1,18 +1,16 @@
 use super::*;
 use crate::commands::flow::git_branch;
-use crate::commands::Payload;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_testkit::FakeGit;
+use crate::models::payload::Payload;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_testkit::fake_git::FakeGit;
+use aidp_testkit::write_file::write_file;
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-fn write(dir: &Path, relative: &str, text: &str) {
-    let path = dir.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 /// The in-memory `git` shared by a repository, its clones and the context under test.
 #[derive(Clone, Default)]
@@ -72,8 +70,8 @@ fn repo(unity: bool) -> Repo {
 #[test]
 fn untracked_meta_of_the_editor_is_not_dirty_in_a_unity_project() {
     let repo = repo(true);
-    write(&repo.dir, "Assets/Sprites/logo.png.meta", "guid");
-    write(&repo.dir, "Assets/Sprites/logo.aseprite.meta", "guid");
+    write_file(&repo.dir, "Assets/Sprites/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/Sprites/logo.aseprite.meta", "guid");
     assert_eq!(
         dirty_files(&repo.ctx, &repo.dir).unwrap(),
         Vec::<String>::new()
@@ -83,7 +81,7 @@ fn untracked_meta_of_the_editor_is_not_dirty_in_a_unity_project() {
 #[test]
 fn untracked_meta_is_dirty_outside_a_unity_project() {
     let repo = repo(false);
-    write(&repo.dir, "Assets/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/logo.png.meta", "guid");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files, ["?? Assets/logo.png.meta"]);
 }
@@ -91,9 +89,9 @@ fn untracked_meta_is_dirty_outside_a_unity_project() {
 #[test]
 fn other_untracked_and_modified_tracked_files_stay_dirty() {
     let repo = repo(true);
-    write(&repo.dir, "Assets/logo.png", "png");
-    write(&repo.dir, "Assets/a.txt", "changed");
-    write(&repo.dir, "Assets/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/logo.png", "png");
+    write_file(&repo.dir, "Assets/a.txt", "changed");
+    write_file(&repo.dir, "Assets/logo.png.meta", "guid");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(files.contains(&"?? Assets/logo.png".to_string()));
@@ -103,7 +101,7 @@ fn other_untracked_and_modified_tracked_files_stay_dirty() {
 #[test]
 fn a_line_ending_only_change_is_not_dirty_but_a_content_change_is() {
     let repo = repo(true);
-    write(
+    write_file(
         &repo.dir,
         "Assets/crlf.txt",
         "one
@@ -113,7 +111,7 @@ two
     repo.git(&["config", "core.autocrlf", "false"]);
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "crlf"]);
-    write(
+    write_file(
         &repo.dir,
         "Assets/crlf.txt",
         "one
@@ -121,7 +119,7 @@ two
 ",
     );
     assert!(dirty_files(&repo.ctx, &repo.dir).unwrap().is_empty());
-    write(
+    write_file(
         &repo.dir,
         "Assets/crlf.txt",
         "one
@@ -134,10 +132,10 @@ three
 #[test]
 fn a_modified_tracked_meta_is_dirty() {
     let repo = repo(true);
-    write(&repo.dir, "Assets/b.png.meta", "one");
+    write_file(&repo.dir, "Assets/b.png.meta", "one");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "meta"]);
-    write(&repo.dir, "Assets/b.png.meta", "two");
+    write_file(&repo.dir, "Assets/b.png.meta", "two");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files.len(), 1, "{files:?}");
 }
@@ -145,12 +143,12 @@ fn a_modified_tracked_meta_is_dirty() {
 #[test]
 fn editor_owned_files_are_not_dirty_in_a_unity_project() {
     let repo = repo(true);
-    write(
+    write_file(
         &repo.dir,
         "ProjectSettings/ProjectVersion.txt",
         "m_EditorVersion: 6001",
     );
-    write(&repo.dir, "Packages/packages-lock.json", "{}");
+    write_file(&repo.dir, "Packages/packages-lock.json", "{}");
     assert_eq!(
         dirty_files(&repo.ctx, &repo.dir).unwrap(),
         Vec::<String>::new()
@@ -161,7 +159,7 @@ fn editor_owned_files_are_not_dirty_in_a_unity_project() {
 fn restore_goes_back_to_base_despite_untracked_meta() {
     let repo = repo(true);
     repo.git(&["switch", "-c", "feat/GH-252"]);
-    write(&repo.dir, "Assets/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/logo.png.meta", "guid");
     let output = git_restore(&repo.ctx, "GH-252").unwrap();
     assert!(
         matches!(output.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
@@ -174,12 +172,12 @@ fn restore_goes_back_to_base_despite_untracked_meta() {
 fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
     let repo = repo(true);
     repo.git(&["switch", "-c", "feat/GH-1"]);
-    write(&repo.dir, "Assets/logo.png.meta", "from the branch");
+    write_file(&repo.dir, "Assets/logo.png.meta", "from the branch");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "meta"]);
     repo.git(&["switch", "main"]);
-    write(&repo.dir, "Assets/logo.png.meta", "from the editor");
-    switch(&repo.ctx, &repo.dir, &[GIT_SWITCH, "feat/GH-1"]).unwrap();
+    write_file(&repo.dir, "Assets/logo.png.meta", "from the editor");
+    switch(&repo.ctx, &repo.dir, &[git::SWITCH, "feat/GH-1"]).unwrap();
     assert_eq!(repo.git(&["branch", "--show-current"]), "feat/GH-1");
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("Assets/logo.png.meta")).unwrap(),
@@ -191,28 +189,15 @@ fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
 fn switch_keeps_the_failure_outside_a_unity_project() {
     let repo = repo(false);
     repo.git(&["switch", "-c", "feat/GH-1"]);
-    write(&repo.dir, "Assets/logo.png.meta", "from the branch");
+    write_file(&repo.dir, "Assets/logo.png.meta", "from the branch");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "meta"]);
     repo.git(&["switch", "main"]);
-    write(&repo.dir, "Assets/logo.png.meta", "mine");
-    assert!(switch(&repo.ctx, &repo.dir, &[GIT_SWITCH, "feat/GH-1"]).is_err());
+    write_file(&repo.dir, "Assets/logo.png.meta", "mine");
+    assert!(switch(&repo.ctx, &repo.dir, &[git::SWITCH, "feat/GH-1"]).is_err());
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("Assets/logo.png.meta")).unwrap(),
         "mine"
-    );
-}
-
-#[test]
-fn status_parser_drops_the_origin_of_a_rename() {
-    let parsed = parse_status("R  new.txt\0old.txt\0?? x.meta\0 M y.cs\0");
-    assert_eq!(
-        parsed,
-        [
-            ("R ".to_string(), "new.txt".to_string()),
-            ("??".to_string(), "x.meta".to_string()),
-            (" M".to_string(), "y.cs".to_string()),
-        ]
     );
 }
 
@@ -236,7 +221,7 @@ fn checkout_takes_a_branch_that_exists_only_on_origin() {
     let origin = repo(true);
     let clone = clone_of(&origin);
     origin.git(&["switch", "-c", "feat/GH-9"]);
-    write(&origin.dir, "Assets/new.txt", "from the dev worktree");
+    write_file(&origin.dir, "Assets/new.txt", "from the dev worktree");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "work"]);
     origin.git(&["switch", "main"]);
@@ -256,7 +241,7 @@ fn checkout_reuses_a_local_branch_and_fast_forwards_it_to_origin() {
     origin.git(&["switch", "-c", "feat/GH-9"]);
     let clone = clone_of(&origin);
     clone.git(&["switch", "main"]);
-    write(&origin.dir, "Assets/fix.txt", "pushed fix");
+    write_file(&origin.dir, "Assets/fix.txt", "pushed fix");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "fix"]);
     origin.git(&["switch", "main"]);
@@ -270,7 +255,7 @@ fn checkout_reuses_a_local_branch_and_fast_forwards_it_to_origin() {
 fn checkout_creates_a_missing_branch_from_the_up_to_date_origin_base() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    write(&origin.dir, "Assets/later.txt", "merged after the clone");
+    write_file(&origin.dir, "Assets/later.txt", "merged after the clone");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "later"]);
 
@@ -285,7 +270,7 @@ fn restore_goes_back_to_base_and_pulls_it() {
     let origin = repo(true);
     let clone = clone_of(&origin);
     clone.git(&["switch", "-c", "feat/GH-9"]);
-    write(&origin.dir, "Assets/merged.txt", "merged on main");
+    write_file(&origin.dir, "Assets/merged.txt", "merged on main");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "merged"]);
 
@@ -299,8 +284,8 @@ fn restore_goes_back_to_base_and_pulls_it() {
 fn forced_checkout_discards_local_changes_but_keeps_the_editor_version() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    write(&clone.dir, "Assets/a.txt", "rewritten by the editor");
-    write(
+    write_file(&clone.dir, "Assets/a.txt", "rewritten by the editor");
+    write_file(
         &clone.dir,
         "ProjectSettings/ProjectVersion.txt",
         "m_EditorVersion: 6000.6.8f1",
@@ -362,7 +347,7 @@ fn forced_restore_detaches_on_origin_base_held_by_another_worktree() {
         &interactive.to_string_lossy(),
         BASE_BRANCH,
     ]);
-    write(&origin.dir, MERGED_FILE, "merged on main");
+    write_file(&origin.dir, MERGED_FILE, "merged on main");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "merged"]);
 
@@ -391,7 +376,7 @@ fn with_bug_ticket(repo: &mut Repo) {
     use aidp_tickets::models::enums::issue_state::IssueState;
     use aidp_tickets::models::github_meta::GithubMeta;
     let vault = repo._root.path().join("vault");
-    std::mem::forget(aidp_state::IsolatedState::bind(&vault).unwrap());
+    std::mem::forget(aidp_state::vault_binding::IsolatedState::bind(&vault).unwrap());
     let store = TicketStore::open(&vault).unwrap();
     let now = chrono::Utc::now();
     let mut ticket = Ticket {
@@ -436,7 +421,7 @@ fn with_bug_ticket(repo: &mut Repo) {
 /// Pushes a commit adding `file` on a new branch `branch` of `origin`, then returns to `main`.
 fn push_branch_with(origin: &Repo, branch: &str, file: &str) {
     origin.git(&["switch", "-c", branch]);
-    write(&origin.dir, file, "content");
+    write_file(&origin.dir, file, "content");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "work"]);
     origin.git(&["switch", "main"]);
@@ -483,11 +468,11 @@ fn diverged_clone() -> (Repo, Repo) {
     let origin = repo(true);
     origin.git(&["switch", "-c", "feat/GH-9"]);
     let clone = clone_of(&origin);
-    write(&clone.dir, "Assets/local.txt", "local only");
+    write_file(&clone.dir, "Assets/local.txt", "local only");
     clone.git(&["add", "."]);
     clone.git(&["commit", "-m", "local"]);
     clone.git(&["switch", "main"]);
-    write(&origin.dir, "Assets/remote.txt", "pushed fix");
+    write_file(&origin.dir, "Assets/remote.txt", "pushed fix");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "remote"]);
     origin.git(&["switch", "main"]);
@@ -517,4 +502,115 @@ fn checkout_outside_a_test_checkout_blocks_instead_of_testing_stale_code() {
         output.payload,
         Payload::Text(ref text) if text.contains("\"blocked_reason\":\"stale-branch\"")
     ));
+}
+
+/// Git whose `merge` always fails, as git does when a local change is in the way.
+struct RefusedMerge(SharedGit);
+
+impl ProcessRunner for RefusedMerge {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        let mut spec = spec.clone();
+        if spec.args.iter().any(|arg| arg == "merge") {
+            spec.args.push("--abort".to_string());
+        }
+        self.0.output(&spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.0.spawn(spec)
+    }
+}
+
+#[test]
+fn a_local_change_that_stops_the_fast_forward_is_reported_as_a_dirty_checkout() {
+    let origin = repo(true);
+    origin.git(&["switch", "-c", "feat/GH-9"]);
+    let mut clone = clone_of(&origin);
+    write_file(&origin.dir, "Assets/a.txt", "pushed fix");
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "fix"]);
+    write_file(&clone.dir, "Assets/a.txt", "uncommitted");
+    clone.ctx.runner = Arc::new(RefusedMerge(clone.git.clone()));
+
+    let output = checkout_in(&clone.ctx, "GH-9", false).unwrap();
+
+    assert!(matches!(
+        output.payload,
+        Payload::Text(ref text) if text.contains("\"blocked_reason\":\"dirty-checkout\"")
+    ));
+}
+
+#[test]
+fn git_branch_takes_a_remote_branch_of_a_main_repository_without_origin_head_ref() {
+    let origin = repo(true);
+    let clone = clone_of(&origin);
+    push_branch_with(&origin, "feat/GH-20", "Assets/work.txt");
+
+    git_branch(&clone.ctx, "GH-20").unwrap();
+
+    assert_eq!(clone.git(&["branch", "--show-current"]), "feat/GH-20");
+}
+
+#[test]
+fn an_editor_version_that_cannot_be_written_back_fails_the_checkout() {
+    let repo = repo(true);
+    let file = repo.dir.join(UNITY_PROJECT_MARKER);
+
+    let result = keeping_editor_version(&repo.ctx, true, || {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        Ok(())
+    });
+
+    let message = result.unwrap_err().to_string();
+    assert!(message.starts_with("cannot restore "), "{message}");
+}
+
+#[test]
+fn a_missing_editor_version_file_still_loses_its_skip_worktree_flag() {
+    let repo = repo(true);
+    repo.git(&["update-index", "--skip-worktree", UNITY_PROJECT_MARKER]);
+    std::fs::remove_file(repo.dir.join(UNITY_PROJECT_MARKER)).unwrap();
+
+    keeping_editor_version(&repo.ctx, true, || Ok(())).unwrap();
+
+    assert!(!repo
+        .git(&["ls-files", "-v"])
+        .contains("S ProjectSettings/ProjectVersion.txt"));
+}
+
+/// The shared `git`, counting the `diff` calls it answers.
+struct CountingGit {
+    inner: SharedGit,
+    diffs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ProcessRunner for CountingGit {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        if spec.args.iter().any(|arg| arg == "diff") {
+            self.diffs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.inner.output(spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.inner.spawn(spec)
+    }
+}
+
+#[test]
+fn modified_files_are_compared_with_one_diff() {
+    let mut repo = repo(false);
+    write_file(&repo.dir, "Assets/b.txt", "b");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "b"]);
+    write_file(&repo.dir, "Assets/a.txt", "changed");
+    write_file(&repo.dir, "Assets/b.txt", "changed");
+    let diffs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    repo.ctx.runner = Arc::new(CountingGit {
+        inner: repo.git.clone(),
+        diffs: diffs.clone(),
+    });
+    assert_eq!(dirty_files(&repo.ctx, &repo.dir).unwrap().len(), 2);
+    assert_eq!(diffs.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

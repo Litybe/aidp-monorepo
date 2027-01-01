@@ -1,11 +1,13 @@
-string_enum!(
+aidp_util::string_enum! {
     /// The lifecycle of a knowledge note.
-    NoteStatus, "note status", {
-        Active => "active",
-        Proposed => "proposed",
-        Superseded => "superseded",
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub enum NoteStatus ("note status", crate::error::MemoryError) {
+        Active = "active",
+        Proposed = "proposed",
+        Superseded = "superseded",
     }
-);
+}
 
 impl NoteStatus {
     /// Whether a note in this state is indexed and retrieved.

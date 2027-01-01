@@ -32,4 +32,4 @@ The daemon reports a pull request only as a state and raw checks (`aidp-gateway/
 
 The `approved` item trusts a non-empty GitHub `reviewDecision`. Without one, it requires approvals only when a readable `pull_request` branch rule sets `required_approving_review_count` above 0, and compares the approving reviewers to that count.
 
-Unreadable rules (403, or a repository without protection) stay degraded: `degraded` lists `rules`, but the item passes with the reason "no approval rule on this repository". Failing closed would make every PR on an unprotected repository unmergeable. `gate.items[].reason` now appears on passing items too; `gate.reason` remains the first failing item's sentence.
+Unreadable rules (403, or a repository without protection) stay degraded: `degraded` lists `rules`, but the item passes with the reason "the approval rules of this repository could not be read". Failing closed would make every PR on an unprotected repository unmergeable. `gate.items[].reason` now appears on passing items too; `gate.reason` remains the first failing item's sentence.

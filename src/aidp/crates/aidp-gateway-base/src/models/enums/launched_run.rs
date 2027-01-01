@@ -1,4 +1,4 @@
-use crate::models::Launch;
+use crate::models::launch::Launch;
 
 /// What a launch produced: a native run, or a legacy session.
 pub enum LaunchedRun {

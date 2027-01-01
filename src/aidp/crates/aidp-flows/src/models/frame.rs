@@ -1,5 +1,5 @@
-use crate::models::enums::FrameKind;
-use crate::models::Step;
+use crate::FrameKind;
+use crate::Step;
 use serde::{Deserialize, Serialize};
 
 /// One level of the execution stack: a step list and the next index.

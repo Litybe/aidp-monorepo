@@ -6,28 +6,31 @@
 //! source of truth for the sync: it gives the bug mirror its parent and its base branch, and makes
 //! the parent wait while the bug is open (the sync adds the bug to the parent's blockers).
 
-use crate::github_sync::github_of;
-use crate::model::Source;
+use crate::mirrors::{github_mirrors, github_of};
+use crate::model::Ticket;
 use crate::models::blocker_link::BlockerLink;
 use crate::models::bug_rearm::BugRearm;
 use crate::models::constants::github::{
     BUG_DEFAULT_SUMMARY, BUG_LABEL, BUG_MARKER_BASE_KEY, BUG_MARKER_PARENT_KEY, BUG_MARKER_PATTERN,
     BUG_REARM_KEY, BUG_REARM_WINDOW_HOURS, BUG_ROUTE_LABEL_PREFIX, BUG_SUMMARY_MAX_CHARS,
-    DEFAULT_KEY_PREFIX, MAX_BUGS_PER_PARENT, VALID_REGEX,
+    MAX_BUGS_PER_PARENT, VALID_REGEX,
 };
+use crate::models::enums::budget_route::BudgetRoute;
 use crate::models::enums::issue_state::IssueState;
+use crate::models::enums::state_label::StateLabel;
 use crate::models::github_issue::GithubIssue;
+use crate::models::github_meta::GithubMeta;
 use crate::models::github_port::GithubPort;
-use crate::store::{ListFilter, TicketStore};
+use crate::models::new_bug::NewBug;
+use crate::store::TicketStore;
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
-/// Route family a bug takes when its parent has none the routing knows.
-const DEFAULT_FAMILY: &str = "code";
-/// Label that makes a new issue ready for the dispatcher.
-const READY_STATE: &str = "ready";
+static BUG_MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(BUG_MARKER_PATTERN).expect(VALID_REGEX));
 
 /// What the marker of a bug body says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,8 +41,7 @@ pub struct BugMarker {
 
 /// The marker of `body`, empty when the body carries none.
 pub fn parse_marker(body: &str) -> BugMarker {
-    let marker = Regex::new(BUG_MARKER_PATTERN).expect(VALID_REGEX);
-    let Some(captures) = marker.captures(body) else {
+    let Some(captures) = BUG_MARKER.captures(body) else {
         return BugMarker::default();
     };
     let mut parsed = BugMarker::default();
@@ -88,7 +90,7 @@ pub fn bug_title(parent_key: &str, summary: &str) -> String {
 pub fn bug_body(parent_key: &str, parent_number: u64, base: &str, report: &str) -> String {
     let report = report.trim();
     let report = if report.is_empty() {
-        "Aucun rapport fourni par le test."
+        NO_REPORT_TEXT
     } else {
         report
     };
@@ -120,8 +122,7 @@ pub fn compose_body(
     written: &str,
     report: &str,
 ) -> String {
-    let marker = Regex::new(BUG_MARKER_PATTERN).expect(VALID_REGEX);
-    let written = marker.replace_all(written, "");
+    let written = BUG_MARKER.replace_all(written, "");
     let written = written.trim();
     if written.is_empty() {
         return bug_body(parent_key, parent_number, base, report);
@@ -159,11 +160,17 @@ pub struct BugOutcome {
     pub message: String,
 }
 
-fn route_family(route: Option<&str>) -> &str {
-    match route {
-        Some("art") => "art",
-        Some("map") => "map",
-        _ => DEFAULT_FAMILY,
+/// The bugs a parent already holds: how many count, and the open one with its url.
+struct ParentBugs {
+    count: usize,
+    open: Option<(u64, String)>,
+}
+
+/// Route family a bug inherits from its parent: `code` unless it is `art` or `map`.
+fn route_family(route: Option<&str>) -> BudgetRoute {
+    match route.and_then(BudgetRoute::from_label) {
+        Some(family @ (BudgetRoute::Art | BudgetRoute::Map)) => family,
+        _ => BudgetRoute::Code,
     }
 }
 
@@ -181,13 +188,9 @@ fn is_bug(labels: &[String]) -> bool {
 pub fn create(
     store: &TicketStore,
     port: &dyn GithubPort,
-    parent_key: &str,
-    base: &str,
-    summary: &str,
-    written: &str,
-    report: &str,
+    bug: &NewBug<'_>,
 ) -> anyhow::Result<BugOutcome> {
-    create_allowing(store, port, parent_key, base, summary, written, report, 0)
+    create_allowing(store, port, bug, 0)
 }
 
 /// The re-arm recorded in the frontmatter extras of a parent's note, if any.
@@ -199,32 +202,56 @@ fn rearm_of(extra: &serde_yaml::Mapping) -> Option<BugRearm> {
 
 /// [`create`] with `extra_bugs` bugs allowed past the cap: the doctor's one more bug for a cause it
 /// proved. Bugs forgiven by a re-arm do not count.
-#[allow(clippy::too_many_arguments)]
 pub fn create_allowing(
     store: &TicketStore,
     port: &dyn GithubPort,
-    parent_key: &str,
-    base: &str,
-    summary: &str,
-    written: &str,
-    report: &str,
+    bug: &NewBug<'_>,
     extra_bugs: usize,
 ) -> anyhow::Result<BugOutcome> {
+    let NewBug {
+        parent_key, base, ..
+    } = *bug;
     let (parent, meta) = github_of(store, parent_key)?;
+    let ParentBugs { count, open } = bugs_of_parent(store, port, parent_key, &meta)?;
     let cfg = &store.config().github;
-    let repo = cfg.repo(&meta.repo).cloned();
-    let key_of = |number: u64| match &repo {
-        Some(repo) => repo.key_of(number),
-        None => format!("{DEFAULT_KEY_PREFIX}-{number}"),
-    };
+    if let Some((number, url)) = open {
+        return Ok(BugOutcome {
+            bug: cfg.mirror_key(&meta.repo, number),
+            number,
+            url,
+            parent: parent_key.to_string(),
+            base: base.to_string(),
+            count,
+            message: format!("bug #{number} already open for {parent_key}"),
+            ..BugOutcome::default()
+        });
+    }
+    if count >= MAX_BUGS_PER_PARENT + extra_bugs {
+        return Ok(BugOutcome {
+            parent: parent_key.to_string(),
+            base: base.to_string(),
+            count,
+            capped: true,
+            message: format!(
+                "{parent_key} already raised {count} bugs (cap {MAX_BUGS_PER_PARENT})"
+            ),
+            ..BugOutcome::default()
+        });
+    }
 
-    let remote = port.sub_issues(&meta.repo, meta.number).unwrap_or_default();
+    raise_bug(store, port, &parent, &meta, bug, count)
+}
+
+/// The bugs `parent_key` holds, on GitHub and in the store, the forgiven closed ones left out.
+fn bugs_of_parent(
+    store: &TicketStore,
+    port: &dyn GithubPort,
+    parent_key: &str,
+    meta: &GithubMeta,
+) -> anyhow::Result<ParentBugs> {
+    let remote = port.sub_issues(&meta.repo, meta.number)?;
     let remote_bugs: Vec<_> = remote.iter().filter(|sub| is_bug(&sub.labels)).collect();
-    let local_children: Vec<_> = store
-        .list(&ListFilter {
-            source: Some(Source::Github),
-            ..ListFilter::default()
-        })
+    let local_children: Vec<_> = github_mirrors(store, None)?
         .into_iter()
         .filter_map(|ticket| ticket.github)
         .filter(|github| {
@@ -239,8 +266,7 @@ pub fn create_allowing(
     }
     let forgiven = store
         .get(parent_key)
-        .ok()
-        .and_then(|(_, _, frontmatter)| rearm_of(&frontmatter))
+        .map(|(_, _, frontmatter)| rearm_of(&frontmatter))?
         .map(|rearm| rearm.forgiven)
         .unwrap_or_default();
     let still_open = |number: &u64| {
@@ -262,41 +288,40 @@ pub fn create_allowing(
         .iter()
         .find(|local| local.state == IssueState::Open)
         .map(|local| local.number);
-    if let Some(number) = open_remote.or(open_local) {
-        return Ok(BugOutcome {
-            bug: key_of(number),
-            number,
-            url: local_children
-                .iter()
-                .find(|local| local.number == number)
-                .map(|local| local.url.clone())
-                .unwrap_or_default(),
-            parent: parent_key.to_string(),
-            base: base.to_string(),
-            count,
-            message: format!("bug #{number} already open for {parent_key}"),
-            ..BugOutcome::default()
-        });
-    }
-    if count >= MAX_BUGS_PER_PARENT + extra_bugs {
-        return Ok(BugOutcome {
-            parent: parent_key.to_string(),
-            base: base.to_string(),
-            count,
-            capped: true,
-            message: format!(
-                "{parent_key} already raised {count} bugs (cap {MAX_BUGS_PER_PARENT})"
-            ),
-            ..BugOutcome::default()
-        });
-    }
+    let open = open_remote.or(open_local).map(|number| {
+        let url = local_children
+            .iter()
+            .find(|local| local.number == number)
+            .map(|local| local.url.clone())
+            .unwrap_or_default();
+        (number, url)
+    });
+    Ok(ParentBugs { count, open })
+}
 
+/// Creates the bug issue, links and comments it on the parent, and blocks the parent on it.
+fn raise_bug(
+    store: &TicketStore,
+    port: &dyn GithubPort,
+    parent: &Ticket,
+    meta: &GithubMeta,
+    bug: &NewBug<'_>,
+    count: usize,
+) -> anyhow::Result<BugOutcome> {
+    let NewBug {
+        parent_key,
+        base,
+        summary,
+        written,
+        report,
+    } = *bug;
+    let cfg = &store.config().github;
     let family = route_family(parent.route.as_deref());
     let mut labels = vec![
         BUG_LABEL.to_string(),
-        format!("{BUG_ROUTE_LABEL_PREFIX}{family}"),
+        format!("{BUG_ROUTE_LABEL_PREFIX}{}", family.as_str()),
     ];
-    labels.extend(cfg.state_label(READY_STATE));
+    labels.extend(cfg.state_label(StateLabel::Ready.suffix()));
     let created = port.create_issue(
         &meta.repo,
         &bug_title(parent_key, summary),
@@ -305,13 +330,16 @@ pub fn create_allowing(
     )?;
     let linked = port
         .add_sub_issue(&meta.repo, meta.number, created.id)
+        .inspect_err(|error| tracing::warn!("cannot link a bug under {parent_key}: {error:#}"))
         .is_ok();
-    let bug_key = key_of(created.number);
+    let bug_key = cfg.mirror_key(&meta.repo, created.number);
     let note = format!(
         "Le test de ce ticket a échoué : bug #{} créé (branche de base `{base}`). Ce ticket attend sa correction, puis repasse en test.",
         created.number
     );
-    let _ = port.comment(&meta.repo, meta.number, &note);
+    if let Err(error) = port.comment(&meta.repo, meta.number, &note) {
+        tracing::warn!("cannot comment the bug on {parent_key}: {error:#}");
+    }
 
     // The sync derives the same blocker from the marker; writing it now closes the gap until then.
     store.update(parent_key, |fresh, _, _| {
@@ -370,23 +398,19 @@ pub fn rearm(
             parent: parent_key.to_string(),
             message: format!(
                 "{parent_key} was re-armed at {}: once per {BUG_REARM_WINDOW_HOURS} h",
-                last.at.to_rfc3339()
+                aidp_util::time::iso_millis(last.at)
             ),
             ..RearmOutcome::default()
         });
     }
     let mut forgiven: Vec<u64> = previous.map(|last| last.forgiven).unwrap_or_default();
     let before = forgiven.len();
-    let remote = port.sub_issues(&meta.repo, meta.number).unwrap_or_default();
+    let remote = port.sub_issues(&meta.repo, meta.number)?;
     let closed_remote = remote
         .iter()
         .filter(|sub| is_bug(&sub.labels) && sub.state == IssueState::Closed)
         .map(|sub| sub.number);
-    let closed_local = store
-        .list(&ListFilter {
-            source: Some(Source::Github),
-            ..ListFilter::default()
-        })
+    let closed_local = github_mirrors(store, None)?
         .into_iter()
         .filter_map(|ticket| ticket.github)
         .filter(|github| {
@@ -425,11 +449,8 @@ fn release_parent(store: &TicketStore, key: &str, meta: &crate::models::github_m
         return;
     };
     let cfg = &store.config().github;
-    let parent_key = match cfg.repo(&meta.repo) {
-        Some(repo) => repo.key_of(parent_number),
-        None => format!("{DEFAULT_KEY_PREFIX}-{parent_number}"),
-    };
-    let _ = store.update(&parent_key, |parent, _, _| {
+    let parent_key = cfg.mirror_key(&meta.repo, parent_number);
+    let released = store.update(&parent_key, |parent, _, _| {
         if let Some(github) = parent.github.as_mut() {
             for link in github.blocked_by.iter_mut().filter(|link| link.key == key) {
                 link.state = IssueState::Closed;
@@ -437,6 +458,9 @@ fn release_parent(store: &TicketStore, key: &str, meta: &crate::models::github_m
         }
         Ok(())
     });
+    if let Err(error) = released {
+        tracing::warn!("cannot release {parent_key} from bug {key}: {error:#}");
+    }
 }
 
 /// What `close` did.

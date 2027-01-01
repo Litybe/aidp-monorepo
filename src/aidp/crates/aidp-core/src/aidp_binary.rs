@@ -3,48 +3,32 @@
 //! [`evaluate`] is pure: it judges plain facts. The IO helpers and [`probe`]
 //! gather those facts from the filesystem and the environment.
 
-pub use aidp_util::env::SKILL_ROOT_ENV;
+use crate::models::constants::stack::{CARGO_TOML, TARGET_DIR};
+use aidp_util::env::SOURCES_ENV;
+use aidp_util::names::WORKTREES_DIR;
+use aidp_util::paths::path_key;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Program name looked up on `PATH`.
 pub const AIDP_PROGRAM_NAME: &str = "aidp";
-/// Names the aidp sources, for a binary installed away from the workspace it was built in.
-pub const SOURCES_ENV: &str = "AIDP_SRC";
-
-pub const ISSUE_ABSENT: &str = "absent";
-pub const ISSUE_TARGET_BUILD: &str = "target_build";
-pub const ISSUE_MISMATCH: &str = "mismatch";
-pub const ISSUE_OLDER_THAN_RUNNING: &str = "older_than_running";
-pub const ISSUE_OLDER_THAN_SOURCES: &str = "older_than_sources";
 
 pub const KEY_OK: &str = "ok";
-pub const KEY_PATH: &str = "path";
-pub const KEY_MODIFIED_AT: &str = "modifiedAt";
-pub const KEY_RUNNING_PATH: &str = "runningPath";
-pub const KEY_RUNNING_MODIFIED_AT: &str = "runningModifiedAt";
-pub const KEY_ISSUES: &str = "issues";
 
-const TARGET_DIR: &str = "target";
 const DEBUG_DIR: &str = "debug";
-const WORKTREES_DIR: &str = "worktrees";
 const CRATES_DIR: &str = "crates";
 const SRC_DIR: &str = "src";
 /// `crates/aidp-core` of the workspace this binary was compiled from.
 const BUILD_CRATE_DIR: &str = env!("CARGO_MANIFEST_DIR");
 /// Levels from `crates/aidp-core` up to its workspace.
 const WORKSPACE_LEVELS_UP: usize = 2;
-const CARGO_TOML: &str = "Cargo.toml";
 const CARGO_LOCK: &str = "Cargo.lock";
 const RUST_SOURCE_EXT: &str = "rs";
-const VERBATIM_UNC_PREFIX: &str = r"\\?\UNC\";
-const VERBATIM_PREFIX: &str = r"\\?\";
-const UNC_PREFIX: &str = r"\\";
-const WINDOWS_SEPARATOR: char = '\\';
-const UNIX_SEPARATOR: char = '/';
 
 /// A reason the `aidp` on `PATH` is not the one to trust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AidpBinaryIssue {
     Absent,
     TargetBuild,
@@ -57,11 +41,11 @@ impl AidpBinaryIssue {
     /// The stable wire value of this issue.
     pub fn slug(&self) -> &'static str {
         match self {
-            Self::Absent => ISSUE_ABSENT,
-            Self::TargetBuild => ISSUE_TARGET_BUILD,
-            Self::Mismatch => ISSUE_MISMATCH,
-            Self::OlderThanRunning => ISSUE_OLDER_THAN_RUNNING,
-            Self::OlderThanSources => ISSUE_OLDER_THAN_SOURCES,
+            Self::Absent => "absent",
+            Self::TargetBuild => "target_build",
+            Self::Mismatch => "mismatch",
+            Self::OlderThanRunning => "older_than_running",
+            Self::OlderThanSources => "older_than_sources",
         }
     }
 }
@@ -94,33 +78,36 @@ impl AidpBinaryReport {
 
     /// The camelCase JSON shape served to the doctor and the health endpoint.
     pub fn to_json(&self) -> serde_json::Value {
-        let mut object = serde_json::Map::new();
-        object.insert(KEY_OK.into(), self.ok().into());
-        object.insert(KEY_PATH.into(), path_json(&self.resolved));
-        object.insert(KEY_MODIFIED_AT.into(), time_json(self.resolved_modified));
-        object.insert(KEY_RUNNING_PATH.into(), path_json(&self.running));
-        object.insert(
-            KEY_RUNNING_MODIFIED_AT.into(),
-            time_json(self.running_modified),
-        );
-        let slugs: Vec<&str> = self.issues.iter().map(AidpBinaryIssue::slug).collect();
-        object.insert(KEY_ISSUES.into(), slugs.into());
-        serde_json::Value::Object(object)
+        serde_json::to_value(ReportJson {
+            ok: self.ok(),
+            path: path_text(&self.resolved),
+            modified_at: time_text(self.resolved_modified),
+            running_path: path_text(&self.running),
+            running_modified_at: time_text(self.running_modified),
+            issues: &self.issues,
+        })
+        .unwrap_or_default()
     }
 }
 
-fn path_json(path: &Option<PathBuf>) -> serde_json::Value {
-    match path {
-        Some(p) => p.to_string_lossy().into_owned().into(),
-        None => serde_json::Value::Null,
-    }
+/// The wire form of an [`AidpBinaryReport`].
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportJson<'a> {
+    ok: bool,
+    path: Option<String>,
+    modified_at: Option<String>,
+    running_path: Option<String>,
+    running_modified_at: Option<String>,
+    issues: &'a [AidpBinaryIssue],
 }
 
-fn time_json(time: Option<SystemTime>) -> serde_json::Value {
-    match time {
-        Some(t) => chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339().into(),
-        None => serde_json::Value::Null,
-    }
+fn path_text(path: &Option<PathBuf>) -> Option<String> {
+    path.as_ref().map(|p| p.to_string_lossy().into_owned())
+}
+
+fn time_text(time: Option<SystemTime>) -> Option<String> {
+    time.map(|t| aidp_util::time::iso_millis(t.into()))
 }
 
 /// Judges `facts`. A missing binary short-circuits to [`AidpBinaryIssue::Absent`];
@@ -129,14 +116,14 @@ fn time_json(time: Option<SystemTime>) -> serde_json::Value {
 pub fn evaluate(facts: AidpBinaryFacts) -> AidpBinaryReport {
     let mut issues = Vec::new();
     if let Some(resolved) = &facts.resolved {
-        let resolved_key = normalize(resolved);
+        let resolved_key = path_key(&resolved.to_string_lossy());
         if is_target_build(&resolved_key) {
             issues.push(AidpBinaryIssue::TargetBuild);
         }
         let mismatch = facts
             .running
             .as_deref()
-            .is_some_and(|running| normalize(running) != resolved_key);
+            .is_some_and(|running| path_key(&running.to_string_lossy()) != resolved_key);
         if mismatch {
             issues.push(AidpBinaryIssue::Mismatch);
             if is_older(facts.resolved_modified, facts.running_modified) {
@@ -163,31 +150,12 @@ fn is_older(candidate: Option<SystemTime>, reference: Option<SystemTime>) -> boo
     matches!((candidate, reference), (Some(c), Some(r)) if c < r)
 }
 
-/// Strips a Windows verbatim prefix, unifies separators to `/` and lowercases
-/// on Windows.
-fn normalize(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let without_prefix = if let Some(rest) = raw.strip_prefix(VERBATIM_UNC_PREFIX) {
-        format!("{UNC_PREFIX}{rest}")
-    } else if let Some(rest) = raw.strip_prefix(VERBATIM_PREFIX) {
-        rest.to_string()
-    } else {
-        raw.into_owned()
-    };
-    let unified = without_prefix.replace(WINDOWS_SEPARATOR, &UNIX_SEPARATOR.to_string());
-    if cfg!(windows) {
-        unified.to_lowercase()
-    } else {
-        unified
-    }
-}
-
 /// True for a `target/debug` build, or any `target` directory below a
 /// `worktrees` directory. The canonical `rust/target/release` install is not
 /// a target build.
 fn is_target_build(normalized: &str) -> bool {
     let components: Vec<&str> = normalized
-        .split(UNIX_SEPARATOR)
+        .split(aidp_util::paths::SLASH)
         .filter(|c| !c.is_empty())
         .collect();
     let debug_build = components
@@ -202,7 +170,9 @@ fn is_target_build(normalized: &str) -> bool {
 
 /// `std::fs::canonicalize` without the Windows verbatim prefix, or the input itself when that fails.
 pub fn canonical_or_self(path: &Path) -> PathBuf {
-    aidp_state::plain_path(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    aidp_util::paths::plain_path(
+        &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+    )
 }
 
 /// The modification time of `path`, when readable.

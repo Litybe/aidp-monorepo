@@ -17,11 +17,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(STATUS_OK, app.dispatcher.budget_json())
         }
         (Method::Post, ["dispatcher", "pause"]) => {
-            let request: crate::models::DispatcherPauseRequest = match serde_json::from_value(body)
-            {
-                Ok(request) => request,
-                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
-            };
+            let request: crate::models::dispatcher_pause_request::DispatcherPauseRequest =
+                match parse_body(body) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
             let actor = request
                 .actor
                 .as_deref()
@@ -34,9 +34,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 crate::models::constants::dispatcher_pause::DEFAULT_PAUSE_ACTOR,
             ))
         }
-        (Method::Post, ["dispatcher", "tick"]) => {
-            Reply::Json(STATUS_OK, app.dispatcher.tick_local(ORIGIN_API))
-        }
+        (Method::Post, ["dispatcher", "tick"]) => Reply::Json(
+            STATUS_OK,
+            app.dispatcher.tick_local(OriginKind::Api.as_str()),
+        ),
 
         _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
     })
@@ -50,9 +51,11 @@ pub(super) fn dispatcher_pause_reply(result: anyhow::Result<bool>) -> Reply {
             Ok(value) => Reply::Json(STATUS_OK, value),
             Err(error) => err(STATUS_INTERNAL, error),
         },
-        Err(error) => match error.downcast_ref::<crate::models::ApiRefusal>() {
-            Some(refusal) => err(refusal.status.status(), &refusal.message),
-            None => err(STATUS_INTERNAL, error),
-        },
+        Err(error) => {
+            match error.downcast_ref::<aidp_gateway_base::models::api_refusal::ApiRefusal>() {
+                Some(refusal) => err(refusal.status.status(), &refusal.message),
+                None => err(STATUS_INTERNAL, error),
+            }
+        }
     }
 }

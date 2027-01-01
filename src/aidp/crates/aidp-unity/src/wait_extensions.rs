@@ -1,6 +1,6 @@
 //! The longer compile gate wait the doctor may grant one flow run.
 
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 

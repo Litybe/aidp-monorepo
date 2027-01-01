@@ -5,7 +5,6 @@ pub const REF_SIGNALS: &str = "signals";
 pub const RUNTIME_REF_MARKER: &str = "stages.";
 pub const HANDLEBARS_OPEN: &str = "{{";
 pub const HANDLEBARS_CLOSE: &str = "}}";
-pub const REF_SEPARATOR: char = '.';
 /// Parts of `stages.<stage>.<segment>.<name>`.
 pub const STAGE_REF_PARTS: usize = 4;
 /// Parts of `stages.<stage>.outputs.<name>.<prop>`.

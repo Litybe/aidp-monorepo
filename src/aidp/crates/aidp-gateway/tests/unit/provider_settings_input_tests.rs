@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::enums::ProviderSettingsFailure;
-use crate::models::setting_issue::SettingIssue;
+use aidp_gateway_base::models::enums::provider_settings_failure::ProviderSettingsFailure;
+use aidp_gateway_base::models::setting_issue::SettingIssue;
 
 const CURRENT: &str = include_str!("../fixtures/provider_settings/current.json");
 const REQUEST_VALID: &str = include_str!("../fixtures/provider_settings/request_valid.json");
@@ -20,33 +20,6 @@ fn issues_of(failure: ProviderSettingsFailure) -> Vec<SettingIssue> {
     match failure {
         ProviderSettingsFailure::Invalid(issues) => issues,
         other => panic!("expected a refused body, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_name_is_secret_when_it_holds_token_key_secret_or_password_in_any_case() {
-    for name in [
-        "ANTHROPIC_AUTH_TOKEN",
-        "anthropic_api_key",
-        "Client_Secret",
-        "DB_PASSWORD",
-        "MYTOKENX",
-        "GIT_AUTH_HEADER",
-        "AWS_CREDENTIALS",
-        "SESSION_COOKIE",
-        "GITHUB_PAT",
-        "DB_PASS",
-    ] {
-        assert!(is_secret_name(name), "{name} must be secret");
-    }
-    for name in [
-        "ANTHROPIC_BASE_URL",
-        "GOOGLE_GENAI_USE_GCA",
-        "HOME",
-        "PATH",
-        "",
-    ] {
-        assert!(!is_secret_name(name), "{name} must not be secret");
     }
 }
 

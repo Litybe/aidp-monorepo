@@ -1,7 +1,8 @@
 //! `GET /api/external-sessions` and `/api/projects/:id/external-sessions`, plus their `claude-sessions` aliases, over a fixture home.
 
-use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use crate::common::config;
+use aidp_gateway::http::serve_on;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -12,8 +13,8 @@ const HOME_ENVS: [&str; 2] = ["HOME", "USERPROFILE"];
 const APP_DATA_ENVS: [&str; 2] = ["APPDATA", "LOCALAPPDATA"];
 const OLD_SECONDS: u64 = 1_000_000;
 const NEW_SECONDS: u64 = 2_000_000;
-const OLD_MODIFIED: &str = "1970-01-12T13:46:40+00:00";
-const NEW_MODIFIED: &str = "1970-01-24T03:33:20+00:00";
+const OLD_MODIFIED: &str = "1970-01-12T13:46:40.000Z";
+const NEW_MODIFIED: &str = "1970-01-24T03:33:20.000Z";
 const COST_LINE: &str = "{\"type\":\"cost-state\",\"totalCostUSD\":1.5,\"modelUsage\":{\"small\":{\"costUSD\":0.1},\"big\":{\"costUSD\":1.4}}}\n";
 
 fn slug(path: &str) -> String {
@@ -79,20 +80,14 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
         .map(|name| (name, Some(home_path.as_str())))
         .to_vec();
     env.extend(APP_DATA_ENVS.map(|name| (name, Some(app_data.as_str()))));
+    env.push(("AIDP_CLAUDE_PROJECTS_DIR", None));
     let _env = EnvGuard::with(&env);
     fs::write(state.path().join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
         listener,
-        HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
+        config::config(state.path().to_path_buf(), std::path::PathBuf::new()),
     )
     .unwrap();
     let registered = ureq::post(&format!("http://127.0.0.1:{port}/api/projects"))
@@ -153,21 +148,17 @@ fn provider_session_history_serves_neutral_events() {
     let body = "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"yo\"}]}}\n";
     write_transcript(home.path(), &project, "abc", body, OLD_SECONDS);
     let home_path = home.path().to_string_lossy().to_string();
-    let env = HOME_ENVS.map(|name| (name, Some(home_path.as_str())));
+    let mut env = HOME_ENVS
+        .map(|name| (name, Some(home_path.as_str())))
+        .to_vec();
+    env.push(("AIDP_CLAUDE_PROJECTS_DIR", None));
     let _env = EnvGuard::with(&env);
     fs::write(state.path().join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
         listener,
-        HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
+        config::config(state.path().to_path_buf(), std::path::PathBuf::new()),
     )
     .unwrap();
     ureq::post(&format!("http://127.0.0.1:{port}/api/projects"))

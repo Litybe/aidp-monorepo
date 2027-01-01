@@ -10,31 +10,34 @@
 //! separate constructor the caller uses to build one of `plan`'s inputs
 //! ahead of time — `plan` itself never touches disk.
 //!
-//! This module must not depend on `aidp-core` or `aidp-gateway` — see this
-//! crate's top-level doc comment for why. `TemplateCatalog` is therefore a
-//! minimal, hand-rolled read of `templates/*.yaml`, not a reuse of whatever
-//! richer template model those crates already have.
+//! This module must not depend on `aidp-gateway`: the dependency goes the
+//! other way. `TemplateCatalog` is a minimal,
+//! hand-rolled read of `templates/*.yaml`, not a reuse of whatever richer
+//! template model the other crates have.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use aidp_core::models::constants::run_inputs::INPUT_PROMPT;
+use aidp_util::paths::same_path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::blockers;
 use crate::model::{Source, Status, Ticket};
-use crate::models::enums::{DispatcherLaunch, LaunchDetail};
+use crate::models::constants::cli::UNROUTED_SERVICE;
+use crate::models::enums::origin_kind::OriginKind;
+use crate::models::enums::{dispatcher_launch::DispatcherLaunch, launch_detail::LaunchDetail};
+use crate::models::plan_inputs::PlanInputs;
 use crate::models::track::Track;
 
 /// Template input carrying a GitHub issue number (issue mode of `dev-unity` and its siblings).
 pub const ISSUE_INPUT: &str = "issue";
 
-/// Template input carrying a free-text demand (prompt mode).
-pub const PROMPT_INPUT: &str = "prompt";
-
-/// Wire prefix of [`SkipReason::WaitingOn`].
+/// Wire prefix of [`PlanSkipReason::WaitingOn`].
 pub const SKIP_WAITING_ON_PREFIX: &str = "waiting-on:";
 
-/// Separator between blocker keys in the wire form of [`SkipReason::WaitingOn`].
+/// Separator between blocker keys in the wire form of [`PlanSkipReason::WaitingOn`].
 pub const WAITING_ON_SEPARATOR: &str = ",";
 
 /// A dispatch session already running, as tracked by the daemon (its
@@ -67,13 +70,7 @@ fn default_main_checkout() -> bool {
 /// Whether `cwd` is the project's main checkout `project_path`: case, `/` vs `\` and a
 /// `\\?\` prefix are ignored, as is a trailing separator.
 pub fn is_main_checkout(cwd: &str, project_path: &str) -> bool {
-    fn norm(p: &str) -> String {
-        let p = p.trim().replace('/', "\\");
-        let p = p.strip_prefix("\\\\?\\").unwrap_or(&p);
-        p.trim_end_matches('\\').to_lowercase()
-    }
-    let project = norm(project_path);
-    !project.is_empty() && norm(cwd) == project
+    !project_path.trim().is_empty() && same_path(cwd.trim(), project_path.trim())
 }
 
 /// The demand a launch carries into its pipeline run, mirroring the
@@ -106,7 +103,7 @@ pub struct Launch {
     pub key: String,
     pub service: String,
     pub template: String,
-    pub track: String,
+    pub track: Track,
     pub demand: Demand,
     pub manual: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,12 +118,12 @@ pub struct Launch {
 
 /// Why a candidate was NOT launched this tick.
 ///
-/// [`SkipReason::as_str`] returns the wire strings — a contract shared with
+/// [`PlanSkipReason::as_str`] returns the wire strings — a contract shared with
 /// the daemon's state file, its HTTP API and the docs. Do not change them
 /// without updating all three.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum SkipReason {
+pub enum PlanSkipReason {
     ProjectBusy,
     NoSlot,
     NeedsRouting,
@@ -145,17 +142,17 @@ pub enum SkipReason {
     NoFlow,
 }
 
-/// Wire slug of [`SkipReason::NoFlow`].
+/// Wire slug of [`PlanSkipReason::NoFlow`].
 pub const SKIP_NO_FLOW: &str = "no-flow";
 
-/// Detail of [`SkipReason::NoFlow`].
+/// Detail of [`PlanSkipReason::NoFlow`].
 pub const NO_FLOW_DETAIL: &str =
     "no flow named: set `flow` for the service in routing.yaml, or start a flow by name";
 
-/// Wire slug of [`SkipReason::WorktreeCap`].
+/// Wire slug of [`PlanSkipReason::WorktreeCap`].
 pub const SKIP_WORKTREE_CAP: &str = "worktree-cap";
 
-/// Wire slug of [`SkipReason::BranchCheckedOutElsewhere`].
+/// Wire slug of [`PlanSkipReason::BranchCheckedOutElsewhere`].
 pub const SKIP_BRANCH_CHECKED_OUT_ELSEWHERE: &str = "branch-checked-out-elsewhere";
 
 /// Outcome of the per-project worktree cap for one ticket.
@@ -185,23 +182,25 @@ pub fn lane_holders(holders: &[String], bug_keys: &HashSet<String>, bug: bool) -
         .collect()
 }
 
-impl SkipReason {
+impl PlanSkipReason {
     /// The wire form, e.g. `project-busy` or `budget:<detail>`.
     pub fn as_str(&self) -> String {
         match self {
-            SkipReason::ProjectBusy => "project-busy".to_string(),
-            SkipReason::NoSlot => "no-slot".to_string(),
-            SkipReason::NoTestSlot => "no-test-slot".to_string(),
-            SkipReason::FlowOwned => "owned-by-flow".to_string(),
-            SkipReason::NoFlow => SKIP_NO_FLOW.to_string(),
-            SkipReason::NeedsRouting => "needs-routing".to_string(),
-            SkipReason::NoTemplate => "no-template".to_string(),
-            SkipReason::TemplateWithoutDemandMode => "template-without-demand-mode".to_string(),
-            SkipReason::Budget(detail) => format!("budget:{detail}"),
-            SkipReason::Paused => "paused".to_string(),
-            SkipReason::WorktreeCap(_) => SKIP_WORKTREE_CAP.to_string(),
-            SkipReason::BranchCheckedOutElsewhere => SKIP_BRANCH_CHECKED_OUT_ELSEWHERE.to_string(),
-            SkipReason::WaitingOn(keys) => {
+            PlanSkipReason::ProjectBusy => "project-busy".to_string(),
+            PlanSkipReason::NoSlot => "no-slot".to_string(),
+            PlanSkipReason::NoTestSlot => "no-test-slot".to_string(),
+            PlanSkipReason::FlowOwned => "owned-by-flow".to_string(),
+            PlanSkipReason::NoFlow => SKIP_NO_FLOW.to_string(),
+            PlanSkipReason::NeedsRouting => "needs-routing".to_string(),
+            PlanSkipReason::NoTemplate => "no-template".to_string(),
+            PlanSkipReason::TemplateWithoutDemandMode => "template-without-demand-mode".to_string(),
+            PlanSkipReason::Budget(detail) => format!("budget:{detail}"),
+            PlanSkipReason::Paused => "paused".to_string(),
+            PlanSkipReason::WorktreeCap(_) => SKIP_WORKTREE_CAP.to_string(),
+            PlanSkipReason::BranchCheckedOutElsewhere => {
+                SKIP_BRANCH_CHECKED_OUT_ELSEWHERE.to_string()
+            }
+            PlanSkipReason::WaitingOn(keys) => {
                 format!(
                     "{SKIP_WAITING_ON_PREFIX}{}",
                     keys.join(WAITING_ON_SEPARATOR)
@@ -213,8 +212,8 @@ impl SkipReason {
     /// Human text kept apart from the stable slug, when the reason has any.
     pub fn detail(&self) -> Option<String> {
         match self {
-            SkipReason::WorktreeCap(holders) => Some(holders.join(", ")),
-            SkipReason::NoFlow => Some(NO_FLOW_DETAIL.to_string()),
+            PlanSkipReason::WorktreeCap(holders) => Some(holders.join(", ")),
+            PlanSkipReason::NoFlow => Some(NO_FLOW_DETAIL.to_string()),
             _ => None,
         }
     }
@@ -225,7 +224,7 @@ impl SkipReason {
 #[serde(rename_all = "camelCase")]
 pub struct DispatchPlan {
     pub launches: Vec<Launch>,
-    pub skipped: Vec<(String, SkipReason)>,
+    pub skipped: Vec<(String, PlanSkipReason)>,
     pub slots_used: usize,
     pub slots_max: usize,
     /// Test flows running (all projects) and the per-project ceiling.
@@ -240,7 +239,7 @@ pub struct DispatchPlan {
     pub bug_slots_max: usize,
 }
 
-/// What the flow engine runs right now, per lane, for [`plan_with_lanes`].
+/// What the flow engine runs right now, per lane, for [`plan`].
 #[derive(Debug, Clone, Default)]
 pub struct LaneLoad<'a> {
     /// Routing table: gives the `test_flow` of a ticket in the test lane.
@@ -257,30 +256,27 @@ pub struct LaneLoad<'a> {
     pub statuses: HashMap<String, Status>,
 }
 
-/// The token-budget guard's verdict for this tick — a STUB for lot 10a,
-/// which owns the real cost-aware implementation. Lot 10a replaces
-/// [`Verdict::unconstrained`] and [`Verdict::blocked`] (and presumably adds
-/// more constructors of its own); it does not change this shape, which is
-/// the contract [`plan`] consumes.
+/// The token-budget guard's verdict for this tick, as [`plan`] consumes it: how many
+/// launches are left and, when there is a limit to explain, why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Verdict {
+pub struct BudgetGate {
     pub max_launches: usize,
     pub reason: Option<String>,
 }
 
-impl Verdict {
+impl BudgetGate {
     /// No budget constraint at all: every free slot may be used.
-    pub fn unconstrained() -> Verdict {
-        Verdict {
+    pub fn unconstrained() -> BudgetGate {
+        BudgetGate {
             max_launches: usize::MAX,
             reason: None,
         }
     }
 
     /// The budget refuses every launch this tick, for `reason`.
-    pub fn blocked(reason: impl Into<String>) -> Verdict {
-        Verdict {
+    pub fn blocked(reason: impl Into<String>) -> BudgetGate {
+        BudgetGate {
             max_launches: 0,
             reason: Some(reason.into()),
         }
@@ -292,8 +288,7 @@ impl Verdict {
 }
 
 /// A minimal, read-only view over the pipeline templates: for each template
-/// id, the set of top-level `inputs:` keys it declares. Built without
-/// `aidp-core` — see this module's doc comment.
+/// id, the set of top-level `inputs:` keys it declares.
 #[derive(Debug, Clone, Default)]
 pub struct TemplateCatalog {
     inputs_by_template: HashMap<String, Vec<String>>,
@@ -438,71 +433,80 @@ impl TemplateCatalog {
 /// ~30 lines of routing/demand logic here and in the dispatcher was the
 /// alternative, and this crate's own review history already flags that
 /// drift as a recurring problem.
-pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, SkipReason> {
-    if t.service.is_empty() || t.service == "unrouted" {
-        return Err(SkipReason::NeedsRouting);
-    }
+pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, PlanSkipReason> {
+    ensure_routed(t)?;
 
-    let issue = t
-        .github
-        .as_ref()
-        .filter(|_| t.source == Source::Github)
-        .map(|github| github.number);
-    let track = t.track.unwrap_or(Track::Standard).as_str().to_string();
+    let issue = issue_of(t);
     if let Some(flow) = t.flow.as_deref().filter(|flow| !flow.is_empty()) {
         // A routed flow chooses its pipelines itself: no template is needed.
-        let demand = match issue {
-            Some(number) => Demand::Issue { number },
-            None => Demand::Prompt {
-                prompt: String::new(),
-                feature: t.key.clone(),
-            },
-        };
+        let template = t.template.clone().unwrap_or_default();
         return Ok(Launch {
-            key: t.key.clone(),
-            service: t.service.clone(),
-            template: t.template.clone().unwrap_or_default(),
-            track,
-            demand,
-            manual: t.autopilot.manual_priority == Some(true),
-            detail: None,
             flow: Some(flow.to_string()),
-            test: false,
+            ..launch_for(t, template, demand_for(t, issue))
         });
     }
 
     let template = match t.template.as_deref() {
         Some(tpl) if !tpl.is_empty() => tpl,
-        _ => return Err(SkipReason::NoTemplate),
+        _ => return Err(PlanSkipReason::NoTemplate),
     };
 
     let issue_usable = issue.filter(|_| templates.declares(template, ISSUE_INPUT));
-    let prompt_usable = templates.declares(template, PROMPT_INPUT);
+    let prompt_usable = templates.declares(template, INPUT_PROMPT);
     if !templates.known(template) || (issue_usable.is_none() && !prompt_usable) {
-        return Err(SkipReason::TemplateWithoutDemandMode);
+        return Err(PlanSkipReason::TemplateWithoutDemandMode);
     }
 
-    let demand = match issue_usable {
+    // Without a usable issue mode, the check above guarantees a prompt mode.
+    Ok(launch_for(
+        t,
+        template.to_string(),
+        demand_for(t, issue_usable),
+    ))
+}
+
+fn ensure_routed(t: &Ticket) -> Result<(), PlanSkipReason> {
+    if t.service.is_empty() || t.service == UNROUTED_SERVICE {
+        return Err(PlanSkipReason::NeedsRouting);
+    }
+    Ok(())
+}
+
+/// The issue number of a GitHub mirror.
+fn issue_of(t: &Ticket) -> Option<u64> {
+    t.github
+        .as_ref()
+        .filter(|_| t.source == Source::Github)
+        .map(|github| github.number)
+}
+
+fn demand_for(t: &Ticket, issue: Option<u64>) -> Demand {
+    match issue {
         Some(number) => Demand::Issue { number },
-        // `prompt_usable` is guaranteed true here: the check above only let
-        // this candidate through when it has an issue mode or a prompt mode.
         None => Demand::Prompt {
             prompt: String::new(),
             feature: t.key.clone(),
         },
-    };
+    }
+}
 
-    Ok(Launch {
+/// A dev-lane launch without a flow; callers override what differs.
+fn launch_for(t: &Ticket, template: String, demand: Demand) -> Launch {
+    Launch {
         key: t.key.clone(),
         service: t.service.clone(),
-        template: template.to_string(),
-        track,
+        template,
+        track: t.track.unwrap_or(Track::Standard),
         demand,
         manual: t.autopilot.manual_priority == Some(true),
         detail: None,
         flow: None,
         test: false,
-    })
+    }
+}
+
+fn budget_skip(budget: &BudgetGate) -> PlanSkipReason {
+    PlanSkipReason::Budget(budget.reason.clone().unwrap_or_default())
 }
 
 /// [`build_launch`] under `mode`: with `flow`, a routed ticket naming no flow is refused.
@@ -510,12 +514,12 @@ pub fn build_dispatch_launch(
     t: &Ticket,
     templates: &TemplateCatalog,
     mode: DispatcherLaunch,
-) -> Result<Launch, SkipReason> {
+) -> Result<Launch, PlanSkipReason> {
     let built = build_launch(t, templates);
     let unnamed = mode == DispatcherLaunch::Flow && t.flow.as_deref().is_none_or(str::is_empty);
     match built {
-        Err(SkipReason::NeedsRouting) => Err(SkipReason::NeedsRouting),
-        _ if unnamed => Err(SkipReason::NoFlow),
+        Err(PlanSkipReason::NeedsRouting) => Err(PlanSkipReason::NeedsRouting),
+        _ if unnamed => Err(PlanSkipReason::NoFlow),
         other => other,
     }
 }
@@ -524,10 +528,8 @@ pub fn build_dispatch_launch(
 pub fn build_test_launch(
     t: &Ticket,
     routing: Option<&crate::config::Routing>,
-) -> Result<Launch, SkipReason> {
-    if t.service.is_empty() || t.service == "unrouted" {
-        return Err(SkipReason::NeedsRouting);
-    }
+) -> Result<Launch, PlanSkipReason> {
+    ensure_routed(t)?;
     // The note may already carry a test flow (written by an earlier test launch): use it as is.
     let flow = t
         .flow
@@ -540,33 +542,19 @@ pub fn build_test_launch(
                 .find_map(|entry| entry.test_flow.as_deref().filter(|tf| *tf == flow))
                 .or_else(|| routing.test_flow_for(flow, t.route.as_deref()))
         })
-        .ok_or(SkipReason::NoTemplate)?;
-    let demand = match t.github.as_ref().filter(|_| t.source == Source::Github) {
-        Some(github) => Demand::Issue {
-            number: github.number,
-        },
-        None => Demand::Prompt {
-            prompt: String::new(),
-            feature: t.key.clone(),
-        },
-    };
+        .ok_or(PlanSkipReason::NoTemplate)?;
+    let template = t.template.clone().unwrap_or_default();
     Ok(Launch {
-        key: t.key.clone(),
-        service: t.service.clone(),
-        template: t.template.clone().unwrap_or_default(),
-        track: t.track.unwrap_or(Track::Standard).as_str().to_string(),
-        demand,
-        manual: t.autopilot.manual_priority == Some(true),
-        detail: None,
         flow: Some(flow.to_string()),
         test: true,
+        ..launch_for(t, template, demand_for(t, issue_of(t)))
     })
 }
 
 /// Decide what to launch next, applying the rules in order:
 ///
 /// 1. `cfg.paused` -> only the claim of a new ticket stops: every dev or bug candidate
-///    (`todo` / `queued`, not yet in the test phase) is skipped as [`SkipReason::Paused`].
+///    (`todo` / `queued`, not yet in the test phase) is skipped as [`PlanSkipReason::Paused`].
 ///    The test lane of a ticket already started (phase `to-test`) still launches;
 ///    `slots_used` is reported honestly.
 /// 2. `slots_used` counts only `running` entries with
@@ -575,14 +563,14 @@ pub fn build_test_launch(
 ///    `cfg.slots - slots_used`, further capped by `budget.max_launches()`.
 /// 3. Candidates are sorted with [`crate::order::sort_key`] (manual priority
 ///    first) and filtered to [`Status::Todo`] / [`Status::Queued`].
-/// 4. Per candidate, in order: unrouted service -> [`SkipReason::NeedsRouting`];
-///    missing template -> [`SkipReason::NoTemplate`]; a template unknown to
+/// 4. Per candidate, in order: unrouted service -> [`PlanSkipReason::NeedsRouting`];
+///    missing template -> [`PlanSkipReason::NoTemplate`]; a template unknown to
 ///    `templates`, or one that declares no demand mode usable BY THIS
 ///    TICKET (`issue` only helps a `Source::Github` ticket; `prompt`
-///    helps any ticket) -> [`SkipReason::TemplateWithoutDemandMode`]; the
+///    helps any ticket) -> [`PlanSkipReason::TemplateWithoutDemandMode`]; the
 ///    ticket's service already occupied (by any `running` entry, or by a
-///    `Launch` already added this pass) -> [`SkipReason::ProjectBusy`]; no
-///    free slot -> [`SkipReason::NoSlot`], or [`SkipReason::Budget`] when
+///    `Launch` already added this pass) -> [`PlanSkipReason::ProjectBusy`]; no
+///    free slot -> [`PlanSkipReason::NoSlot`], or [`PlanSkipReason::Budget`] when
 ///    `budget.max_launches() == 0`; otherwise a [`Launch`] is emitted and a
 ///    slot consumed.
 /// 5. The [`Demand`] on an emitted launch is `Demand::Issue` when the
@@ -595,34 +583,68 @@ pub fn build_test_launch(
 /// produces `TemplateWithoutDemandMode` — that is expected, not a bug to
 /// work around with a fallback. A ticket whose route names a `flow` needs
 /// no template: the launch carries the flow and the dispatcher starts it.
-pub fn plan(
-    candidates: &[Ticket],
-    running: &[RunningSlot],
-    budget: &Verdict,
-    templates: &TemplateCatalog,
-    cfg: &crate::config::DispatcherConfig,
-) -> DispatchPlan {
-    plan_with_worktrees(candidates, running, budget, templates, cfg, &HashMap::new())
-}
-
-/// [`plan`] with the per-project worktree cap applied; `worktree_holders` maps a project to
-/// the keys of its tickets owning a worktree, and holders are never capped.
-pub fn plan_with_worktrees(
-    candidates: &[Ticket],
-    running: &[RunningSlot],
-    budget: &Verdict,
-    templates: &TemplateCatalog,
-    cfg: &crate::config::DispatcherConfig,
-    worktree_holders: &HashMap<String, Vec<String>>,
-) -> DispatchPlan {
-    plan_with_blockers(
+///
+/// Three lanes, the per-project worktree cap (`worktree_holders` maps a project
+/// to the keys of its tickets owning a worktree; holders are never capped) and the open blockers,
+/// which hold a ticket back unless it is manual or in a blocker cycle.
+/// Dev lane: `Todo`/`Queued` tickets, bounded by
+/// `cfg.slots` (dispatcher sessions plus `lanes.dev_flows`). Bug lane: the bug tickets of that
+/// queue, launched first and bounded by `cfg.bug_slots` beside the dev lane. Test lane, bugs first: tickets in phase `to-test`
+/// (any of `Todo`/`Queued`/`InProgress`), launched with their `test_flow`, at most
+/// `cfg.test_slots` per project, oldest first, a manual promotion ahead. A test launch never
+/// uses a dev slot; the budget ceiling covers both.
+pub fn plan(inputs: &PlanInputs<'_>) -> DispatchPlan {
+    let PlanInputs {
         candidates,
         running,
         budget,
         templates,
         cfg,
         worktree_holders,
-    )
+        lanes,
+    } = *inputs;
+    let no_holders = HashMap::new();
+    let worktree_holders = worktree_holders.unwrap_or(&no_holders);
+    let idle = LaneLoad::default();
+    let lanes = lanes.unwrap_or(&idle);
+    let graph = blocker_graph(candidates, &lanes.statuses);
+    let context = LaneContext {
+        running,
+        budget,
+        templates,
+        cfg,
+        lanes,
+        cyclic: blockers::cyclic_keys(&graph),
+        graph,
+    };
+    let (slots_used, bug_slots_used) = lane_usage(running, lanes);
+    let test_slots_used: usize = lanes.test_flows.values().sum();
+
+    // The test lane picks first: both lanes draw on one launch budget.
+    let mut picks = LanePicks {
+        budget_left: budget.max_launches(),
+        launches: Vec::new(),
+        skipped: Vec::new(),
+    };
+    lane_test(&context, candidates, &mut picks);
+    lane_dev(
+        &context,
+        candidates,
+        worktree_holders,
+        (slots_used, bug_slots_used),
+        &mut picks,
+    );
+
+    DispatchPlan {
+        launches: picks.launches,
+        skipped: picks.skipped,
+        slots_used,
+        slots_max: cfg.slots as usize,
+        test_slots_used,
+        test_slots_max: cfg.test_slots as usize,
+        bug_slots_used,
+        bug_slots_max: cfg.bug_slots as usize,
+    }
 }
 
 /// Open blockers of `ticket` (`waiting-on:<key>`), GitHub and local.
@@ -641,136 +663,141 @@ fn blocker_graph(
         .collect()
 }
 
-/// [`plan_with_worktrees`] that also holds back tickets with open blockers.
-/// A manual ticket or one in a blocker cycle launches anyway.
-pub fn plan_with_blockers(
-    candidates: &[Ticket],
-    running: &[RunningSlot],
-    budget: &Verdict,
-    templates: &TemplateCatalog,
-    cfg: &crate::config::DispatcherConfig,
-    worktree_holders: &HashMap<String, Vec<String>>,
-) -> DispatchPlan {
-    plan_with_lanes(
-        candidates,
-        running,
-        budget,
-        templates,
-        cfg,
-        worktree_holders,
-        &LaneLoad::default(),
+/// The rank of a `to-test` ticket in its lane: manual promotion, bugs, then the oldest entry.
+pub fn test_lane_key(t: &Ticket) -> (u8, u8, DateTime<Utc>, String) {
+    (
+        u8::from(t.autopilot.manual_priority != Some(true)),
+        u8::from(!t.is_bug()),
+        t.autopilot.phase_at.unwrap_or(t.updated),
+        t.key.clone(),
     )
 }
 
-/// Origin of the sessions a flow starts: governed by the flow lanes, not by project occupancy.
-const FLOW_ORIGIN: &str = "flow";
-
-/// [`plan_with_blockers`] with the three lanes. Dev lane: `Todo`/`Queued` tickets, bounded by
-/// `cfg.slots` (dispatcher sessions plus `lanes.dev_flows`). Bug lane: the bug tickets of that
-/// queue, launched first and bounded by `cfg.bug_slots` beside the dev lane. Test lane, bugs first: tickets in phase `to-test`
-/// (any of `Todo`/`Queued`/`InProgress`), launched with their `test_flow`, at most
-/// `cfg.test_slots` per project, oldest first, a manual promotion ahead. A test launch never
-/// uses a dev slot; the budget ceiling covers both.
-pub fn plan_with_lanes(
-    candidates: &[Ticket],
-    running: &[RunningSlot],
-    budget: &Verdict,
-    templates: &TemplateCatalog,
-    cfg: &crate::config::DispatcherConfig,
-    worktree_holders: &HashMap<String, Vec<String>>,
-    lanes: &LaneLoad<'_>,
-) -> DispatchPlan {
-    let graph = blocker_graph(candidates, &lanes.statuses);
-    let cyclic = blockers::cyclic_keys(&graph);
-    let bug_sessions = running
-        .iter()
-        .filter(|r| r.origin_kind == "dispatcher")
+/// The dev and bug slots in use: what the dispatcher started plus the flows of each lane.
+pub fn lane_usage(running: &[RunningSlot], lanes: &LaneLoad<'_>) -> (usize, usize) {
+    let dispatched = || {
+        running
+            .iter()
+            .filter(|r| r.origin_kind == OriginKind::Dispatcher.as_str())
+    };
+    let bugs = dispatched()
         .filter(|r| {
             r.ticket_key
                 .as_ref()
                 .is_some_and(|key| lanes.bug_keys.contains(key))
         })
         .count();
-    let slots_used = running
-        .iter()
-        .filter(|r| r.origin_kind == "dispatcher")
-        .count()
-        - bug_sessions
-        + lanes.dev_flows;
-    let bug_slots_used = bug_sessions + lanes.bug_flows;
-    let bug_slots_max = cfg.bug_slots as usize;
-    let slots_max = cfg.slots as usize;
-    let test_slots_max = cfg.test_slots as usize;
-    let test_slots_used: usize = lanes.test_flows.values().sum();
+    (
+        dispatched().count() - bugs + lanes.dev_flows,
+        bugs + lanes.bug_flows,
+    )
+}
 
-    let mut budget_left = budget.max_launches();
+/// What both lane passes read.
+struct LaneContext<'a> {
+    running: &'a [RunningSlot],
+    budget: &'a BudgetGate,
+    templates: &'a TemplateCatalog,
+    cfg: &'a crate::config::DispatcherConfig,
+    lanes: &'a LaneLoad<'a>,
+    graph: BTreeMap<String, Vec<String>>,
+    cyclic: BTreeSet<String>,
+}
+
+/// What the lane passes decided so far and the launch budget they share.
+struct LanePicks {
+    budget_left: usize,
+    launches: Vec<Launch>,
+    skipped: Vec<(String, PlanSkipReason)>,
+}
+
+/// The test lane: the `to-test` tickets, at most `cfg.test_slots` per project.
+fn lane_test(context: &LaneContext<'_>, candidates: &[Ticket], picks: &mut LanePicks) {
+    let test_slots_max = context.cfg.test_slots as usize;
     // Projects held by a session that is not a flow's: a flow lane must not start there either.
     // Only the test lane is gated by it, and only by a session in the test checkout: dev and bug
     // flows work in their own worktrees, so a session in the main checkout never blocks them.
-    let test_checkout_busy: HashSet<String> = running
+    let test_checkout_busy: HashSet<String> = context
+        .running
         .iter()
-        .filter(|r| r.test_checkout && r.origin_kind != FLOW_ORIGIN)
+        .filter(|r| r.test_checkout && r.origin_kind != OriginKind::Flow.as_str())
         .map(|r| r.project.clone())
         .collect();
-    let mut launches: Vec<Launch> = Vec::new();
-    let mut skipped: Vec<(String, SkipReason)> = Vec::new();
 
     let mut test_candidates: Vec<&Ticket> = candidates
         .iter()
         .filter(|t| t.autopilot.phase() == crate::model::Phase::ToTest)
         .filter(|t| matches!(t.status, Status::Todo | Status::Queued | Status::InProgress))
         .collect();
-    test_candidates.sort_by_key(|t| {
-        (
-            u8::from(t.autopilot.manual_priority != Some(true)),
-            u8::from(!t.is_bug()),
-            t.autopilot.phase_at.unwrap_or(t.updated),
-            t.key.clone(),
-        )
-    });
+    test_candidates.sort_by_key(|t| test_lane_key(t));
     let mut test_launched: HashMap<String, usize> = HashMap::new();
     for t in test_candidates {
-        let launch = match build_test_launch(t, lanes.routing) {
+        let launch = match build_test_launch(t, context.lanes.routing) {
             Ok(launch) => launch,
             Err(skip_reason) => {
-                skipped.push((t.key.clone(), skip_reason));
+                picks.skipped.push((t.key.clone(), skip_reason));
                 continue;
             }
         };
         // A parent whose test raised a bug waits for that bug (open blocker) before its next test.
-        let open_keys = graph.get(&t.key).cloned().unwrap_or_default();
-        if !launch.manual && !open_keys.is_empty() && !cyclic.contains(&t.key) {
-            skipped.push((t.key.clone(), SkipReason::WaitingOn(open_keys)));
+        let open_keys = context.graph.get(&t.key).cloned().unwrap_or_default();
+        if !launch.manual && !open_keys.is_empty() && !context.cyclic.contains(&t.key) {
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::WaitingOn(open_keys)));
             continue;
         }
         if test_checkout_busy.contains(&launch.service) {
-            skipped.push((t.key.clone(), SkipReason::ProjectBusy));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::ProjectBusy));
             continue;
         }
-        let in_lane = lanes.test_flows.get(&launch.service).copied().unwrap_or(0)
+        let in_lane = context
+            .lanes
+            .test_flows
+            .get(&launch.service)
+            .copied()
+            .unwrap_or(0)
             + test_launched.get(&launch.service).copied().unwrap_or(0);
         if in_lane >= test_slots_max {
-            skipped.push((t.key.clone(), SkipReason::NoTestSlot));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::NoTestSlot));
             continue;
         }
-        if budget_left == 0 {
-            let reason = budget.reason.clone().unwrap_or_default();
-            skipped.push((t.key.clone(), SkipReason::Budget(reason)));
+        if picks.budget_left == 0 {
+            picks
+                .skipped
+                .push((t.key.clone(), budget_skip(context.budget)));
             continue;
         }
-        budget_left = budget_left.saturating_sub(1);
+        picks.budget_left = picks.budget_left.saturating_sub(1);
         *test_launched.entry(launch.service.clone()).or_insert(0) += 1;
-        launches.push(launch);
+        picks.launches.push(launch);
     }
+}
 
-    let mut free = slots_max.saturating_sub(slots_used);
-    let mut bug_free = bug_slots_max.saturating_sub(bug_slots_used);
+/// The dev and bug lanes: the `todo` and `queued` tickets, bugs first; `used` is their slots taken.
+fn lane_dev(
+    context: &LaneContext<'_>,
+    candidates: &[Ticket],
+    worktree_holders: &HashMap<String, Vec<String>>,
+    used: (usize, usize),
+    picks: &mut LanePicks,
+) {
+    let (slots_used, bug_slots_used) = used;
+    let mut free = (context.cfg.slots as usize).saturating_sub(slots_used);
+    let mut bug_free = (context.cfg.bug_slots as usize).saturating_sub(bug_slots_used);
 
     let mut sorted: Vec<Ticket> = candidates.to_vec();
     crate::order::sort(&mut sorted);
     sorted.sort_by_key(|t| !t.is_bug());
 
-    let mut occupied: HashSet<String> = running
+    // Every launch of this pass opens its own worktree: it counts against the cap at once.
+    let mut worktree_holders = worktree_holders.clone();
+    let mut occupied: HashSet<String> = context
+        .running
         .iter()
         .filter(|r| r.main_checkout)
         .map(|r| r.project.clone())
@@ -780,24 +807,26 @@ pub fn plan_with_lanes(
         matches!(t.status, Status::Todo | Status::Queued)
             && t.autopilot.phase() != crate::model::Phase::ToTest
     }) {
-        if cfg.paused {
-            skipped.push((t.key.clone(), SkipReason::Paused));
+        if context.cfg.paused {
+            picks.skipped.push((t.key.clone(), PlanSkipReason::Paused));
             continue;
         }
-        let mut launch = match build_dispatch_launch(t, templates, cfg.launch) {
+        let mut launch = match build_dispatch_launch(t, context.templates, context.cfg.launch) {
             Ok(launch) => launch,
             Err(skip_reason) => {
-                skipped.push((t.key.clone(), skip_reason));
+                picks.skipped.push((t.key.clone(), skip_reason));
                 continue;
             }
         };
 
-        let open_keys = graph.get(&t.key).cloned().unwrap_or_default();
+        let open_keys = context.graph.get(&t.key).cloned().unwrap_or_default();
         if !launch.manual && !open_keys.is_empty() {
-            if cyclic.contains(&t.key) {
+            if context.cyclic.contains(&t.key) {
                 launch.detail = Some(LaunchDetail::BlockerCycle);
             } else {
-                skipped.push((t.key.clone(), SkipReason::WaitingOn(open_keys)));
+                picks
+                    .skipped
+                    .push((t.key.clone(), PlanSkipReason::WaitingOn(open_keys)));
                 continue;
             }
         }
@@ -806,7 +835,9 @@ pub fn plan_with_lanes(
         // A flow works in its own worktree: it never waits on a session in the main checkout.
         let busy = !flow_launch && occupied.contains(&launch.service);
         if busy {
-            skipped.push((t.key.clone(), SkipReason::ProjectBusy));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::ProjectBusy));
             continue;
         }
 
@@ -816,23 +847,27 @@ pub fn plan_with_lanes(
                 .get(&launch.service)
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
-            &lanes.bug_keys,
+            &context.lanes.bug_keys,
             t.is_bug(),
         );
         let has_own = holders.iter().any(|key| key == &t.key);
-        if let CapVerdict::Cap(keys) = cap_verdict(&holders, cfg.max_worktrees_per_project, has_own)
+        if let CapVerdict::Cap(keys) =
+            cap_verdict(&holders, context.cfg.max_worktrees_per_project, has_own)
         {
-            skipped.push((t.key.clone(), SkipReason::WorktreeCap(keys)));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::WorktreeCap(keys)));
             continue;
         }
 
         let lane_free = if t.is_bug() { bug_free } else { free };
-        if lane_free == 0 || budget_left == 0 {
-            if budget_left == 0 {
-                let reason = budget.reason.clone().unwrap_or_default();
-                skipped.push((t.key.clone(), SkipReason::Budget(reason)));
+        if lane_free == 0 || picks.budget_left == 0 {
+            if picks.budget_left == 0 {
+                picks
+                    .skipped
+                    .push((t.key.clone(), budget_skip(context.budget)));
             } else {
-                skipped.push((t.key.clone(), SkipReason::NoSlot));
+                picks.skipped.push((t.key.clone(), PlanSkipReason::NoSlot));
             }
             continue;
         }
@@ -845,19 +880,12 @@ pub fn plan_with_lanes(
         } else {
             free -= 1;
         }
-        budget_left -= 1;
-        launches.push(launch);
-    }
-
-    DispatchPlan {
-        launches,
-        skipped,
-        slots_used,
-        slots_max,
-        test_slots_used,
-        test_slots_max,
-        bug_slots_used,
-        bug_slots_max,
+        picks.budget_left -= 1;
+        let opened = worktree_holders.entry(launch.service.clone()).or_default();
+        if !has_own {
+            opened.push(t.key.clone());
+        }
+        picks.launches.push(launch);
     }
 }
 

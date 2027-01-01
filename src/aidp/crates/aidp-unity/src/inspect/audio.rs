@@ -1,11 +1,11 @@
 //! P5: audio clips with their import settings and references.
 
+use super::asset_kind::AssetKind;
 use super::{Asset, ProjectIndex};
-use crate::UnityError;
+use crate::error::UnityError;
 use serde::Serialize;
 use std::path::Path;
 
-const AUDIO_EXTS: [&str; 4] = ["wav", "ogg", "mp3", "aiff"];
 const LOAD_DECOMPRESS_ON_LOAD: i64 = 0;
 const LARGE_CLIP_BYTES: u64 = 2 * 1024 * 1024;
 const SFX_CLIP_BYTES: u64 = 300 * 1024;
@@ -52,7 +52,7 @@ pub fn inspect_audio_with_index(index: &ProjectIndex) -> Vec<AudioClip> {
         .assets
         .iter()
         .enumerate()
-        .filter(|(_, a)| !a.is_dir && AUDIO_EXTS.contains(&a.extension().as_str()))
+        .filter(|(_, a)| !a.is_dir && AssetKind::from_extension(&a.extension()) == AssetKind::Audio)
         .map(|(i, a)| {
             let meta = a.audio.clone().unwrap_or_default();
             AudioClip {

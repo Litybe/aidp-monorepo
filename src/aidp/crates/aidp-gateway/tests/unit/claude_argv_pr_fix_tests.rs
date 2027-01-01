@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::claude_argv_recorder::*;
-use crate::sessions::StartRequest;
+use aidp_gateway_base::models::start_request::StartRequest;
 
 const PR_FIX_FIXTURE: &str = "tests/fixtures/claude_argv/pr_fix.json";
 const PR_FIX_BRANCH: &str = "fix/pr-7";
@@ -72,7 +72,7 @@ fn allowed_tool_groups(args: &[String]) -> Vec<Vec<&str>> {
 fn it_pr_fix_allow_list_permits_the_head_branch_push_and_refuses_another_branch() {
     let recorded = record_launch("claude_argv_pr_fix_allow", pr_fix_request);
     let groups = allowed_tool_groups(&recorded.args);
-    assert_eq!(groups.len(), 2, "{:?}", recorded.args);
+    assert_eq!(groups.len(), 1, "{:?}", recorded.args);
     for group in groups {
         assert!(group
             .iter()

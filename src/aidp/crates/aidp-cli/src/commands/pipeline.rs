@@ -1,6 +1,6 @@
-use super::CommandOutput;
-use crate::args::PipelineOp;
+use crate::args::pipeline::PipelineOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::pipelines::{compose_roots, list_pipelines, resolve_pipeline_ref, show_pipeline};
 use std::path::Path;
 

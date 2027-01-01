@@ -1,6 +1,7 @@
 //! The text of each run the doctor classified, kept with the row revision it was read at, so the
 //! run's stage folders are listed once per change of the run and not once per pass.
 
+use aidp_util::sync::lock;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -20,10 +21,7 @@ impl RunTextCache {
         revision: i64,
         read: impl FnOnce() -> String,
     ) -> String {
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut entries = lock(&self.entries);
         if let Some((cached, text)) = entries.get(run_id) {
             if *cached == revision {
                 return text.clone();

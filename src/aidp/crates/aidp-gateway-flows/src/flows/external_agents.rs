@@ -3,29 +3,29 @@
 
 use super::executor::Executor;
 use super::external::accepts_work;
-use super::store::Runtime;
-use super::{FlowEngine, FlowEngineError};
-use crate::models::action_job::ID_SEPARATOR;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::constants::agent_jobs::ERROR_FOREIGN_JOB;
+use super::FlowEngine;
 use crate::models::constants::flow_external::{FLOW_NOT_ACTIVE, UNKNOWN_JOB};
-use crate::models::enums::{ExternalJobKind, SessionState};
+use crate::models::enums::ExternalJobKind;
 use crate::models::ExternalJob;
-use crate::native_runs::agent_board::parse_job_id;
+use crate::models::Runtime;
+use aidp_flows::models::EffectId;
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::constants::agent_jobs::ERROR_FOREIGN_JOB;
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::session_state::SessionState;
+use aidp_gateway_runs::native_runs::agent_board::parse_job_id;
 use std::collections::BTreeMap;
 
 /// The flow step an effect id belongs to; the whole id when it has no step part.
 fn step_of(effect: &str) -> String {
-    let mut parts = effect.rsplitn(3, ID_SEPARATOR);
-    match (parts.next(), parts.next(), parts.next()) {
-        (_, _, Some(step)) => step.to_string(),
-        _ => effect.to_string(),
-    }
+    EffectId::parse(effect)
+        .map_or(effect, |id| id.step)
+        .to_string()
 }
 
 impl Executor {
@@ -87,12 +87,13 @@ impl Executor {
     /// The run `job_id` belongs to, when the flow `key` started that run.
     fn agent_run_of(&self, key: &str, job_id: &str) -> anyhow::Result<(String, bool)> {
         let (repo, state) = self.load(key)?;
-        let runtime = self.store.load_runtime(&repo, key);
-        let (owner, _) = parse_job_id(job_id)
-            .ok_or_else(|| FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")))?;
+        let runtime = self.store.read_runtime(&repo, key)?;
+        let (owner, _) = parse_job_id(job_id).ok_or_else(|| {
+            FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")).carried()
+        })?;
         if !runtime.sessions.values().any(|run_id| run_id == owner) {
             return Err(
-                FlowEngineError::NotFound(format!("{ERROR_FOREIGN_JOB} `{job_id}`")).into(),
+                FlowEngineError::NotFound(format!("{ERROR_FOREIGN_JOB} `{job_id}`")).carried(),
             );
         }
         Ok((owner.to_string(), accepts_work(&state)))
@@ -113,7 +114,7 @@ impl FlowEngine {
                 message: FLOW_NOT_ACTIVE.to_string(),
                 existing: None,
             }
-            .into());
+            .carried());
         }
         self.executor
             .ports

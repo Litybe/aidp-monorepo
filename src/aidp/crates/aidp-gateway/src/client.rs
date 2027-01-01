@@ -1,60 +1,41 @@
 //! One-shot CLI verbs: thin HTTP clients for the running daemon.
 
-use crate::cli_api::TextView;
-use crate::flows::http_routes::{
-    FlowVerb, BODY_FLOW, BODY_OK, BODY_REPORT, BODY_SETTINGS, BODY_TICKET, STEPS_SEGMENT,
-};
-use crate::models::constants::http_status::STATUS_UNAUTHORIZED;
 use crate::models::enums::PrReference;
 use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
 use crate::models::model_patch_body::ModelPatchBody;
-use crate::models::{AdoptRequest, StartBody, StartOrigin, WorkspaceRequest};
-use crate::routes::{
-    DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, MEMORY_MODEL, PROJECTS, TICKETS,
+use crate::models::project_path_body::ProjectPathBody;
+use crate::models::text_view::TextView;
+use crate::models::{AdoptRequest, StartBody};
+use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::http_status::STATUS_UNAUTHORIZED;
+use aidp_gateway_base::models::enums::flow_verb::FlowVerb;
+use aidp_gateway_base::models::enums::{engine::Engine, origin_kind::OriginKind};
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_gateway_base::models::{origin::Origin, workspace_request::WorkspaceRequest};
+use aidp_gateway_base::routes::{
+    DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, FLOWS, MEMORY_MODEL, PROJECTS, TICKETS,
 };
+use aidp_gateway_flows::flows::http_routes::{BODY_OK, BODY_REPORT, BODY_TICKET, STEPS_SEGMENT};
+use aidp_gateway_sessions::projects::Project;
+use aidp_util::env::{ui_token, ENV_UI_TOKEN, HOOK_TOKEN_ENV};
+use aidp_util::text::head;
 use anyhow::anyhow;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-const ENGINE_PIPELINE: &str = "v7";
 const FIELD_ENGINE: &str = "engine";
-const ENGINE_PROMPT: &str = "prompt";
-const ORIGIN_KIND_API: &str = "api";
 const ORIGIN_LABEL_CLI: &str = "cli";
 
-fn base(url: &Option<String>) -> String {
-    url.clone()
-        .or_else(|| {
-            std::env::var("AIDP_GATEWAY_URL")
-                .ok()
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:3001".to_string())
-        .trim_end_matches('/')
-        .to_string()
-}
-
-/// The `Authorization` header value for a UI/API token, or `None` when the
-/// token is empty/blank (never send `Authorization: Bearer ` with nothing
-/// after it — that reads as a malformed credential rather than none).
-fn auth_header_value(token: &str) -> Option<String> {
-    let t = token.trim();
-    if t.is_empty() {
-        None
-    } else {
-        Some(format!("Bearer {t}"))
-    }
-}
-
-/// The UI/API token this client presents, from `AIDP_UI_TOKEN` (empty = none).
-fn ui_token() -> String {
-    std::env::var("AIDP_UI_TOKEN").unwrap_or_default()
+fn endpoint(url: &Option<String>, path: &str) -> String {
+    format!("{}{}", gateway_url(url.as_deref()), path)
 }
 
 /// Attach the token the same way the daemon reads it: `Authorization: Bearer <t>`.
 fn with_auth(req: ureq::Request) -> ureq::Request {
-    match auth_header_value(&ui_token()) {
-        Some(v) => req.set("Authorization", &v),
+    match ui_token().as_deref().and_then(bearer) {
+        Some(v) => req.set(AUTHORIZATION, &v),
         None => req,
     }
 }
@@ -79,8 +60,9 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
             let v = parse(r).unwrap_or_else(|_| json!({}));
             Err(GatewayHttpError {
                 status: STATUS_UNAUTHORIZED,
+                code: v["code"].as_str().unwrap_or_default().to_string(),
                 message: format!(
-                    "HTTP {STATUS_UNAUTHORIZED}: {} — set AIDP_UI_TOKEN to the daemon's token (off-loopback callers must present it)",
+                    "HTTP {STATUS_UNAUTHORIZED}: {} — set {ENV_UI_TOKEN} to the daemon's token (off-loopback callers must present it)",
                     v["error"].as_str().unwrap_or("unauthorized")
                 ),
             }
@@ -90,6 +72,7 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
             let v = parse(r).unwrap_or_else(|_| json!({}));
             Err(GatewayHttpError {
                 status: code,
+                code: v["code"].as_str().unwrap_or_default().to_string(),
                 message: format!("HTTP {code}: {}", v["error"].as_str().unwrap_or("error")),
             }
             .into())
@@ -103,38 +86,38 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
 
 pub(crate) fn get(url: &Option<String>, path: &str) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().get(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().get(&endpoint(url, path))),
         None,
     )
 }
 pub(crate) fn post(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().post(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().post(&endpoint(url, path))),
         Some(body),
     )
 }
 /// `post` with the long read timeout, for daemon calls that do slow git work.
 pub(crate) fn post_long(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::long_agent().post(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::long_agent().post(&endpoint(url, path))),
         Some(body),
     )
 }
 pub(crate) fn put(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().put(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().put(&endpoint(url, path))),
         Some(body),
     )
 }
 pub(crate) fn patch(url: &Option<String>, path: &str, body: Value) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().request("PATCH", &format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().request("PATCH", &endpoint(url, path))),
         Some(body),
     )
 }
 pub(crate) fn delete(url: &Option<String>, path: &str) -> anyhow::Result<Value> {
     call(
-        with_auth(crate::net::agent().delete(&format!("{}{}", base(url), path))),
+        with_auth(crate::net::agent().delete(&endpoint(url, path))),
         None,
     )
 }
@@ -160,7 +143,11 @@ pub(crate) fn text_status(v: &Value) -> String {
         s(&v["sessions"]["total"]),
         s(&v["automations"]["enabled"]),
         s(&v["automations"]["total"]),
-        if v["hooksEnabled"].as_bool().unwrap_or(false) { "on" } else { "off (AIDP_HOOK_TOKEN)" },
+        if v["hooksEnabled"].as_bool().unwrap_or(false) {
+            "on".to_string()
+        } else {
+            format!("off ({HOOK_TOKEN_ENV})")
+        },
         pct(&v["rateLimit"]["fiveHour"]["utilization"]),
         pct(&v["rateLimit"]["sevenDay"]["utilization"]),
         s(&v["skillRoot"]),
@@ -175,16 +162,12 @@ pub(crate) fn text_sessions(v: &Value) -> String {
         .map(|a| {
             a.iter()
                 .map(|x| {
-                    let tok = x["usage"]
-                        .as_object()
-                        .map(|u| {
-                            let t: u64 = ["input", "output", "cacheRead", "cacheCreate"]
-                                .iter()
-                                .map(|k| u[*k].as_u64().unwrap_or(0))
-                                .sum();
-                            format!("{}k tok", t / 1000)
-                        })
-                        .unwrap_or_else(|| "-".to_string());
+                    let tok = if x["usage"].is_object() {
+                        let totals = TokenTotals::deserialize(&x["usage"]).unwrap_or_default();
+                        format!("{}k tok", totals.total() / 1000)
+                    } else {
+                        "-".to_string()
+                    };
                     format!(
                         "{:<9} {:<8} {:<22} {:<22} {:<6} {:>8}  {}",
                         s(&x["status"]),
@@ -354,10 +337,6 @@ pub(crate) fn text_dispatcher(v: &Value) -> String {
     lines.join("\n")
 }
 
-fn head(x: &str, n: usize) -> String {
-    x.chars().take(n).collect()
-}
-
 pub(crate) fn resolve_project(url: &Option<String>, id_or_name: &str) -> anyhow::Result<String> {
     let projects = get(url, PROJECTS)?;
     projects
@@ -369,6 +348,12 @@ pub(crate) fn resolve_project(url: &Option<String>, id_or_name: &str) -> anyhow:
         .and_then(|p| p["id"].as_str())
         .map(|s| s.to_string())
         .ok_or_else(|| anyhow!("unknown project {id_or_name:?} (see `aidp gateway projects list`)"))
+}
+
+/// Registers a workspace with the daemon, which owns `projects.json` (`POST /api/projects`).
+pub fn register_project(url: &Option<String>, path: String) -> anyhow::Result<Project> {
+    let body = serde_json::to_value(ProjectPathBody { path })?;
+    Ok(serde_json::from_value(post(url, PROJECTS, body)?)?)
 }
 
 /// Arguments for [`start_body`] — grouped into a struct because the
@@ -397,9 +382,9 @@ pub(crate) struct StartBodyArgs {
 /// `maxBudgetUsd`) already built this way.
 pub(crate) fn start_body(args: StartBodyArgs) -> Value {
     let engine = if args.template.is_some() {
-        ENGINE_PIPELINE
+        Engine::V7.as_str()
     } else {
-        ENGINE_PROMPT
+        Engine::Prompt.as_str()
     };
     let body = StartBody {
         project_id: args.pid,
@@ -415,9 +400,9 @@ pub(crate) fn start_body(args: StartBodyArgs) -> Value {
         max_budget_usd: args.max_budget_usd,
         context_from: args.context_from,
         workspace: args.workspace,
-        origin: StartOrigin {
-            kind: ORIGIN_KIND_API.to_string(),
-            label: ORIGIN_LABEL_CLI.to_string(),
+        origin: Origin {
+            label: Some(ORIGIN_LABEL_CLI.to_string()),
+            ..Origin::new(OriginKind::Api.as_str())
         },
         auto_close: !args.keep_open,
     };
@@ -509,7 +494,10 @@ pub fn dispatcher_budget(url: &Option<String>) -> anyhow::Result<Value> {
 pub fn ticket_cost(url: &Option<String>, key: &str) -> anyhow::Result<Value> {
     get(
         url,
-        &format!("{TICKETS}/{key}/{}", crate::routes::TICKET_COST_SEGMENT),
+        &format!(
+            "{TICKETS}/{key}/{}",
+            aidp_gateway_base::routes::TICKET_COST_SEGMENT
+        ),
     )
 }
 
@@ -518,13 +506,11 @@ const WORKTREES_PATH: &str = "/api/worktrees";
 const WORKTREES_PRUNE_PATH: &str = "/api/worktrees/prune";
 const WORKTREES_ENSURE_PATH: &str = "/api/worktrees/ensure";
 const WORKTREES_REMOVE_PATH: &str = "/api/worktrees/remove";
-const PROJECT_QUERY_KEY: &str = "project";
-const PRUNABLE_KEY: &str = "prunable";
 
 /// The `GET /api/worktrees` path, filtered on one project when given.
 pub(crate) fn worktrees_path(project: Option<&str>) -> String {
     match project {
-        Some(project) => format!("{WORKTREES_PATH}?{PROJECT_QUERY_KEY}={project}"),
+        Some(project) => format!("{WORKTREES_PATH}?{QUERY_PROJECT}={project}"),
         None => WORKTREES_PATH.to_string(),
     }
 }
@@ -535,22 +521,20 @@ pub(crate) fn prunable_entries(listing: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| entry[PRUNABLE_KEY].as_bool().unwrap_or(false))
+        .filter(|entry| entry["prunable"].as_bool().unwrap_or(false))
         .cloned()
         .collect();
     Value::Array(entries)
 }
 
-const FLOWS_PATH: &str = "/api/flows";
-
 /// Lists every flow run known to the daemon (`GET /api/flows`).
 pub fn list_flows(url: &Option<String>) -> anyhow::Result<Value> {
-    get(url, FLOWS_PATH)
+    get(url, FLOWS)
 }
 
 /// Reads one flow run (`GET /api/flows/:key`).
 pub fn get_flow(url: &Option<String>, key: &str) -> anyhow::Result<Value> {
-    get(url, &format!("{FLOWS_PATH}/{key}"))
+    get(url, &format!("{FLOWS}/{key}"))
 }
 
 /// Starts a flow for a ticket (`POST /api/flows`). The daemon wants the whole
@@ -564,11 +548,7 @@ pub fn start_flow(
     settings: Option<Value>,
 ) -> anyhow::Result<Value> {
     let read = get(url, &format!("{TICKETS}/{ticket}"))?;
-    post(
-        url,
-        FLOWS_PATH,
-        start_flow_body(&read, ticket, flow, settings)?,
-    )
+    post(url, FLOWS, start_flow_body(&read, ticket, flow, settings)?)
 }
 
 /// Body of `POST /api/flows` from the reply of `GET /api/tickets/:key`
@@ -585,21 +565,17 @@ fn start_flow_body(
         .ok_or_else(|| anyhow::anyhow!("ticket {key} not found in the backlog"))?;
     let mut body = json!({ BODY_TICKET: ticket });
     if let Some(name) = flow {
-        body[BODY_FLOW] = json!(name);
+        body["flow"] = json!(name);
     }
     if let Some(values) = settings {
-        body[BODY_SETTINGS] = values;
+        body["settings"] = values;
     }
     Ok(body)
 }
 
 /// Applies a run-level verb: `pause`, `resume` or `abort`.
 pub fn flow_action(url: &Option<String>, key: &str, verb: FlowVerb) -> anyhow::Result<Value> {
-    post(
-        url,
-        &format!("{FLOWS_PATH}/{key}/{}", verb.as_str()),
-        json!({}),
-    )
+    post(url, &format!("{FLOWS}/{key}/{}", verb.as_str()), json!({}))
 }
 
 /// Applies a step-level verb: `retry`, `skip`, `approve`, `reject` or `click`.
@@ -611,10 +587,7 @@ pub fn step_action(
 ) -> anyhow::Result<Value> {
     post(
         url,
-        &format!(
-            "{FLOWS_PATH}/{key}/{STEPS_SEGMENT}/{step}/{}",
-            verb.as_str()
-        ),
+        &format!("{FLOWS}/{key}/{STEPS_SEGMENT}/{step}/{}", verb.as_str()),
         json!({}),
     )
 }
@@ -634,7 +607,7 @@ pub fn verdict(
     post(
         url,
         &format!(
-            "{FLOWS_PATH}/{key}/{STEPS_SEGMENT}/{step}/{}",
+            "{FLOWS}/{key}/{STEPS_SEGMENT}/{step}/{}",
             FlowVerb::Verdict.as_str()
         ),
         body,

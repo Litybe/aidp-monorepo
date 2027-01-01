@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Dirty paths of a worktree with a hash of their bytes, captured before a plan task runs.
 /// Keys are repo-relative paths as git prints them; `None` marks a deleted file.
@@ -8,6 +8,8 @@ pub struct TaskWriteBaseline {
     pub head: Option<String>,
     pub hashes: BTreeMap<String, Option<u64>>,
     pub contents: BTreeMap<String, Option<Vec<u8>>>,
+    /// Dirty paths present but not readable then: nothing is known to restore them from.
+    pub unreadable: BTreeSet<String>,
     /// Folder inside the worktree the guard leaves alone, as git prints it: the run directory.
     pub exempt_prefix: Option<String>,
 }

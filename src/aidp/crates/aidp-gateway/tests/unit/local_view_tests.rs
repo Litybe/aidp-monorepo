@@ -1,11 +1,11 @@
 //! Local views: root and extension guard, confinement, denied names, MIME and headers, token table.
 
-use super::{is_viewable_name, percent_encode, serve};
+use super::{is_viewable_name, serve};
 use crate::models::constants::local_view::{CONTENT_SECURITY_POLICY, MAX_TOKENS, PAGE_SCRIPT};
 use crate::models::local_views::LocalViews;
 use crate::run_files::RunFilesReply;
-use crate::session_images::{guard_path, Refusal};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_sessions::session_images::{guard_path, Refusal};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const PAGE: &str = "<html><body><p>hi</p></body></html>";
@@ -146,9 +146,4 @@ fn a_full_table_evicts_the_least_recently_used_entry() {
     assert_eq!(views.directory(&fresh), Some("new".into()));
     assert_eq!(views.directory(evicted), None);
     assert_eq!(views.directory(&oldest), Some("0".into()));
-}
-
-#[test]
-fn file_names_are_percent_encoded() {
-    assert_eq!(percent_encode("a b é.html"), "a%20b%20%C3%A9.html");
 }

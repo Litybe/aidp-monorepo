@@ -1,0 +1,10 @@
+[package]
+name = "aidp-daemon-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "aidp daemon client conventions: URL, token, headers and routes every process that calls the daemon shares; no dependency"
+
+[lints]
+workspace = true

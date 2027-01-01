@@ -6,29 +6,36 @@ use crate::doctor::actions_git;
 use crate::doctor::converge::{self, Git};
 use crate::doctor::ports::{DoctorRuns, HarnessRepos, UnityModals, UnityProbe};
 use crate::doctor::preconditions;
-use crate::flows::executor::step_at_cursor;
-use crate::flows::facts;
-use crate::flows::registry::{FlowAction, SubprocessAction};
-use crate::flows::FlowEngine;
-use crate::models::constants::doctor::{
-    AIDP_LABEL, AIDP_TICKET, DOCTOR_ACTOR, GH_PROGRAM, GH_REPO_FLAG, GH_UPDATE_BRANCH,
-    HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP,
-    HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_FILES,
-    PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO, PARAM_RESOURCE, PARAM_STEP, PARAM_SUMMARY,
-    REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST, WORKTREES_DIR,
-};
-use crate::models::constants::flow_actions::{
-    ACTION_GH_MERGE, PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
-};
+use crate::lenient_body::lenient_body;
+use crate::models::bug_reading::BugReading;
+use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
-use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
-use crate::unity_lock::resource_key;
+use crate::models::rearm_reading::RearmReading;
+use crate::models::{DoctorDiagnosis, DoctorIncident};
 use aidp_core::bounded_process::finish_within;
+use aidp_core::models::constants::git::ORIGIN_REMOTE as HARNESS_REMOTE;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
+use aidp_flows::machine::step_at_cursor;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
-use aidp_flows::{ActionOutcome, StepKind, StepStatus};
+use aidp_flows::{ActionOutcome, StepStatus};
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::doctor::{
+    DOCTOR_ACTOR, GH_UPDATE_BRANCH, HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX,
+    HARNESS_REPO_AIDP, HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE,
+    PARAM_STEP, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST,
+};
+use aidp_gateway_base::models::constants::flow_actions::{
+    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_TICKET, VERB_TICKET_LABEL, WITH_ALLOW_EXTRA,
+};
+use aidp_gateway_flows::flows::facts;
+use aidp_gateway_flows::flows::registry::{FlowAction, SubprocessAction};
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG as GH_REPO_FLAG;
 use aidp_tickets::config::DoctorConfig;
+use aidp_unity::lock::resource_key;
+use aidp_util::programs::GH_PROGRAM;
+use aidp_util::repo_slug::RepoSlug;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,7 +44,6 @@ use std::time::Duration;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const TIMED_OUT_CODE: i32 = -1;
-const KEY_PLACEHOLDER: &str = "{key}";
 
 /// What an action needs.
 pub struct ActionTarget<'a> {
@@ -127,22 +133,10 @@ pub(super) fn retry_step(target: &ActionTarget<'_>) -> DoctorActionResult {
         return Refused(format!("`{step}` is not the current step of `{key}`"));
     }
     let definition = step_at_cursor(&state);
-    if definition
-        .as_ref()
-        .is_some_and(|definition| definition.kind == StepKind::Human)
-    {
-        return Refused(format!(
-            "`{step}` is a human step: the doctor never decides one"
-        ));
-    }
-    if definition
-        .as_ref()
-        .and_then(|definition| definition.use_.as_deref())
-        == Some(ACTION_GH_MERGE)
-    {
-        return Refused(format!(
-            "`{step}` merges a pull request: the doctor never merges"
-        ));
+    if let Some(definition) = &definition {
+        if let Err(reason) = preconditions::refuse_human_and_merge(definition, &step) {
+            return Refused(reason);
+        }
     }
     if state.steps.get(&step).map(|row| row.status) == Some(StepStatus::Running) {
         if let Err(error) = executor.reconcile(key) {
@@ -156,7 +150,7 @@ pub(super) fn retry_step(target: &ActionTarget<'_>) -> DoctorActionResult {
             return Failed(format!("`{step}` is still running after a reconcile"));
         }
         if after.current.as_deref() != Some(step.as_str())
-            || !matches!(status, Some(StepStatus::Failed | StepStatus::Escalated))
+            || !status.is_some_and(StepStatus::is_failed)
         {
             return Done(format!("reconciled `{key}`: `{step}` is {status:?} now"));
         }
@@ -195,7 +189,8 @@ fn requeue(target: &ActionTarget<'_>, state: &str) -> DoctorActionResult {
 }
 
 fn label(target: &ActionTarget<'_>, ticket: &str, state: &str) -> DoctorActionResult {
-    let action = SubprocessAction::new([AIDP_TICKET, AIDP_LABEL, KEY_PLACEHOLDER, state]);
+    let action =
+        SubprocessAction::new([VERB_TICKET, VERB_TICKET_LABEL, PLACEHOLDER_KEY_ARG, state]);
     let runner = target.engine.executor().ports().runner.clone();
     let context = ActionContext {
         key: ticket,
@@ -221,6 +216,10 @@ fn abort_dead_flow(target: &ActionTarget<'_>) -> DoctorActionResult {
             entry.status.as_wire()
         ));
     }
+    let ticket = target.incident.candidate.ticket.as_str();
+    if key != ticket && target.engine.has_active_run(ticket) {
+        return Refused(format!("`{ticket}` still has an active flow"));
+    }
     let test_lane = target.engine.executor().load(key).is_ok_and(|(_, state)| {
         state.def.workspace == Some(aidp_flows::models::enums::WorkspaceMode::Project)
     });
@@ -234,7 +233,7 @@ fn abort_dead_flow(target: &ActionTarget<'_>) -> DoctorActionResult {
     } else {
         STATE_READY
     };
-    label(target, &target.incident.candidate.ticket, lane)
+    label(target, ticket, lane)
 }
 
 /// `gh pr update-branch` by merge, the GitHub default; a rebase or force is refused.
@@ -253,8 +252,8 @@ fn update_pr_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
         .map(|(_, state)| state);
     let known = state.as_ref().and_then(facts::pull_request);
     let number =
-        text_param(target, PARAM_PR).or_else(|| known.as_ref().map(|pr| pr.number.to_string()));
-    let repo = text_param(target, PARAM_REPO).or_else(|| known.and_then(|pr| pr.repository));
+        text_param(target, "pr").or_else(|| known.as_ref().map(|pr| pr.number.to_string()));
+    let repo = text_param(target, "repo").or_else(|| known.and_then(|pr| pr.repository));
     let (Some(number), Some(repo)) = (number, repo) else {
         return Refused("no pull request number and repository".to_string());
     };
@@ -278,17 +277,8 @@ fn update_pr_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
 
 /// Whether `value` is `owner/name` with only `[A-Za-z0-9._-]` and no leading `-`.
 pub(crate) fn is_repo_slug(value: &str) -> bool {
-    let mut parts = value.split('/');
-    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
-    };
-    [owner, name].iter().all(|part| {
-        !part.is_empty()
-            && !part.starts_with('-')
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    })
+    RepoSlug::parse(value)
+        .is_some_and(|slug| !slug.owner().starts_with('-') && !slug.name().starts_with('-'))
 }
 
 fn run_command(target: &ActionTarget<'_>, spec: &ProcessSpec) -> std::io::Result<i32> {
@@ -328,7 +318,7 @@ pub(super) fn now_utc(target: &ActionTarget<'_>) -> chrono::DateTime<chrono::Utc
 /// editor heartbeat has been dead for over `stuck_minutes`.
 fn release_unity_lock(target: &ActionTarget<'_>) -> DoctorActionResult {
     let executor = target.engine.executor();
-    let resource = text_param(target, PARAM_RESOURCE)
+    let resource = text_param(target, "resource")
         .or_else(|| project_id_of(target).map(|project| resource_key(UNITY_EDITOR, &project)));
     let Some(resource) = resource else {
         return Refused("no Unity lock to name".to_string());
@@ -490,7 +480,7 @@ fn create_bug_ticket(target: &ActionTarget<'_>) -> DoctorActionResult {
         ));
     }
     report.push_str(&format!("\n\nIncident du docteur : `{}`.\n", candidate.id));
-    let summary = text_param(target, PARAM_SUMMARY).unwrap_or_else(|| {
+    let summary = text_param(target, "summary").unwrap_or_else(|| {
         diagnosis
             .cause
             .lines()
@@ -510,16 +500,18 @@ fn create_bug_ticket(target: &ActionTarget<'_>) -> DoctorActionResult {
         workspace: None,
         runner: runner.as_ref(),
     };
-    match crate::flows::actions::BugCreateAction.run(&context, &with) {
+    match aidp_gateway_flows::flows::actions::BugCreateAction.run(&context, &with) {
         ActionOutcome::Ok(outputs) => {
-            if outputs.get("capped").and_then(Value::as_bool) == Some(true) {
+            let reading: BugReading =
+                lenient_body(&serde_json::to_value(outputs).unwrap_or_default());
+            if reading.capped == Some(true) {
                 return Refused(format!(
                     "`{ticket}` already holds the most bugs: none created"
                 ));
             }
-            let number = outputs
-                .get("number")
-                .map(Value::to_string)
+            let number = reading
+                .number
+                .map(|number| number.to_string())
                 .unwrap_or_default();
             Done(format!(
                 "bug #{number} raised under `{ticket}`; the ticket waits for it"
@@ -557,11 +549,11 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         Err(reason) => return Refused(reason),
     };
     let changed = converge::infra_changes(&git, &base, &remote_tip);
-    let mut wanted = list_param(target, PARAM_FILES);
+    let mut wanted = list_param(target, "files");
     if wanted.is_empty() {
         wanted = changed
             .iter()
-            .filter(|file| file.suspect && file.status != converge::STATUS_ADDED)
+            .filter(|file| file.suspect && file.status != FileChangeStatus::Added)
             .map(|file| file.path.clone())
             .collect();
     }
@@ -574,7 +566,7 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         }
         match changed.iter().find(|file| file.path == *path) {
             None => return Refused(format!("`{path}` is not changed by `{branch}`")),
-            Some(file) if file.status == converge::STATUS_ADDED => {
+            Some(file) if file.status == FileChangeStatus::Added => {
                 return Refused(format!(
                     "`{path}` was added by `{branch}`: it is not on {base}"
                 ))
@@ -583,60 +575,33 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         }
     }
     let name = format!("{}-infra", crate::doctor::bundle_name(&candidate.id));
-    let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(&name);
-    let outcome = push_restoration(
-        target,
-        &clone,
-        &worktree,
-        &Restoration {
-            branch: &branch,
-            base: &base,
-            remote_tip: &remote_tip,
-            files: &wanted,
-        },
-    );
-    let _ = run_in(
-        target,
-        &clone,
-        "git",
-        &["worktree", "remove", "--force", &worktree.to_string_lossy()],
-    );
-    let _ = std::fs::remove_dir_all(&worktree);
-    outcome
+    let restoration = Restoration {
+        branch: &branch,
+        base: &base,
+        files: &wanted,
+    };
+    actions_git::in_temporary_worktree(target, &clone, &name, &remote_tip, None, |worktree| {
+        push_restoration(target, worktree, &restoration)
+    })
 }
 
 /// The branch to repair, the ref the files come from, and the files.
 struct Restoration<'a> {
     branch: &'a str,
     base: &'a str,
-    remote_tip: &'a str,
     files: &'a [String],
 }
 
 fn push_restoration(
     target: &ActionTarget<'_>,
-    clone: &Path,
     worktree: &Path,
     restoration: &Restoration<'_>,
 ) -> DoctorActionResult {
     let Restoration {
         branch,
         base,
-        remote_tip,
         files,
     } = restoration;
-    if let Some(parent) = worktree.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tree = worktree.to_string_lossy().to_string();
-    if let Err(error) = run_in(
-        target,
-        clone,
-        "git",
-        &["worktree", "add", "--detach", &tree, remote_tip],
-    ) {
-        return Failed(error);
-    }
     let mut checkout = vec!["checkout", base, "--"];
     checkout.extend(files.iter().map(String::as_str));
     if let Err(error) = run_in(target, worktree, "git", &checkout) {
@@ -664,13 +629,7 @@ fn push_restoration(
     if let Err(error) = committed {
         return Failed(error);
     }
-    let destination = format!("HEAD:refs/heads/{branch}");
-    if let Err(error) = run_in(
-        target,
-        worktree,
-        "git",
-        &["push", HARNESS_REMOTE, &destination],
-    ) {
+    if let Err(error) = actions_git::push_head(target, worktree, branch) {
         return Failed(error);
     }
     Done(format!(
@@ -754,7 +713,11 @@ pub fn follow_up(target: &ActionTarget<'_>, action: DoctorAction) -> FollowUp {
     }
     if relaunch {
         notes.push(match abort_dead_flow(target) {
-            Done(detail) => format!("test relaunched: {detail}"),
+            Done(detail)
+            | DoctorActionResult::BudgetRaised(detail)
+            | DoctorActionResult::Opened { detail, .. } => {
+                format!("test relaunched: {detail}")
+            }
             Failed(detail) | Refused(detail) => format!("test not relaunched: {detail}"),
         });
     }
@@ -766,7 +729,7 @@ pub fn follow_up(target: &ActionTarget<'_>, action: DoctorAction) -> FollowUp {
 
 /// `aidp flow bug-rearm KEY`: true when the cap was re-armed, false when the guard window refused.
 fn rearm_cap(target: &ActionTarget<'_>, ticket: &str) -> Result<bool, String> {
-    let action = SubprocessAction::new([VERB_FLOW, VERB_FLOW_BUG_REARM, PLACEHOLDER_KEY_ARG]);
+    let action = SubprocessAction::new([VERB_FLOW, "bug-rearm", PLACEHOLDER_KEY_ARG]);
     let runner = target.engine.executor().ports().runner.clone();
     let context = ActionContext {
         key: ticket,
@@ -775,7 +738,9 @@ fn rearm_cap(target: &ActionTarget<'_>, ticket: &str) -> Result<bool, String> {
     };
     match action.run(&context, &BTreeMap::new()) {
         ActionOutcome::Ok(outputs) => {
-            Ok(outputs.get("rearmed").and_then(Value::as_bool) != Some(false))
+            let reading: RearmReading =
+                lenient_body(&serde_json::to_value(outputs).unwrap_or_default());
+            Ok(reading.rearmed != Some(false))
         }
         other => Err(format!("{other:?}")),
     }
@@ -783,7 +748,7 @@ fn rearm_cap(target: &ActionTarget<'_>, ticket: &str) -> Result<bool, String> {
 
 /// The repository a patch targets: the diagnosis names it, else its paths tell.
 fn harness_repo(target: &ActionTarget<'_>, patch: &str) -> Option<String> {
-    if let Some(named) = text_param(target, PARAM_HARNESS_REPO) {
+    if let Some(named) = text_param(target, "repo") {
         return crate::doctor::harness_repos::canonical_repo(&named, target.settings);
     }
     let paths = patch_paths(patch);
@@ -873,49 +838,24 @@ fn open_harness_pr(target: &ActionTarget<'_>) -> DoctorActionResult {
     if let Err(reason) = actions_git::refuse_protected(&branch) {
         return Refused(reason);
     }
-    let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(&name);
     let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
-    let outcome = push_patch(target, &clone, &worktree, &branch, &base, &repo, patch);
-    // The temporary worktree never outlives the action.
-    let _ = run_in(
-        target,
-        &clone,
-        "git",
-        &["worktree", "remove", "--force", &worktree.to_string_lossy()],
-    );
-    let _ = std::fs::remove_dir_all(&worktree);
-    outcome
+    let fetch = ["fetch", HARNESS_REMOTE, HARNESS_BASE];
+    if let Err(error) = run_in(target, &clone, "git", &fetch) {
+        return Failed(error);
+    }
+    actions_git::in_temporary_worktree(target, &clone, &name, &base, Some(&branch), |worktree| {
+        push_patch(target, worktree, &branch, &base, &repo, patch)
+    })
 }
 
 fn push_patch(
     target: &ActionTarget<'_>,
-    clone: &Path,
     worktree: &Path,
     branch: &str,
     base: &str,
     repo: &str,
     patch: &str,
 ) -> DoctorActionResult {
-    if let Some(parent) = worktree.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tree = worktree.to_string_lossy().to_string();
-    if let Err(error) = run_in(
-        target,
-        clone,
-        "git",
-        &["fetch", HARNESS_REMOTE, HARNESS_BASE],
-    ) {
-        return Failed(error);
-    }
-    if let Err(error) = run_in(
-        target,
-        clone,
-        "git",
-        &["worktree", "add", "-b", branch, &tree, base],
-    ) {
-        return Failed(error);
-    }
     let patch_file = worktree.with_extension("patch");
     if std::fs::write(&patch_file, format!("{patch}\n")).is_err() {
         return Failed("the patch file was not written".to_string());
@@ -968,7 +908,10 @@ fn push_patch(
         ],
     );
     match created {
-        Ok(url) => Done(format!("pull request opened on {repo}: {url}")),
+        Ok(url) => DoctorActionResult::Opened {
+            detail: format!("pull request opened on {repo}: {url}"),
+            url,
+        },
         Err(error) => Failed(format!(
             "branch `{branch}` pushed, pull request not opened: {error}"
         )),

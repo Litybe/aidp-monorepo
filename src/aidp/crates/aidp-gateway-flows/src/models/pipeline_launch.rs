@@ -1,6 +1,7 @@
-use crate::models::enums::agent_executor::AgentExecutor;
-use crate::models::enums::engine::Engine;
-use crate::models::ProjectRef;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits;
+use aidp_gateway_base::models::project_ref::ProjectRef;
 use std::path::PathBuf;
 
 /// One `pipeline` step to run as a session.
@@ -10,11 +11,7 @@ pub struct PipelineLaunch {
     pub ticket_key: String,
     pub provider: Option<String>,
     pub permission_mode: Option<String>,
-    pub strict_mcp_config: Option<bool>,
-    pub mcp_config_id: Option<String>,
-    pub mcp_servers: Option<Vec<serde_json::Value>>,
-    pub denied_shell_commands: Vec<String>,
-    pub denied_mcp_tools: std::collections::BTreeMap<String, Vec<String>>,
+    pub limits: McpLaunchLimits,
     pub step: String,
     pub template: String,
     pub project: ProjectRef,

@@ -6,7 +6,7 @@ use super::{checkout, CommandOutput, Ctx};
 use crate::models::unity_ready_skipped::UnityReadySkipped;
 use aidp_unity::models::constants::refresh::{MESSAGE_NOT_UNITY_PROJECT, REASON_NOT_UNITY_PROJECT};
 use aidp_unity::project::is_unity_project;
-use aidp_unity::{ensure_ready, UnityReadyRequest};
+use aidp_unity::{ready::ensure_ready, UnityReadyRequest};
 
 pub(super) fn unity_ready(
     ctx: &Ctx,

@@ -1,7 +1,7 @@
 //! `aidp state import`: lists the legacy imports that were given up; `--retry` forgets them.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const KIND: &str = "runs:/vault/Pipelines";
 
@@ -17,7 +17,7 @@ fn run(ws: &TempWorkspace, extra: &[&str]) -> std::process::Output {
 #[test]
 fn it_lists_the_given_up_imports_and_retry_forgets_them() {
     let ws = TempWorkspace::new("state-import-cli");
-    let database = aidp_state::StateDb::open_in(&ws.child("state")).unwrap();
+    let database = aidp_state::db::StateDb::open_in(&ws.child("state")).unwrap();
     for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
         aidp_state::import_state::note_failure(&database, KIND, "disk full", &[]).unwrap();
     }
@@ -41,7 +41,7 @@ fn it_lists_the_given_up_imports_and_retry_forgets_them() {
     );
     let report: serde_json::Value = serde_json::from_slice(&retried.stdout).unwrap();
     assert_eq!(report["cleared"], 1);
-    let database = aidp_state::StateDb::open_in(&ws.child("state")).unwrap();
+    let database = aidp_state::db::StateDb::open_in(&ws.child("state")).unwrap();
     assert!(aidp_state::import_state::failures(&database)
         .unwrap()
         .is_empty());

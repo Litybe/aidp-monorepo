@@ -1,19 +1,19 @@
 //! P10: build size, static asset footprint and stored profiler snapshots.
 
 use super::health::is_unused_candidate;
-use super::ProjectIndex;
-use crate::bridge_file::{read_json, write_atomic};
-use crate::UnityError;
+use super::kinds::category_of;
+use super::{ProjectIndex, YAML_HEADER};
+use crate::bridge_file::write_atomic;
+use crate::error::UnityError;
+use crate::project::editor_version;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
-const VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
 const BUILD_SETTINGS_FILE: &str = "ProjectSettings/EditorBuildSettings.asset";
 const BUILD_REPORT_FILE: &str = "Library/LastBuild.buildreport";
-const YAML_HEADER: &[u8] = b"%YAML";
 const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 const TOP_FOLDERS: usize = 15;
 const TOP_ASSETS: usize = 30;
@@ -32,9 +32,6 @@ const CATEGORY_ORDER: [&str; 10] = [
     "Other",
 ];
 
-static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^m_EditorVersion:\s*(\S+)").unwrap_or_else(|_| unreachable!("static pattern"))
-});
 static SCENE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\s*-\s*enabled:\s*(\d)\s*\n\s*path:\s*(.*?)\s*\n\s*guid:\s*([0-9a-f]{32})")
         .unwrap_or_else(|_| unreachable!("static pattern"))
@@ -139,35 +136,28 @@ pub struct ProfilerSnapshot {
     pub draw_calls: Option<u32>,
 }
 
-/// The stored snapshots of `path`, empty when the file is absent or unreadable.
-pub fn load_profiler_snapshots(path: &Path) -> Vec<ProfilerSnapshot> {
-    read_json(path).unwrap_or_default()
+/// The stored snapshots of `path`, empty when the file is absent.
+pub fn load_profiler_snapshots(path: &Path) -> Result<Vec<ProfilerSnapshot>, UnityError> {
+    let unreadable = |reason: String| UnityError::Unreadable {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let text = match aidp_util::text::read_text_file(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(unreadable(error.to_string())),
+    };
+    serde_json::from_str(&text).map_err(|error| unreadable(error.to_string()))
 }
 
 /// Appends `snapshot` to the file, keeping the newest 100, written atomically.
 pub fn append_profiler_snapshot(path: &Path, snapshot: ProfilerSnapshot) -> Result<(), UnityError> {
-    let mut all = load_profiler_snapshots(path);
+    let mut all = load_profiler_snapshots(path)?;
     all.push(snapshot);
     let excess = all.len().saturating_sub(MAX_SNAPSHOTS);
     all.drain(..excess);
     write_atomic(path, &serde_json::to_string_pretty(&all)?)?;
     Ok(())
-}
-
-fn category_of(ext: &str) -> &'static str {
-    match ext {
-        "png" | "jpg" | "jpeg" | "tga" | "webp" | "psd" | "gif" | "bmp" | "exr" | "tif"
-        | "tiff" | "spriteatlas" => "Textures",
-        "wav" | "ogg" | "mp3" | "aiff" | "aif" | "flac" | "mixer" => "Audio",
-        "prefab" => "Prefabs",
-        "unity" => "Scenes",
-        "anim" | "controller" | "overridecontroller" | "playable" => "Animations",
-        "ldtk" | "tmx" | "tsx" => "Maps",
-        "cs" | "dll" | "asmdef" | "asmref" => "Scripts",
-        "asset" | "json" | "txt" | "csv" | "xml" | "bytes" | "yaml" | "yml" => "Data",
-        "mat" | "shader" | "shadergraph" | "cginc" | "hlsl" => "Materials",
-        _ => "Other",
-    }
 }
 
 fn pct(part: u64, total: u64) -> f64 {
@@ -185,7 +175,7 @@ fn folder_of(path: &str) -> String {
 }
 
 fn read_text(root: &Path, rel: &str) -> Option<String> {
-    aidp_core::text::read_text_lenient(root.join(rel)).ok()
+    aidp_util::text::read_text_file(root.join(rel)).ok()
 }
 
 fn build_scenes(root: &Path) -> Vec<BuildSceneEntry> {
@@ -300,8 +290,7 @@ pub fn inspect_build_with_index(
         })
         .collect();
     Ok(BuildReport {
-        unity_version: read_text(root, VERSION_FILE)
-            .and_then(|t| VERSION_RE.captures(&t).map(|c| c[1].to_string())),
+        unity_version: editor_version(root),
         build_scenes: build_scenes(root),
         has_build_report,
         build_report_size_bytes,

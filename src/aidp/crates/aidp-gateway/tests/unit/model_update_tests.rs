@@ -1,5 +1,6 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::captured_logs::captured_logs;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const PROPOSAL_FIXTURE: &str = include_str!("../fixtures/model_update/proposal.json");
 
@@ -14,10 +15,10 @@ fn sample_proposal(status: ModelUpdateStatus, message: Option<&str>) -> ModelUpd
 fn inbox_entry_only_for_active_statuses() {
     let pending = sample_proposal(ModelUpdateStatus::Pending, None);
     let entry = inbox_entry(&pending).expect("pending entry");
-    assert_eq!(entry.kind, InboxKind::ModelUpdate.as_str());
-    assert_eq!(entry.action, InboxAction::Decide.as_str());
+    assert_eq!(entry.kind, InboxKind::ModelUpdate);
+    assert_eq!(entry.action, InboxAction::Decide);
     assert_eq!(entry.fingerprint.as_deref(), Some("prop-1"));
-    assert_eq!(entry.urgency, INBOX_URGENCY);
+    assert_eq!(entry.urgency, PROPOSAL_URGENCY);
 
     let applying = sample_proposal(ModelUpdateStatus::Applying, None);
     assert_eq!(
@@ -100,4 +101,30 @@ fn build_args_uses_only_fixed_verbs_and_validated_map_pairs() {
         build_args(script, ModelUpdateDecision::Ignore, &map),
         vec!["model_bump.py", IGNORE_ARG]
     );
+}
+
+#[test]
+fn a_failed_proposal_that_cannot_be_saved_is_logged_with_its_path() {
+    let ws = TempWorkspace::new("model-update-unsaved");
+    let applying = sample_proposal(ModelUpdateStatus::Applying, None);
+    save_proposal(ws.path(), &applying).unwrap();
+    let locked = [proposal_path(ws.path()), ws.path().to_path_buf()].map(|path| {
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).unwrap();
+        (path, writable)
+    });
+
+    let written = captured_logs(tracing::Level::INFO, || recover_interrupted(ws.path()));
+
+    for (path, writable) in locked.into_iter().rev() {
+        std::fs::set_permissions(path, writable).unwrap();
+    }
+    assert!(
+        written.contains("failed to save model update proposal"),
+        "{written}"
+    );
+    assert!(written.contains(PROPOSAL_FILE_NAME), "{written}");
+    assert_eq!(load_proposal(ws.path()), Ok(Some(applying)));
 }

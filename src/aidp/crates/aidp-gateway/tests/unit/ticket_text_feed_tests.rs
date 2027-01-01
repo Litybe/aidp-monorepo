@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::{Source, Ticket};
 use aidp_tickets::store::TicketStore;
 
@@ -8,7 +8,9 @@ const BODY: &str = "first body";
 
 fn saved_store(workspace: &TempWorkspace) -> (TicketStore, std::sync::Arc<StateDb>) {
     let store = TicketStore::open(workspace.path()).unwrap();
-    let database = aidp_state::resolve_for_vault(workspace.path()).unwrap().0;
+    let database = aidp_state::vault_binding::resolve_for_vault(workspace.path())
+        .unwrap()
+        .0;
     (store, database)
 }
 

@@ -1,9 +1,11 @@
 use super::progress::{render_run_progress, render_run_view};
 use super::run_loader::load_run;
 use super::workflow::{clear_run_in_flight, emit_to_disk, in_flight_run_id, tally_task_statuses};
-use super::CommandOutput;
-use crate::args::RunOp;
-use crate::ctx::{home_path, provider_layout, Ctx};
+use crate::args::common::DaemonUrl;
+use crate::args::run::RunOp;
+use crate::args_io::{apply_key_value_inputs, parse_inputs_json, read_arg_or_stdin};
+use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::RecordResumeEnvelope;
 use crate::models::exec_request::ExecRequest;
 use crate::models::exec_summary::ExecSummary;
@@ -11,23 +13,20 @@ use crate::models::run_start_envelope::RunStartEnvelope;
 use crate::models::vault_location::VaultLocation;
 use crate::output::to_spaced_json;
 use crate::pipelines::resolve_pipeline_ref;
-use aidp_core::clock::SystemClock;
-use aidp_core::cost::PriceTable;
-use aidp_core::id::SystemIdGen;
+use aidp_core::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET};
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::run::{RunPorts, INPUT_JIRA_KEY, INPUT_TARGET};
-use aidp_core::usage_reader::{NoUsage, UsageReader};
-use aidp_core::ExitStatus;
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
+use aidp_core::models::no_usage::NoUsage;
+use aidp_core::run::system_ports::SystemPorts;
+use aidp_gateway::models::gateway_http_error::GatewayHttpError;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
 use aidp_util::env::AUTO_APPROVE_GATES_ENV;
 use std::path::{Path, PathBuf};
 
-const HTTP_NOT_FOUND_PREFIX: &str = "HTTP 404";
-const HTTP_BAD_REQUEST_PREFIX: &str = "HTTP 400";
 const FOREGROUND_TIMEOUT_SECS: u64 = 7 * 24 * 3600;
 const EXECUTION_PLAN_FILE: &str = "execution-plan.json";
-const STDIN_SOURCE: &str = "-";
 const UNKNOWN_WORKFLOW_STATUS: &str = "unknown";
 const VAULT_LEAK_REMEDY: &str = "These paths belong under the configured vault, not the repo. Move them into the vault (or `git rm --cached` them if already committed) and re-run.";
 
@@ -66,7 +65,7 @@ pub fn run(ctx: &Ctx, op: RunOp) -> anyhow::Result<CommandOutput> {
             provider,
             approve_gate,
             foreground,
-            url,
+            url: DaemonUrl { url },
         } => exec(
             ctx,
             ExecRequest {
@@ -112,14 +111,13 @@ pub fn run(ctx: &Ctx, op: RunOp) -> anyhow::Result<CommandOutput> {
     }
 }
 
-/// Parses `--inputs`, the JSON object handed to `run init`.
+/// The `--inputs` object handed to `run init` and `run start`, empty when absent.
 fn parse_inputs_flag(inputs: Option<String>) -> anyhow::Result<serde_json::Value> {
-    match inputs {
-        Some(s) => {
-            serde_json::from_str(&s).map_err(|e| anyhow::anyhow!("--inputs invalid JSON: {e}"))
-        }
-        None => Ok(serde_json::json!({})),
-    }
+    let map = match inputs {
+        Some(s) => parse_inputs_json(&s)?,
+        None => serde_json::Map::new(),
+    };
+    Ok(serde_json::Value::Object(map))
 }
 
 /// Seeds `target` and `jira_key` from the positional target without overriding explicit inputs.
@@ -133,27 +131,15 @@ fn seed_target_inputs(inputs_json: &mut serde_json::Value, target: Option<String
     }
 }
 
-/// The run ports of the system, git and processes going through the context.
-fn run_ports<'a>(ctx: &'a Ctx, prices: &'a PriceTable, usage: &'a dyn UsageReader) -> RunPorts<'a> {
-    RunPorts {
-        clock: &SystemClock,
-        ids: &SystemIdGen,
-        git: ctx.git.as_ref(),
-        prices,
-        usage,
-        runner: ctx.runner.as_ref(),
-    }
-}
-
 fn init_run(
     ctx: &Ctx,
     pipeline: &Path,
     workspace: &Path,
     inputs: serde_json::Value,
-    vault: Option<&aidp_core::vault::Vault>,
-) -> anyhow::Result<aidp_core::run::RunState> {
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = run_ports(ctx, &prices, &NoUsage);
+    vault: Option<&aidp_core::models::vault::Vault>,
+) -> anyhow::Result<aidp_core::models::run_state::RunState> {
+    let system = SystemPorts::default();
+    let ports = system.ports(ctx.git.as_ref(), &NoUsage, ctx.runner.as_ref());
     aidp_core::run::init_with(pipeline, workspace, inputs, vault, &ports)
 }
 
@@ -196,14 +182,14 @@ struct StartRequest {
 
 /// Freezes the model policy of the vault and the `--stage-model` overrides into the run.
 fn freeze_model_policy(
-    run_state: &mut aidp_core::run::RunState,
-    vault: Option<&aidp_core::vault::Vault>,
+    run_state: &mut aidp_core::models::run_state::RunState,
+    vault: Option<&aidp_core::models::vault::Vault>,
     stage_model: &[String],
 ) -> anyhow::Result<()> {
     let cli = aidp_core::model_policy::parse_cli_overrides(stage_model)
         .map_err(|message| anyhow::anyhow!(message))?;
     let config_file =
-        vault.and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok());
+        vault.and_then(|resolved| aidp_tickets::state_access::config_file(&resolved.root).ok());
     let mut scratch = run_state.clone();
     aidp_core::model_policy::apply(&mut scratch, config_file.as_deref(), &cli);
     let overrides = scratch.model_overrides;
@@ -213,7 +199,7 @@ fn freeze_model_policy(
     })
 }
 
-/// Builds the native launch request of `run exec`, registering the workspace as a project.
+/// Builds the native launch request of `run exec`; [`exec`] sets its project.
 /// The workspace and the vault are made absolute: the daemon does not share this current directory.
 fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRun> {
     let workspace = ctx.absolute(&ctx.workspace());
@@ -222,12 +208,9 @@ fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRu
     let serde_json::Value::Object(map) = &mut inputs_json else {
         anyhow::bail!("--inputs-file must hold a JSON object");
     };
-    apply_key_value_inputs(map, &request.input)?;
-    let project = aidp_gateway::projects::Projects::load(&aidp_gateway::paths::state_dir()?)
-        .add(&workspace.display().to_string());
+    apply_key_value_inputs(map, &request.input);
     Ok(StartNativeRun {
         client_request_id: None,
-        project_id: project.id,
         template_id: request.template.clone(),
         inputs: map.clone().into_iter().collect(),
         target: request.target.clone(),
@@ -241,33 +224,53 @@ fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRu
     })
 }
 
+/// The exit status of a refused `run exec`: any other daemon failure is upstream.
+fn start_failure(error: anyhow::Error) -> anyhow::Error {
+    let message = error.to_string();
+    let refusal = error
+        .downcast_ref::<GatewayHttpError>()
+        .map(|refusal| ApiStatus::from_status(refusal.status));
+    let status = match refusal {
+        Some(ApiStatus::Unauthorized | ApiStatus::Forbidden) => ExitStatus::PolicyRefusal,
+        Some(ApiStatus::NotFound) => ExitStatus::NotFound,
+        Some(ApiStatus::BadRequest) => ExitStatus::Usage,
+        _ => ExitStatus::UpstreamFailure,
+    };
+    aidp_core::TypedExit { status, message }.into()
+}
+
 /// `aidp run exec`: starts a native run through the daemon, or drives it in-process.
 fn exec(ctx: &Ctx, request: ExecRequest) -> anyhow::Result<CommandOutput> {
-    let launch = exec_launch(ctx, &request)?;
+    let mut launch = exec_launch(ctx, &request)?;
+    let workspace = launch
+        .workspace
+        .as_ref()
+        .map(|workspace| workspace.display().to_string())
+        .unwrap_or_default();
     if request.foreground {
+        launch.project_id = aidp_gateway_sessions::projects::Projects::load(
+            &aidp_gateway_base::paths::state_dir()?,
+        )
+        .add(&workspace)
+        .id;
         return exec_foreground(launch);
     }
-    let body = serde_json::to_value(&launch)?;
-    let answer = aidp_gateway::client::start_native_run(&request.url, body).map_err(|error| {
-        let message = error.to_string();
-        let status = if message.starts_with(HTTP_NOT_FOUND_PREFIX) {
-            ExitStatus::NotFound
-        } else if message.starts_with(HTTP_BAD_REQUEST_PREFIX) {
-            ExitStatus::Usage
-        } else {
-            ExitStatus::UpstreamFailure
-        };
-        anyhow::Error::from(aidp_core::TypedExit { status, message })
-    })?;
+    let started =
+        aidp_gateway::client::register_project(&request.url, workspace).and_then(|project| {
+            launch.project_id = project.id;
+            let body = serde_json::to_value(&launch)?;
+            aidp_gateway::client::start_native_run(&request.url, body)
+        });
+    let answer = started.map_err(start_failure)?;
     Ok(CommandOutput::text(serde_json::to_string(&answer)?))
 }
 
 /// Runs the native executor in this process until the run settles; exit 0 only when it is done.
 fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
-    let state_dir = aidp_gateway::paths::state_dir()?;
-    let bus = std::sync::Arc::new(aidp_gateway::bus::Bus::new());
-    let projects = std::sync::Arc::new(aidp_gateway::projects::Projects::load(&state_dir));
-    let sessions = aidp_gateway::sessions::SessionManager::try_load(
+    let state_dir = aidp_gateway_base::paths::state_dir()?;
+    let bus = std::sync::Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = std::sync::Arc::new(aidp_gateway_sessions::projects::Projects::load(&state_dir));
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::try_load(
         &state_dir,
         bus.clone(),
         projects.clone(),
@@ -277,10 +280,10 @@ fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
         sessions,
         projects,
         bus,
-        std::sync::Arc::new(aidp_gateway::flows::registry::AlwaysAllow),
-        std::sync::Arc::new(aidp_gateway::models::local_lock::LocalLock::default()),
+        std::sync::Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+        std::sync::Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
         &state_dir,
-        aidp_gateway::paths::skill_root(),
+        aidp_core::skills::skill_root(),
     );
     let manager = NativeRunManager::new(deps);
     let run_id = manager.start(launch)?;
@@ -313,33 +316,8 @@ fn start_inputs(
             serde_json::from_str(&s)
                 .map_err(|e| anyhow::anyhow!("--inputs-file {} invalid JSON: {e}", p.display()))
         }
-        (Some(s), None) => {
-            serde_json::from_str(&s).map_err(|e| anyhow::anyhow!("--inputs invalid JSON: {e}"))
-        }
-        (None, None) => Ok(serde_json::json!({})),
+        (inputs, None) => parse_inputs_flag(inputs),
     }
-}
-
-/// Folds repeatable `--input key=value` pairs into the inputs object.
-/// A key given more than once accumulates into a JSON array, for `kind: list` inputs.
-fn apply_key_value_inputs(
-    map: &mut serde_json::Map<String, serde_json::Value>,
-    input: &[(String, String)],
-) -> anyhow::Result<()> {
-    for (key, value) in input {
-        let val = serde_json::Value::String(value.to_string());
-        match map.get_mut(key.as_str()) {
-            Some(serde_json::Value::Array(arr)) => arr.push(val),
-            Some(existing) => {
-                let prev = existing.clone();
-                *existing = serde_json::Value::Array(vec![prev, val]);
-            }
-            None => {
-                map.insert(key.to_string(), val);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Gates to pre-approve: the flag when given, else the comma-separated environment variable.
@@ -356,7 +334,7 @@ fn requested_gates(approve_gate: Vec<String>) -> Vec<String> {
 /// Bakes the requested gate approvals into the run before its first emit.
 /// Returns the approved gates; unknown names become warnings in `diagnostics`.
 fn pre_approve_gates(
-    run_state: &mut aidp_core::run::RunState,
+    run_state: &mut aidp_core::models::run_state::RunState,
     requested: &[String],
     diagnostics: &mut Vec<String>,
 ) -> anyhow::Result<Vec<String>> {
@@ -381,7 +359,7 @@ fn start(ctx: &Ctx, request: StartRequest) -> anyhow::Result<CommandOutput> {
     let pipeline_path = resolve_pipeline_ref(ctx, &workspace, &request.pipeline)?;
     let mut inputs_json = start_inputs(request.inputs, &request.inputs_file)?;
     if let serde_json::Value::Object(map) = &mut inputs_json {
-        apply_key_value_inputs(map, &request.input)?;
+        apply_key_value_inputs(map, &request.input);
     }
     seed_target_inputs(&mut inputs_json, request.target);
     let resolved = ctx.vault_override();
@@ -476,7 +454,7 @@ fn summary(ctx: &Ctx, run: Option<String>) -> anyhow::Result<CommandOutput> {
 
 /// `- plan tasks by status: cancelled: 1, done: 3`, or `None` when no plan task exists.
 /// `cancelled` counts apart from `failed`: a never-dispatched task did not error.
-fn plan_task_status_line(run_state: &aidp_core::run::RunState) -> Option<String> {
+fn plan_task_status_line(run_state: &aidp_core::models::run_state::RunState) -> Option<String> {
     if run_state.plan_schedules.is_empty() {
         return None;
     }
@@ -498,11 +476,7 @@ fn plan_task_status_line(run_state: &aidp_core::run::RunState) -> Option<String>
 
 /// The Workflow result JSON, from a file or from stdin when `from` is `-`.
 fn read_result_source(from: &str) -> anyhow::Result<serde_json::Value> {
-    let text = if from == STDIN_SOURCE {
-        crate::read_stdin_to_string().map_err(|e| anyhow::anyhow!("read stdin: {e}"))?
-    } else {
-        std::fs::read_to_string(from).map_err(|e| anyhow::anyhow!("read {from}: {e}"))?
-    };
+    let text = read_arg_or_stdin(from)?;
     serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("parse {from}: {e}"))
 }
 
@@ -530,12 +504,12 @@ fn plan_exec(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let plan = aidp_core::exec_plan::compile_exec_plan(
         &pipe,
         &run_state,
-        &aidp_core::workflow_emit::DiskPlanSource,
+        &aidp_core::models::workflow_emit::DiskPlanSource,
     )?;
     let path = run_state.run_dir.join(EXECUTION_PLAN_FILE);
     std::fs::write(&path, serde_json::to_vec_pretty(&plan)?)
         .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-    let absolute = aidp_state::plain_path(&std::fs::canonicalize(&path)?);
+    let absolute = aidp_util::paths::plain_path(&std::fs::canonicalize(&path)?);
     Ok(CommandOutput::text(absolute.display().to_string()))
 }
 
@@ -543,11 +517,11 @@ fn reconcile(ctx: &Ctx, run: &str, from: &str) -> anyhow::Result<CommandOutput> 
     let workspace = ctx.workspace();
     let mut run_state = load_run(ctx, &workspace, run)?;
     let result = read_result_source(from)?;
-    let prices = PriceTable::from_env_or_embedded();
-    let usage = aidp_gateway::builtin_providers::usage_reader(None);
-    let ports = run_ports(ctx, &prices, usage.as_ref());
+    let usage = aidp_gateway_sessions::builtin_providers::usage_reader(None);
+    let system = SystemPorts::default();
+    let ports = system.ports(ctx.git.as_ref(), usage.as_ref(), ctx.runner.as_ref());
     let anomalies = aidp_core::run::reconcile_with(&mut run_state, &result, &ports)?;
-    aidp_gateway::pixellab_usage::record_run(&run_state);
+    aidp_gateway_sessions::pixellab_usage::record_run(&run_state);
     clear_run_in_flight(&workspace);
     let mut diagnostics: Vec<String> = anomalies.iter().map(|a| format!("warning: {a}")).collect();
     let output = render_run_view(
@@ -636,12 +610,8 @@ fn stage_tokens(
     agent_id: &str,
     claude_projects_dir: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
-    let projects_dir = match claude_projects_dir {
-        Some(p) => p,
-        None => home_path(ctx, provider_layout().transcripts_dir)
-            .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?,
-    };
-    let usage = aidp_gateway::builtin_providers::usage_reader(Some(projects_dir))
+    let projects_dir = claude_projects_dir.or_else(|| super::cost::transcripts_dir(ctx));
+    let usage = aidp_gateway_sessions::builtin_providers::usage_reader(projects_dir)
         .agent_tokens(session_id, agent_id)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&usage)?))
 }

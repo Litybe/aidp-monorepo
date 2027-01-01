@@ -10,9 +10,6 @@ pub const EVICT_AFTER_TTLS: u32 = 8;
 pub const EVICT_MIN_AGE: Duration = Duration::from_secs(300);
 /// Entry count above which a store looks for entries to drop.
 pub const SWEEP_ABOVE_ENTRIES: usize = 32;
-/// Most entries a cache keeps; storing one more drops the stalest.
-pub const MAX_ENTRIES: usize =
-    aidp_core::models::constants::settings_caches::DEFAULT_SWR_MAX_ENTRIES;
 /// Distance used as a deadline when the requested wait does not fit an `Instant`.
 pub const FAR_FUTURE: Duration = Duration::from_secs(100 * 365 * 24 * 3600);
 /// Most scans of finished art runs kept by the art gallery.

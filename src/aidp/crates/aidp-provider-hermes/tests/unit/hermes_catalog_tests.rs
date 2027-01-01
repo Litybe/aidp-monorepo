@@ -1,16 +1,20 @@
-use std::cell::Cell;
+use aidp_testkit::wait::wait_until;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::{acp_catalog, parse_acp_config_options, CatalogCache};
+use super::{parse_acp_config_options, CatalogCache};
 use crate::models::AcpCatalog;
 
 const FIXTURE: &str = include_str!("../fixtures/hermes_catalog/config_options.json");
 const PROGRAM: &str = "hermes";
 const OTHER_PROGRAM: &str = "other";
 const LONG_TTL: Duration = Duration::from_secs(60);
+const WAIT: Duration = Duration::from_secs(5);
+const SETTLE: Duration = Duration::from_millis(100);
 
 fn fixture() -> Value {
     serde_json::from_str(FIXTURE).unwrap()
@@ -42,61 +46,99 @@ fn config_options_without_models_give_nothing() {
     );
 }
 
-#[test]
-fn cache_probes_once_per_program_and_ttl() {
-    let cache = CatalogCache::new();
-    let calls = Cell::new(0);
-    let probe = || {
-        calls.set(calls.get() + 1);
-        Some(AcpCatalog::default())
-    };
-    cache.get_or_probe(Path::new(PROGRAM), LONG_TTL, probe);
-    cache.get_or_probe(Path::new(PROGRAM), LONG_TTL, probe);
-    assert_eq!(calls.get(), 1);
-    cache.get_or_probe(Path::new(OTHER_PROGRAM), LONG_TTL, probe);
-    assert_eq!(calls.get(), 2);
-    cache.get_or_probe(Path::new(OTHER_PROGRAM), Duration::ZERO, probe);
-    assert_eq!(calls.get(), 3);
+fn leaked_cache() -> &'static CatalogCache {
+    Box::leak(Box::new(CatalogCache::new()))
+}
+
+fn named(name: &str) -> Option<AcpCatalog> {
+    Some(AcpCatalog {
+        models: vec![(name.to_string(), name.to_string())],
+        ..AcpCatalog::default()
+    })
+}
+
+/// Asks until the catalog lists `name`; the probe it may start answers `name`.
+fn wait_for(
+    cache: &'static CatalogCache,
+    program: &str,
+    env: &[(String, String)],
+    ttl: Duration,
+    name: &'static str,
+) {
+    wait_until(&format!("{name} never listed"), WAIT, || {
+        cache
+            .get_or_start(Path::new(program), env, ttl, move || named(name))
+            .is_some_and(|catalog| catalog.models[0].0 == name)
+    });
 }
 
 #[test]
-fn cache_keeps_a_failed_probe() {
-    let cache = CatalogCache::new();
-    let calls = Cell::new(0);
-    let probe = || {
-        calls.set(calls.get() + 1);
+fn a_probe_never_blocks_the_caller_and_runs_once() {
+    let cache = leaked_cache();
+    let (release, blocked) = mpsc::channel::<()>();
+    let program = Path::new(PROGRAM);
+    let first = cache.get_or_start(program, &[], LONG_TTL, move || {
+        blocked.recv().ok()?;
+        named("slow")
+    });
+    assert!(first.is_none());
+    assert!(cache
+        .get_or_start(program, &[], LONG_TTL, || named("second"))
+        .is_none());
+    release.send(()).unwrap();
+    wait_for(cache, PROGRAM, &[], LONG_TTL, "slow");
+}
+
+#[test]
+fn a_failed_probe_is_remembered_for_the_ttl() {
+    let cache = leaked_cache();
+    let program = Path::new(PROGRAM);
+    let (done, finished) = mpsc::channel();
+    let first = cache.get_or_start(program, &[], LONG_TTL, move || {
+        done.send(()).unwrap();
         None
-    };
-    assert!(cache
-        .get_or_probe(Path::new(PROGRAM), LONG_TTL, probe)
-        .is_none());
-    assert!(cache
-        .get_or_probe(Path::new(PROGRAM), LONG_TTL, probe)
-        .is_none());
-    assert_eq!(calls.get(), 1);
+    });
+    assert!(first.is_none());
+    finished.recv_timeout(WAIT).unwrap();
+    let again = Arc::new(AtomicUsize::new(0));
+    let deadline = Instant::now() + SETTLE;
+    while Instant::now() < deadline {
+        let runs = again.clone();
+        let catalog = cache.get_or_start(program, &[], LONG_TTL, move || {
+            runs.fetch_add(1, Ordering::SeqCst);
+            None
+        });
+        assert!(catalog.is_none());
+        std::thread::yield_now();
+    }
+    assert_eq!(again.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn each_program_and_environment_has_its_own_catalog() {
+    let cache = leaked_cache();
+    let home = [("HERMES_HOME".to_string(), "other".to_string())];
+    wait_for(cache, PROGRAM, &[], LONG_TTL, "plain");
+    wait_for(cache, PROGRAM, &home, LONG_TTL, "homed");
+    wait_for(cache, OTHER_PROGRAM, &[], LONG_TTL, "other");
+    wait_for(cache, PROGRAM, &[], LONG_TTL, "plain");
+}
+
+#[test]
+fn a_stale_catalog_is_served_while_the_next_one_is_read() {
+    let cache = leaked_cache();
+    wait_for(cache, PROGRAM, &[], LONG_TTL, "old");
+    let stale = cache.get_or_start(Path::new(PROGRAM), &[], Duration::ZERO, || named("new"));
+    assert_eq!(stale.map(|c| c.models[0].0.clone()).as_deref(), Some("old"));
+    wait_for(cache, PROGRAM, &[], LONG_TTL, "new");
 }
 
 #[test]
 fn a_refresh_replaces_a_fresh_catalog_and_a_failed_one_keeps_it() {
-    let cache = CatalogCache::new();
-    let named = |name: &str| {
-        Some(AcpCatalog {
-            models: vec![(name.to_string(), name.to_string())],
-            ..AcpCatalog::default()
-        })
-    };
-    let first_model = || {
-        cache
-            .get_or_probe(Path::new(PROGRAM), LONG_TTL, || None)
-            .map(|catalog| catalog.models[0].0.clone())
-    };
-    assert!(cache.refresh(Path::new(PROGRAM), || named("old")));
-    assert!(cache.refresh(Path::new(PROGRAM), || named("new")));
-    assert!(!cache.refresh(Path::new(PROGRAM), || None));
-    assert_eq!(first_model().as_deref(), Some("new"));
-}
-
-#[test]
-fn unit_tests_never_spawn_hermes() {
-    assert!(acp_catalog(Path::new(PROGRAM), &[]).is_none());
+    let cache = leaked_cache();
+    let program = Path::new(PROGRAM);
+    assert!(cache.refresh(program, &[], || named("old")));
+    assert!(cache.refresh(program, &[], || named("new")));
+    assert!(!cache.refresh(program, &[], || None));
+    wait_for(cache, PROGRAM, &[], LONG_TTL, "new");
 }

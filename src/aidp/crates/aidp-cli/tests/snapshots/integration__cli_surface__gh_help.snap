@@ -31,7 +31,6 @@ Commands:
   pr-files               One page of the files a PR changes, with their patches. Emits {page, per_page, files[]}
   pr-file-diff           The unified diff of one file of a PR (returns text)
   comment-create         Post a conversation comment on a PR. Emits {id, url}
-  pr-comment             Post a conversation comment on a PR. Emits {id, url}
   comment-edit           Replace the text of a conversation comment. Emits {id, url}
   comment-delete         Delete a conversation comment
   review-comment-create  Post one inline comment on the PR head commit, outside any review. Emits {id, url}

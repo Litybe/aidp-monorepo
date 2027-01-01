@@ -1,7 +1,7 @@
 use super::*;
-use aidp_core::models::process::{ProcessSpec, ScriptedOutput};
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::process::ScriptedOutput;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::sync::{Arc, Mutex};
 
 /// Verifies `--body-file` is passed, `--body` is not, and the temp file's content
@@ -9,46 +9,26 @@ use std::sync::{Arc, Mutex};
 #[test]
 fn pr_create_passes_body_file_not_body_arg() {
     let body = "line one\nligne deux — café\n";
-    let recorded_args: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorded_body: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
-
-    struct BodyCaptureRunner {
-        args: Arc<Mutex<Vec<String>>>,
-        body: Arc<Mutex<Option<Vec<u8>>>>,
-    }
-
-    impl ProcessRunner for BodyCaptureRunner {
-        fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-            *self.args.lock().unwrap() = spec.args.clone();
-            if let Some(pos) = spec.args.iter().position(|arg| arg == "--body-file") {
-                if let Some(path) = spec.args.get(pos + 1) {
-                    *self.body.lock().unwrap() = Some(std::fs::read(path)?);
-                }
+    let recorded_body: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
+    let captured = Arc::clone(&recorded_body);
+    let gh = ScriptedRunner::new().answering(move |spec| {
+        if let Some(pos) = spec.args.iter().position(|arg| arg == "--body-file") {
+            if let Some(path) = spec.args.get(pos + 1) {
+                *captured.lock().unwrap() = Some(std::fs::read(path)?);
             }
-            ScriptedProcessRunner::new()
-                .with_output(ScriptedOutput {
-                    status_code: 0,
-                    stdout: b"https://example.invalid/pr/1\n".to_vec(),
-                    stderr: Vec::new(),
-                })
-                .output(spec)
         }
-
-        fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-            Err(std::io::Error::other("spawn is not scripted"))
-        }
-    }
-
-    let runner: Arc<dyn ProcessRunner> = Arc::new(BodyCaptureRunner {
-        args: Arc::clone(&recorded_args),
-        body: Arc::clone(&recorded_body),
+        Ok(ScriptedOutput {
+            stdout: b"https://example.invalid/pr/1\n".to_vec(),
+            ..ScriptedOutput::default()
+        })
     });
+    let runner = gh.runner();
 
     let url = with_runner(runner, || pr_create("a title", body, None))
         .expect("pr_create should succeed against the fake gh");
     assert_eq!(url, "https://example.invalid/pr/1");
 
-    let argv = recorded_args.lock().unwrap().clone();
+    let argv = gh.argvs().pop().expect("one gh call");
     assert!(
         argv.iter().any(|arg| arg == "--body-file"),
         "argv missing --body-file: {argv:?}"
@@ -72,52 +52,42 @@ const AUTH_FAILURE: &str = "HTTP 401: Bad credentials";
 const NO_CHECKS: &str = "no checks reported on the 'feat/x' branch";
 
 /// Answers every call with the same exit code, stdout and stderr.
-struct FixedGh(i32, &'static str, &'static str);
-
-impl ProcessRunner for FixedGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: self.0,
-                stdout: self.1.as_bytes().to_vec(),
-                stderr: self.2.as_bytes().to_vec(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("spawn is not scripted"))
-    }
+fn fixed_gh(exit_code: i32, stdout: &str, stderr: &str) -> ScriptedRunner {
+    let gh = ScriptedRunner::new();
+    gh.add("", exit_code, stdout, stderr);
+    gh
 }
 
-fn checks_from(runner: FixedGh) -> anyhow::Result<Value> {
-    with_runner(Arc::new(runner), || pr_checks(None, None))
+fn checks_from(runner: ScriptedRunner) -> anyhow::Result<Value> {
+    let checks = with_runner(Arc::new(runner), || pr_checks(None, None))?;
+    Ok(serde_json::to_value(checks)?)
 }
 
 #[test]
 fn pr_checks_reads_json_of_a_failing_exit() {
-    let checks = checks_from(FixedGh(GH_FAILURE_EXIT, CHECKS_FAILED, "")).unwrap();
+    let checks = checks_from(fixed_gh(GH_FAILURE_EXIT, CHECKS_FAILED, "")).unwrap();
     assert_eq!(checks["conclusion"], "failure");
 }
 
 #[test]
 fn pr_checks_reports_a_gh_failure() {
-    let error = checks_from(FixedGh(GH_FAILURE_EXIT, "", AUTH_FAILURE)).unwrap_err();
+    let error = checks_from(fixed_gh(GH_FAILURE_EXIT, "", AUTH_FAILURE)).unwrap_err();
     assert!(error.to_string().contains(AUTH_FAILURE), "{error}");
 }
 
 #[test]
 fn pr_checks_without_any_check_is_empty() {
-    let checks = checks_from(FixedGh(GH_FAILURE_EXIT, "", NO_CHECKS)).unwrap();
+    let checks = checks_from(fixed_gh(GH_FAILURE_EXIT, "", NO_CHECKS)).unwrap();
     assert_eq!(checks["total"], 0);
 }
 
 #[test]
 fn watch_stops_at_the_first_failure_and_times_out_while_pending() {
     let watch = |stdout| {
-        with_runner(Arc::new(FixedGh(GH_FAILURE_EXIT, stdout, "")), || {
+        with_runner(Arc::new(fixed_gh(GH_FAILURE_EXIT, stdout, "")), || {
             pr_checks_watch(None, None, Duration::ZERO, Duration::ZERO)
         })
+        .map(|checks| serde_json::to_value(checks).unwrap())
     };
     assert_eq!(watch(CHECKS_FAILED).unwrap()["conclusion"], "failure");
     let error = watch(CHECKS_PENDING).unwrap_err();
@@ -136,4 +106,68 @@ fn gh_resolves_to_the_configured_program() {
     let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND).unwrap();
     aidp_core::settings::install(Default::default());
     assert_eq!(program, fake.to_string_lossy());
+}
+
+const PR_VIEW_COMMAND: &str = "pr view";
+const PR_VIEW_REPLY: &str = r#"{"number":7}"#;
+const TWO_THREAD_PAGES: &str = r#"[
+{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true,"endCursor":"c"},"nodes":[{"id":"T1"}]}}}}},
+{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"id":"T101"}]}}}}}
+]"#;
+
+#[test]
+fn review_threads_of_every_page_are_listed() {
+    let gh = ScriptedRunner::new()
+        .rule(PR_VIEW_COMMAND, 0, PR_VIEW_REPLY)
+        .with_default_stdout(TWO_THREAD_PAGES);
+    let listed = with_runner(gh.runner(), || {
+        pr_review_threads(Some("7"), Some("o/r"), true)
+    })
+    .unwrap();
+    let listed = serde_json::to_value(listed).unwrap();
+    assert_eq!(listed["total"], 2);
+    assert_eq!(listed["threads"][1]["thread_id"], "T101");
+}
+
+const UNREADABLE_THREAD_PAGE: &str = r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"id":"T1","line":"ten"}]}}}}}"#;
+
+#[test]
+fn an_unreadable_thread_fails_the_listing() {
+    let gh = ScriptedRunner::new()
+        .rule(PR_VIEW_COMMAND, 0, PR_VIEW_REPLY)
+        .with_default_stdout(UNREADABLE_THREAD_PAGE);
+    let error = with_runner(gh.runner(), || {
+        pr_review_threads(Some("7"), Some("o/r"), true)
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("invalid type"), "{error}");
+}
+
+#[test]
+fn pr_resolve_reports_a_gh_failure_and_keeps_a_missing_pr() {
+    let resolve = |stderr| {
+        with_runner(Arc::new(fixed_gh(GH_FAILURE_EXIT, "", stderr)), || {
+            pr_resolve_or_missing(Some("7"), Some("o/r"))
+        })
+    };
+    let error = resolve(AUTH_FAILURE).unwrap_err();
+    assert!(error.to_string().contains(AUTH_FAILURE), "{error}");
+    for missing in [
+        "no pull requests found for branch \"x\"",
+        "GraphQL: Could not resolve to a PullRequest with the number of 7.",
+    ] {
+        assert_eq!(resolve(missing).unwrap()["found"], false);
+    }
+}
+
+#[test]
+fn a_resolved_pr_keeps_its_wire_keys() {
+    let found = with_runner(Arc::new(fixed_gh(0, PR_VIEW_REPLY, "")), || {
+        pr_resolve_or_missing(Some("7"), Some("o/r"))
+    })
+    .unwrap();
+    assert_eq!(
+        found.to_string(),
+        r#"{"base_ref":null,"head_ref":null,"head_sha":null,"is_draft":null,"mergeable":null,"number":7,"repo":"o/r","state":null,"title":null,"url":null}"#
+    );
 }

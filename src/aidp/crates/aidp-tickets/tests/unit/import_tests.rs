@@ -1,9 +1,12 @@
 use super::*;
 use crate::budget::BudgetStats;
 use crate::budget_ticket::TicketCeilings;
+use crate::ledger;
 use crate::model::Status;
-use crate::store::{ListFilter, TicketStore};
-use aidp_testkit::TempWorkspace;
+use crate::models::list_filter::ListFilter;
+use crate::store::TicketStore;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::write_file::write_file;
 use std::collections::BTreeMap;
 
 const SERVICE: &str = "PixelHood";
@@ -40,32 +43,28 @@ const CONFIG: &str = include_str!("../fixtures/legacy_todo/config.yaml");
 const ROUTING: &str = include_str!("../fixtures/legacy_todo/routing.yaml");
 const GOOD_EVENTS: usize = 13;
 
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
 fn legacy_tree(vault: &Path) -> PathBuf {
     let todo = vault.join(LEGACY_TODO_DIR);
     for (name, text) in LIVE_FILES {
-        write(&todo.join(SERVICE).join(name), text);
+        write_file(&todo.join(SERVICE), name, text);
     }
-    write(
-        &todo.join(SERVICE).join("archive").join("LOC-3.md"),
+    write_file(
+        &todo.join(SERVICE).join("archive"),
+        "LOC-3.md",
         ARCHIVED_NOTE,
     );
-    write(&todo.join("unrouted").join("GH-900.md"), UNROUTED_NOTE);
-    write(&todo.join(SERVICE).join("broken.md"), BROKEN_NOTE);
-    write(&todo.join(SERVICE).join("_PixelHood.md"), BOARD_NOTE);
-    write(&todo.join("_TODO.md"), BOARD_NOTE);
+    write_file(&todo.join("unrouted"), "GH-900.md", UNROUTED_NOTE);
+    write_file(&todo.join(SERVICE), "broken.md", BROKEN_NOTE);
+    write_file(&todo.join(SERVICE), "_PixelHood.md", BOARD_NOTE);
+    write_file(&todo, "_TODO.md", BOARD_NOTE);
     let state = todo.join(LEGACY_STATE_DIR);
-    write(&state.join(LEGACY_EVENTS_FILE), EVENTS);
-    write(&state.join(LEGACY_COUNTER_FILE), COUNTER);
-    write(&state.join(LEGACY_BUDGET_STATS_FILE), BUDGET_STATS);
-    write(&state.join(LEGACY_TICKET_BUDGET_FILE), TICKET_BUDGET);
-    write(&state.join(LEGACY_GITHUB_SYNC_FILE), GITHUB_SYNC);
-    write(&todo.join(CONFIG_FILE), CONFIG);
-    write(&todo.join(ROUTING_FILE), ROUTING);
+    write_file(&state, LEGACY_EVENTS_FILE, EVENTS);
+    write_file(&state, LEGACY_COUNTER_FILE, COUNTER);
+    write_file(&state, LEGACY_BUDGET_STATS_FILE, BUDGET_STATS);
+    write_file(&state, LEGACY_TICKET_BUDGET_FILE, TICKET_BUDGET);
+    write_file(&state, LEGACY_GITHUB_SYNC_FILE, GITHUB_SYNC);
+    write_file(&todo, CONFIG_YAML_FILE, CONFIG);
+    write_file(&todo, ROUTING_FILE, ROUTING);
     todo
 }
 
@@ -94,14 +93,16 @@ fn a_realistic_tree_is_imported_once_without_touching_the_old_files() {
     let store = TicketStore::open(workspace.path()).unwrap();
 
     assert_eq!(snapshot(&todo), before);
-    let live = store.list(&ListFilter::default());
+    let live = store.list(&ListFilter::default()).unwrap();
     let mut live_keys: Vec<_> = live.iter().map(|ticket| ticket.key.as_str()).collect();
     live_keys.sort_unstable();
     assert_eq!(live_keys, ["GH-378", "GH-389", "GH-401", "GH-900", "LOC-7"]);
-    let everything = store.list(&ListFilter {
-        archived: true,
-        ..ListFilter::default()
-    });
+    let everything = store
+        .list(&ListFilter {
+            archived: true,
+            ..ListFilter::default()
+        })
+        .unwrap();
     assert_eq!(everything.len(), 6);
     assert!(!live.iter().any(|ticket| ticket.key == "LOC-3"));
     assert_eq!(store.get("LOC-3").unwrap().0.status, Status::Done);
@@ -165,10 +166,15 @@ fn journal_counter_documents_and_config_come_along() {
         Some(&1_500_000)
     );
     let sync: serde_json::Value =
-        crate::state_access::load_document(workspace.path(), META_GITHUB_SYNC).unwrap();
+        crate::state_access::load_document(workspace.path(), META_GITHUB_SYNC)
+            .unwrap()
+            .unwrap();
     assert_eq!(sync["source"], "github");
     let dir = store.config_dir().unwrap();
-    assert_eq!(fs::read_to_string(dir.join(CONFIG_FILE)).unwrap(), CONFIG);
+    assert_eq!(
+        fs::read_to_string(dir.join(CONFIG_YAML_FILE)).unwrap(),
+        CONFIG
+    );
     assert_eq!(fs::read_to_string(dir.join(ROUTING_FILE)).unwrap(), ROUTING);
     assert!(store.config().dispatcher.paused);
 }
@@ -181,12 +187,7 @@ fn the_report_counts_what_was_imported_and_what_failed() {
 
     let text = store
         .database()
-        .read(|connection| {
-            Ok(crate::state_access::meta_get(
-                connection,
-                META_IMPORT_REPORT,
-            )?)
-        })
+        .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_IMPORT_REPORT)?))
         .unwrap()
         .unwrap();
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -210,9 +211,10 @@ fn a_second_open_never_imports_again() {
     let todo = legacy_tree(workspace.path());
     let store = TicketStore::open(workspace.path()).unwrap();
     store.move_to_service("LOC-7", "other").unwrap();
-    write(
-        &todo.join(SERVICE).join("GH-5000.md"),
-        &LIVE_FILES[0].1.replace("GH-401", "GH-5000"),
+    write_file(
+        &todo.join(SERVICE),
+        "GH-5000.md",
+        LIVE_FILES[0].1.replace("GH-401", "GH-5000"),
     );
     store
         .database()
@@ -232,7 +234,7 @@ fn a_vault_without_a_ticket_folder_imports_nothing_and_creates_none() {
 
     let store = TicketStore::open(workspace.path()).unwrap();
 
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
     assert!(!workspace.path().join(LEGACY_TODO_DIR).exists());
     assert_eq!(store.allocate_key().unwrap(), "LOC-1");
 }
@@ -241,14 +243,16 @@ fn a_vault_without_a_ticket_folder_imports_nothing_and_creates_none() {
 fn an_existing_config_in_the_state_directory_is_not_overwritten() {
     let workspace = TempWorkspace::new("import-keep-config");
     legacy_tree(workspace.path());
-    let config_path = aidp_state::resolve_for_vault(workspace.path()).unwrap().0;
+    let config_path = aidp_state::vault_binding::resolve_for_vault(workspace.path())
+        .unwrap()
+        .0;
     let dir = config_path
         .file_path()
         .unwrap()
         .parent()
         .unwrap()
         .to_path_buf();
-    write(&dir.join(CONFIG_FILE), "local:\n  key_prefix: ZED\n");
+    write_file(&dir, CONFIG_YAML_FILE, "local:\n  key_prefix: ZED\n");
 
     let store = TicketStore::open(workspace.path()).unwrap();
 
@@ -263,12 +267,7 @@ fn journal_events(vault: &Path) -> usize {
 fn stored_report(store: &TicketStore) -> serde_json::Value {
     let text = store
         .database()
-        .read(|connection| {
-            Ok(crate::state_access::meta_get(
-                connection,
-                META_IMPORT_REPORT,
-            )?)
-        })
+        .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_IMPORT_REPORT)?))
         .unwrap()
         .unwrap();
     serde_json::from_str(&text).unwrap()
@@ -277,11 +276,8 @@ fn stored_report(store: &TicketStore) -> serde_json::Value {
 fn vault_with_journal(name: &str, journal: &str) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
     let todo = workspace.path().join(LEGACY_TODO_DIR);
-    write(&todo.join(SERVICE).join(LIVE_FILES[0].0), LIVE_FILES[0].1);
-    write(
-        &todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE),
-        journal,
-    );
+    write_file(&todo.join(SERVICE), LIVE_FILES[0].0, LIVE_FILES[0].1);
+    write_file(&todo.join(LEGACY_STATE_DIR), LEGACY_EVENTS_FILE, journal);
     workspace
 }
 
@@ -385,11 +381,45 @@ fn the_repair_adds_only_the_missing_events_once() {
     let marker = store
         .database()
         .read(|connection| {
-            Ok(crate::state_access::meta_get(
+            Ok(aidp_state::meta::meta_get(
                 connection,
                 META_JOURNAL_REPAIRED,
             )?)
         })
         .unwrap();
     assert!(marker.is_some());
+}
+
+#[test]
+fn an_unreadable_journal_leaves_the_import_to_be_run_again() {
+    let workspace = TempWorkspace::new("import-unreadable");
+    let todo = legacy_tree(workspace.path());
+    let journal = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
+    fs::remove_file(&journal).unwrap();
+    fs::create_dir(&journal).unwrap();
+
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let report = stored_report(&store);
+    assert_eq!(report["failures"].as_array().unwrap().len(), 2);
+    drop(store);
+
+    fs::remove_dir(&journal).unwrap();
+    write_file(&todo.join(LEGACY_STATE_DIR), LEGACY_EVENTS_FILE, EVENTS);
+    let database =
+        std::sync::Arc::new(aidp_state::db::StateDb::open_in(workspace.state_dir()).unwrap());
+    let store = TicketStore::open_with(workspace.path(), database).unwrap();
+
+    assert_eq!(stored_report(&store)["events"], GOOD_EVENTS);
+    assert_eq!(journal_events(workspace.path()), GOOD_EVENTS);
+}
+
+#[test]
+fn a_stored_report_reads_back_as_it_was_written() {
+    let stored = concat!(
+        r#"{"found":true,"tickets":5,"archived":1,"duplicates":0,"events":4,"bad_events":1,"#,
+        r#""recovered_events":3,"repaired_events":2,"bad_fragments":[{"line":7,"text":"x"}],"#,
+        r#""files":["a.md"],"failures":[{"path":"b.md","error":"e"}]}"#
+    );
+    let report: ImportReport = serde_json::from_str(stored).unwrap();
+    assert_eq!(serde_json::to_string(&report).unwrap(), stored);
 }

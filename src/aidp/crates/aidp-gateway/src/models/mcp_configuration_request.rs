@@ -1,4 +1,4 @@
-use aidp_agents::McpConfiguration;
+use aidp_agents::models::mcp_configuration::McpConfiguration;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]

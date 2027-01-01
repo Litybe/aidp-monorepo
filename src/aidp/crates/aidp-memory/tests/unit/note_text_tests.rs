@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::{Domain, NoteStatus};
+use crate::models::enums::{domain::Domain, note_status::NoteStatus};
 
 const NOTE: &str = "---\ntype: note\ndomain: unity\nstatus: active\nupdated: 2026-01-01\n---\n# Titre\n\nCorps.\n\n## Evidence\n- 2026-01-01 run:a\n\n## Autre\nSuite.\n";
 
@@ -35,6 +35,15 @@ fn a_rendered_note_parses_back() {
     assert_eq!(note.front.importance, Some(0.8));
     assert_eq!(note.front.updated.as_deref(), Some("2026-11-11"));
     assert!(note.is_indexable());
+}
+
+#[test]
+fn set_field_finds_the_keys_a_rendered_note_writes() {
+    let mut note = render_note(&draft());
+    for key in [KEY_STATUS, KEY_UPDATED, KEY_SOURCE] {
+        note = set_field(&note, key, "changed");
+        assert_eq!(note.matches(&format!("\n{key}: ")).count(), 1);
+    }
 }
 
 #[test]
@@ -123,4 +132,16 @@ fn an_evidence_line_never_spans_two_lines() {
 fn a_source_already_cited_is_found() {
     assert!(evidence_has_source(NOTE, "run:a"));
     assert!(!evidence_has_source(NOTE, "run:b"));
+}
+
+#[test]
+fn set_field_leaves_nested_keys_and_line_ends_alone() {
+    assert_eq!(
+        set_field(
+            "---\r\nm:\r\n  status: a\r\n---\r\nCorps.\r\n",
+            "status",
+            "b"
+        ),
+        "---\r\nm:\r\n  status: a\r\nstatus: b\r\n---\r\nCorps.\r\n"
+    );
 }

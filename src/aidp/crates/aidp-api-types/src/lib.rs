@@ -1,17 +1,22 @@
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod models;
+pub mod update_package;
 
 pub use models::diff_alert::DiffAlert;
 pub use models::diff_file::DiffFile;
 pub use models::diff_hunk::DiffHunk;
 pub use models::diff_line::DiffLine;
+pub use models::enums::ci_verdict::CiVerdict;
 pub use models::enums::diff_alert_kind::DiffAlertKind;
 pub use models::enums::diff_line_kind::DiffLineKind;
 pub use models::enums::rewind_mode::RewindMode;
 pub use models::enums::session_element_kind::SessionElementKind;
+pub use models::enums::session_pr_state::SessionPrState;
 pub use models::enums::session_search_role::SessionSearchRole;
+pub use models::enums::subagent_kind::SubagentKind;
 pub use models::enums::unity_console_level::UnityConsoleLevel;
 pub use models::enums::update_state::UpdateState;
-pub use models::enums::update_when::UpdateWhen;
 pub use models::enums::usage_level::UsageLevel;
 pub use models::fork_session_response::ForkSessionResponse;
 pub use models::hermes_cron_job::HermesCronJob;
@@ -23,7 +28,6 @@ pub use models::session_checkpoint::SessionCheckpoint;
 pub use models::session_checkpoints_response::SessionCheckpointsResponse;
 pub use models::session_element::SessionElement;
 pub use models::session_file_list::SessionFileList;
-pub use models::session_git::{SessionCi, SessionGit};
 pub use models::session_pr::{SessionPr, SessionPrChecks};
 pub use models::session_search_facet::SessionSearchFacet;
 pub use models::session_search_facets::SessionSearchFacets;

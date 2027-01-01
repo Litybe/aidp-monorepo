@@ -6,8 +6,9 @@
 
 use crate::config::Config;
 use crate::graceful;
+use crate::kind::Kind;
 use crate::process_handle::{IdleResult, ProcHandle, WaitResult};
-use crate::services::Kind;
+use aidp_daemon_client::{loopback_url, HEALTH_PATH};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,7 +58,7 @@ pub fn wait(p: &mut dyn Probe, bound: Duration, step: Duration) -> Ended {
 
 /// `GET /api/health` on the daemon, always on loopback.
 pub fn daemon_health_url(daemon_url: &str) -> Option<String> {
-    graceful::port_of(daemon_url).map(|p| format!("http://127.0.0.1:{p}/api/health"))
+    graceful::port_of(daemon_url).map(|p| loopback_url(p, HEALTH_PATH))
 }
 
 /// One-shot GET: any HTTP answer means the server is listening.

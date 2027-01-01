@@ -1,7 +1,7 @@
 use super::{latest_report, progress_file, run_dir};
 use crate::models::constants::ci_tests::RUN_FILE;
-use crate::models::enums::{CiRunState, TestPlatform};
 use crate::models::CiRunInfo;
+use crate::{models::enums::CiRunState, TestPlatform};
 
 const RUN_ID: &str = "1";
 const BRANCH: &str = "feat/GH-1";

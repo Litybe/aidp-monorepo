@@ -1,0 +1,61 @@
+---
+source: crates/aidp-cli/tests/cli_surface.rs
+expression: normalized
+---
+Unity verbs: run the EditMode/PlayMode tests, make the editor ready
+
+Usage: <BIN> unity [OPTIONS] <COMMAND>
+
+Commands:
+  test              Run the Unity tests and write `unity-tests-<platform>.json` into `--out`. Prints the JSON summary; exit 1 when a test fails or Unity cannot run
+  ready             Make the editor ready: sync the branch, open the editor when closed, refresh the compile. Prints the JSON report; exit 1 when blocked
+  health            Static health report of the project's `Assets/`: missing scripts, broken GUIDs, import settings, unused assets. Prints JSON
+  deps              GUID dependencies of one asset: what it references and what references it. Prints JSON
+  sprites           Sprites and textures with their import settings and normal map link. Prints JSON
+  audio             Audio clips with their import settings, references and warnings. Prints JSON
+  prefabs           Prefabs with counts, variant and missing script flags. Prints JSON
+  prefab            One prefab: hierarchy, components, overrides and 2D gizmos. Prints JSON
+  prefab-patch      Edit prefab fields as a surgical text patch. Prints JSON with the diff
+  anims             Animation clips with frame, event and collider curve counts. Prints JSON
+  anim              One animation clip: frames resolved to sprite rects, events, collider curves. Prints JSON
+  animators         Animator controllers with state, parameter, orphan and missing motion counts. Prints JSON
+  animator          One animator controller: parameters, layers, states, transitions, issues. Prints JSON
+  scriptables       ScriptableObject types (`.asset` MonoBehaviours grouped by script) with counts and anomalies. Prints JSON
+  scriptable-table  The data table of one ScriptableObject type: columns, rows, anomalies. Prints JSON
+  scriptable-patch  Edit `.asset` fields as a surgical text patch. Prints JSON with the diff
+  scenes            Sorting layers, `.unity` scenes (renderers, Light2D, missing scripts) and `.ldtk` maps. Prints JSON
+  palette           Palette and pixel-art guard: partial alpha pixels, off-palette pixels, dominant colors. Prints JSON
+  build             Asset footprint of `Assets/`, build scenes, Unity version and `LastBuild.buildreport` status. Prints JSON
+  sync              Sync the Editor checkout on a ref: discard the Editor noise, check out and pull, refresh the open editor. Prints the JSON report; exit 1 when not passed
+  restore           Give the Editor checkout back to the base branch, same cleanup as `sync`. Prints the JSON report; exit 1 when not passed
+  cow               Manage copy-on-write Unity `Library/` caches
+  help              Print this message or the help of the given subcommand(s)
+
+Options:
+      --workspace-root <PATH>
+          Workspace to act on instead of the current directory
+
+      --vault <PATH>
+          Obsidian vault to use instead of `AIDP_VAULT`, `~/.aidp/config.json` or auto-detection
+
+      --no-vault
+          Ignore any vault and keep artefacts in the repo (`.aidp/pipelines/`)
+
+      --no-knowledge
+          Leave the compile-time `## Knowledge` block out of the stage prompts
+
+      --format <FORMAT>
+          Output format. Each command keeps its own default when omitted
+
+          Possible values:
+          - json-compact: One compact JSON document on a single line
+          - json-pretty:  One indented JSON document
+          - ndjson:       One compact JSON value per line
+          - text:         Human-readable text
+          - footer:       The one-line cost footer of a report, for `<BIN> cost ticket`; text elsewhere
+
+  -v, --verbose...
+          More diagnostics on stderr; repeat for more (`-vv`)
+
+  -h, --help
+          Print help (see a summary with '-h')

@@ -1,11 +1,15 @@
 use std::path::Path;
 use std::time::Duration;
 
-use aidp_agents::{AgentEvent, AgentSpec, PermissionMode, ProvidersConfig};
-use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_agents::{
+    models::{agent_spec::AgentSpec, enums::permission_mode::PermissionMode},
+    AgentEvent, ProvidersConfig,
+};
+use aidp_testkit::models::fake_script::FakeScript;
 use aidp_testkit::FakeProvider;
 
-use super::{delegated_launch, output_tail, persona_body, run_delegated};
+use super::{delegated_launch, output_tail, parse_mode, persona_body, run_delegated};
+use crate::models::delegation_request::DelegationRequest;
 
 const PROVIDERS: &str = include_str!("../fixtures/agent_delegation/providers.json");
 const WORKER: &str = include_str!("../fixtures/agent_delegation/worker.md");
@@ -15,7 +19,6 @@ const UNKNOWN_PROVIDER: &str = "ghost";
 const TIER: &str = "sonnet";
 const UNMAPPED_TIER: &str = "haiku";
 const MAPPED_MODEL: &str = "auto:coding";
-const PERMISSION_MODE: &str = "acceptEdits";
 const PERSONA: &str = "You are the worker.\nStay in scope.\n";
 const PLAIN_PERSONA: &str = "No front matter here.\n";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -45,11 +48,13 @@ fn spec() -> AgentSpec {
 fn alias_launch_carries_the_mapped_model_mode_and_persona() {
     let (provider, spec) = delegated_launch(
         &config(),
-        ALIAS_PROVIDER,
-        TIER,
-        PERMISSION_MODE,
-        Some(PERSONA),
-        Path::new("."),
+        &DelegationRequest {
+            provider: ALIAS_PROVIDER,
+            tier: TIER,
+            permission_mode: PermissionMode::AcceptEdits,
+            persona: Some(PERSONA),
+            work_dir: Path::new("."),
+        },
     )
     .unwrap();
     assert_eq!(provider.id(), ALIAS_PROVIDER);
@@ -64,11 +69,13 @@ fn alias_launch_carries_the_mapped_model_mode_and_persona() {
 fn unmapped_tier_is_passed_unchanged() {
     let (_, spec) = delegated_launch(
         &config(),
-        ALIAS_PROVIDER,
-        UNMAPPED_TIER,
-        PERMISSION_MODE,
-        None,
-        Path::new("."),
+        &DelegationRequest {
+            provider: ALIAS_PROVIDER,
+            tier: UNMAPPED_TIER,
+            permission_mode: PermissionMode::AcceptEdits,
+            persona: None,
+            work_dir: Path::new("."),
+        },
     )
     .unwrap();
     assert_eq!(spec.model.as_deref(), Some(UNMAPPED_TIER));
@@ -81,26 +88,19 @@ fn unusable_provider_or_mode_is_refused() {
     for provider in [NO_RUNNER_PROVIDER, UNKNOWN_PROVIDER] {
         let error = delegated_launch(
             &config(),
-            provider,
-            TIER,
-            PERMISSION_MODE,
-            None,
-            Path::new("."),
+            &DelegationRequest {
+                provider,
+                tier: TIER,
+                permission_mode: PermissionMode::AcceptEdits,
+                persona: None,
+                work_dir: Path::new("."),
+            },
         )
         .err()
         .unwrap();
         assert!(error.to_string().contains(provider), "{error}");
     }
-    let error = delegated_launch(
-        &config(),
-        ALIAS_PROVIDER,
-        TIER,
-        "nope",
-        None,
-        Path::new("."),
-    )
-    .err()
-    .unwrap();
+    let error = parse_mode("nope").err().unwrap();
     assert!(error.to_string().contains("nope"));
 }
 
@@ -181,16 +181,22 @@ fn output_tail_keeps_the_end() {
 struct CountingControl(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 impl aidp_agents::AgentControl for CountingControl {
-    fn cancel(&self) -> Result<(), aidp_agents::AgentError> {
+    fn cancel(&self) -> Result<(), aidp_agents::models::enums::agent_error::AgentError> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
-    fn reply_permission(&self, _id: &str, _allow: bool) -> Result<(), aidp_agents::AgentError> {
-        Err(aidp_agents::AgentError::UnsupportedControl)
+    fn reply_permission(
+        &self,
+        _id: &str,
+        _allow: bool,
+    ) -> Result<(), aidp_agents::models::enums::agent_error::AgentError> {
+        Err(aidp_agents::models::enums::agent_error::AgentError::UnsupportedControl)
     }
 
-    fn wait(&self) -> Result<aidp_agents::ExitReason, aidp_agents::AgentError> {
+    fn wait(
+        &self,
+    ) -> Result<aidp_agents::ExitReason, aidp_agents::models::enums::agent_error::AgentError> {
         Ok(aidp_agents::ExitReason::Cancelled)
     }
 }
@@ -206,9 +212,15 @@ impl aidp_agents::AgentProvider for RefusingProvider {
         aidp_agents::Capabilities::default()
     }
 
-    fn start(&self, _spec: AgentSpec) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
+    fn start(
+        &self,
+        _spec: AgentSpec,
+    ) -> Result<
+        aidp_agents::models::agent_handle::AgentHandle,
+        aidp_agents::models::enums::agent_error::AgentError,
+    > {
         let (_sender, receiver) = std::sync::mpsc::channel();
-        Ok(aidp_agents::AgentHandle::new(
+        Ok(aidp_agents::models::agent_handle::AgentHandle::new(
             receiver,
             Box::new(CountingControl(self.0.clone())),
         ))
@@ -236,15 +248,23 @@ fn a_refused_spec_never_starts_an_agent() {
         fn capabilities(&self) -> aidp_agents::Capabilities {
             aidp_agents::Capabilities::default()
         }
-        fn validate_spec(&self, _spec: &AgentSpec) -> Result<(), aidp_agents::AgentError> {
-            Err(aidp_agents::AgentError::Config("no".to_string()))
+        fn validate_spec(
+            &self,
+            _spec: &AgentSpec,
+        ) -> Result<(), aidp_agents::models::enums::agent_error::AgentError> {
+            Err(aidp_agents::models::enums::agent_error::AgentError::Config(
+                "no".to_string(),
+            ))
         }
         fn start(
             &self,
             _spec: AgentSpec,
-        ) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
+        ) -> Result<
+            aidp_agents::models::agent_handle::AgentHandle,
+            aidp_agents::models::enums::agent_error::AgentError,
+        > {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Err(aidp_agents::AgentError::UnsupportedControl)
+            Err(aidp_agents::models::enums::agent_error::AgentError::UnsupportedControl)
         }
     }
     let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -253,4 +273,9 @@ fn a_refused_spec_never_starts_an_agent() {
         .to_string();
     assert!(error.contains("no"), "{error}");
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn persona_body_drops_front_matter_behind_a_byte_order_mark() {
+    assert_eq!(persona_body("\u{feff}---\na: 1\n---\ntext\n"), "text\n");
 }

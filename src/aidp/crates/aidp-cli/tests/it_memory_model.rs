@@ -1,12 +1,15 @@
 //! `aidp memory model` and the callers that embed through the one model of the daemon.
 
+#[path = "../../aidp-gateway/tests/common/config.rs"]
+mod config;
+
 use crate::common::*;
+use aidp_core::models::constants::settings_agents::DEFAULT_EMBEDDING_MODEL as DEFAULT_MODEL_NAME;
 use aidp_gateway::http::{serve_on_with_environment, HttpConfig, ServeHandle};
-use aidp_gateway::model_service::ModelLoader;
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
-use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
-use aidp_memory::Embedder;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_runs::model_service::ModelLoader;
+use aidp_memory::embedder::Embedder;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::net::TcpListener;
 use std::path::Path;
@@ -32,7 +35,7 @@ impl Embedder for FakeEmbedder {
         FAKE_DIM
     }
 
-    fn embed(&self, texts: &[&str]) -> aidp_memory::Result<Vec<Vec<f32>>> {
+    fn embed(&self, texts: &[&str]) -> aidp_memory::error::Result<Vec<Vec<f32>>> {
         Ok(texts.iter().map(|_| vec![1.0; FAKE_DIM]).collect())
     }
 }
@@ -68,12 +71,9 @@ fn daemon(ws: &TempWorkspace, installed: bool) -> Daemon {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: state,
-        vault_root: ws.child("vault"),
         hook_token: String::new(),
         ui_token: String::new(),
-        read_only: false,
-        allowed_origins: vec![],
+        ..config::config(state, ws.child("vault"))
     };
     let environment = RuntimeEnvironment {
         model_loader: Some(Arc::new(FakeLoader {

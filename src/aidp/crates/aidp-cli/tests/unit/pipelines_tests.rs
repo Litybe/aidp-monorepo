@@ -19,3 +19,22 @@ fn resolve_names_the_skill_root_variable_when_none_resolved() {
     let err = resolve_pipeline_ref(&ctx, &ctx.cwd, "no-such-pipeline-id").unwrap_err();
     assert!(err.to_string().contains(SKILL_ROOT_ENV));
 }
+
+#[test]
+fn an_undeclared_input_is_listed_in_the_validation_warnings() {
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("validate-undeclared-input");
+    let dir = workspace.path();
+    let path = dir.join("min.yaml");
+    std::fs::write(
+        &path,
+        "version: 5\nid: min\nstages:\n  - name: only\n    agent: executor\n",
+    )
+    .unwrap();
+
+    let out = validate_pipeline_file(&path, dir, Some(r#"{"nobody_declares":"x"}"#)).unwrap();
+
+    assert!(
+        out["warnings"].to_string().contains("nobody_declares"),
+        "{out}"
+    );
+}

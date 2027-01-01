@@ -1,7 +1,9 @@
 use super::sprites::{Rect, SpriteResolver};
-use super::units::{id_of, invalid, parse_yaml, read_yaml_asset, text_of};
+use super::units::{
+    flag, id_of, invalid, parse_yaml, read_yaml_asset, split_docs, text_of, CLASS_ANIMATION_CLIP,
+};
 use super::ProjectIndex;
-use crate::UnityError;
+use crate::error::UnityError;
 use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;
@@ -74,9 +76,11 @@ pub struct AnimDetail {
 }
 
 fn clip_of(text: &str) -> Value {
-    let doc = parse_yaml(text.split_once("--- !u!74").map_or(text, |(_, rest)| {
-        rest.split_once('\n').map_or("", |(_, body)| body)
-    }));
+    let body = split_docs(text)
+        .iter()
+        .find(|d| d.class == CLASS_ANIMATION_CLIP)
+        .map_or(text, |d| d.body);
+    let doc = parse_yaml(body);
     doc.get("AnimationClip").cloned().unwrap_or(Value::Null)
 }
 
@@ -164,9 +168,8 @@ fn duration(clip: &Value, last_time: f64) -> f64 {
 }
 
 fn loop_time(clip: &Value) -> bool {
-    clip.get("m_AnimationClipSettings")
-        .and_then(|s| s.get("m_LoopTime"))
-        .is_some_and(|v| v.as_bool().unwrap_or_else(|| v.as_i64().unwrap_or(0) != 0))
+    let settings = clip.get("m_AnimationClipSettings");
+    flag(settings.and_then(|s| s.get("m_LoopTime")), false)
 }
 
 fn sample_rate(clip: &Value) -> f64 {

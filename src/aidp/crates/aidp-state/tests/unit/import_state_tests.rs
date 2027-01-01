@@ -56,3 +56,25 @@ fn a_retry_clears_every_given_up_import_and_lists_them_before() {
     assert!(failures(&database).unwrap().is_empty());
     assert!(failure(&database, KIND).unwrap().is_none());
 }
+
+#[test]
+fn an_unreadable_given_up_record_is_warned_with_its_key() {
+    let database = database();
+    database
+        .write(|transaction| {
+            Ok(meta_set(
+                transaction,
+                &format!("{FAILED_PREFIX}{KIND}"),
+                "{",
+            )?)
+        })
+        .unwrap();
+
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(failure(&database, KIND).unwrap().is_none());
+        assert!(failures(&database).unwrap().is_empty());
+    });
+
+    assert_eq!(logs.matches("unreadable import record ignored").count(), 2);
+    assert!(logs.contains(KIND));
+}

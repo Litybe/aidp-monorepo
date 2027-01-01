@@ -6,18 +6,25 @@ use crate::models::catalog_template::CatalogTemplate;
 use crate::models::catalog_validation::CatalogValidation;
 use crate::models::catalog_write_request::CatalogWriteRequest;
 use crate::models::constants::catalog::*;
-use crate::models::native_error_body::NativeErrorBody;
-pub use crate::models::pipeline_catalog::PipelineCatalog;
-use crate::models::{ApiError, FlowReply};
-use crate::swr_cache::SwrCache;
-use aidp_core::pipeline::{self, Pipeline, MAX_PIPELINE_BYTES};
+use crate::models::pipeline_catalog::PipelineCatalog;
+use aidp_core::domain_error::DomainError;
 use aidp_core::settings::current;
-use aidp_core::DomainError;
-use aidp_flows::FlowDef;
+use aidp_core::{
+    models::pipeline::Pipeline,
+    pipeline::{self, MAX_PIPELINE_BYTES},
+};
+use aidp_flows::{machine::FLOW_LABEL, FlowDef};
+use aidp_gateway_base::models::constants::http_status::STATUS_CREATED;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::models::{api_error::ApiError, flow_reply::FlowReply};
+use aidp_gateway_base::swr_cache::SwrCache;
+use aidp_util::fs::{read_text_capped, ReadCappedError};
+use aidp_util::names::TEMPLATES_DIR as TEMPLATES;
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tiny_http::Method;
@@ -62,7 +69,7 @@ impl PipelineCatalog {
     fn contained(&self, path: &Path) -> anyhow::Result<()> {
         let root = self.root.canonicalize()?;
         if !path.canonicalize()?.starts_with(root) {
-            anyhow::bail!(OUTSIDE_ROOT);
+            anyhow::bail!("catalogue path escapes the configured skill directory");
         }
         Ok(())
     }
@@ -131,7 +138,7 @@ impl PipelineCatalog {
         aidp_core::safe_name::check(TEMPLATE_LABEL, id)?;
         let pipeline = parse_pipeline(content)?;
         anyhow::ensure!(pipeline.id == id, ID_MISMATCH);
-        let _guard = crate::sync::lock(&WRITE_GUARD);
+        let _guard = lock(&WRITE_GUARD);
         let directory = self.directory(false);
         fs::create_dir_all(&directory)?;
         self.contained(&directory)?;
@@ -156,12 +163,7 @@ impl PipelineCatalog {
                 .open(&path)?
                 .write_all(content.as_bytes())?;
         } else {
-            let temporary = directory.join(format!("{}{UPDATE_SUFFIX}", uuid::Uuid::new_v4()));
-            fs::write(&temporary, content)?;
-            if let Err(error) = fs::rename(&temporary, &path) {
-                let _ = fs::remove_file(&temporary);
-                return Err(error.into());
-            }
+            aidp_util::fs::write_atomic(&path, content.as_bytes())?;
         }
         Ok(CatalogSaved {
             success: true,
@@ -175,7 +177,7 @@ fn describe(pipeline: Pipeline) -> CatalogTemplate {
         input_count: pipeline.inputs.len(),
         stage_count: pipeline.stages.len(),
         pipeline,
-        source: SOURCE_SKILL.to_string(),
+        source: "skill".to_string(),
     }
 }
 
@@ -197,12 +199,12 @@ fn collect_bounded<T>(
 }
 
 fn read_bounded(path: &Path) -> anyhow::Result<String> {
-    let mut raw = String::new();
-    fs::File::open(path)?
-        .take(MAX_PIPELINE_BYTES + 1)
-        .read_to_string(&mut raw)?;
-    anyhow::ensure!(raw.len() as u64 <= MAX_PIPELINE_BYTES, FILE_TOO_LARGE);
-    Ok(raw)
+    read_text_capped(path, MAX_PIPELINE_BYTES).map_err(|error| match error {
+        ReadCappedError::TooLarge => {
+            anyhow::anyhow!("catalogue document exceeds the pipeline byte limit")
+        }
+        ReadCappedError::Io(error) => error.into(),
+    })
 }
 
 fn parse_pipeline(content: &str) -> anyhow::Result<Pipeline> {
@@ -240,7 +242,7 @@ fn dispatch(
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
     let document = || {
         serde_json::from_value::<CatalogWriteRequest>(body.clone())
-            .map_err(|_| anyhow::anyhow!(INVALID_BODY))
+            .map_err(|_| anyhow::anyhow!("content must be a YAML string"))
     };
     let result = match (method, parts.as_slice()) {
         (Method::Get, [TEMPLATES]) => reply(STATUS_OK, &catalog.templates()?),
@@ -255,7 +257,7 @@ fn dispatch(
             let id = request
                 .id
                 .as_deref()
-                .ok_or_else(|| anyhow::anyhow!(ID_REQUIRED))?;
+                .ok_or_else(|| anyhow::anyhow!("id is required"))?;
             reply(
                 STATUS_CREATED,
                 &catalog.save_template(id, &request.content, true)?,
@@ -283,11 +285,11 @@ pub fn handle(
     path: &str,
     body: &Value,
 ) -> Option<FlowReply> {
-    let suffix = path.strip_prefix(API_PREFIX)?;
+    let suffix = path.strip_prefix(CATALOG_PREFIX)?;
     if !suffix.starts_with('/') {
         return None;
     }
-    let segments = crate::path_segments::split(suffix.trim_matches('/'));
+    let segments = aidp_gateway_base::path_segments::split(suffix.trim_matches('/'));
     let cacheable = *method == Method::Get
         && matches!(
             segments
@@ -298,7 +300,10 @@ pub fn handle(
             [TEMPLATES] | [TEMPLATES, _] | [FLOWS] | [FLOWS, _]
         );
     let result = skill_root
-        .ok_or_else(|| DomainError::Config(SKILL_UNAVAILABLE.to_string()).into())
+        .ok_or_else(|| {
+            DomainError::Config("catalogue unavailable: configure AIDP_SKILL_ROOT".to_string())
+                .into()
+        })
         .and_then(|root| {
             if !cacheable {
                 let answer = dispatch(&PipelineCatalog::new(root), method, &segments, body);
@@ -323,17 +328,7 @@ pub fn handle(
         });
     match result {
         Ok(reply) => reply,
-        Err(error) => {
-            let api = ApiError::from(&error);
-            reply(
-                api.status.status(),
-                &NativeErrorBody {
-                    error: api.message,
-                    code: api.status.code(),
-                },
-            )
-            .ok()
-        }
+        Err(error) => Some(ApiError::from(&error).into()),
     }
 }
 

@@ -1,11 +1,11 @@
 //! Rewind of a session worktree on an in-memory git repository.
 
-use aidp_gateway::models::constants::session_checkpoints::{SAFETY_LABEL, SAFETY_TURN};
-use aidp_gateway::session_checkpoints::{
+use aidp_gateway_base::models::constants::session_checkpoints::{SAFETY_LABEL, SAFETY_TURN};
+use aidp_gateway_sessions::session_checkpoints::{
     create_checkpoint_on, is_valid_sha, list_checkpoints_on, restore_worktree_on,
 };
-use aidp_testkit::FakeGit;
-use std::path::Path;
+use aidp_testkit::fake_git::FakeGit;
+use aidp_testkit::write_file::write_file;
 
 const SESSION: &str = "sess-1";
 const TRACKED: &str = "a.txt";
@@ -22,10 +22,6 @@ const LATER: &str = "v2
 ";
 const CHECKPOINT_TURN: u32 = 1;
 const CHECKPOINT_LABEL: &str = "start";
-
-fn write(dir: &Path, name: &str, content: &str) {
-    std::fs::write(dir.join(name), content).expect("write file");
-}
 
 #[test]
 fn restore_makes_worktree_and_index_equal_to_checkpoint_and_keeps_a_safety_copy() {
@@ -44,17 +40,17 @@ fn restore_makes_worktree_and_index_equal_to_checkpoint_and_keeps_a_safety_copy(
             ),
         ],
     );
-    write(dir, TRACKED, AT_CHECKPOINT);
-    write(dir, KEPT_UNTRACKED, AT_CHECKPOINT);
+    write_file(dir, TRACKED, AT_CHECKPOINT);
+    write_file(dir, KEPT_UNTRACKED, AT_CHECKPOINT);
     let checkpoint = create_checkpoint_on(&git, dir, SESSION, CHECKPOINT_TURN, CHECKPOINT_LABEL)
         .expect("checkpoint");
 
-    write(dir, TRACKED, LATER);
+    write_file(dir, TRACKED, LATER);
     std::fs::remove_file(dir.join(KEPT_UNTRACKED)).expect("remove");
-    write(dir, ADDED_TRACKED, LATER);
+    write_file(dir, ADDED_TRACKED, LATER);
     git.run(dir, &["add", ADDED_TRACKED]).expect("git add");
-    write(dir, STRAY, LATER);
-    write(dir, IGNORED, LATER);
+    write_file(dir, STRAY, LATER);
+    write_file(dir, IGNORED, LATER);
     create_checkpoint_on(&git, dir, SESSION, SAFETY_TURN, SAFETY_LABEL).expect("safety");
 
     restore_worktree_on(&git, dir, &checkpoint.sha).expect("restore");

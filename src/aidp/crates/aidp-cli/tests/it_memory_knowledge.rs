@@ -1,31 +1,21 @@
 //! `aidp memory ingest-knowledge` and `aidp memory inbox` on a temporary vault and gateway directory.
 
 use crate::common::*;
+use aidp_testkit::write_file::write_file;
 use serde_json::{json, Value};
-use std::path::Path;
 
 const PROJECT_DIR: &str = "game";
 const EXISTING_NOTE: &str = "---\ntype: note\ndomain: unity\ntags: [jump]\nagents: []\nstatus: active\nimportance: 0.8\nupdated: 2026-01-01\nsource: skill:x\n---\n# Coyote time\n\nLe coyote window laisse sauter juste apres avoir quitte le bord de la plateforme.\n";
 const EXISTING_BODY: &str =
     "Le coyote window laisse sauter juste apres avoir quitte le bord de la plateforme.";
 
-fn isolated(ws: &aidp_testkit::TempWorkspace) -> AidpCall {
-    let mut command = aidp(ws);
-    command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
-    command
-}
-
-fn write(path: &Path, content: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
-
-fn prepared() -> (aidp_testkit::TempWorkspace, String) {
+fn prepared() -> (aidp_testkit::temp_workspace::TempWorkspace, String) {
     let ws = workspace();
     let project = ws.child(PROJECT_DIR);
     std::fs::create_dir_all(&project).unwrap();
-    write(
-        &ws.child("vault").join("Knowledge/_global/unity/coyote.md"),
+    write_file(
+        &ws.child("vault"),
+        "Knowledge/_global/unity/coyote.md",
         EXISTING_NOTE,
     );
     let project_arg = project.to_string_lossy().to_string();
@@ -50,13 +40,23 @@ fn proposal(overrides: Value) -> Value {
     base
 }
 
-fn proposals_file(ws: &aidp_testkit::TempWorkspace, proposals: Vec<Value>) -> String {
-    let file = ws.child("knowledge-proposals.json");
-    write(&file, &json!({ "proposals": proposals }).to_string());
+fn proposals_file(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    proposals: Vec<Value>,
+) -> String {
+    let file = write_file(
+        ws.path(),
+        "knowledge-proposals.json",
+        json!({ "proposals": proposals }).to_string(),
+    );
     file.to_string_lossy().to_string()
 }
 
-fn run(ws: &aidp_testkit::TempWorkspace, project: &str, args: &[&str]) -> std::process::Output {
+fn run(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    project: &str,
+    args: &[&str],
+) -> std::process::Output {
     isolated(ws)
         .args(["--format", "json", "memory"])
         .args(args)
@@ -66,18 +66,19 @@ fn run(ws: &aidp_testkit::TempWorkspace, project: &str, args: &[&str]) -> std::p
         .unwrap()
 }
 
-fn json_of(output: &std::process::Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
-}
-
-fn search_paths(ws: &aidp_testkit::TempWorkspace, project: &str, query: &str) -> Vec<String> {
+fn search_paths(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    project: &str,
+    query: &str,
+) -> Vec<String> {
     let output = isolated(ws)
         .args(["--format", "json", "rag", "search", query, "--project"])
         .arg(project)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let mut paths: Vec<String> = json_of(&output)
+    let mut paths: Vec<String> = output
+        .json()
         .as_array()
         .unwrap()
         .iter()
@@ -87,7 +88,7 @@ fn search_paths(ws: &aidp_testkit::TempWorkspace, project: &str, query: &str) ->
     paths
 }
 
-fn note(ws: &aidp_testkit::TempWorkspace, rel: &str) -> String {
+fn note(ws: &aidp_testkit::temp_workspace::TempWorkspace, rel: &str) -> String {
     std::fs::read_to_string(ws.child("vault").join(rel)).unwrap()
 }
 
@@ -97,7 +98,7 @@ fn a_new_note_is_written_and_searchable_at_once() {
     let file = proposals_file(&ws, vec![proposal(json!({}))]);
     let output = run(&ws, &project, &["ingest-knowledge", &file]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let report = json_of(&output);
+    let report = output.json();
     assert_eq!(
         (report["files"].clone(), report["added"].clone()),
         (json!(1), json!(1))
@@ -126,7 +127,7 @@ fn a_duplicate_only_adds_evidence() {
     );
     let output = run(&ws, &project, &["ingest-knowledge", &file]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(json_of(&output)["merged"], 1);
+    assert_eq!(output.json()["merged"], 1);
     assert!(note(&ws, "Knowledge/_global/unity/coyote.md").contains("manual: vu dans le run"));
     assert!(!ws
         .child("vault")
@@ -140,7 +141,7 @@ fn a_refused_file_exits_with_the_policy_code() {
     let file = proposals_file(&ws, vec![proposal(json!({ "slug": "Bad Slug" }))]);
     let output = run(&ws, &project, &["ingest-knowledge", &file]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
-    assert_eq!(json_of(&output)["rejected"].as_array().unwrap().len(), 1);
+    assert_eq!(output.json()["rejected"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -158,10 +159,10 @@ fn the_inbox_lists_approves_and_rejects() {
         ],
     );
     let output = run(&ws, &project, &["ingest-knowledge", &file]);
-    assert_eq!(json_of(&output)["inboxed"], 2, "{output:?}");
+    assert_eq!(output.json()["inboxed"], 2, "{output:?}");
     assert!(search_paths(&ws, &project, "esprit ancien").is_empty());
 
-    let listed = json_of(&run(&ws, &project, &["inbox", "list"]));
+    let listed = run(&ws, &project, &["inbox", "list"]).json();
     let paths: Vec<&str> = listed
         .as_array()
         .unwrap()
@@ -179,7 +180,7 @@ fn the_inbox_lists_approves_and_rejects() {
     let approved = run(&ws, &project, &["inbox", "approve", "the-forest"]);
     assert_eq!(approved.status.code(), Some(0), "{approved:?}");
     assert_eq!(
-        json_of(&approved)["path"],
+        approved.json()["path"],
         "Knowledge/game/notes/lore/the-forest.md"
     );
     assert_eq!(
@@ -201,7 +202,7 @@ fn the_inbox_lists_approves_and_rejects() {
         .child("vault")
         .join("Knowledge/_inbox/_rejected/hub-room.md")
         .is_file());
-    assert_eq!(json_of(&run(&ws, &project, &["inbox", "list"])), json!([]));
+    assert_eq!(run(&ws, &project, &["inbox", "list"]).json(), json!([]));
 }
 
 #[test]
@@ -223,7 +224,7 @@ fn a_superseded_note_stops_being_retrieved() {
         }))],
     );
     let output = run(&ws, &project, &["ingest-knowledge", &file]);
-    assert_eq!(json_of(&output)["superseded"], 1, "{output:?}");
+    assert_eq!(output.json()["superseded"], 1, "{output:?}");
     assert!(note(&ws, "Knowledge/_global/unity/coyote.md").contains("status: superseded\n"));
     let found = search_paths(&ws, &project, "coyote");
     assert!(

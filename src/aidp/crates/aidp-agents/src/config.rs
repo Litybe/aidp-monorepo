@@ -1,4 +1,4 @@
-use aidp_util::names::AIDP_DIR;
+use aidp_util::names::{AIDP_DIR, CONFIG_JSON_FILE};
 use std::path::{Path, PathBuf};
 
 use crate::models::constants::provider_config::{BUILTIN_ENTRY_RULE, EMPTY_ENV_NAME, ENV_CONFLICT};
@@ -6,8 +6,8 @@ use crate::models::constants::routing::{AUTO_PROVIDER, ROUTING_KEY};
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::provider_origin::ProviderOrigin;
 use crate::models::enums::provider_runner::ProviderRunner;
-pub use crate::models::providers_config::ProvidersConfig;
 use crate::models::routing_config::RoutingConfig;
+use crate::ProvidersConfig;
 
 /// Programs of the built-in providers, by their name on `PATH`.
 pub const CLAUDE_PROGRAM: &str = "claude";
@@ -24,7 +24,6 @@ pub const FAKE_PROVIDER: &str = "fake";
 pub const BUILTIN_PROVIDERS: &[&str] = &[CLAUDE_PROVIDER, FAKE_PROVIDER];
 pub const PROVIDERS_KEY: &str = "providers";
 pub const PROVIDER_VERSION_ARG: &str = "--version";
-const CONFIG_FILE: &str = "config.json";
 
 impl ProvidersConfig {
     /// Reads and validates the `providers` key; absent means the default config.
@@ -45,7 +44,7 @@ impl ProvidersConfig {
 
     /// The file `load` reads under `home`.
     pub fn config_path(home: &Path) -> PathBuf {
-        home.join(AIDP_DIR).join(CONFIG_FILE)
+        home.join(AIDP_DIR).join(CONFIG_JSON_FILE)
     }
 
     /// Loads `<home>/.aidp/config.json`; a missing file means the default config.

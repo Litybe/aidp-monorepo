@@ -1,19 +1,21 @@
 //! Which variables each kind of provider entry keeps or loses in the child environment.
 
+use aidp_util::env::ALLOW_API_KEY_ENV;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use aidp_agents::{AgentProvider, ProviderEntry};
+use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 use aidp_core::models::process::ProcessSpec;
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
-use aidp_testkit::EnvGuard;
+use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::env_guard::EnvGuard;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 
 use super::{default_removals, is_reserved, overrides_endpoint, removals};
-use crate::claude_provider::ClaudeCodeProvider;
 use crate::models::constants::claude_credentials::{
-    ALLOW_API_KEY_ENV, ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV,
-    HOST_AUTH_ENV,
+    ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV,
 };
+use crate::models::ClaudeCodeProvider;
 
 const ALIAS_ID: &str = "free";
 const SOURCE: &str = "AIDP_TEST_FREE_KEY";
@@ -112,44 +114,24 @@ fn validate_spec_names_a_missing_source() {
         ..ProviderEntry::default()
     });
     let error = provider
-        .validate_spec(&aidp_agents::AgentSpec::default())
+        .validate_spec(&aidp_agents::models::agent_spec::AgentSpec::default())
         .unwrap_err()
         .to_string();
     assert!(error.contains(SOURCE), "{error}");
 }
 
-struct Recording {
-    inner: ScriptedProcessRunner,
-    specs: Mutex<Vec<ProcessSpec>>,
-}
-
-impl ProcessRunner for Recording {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.inner.output(spec)
-    }
-
-    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        self.specs.lock().unwrap().push(spec.clone());
-        self.inner.spawn(spec)
-    }
-}
-
 fn launched_with(
-    provider: impl FnOnce(Arc<Recording>) -> ClaudeCodeProvider,
+    provider: impl FnOnce(Arc<ScriptedRunner>) -> ClaudeCodeProvider,
     request_env: &[(&str, &str)],
 ) -> ProcessSpec {
-    let runner = Arc::new(Recording {
-        inner: ScriptedProcessRunner::new(),
-        specs: Mutex::new(Vec::new()),
-    });
-    let spec = aidp_agents::AgentSpec {
+    let runner = ScriptedRunner::new().spawning("");
+    let spec = aidp_agents::models::agent_spec::AgentSpec {
         env: env(request_env),
         work_dir: ".".into(),
-        ..aidp_agents::AgentSpec::default()
+        ..aidp_agents::models::agent_spec::AgentSpec::default()
     };
-    let _ = provider(runner.clone()).start(spec);
-    let launched = runner.specs.lock().unwrap().remove(0);
-    launched
+    let _ = provider(Arc::new(runner.clone())).start(spec);
+    runner.spawns().remove(0)
 }
 
 /// Reserved names are matched in any case, by prefix, by exact name and for the host login variables.
@@ -216,16 +198,12 @@ fn request_env_never_reaches_a_reserved_variable_of_the_child() {
 }
 
 fn launched_spec(
-    provider: impl FnOnce(Arc<Recording>) -> ClaudeCodeProvider,
-    spec: aidp_agents::AgentSpec,
+    provider: impl FnOnce(Arc<ScriptedRunner>) -> ClaudeCodeProvider,
+    spec: aidp_agents::models::agent_spec::AgentSpec,
 ) -> ProcessSpec {
-    let runner = Arc::new(Recording {
-        inner: ScriptedProcessRunner::new(),
-        specs: Mutex::new(Vec::new()),
-    });
-    let _ = provider(runner.clone()).start(spec);
-    let launched = runner.specs.lock().unwrap().remove(0);
-    launched
+    let runner = ScriptedRunner::new().spawning("");
+    let _ = provider(Arc::new(runner.clone())).start(spec);
+    runner.spawns().remove(0)
 }
 
 /// New: the variables the host strips because another provider reserves them are removed from the
@@ -233,11 +211,11 @@ fn launched_spec(
 #[test]
 fn foreign_variables_are_removed_but_never_a_variable_the_launch_sets() {
     let _env = EnvGuard::with(&[(ALLOW_API_KEY_ENV, None)]);
-    let spec = aidp_agents::AgentSpec {
+    let spec = aidp_agents::models::agent_spec::AgentSpec {
         env: env(&[("GEMINI_KEPT", "own")]),
         env_remove: vec!["GEMINI_API_KEY".to_string(), "GEMINI_KEPT".to_string()],
         work_dir: ".".into(),
-        ..aidp_agents::AgentSpec::default()
+        ..aidp_agents::models::agent_spec::AgentSpec::default()
     };
     let launched = launched_spec(|runner| ClaudeCodeProvider::new(runner), spec);
     assert_eq!(
@@ -285,9 +263,9 @@ fn an_alias_program_is_pinned_against_the_global_override() {
                 .with_entry(entry.program.clone(), Vec::new())
                 .with_alias(ALIAS_ID, &entry)
         },
-        aidp_agents::AgentSpec {
+        aidp_agents::models::agent_spec::AgentSpec {
             work_dir: ".".into(),
-            ..aidp_agents::AgentSpec::default()
+            ..aidp_agents::models::agent_spec::AgentSpec::default()
         },
     );
     assert!(launched.pinned_program);
@@ -318,13 +296,68 @@ fn entry_secrets_are_masked_in_the_events() {
     };
     let provider = ClaudeCodeProvider::new(Arc::new(runner)).with_alias(ALIAS_ID, &entry);
     let mut handle = provider
-        .start(aidp_agents::AgentSpec {
+        .start(aidp_agents::models::agent_spec::AgentSpec {
             work_dir: ".".into(),
-            ..aidp_agents::AgentSpec::default()
+            ..aidp_agents::models::agent_spec::AgentSpec::default()
         })
         .unwrap();
     let events: Vec<_> = handle.take_events().into_iter().collect();
     let rendered = format!("{events:?}");
     assert!(rendered.contains("key <redacted>"), "{rendered}");
     assert!(!rendered.contains(SECRET), "{rendered}");
+}
+
+/// New: the credentials of the servers added next to the user's own are masked too.
+#[test]
+fn additional_mcp_credentials_are_masked_in_the_events() {
+    const SECRET: &str = "daemon-token-0123456789";
+    let line = format!(
+        r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"npx {SECRET}"}}]}}}}"#
+    );
+    let runner = ScriptedProcessRunner::new().with_spawn_stdout(format!("{line}\n").into_bytes());
+    let additional: aidp_agents::models::mcp_configuration::McpConfiguration = serde_json::from_value(serde_json::json!({
+        "servers": [{"name": "rag", "transport": "stdio", "command": "npx", "env": {"TOKEN": SECRET}}]
+    }))
+    .unwrap();
+    let mut handle = ClaudeCodeProvider::new(Arc::new(runner))
+        .start(aidp_agents::models::agent_spec::AgentSpec {
+            work_dir: ".".into(),
+            additional_mcp_configuration: Some(Arc::new(additional)),
+            ..aidp_agents::models::agent_spec::AgentSpec::default()
+        })
+        .unwrap();
+    let events: Vec<_> = handle.take_events().into_iter().collect();
+    let rendered = format!("{events:?}");
+    assert!(rendered.contains("npx <redacted>"), "{rendered}");
+}
+
+/// New: an alias with its own `CLAUDE_CONFIG_DIR` reads its transcripts there.
+#[test]
+fn an_alias_reads_the_transcripts_of_its_own_config_dir() {
+    let folder = aidp_testkit::temp_workspace::bound_tempdir();
+    let transcripts = folder.path().join("projects").join("work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(transcripts.join("s-own.jsonl"), "").unwrap();
+    let provider = alias(ProviderEntry {
+        env: env(&[("CLAUDE_CONFIG_DIR", folder.path().to_str().unwrap())]),
+        ..ProviderEntry::default()
+    });
+    assert_eq!(provider.find_session("work", "s-own").unwrap(), "s-own");
+    assert!(provider.session_history("work", "s-own").is_ok());
+}
+
+/// Listing, resume and history read the transcripts where `AIDP_CLAUDE_PROJECTS_DIR` points.
+#[test]
+fn transcripts_honour_the_projects_dir_override() {
+    let folder = aidp_testkit::temp_workspace::bound_tempdir();
+    let transcripts = folder.path().join("work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(transcripts.join("s-own.jsonl"), "").unwrap();
+    let _env = aidp_testkit::env_guard::EnvGuard::set(
+        "AIDP_CLAUDE_PROJECTS_DIR",
+        folder.path().to_str().unwrap(),
+    );
+    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    assert_eq!(provider.find_session("work", "s-own").unwrap(), "s-own");
+    assert!(provider.session_history("work", "s-own").is_ok());
 }

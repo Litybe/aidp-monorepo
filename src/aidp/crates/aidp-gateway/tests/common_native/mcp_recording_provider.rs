@@ -1,5 +1,9 @@
 use aidp_agents::{
-    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, McpConfiguration,
+    models::{
+        agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError,
+        mcp_configuration::McpConfiguration,
+    },
+    AgentProvider, Capabilities,
 };
 use std::sync::{Arc, Mutex};
 

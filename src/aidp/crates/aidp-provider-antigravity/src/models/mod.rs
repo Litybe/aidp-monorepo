@@ -1,8 +1,8 @@
-pub mod antigravity_init;
-pub mod antigravity_provider;
-pub mod antigravity_result;
-pub mod antigravity_step;
-pub mod antigravity_translator;
+pub(crate) mod antigravity_init;
+pub(crate) mod antigravity_provider;
+pub(crate) mod antigravity_result;
+pub(crate) mod antigravity_step;
+pub(crate) mod antigravity_translator;
 pub mod constants;
 pub mod enums;
 

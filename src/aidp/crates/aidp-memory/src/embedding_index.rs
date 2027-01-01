@@ -3,16 +3,16 @@
 use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
 use crate::models::constants::embedding::{EMBED_BATCH, EMBED_MAX_CHARS, EMBED_MAX_EXTRA_SWEEPS};
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
+use crate::models::model_chunks::ModelChunks;
 use crate::store::MemoryStore;
+use crate::vector_cache::vector_generation;
 use crate::vectors::encode_vector;
 use rusqlite::{params, Connection};
 
-const TITLE_SEPARATOR: char = '\n';
-
 /// Text sent to the model for a chunk: its title then its text, cut to the model limit.
 pub fn embedding_text(title: &str, text: &str) -> String {
-    format!("{title}{TITLE_SEPARATOR}{text}")
+    format!("{title}\n{text}")
         .chars()
         .take(EMBED_MAX_CHARS)
         .collect()
@@ -163,20 +163,39 @@ fn pending_batch(
 }
 
 /// Vectors stored for `model` and the model-wide chunk count, over the whole database.
-pub fn vector_counts(connection: &Connection, model: &str) -> Result<(usize, usize, usize)> {
+pub fn vector_counts(connection: &Connection, model: &str) -> Result<ModelChunks> {
     let embedded: usize = connection.query_row(
         "SELECT COUNT(*) FROM chunk_vectors WHERE model = ?1",
         params![model],
         |row| row.get(0),
     )?;
-    let other: usize = connection.query_row(
+    let stale: usize = connection.query_row(
         "SELECT COUNT(*) FROM chunk_vectors WHERE model != ?1",
         params![model],
         |row| row.get(0),
     )?;
-    let chunks: usize =
-        connection.query_row("SELECT COUNT(*) FROM chunks", [], |row| row.get(0))?;
-    Ok((embedded, other, chunks))
+    let total: usize = connection.query_row("SELECT COUNT(*) FROM chunks", [], |row| row.get(0))?;
+    Ok(ModelChunks {
+        total,
+        embedded,
+        stale,
+    })
+}
+
+/// The key under which [`vector_counts`] may be cached: the vector generation and the newest chunk.
+pub fn coverage_generation(connection: &Connection) -> Result<(i64, i64)> {
+    let newest: i64 =
+        connection.query_row("SELECT COALESCE(MAX(rowid), 0) FROM chunks", [], |row| {
+            row.get(0)
+        })?;
+    Ok((vector_generation(connection)?, newest))
+}
+
+/// Every project that holds at least one chunk.
+pub fn chunk_projects(connection: &Connection) -> Result<Vec<String>> {
+    let mut statement = connection.prepare("SELECT DISTINCT project FROM chunks")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
 #[cfg(test)]

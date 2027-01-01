@@ -241,3 +241,26 @@ fn sub_agent_messages_nest_under_their_parent_tool_use() {
     }
     assert!(matches!(&produced[3], AgentEvent::Text { text } if text == "y"));
 }
+
+/// A field of an unexpected type reads as absent; the rest of the line still counts.
+#[test]
+fn a_mistyped_field_does_not_drop_the_rest_of_its_line() {
+    let usage = json!({"input_tokens": 3, "output_tokens": "many"});
+    let result = json!({"type": "result", "duration_ms": "slow", "result": "done", "usage": usage});
+    assert_eq!(
+        events(&[result]),
+        vec![AgentEvent::TurnEnded {
+            is_error: false,
+            subtype: None,
+            result: "done".to_string(),
+            cost_usd: None,
+            usage: Some(aidp_agents::models::token_usage::TokenUsage {
+                input: 3,
+                output: 0,
+                cache_creation: 0,
+                cache_read: 0,
+            }),
+            duration_ms: None,
+        }]
+    );
+}

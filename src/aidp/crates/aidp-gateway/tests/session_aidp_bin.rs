@@ -2,23 +2,24 @@
 //! an `AIDP_BIN` and a `PATH` that resolve it, and refuses to launch when the
 //! binary cannot be found.
 
+use crate::common::config;
 use std::collections::BTreeMap;
-use std::io;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, ScriptedProcessRunner, SpawnedChild};
-use aidp_core::DomainError;
-use aidp_gateway::aidp_bin::{AIDP_BIN_ENV, PATH_ENV};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_core::domain_error::DomainError;
+use aidp_gateway::http::serve_on;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::aidp_bin::PATH_ENV;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
+use aidp_util::env::AIDP_BIN_ENV;
 use serde_json::{json, Value};
 
 const FIXTURE: &str = include_str!("fixtures/claude_session.jsonl");
@@ -32,53 +33,10 @@ const AMBIENT_SKILL: &str = "ambient/ai-dev-pipeline-v6";
 const PINNED_TEMPLATE: &str = "dev-aidp";
 const EXPECTED_COMMAND: &str = "/run-pipeline-v7 dev-aidp";
 
-/// Records the environment of every spawned child, then replays a scripted
-/// session.
-struct RecordingRunner {
-    inner: ScriptedProcessRunner,
-    recorded_envs: Mutex<Vec<BTreeMap<String, String>>>,
-    spawn_count: AtomicUsize,
-}
-
-impl RecordingRunner {
-    fn new() -> Self {
-        Self {
-            inner: ScriptedProcessRunner::new().with_spawn_stdout(FIXTURE.as_bytes().to_vec()),
-            recorded_envs: Mutex::new(Vec::new()),
-            spawn_count: AtomicUsize::new(0),
-        }
-    }
-
-    fn spawn_count(&self) -> usize {
-        self.spawn_count.load(Ordering::SeqCst)
-    }
-
-    fn last_envs(&self) -> BTreeMap<String, String> {
-        self.recorded_envs
-            .lock()
-            .unwrap()
-            .last()
-            .cloned()
-            .expect("no child was spawned")
-    }
-}
-
-impl ProcessRunner for RecordingRunner {
-    fn output(&self, spec: &ProcessSpec) -> io::Result<std::process::Output> {
-        self.inner.output(spec)
-    }
-
-    fn spawn(&self, spec: &ProcessSpec) -> io::Result<Box<dyn SpawnedChild>> {
-        self.spawn_count.fetch_add(1, Ordering::SeqCst);
-        self.recorded_envs.lock().unwrap().push(spec.envs.clone());
-        self.inner.spawn(spec)
-    }
-}
-
 struct Fixture {
     _workspace: TempWorkspace,
     manager: Arc<SessionManager>,
-    runner: Arc<RecordingRunner>,
+    runner: ScriptedRunner,
     project_id: String,
     empty_path_dir: PathBuf,
     binary_dir: PathBuf,
@@ -130,8 +88,8 @@ fn fixture(name: &str) -> Fixture {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
-    let runner = Arc::new(RecordingRunner::new());
-    let shared_runner: Arc<dyn ProcessRunner> = runner.clone();
+    let runner = ScriptedRunner::new().spawning(FIXTURE);
+    let shared_runner = runner.runner();
     let manager = SessionManager::load_with_runner(&state_dir, bus, projects, shared_runner);
     Fixture {
         _workspace: workspace,
@@ -176,6 +134,10 @@ fn start_and_settle(fixture: &Fixture) {
     }
 }
 
+fn last_envs(runner: &ScriptedRunner) -> BTreeMap<String, String> {
+    runner.spawns().pop().expect("no child was spawned").envs
+}
+
 fn first_path_entry(envs: &BTreeMap<String, String>) -> PathBuf {
     let path_value = envs.get(PATH_ENV).expect("PATH missing from child env");
     std::env::split_paths(path_value)
@@ -191,7 +153,7 @@ fn start_gives_the_child_an_aidp_bin_and_path_that_resolve_the_binary_when_path_
 
     start_and_settle(&fixture);
 
-    let envs = fixture.runner.last_envs();
+    let envs = last_envs(&fixture.runner);
     let binary = PathBuf::from(envs.get(AIDP_BIN_ENV).expect("AIDP_BIN missing"));
     assert!(binary.is_file(), "AIDP_BIN must name an existing file");
     assert_eq!(first_path_entry(&envs), binary.parent().unwrap());
@@ -210,7 +172,7 @@ fn start_respects_a_user_defined_aidp_bin() {
 
     start_and_settle(&fixture);
 
-    let envs = fixture.runner.last_envs();
+    let envs = last_envs(&fixture.runner);
     assert_eq!(envs.get(AIDP_BIN_ENV), Some(&binary_value));
     assert_eq!(first_path_entry(&envs), fixture.binary_dir);
 }
@@ -239,7 +201,8 @@ fn embedded_session_uses_its_pinned_skill_and_helper_over_ambient_configuration(
         (AIDP_BIN_ENV, Some(MISSING_BINARY_NAME)),
     ]);
     let mut request = start_request(fixture.project_id.clone());
-    request.engine = Some(aidp_gateway::models::constants::engine::ENGINE_WORKFLOW.to_string());
+    request.engine =
+        Some(aidp_gateway_base::models::constants::engine::ENGINE_WORKFLOW.to_string());
     request.template_id = Some(PINNED_TEMPLATE.to_string());
     match fixture.manager.start(request).unwrap() {
         Launch::Started(record) => {
@@ -248,7 +211,7 @@ fn embedded_session_uses_its_pinned_skill_and_helper_over_ambient_configuration(
         }
         Launch::Queued(_) => panic!("expected an immediate launch"),
     }
-    let environment = fixture.runner.last_envs();
+    let environment = last_envs(&fixture.runner);
     assert_eq!(environment.get(AIDP_BIN_ENV), Some(&binary_value));
     assert_eq!(environment.get(SKILL_ROOT_ENV), Some(&skill_value));
     assert_eq!(std::env::var(SKILL_ROOT_ENV).unwrap(), AMBIENT_SKILL);
@@ -278,7 +241,7 @@ fn start_refuses_the_launch_when_the_user_defined_binary_does_not_exist() {
         session_error.to_string().contains(&missing_value),
         "message must name the path: {session_error}"
     );
-    assert_eq!(fixture.runner.spawn_count(), 0);
+    assert_eq!(fixture.runner.spawns().len(), 0);
     assert_eq!(fixture.manager.queue_depth(), 0);
 }
 
@@ -300,18 +263,8 @@ fn post_sessions_answers_503_config_naming_the_missing_aidp_binary() {
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let handle = serve_on(
-        listener,
-        HttpConfig {
-            state_dir,
-            vault_root: PathBuf::new(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
-    )
-    .expect("serve_on failed");
+    let handle =
+        serve_on(listener, config::config(state_dir, PathBuf::new())).expect("serve_on failed");
 
     let project = post(
         port,

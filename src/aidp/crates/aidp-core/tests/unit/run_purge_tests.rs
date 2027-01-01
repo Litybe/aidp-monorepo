@@ -2,8 +2,9 @@ use super::*;
 use crate::models::constants::run_sql::{TRANSITION_KIND_RUN, TRANSITION_KIND_STAGE};
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::NativeColumns;
-use crate::run::{
-    find, list_summaries, save_in, update_native_journaled, RunState, StageState, StageStatus,
+use crate::{
+    models::run_state::{RunState, StageState, StageStatus},
+    run::{find, list_summaries, save_in, update_native_journaled},
 };
 use std::path::PathBuf;
 
@@ -121,7 +122,7 @@ fn rows_without_a_usable_end_instant_are_never_selected() {
 fn a_purged_run_keeps_its_summary_stage_rows_and_costs_and_loses_its_detail() {
     let database = StateDb::open_in_memory().unwrap();
     let mut with_cost = run(OLD);
-    with_cost.cost = Some(crate::run::RunCost {
+    with_cost.cost = Some(crate::models::run_state::RunCost {
         total_usd: Some(1.5),
         tokens_billable: 42,
         pricing_version: None,
@@ -330,4 +331,15 @@ fn the_legacy_purge_is_served_by_the_partial_index() {
         "{plan}"
     );
     assert!(!plan.contains("SCAN legacy_documents"), "{plan}");
+}
+
+#[test]
+fn the_purge_query_lists_every_final_run_status() {
+    let listed: Vec<String> = crate::models::enums::run_status::RunStatus::ALL
+        .into_iter()
+        .filter(|status| status.is_terminal())
+        .map(|status| format!("'{}'", status.as_str()))
+        .collect();
+    let clause = format!("status IN ({})", listed.join(", "));
+    assert!(SELECT_PURGEABLE_RUNS.contains(&clause), "{clause}");
 }

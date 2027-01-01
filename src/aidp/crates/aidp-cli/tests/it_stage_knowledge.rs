@@ -1,7 +1,7 @@
 //! `settings.knowledge`: the compile-time knowledge block of the stage prompts.
 
 use crate::common::*;
-use std::path::Path;
+use aidp_testkit::write_file::write_file;
 
 const PROJECT_DIR: &str = "game";
 const PIPELINE_FILE: &str = "knowledge.yaml";
@@ -19,27 +19,16 @@ stages:
     description: coyote jump
 ";
 
-fn isolated(ws: &aidp_testkit::TempWorkspace) -> AidpCall {
-    let mut command = aidp(ws);
-    command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
-    command
-}
-
-fn write(path: &Path, content: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
-
 fn emitted_script(extra_flag: Option<&str>) -> String {
     let ws = workspace();
     let project = ws.child(PROJECT_DIR);
     std::fs::create_dir_all(&project).unwrap();
-    write(
-        &ws.child("vault").join("Knowledge/_global/unity/coyote.md"),
+    write_file(
+        &ws.child("vault"),
+        "Knowledge/_global/unity/coyote.md",
         COYOTE_NOTE,
     );
-    let pipeline = ws.child(PIPELINE_FILE);
-    write(&pipeline, PIPELINE);
+    let pipeline = write_file(ws.path(), PIPELINE_FILE, PIPELINE);
     let indexed = isolated(&ws)
         .args(["rag", "index", "--source", "knowledge", "--project"])
         .arg(&project)

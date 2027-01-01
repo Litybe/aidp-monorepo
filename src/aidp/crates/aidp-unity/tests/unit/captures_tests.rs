@@ -1,5 +1,7 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use serde::Deserialize;
+use serde_json::json;
 use std::fs;
 
 fn project_with_playtest(id: &str, files: &[&str]) -> TempWorkspace {
@@ -45,4 +47,22 @@ fn an_id_leaving_the_results_folder_lists_nothing() {
     let ws = project_with_playtest("..", &[]);
     let body = latest_captures(&ws.child(""));
     assert!(body["id"].is_null());
+}
+
+#[test]
+fn a_listing_keeps_its_wire_text() {
+    let ws = project_with_playtest("pt", &["a.png"]);
+
+    let body = latest_captures(&ws.child(""));
+
+    assert_eq!(
+        body,
+        json!({
+            "id": "pt",
+            "passed": true,
+            "files": [{ "path": "pt/a.png", "size": 1, "kind": "png" }],
+        })
+    );
+    let listing = CaptureList::deserialize(&body).unwrap();
+    assert_eq!(listing.files[0].size, 1);
 }

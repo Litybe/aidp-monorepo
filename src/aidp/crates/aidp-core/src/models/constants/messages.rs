@@ -8,6 +8,3 @@ pub const UNKNOWN_STAGE: &str = "unknown stage:";
 
 /// Error text when the resolved stack is `unknown`.
 pub const UNKNOWN_REFUSAL: &str = "stack: unknown - no project marker found (sln/csproj, serverless or template.yaml with package.json, angular.json, Cargo.toml, package.json); pass an explicit stack";
-
-/// Default scope mode a stage runs under when it declares no `scope:`.
-pub const DEFAULT_SCOPE_MODE: &str = "stage_dir_only";

@@ -1,11 +1,10 @@
 use super::vault::collect_vault_status;
-use super::CommandOutput;
-use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
-use aidp_agents::PROVIDER_VERSION_ARG;
-use aidp_core::hooks::{RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
+use crate::ctx::{agents_dir, home_path, provider_layout, Ctx};
+use crate::models::command_output::CommandOutput;
+use aidp_core::hooks::{HookSettings, RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_core::models::enums::SkillCompat;
-use aidp_core::ExitStatus;
-use aidp_util::programs::GIT_PROGRAM;
+use aidp_util::{env::SKILL_ROOT_ENV, names::TEMPLATES_DIR};
 use std::path::{Path, PathBuf};
 
 const AIDP_NOT_ON_PATH_DETAIL: &str = "aidp is not on PATH";
@@ -20,27 +19,22 @@ const SKILL_COMPAT_TOO_OLD_FIX: &str =
 const SKILL_COMPAT_UNREADABLE_FIX: &str =
     "write min_aidp_version as a dotted version in the frontmatter of the skill's SKILL.md";
 const GIT_LONGPATHS_ARGS: [&str; 4] = ["config", "--global", "--get", "core.longpaths"];
-const GIT_LONGPATHS_ENABLED: &str = "true";
 const GIT_LONGPATHS_OK_DETAIL: &str = "git core.longpaths is true";
 const GIT_LONGPATHS_WARN_DETAIL: &str =
     "warning: git core.longpaths is not true; deep vault and worktree paths can exceed 260 characters on Windows";
 const GIT_LONGPATHS_FIX: &str = "git config --global core.longpaths true";
 const PROVIDER_LIST_SEPARATOR: &str = "; ";
+/// How long a provider `--version` may run: a cold start on a busy machine stays under it.
+const PROVIDER_VERSION_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 const PROVIDERS_FIX: &str =
     "install the missing provider binary or fix its `program` in ~/.aidp/config.json";
 const EXTERNAL_BINARIES: [&str; 3] = ["gh", "git", "cargo"];
 const MAX_HEALTHY_FEATURE_NOTES: usize = 60;
 const YAML_EXTENSIONS: [&str; 2] = ["yaml", "yml"];
 const MARKDOWN_EXTENSIONS: [&str; 1] = ["md"];
-const PIPELINE_SKILL_MARKER: &str = "ai-dev-pipeline";
 const AGENT_LOCK_MARKER: &str = "agent-session.lock";
 const ORCHESTRATOR_EDIT_BLOCK_MARKER: &str = "main orchestrator cannot Edit/Write";
 const ORCHESTRATOR_COMMAND_LIMIT_MARKER: &str = "main orchestrator may only run aidp commands";
-const AIDP_HOOK_MARKERS: [&str; 3] = [
-    RUN_SUMMARY_MARKER,
-    SCOPE_CHECK_MARKER,
-    PIPELINE_SKILL_MARKER,
-];
 const GUARD_HOOK_MARKERS: [&str; 4] = [
     AGENT_LOCK_MARKER,
     SCOPE_CHECK_MARKER,
@@ -120,13 +114,16 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> anyhow::Result<CommandOutput> {
             layout.settings_file.as_deref().unwrap_or_default(),
         ));
     }
-    checks.push(pipeline_discover_check(ctx, &workspace));
+    let roots = ctx.pipeline_roots(&workspace);
+    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
+    let discovered = aidp_core::pipeline::discover(&refs);
+    checks.push(pipeline_discover_check(&discovered));
     if let Some(sp) = &settings_path {
         checks.push(guard_hooks_check(sp));
     }
     checks.extend(vault_checks(&workspace));
     checks.push(external_binaries_check());
-    checks.push(check_agent_toolsets(ctx, &workspace));
+    checks.push(check_agent_toolsets(ctx, &discovered));
     checks.push(providers_check(ctx));
     checks.extend(git_longpaths_check(ctx));
 
@@ -262,14 +259,11 @@ fn hook_checks(settings: &Path, settings_relative: &str) -> Vec<DoctorCheck> {
     ]
 }
 
-fn pipeline_discover_check(ctx: &Ctx, workspace: &Path) -> DoctorCheck {
-    let roots = ctx.pipeline_roots(workspace);
-    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
-    let discovered = aidp_core::pipeline::discover(&refs);
+fn pipeline_discover_check(discovered: &anyhow::Result<Vec<(String, PathBuf)>>) -> DoctorCheck {
     DoctorCheck::new(
         DoctorCheckName::PipelineDiscover,
         discovered.is_ok(),
-        match &discovered {
+        match discovered {
             Ok(pipelines) => format!("{} pipeline(s) discoverable", pipelines.len()),
             Err(e) => format!("discovery failed: {e}"),
         },
@@ -300,8 +294,8 @@ fn guard_hooks_check(settings: &Path) -> DoctorCheck {
 /// No vault is a supported setup; only a configured but missing vault is flagged.
 fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     let mut checks = Vec::new();
-    let vs = collect_vault_status(workspace, None);
-    let detail = match (&vs.root, &vs.source) {
+    let (vs, read) = collect_vault_status(workspace, None);
+    let mut detail = match (&vs.root, &vs.source) {
         (Some(root), Some(src)) => format!(
             "{root} (via {src}) — {} repo(s), {} run(s); this repo maps to Pipelines/{}{}",
             vs.repos,
@@ -331,9 +325,12 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     } else {
         None
     };
+    if let Err(error) = &read {
+        detail = format!("{detail}; run database unreadable: {error:#}");
+    }
     checks.push(DoctorCheck::new(
         DoctorCheckName::Vault,
-        !vs.configured || vs.exists,
+        (!vs.configured || vs.exists) && read.is_ok(),
         detail,
         fix,
     ));
@@ -380,7 +377,7 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
 
 /// Legacy ticket notes the one-time import could not read; never blocking, the daemon runs without them.
 fn ticket_import_check(vault_root: &str) -> Option<DoctorCheck> {
-    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(Path::new(vault_root)).ok()?;
     let unreadable = aidp_tickets::note_sync::unreadable_count(&database);
     (unreadable > 0).then(|| {
         DoctorCheck::new(
@@ -412,7 +409,7 @@ fn config_file_check(vault_root: &str) -> Option<DoctorCheck> {
 
 /// A gateway JSON document that exists but cannot be read: blocking, the daemon never rewrites it.
 fn gateway_documents_check() -> Option<DoctorCheck> {
-    let state_dir = aidp_gateway::paths::state_dir().ok()?;
+    let state_dir = aidp_gateway_base::paths::state_dir().ok()?;
     let unreadable = aidp_gateway::unreadable_documents::unreadable_documents(&state_dir);
     (!unreadable.is_empty()).then(|| {
         let details: Vec<&str> = unreadable.iter().map(|d| d.error.as_str()).collect();
@@ -428,7 +425,7 @@ fn gateway_documents_check() -> Option<DoctorCheck> {
 /// Legacy imports given up after failing the same way several times; never blocking, the daemon
 /// runs without them.
 fn import_given_up_check(vault_root: &str) -> Option<DoctorCheck> {
-    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(Path::new(vault_root)).ok()?;
     let given_up = aidp_state::import_state::failures(&database).ok()?;
     (!given_up.is_empty()).then(|| {
         let names: Vec<String> = given_up
@@ -499,7 +496,10 @@ fn external_binaries_check() -> DoctorCheck {
 
 /// Pure core of the providers check; `lookup` returns the version of a program, `None` when absent.
 fn providers_check_from(
-    config: Result<aidp_agents::ProvidersConfig, aidp_agents::AgentError>,
+    config: Result<
+        aidp_agents::ProvidersConfig,
+        aidp_agents::models::enums::agent_error::AgentError,
+    >,
     lookup: &dyn Fn(&str, &str) -> Option<String>,
 ) -> DoctorCheck {
     let config = match config {
@@ -537,45 +537,20 @@ fn providers_check_from(
     )
 }
 
-/// First line of `<executable> --version` of provider `id`, the executable resolved as its launch
-/// does; `None` when it cannot be found or fails.
-fn probe_provider_version(
-    ctx: &Ctx,
-    config: &aidp_agents::ProvidersConfig,
-    id: &str,
-    program: &str,
-) -> Option<String> {
-    let executable = aidp_gateway::builtin_providers::provider_executable(config, id, program)?;
-    let spec = aidp_core::models::process::ProcessSpec::new(executable.to_string_lossy())
-        .args([PROVIDER_VERSION_ARG]);
-    let output = ctx.runner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    Some(text.lines().next().unwrap_or_default().trim().to_string())
-}
-
 /// Every configured agent provider must resolve to a runnable binary.
 fn providers_check(ctx: &Ctx) -> DoctorCheck {
-    let config = match aidp_util::paths::home_dir() {
-        Some(home) => aidp_agents::ProvidersConfig::load(&home),
-        None => Ok(aidp_agents::ProvidersConfig::default()),
-    };
+    let config = ctx.providers_config();
     let probed = config.as_ref().map(Clone::clone).unwrap_or_default();
     providers_check_from(config, &|id, program| {
-        probe_provider_version(ctx, &probed, id, program)
+        aidp_gateway::health::probe_provider_version(&probed, id, program, PROVIDER_VERSION_LIMIT)
     })
 }
 
 /// Reads the global `core.longpaths` value through the process port; `None` when unset or unreadable.
 fn read_git_longpaths(ctx: &Ctx) -> Option<String> {
-    let spec = aidp_core::models::process::ProcessSpec::new(GIT_PROGRAM).args(GIT_LONGPATHS_ARGS);
-    let output = ctx.runner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    aidp_core::tool_client::ToolClient::git(&*ctx.runner, &ctx.cwd)
+        .text(&GIT_LONGPATHS_ARGS)
+        .ok()
 }
 
 /// Windows-only, non-blocking check on the global git `core.longpaths` setting.
@@ -590,7 +565,7 @@ fn longpaths_check(value: Option<&str>, is_windows: bool) -> Option<DoctorCheck>
     if !is_windows {
         return None;
     }
-    let enabled = value.is_some_and(|v| v.eq_ignore_ascii_case(GIT_LONGPATHS_ENABLED));
+    let enabled = value.is_some_and(|v| v.eq_ignore_ascii_case("true"));
     Some(if enabled {
         DoctorCheck::new(
             DoctorCheckName::GitLongpaths,
@@ -649,7 +624,7 @@ fn aidp_on_path_detail(report: &aidp_core::aidp_binary::AidpBinaryReport) -> Str
         return match report.resolved_modified {
             Some(time) => format!(
                 "{path} (built {})",
-                chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
+                aidp_util::time::iso_millis(time.into())
             ),
             None => path,
         };
@@ -736,12 +711,13 @@ fn check_knowledge_hygiene(knowledge_dir: Option<&Path>) -> Option<DoctorCheck> 
 
 /// Checks every `agentType` a `strict` pipeline could emit has a registry file with a `tools:` line.
 /// `ok: false` is informational; `workflow emit` enforces.
-fn check_agent_toolsets(ctx: &Ctx, workspace: &Path) -> DoctorCheck {
-    let roots = ctx.pipeline_roots(workspace);
-    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
+fn check_agent_toolsets(
+    ctx: &Ctx,
+    discovered: &anyhow::Result<Vec<(String, PathBuf)>>,
+) -> DoctorCheck {
     let registry = agents_dir(ctx);
-    match aidp_core::pipeline::discover(&refs) {
-        Ok(found) if !found.is_empty() => agent_toolsets_for(&found, registry),
+    match discovered {
+        Ok(found) if !found.is_empty() => agent_toolsets_for(found, registry),
         Ok(_) => DoctorCheck::new(
             DoctorCheckName::AgentToolsets,
             true,
@@ -810,13 +786,22 @@ fn agent_toolsets_for(found: &[(String, PathBuf)], registry: Option<PathBuf>) ->
     )
 }
 
-/// True when the settings file carries any aidp hook command or marker,
-/// including the run-summary Stop hook.
+/// True when a hook command of the settings file is the aidp run-summary one.
 fn settings_has_aidp_hook(path: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
-    AIDP_HOOK_MARKERS.iter().any(|marker| text.contains(marker))
+    let Ok(settings) = serde_json::from_str::<HookSettings>(aidp_util::text::strip_bom(&text))
+    else {
+        return false;
+    };
+    settings
+        .hooks
+        .values()
+        .flatten()
+        .flat_map(|entry| &entry.hooks)
+        .filter_map(|hook| hook.command.as_deref())
+        .any(|command| command.contains(RUN_SUMMARY_MARKER))
 }
 
 /// True when an installed hook is one of the removed pipeline guards.

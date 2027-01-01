@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::budget::Window;
 use aidp_tickets::config::{BudgetConfig, DispatcherConfig, NightConfig, PixellabBudget};
 use serde_json::json;
@@ -50,7 +50,7 @@ fn write_balance(vault: &Path, credits: f64) {
         "repo": "game", "feature": "GH-1", "vault_root": vault, "stages": [],
     });
     let state = aidp_core::run::testing::seed_state_in(vault, &state.to_string()).unwrap();
-    crate::pixellab_usage::record_run(&state);
+    aidp_gateway_sessions::pixellab_usage::record_run(&state);
 }
 
 struct Setup {

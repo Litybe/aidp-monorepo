@@ -8,7 +8,7 @@ use crate::models::enums::attention_signal_kind::AttentionSignalKind;
 use crate::models::pr_attention_file::PrAttentionFile;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::pr_attention::ATTENTION_FILE;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;
@@ -61,12 +61,9 @@ fn boot(state_dir: &Path) -> (ServeHandle, u16) {
     let listener = TcpListener::bind((LOOPBACK, 0)).expect("bind");
     let port = listener.local_addr().expect("local_addr").port();
     let config = HttpConfig {
-        state_dir: state_dir.to_path_buf(),
-        vault_root: Default::default(),
         hook_token: HOOK_TOKEN.to_string(),
         ui_token: UI_TOKEN.to_string(),
-        read_only: false,
-        allowed_origins: vec![],
+        ..crate::test_config::config(state_dir.to_path_buf(), Default::default())
     };
     (serve_on(listener, config).expect("serve_on"), port)
 }

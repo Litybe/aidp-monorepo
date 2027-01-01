@@ -3,7 +3,10 @@
 //! These tests exercise the public API of aidp-testkit exclusively:
 //! TempWorkspace, EnvGuard, snapshot_tree, normalize.
 
-use aidp_testkit::{normalize, snapshot_tree, EnvGuard, TempWorkspace};
+use aidp_testkit::{
+    env_guard::EnvGuard, normalize::normalize, snapshot_tree::snapshot_tree,
+    temp_workspace::TempWorkspace,
+};
 use std::fs;
 
 /// Test 1: TempWorkspace + EnvGuard combination

@@ -1,12 +1,17 @@
+use aidp_api_types::models::enums::unity_console_source::UnityConsoleSource;
 use aidp_api_types::{
-    DiffAlert, DiffAlertKind, DiffFile, DiffHunk, DiffLine, DiffLineKind, ForkSessionResponse,
-    HermesCronJob, LaunchDefaults, ModelChoice, RewindMode, RewindResponse, SessionActivity,
-    SessionBackground, SessionCheckpoint, SessionCheckpointsResponse, SessionCi, SessionElement,
-    SessionElementKind, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
-    SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
+    models::{
+        enums::update_when::UpdateWhen,
+        session_git::{SessionCi, SessionGit},
+    },
+    CiVerdict, DiffAlert, DiffAlertKind, DiffFile, DiffHunk, DiffLine, DiffLineKind,
+    ForkSessionResponse, HermesCronJob, LaunchDefaults, ModelChoice, RewindMode, RewindResponse,
+    SessionActivity, SessionBackground, SessionCheckpoint, SessionCheckpointsResponse,
+    SessionElement, SessionElementKind, SessionFileList, SessionPr, SessionPrChecks,
+    SessionPrState, SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
     SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse, StructuredDiff,
-    SubagentUsage, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
-    UnityConsoleResponse, UpdateState, UpdateStatus, UpdateWhen, UsageLevel,
+    SubagentKind, SubagentUsage, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry,
+    UnityConsoleLevel, UnityConsoleResponse, UpdateState, UpdateStatus, UsageLevel,
 };
 use aidp_testkit::check_generated_ts;
 use ts_rs::{Config, TS};
@@ -18,6 +23,9 @@ fn check<T: TS + 'static>() {
 
 #[test]
 fn generated_studio_types_are_up_to_date() {
+    check::<CiVerdict>();
+    check::<SessionPrState>();
+    check::<SubagentKind>();
     check::<UsageLevel>();
     check::<SubscriptionWindow>();
     check::<SubscriptionQuota>();
@@ -46,6 +54,7 @@ fn generated_studio_types_are_up_to_date() {
     check::<SessionSearchResponse>();
     check::<SessionFileList>();
     check::<UnityConsoleLevel>();
+    check::<UnityConsoleSource>();
     check::<UnityConsoleEntry>();
     check::<UnityConsoleResponse>();
     check::<RewindMode>();

@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::json;
@@ -47,14 +47,7 @@ fn boot_server(vault_root: PathBuf) -> (ServeHandle, u16) {
     fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root,
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = crate::test_config::config(state_dir, vault_root);
     (serve_on(listener, config).unwrap(), port)
 }
 

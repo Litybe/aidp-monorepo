@@ -1,23 +1,23 @@
 //! Pipeline YAML loader, schema validation, topo-sort.
 
+use crate::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET};
+use crate::models::enums::pipeline_error::PipelineError;
+use aidp_util::fs::{read_text_capped, ReadCappedError};
 use once_cell::sync::Lazy;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::graph;
+use crate::json_schema::CompiledSchema;
+use crate::models::enums::input_kind::InputKind;
 use crate::models::enums::AgentRole;
 
 const STAGE_TYPE_LOOP: &str = "loop";
 const STAGE_TYPE_PIPELINE: &str = "pipeline";
 const OUTPUT_NAME_KEY: &str = "name";
-const INPUT_JIRA_KEYS: &str = "jira_keys";
-const INPUT_JIRA_KEY: &str = "jira_key";
-const INPUT_TARGET: &str = "target";
 const RESEARCH_NAME_MARKERS: &[&str] = &["discover", "study", "explore", "research"];
 
-pub use crate::models::pipeline::{
-    FanOutSpec, InputSpec, KnowledgeLayer, KnowledgeSpec, MergeFindingsSpec, Pipeline, Placement,
-    PlanTasksSpec, ScopeSpec, Settings, SkillsBy, Stage, ToolsSpec,
-};
+use crate::models::pipeline::{KnowledgeLayer, Pipeline, Placement, Stage};
 
 impl Stage {
     pub fn is_loop(&self) -> bool {
@@ -36,10 +36,24 @@ impl Stage {
         self.r#type.as_deref() == Some(STAGE_TYPE_PIPELINE)
     }
 
+    /// Neither a loop nor a composite: a stage an agent runs by itself.
+    pub fn is_plain_agent(&self) -> bool {
+        !self.is_loop() && !self.is_composite()
+    }
+
+    /// True when `gate:` is present and neither `false` nor `null`.
+    pub fn declares_gate(&self) -> bool {
+        match &self.gate {
+            None | Some(serde_yaml::Value::Null) => false,
+            Some(serde_yaml::Value::Bool(declared)) => *declared,
+            Some(_) => true,
+        }
+    }
+
     /// A read-only research stage, detected by agent `analyzer` or a
     /// discover/study/explore/research name. Containers never qualify.
     pub fn is_research(&self) -> bool {
-        if self.is_loop() || self.is_composite() {
+        if !self.is_plain_agent() {
             return false;
         }
         if self.agent_role() == AgentRole::Analyzer {
@@ -54,7 +68,7 @@ impl Stage {
     /// The knowledge layer this stage curates, or `None` when it documents no
     /// project knowledge at all. Containers never qualify.
     pub fn knowledge_layer(&self) -> Option<KnowledgeLayer> {
-        if self.is_loop() || self.is_composite() {
+        if !self.is_plain_agent() {
             return None;
         }
         self.knowledge.as_ref().and_then(|k| k.layer())
@@ -80,16 +94,9 @@ impl Stage {
     /// Extension-stripped output names, the key `{{ stages.S.outputs.NAME }}` uses.
     /// Use [`Stage::declared_outputs`] when the filename matters.
     pub fn output_names(&self) -> Vec<String> {
-        self.outputs
+        self.declared_outputs()
             .iter()
-            .filter_map(|v| match v {
-                serde_yaml::Value::String(s) => Some(strip_ext(s)),
-                serde_yaml::Value::Mapping(m) => m
-                    .get(serde_yaml::Value::String(OUTPUT_NAME_KEY.into()))
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string()),
-                _ => None,
-            })
+            .map(|raw| strip_ext(raw))
             .collect()
     }
 
@@ -118,7 +125,7 @@ impl Stage {
     }
 }
 
-fn strip_ext(s: &str) -> String {
+pub(crate) fn strip_ext(s: &str) -> String {
     match s.rsplit_once('.') {
         Some((n, _)) => n.to_string(),
         None => s.to_string(),
@@ -132,28 +139,37 @@ pub const MAX_PIPELINE_BYTES: u64 = 1024 * 1024;
 
 /// Read at most `cap` bytes of `path`; a larger file is an error naming the cap.
 fn read_capped(path: &Path, cap: u64) -> anyhow::Result<String> {
-    use std::io::Read;
-    let mut buf = String::new();
-    std::fs::File::open(path)?
-        .take(cap + 1)
-        .read_to_string(&mut buf)?;
-    if buf.len() as u64 > cap {
-        anyhow::bail!("pipeline {} exceeds the {cap}-byte limit", path.display());
-    }
-    Ok(buf)
+    read_text_capped(path, cap).map_err(|error| match error {
+        ReadCappedError::TooLarge => {
+            anyhow::anyhow!(PipelineError::Invalid(format!(
+                "pipeline {} exceeds the {cap}-byte limit",
+                path.display()
+            )))
+        }
+        ReadCappedError::Io(error) => error.into(),
+    })
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Pipeline> {
-    use anyhow::Context;
-    let s = read_capped(path, MAX_PIPELINE_BYTES)
-        .with_context(|| format!("failed to read pipeline {}", path.display()))?;
-    parse(&s).with_context(|| format!("failed to parse pipeline {}", path.display()))
+    let s = read_capped(path, MAX_PIPELINE_BYTES).map_err(|source| PipelineError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    parse(&s).map_err(|source| {
+        PipelineError::Parse {
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()
+    })
 }
 
 /// Parses bounded YAML with the same schema checks used for files.
 pub fn parse(text: &str) -> anyhow::Result<Pipeline> {
     if text.len() as u64 > MAX_PIPELINE_BYTES {
-        anyhow::bail!("pipeline exceeds the {MAX_PIPELINE_BYTES}-byte limit");
+        anyhow::bail!(PipelineError::Invalid(format!(
+            "pipeline exceeds the {MAX_PIPELINE_BYTES}-byte limit"
+        )));
     }
     let raw: serde_yaml::Value = serde_yaml::from_str(text)?;
     let json: serde_json::Value = serde_json::to_value(&raw)?;
@@ -168,36 +184,31 @@ fn check_defaults_allowed(p: &Pipeline) -> anyhow::Result<()> {
     for (k, spec) in &p.inputs {
         if let Some(d) = spec.default.as_ref().and_then(|d| d.as_str()) {
             if !spec.values.is_empty() && !spec.values.iter().any(|v| v == d) {
-                anyhow::bail!(
+                anyhow::bail!(PipelineError::Invalid(format!(
                     "pipeline '{}': input '{}' default '{}' is not one of the allowed values: {}",
                     p.id,
                     k,
                     d,
                     spec.values.join(", ")
-                );
+                )));
             }
         }
     }
     Ok(())
 }
 
-/// Compiled schema, built at most once per process (`jsonschema::JSONSchema`
-/// compilation is the expensive part of every [`load`] call).
-static COMPILED_SCHEMA: Lazy<jsonschema::JSONSchema> = Lazy::new(|| {
-    let schema: serde_json::Value =
-        serde_json::from_str(SCHEMA).expect("pipeline.schema.json must parse as JSON");
-    jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
-        .unwrap_or_else(|e| panic!("pipeline schema compile: {e}"))
+/// Compiled schema, built at most once per process (compilation is the expensive part of every
+/// [`load`] call).
+static COMPILED_SCHEMA: Lazy<CompiledSchema> = Lazy::new(|| {
+    CompiledSchema::draft7(SCHEMA).unwrap_or_else(|e| panic!("pipeline schema compile: {e}"))
 });
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
-    if let Err(errors) = COMPILED_SCHEMA.validate(instance) {
-        let msgs: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
-        anyhow::bail!("schema violations:\n  {}", msgs.join("\n  "));
+    if let Err(msgs) = COMPILED_SCHEMA.violations(instance) {
+        anyhow::bail!(PipelineError::Invalid(format!(
+            "schema violations:\n  {}",
+            msgs.join("\n  ")
+        )));
     }
     Ok(())
 }
@@ -220,92 +231,66 @@ pub fn flat_stages(p: &Pipeline) -> Vec<&Stage> {
 /// Topo-sort returning parallel layers, each runnable concurrently.
 /// Also checks every loop stage's `body` graph for cycles and unresolved deps.
 pub fn topo_sort(p: &Pipeline) -> anyhow::Result<Vec<Vec<String>>> {
-    let stages: Vec<&Stage> = p.stages.iter().collect();
-    let mut layers = vec![];
-    let mut placed = std::collections::HashSet::new();
-    while placed.len() < stages.len() {
-        let layer: Vec<String> = stages
-            .iter()
-            .filter(|s| !placed.contains(&s.name) && s.needs.iter().all(|n| placed.contains(n)))
-            .map(|s| s.name.clone())
-            .collect();
-        if layer.is_empty() {
-            anyhow::bail!(
-                "cycle or unresolved dep among: {:?}",
-                stages
-                    .iter()
-                    .filter(|s| !placed.contains(&s.name))
-                    .map(|s| &s.name)
-                    .collect::<Vec<_>>()
-            );
-        }
-        for n in &layer {
-            placed.insert(n.clone());
-        }
-        layers.push(layer);
+    let layers = stage_layers(&p.stages, &HashSet::new()).map_err(|stuck| {
+        anyhow::anyhow!(PipelineError::Invalid(format!(
+            "cycle or unresolved dep among: {stuck:?}"
+        )))
+    })?;
+    let top_level: HashSet<&str> = p.stages.iter().map(|s| s.name.as_str()).collect();
+    for stage in p.stages.iter().filter(|s| s.is_loop()) {
+        stage_layers(&stage.body, &top_level).map_err(|stuck| {
+            anyhow::anyhow!(PipelineError::Invalid(format!(
+                "loop {}: cycle or unresolved dep among: {stuck:?}",
+                stage.name
+            )))
+        })?;
     }
-    for s in &stages {
-        if s.is_loop() {
-            topo_sort_loop_body(s, &placed)?;
-        }
-    }
-    Ok(layers)
+    Ok(layers
+        .iter()
+        .map(|layer| layer.iter().map(|&i| p.stages[i].name.clone()).collect())
+        .collect())
 }
 
-/// Topo-sorts one loop stage's `body`, rejecting a cycle or an unresolved
-/// `needs`. Errors are prefixed with the loop name.
-fn topo_sort_loop_body(
-    loop_stage: &Stage,
-    top_level: &std::collections::HashSet<String>,
-) -> anyhow::Result<()> {
-    let body_names: std::collections::HashSet<&str> =
-        loop_stage.body.iter().map(|b| b.name.as_str()).collect();
-    let mut placed: std::collections::HashSet<String> = std::collections::HashSet::new();
-    while placed.len() < loop_stage.body.len() {
-        let layer: Vec<&str> = loop_stage
-            .body
-            .iter()
-            .filter(|b| {
-                !placed.contains(&b.name)
-                    && b.needs.iter().all(|n| {
-                        placed.contains(n)
-                            || (top_level.contains(n) && !body_names.contains(n.as_str()))
-                    })
-            })
-            .map(|b| b.name.as_str())
-            .collect();
-        if layer.is_empty() {
-            let remaining: Vec<&str> = loop_stage
-                .body
-                .iter()
-                .filter(|b| !placed.contains(&b.name))
-                .map(|b| b.name.as_str())
-                .collect();
-            anyhow::bail!(
-                "loop {}: cycle or unresolved dep among: {:?}",
-                loop_stage.name,
-                remaining
-            );
-        }
-        for n in &layer {
-            placed.insert((*n).to_string());
-        }
+/// Layers `stages` by `needs`, `outer` names being already done. The error names the stages no
+/// layer can hold, a repeated name among them.
+fn stage_layers<'a>(
+    stages: &'a [Stage],
+    outer: &HashSet<&str>,
+) -> Result<Vec<Vec<usize>>, Vec<&'a str>> {
+    let never = stages.len();
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    for (i, stage) in stages.iter().enumerate() {
+        index.entry(stage.name.as_str()).or_insert(i);
     }
-    Ok(())
+    let deps: Vec<Vec<usize>> = stages
+        .iter()
+        .enumerate()
+        .map(|(i, stage)| {
+            if index.get(stage.name.as_str()) != Some(&i) {
+                return vec![never];
+            }
+            stage
+                .needs
+                .iter()
+                .filter_map(|need| match index.get(need.as_str()) {
+                    Some(&dep) => Some(dep),
+                    None if outer.contains(need.as_str()) => None,
+                    None => Some(never),
+                })
+                .collect()
+        })
+        .collect();
+    graph::layers(&deps).map_err(|cycle| {
+        cycle
+            .stuck
+            .iter()
+            .map(|&i| stages[i].name.as_str())
+            .collect()
+    })
 }
 
 pub fn find_stage<'a>(p: &'a Pipeline, name: &str) -> Option<&'a Stage> {
-    for s in &p.stages {
-        if s.name == name {
-            return Some(s);
-        }
-        for b in &s.body {
-            if b.name == name {
-                return Some(b);
-            }
-        }
-    }
-    None
+    flat_stages(p).into_iter().find(|stage| stage.name == name)
 }
 
 /// Search roots used to resolve a composite stage's `uses:` reference,
@@ -317,10 +302,10 @@ pub fn discovery_roots(workspace_root: &Path, pipeline_path: &Path) -> Vec<PathB
             roots.push(parent.to_path_buf());
         }
     }
-    if let Ok(r) = std::env::var("AIDP_SKILL_ROOT") {
-        roots.push(PathBuf::from(r).join("templates"));
+    if let Some(root) = crate::skills::skill_root() {
+        roots.push(root.join("templates"));
     }
-    roots.push(workspace_root.join(".aidp/pipeline/flow"));
+    roots.push(workspace_root.join(aidp_util::names::PROJECT_FLOW_DIR));
     roots
 }
 
@@ -351,7 +336,11 @@ pub fn discover(roots: &[&Path]) -> anyhow::Result<Vec<(String, PathBuf)>> {
         for e in walkdir::WalkDir::new(root)
             .max_depth(3)
             .into_iter()
-            .filter_map(|e| e.ok())
+            .filter_map(|entry| {
+                entry
+                    .inspect_err(|error| tracing::warn!(%error, "pipeline folder not read"))
+                    .ok()
+            })
         {
             if e.path()
                 .strip_prefix(root)
@@ -361,24 +350,29 @@ pub fn discover(roots: &[&Path]) -> anyhow::Result<Vec<(String, PathBuf)>> {
                 continue;
             }
             if e.path().extension().map(|x| x == "yaml").unwrap_or(false) {
-                match e.path().metadata() {
-                    Ok(meta) if meta.len() > MAX_PIPELINE_BYTES => {
-                        continue;
-                    }
-                    Err(_) => continue,
-                    Ok(_) => {}
-                }
-                if let Ok(s) = read_capped(e.path(), MAX_PIPELINE_BYTES) {
-                    if let Ok(v) = serde_yaml::from_str::<serde_yaml::Value>(&s) {
-                        if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                            out.push((id.to_string(), e.path().to_path_buf()));
-                        }
-                    }
+                match declared_id(e.path()) {
+                    Ok(Some(id)) => out.push((id, e.path().to_path_buf())),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(
+                        error = %format!("{error:#}"),
+                        path = %e.path().display(),
+                        "pipeline left out of discovery"
+                    ),
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// The `id:` of the YAML file at `path`; `None` when it declares none.
+fn declared_id(path: &Path) -> anyhow::Result<Option<String>> {
+    let text = read_capped(path, MAX_PIPELINE_BYTES)?;
+    let document: serde_yaml::Value = serde_yaml::from_str(&text)?;
+    Ok(document
+        .get("id")
+        .and_then(|id| id.as_str())
+        .map(str::to_string))
 }
 
 /// Validates and normalizes the inputs a driver passes to `run init` against
@@ -403,16 +397,20 @@ pub fn validate_inputs_collect(
     for (k, spec) in &pipe.inputs {
         if !out.contains_key(k) {
             if let Some(def) = &spec.default {
-                let json = serde_json::to_value(def)
-                    .map_err(|e| anyhow::anyhow!("input '{}': invalid default: {}", k, e))?;
+                let json = serde_json::to_value(def).map_err(|e| {
+                    anyhow::anyhow!(PipelineError::Invalid(format!(
+                        "input '{}': invalid default: {}",
+                        k, e
+                    )))
+                })?;
                 out.insert(k.clone(), json);
             }
         }
     }
 
-    let prompt_driven = out.get("prompt").is_some_and(crate::expr::truthy);
+    let prompt_driven = out.get("prompt").is_some_and(aidp_util::truth::is_truthy);
     for (k, spec) in &pipe.inputs {
-        if spec.kind != "list" {
+        if spec.kind != InputKind::List {
             continue;
         }
         let empty = match out.get(k) {
@@ -443,12 +441,10 @@ pub fn validate_inputs_collect(
 
     for (k, spec) in &pipe.inputs {
         if spec.required && !out.contains_key(k) && spec.default.is_none() {
-            anyhow::bail!(
+            anyhow::bail!(PipelineError::Invalid(format!(
                 "pipeline '{}': required input '{}' not provided ({})",
-                pipe.id,
-                k,
-                spec.description
-            );
+                pipe.id, k, spec.description
+            )));
         }
     }
 
@@ -459,13 +455,13 @@ pub fn validate_inputs_collect(
         if let Some(v) = out.get(k) {
             if let Some(s) = v.as_str() {
                 if !spec.values.iter().any(|allowed| allowed == s) {
-                    anyhow::bail!(
+                    anyhow::bail!(PipelineError::Invalid(format!(
                         "pipeline '{}': input '{}' value '{}' is not one of the allowed values: {}",
                         pipe.id,
                         k,
                         s,
                         spec.values.join(", ")
-                    );
+                    )));
                 }
             }
         }

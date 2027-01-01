@@ -1,5 +1,9 @@
-pub use crate::models::enums::{ExitStatus, ALL};
-pub use crate::models::TypedExit;
+use crate::models::enums::exit_status::ExitStatus;
+use crate::TypedExit;
+
+use crate::models::enums::run_error::RunError;
+use crate::models::enums::scope_error::ScopeError;
+use aidp_util::error_kind::HasErrorKind;
 
 /// Walks an [`anyhow::Error`]'s cause chain and returns the [`ExitStatus`] the
 /// first classifiable cause maps to, or `None` when nothing downcasts.
@@ -8,20 +12,11 @@ pub fn classify_core(e: &anyhow::Error) -> Option<ExitStatus> {
         if let Some(typed) = cause.downcast_ref::<TypedExit>() {
             return Some(typed.status);
         }
-        if let Some(err) = cause.downcast_ref::<crate::Error>() {
-            return Some(match err {
-                crate::Error::NotFound(_) => ExitStatus::NotFound,
-                crate::Error::ScopeViolation(_)
-                | crate::Error::Conflict(_)
-                | crate::Error::Unauthorized(_) => ExitStatus::PolicyRefusal,
-                crate::Error::Config(_) => ExitStatus::Usage,
-                crate::Error::Upstream(_) => ExitStatus::UpstreamFailure,
-                crate::Error::SchemaViolation(_)
-                | crate::Error::Io(_)
-                | crate::Error::Yaml(_)
-                | crate::Error::Json(_)
-                | crate::Error::Other(_) => ExitStatus::Internal,
-            });
+        if let Some(err) = cause.downcast_ref::<RunError>() {
+            return Some(ExitStatus::from_kind(err.kind()));
+        }
+        if let Some(err) = cause.downcast_ref::<ScopeError>() {
+            return Some(ExitStatus::from_kind(err.kind()));
         }
     }
     None

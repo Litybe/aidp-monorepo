@@ -1,22 +1,32 @@
 //! Data source behind `GET /api/diagnostics`.
 //! Doctor is obtained by shelling out to the gateway's own binary, degrading gracefully.
 
-use crate::models::doctor_summary::{
-    DoctorSummary, CURRENT_EXE_UNAVAILABLE, DOCTOR_OUTPUT_UNPARSEABLE, DOCTOR_PROBE_PANICKED,
-    DOCTOR_SPAWN_FAILED,
-};
-use crate::models::enums::{SessionEventKind, SessionStatus};
+use crate::lenient_body::lenient_body;
+use crate::models::cleanup_report::CleanupReport;
+use crate::models::doctor_probe_check::DoctorProbeCheck;
+use crate::models::doctor_probe_report::DoctorProbeReport;
+use crate::models::doctor_summary::DoctorSummary;
+use crate::models::health_report::HealthReport;
+use crate::models::hooks_status::HooksStatus;
+use crate::models::login_report::LoginReport;
+use crate::models::providers_config_status::ProvidersConfigStatus;
+use crate::models::session_counts::SessionCounts;
+use crate::models::state_dir_info::StateDirInfo;
 use crate::models::ProviderHealth;
-use crate::sessions::SessionManager;
-use crate::sync::lock;
-use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
+use aidp_agents::config::PROVIDER_VERSION_ARG;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_agents::models::session_event_view::SessionEventView;
 use aidp_core::bounded_process::{finish_within, run_bounded};
-use aidp_core::process_runner::ProcessSpec;
-use serde::Serialize;
+use aidp_core::models::process::ProcessSpec;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_util::sync::{lock, try_lock};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long we allow the login probe to run before giving up on the
@@ -25,24 +35,6 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a doctor or login probe result is reused before it is run again.
 const PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
-
-/// Key of the resident-loop snapshot in the `GET /api/diagnostics` body.
-const THREADS_KEY: &str = "threads";
-
-/// Key of the worktrees whose deletion keeps failing in the `GET /api/diagnostics` body.
-const WORKTREES_REMOVE_FAILED_KEY: &str = "worktreesRemoveFailed";
-
-/// Key of the purged session ids in the `POST /api/health/cleanup` body.
-const CLEANUP_PURGED_KEY: &str = "purged";
-
-/// Key of the purged session count in the `POST /api/health/cleanup` body.
-const CLEANUP_COUNT_KEY: &str = "count";
-
-/// Key of the worktree sweep result in the `POST /api/health/cleanup` body.
-const CLEANUP_WORKTREES_KEY: &str = "worktrees";
-
-/// Key of the `aidp` binary report in the `GET /api/diagnostics` body.
-const AIDP_BINARY_KEY: &str = "aidpBinary";
 
 /// Key carrying the failure reason in a degraded `aidpBinary` block.
 const AIDP_BINARY_ERROR_KEY: &str = "error";
@@ -56,35 +48,14 @@ const PROVIDER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Arguments of the doctor probe.
 const DOCTOR_ARGS: [&str; 3] = ["doctor", "--format", "json-compact"];
 
-/// Doctor envelope key holding the checks array.
-const CHECKS_KEY: &str = "checks";
+/// The doctor probe itself panicked while running on its own thread.
+const DOCTOR_PROBE_PANICKED: &str = "doctor probe panicked";
 
-/// Doctor envelope key holding a boolean verdict.
-const OK_KEY: &str = "ok";
-
-/// Doctor check key holding the check name.
-const NAME_KEY: &str = "name";
-
-/// Doctor check name reported when hooks are missing.
-const HOOKS_INSTALLED_CHECK: &str = "hooks_installed";
+/// Characters of an error kept in the login detail.
+const DETAIL_CHARS: usize = 200;
 
 /// Subtype an authentication error result carries.
 const AUTH_ERROR_SUBTYPE: &str = "error_authentication";
-
-/// Session event key flagging an error.
-const EVENT_IS_ERROR_KEY: &str = "isError";
-
-/// Session event key naming its kind.
-const EVENT_KIND_KEY: &str = "kind";
-
-/// Session event key carrying its result text.
-const EVENT_RESULT_KEY: &str = "result";
-
-/// Session event key carrying its subtype.
-const EVENT_SUBTYPE_KEY: &str = "subtype";
-
-/// Key of the login state in the login block.
-const LOGIN_STATE_KEY: &str = "state";
 
 /// Claude login state reported to clients.
 #[derive(Clone, Copy)]
@@ -127,8 +98,8 @@ impl LoginSource {
 /// Success flag, stdout and stderr of a probe that exited before its timeout.
 type ProbeOutcome = Option<(bool, String, String)>;
 
-/// A cached value with the instant it was computed, empty until first use,
-/// plus the mutex that makes a concurrent refresh single-flight (see `cached`).
+/// A single-flight cached value (see `cached`). Not `SwrCache`: an expired value is recomputed
+/// by the calling thread, which answers the new one, where `SwrCache` answers the old one.
 struct CacheSlot<T> {
     value: Mutex<Option<(Instant, T)>>,
     refresh: Mutex<()>,
@@ -176,23 +147,17 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
     events
         .iter()
         .rev()
-        .find(|e| {
-            e.get(EVENT_KIND_KEY).and_then(Value::as_str)
-                == Some(SessionEventKind::TurnEnd.as_str())
-                && e.get(EVENT_IS_ERROR_KEY).and_then(Value::as_bool) == Some(true)
-        })
+        .map(SessionEventView)
+        .find(|e| e.kind() == Some(SessionEventKind::TurnEnd) && e.is_error())
         .and_then(|e| {
-            let result = e
-                .get(EVENT_RESULT_KEY)
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let subtype = e.get(EVENT_SUBTYPE_KEY).and_then(Value::as_str);
+            let result = e.result().unwrap_or("");
+            let subtype = e.subtype();
             if looks_like_auth_error(result, subtype) {
-                let mut excerpt: String = result.trim().chars().take(200).collect();
-                if result.trim().chars().count() > 200 {
-                    excerpt.push('\u{2026}');
-                }
-                Some(excerpt)
+                Some(aidp_util::text::ellipsize(
+                    result.trim(),
+                    DETAIL_CHARS,
+                    "\u{2026}",
+                ))
             } else {
                 None
             }
@@ -201,12 +166,7 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
 
 /// `cmd` as data, for an installed runner: outputs captured, its whole tree owned.
 fn probe_spec(cmd: &Command) -> ProcessSpec {
-    let text = |value: &std::ffi::OsStr| value.to_string_lossy().into_owned();
-    let mut spec = ProcessSpec::new(text(cmd.get_program())).args(cmd.get_args().map(text));
-    spec.envs = cmd
-        .get_envs()
-        .filter_map(|(name, value)| Some((text(name), text(value?))))
-        .collect();
+    let mut spec = ProcessSpec::from(cmd);
     spec.piped_stdout = true;
     spec.piped_stderr = true;
     spec.owned_process_group = true;
@@ -239,16 +199,6 @@ fn stale_value<T: Clone>(slot: &CacheSlot<T>) -> Option<T> {
     lock(&slot.value).as_ref().map(|(_, value)| value.clone())
 }
 
-/// `mutex.try_lock()`, recovering a poisoned mutex the same way `lock()` does
-/// rather than propagating the poison.
-fn try_refresh_lock(mutex: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
-    match mutex.try_lock() {
-        Ok(guard) => Some(guard),
-        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-        Err(TryLockError::WouldBlock) => None,
-    }
-}
-
 /// Re-checks freshness under the refresh lock, then runs `compute` with no
 /// lock held and stores the result.
 fn refresh_and_store<T: Clone>(
@@ -270,10 +220,10 @@ fn cached<T: Clone>(slot: &CacheSlot<T>, ttl: Duration, compute: impl FnOnce() -
     if let Some(value) = fresh_value(slot, ttl) {
         return value;
     }
-    match try_refresh_lock(&slot.refresh) {
+    match try_lock(&slot.refresh) {
         Some(_guard) => refresh_and_store(slot, ttl, compute),
         None => stale_value(slot).unwrap_or_else(|| {
-            let _guard = slot.refresh.lock().unwrap_or_else(|e| e.into_inner());
+            let _guard = lock(&slot.refresh);
             refresh_and_store(slot, ttl, compute)
         }),
     }
@@ -331,12 +281,13 @@ pub fn worktree_remove_failures() -> Vec<WorktreeRemoveFailure> {
 
 /// The `POST /api/health/cleanup` body: purged sessions and the worktree sweep.
 pub fn cleanup_json(purged: &[String], sweep: &WorktreeSweepReport) -> Value {
-    json!({
-        OK_KEY: true,
-        CLEANUP_COUNT_KEY: purged.len(),
-        CLEANUP_PURGED_KEY: purged,
-        CLEANUP_WORKTREES_KEY: sweep,
+    serde_json::to_value(CleanupReport {
+        count: purged.len(),
+        ok: true,
+        purged,
+        worktrees: sweep,
     })
+    .unwrap_or_default()
 }
 
 /// Process-wide cache of the `aidp doctor` summary.
@@ -379,45 +330,45 @@ fn aidp_binary_block(joined: std::thread::Result<Value>) -> Value {
 }
 
 /// Process-wide cache of the agent provider report.
-fn providers_slot() -> &'static CacheSlot<Value> {
-    static SLOT: OnceLock<CacheSlot<Value>> = OnceLock::new();
+fn providers_slot() -> &'static CacheSlot<Vec<ProviderHealth>> {
+    static SLOT: OnceLock<CacheSlot<Vec<ProviderHealth>>> = OnceLock::new();
     SLOT.get_or_init(CacheSlot::empty)
 }
 
 /// One `{id, program, found, version}` row per probed provider; `probe` takes the id and the
 /// program and returns the version.
-pub fn providers_value(
+pub fn provider_rows(
     config: &aidp_agents::ProvidersConfig,
     probe: impl Fn(&str, &str) -> Option<String>,
-) -> Value {
-    let rows: Vec<Value> = config
+) -> Vec<ProviderHealth> {
+    config
         .providers_to_probe()
         .into_iter()
-        .filter_map(|(id, program)| {
+        .map(|(id, program)| {
             let version = probe(&id, &program);
-            let row = ProviderHealth {
+            ProviderHealth {
                 id,
                 program,
                 found: version.is_some(),
                 version,
-            };
-            serde_json::to_value(row).ok()
+            }
         })
-        .collect();
-    Value::Array(rows)
+        .collect()
 }
 
 /// First line of `<executable> --version` for provider `id`, the executable resolved as its launch
-/// does; `None` when absent, failing or timed out.
-fn probe_provider_version(
+/// does; `None` when absent, failing or still running after `limit`.
+pub fn probe_provider_version(
     config: &aidp_agents::ProvidersConfig,
     id: &str,
     program: &str,
+    limit: Duration,
 ) -> Option<String> {
-    let executable = crate::builtin_providers::provider_executable(config, id, program)?;
+    let executable =
+        aidp_gateway_sessions::builtin_providers::provider_executable(config, id, program)?;
     let mut cmd = Command::new(executable);
     cmd.arg(PROVIDER_VERSION_ARG);
-    let (success, stdout, _stderr) = run_bounded_with(cmd, PROVIDER_PROBE_TIMEOUT)?;
+    let (success, stdout, _stderr) = run_bounded_with(cmd, limit)?;
     success.then(|| stdout.lines().next().unwrap_or_default().trim().to_string())
 }
 
@@ -426,17 +377,12 @@ pub fn invalidate_provider_probe() {
     *lock(&providers_slot().value) = None;
 }
 
-/// The cached provider report as typed rows.
-pub fn cached_provider_health(sessions: &SessionManager) -> Vec<ProviderHealth> {
-    serde_json::from_value(cached_providers_json(sessions)).unwrap_or_default()
-}
-
 /// The provider report of the running config, reused for `PROBE_CACHE_TTL`.
-fn cached_providers_json(sessions: &SessionManager) -> Value {
+pub fn cached_provider_health(sessions: &SessionManager) -> Vec<ProviderHealth> {
     cached(providers_slot(), PROBE_CACHE_TTL, || {
         let config = sessions.providers_config();
-        providers_value(&config, |id, program| {
-            probe_provider_version(&config, id, program)
+        provider_rows(&config, |id, program| {
+            probe_provider_version(&config, id, program, PROVIDER_PROBE_TIMEOUT)
         })
     })
 }
@@ -478,7 +424,7 @@ fn probe_health_inputs(sessions: &SessionManager) -> (Value, ProbeOutcome, Value
 
 fn runtime_health_inputs(sessions: &SessionManager) -> (Value, ProbeOutcome, Value) {
     let environment = sessions.runtime_environment();
-    let Some(program) = environment.get(crate::aidp_bin::AIDP_BIN_ENV) else {
+    let Some(program) = environment.get(aidp_util::env::AIDP_BIN_ENV) else {
         return probe_health_inputs(sessions);
     };
     let program = Path::new(program);
@@ -515,31 +461,28 @@ fn doctor_command(
 /// failure or unparseable stdout is an error, the exit status is ignored.
 fn doctor_json() -> Value {
     let Some(exe) = std::env::current_exe().ok() else {
-        return DoctorSummary::unavailable(CURRENT_EXE_UNAVAILABLE).to_value();
+        return DoctorSummary::unavailable("current_exe unavailable").to_value();
     };
     doctor_json_for_command(doctor_command(&exe, &Default::default()))
 }
 
 fn doctor_json_for_command(cmd: Command) -> Value {
     let Some((_success, stdout, _stderr)) = run_bounded_with(cmd, PROBE_TIMEOUT) else {
-        return DoctorSummary::unavailable(DOCTOR_SPAWN_FAILED).to_value();
+        return DoctorSummary::unavailable("failed to spawn doctor").to_value();
     };
     let Ok(parsed) = serde_json::from_str::<Value>(stdout.trim()) else {
-        return DoctorSummary::unavailable(DOCTOR_OUTPUT_UNPARSEABLE).to_value();
+        return DoctorSummary::unavailable("unparseable doctor output").to_value();
     };
-    let checks = parsed
-        .get(CHECKS_KEY)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let report: DoctorProbeReport = lenient_body(&parsed);
+    let checks = report.checks;
     let failing: Vec<String> = checks
         .iter()
-        .filter(|c| c.get(OK_KEY).and_then(Value::as_bool) == Some(false))
-        .filter_map(|c| c.get(NAME_KEY).and_then(Value::as_str).map(str::to_string))
+        .map(lenient_body::<DoctorProbeCheck>)
+        .filter(|check| check.ok == Some(false))
+        .filter_map(|check| check.name)
         .collect();
-    let ok = parsed.get(OK_KEY).and_then(Value::as_bool).unwrap_or(false);
     DoctorSummary {
-        ok,
+        ok: report.ok,
         checks: checks.len(),
         failing,
         error: None,
@@ -547,101 +490,84 @@ fn doctor_json_for_command(cmd: Command) -> Value {
     .to_value()
 }
 
-/// Login state from the provider login probe; an inconclusive
-/// probe falls back to the turn-event heuristic over recent sessions.
-pub fn login_state(sessions: &SessionManager) -> Value {
-    login_state_from(cached_login_probe(sessions), sessions)
+fn login_report_of(state: LoginState, source: LoginSource, detail: Option<String>) -> LoginReport {
+    LoginReport {
+        checked_at: aidp_gateway_base::time::now_iso(),
+        detail,
+        source: source.as_str(),
+        state: state.as_str(),
+    }
 }
 
-/// Turn a login probe outcome into the login state, falling
-/// back to the turn-event heuristic when the probe is inconclusive.
-fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Value {
+/// Login state from the provider login probe; an inconclusive
+/// probe falls back to the turn-event heuristic over recent sessions.
+fn login_report(login_probe: ProbeOutcome, sessions: &SessionManager) -> LoginReport {
     if let Some((success, stdout, stderr)) = login_probe {
         let combined = format!("{stdout}\n{stderr}");
         if looks_like_auth_error(&combined, None) {
-            return json!({
-                LOGIN_STATE_KEY: LoginState::Expired.as_str(),
-                "source": LoginSource::Probe.as_str(),
-                "detail": combined.trim().chars().take(200).collect::<String>(),
-                "checkedAt": crate::time::now_iso(),
-            });
+            let detail = combined.trim().chars().take(DETAIL_CHARS).collect();
+            return login_report_of(LoginState::Expired, LoginSource::Probe, Some(detail));
         }
         if success {
-            return json!({
-                LOGIN_STATE_KEY: LoginState::Ok.as_str(),
-                "source": LoginSource::Probe.as_str(),
-                "detail": Value::Null,
-                "checkedAt": crate::time::now_iso(),
-            });
+            return login_report_of(LoginState::Ok, LoginSource::Probe, None);
         }
     }
 
     for rec in sessions.list(None, None, 20) {
         let events = sessions.events(&rec.id);
         if let Some(detail) = expired_from_events(&events) {
-            return json!({
-                LOGIN_STATE_KEY: LoginState::Expired.as_str(),
-                "source": LoginSource::TurnEnd.as_str(),
-                "detail": format!("{detail} (session {})", rec.id),
-                "checkedAt": crate::time::now_iso(),
-            });
+            let detail = format!("{detail} (session {})", rec.id);
+            return login_report_of(LoginState::Expired, LoginSource::TurnEnd, Some(detail));
         }
     }
 
-    json!({
-        LOGIN_STATE_KEY: LoginState::Unknown.as_str(),
-        "source": LoginSource::None.as_str(),
-        "detail": Value::Null,
-        "checkedAt": crate::time::now_iso(),
-    })
+    login_report_of(LoginState::Unknown, LoginSource::None, None)
 }
 
 /// Assemble the `GET /api/diagnostics` JSON body.
 pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: bool) -> Value {
     let (doctor, login_probe, aidp_binary) = runtime_health_inputs(sessions);
-    let doctor_ok = doctor.get(OK_KEY).and_then(Value::as_bool).unwrap_or(false);
-    let failing = doctor.get("failing").and_then(Value::as_array);
-    let hooks_installed = failing
-        .map(|f| !f.iter().any(|v| v.as_str() == Some(HOOKS_INSTALLED_CHECK)))
-        .unwrap_or(false);
+    let summary = DoctorSummary::deserialize(&doctor).ok();
+    let doctor_ok = summary.as_ref().is_some_and(|summary| summary.ok);
+    let hooks_installed = summary
+        .as_ref()
+        .is_some_and(|summary| !summary.failing.iter().any(|name| name == "hooks_installed"));
 
-    let login = login_state_from(login_probe, sessions);
-    let login_expired =
-        login.get(LOGIN_STATE_KEY).and_then(Value::as_str) == Some(LoginState::Expired.as_str());
+    let report = login_report(login_probe, sessions);
+    let login_expired = report.state == LoginState::Expired.as_str();
 
     let provider_login = sessions
         .default_provider()
-        .map(|provider| json!({ provider.id(): login.clone() }))
-        .unwrap_or_else(|_| json!({}));
+        .map(|provider| BTreeMap::from([(provider.id().to_string(), &report)]))
+        .unwrap_or_default();
 
     let running = sessions.running_count();
-    let orphaned = sessions
-        .list(Some(SessionStatus::Orphaned), None, 100_000)
-        .len();
+    let orphaned = sessions.count_status(SessionStatus::Orphaned);
 
     let providers_error = sessions.providers_error();
-    json!({
-        "ok": doctor_ok && hooks_installed && !login_expired && providers_error.is_none(),
-        "providersConfig": { "ok": providers_error.is_none(), "error": providers_error },
-        "doctor": doctor,
-        "hooks": {
-            "webhooksEnabled": hooks_enabled,
-            "hooksInstalled": hooks_installed,
+    let body = HealthReport {
+        ok: doctor_ok && hooks_installed && !login_expired && providers_error.is_none(),
+        providers_config: ProvidersConfigStatus {
+            ok: providers_error.is_none(),
+            error: providers_error,
         },
-        "claudeLogin": login,
-        "providerLogin": provider_login,
-        "stateDir": {
-            "path": state_dir.display().to_string(),
+        doctor,
+        hooks: HooksStatus {
+            webhooks_enabled: hooks_enabled,
+            hooks_installed,
         },
-        "sessions": {
-            "running": running,
-            "orphaned": orphaned,
+        claude_login: &report,
+        provider_login,
+        state_dir: StateDirInfo {
+            path: state_dir.display().to_string(),
         },
-        AIDP_BINARY_KEY: aidp_binary,
-        PROVIDERS_KEY: cached_providers_json(sessions),
-        WORKTREES_REMOVE_FAILED_KEY: worktree_remove_failures(),
-        THREADS_KEY: crate::threads::snapshot(),
-    })
+        sessions: SessionCounts { running, orphaned },
+        aidp_binary,
+        providers: cached_provider_health(sessions),
+        worktrees_remove_failed: worktree_remove_failures(),
+        threads: aidp_gateway_base::threads::snapshot(),
+    };
+    serde_json::to_value(body).unwrap_or_default()
 }
 
 #[cfg(test)]

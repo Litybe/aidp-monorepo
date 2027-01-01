@@ -9,9 +9,9 @@
 //! this explicit count runs and is visible in the output.
 
 use aidp_core::compose;
-use aidp_core::expr::{self, EvalCtx};
-use aidp_core::pipeline::{Pipeline, Stage};
-use aidp_core::run::RunState;
+use aidp_core::models::pipeline::{Pipeline, Stage};
+use aidp_core::models::run_state::RunState;
+use aidp_core::{expr, models::expr::EvalCtx};
 use proptest::prelude::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -77,7 +77,7 @@ fn flat_pipeline_strategy() -> impl Strategy<Value = Pipeline> {
             id: "flat_pipeline".to_string(),
             name: String::new(),
             description: String::new(),
-            kind: "pipeline".to_string(),
+            kind: "pipeline".into(),
             policy: Vec::new(),
             inputs: BTreeMap::new(),
             settings: Default::default(),
@@ -209,7 +209,7 @@ fn fixture_eval_ctx() -> (RunState, Pipeline) {
         id: "test".to_string(),
         name: String::new(),
         description: String::new(),
-        kind: "pipeline".to_string(),
+        kind: "pipeline".into(),
         policy: Vec::new(),
         inputs: BTreeMap::new(),
         settings: Default::default(),

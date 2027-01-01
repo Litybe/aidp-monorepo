@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aidp_agents::AgentSpec;
+use aidp_agents::models::agent_spec::AgentSpec;
 use aidp_core::process_runner::ProcessRunner;
 
 /// The launch a session repeats for each message.

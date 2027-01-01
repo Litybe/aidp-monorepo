@@ -1,19 +1,17 @@
 //! A daemon holds `daemon.lock` of its state directory for as long as it runs.
 
+use crate::common::config;
 use aidp_gateway::daemon_lock::DaemonLock;
 use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::net::TcpListener;
 use std::path::Path;
 
 fn config(state_dir: &Path) -> HttpConfig {
     HttpConfig {
-        state_dir: state_dir.to_path_buf(),
-        vault_root: std::path::PathBuf::new(),
         hook_token: String::new(),
         ui_token: String::new(),
-        read_only: false,
-        allowed_origins: Vec::new(),
+        ..config::config(state_dir.to_path_buf(), std::path::PathBuf::new())
     }
 }
 

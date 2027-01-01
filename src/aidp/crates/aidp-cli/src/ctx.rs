@@ -1,17 +1,17 @@
-use aidp_agents::ProviderLayout;
+use crate::models::no_vault::NoVault;
+use aidp_agents::{models::enums::agent_error::AgentError, ProviderLayout, ProvidersConfig};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::git::{Git, GitCli};
+use aidp_core::models::vault::Vault;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::Format;
-pub use aidp_util::env::SKILL_ROOT_ENV;
-pub use aidp_util::names::TEMPLATES_DIR;
+use aidp_util::env::SKILL_ROOT_ENV;
+use aidp_util::names::TEMPLATES_DIR;
+use aidp_util::names::{PROJECT_FLOW_DIR, SKILL_MANIFEST};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 const DEV_TEMPLATE_RELATIVE: &str = "templates/dev.yaml";
-/// Directory of the JSON schemas under the skill root.
-const PROJECT_FLOW_DIR: &str = ".aidp/pipeline/flow";
-const SKILL_MANIFEST: &str = "SKILL.md";
 const SKILL_ROOT_ANCESTOR_DEPTHS: std::ops::Range<usize> = 2..7;
 
 /// The flags declared once on the top-level command, valid before or after any verb.
@@ -105,7 +105,7 @@ impl Ctx {
     }
 
     /// Installs the resolved vault's system settings (stamp-cached) and returns that vault.
-    pub fn apply_vault_settings(&self) -> Option<aidp_core::vault::Vault> {
+    pub fn apply_vault_settings(&self) -> Option<aidp_core::models::vault::Vault> {
         let vault = self.vault_override()?;
         aidp_tickets::config::apply_system_settings(&vault.root);
         Some(vault)
@@ -127,11 +127,24 @@ impl Ctx {
 
     /// The vault to read or write: `None` under `--no-vault`, else the resolved one.
     /// Pass `vault.as_ref()` to `run::load_in` and `run::run_dir_for_in`.
-    pub fn vault_override(&self) -> Option<aidp_core::vault::Vault> {
+    pub fn vault_override(&self) -> Option<aidp_core::models::vault::Vault> {
         if self.globals.no_vault {
             return None;
         }
         aidp_core::vault::resolve(self.vault_flag(), &self.workspace())
+    }
+
+    /// [`Ctx::vault_override`], for a command that cannot work without a vault.
+    pub fn require_vault(&self) -> Result<Vault, NoVault> {
+        self.vault_override().ok_or(NoVault)
+    }
+
+    /// The providers of `~/.aidp`, the built-in defaults on a machine with no home directory.
+    pub fn providers_config(&self) -> Result<ProvidersConfig, AgentError> {
+        match &self.home {
+            Some(home) => ProvidersConfig::load(home),
+            None => Ok(ProvidersConfig::default()),
+        }
     }
 
     /// The `--format` flag, `None` when the command keeps its own default.
@@ -170,9 +183,14 @@ impl Ctx {
     }
 }
 
+/// The vault resolved from `flag` and `workspace`, whatever `--no-vault` says.
+pub fn require_vault_at(flag: Option<&Path>, workspace: &Path) -> Result<Vault, NoVault> {
+    aidp_core::vault::resolve(flag, workspace).ok_or(NoVault)
+}
+
 /// The on-disk layout of the default provider, empty when none resolves.
 pub fn provider_layout() -> ProviderLayout {
-    aidp_gateway::builtin_providers::default_provider()
+    aidp_gateway_sessions::builtin_providers::default_provider()
         .map(|provider| provider.layout())
         .unwrap_or_default()
 }
@@ -212,7 +230,7 @@ impl Ctx {
     /// A hermetic context: fixed clock, recording git, scripted runner.
     pub fn for_test(cwd: PathBuf, skill_root: Option<PathBuf>) -> Self {
         use aidp_core::clock::FixedClock;
-        use aidp_core::git::RecordingGit;
+        use aidp_core::models::git::RecordingGit;
         use aidp_core::process_runner::ScriptedProcessRunner;
         Self {
             globals: GlobalFlags::default(),

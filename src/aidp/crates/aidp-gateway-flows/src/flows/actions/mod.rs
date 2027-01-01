@@ -1,11 +1,18 @@
 //! The deterministic flow actions, each an `aidp` subprocess over one verb.
 
-use super::registry::{ActionContext, FlowAction, Registry, SubprocessAction};
+use super::placeholders;
+use super::registry::{FlowAction, Registry, SubprocessAction};
 use super::unity_wait::UnityRefreshAction;
 use super::workflow_run_action::WorkflowRunAction;
-use crate::models::constants::flow_actions::*;
 use crate::models::enums::BuiltinAction;
+use crate::models::temp_body::TempBody;
+use aidp_flows::models::constants::merge::OUTPUT_CONFLICT;
+use aidp_flows::models::constants::merge::OUTPUT_MERGED;
+use aidp_flows::models::constants::policy::CODE_REVIEW_FAIL;
+use aidp_flows::models::constants::policy::CODE_REVIEW_PASS;
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::flow_actions::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,8 +81,6 @@ impl FlowAction for SkippableSubprocessAction {
     }
 }
 
-const NOT_MERGED_MESSAGE: &str = "gh.merge finished without merging the pull request";
-
 /// A successful merge output must carry `merged: true` or `conflict: true` (the flow then resolves
 /// the conflict and merges again); anything else fails the step.
 pub fn merged_or_failed(outcome: ActionOutcome) -> ActionOutcome {
@@ -91,7 +96,9 @@ pub fn merged_or_failed(outcome: ActionOutcome) -> ActionOutcome {
         return ActionOutcome::Ok(normalized);
     }
     let detail = Value::Object(outputs.clone().into_iter().collect());
-    ActionOutcome::TechnicalError(format!("{NOT_MERGED_MESSAGE}: {detail}"))
+    ActionOutcome::TechnicalError(format!(
+        "gh.merge finished without merging the pull request: {detail}"
+    ))
 }
 
 /// `gh.merge`: done when the PR really is merged, or when it conflicts with its base (`conflict`).
@@ -105,7 +112,7 @@ impl MergeAction {
             VERB_GH_PR_MERGE,
             PLACEHOLDER_PR_ARG,
             FLAG_EXPECTED_HEAD_SHA,
-            PLACEHOLDER_SHA_ARG,
+            "{sha}",
             FLAG_REPORT_CONFLICT,
         ];
         if with.get(WITH_IGNORE_CHECKS).and_then(Value::as_bool) == Some(true) {
@@ -149,8 +156,8 @@ impl IssueCommentAction {
             FLAG_BODY_FILE,
             PLACEHOLDER_BODY_FILE_ARG,
         ];
-        if with.get(WITH_COST_FOOTER).and_then(Value::as_bool) == Some(true) {
-            args.push(FLAG_COST_FOOTER);
+        if with.get("cost_footer").and_then(Value::as_bool) == Some(true) {
+            args.push("--cost-footer");
         }
         SubprocessAction::new(args)
     }
@@ -158,19 +165,16 @@ impl IssueCommentAction {
 
 impl FlowAction for IssueCommentAction {
     fn placeholders(&self) -> Vec<String> {
-        vec![PLACEHOLDER_BODY_FILE_ARG
-            .trim_matches(|c| c == '{' || c == '}')
-            .to_string()]
+        placeholders::names(PLACEHOLDER_BODY_FILE_ARG)
     }
 
     fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
         let mut with = with.clone();
-        let temporary = materialize_body(&mut with);
-        let outcome = Self::command(&with).run(context, &with);
-        if let Some(path) = temporary {
-            let _ = std::fs::remove_file(path);
-        }
-        outcome
+        let _temporary = match materialize_body(&mut with) {
+            Ok(temporary) => temporary,
+            Err(error) => return body_not_written(&error),
+        };
+        Self::command(&with).run(context, &with)
     }
 }
 
@@ -182,8 +186,8 @@ impl PrCommentAction {
     fn command() -> SubprocessAction {
         SubprocessAction::new([
             VERB_GH,
-            VERB_GH_PR_COMMENT,
-            PLACEHOLDER_REPO_ARG,
+            "pr-comment",
+            "{repo}",
             PLACEHOLDER_PR_ARG,
             FLAG_BODY_FILE,
             PLACEHOLDER_BODY_FILE_ARG,
@@ -199,12 +203,11 @@ impl FlowAction for PrCommentAction {
     fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
         let mut with = with.clone();
         locate_body(&mut with);
-        let temporary = materialize_body(&mut with);
-        let outcome = Self::command().run(context, &with);
-        if let Some(path) = temporary {
-            let _ = std::fs::remove_file(path);
-        }
-        outcome
+        let _temporary = match materialize_body(&mut with) {
+            Ok(temporary) => temporary,
+            Err(error) => return body_not_written(&error),
+        };
+        Self::command().run(context, &with)
     }
 }
 
@@ -214,22 +217,22 @@ pub struct ApprovalsCheckAction;
 
 impl ApprovalsCheckAction {
     fn command(with: &BTreeMap<String, Value>) -> SubprocessAction {
-        let mut args = vec![VERB_GH, VERB_GH_PR_POLICY, PLACEHOLDER_PR_ARG];
-        let answer = match with.get(WITH_REVIEW).and_then(Value::as_str) {
-            Some(REVIEW_VERDICT_DONE | CODE_REVIEW_PASS) => Some(CODE_REVIEW_PASS),
-            Some(REVIEW_VERDICT_NEED_FIX | CODE_REVIEW_FAIL) => Some(CODE_REVIEW_FAIL),
+        let mut args = vec![VERB_GH, "pr-policy", PLACEHOLDER_PR_ARG];
+        let answer = match with.get("review").and_then(Value::as_str) {
+            Some("done" | CODE_REVIEW_PASS) => Some(CODE_REVIEW_PASS),
+            Some("need-fix" | CODE_REVIEW_FAIL) => Some(CODE_REVIEW_FAIL),
             _ => None,
         };
         if let Some(answer) = answer {
-            args.extend([FLAG_CODE_REVIEW, answer]);
+            args.extend(["--code-review", answer]);
         }
         let reviewed = with
-            .get(WITH_REVIEWED_SHA)
+            .get("reviewed_sha")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|sha| !sha.is_empty());
         if let Some(sha) = reviewed {
-            args.extend([FLAG_REVIEWED_SHA, sha]);
+            args.extend(["--reviewed-sha", sha]);
         }
         SubprocessAction::new(args)
     }
@@ -247,9 +250,13 @@ impl FlowAction for ApprovalsCheckAction {
 
 /// `--body-file` reads a file, but `with.body` is the comment text of a template (a report file
 /// path stays as it is): text that is no existing file goes to a temporary file whose path
-/// replaces it. Returns that file, to delete after the call.
-fn materialize_body(with: &mut BTreeMap<String, Value>) -> Option<PathBuf> {
+/// replaces it. The returned file lives until dropped, after the call.
+fn materialize_body(with: &mut BTreeMap<String, Value>) -> std::io::Result<Option<TempBody>> {
     materialize_text(with, WITH_BODY, "aidp-comment")
+}
+
+fn body_not_written(error: &std::io::Error) -> ActionOutcome {
+    ActionOutcome::TechnicalError(format!("temporary body file not written: {error}"))
 }
 
 /// [`materialize_body`] for the `with` key `key`; the temporary file name starts with `prefix`.
@@ -257,23 +264,25 @@ fn materialize_text(
     with: &mut BTreeMap<String, Value>,
     key: &str,
     prefix: &str,
-) -> Option<PathBuf> {
-    let text = with.get(key).and_then(Value::as_str)?.to_string();
+) -> std::io::Result<Option<TempBody>> {
+    let Some(text) = with.get(key).and_then(Value::as_str).map(str::to_string) else {
+        return Ok(None);
+    };
     if Path::new(&text).is_file() {
-        return None;
+        return Ok(None);
     }
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
+    let body = TempBody(std::env::temp_dir().join(format!(
         "{prefix}-{}-{}.md",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&path, &text).ok()?;
+    )));
+    std::fs::write(&body.0, &text)?;
     with.insert(
         key.to_string(),
-        Value::String(path.to_string_lossy().to_string()),
+        Value::String(body.0.to_string_lossy().to_string()),
     );
-    Some(path)
+    Ok(Some(body))
 }
 
 /// `bug.create`: raises the bug issue of a failed test (`aidp flow bug-create KEY`). `with.report`
@@ -306,7 +315,7 @@ impl BugCreateAction {
         }
         let allow_extra = with.get(WITH_ALLOW_EXTRA).and_then(Value::as_bool) == Some(true);
         if allow_extra {
-            args.push(FLAG_ALLOW_EXTRA.to_string());
+            args.push("--allow-extra".to_string());
         }
         if with.contains_key(WITH_BODY) {
             args.push(FLAG_BODY_FILE.to_string());
@@ -400,15 +409,18 @@ impl FlowAction for BugCreateAction {
             let trimmed = Value::String(summary.trim().to_string());
             with.insert(WITH_SUMMARY.to_string(), trimmed);
         }
-        let temporaries = [
-            materialize_text(&mut with, WITH_REPORT, "aidp-bug-report"),
-            materialize_text(&mut with, WITH_BODY, "aidp-bug-body"),
-        ];
-        let outcome = Self::command(&with).run(context, &with);
-        for path in temporaries.into_iter().flatten() {
-            let _ = std::fs::remove_file(path);
-        }
-        outcome
+        let temporaries =
+            materialize_text(&mut with, WITH_REPORT, "aidp-bug-report").and_then(|report| {
+                Ok((
+                    report,
+                    materialize_text(&mut with, WITH_BODY, "aidp-bug-body")?,
+                ))
+            });
+        let _temporaries = match temporaries {
+            Ok(temporaries) => temporaries,
+            Err(error) => return body_not_written(&error),
+        };
+        Self::command(&with).run(context, &with)
     }
 }
 
@@ -420,7 +432,7 @@ pub fn register(registry: &mut Registry) {
         SubprocessAction::new([
             VERB_GATEWAY,
             VERB_GATEWAY_WORKTREES,
-            VERB_WORKTREES_ENSURE,
+            "ensure",
             PLACEHOLDER_KEY_ARG,
         ])
         .holding_workspace(),
@@ -428,20 +440,19 @@ pub fn register(registry: &mut Registry) {
     register_action(
         registry,
         BuiltinAction::GitBranch,
-        SubprocessAction::new([VERB_FLOW, VERB_FLOW_GIT_BRANCH, PLACEHOLDER_KEY_ARG])
-            .holding_workspace(),
+        SubprocessAction::new([VERB_FLOW, "git-branch", PLACEHOLDER_KEY_ARG]).holding_workspace(),
     );
     // The main checkout of the project is the workspace of these two (workspace: project): the
     // executor serializes them with the `unity-editor` resource, not with a worktree lock.
     register_action(
         registry,
         BuiltinAction::GitCheckout,
-        SubprocessAction::new([VERB_FLOW, VERB_FLOW_GIT_CHECKOUT, PLACEHOLDER_KEY_ARG]),
+        SubprocessAction::new([VERB_FLOW, "git-checkout", PLACEHOLDER_KEY_ARG]),
     );
     register_action(
         registry,
         BuiltinAction::GitRestore,
-        SubprocessAction::new([VERB_FLOW, VERB_FLOW_GIT_RESTORE, PLACEHOLDER_KEY_ARG]),
+        SubprocessAction::new([VERB_FLOW, "git-restore", PLACEHOLDER_KEY_ARG]),
     );
     register_action(
         registry,
@@ -465,7 +476,7 @@ pub fn register(registry: &mut Registry) {
             FLAG_BRANCH,
             PLACEHOLDER_BRANCH_ARG,
             FLAG_BODY_FILE,
-            PLACEHOLDER_PR_BODY_ARG,
+            "{pr_body}",
             FLAG_DRAFT,
         ]),
     );
@@ -486,7 +497,7 @@ pub fn register(registry: &mut Registry) {
             VERB_TICKET,
             VERB_TICKET_LABEL,
             PLACEHOLDER_KEY_ARG,
-            PLACEHOLDER_STATE_ARG,
+            "{state}",
         ]),
     );
     register_action(
@@ -552,7 +563,7 @@ pub fn register(registry: &mut Registry) {
         SubprocessAction::new([
             VERB_GATEWAY,
             VERB_GATEWAY_WORKTREES,
-            VERB_WORKTREES_REMOVE,
+            "remove",
             PLACEHOLDER_KEY_ARG,
         ])
         .holding_workspace(),

@@ -1,13 +1,13 @@
 use super::constants::report::REPORT_SCHEMA;
-use super::enums::TestPlatform;
-use super::TriageOutcome;
+use super::{TestCounts, TriageOutcome};
+use crate::TestPlatform;
 use serde::{Deserialize, Serialize};
 
 /// The `unity-tests-<platform>.json` file of one platform (schema 1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlatformReport {
     pub schema: u32,
-    pub platform: String,
+    pub platform: TestPlatform,
     pub ok: bool,
     pub total: u64,
     pub passed: u64,
@@ -23,18 +23,17 @@ impl PlatformReport {
     /// A finished run: `ok` when no real failure is left.
     pub fn completed(
         platform: TestPlatform,
-        counts: (u64, u64, u64),
+        counts: TestCounts,
         outcome: TriageOutcome,
         seconds: u64,
     ) -> Self {
-        let (total, passed, skipped) = counts;
         PlatformReport {
             schema: REPORT_SCHEMA,
-            platform: platform.as_str().to_string(),
+            platform,
             ok: outcome.ko.is_empty(),
-            total,
-            passed,
-            skipped,
+            total: counts.total,
+            passed: counts.passed,
+            skipped: counts.skipped,
             ko: outcome.ko,
             flaky: outcome.flaky,
             known_failures: outcome.known_failures,
@@ -48,7 +47,12 @@ impl PlatformReport {
         PlatformReport {
             infra_error: Some(message),
             ok: false,
-            ..PlatformReport::completed(platform, (0, 0, 0), TriageOutcome::default(), seconds)
+            ..PlatformReport::completed(
+                platform,
+                TestCounts::default(),
+                TriageOutcome::default(),
+                seconds,
+            )
         }
     }
 }

@@ -1,36 +1,46 @@
 //! Action and probe registries, with the ports to sessions and budget.
 //! Real actions are `aidp` subprocesses; owners fill the registries.
 
-use crate::launcher::RunLauncher;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-pub use crate::models::budget_guard::{AlwaysAllow, BudgetGuard};
-use crate::models::constants::aidp::AIDP_PROGRAM;
-use crate::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
-use crate::models::enums::SessionStatus;
-pub use crate::models::enums::{
-    ActionErrorKind, BuiltinAction, BuiltinProbe, Engine, SessionStart, SessionState,
-};
-use crate::models::launched_run::LaunchedRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::AidpCommand;
+use super::placeholders;
+use super::ticket_snapshot::project_name;
+use crate::models::enums::{ActionErrorKind, BuiltinAction, BuiltinProbe, SessionStart};
 use crate::models::PendingAgentQuestion;
-pub use crate::models::{
-    ActionContext, CachedPrStatusSource, NoPrStatusSource, PipelineLaunch, PrStatusSource,
-    ProbeContext, ProbeOutcome, ProjectRef, TicketLocator,
+use crate::models::{
+    CachedPrStatusSource, NoPrStatusSource, PipelineLaunch, PrStatusSource, ProbeContext,
+    ProbeOutcome,
 };
-use crate::native_runs::dispatch::autonomous_env;
 use crate::prs::PrStatusCache;
-use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
+use aidp_core::aidp_binary::AIDP_PROGRAM_NAME as AIDP_PROGRAM;
 use aidp_core::bounded_process::finish_within;
+use aidp_core::domain_error::DomainError;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::models::process::ProcessSpec;
 use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::aidp_command::AidpCommand;
+use aidp_gateway_base::models::budget_guard::BudgetGuard;
+use aidp_gateway_base::models::constants::flow_facts::{
+    OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, OUTPUT_RUN_DIR, OUTPUT_RUN_ID, OUTPUT_SESSION_ID,
+};
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::enums::session_state::SessionState;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, project_ref::ProjectRef, ticket_locator::TicketLocator,
+};
+use aidp_gateway_base::models::{
+    enums::origin_kind::OriginKind, launch::Launch, origin::Origin, start_request::StartRequest,
+};
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::dispatch::autonomous_env;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_util::names::PR_FILE;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,49 +48,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `with` key selecting the failure family of the `fail` action.
-pub const WITH_KIND: &str = "kind";
-/// `with` key carrying the message of the `fail` action.
-pub const WITH_MESSAGE: &str = "message";
-/// `with` key carrying the delay of the `timer` probe.
-pub const WITH_SECONDS: &str = "seconds";
-/// `with` key listing the gates a pipeline step pre-approves.
-pub const WITH_AUTO_APPROVE_GATES: &str = "autoApproveGates";
-/// `with` key switching a pipeline step to autonomous mode.
-pub const WITH_AUTONOMOUS: &str = "autonomous";
-/// `with` key choosing the engine of a pipeline step.
-pub const WITH_ENGINE: &str = "engine";
 /// Autonomous mode of a pipeline step whose `with` omits the key.
 pub const DEFAULT_AUTONOMOUS: bool = true;
 
-const DEFAULT_FAIL_MESSAGE: &str = "fail action";
 const ERROR_DETAIL_MAX_CHARS: usize = 2000;
-const OUTPUT_RESULT: &str = "result";
-const OUTPUT_STDOUT: &str = "stdout";
-const OUTPUT_RUN_ID: &str = "runId";
-const OUTPUT_SESSION_ID: &str = "sessionId";
-const OUTPUT_RUN_DIR: &str = "runDir";
 const NATIVE_OUTPUT_FILES: &[(&str, &str)] = &[
     (OUTPUT_PR_FILE, PR_FILE),
     (OUTPUT_PR_BODY_FILE, PR_BODY_FILE),
-    (OUTPUT_FINDINGS, FINDINGS_FILE),
+    ("findings", FINDINGS_FILE),
     (OUTPUT_VERIFY, VERIFY_FILE),
 ];
-const OUTPUT_FINDINGS: &str = "findings";
 const OUTPUT_VERIFY: &str = "verify";
 const PR_BODY_FILE: &str = "pr-body.md";
 const FINDINGS_FILE: &str = "findings.json";
 const VERIFY_FILE: &str = "verify.json";
-const RUN_STATUS_KEY: &str = "status";
-const TICKET_PROJECT: &str = "project";
-const TICKET_SERVICE: &str = "service";
-const TIMEOUT_MESSAGE: &str = "timed out";
-const SPAWN_FAILED_MESSAGE: &str = "cannot start the process";
 const EXIT_CODES_BUSINESS: &[i32] = &[3, 4, 6];
-const PLACEHOLDER_OPEN: char = '{';
-const PLACEHOLDER_CLOSE: char = '}';
 const PLACEHOLDER_KEY: &str = "key";
-const MISSING_VALUE_MESSAGE: &str = "missing value for placeholder";
 
 /// A deterministic verb of a flow. It reads the real state before it writes.
 pub trait FlowAction: Send + Sync {
@@ -119,12 +102,12 @@ pub struct FailAction;
 impl FlowAction for FailAction {
     fn run(&self, _context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
         let message = with
-            .get(WITH_MESSAGE)
+            .get("message")
             .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_FAIL_MESSAGE)
+            .unwrap_or("fail action")
             .to_string();
         let business =
-            with.get(WITH_KIND).and_then(Value::as_str) == Some(ActionErrorKind::Business.as_str());
+            with.get("kind").and_then(Value::as_str) == Some(ActionErrorKind::Business.as_str());
         if business {
             ActionOutcome::BusinessError(message)
         } else {
@@ -138,7 +121,7 @@ pub struct TimerProbe;
 
 impl WaitProbe for TimerProbe {
     fn poll(&self, context: &ProbeContext, with: &BTreeMap<String, Value>) -> ProbeOutcome {
-        let seconds = with.get(WITH_SECONDS).and_then(Value::as_i64).unwrap_or(0);
+        let seconds = with.get("seconds").and_then(Value::as_i64).unwrap_or(0);
         let elapsed = context.now_ms - context.started_ms >= seconds.saturating_mul(1000);
         if elapsed {
             ProbeOutcome::done(BTreeMap::new())
@@ -232,14 +215,12 @@ impl FlowAction for SubprocessAction {
     }
 
     fn placeholders(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .args
+        let mut seen = BTreeSet::new();
+        self.args
             .iter()
-            .flat_map(|argument| placeholder_names(argument))
-            .filter(|name| name != PLACEHOLDER_KEY)
-            .collect();
-        names.dedup();
-        names
+            .flat_map(|argument| placeholders::names(argument))
+            .filter(|name| name != PLACEHOLDER_KEY && seen.insert(name.clone()))
+            .collect()
     }
 
     fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
@@ -251,7 +232,7 @@ impl FlowAction for SubprocessAction {
         let mut child = match context.runner.spawn(&spec) {
             Ok(child) => child,
             Err(error) => {
-                return ActionOutcome::TechnicalError(format!("{SPAWN_FAILED_MESSAGE}: {error}"))
+                return ActionOutcome::TechnicalError(format!("cannot start the process: {error}"))
             }
         };
         let timeout = self.resolved_timeout();
@@ -261,7 +242,7 @@ impl FlowAction for SubprocessAction {
         };
         let Some(code) = output.code else {
             return ActionOutcome::TechnicalError(format!(
-                "{TIMEOUT_MESSAGE} after {}s",
+                "timed out after {}s",
                 timeout.as_secs()
             ));
         };
@@ -274,20 +255,6 @@ impl FlowAction for SubprocessAction {
     }
 }
 
-/// The `{name}` placeholders of one argument, in order.
-fn placeholder_names(argument: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = argument;
-    while let Some(open) = rest.find(PLACEHOLDER_OPEN) {
-        let Some(close) = rest[open..].find(PLACEHOLDER_CLOSE) else {
-            break;
-        };
-        names.push(rest[open + 1..open + close].to_string());
-        rest = &rest[open + close + 1..];
-    }
-    names
-}
-
 /// Replaces `{key}` and `{name}` in one argument; an unknown name is an error.
 fn fill_placeholders(
     argument: &str,
@@ -296,14 +263,10 @@ fn fill_placeholders(
 ) -> Result<String, String> {
     let mut filled = String::with_capacity(argument.len());
     let mut rest = argument;
-    while let Some(open) = rest.find(PLACEHOLDER_OPEN) {
-        let Some(close) = rest[open..].find(PLACEHOLDER_CLOSE) else {
-            break;
-        };
-        let name = &rest[open + 1..open + close];
-        filled.push_str(&rest[..open]);
+    while let Some((before, name, after)) = placeholders::next(rest) {
+        filled.push_str(before);
         filled.push_str(&placeholder_value(name, key, with)?);
-        rest = &rest[open + close + 1..];
+        rest = after;
     }
     filled.push_str(rest);
     Ok(filled)
@@ -319,7 +282,7 @@ fn placeholder_value(
     }
     match with.get(name) {
         Some(Value::String(text)) => Ok(text.clone()),
-        Some(Value::Null) | None => Err(format!("{MISSING_VALUE_MESSAGE} `{name}`")),
+        Some(Value::Null) | None => Err(format!("missing value for placeholder `{name}`")),
         Some(other) => Ok(other.to_string()),
     }
 }
@@ -340,7 +303,7 @@ pub fn classify_exit(
         stderr.trim()
     };
     let text = if text.is_empty() {
-        crate::models::constants::flow_execution::EMPTY_ACTION_ERROR
+        aidp_gateway_base::models::constants::flow_execution::EMPTY_ACTION_ERROR
     } else {
         text
     };
@@ -356,9 +319,9 @@ pub fn classify_exit(
 fn outputs_of(stdout: &str) -> BTreeMap<String, Value> {
     match serde_json::from_str::<Value>(stdout.trim()) {
         Ok(Value::Object(map)) => map.into_iter().collect(),
-        Ok(other) => BTreeMap::from([(OUTPUT_RESULT.to_string(), other)]),
+        Ok(other) => BTreeMap::from([("result".to_string(), other)]),
         Err(_) if stdout.trim().is_empty() => BTreeMap::new(),
-        Err(_) => BTreeMap::from([(OUTPUT_STDOUT.to_string(), json!(stdout.trim()))]),
+        Err(_) => BTreeMap::from([("stdout".to_string(), json!(stdout.trim()))]),
     }
 }
 
@@ -368,12 +331,12 @@ pub struct Registry {
     actions: BTreeMap<String, Arc<dyn FlowAction>>,
     probes: BTreeMap<String, Arc<dyn WaitProbe>>,
     pr_status: Option<Arc<dyn PrStatusSource>>,
-    wait_extensions: Arc<super::unity_wait::UnityWaitExtensions>,
+    wait_extensions: Arc<aidp_unity::wait_extensions::UnityWaitExtensions>,
 }
 
 impl Registry {
     /// The longer Unity compile waits granted to flow runs.
-    pub fn wait_extensions(&self) -> Arc<super::unity_wait::UnityWaitExtensions> {
+    pub fn wait_extensions(&self) -> Arc<aidp_unity::wait_extensions::UnityWaitExtensions> {
         self.wait_extensions.clone()
     }
 
@@ -439,7 +402,7 @@ pub trait SessionPort: Send + Sync {
     fn validate_mcp_reference(&self, configuration_id: Option<&str>) -> anyhow::Result<()> {
         anyhow::ensure!(
             configuration_id.is_none(),
-            crate::models::constants::mcp_configuration::UNKNOWN_REFERENCE
+            aidp_gateway_base::models::constants::mcp_configuration::UNKNOWN_REFERENCE
         );
         Ok(())
     }
@@ -453,7 +416,18 @@ pub trait SessionPort: Send + Sync {
         None
     }
 
+    /// Who is working in the directory `path`, when a session or a stage is.
+    fn workspace_holder(&self, _path: &Path) -> Option<String> {
+        None
+    }
+
     fn start(&self, launch: &PipelineLaunch) -> anyhow::Result<SessionStart>;
+
+    /// The session step `step` of ticket `ticket_key` started for this execution and still runs,
+    /// cancellation excluded. A sibling execution's ticket worktree never matches.
+    fn live_run_of(&self, _execution_key: &str, _ticket_key: &str, _step: &str) -> Option<String> {
+        None
+    }
 
     /// Restarts the failed stages of a paused native run, so a retried step continues it.
     /// False when `session_id` is not a paused native run.
@@ -512,7 +486,7 @@ pub trait SessionPort: Send + Sync {
 }
 
 fn not_an_agent_run(run_id: &str) -> anyhow::Error {
-    aidp_core::DomainError::NotFound(format!("no run `{run_id}`")).into()
+    aidp_core::domain_error::DomainError::NotFound(format!("no run `{run_id}`")).into()
 }
 
 /// Sessions read to total the cost of a ticket.
@@ -522,7 +496,7 @@ const TICKET_SESSIONS_LIMIT: usize = 100_000;
 /// the rate-limit windows say wait or pause.
 pub struct RateLimitGuard {
     sessions: Arc<SessionManager>,
-    vault_root: PathBuf,
+    vault_root: Option<PathBuf>,
     clock: Arc<dyn aidp_core::clock::Clock>,
 }
 
@@ -534,39 +508,57 @@ impl RateLimitGuard {
     ) -> Self {
         RateLimitGuard {
             sessions,
-            vault_root,
+            vault_root: aidp_util::paths::non_empty(&vault_root).map(Path::to_path_buf),
             clock,
         }
     }
 }
 
 impl BudgetGuard for RateLimitGuard {
-    fn ticket_ceiling(&self, ticket: &str) -> Option<crate::ticket_ceiling::CeilingHit> {
-        let records = self.sessions.query(&crate::models::SessionQuery {
-            ticket: Some(ticket.to_string()),
-            limit: Some(TICKET_SESSIONS_LIMIT),
-            ..Default::default()
-        });
-        crate::ticket_ceiling::exceeded(&self.vault_root, ticket, &records)
+    fn ticket_ceiling(
+        &self,
+        ticket: &str,
+    ) -> Option<aidp_gateway_base::models::ceiling_hit::CeilingHit> {
+        let records =
+            self.sessions
+                .query(&aidp_gateway_base::models::session_query::SessionQuery {
+                    ticket: Some(ticket.to_string()),
+                    limit: Some(TICKET_SESSIONS_LIMIT),
+                    ..Default::default()
+                });
+        aidp_gateway_sessions::ticket_ceiling::exceeded(
+            self.vault_root.as_deref(),
+            ticket,
+            &records,
+        )
     }
 
-    fn raise_ticket_ceiling(&self, ticket: &str) {
-        let records = self.sessions.query(&crate::models::SessionQuery {
-            ticket: Some(ticket.to_string()),
-            limit: Some(TICKET_SESSIONS_LIMIT),
-            ..Default::default()
-        });
-        crate::ticket_ceiling::raise(&self.vault_root, ticket, &records);
+    fn raise_ticket_ceiling(&self, ticket: &str) -> anyhow::Result<()> {
+        let records =
+            self.sessions
+                .query(&aidp_gateway_base::models::session_query::SessionQuery {
+                    ticket: Some(ticket.to_string()),
+                    limit: Some(TICKET_SESSIONS_LIMIT),
+                    ..Default::default()
+                });
+        aidp_gateway_sessions::ticket_ceiling::raise(self.vault_root.as_deref(), ticket, &records)
     }
 
     fn allows(&self, template: &str) -> bool {
         use aidp_tickets::budget::{self, Verdict};
-        let config = aidp_tickets::config::load(&self.vault_root).budget;
-        let stats = budget::BudgetStats::load(&self.vault_root);
+        let vault = self.vault_root.as_deref();
+        let config = vault
+            .map(|vault| aidp_tickets::config::load(vault).budget)
+            .unwrap_or_default();
+        let stats = vault.map(budget::BudgetStats::load).unwrap_or_default();
         let mix = [template.to_string()];
-        let eval = self
-            .sessions
-            .evaluate_budget(&[], &mix, &stats, &config, self.clock.now_ms());
+        let eval = self.sessions.evaluate_budget(
+            &self.sessions.live(),
+            &mix,
+            &stats,
+            &config,
+            self.clock.now_ms(),
+        );
         match eval.verdict {
             Verdict::Allow { max_launches, .. } | Verdict::Conservative { max_launches, .. } => {
                 max_launches > 0
@@ -579,7 +571,7 @@ impl BudgetGuard for RateLimitGuard {
 /// The real session port: launches v7 sessions through the [`SessionManager`].
 pub struct ManagerSessions {
     manager: Arc<SessionManager>,
-    projects: Arc<crate::projects::Projects>,
+    projects: Arc<aidp_gateway_sessions::projects::Projects>,
     launcher: Arc<RunLauncher>,
     vault_root: Option<PathBuf>,
 }
@@ -587,7 +579,7 @@ pub struct ManagerSessions {
 impl ManagerSessions {
     pub fn new(
         manager: Arc<SessionManager>,
-        projects: Arc<crate::projects::Projects>,
+        projects: Arc<aidp_gateway_sessions::projects::Projects>,
         launcher: Arc<RunLauncher>,
     ) -> Self {
         ManagerSessions {
@@ -603,25 +595,63 @@ impl ManagerSessions {
         self
     }
 
-    fn run_outcome(&self, session_id: &str) -> Option<(String, BTreeMap<String, Value>)> {
+    fn run_outcome(
+        &self,
+        session_id: &str,
+    ) -> Option<(PipelineRunStatus, BTreeMap<String, Value>)> {
         let record = self.manager.get(session_id)?;
-        let run = crate::runs::resolve_run(&record.cwd, record.workflow_run_id.as_deref());
+        let run = aidp_gateway_sessions::runs::resolve_run(
+            &record.cwd,
+            record.workflow_run_id.as_deref(),
+        );
         let Some(run) = run else {
-            let status = match record.status {
-                SessionStatus::Done => PipelineRunStatus::Done,
-                SessionStatus::Cancelled => PipelineRunStatus::Cancelled,
-                _ => PipelineRunStatus::Failed,
-            };
             return Some((
-                status.as_str().to_string(),
+                ended_status(record.status),
                 session_outputs(session_id, None, None),
             ));
         };
-        let status = crate::runs::normalize(&run.run_dir)
-            .and_then(|view| view[RUN_STATUS_KEY].as_str().map(str::to_string))
+        let status = aidp_gateway_sessions::runs::run_view(&run.run_dir)
+            .map(|view| view.status.to_string())
             .unwrap_or_else(|| PipelineRunStatus::Failed.as_str().to_string());
         let outputs = session_outputs(session_id, Some(&run.run_id), Some(&run.run_dir));
-        Some((status, outputs))
+        Some((outcome_status(status, record.status), outputs))
+    }
+}
+
+/// Logs why `action` failed; a run or session that is gone or already ended is expected.
+fn warn_unless_settled(id: &str, action: &str, error: &anyhow::Error) {
+    let settled = matches!(
+        error.downcast_ref::<DomainError>(),
+        Some(DomainError::NotFound(_) | DomainError::Conflict(_))
+    );
+    if !settled {
+        tracing::warn!(id, "{action}: {error:#}");
+    }
+}
+
+fn ended_status(session: SessionStatus) -> PipelineRunStatus {
+    match session {
+        SessionStatus::Done => PipelineRunStatus::Done,
+        SessionStatus::Cancelled => PipelineRunStatus::Cancelled,
+        SessionStatus::Queued
+        | SessionStatus::Starting
+        | SessionStatus::Running
+        | SessionStatus::WaitingUser
+        | SessionStatus::Cancelling
+        | SessionStatus::Failed
+        | SessionStatus::Orphaned
+        | SessionStatus::Idle => PipelineRunStatus::Failed,
+    }
+}
+
+/// A run left unfinished by a session that failed or was cancelled ends as that session did.
+fn outcome_status(recorded: String, session: SessionStatus) -> PipelineRunStatus {
+    let unfinished =
+        recorded == RunStatus::Running.as_str() || recorded == RunStatus::Pending.as_str();
+    if unfinished && session != SessionStatus::Done {
+        ended_status(session)
+    } else {
+        PipelineRunStatus::from(recorded)
     }
 }
 
@@ -649,12 +679,12 @@ fn native_ended(view: &NativeRunView, status: PipelineRunStatus) -> SessionState
         );
     }
     SessionState::Ended {
-        run_status: status.as_str().to_string(),
+        run_status: status,
         outputs,
     }
 }
 
-/// The run id and dir, the path of each `pr.json`, `pr-body.md`, `findings.json` and `verify.json` a stage wrote,
+/// The run id and dir, the path of the latest `pr.json`, `pr-body.md`, `findings.json` and `verify.json` written,
 /// then the keys of the last stage's `result.json` (see [`super::step_outputs`]).
 fn native_outputs(view: &NativeRunView) -> BTreeMap<String, Value> {
     let mut outputs = session_outputs_for_run(&view.run_id, &view.run_dir);
@@ -666,8 +696,10 @@ fn native_outputs(view: &NativeRunView) -> BTreeMap<String, Value> {
         .filter(|path| path.is_dir())
         .collect();
     stage_dirs.sort();
+    let mut latest = super::step_outputs::stage_dirs_latest_first(view);
+    latest.append(&mut stage_dirs);
     for (key, file) in NATIVE_OUTPUT_FILES {
-        let found = stage_dirs
+        let found = latest
             .iter()
             .map(|dir| dir.join(file))
             .find(|path| path.is_file());
@@ -711,16 +743,17 @@ impl SessionPort for ManagerSessions {
     }
 
     fn test_checkout_for(&self, ticket: &Value) -> Option<PathBuf> {
-        let name = [TICKET_PROJECT, TICKET_SERVICE]
-            .iter()
-            .find_map(|field| ticket.get(*field).and_then(Value::as_str))?;
+        let name = project_name(ticket)?;
         self.projects.get(name)?.test_checkout.map(PathBuf::from)
     }
 
+    fn workspace_holder(&self, path: &Path) -> Option<String> {
+        self.manager
+            .workspace_holder(&aidp_gateway_base::paths::normalize_path(path))
+    }
+
     fn project_for(&self, ticket: &Value) -> Option<ProjectRef> {
-        let name = [TICKET_PROJECT, TICKET_SERVICE]
-            .iter()
-            .find_map(|field| ticket.get(*field).and_then(Value::as_str))?;
+        let name = project_name(ticket)?;
         let project = self.projects.get(name)?;
         let path = PathBuf::from(&project.path);
         let repo = aidp_core::vault::repo_segment(&path);
@@ -743,7 +776,7 @@ impl SessionPort for ManagerSessions {
             }
         }
         let mut request = pipeline_start_request(launch);
-        request.workflow_mcp = Some(crate::mcp_workflow::flow_servers(
+        request.workflow_mcp = Some(aidp_gateway_sessions::mcp_workflow::flow_servers(
             self.manager.mcp_hub(),
             &launch.flow,
             launch.project_checkout,
@@ -753,14 +786,52 @@ impl SessionPort for ManagerSessions {
             LaunchedRun::Native { run_id } => Ok(SessionStart::Started(run_id)),
             LaunchedRun::Session(Launch::Started(record)) => Ok(SessionStart::Started(record.id)),
             LaunchedRun::Session(Launch::Queued(queued)) => {
-                let _ = self.manager.queue_cancel(&queued.id);
-                Ok(SessionStart::Queued)
+                if self.manager.withdraw_queued(&queued.id)? {
+                    Ok(SessionStart::Queued)
+                } else {
+                    Ok(SessionStart::Started(queued.id))
+                }
             }
         }
     }
 
+    fn live_run_of(&self, execution_key: &str, ticket_key: &str, step: &str) -> Option<String> {
+        let in_own_workspace = |path: &Path| {
+            aidp_gateway_sessions::worktrees::worktree_owner(path)
+                .is_none_or(|owner| owner == execution_key)
+        };
+        let started_by_the_step = |origin: &Origin| {
+            origin.is(OriginKind::Flow)
+                && origin.r#ref.as_deref() == Some(ticket_key)
+                && origin.label.as_deref() == Some(step)
+        };
+        let native = self.launcher.native().list().into_iter().find(|view| {
+            view.request
+                .origin
+                .as_ref()
+                .is_some_and(started_by_the_step)
+                && in_own_workspace(&view.workspace)
+                && matches!(native_session_state(view), SessionState::Running)
+        });
+        native.map(|view| view.run_id).or_else(|| {
+            self.manager
+                .live()
+                .into_iter()
+                .find(|record| {
+                    record.status != SessionStatus::Cancelling
+                        && started_by_the_step(&record.origin)
+                        && in_own_workspace(Path::new(&record.cwd))
+                })
+                .map(|record| record.id)
+        })
+    }
+
     fn resume_paused(&self, session_id: &str) -> bool {
-        self.launcher.native().retry_failed(session_id).is_ok()
+        self.launcher
+            .native()
+            .retry_failed(session_id)
+            .map_err(|error| warn_unless_settled(session_id, "run not resumed", &error))
+            .is_ok()
     }
 
     fn state(&self, session_id: &str) -> SessionState {
@@ -785,7 +856,7 @@ impl SessionPort for ManagerSessions {
     }
 
     fn pending_question(&self, session_id: &str) -> Option<PendingAgentQuestion> {
-        let asking = |record: &crate::sessions::SessionRecord| {
+        let asking = |record: &aidp_gateway_base::models::session_record::SessionRecord| {
             let question = record.pending_question.as_ref()?;
             Some(PendingAgentQuestion {
                 session_id: record.id.clone(),
@@ -807,11 +878,14 @@ impl SessionPort for ManagerSessions {
     }
 
     fn cancel(&self, session_id: &str) {
-        if self.launcher.native().get(session_id).is_some() {
-            let _ = self.launcher.native().cancel(session_id);
-            return;
+        let cancelled = if self.launcher.native().get(session_id).is_some() {
+            self.launcher.native().cancel(session_id)
+        } else {
+            self.manager.cancel(session_id)
+        };
+        if let Err(error) = cancelled {
+            warn_unless_settled(session_id, "session not cancelled", &error);
         }
-        let _ = self.manager.cancel(session_id);
     }
 
     fn agent_jobs(&self, run_id: &str) -> Vec<AgentJobSummary> {
@@ -870,11 +944,7 @@ pub fn pipeline_start_request(launch: &PipelineLaunch) -> StartRequest {
         provider: launch.provider.clone(),
         permission_mode: launch.permission_mode.clone(),
         effort: launch.effort.clone(),
-        strict_mcp_config: launch.strict_mcp_config,
-        mcp_config_id: launch.mcp_config_id.clone(),
-        mcp_servers: launch.mcp_servers.clone(),
-        denied_shell_commands: launch.denied_shell_commands.clone(),
-        denied_mcp_tools: launch.denied_mcp_tools.clone(),
+        limits: launch.limits.clone(),
         headless: launch.headless,
         origin: Some(Origin {
             kind: OriginKind::Flow.as_str().to_string(),

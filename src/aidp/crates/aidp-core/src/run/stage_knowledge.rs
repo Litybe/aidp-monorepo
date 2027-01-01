@@ -1,14 +1,18 @@
 //! Freezes the knowledge block of each agent stage, so every re-emit of a run gives the same prompt.
 
 use super::db::update_state;
-use super::RunState;
 use crate::context_provider::ContextProvider;
 use crate::models::constants::knowledge_context::{
-    DEFAULT_KNOWLEDGE_AGENT, ISSUE_INPUT_KEYS, ISSUE_TEXT_INPUT_KEYS, ISSUE_TEXT_MAX_CHARS,
+    ISSUE_INPUT_KEYS, ISSUE_TEXT_INPUT_KEYS, ISSUE_TEXT_MAX_CHARS,
 };
+use crate::models::enums::AgentRole;
 use crate::models::knowledge_settings::KnowledgeSettings;
+use crate::models::run_state::RunState;
 use crate::models::stage_context_request::StageContextRequest;
-use crate::pipeline::{Pipeline, Stage};
+use crate::{
+    models::pipeline::{Pipeline, Stage},
+    pipeline,
+};
 
 fn input_text(state: &RunState, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {
@@ -35,7 +39,7 @@ pub fn stage_context_request(
         agent_type: stage
             .agent
             .clone()
-            .unwrap_or_else(|| DEFAULT_KNOWLEDGE_AGENT.to_string()),
+            .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
         route: settings.route,
         issue: input_text(state, &ISSUE_INPUT_KEYS),
         issue_text: input_text(state, &ISSUE_TEXT_INPUT_KEYS)
@@ -45,10 +49,9 @@ pub fn stage_context_request(
 }
 
 fn agent_stages(pipe: &Pipeline) -> impl Iterator<Item = &Stage> {
-    pipe.stages
-        .iter()
-        .flat_map(|stage| std::iter::once(stage).chain(stage.body.iter()))
-        .filter(|stage| !stage.is_loop() && !stage.is_composite())
+    pipeline::flat_stages(pipe)
+        .into_iter()
+        .filter(|stage| stage.is_plain_agent())
 }
 
 /// Fills `RunState::stage_knowledge` for the stages `settings.knowledge` covers and that are not

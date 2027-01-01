@@ -12,6 +12,14 @@ const FORBIDDEN: [&str; 5] = [
     "open_unity",
 ];
 
+fn next_rung(
+    done: &[DoctorActionOutcome],
+    category: DoctorCategory,
+    test_lane: bool,
+) -> Option<DoctorAction> {
+    next_rung_with(done, category, test_lane, RungOptions::default())
+}
+
 fn diagnosis(action: &str, confidence: f64, needs_human: bool) -> DoctorDiagnosis {
     DoctorDiagnosis {
         cause: "the cause is written".to_string(),
@@ -92,6 +100,7 @@ fn done(actions: &[DoctorAction]) -> Vec<DoctorActionOutcome> {
             ok: false,
             detail: String::new(),
             at: String::new(),
+            budget_raised: false,
         })
         .collect()
 }

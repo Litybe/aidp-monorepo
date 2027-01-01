@@ -10,11 +10,13 @@
 //! Every fixture below builds a "fresh" window with `resets_at_s * 1000 >
 //! now_ms` unless a test is deliberately exercising staleness.
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::budget::{
     verdict, BudgetStats, RateSnapshot, Sample, Verdict, Window, WindowKind,
 };
 use aidp_tickets::config::BudgetConfig;
+use aidp_tickets::models::budget_inputs::BudgetInputs;
+use aidp_tickets::models::enums::unknown_policy::UnknownPolicy;
 
 /// A fixed clock so every test's expectations are computable by hand:
 /// 2023-11-14T22:13:20Z, deliberately a round number of milliseconds so
@@ -116,7 +118,15 @@ fn no_snapshot_and_no_running_dispatcher_allows_one_launch() {
     let cfg = BudgetConfig::default(); // unknown_policy defaults to "conservative"
     let stats = BudgetStats::default();
 
-    let v = verdict(None, 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: None,
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Conservative { max_launches, .. } => assert_eq!(max_launches, 1),
@@ -134,7 +144,15 @@ fn no_snapshot_and_one_running_dispatcher_blocks_second_launch() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let v = verdict(None, 1, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: None,
+        running_dispatcher: 1,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Conservative { max_launches, .. } => assert_eq!(
@@ -156,7 +174,15 @@ fn five_hour_window_already_reset_is_conservative_not_fresh() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     assert!(
         matches!(v, Verdict::Conservative { .. }),
@@ -170,15 +196,15 @@ fn an_unknown_five_hour_window_still_waits_on_a_full_week() {
     let snap = mk_snapshot("ok", false, None, Some(seven_day), NOW_MS);
     let cfg = BudgetConfig::default();
 
-    let v = verdict(
-        Some(&snap),
-        0,
-        0,
-        &[],
-        &BudgetStats::default(),
-        &cfg,
-        NOW_MS,
-    );
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &BudgetStats::default(),
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     assert_eq!(
         v,
@@ -199,7 +225,15 @@ fn rejected_status_waits_on_five_hour() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Wait {
@@ -229,7 +263,15 @@ fn using_overage_waits_on_five_hour() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Wait {
@@ -253,7 +295,15 @@ fn five_hour_at_075_with_010_reserve_cannot_fit_a_whole_run_waits() {
     let cfg = BudgetConfig::default(); // reserve_per_run_5h: 0.10, max_utilization_5h: 0.80
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Wait {
@@ -282,7 +332,15 @@ fn five_hour_at_050_with_010_reserve_allows_three_launches() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Allow {
@@ -309,7 +367,15 @@ fn seven_day_at_089_with_limit_090_waits_on_seven_day() {
     let cfg = BudgetConfig::default(); // reserve_per_run_7d: 0.02, max_utilization_7d: 0.90
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Wait {
@@ -334,8 +400,24 @@ fn unreflected_launches_lower_max_launches_by_exactly_two() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let baseline = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
-    let with_two_unreflected = verdict(Some(&snap), 0, 2, &[], &stats, &cfg, NOW_MS);
+    let baseline = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
+    let with_two_unreflected = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 2,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     let max_baseline = match baseline {
         Verdict::Allow { max_launches, .. } => max_launches,
@@ -366,7 +448,15 @@ fn five_hour_wait_until_ms_is_reset_plus_sixty_second_grace() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let v = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let v = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
 
     match v {
         Verdict::Wait {
@@ -391,14 +481,30 @@ fn same_snapshot_two_clocks_produce_fresh_and_expired_verdicts() {
     let cfg = BudgetConfig::default();
     let stats = BudgetStats::default();
 
-    let fresh = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, NOW_MS);
+    let fresh = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: NOW_MS,
+    });
     assert!(
         matches!(fresh, Verdict::Allow { .. }),
         "before the 5h reset the snapshot must read as fresh, got {fresh:?}"
     );
 
     let after_reset_ms = five_hour.resets_at_s * 1_000 + 1;
-    let expired = verdict(Some(&snap), 0, 0, &[], &stats, &cfg, after_reset_ms);
+    let expired = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &stats,
+        cfg: &cfg,
+        now_ms: after_reset_ms,
+    });
     assert!(
         matches!(expired, Verdict::Conservative { .. }),
         "the SAME snapshot, evaluated after its 5h reset, must read as stale, got {expired:?}"
@@ -455,6 +561,7 @@ fn percentiles_are_computed_over_at_most_the_last_30_samples() {
         root,
         aidp_tickets::models::constants::state_keys::META_BUDGET_STATS,
     )
+    .expect("a readable database")
     .expect("the saved statistics document");
     assert_eq!(json["templates"]["tmpl"]["samples"], 30);
     assert_eq!(
@@ -582,4 +689,47 @@ fn save_then_load_round_trips() {
     let loaded = BudgetStats::load(root);
 
     assert_eq!(loaded, stats, "a save followed by a load must be lossless");
+}
+
+#[test]
+fn a_reset_weekly_window_no_longer_holds_launches() {
+    let snap = mk_snapshot(
+        "ok",
+        false,
+        Some(win(0.10, now_s() + 3_600)),
+        Some(win(0.99, now_s() - 60)),
+        NOW_MS,
+    );
+
+    let decided = verdict(&BudgetInputs {
+        snap: Some(&snap),
+        running_dispatcher: 0,
+        unreflected: 0,
+        mix: &[],
+        stats: &BudgetStats::default(),
+        cfg: &BudgetConfig::default(),
+        now_ms: NOW_MS,
+    });
+
+    assert!(
+        matches!(
+            decided,
+            Verdict::Allow {
+                max_launches: 7,
+                ..
+            }
+        ),
+        "{decided:?}"
+    );
+}
+
+#[test]
+fn an_unknown_policy_word_is_conservative_and_written_back() {
+    let cfg: BudgetConfig =
+        serde_json::from_value(serde_json::json!({ "unknown_policy": "maybe" })).unwrap();
+    assert_eq!(cfg.unknown_policy.policy(), UnknownPolicy::Conservative);
+    assert_eq!(
+        serde_json::to_value(&cfg).unwrap()["unknown_policy"],
+        "maybe"
+    );
 }

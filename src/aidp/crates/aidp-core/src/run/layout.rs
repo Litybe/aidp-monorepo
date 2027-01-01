@@ -1,59 +1,9 @@
-//! Run directory layout, feature keys, load and save.
+//! Grouping folder of the runs of one ticket or feature.
 
-use crate::pipeline::Pipeline;
-use crate::vault::sanitize_segment;
+use crate::feature_key::feature_key;
+use crate::models::constants::run_inputs::{INPUT_FEATURE, NO_TICKET_SEGMENT};
+use crate::models::pipeline::Pipeline;
 use std::collections::BTreeMap;
-
-pub const INPUT_TARGET: &str = "target";
-pub const INPUT_JIRA_KEY: &str = "jira_key";
-pub const INPUT_FEATURE: &str = "feature";
-pub const INPUT_JIRA_KEYS: &str = "jira_keys";
-pub const INPUT_TARGETS: &str = "targets";
-pub(crate) const NO_TICKET_SEGMENT: &str = "_no-ticket";
-
-/// The human-facing **feature** identifier for a run, derived from its inputs.
-pub fn feature_key(inputs: &BTreeMap<String, serde_json::Value>) -> Option<String> {
-    if let Some(seg) = inputs
-        .get(INPUT_FEATURE)
-        .and_then(|v| v.as_str())
-        .and_then(sanitize_segment)
-    {
-        return Some(seg);
-    }
-    for list_key in [INPUT_JIRA_KEYS, INPUT_TARGETS] {
-        if let Some(arr) = inputs.get(list_key).and_then(|v| v.as_array()) {
-            let mut keys: Vec<String> = arr
-                .iter()
-                .filter_map(|v| v.as_str())
-                .filter_map(sanitize_segment)
-                .collect();
-            keys.sort();
-            keys.dedup();
-            match keys.len() {
-                0 => continue,
-                1 => return Some(keys.remove(0)),
-                n => {
-                    let joined = keys.join("+");
-                    return Some(if joined.len() <= 64 && n <= 4 {
-                        joined
-                    } else {
-                        format!("{}+{}more", keys[0], n - 1)
-                    });
-                }
-            }
-        }
-    }
-    for single_key in [INPUT_TARGET, INPUT_JIRA_KEY] {
-        if let Some(seg) = inputs
-            .get(single_key)
-            .and_then(|v| v.as_str())
-            .and_then(sanitize_segment)
-        {
-            return Some(seg);
-        }
-    }
-    None
-}
 
 /// Filesystem-safe grouping segment for a run's shared root.
 pub(super) fn ticket_segment(

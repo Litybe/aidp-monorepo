@@ -1,6 +1,7 @@
 //! Retrieval: the `Retriever` trait and its BM25 plus code-graph implementation.
 
 use crate::error::Result;
+use crate::glossary::match_expression;
 use crate::graph::CodeGraph;
 use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
@@ -9,18 +10,16 @@ use crate::models::constants::limits::{
     GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, MIN_CANDIDATES,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::Source;
+use crate::models::enums::{source::Source, via::Via};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::store::MemoryStore;
-use crate::text::{match_expression, query_terms};
-use rusqlite::{Connection, Row};
+use crate::text::query_terms;
+use rusqlite::{Connection, OptionalExtension, Row};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub(crate) const VIA_BM25: &str = "bm25";
-const VIA_GRAPH: &str = "graph";
 const NAME_MATCH_SEEDS: usize = 3;
 const NAME_MATCH_SHARE: f64 = 0.6;
 pub(crate) const CHUNK_COLUMNS: &str =
@@ -59,7 +58,7 @@ impl<'a> Bm25Retriever<'a> {
     /// match scan, so the cost follows the matches, not a per-rowid lookup.
     fn candidates(&self, query: &SearchQuery, expression: &str, limit: usize) -> Result<Vec<Hit>> {
         let wanted = if query.sources.is_empty() {
-            Source::ALL
+            &Source::ALL[..]
         } else {
             &query.sources
         };
@@ -83,7 +82,7 @@ impl<'a> Bm25Retriever<'a> {
             let rows = statement.query_map(
                 rusqlite::params![expression, query.project, limit as i64],
                 |row| {
-                    let mut hit = hit_from_row(row, VIA_BM25)?;
+                    let mut hit = hit_from_row(row, Via::Bm25)?;
                     hit.score = -row.get::<_, f64>(7)? * source_weight(&hit);
                     Ok(hit)
                 },
@@ -98,18 +97,18 @@ impl<'a> Bm25Retriever<'a> {
         project: &str,
         file: &str,
         line: u32,
-    ) -> Option<Hit> {
-        connection
+    ) -> Result<Option<Hit>> {
+        Ok(connection
             .query_row(
                 &format!(
                     "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.project = ?1 AND c.path = ?2 \
-                     AND c.source = 'code' AND c.line_start <= ?3 AND c.line_end >= ?3 \
+                     AND c.source = ?4 AND c.line_start <= ?3 AND c.line_end >= ?3 \
                      ORDER BY c.line_end - c.line_start LIMIT 1"
                 ),
-                rusqlite::params![project, file, line],
-                |row| hit_from_row(row, VIA_GRAPH),
+                rusqlite::params![project, file, line, Source::Code.as_str()],
+                |row| hit_from_row(row, Via::Graph),
             )
-            .ok()
+            .optional()?)
     }
 
     fn expand(&self, query: &SearchQuery, hits: &[Hit]) -> Result<Vec<Hit>> {
@@ -139,7 +138,7 @@ impl<'a> Bm25Retriever<'a> {
                     seeds.push((position, best));
                     if let Some(symbol) = graph.symbol(position) {
                         if let Some(mut hit) =
-                            self.chunk_at(connection, &query.project, &symbol.file, symbol.line)
+                            self.chunk_at(connection, &query.project, &symbol.file, symbol.line)?
                         {
                             hit.score = best * NAME_MATCH_SHARE;
                             keep_best(&mut added, hit);
@@ -157,7 +156,7 @@ impl<'a> Bm25Retriever<'a> {
                         continue;
                     };
                     if let Some(mut hit) =
-                        self.chunk_at(connection, &query.project, &symbol.file, symbol.line)
+                        self.chunk_at(connection, &query.project, &symbol.file, symbol.line)?
                     {
                         hit.score = score * GRAPH_DAMPING;
                         keep_best(&mut added, hit);
@@ -170,7 +169,7 @@ impl<'a> Bm25Retriever<'a> {
             .into_values()
             .filter(|hit| !hits.iter().any(|existing| existing.id == hit.id))
             .collect();
-        extra.sort_by(|left, right| right.score.total_cmp(&left.score));
+        sort_hits(&mut extra);
         extra.truncate(GRAPH_MAX_ADDED);
         Ok(extra)
     }
@@ -194,7 +193,7 @@ impl Bm25Retriever<'_> {
             hits.retain(|hit| pattern.matches(&hit.path));
         }
         let mut hits = retain_allowed(self.store, query, hits)?;
-        hits.sort_by(|left, right| right.score.total_cmp(&left.score));
+        sort_hits(&mut hits);
         Ok(hits)
     }
 }
@@ -211,6 +210,16 @@ impl Retriever for Bm25Retriever<'_> {
     }
 }
 
+/// Best score first, ties by id so that the order never depends on a hash map or on SQLite.
+pub(crate) fn sort_hits(hits: &mut [Hit]) {
+    hits.sort_by(|left, right| {
+        right
+            .score
+            .total_cmp(&left.score)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+}
+
 /// SQL condition selecting the chunks of the project bound to `parameter`, and the global knowledge notes.
 pub(crate) fn project_scope(parameter: &str) -> String {
     format!(
@@ -223,7 +232,10 @@ pub(crate) fn project_scope(parameter: &str) -> String {
 pub(crate) fn path_pattern(query: &SearchQuery) -> Result<Option<glob::Pattern>> {
     match &query.path_glob {
         Some(glob) => Ok(Some(glob::Pattern::new(glob).map_err(|error| {
-            crate::error::MemoryError::Invalid(format!("invalid --path glob: {error}"))
+            crate::error::MemoryError::Malformed {
+                context: "invalid --path glob".to_string(),
+                cause: Box::new(error),
+            }
         })?)),
         None => Ok(None),
     }
@@ -251,7 +263,7 @@ fn keep_best(map: &mut HashMap<String, Hit>, hit: Hit) {
     }
 }
 
-pub(crate) fn hit_from_row(row: &Row, via: &str) -> rusqlite::Result<Hit> {
+pub(crate) fn hit_from_row(row: &Row, via: Via) -> rusqlite::Result<Hit> {
     let source: String = row.get(1)?;
     Ok(Hit {
         id: row.get(0)?,
@@ -268,7 +280,7 @@ pub(crate) fn hit_from_row(row: &Row, via: &str) -> rusqlite::Result<Hit> {
         title: row.get(5)?,
         text: row.get(6)?,
         score: 0.0,
-        via: via.to_string(),
+        via,
     })
 }
 

@@ -2,20 +2,28 @@
 //! environment variable (when set) > config.json > built-in default. The call sites of the
 //! daemon read through [`stored`] and the typed readers below.
 
+use crate::models::settings_issue::SettingsIssue;
+use crate::models::settings_refusal::SettingsRefusal;
+use aidp_gateway_base::path_segments::api_segments;
 use std::path::Path;
-use std::sync::Mutex;
 
+use aidp_agents::models::enums::permission_mode::PermissionMode;
+use aidp_util::text::comma_list;
 use serde_json::{json, Map, Value};
 use tiny_http::Method;
 
-use crate::models::constants::general_settings::*;
-use crate::models::constants::settings::SETTINGS_SEGMENT;
-use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
 use crate::provider_config_file::{
-    config_file, load_document, require_config_file, write_document,
+    config_file, load_document, lock_updates, require_config_file, write_document,
 };
-
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+use aidp_gateway_base::models::constants::general_settings::*;
+use aidp_gateway_base::models::constants::settings::SETTINGS_SEGMENT;
+use aidp_gateway_base::models::enums::{
+    api_status::ApiStatus, provider_settings_failure::ProviderSettingsFailure,
+};
+use aidp_util::env::ENV_ALLOWED_ORIGINS;
+use aidp_util::env::MAX_CHAIN_DEPTH_ENV as ENV_MAX_CHAIN_DEPTH;
+use aidp_util::env::MAX_UTILIZATION_ENV as ENV_MAX_UTILIZATION;
+use aidp_util::env::VAULT_ENV as ENV_VAULT;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -105,7 +113,7 @@ fn tidy(document: &mut Value) {
     }
 }
 
-/// `Ok(true)` when `value` is acceptable for `kind` (null always is).
+/// `Ok(())` when `value` is acceptable for `kind` (null always is), else why it is not.
 fn valid(kind: Kind, value: &Value) -> Result<(), String> {
     let text_ok = |v: &Value, absolute: bool| {
         v.as_str().is_some_and(|s| {
@@ -121,13 +129,13 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
             .as_array()
             .is_some_and(|items| items.iter().all(|item| text_ok(item, absolute)))
     };
-    let range = |low: f64, high: f64| format!("{MESSAGE_RANGE} {low} and {high}");
+    let range = |low: f64, high: f64| format!("must be a number between {low} and {high}");
     match kind {
         _ if value.is_null() => Ok(()),
         Kind::Path if text_ok(value, true) => Ok(()),
-        Kind::Path => Err(MESSAGE_ABSOLUTE_PATH.into()),
+        Kind::Path => Err("must be an absolute path".into()),
         Kind::OriginList if list_ok(false) => Ok(()),
-        Kind::OriginList => Err(MESSAGE_ORIGIN_LIST.into()),
+        Kind::OriginList => Err("must be a list of http:// or https:// origins".into()),
         Kind::Int((low, high)) if value.as_u64().is_some_and(|n| (low..=high).contains(&n)) => {
             Ok(())
         }
@@ -137,26 +145,25 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
         }
         Kind::Float((low, high)) => Err(range(low, high)),
         Kind::Bool if value.is_boolean() => Ok(()),
-        Kind::Bool => Err(MESSAGE_BOOL.into()),
+        Kind::Bool => Err("must be true, false or null".into()),
         Kind::Mode
             if value
                 .as_str()
-                .is_some_and(|m| PERMISSION_MODES.contains(&m)) =>
+                .is_some_and(|m| PermissionMode::parse(m).is_some()) =>
         {
             Ok(())
         }
-        Kind::Mode => Err(MESSAGE_PERMISSION_MODE.into()),
+        Kind::Mode => Err(
+            "must be a permission mode, e.g. default, acceptEdits, plan or bypassPermissions"
+                .into(),
+        ),
     }
 }
 
 fn from_env(kind: Kind, raw: &str) -> Option<Value> {
     match kind {
         Kind::Path | Kind::Mode => Some(json!(raw)),
-        Kind::OriginList => Some(json!(raw
-            .split(',')
-            .map(str::trim)
-            .filter(|o| !o.is_empty())
-            .collect::<Vec<_>>())),
+        Kind::OriginList => Some(json!(comma_list(raw).collect::<Vec<_>>())),
         Kind::Int(_) => raw.trim().parse::<u64>().ok().map(Value::from),
         Kind::Float(_) => raw.trim().parse::<f64>().ok().map(Value::from),
         Kind::Bool => raw.trim().parse::<bool>().ok().map(Value::from),
@@ -215,13 +222,17 @@ fn set_keep_null(document: &mut Value, key: &str, value: Value) {
 }
 
 fn invalid(issues: Vec<(String, String)>) -> (u16, Value) {
-    let issues: Vec<Value> = issues
+    let issues = issues
         .into_iter()
-        .map(|(key, message)| json!({ "key": key, "message": message }))
+        .map(|(key, message)| SettingsIssue { key, message })
         .collect();
     (
         ApiStatus::BadRequest.status(),
-        json!({ "error": MESSAGE_INVALID, "code": CODE_INVALID, "issues": issues }),
+        json!(SettingsRefusal {
+            code: CODE_INVALID,
+            error: "invalid general settings",
+            issues,
+        }),
     )
 }
 
@@ -246,7 +257,7 @@ fn merge(document: &mut Value, body: &Value) -> Result<(), Vec<(String, String)>
     }
     for (key, value) in flat {
         match FIELDS.iter().find(|(known, ..)| *known == key) {
-            None => issues.push((key, MESSAGE_UNKNOWN_KEY.into())),
+            None => issues.push((key, "unknown setting".into())),
             Some((known, _, kind)) => match valid(*kind, value) {
                 Ok(()) => updates.push((known, value.clone())),
                 Err(message) => issues.push((key, message)),
@@ -269,12 +280,9 @@ fn real_env(name: &str) -> Option<String> {
 
 /// Answers `/api/settings/general`; `None` for any other route.
 pub fn handle(method: &Method, path: &str, body: &Value) -> Option<(u16, Value)> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
-    if segments != [SETTINGS_SEGMENT, SEGMENT_GENERAL] {
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    if segments != [SETTINGS_SEGMENT, "general"] {
         return None;
     }
     let outcome = match method {
@@ -292,9 +300,7 @@ fn replace(
     body: &Value,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(u16, Value), ProviderSettingsFailure> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_updates();
     let before = load_document(file)?;
     let mut after = before.clone();
     if let Err(issues) = merge(&mut after, body) {

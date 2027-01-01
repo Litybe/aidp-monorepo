@@ -12,6 +12,7 @@ use crate::models::constants::obsidian::{
     NOTE_KIND_KNOWLEDGE, NOTE_KIND_KNOWLEDGE_FEATURES, NOTE_KIND_KNOWLEDGE_INDEX,
     TAG_KNOWLEDGE_INDEX,
 };
+use crate::text::yaml_str;
 use crate::vault;
 use std::path::{Path, PathBuf};
 
@@ -28,24 +29,33 @@ pub fn refresh_project_knowledge(vault_root: &Path, knowledge_dir: &Path, repo: 
     if !knowledge_dir.is_dir() {
         return;
     }
+    let listed = [write_repo_notes(vault_root, knowledge_dir, repo)];
+    report_write_failure(write_knowledge_index(vault_root, &listed, &SystemClock));
+}
+
+/// Writes the two notes of one repo from a single listing; returns its feature count.
+fn write_repo_notes(vault_root: &Path, dir: &Path, repo: &str) -> (PathBuf, usize) {
+    let features = crate::knowledge::list(dir);
     report_write_failure(write_knowledge_features_note(
         vault_root,
-        knowledge_dir,
+        dir,
         repo,
+        &features,
         &SystemClock,
     ));
     report_write_failure(write_knowledge_project_note(
         vault_root,
-        knowledge_dir,
+        dir,
         repo,
+        &features,
         &SystemClock,
     ));
-    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
+    (dir.to_path_buf(), features.len())
 }
 
 /// [`refresh_project_knowledge`] for the knowledge base of `state`; a no-op for a legacy run.
 /// Called once when a run ends, never on a state save.
-pub fn refresh_knowledge_of_run(state: &crate::run::RunState) {
+pub fn refresh_knowledge_of_run(state: &crate::models::run_state::RunState) {
     if let (Some(vault_root), Some(dir), Some(repo)) =
         (&state.vault_root, &state.knowledge_root, &state.repo)
     {
@@ -56,9 +66,9 @@ pub fn refresh_knowledge_of_run(state: &crate::run::RunState) {
 /// Write the knowledge index on its own — used by `aidp vault init` (a fresh vault has no
 /// knowledge yet).
 pub fn ensure_knowledge_index(vault_root: &Path) {
-    let _ = std::fs::create_dir_all(vault_root.join(vault::PIPELINES_DIR));
-    let _ = std::fs::create_dir_all(vault_root.join(vault::KNOWLEDGE_DIR));
-    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
+    let _ = std::fs::create_dir_all(vault_root.join(aidp_util::names::PIPELINES_DIR));
+    let _ = std::fs::create_dir_all(vault_root.join(aidp_util::names::KNOWLEDGE_DIR));
+    report_write_failure(write_knowledge_index(vault_root, &[], &SystemClock));
 }
 
 /// Regenerate the knowledge-base index notes for every documented project, with
@@ -69,28 +79,16 @@ pub fn ensure_knowledge_index(vault_root: &Path) {
 /// it in the index, without waiting for the next run to call [`refresh`].
 /// Returns the number of projects reindexed.
 pub fn refresh_knowledge(vault_root: &Path) -> usize {
-    let root = vault_root.join(vault::KNOWLEDGE_DIR);
-    let mut n = 0;
+    let root = vault_root.join(aidp_util::names::KNOWLEDGE_DIR);
+    let mut listed = Vec::new();
     for dir in child_dirs(&root) {
         let Some(repo) = dir.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        report_write_failure(write_knowledge_features_note(
-            vault_root,
-            &dir,
-            repo,
-            &SystemClock,
-        ));
-        report_write_failure(write_knowledge_project_note(
-            vault_root,
-            &dir,
-            repo,
-            &SystemClock,
-        ));
-        n += 1;
+        listed.push(write_repo_notes(vault_root, &dir, repo));
     }
-    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
-    n
+    report_write_failure(write_knowledge_index(vault_root, &listed, &SystemClock));
+    listed.len()
 }
 
 // ---------------------------------------------------------------------------
@@ -104,10 +102,10 @@ fn write_knowledge_project_note(
     vault_root: &Path,
     dir: &Path,
     repo: &str,
+    features: &[crate::knowledge::FeatureNote],
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let path = vault::index_note(dir);
-    let features = crate::knowledge::list(dir);
     let features_dir = crate::knowledge::features_dir(dir);
     // `Features/` has its own index note; listing it again under "Sujets" would
     // read as a second, different thing.
@@ -159,7 +157,7 @@ fn write_knowledge_project_note(
             link_or_text(vault_root, &vault::index_note(&features_dir), "Features")
         ));
         b.push_str("| Feature | Statut | Tickets |\n|---|---|---|\n");
-        for f in &features {
+        for f in features {
             b.push_str(&format!(
                 "| {} | {} | {} |\n",
                 link_or_text(vault_root, &f.path, &inline(&f.name)),
@@ -205,7 +203,7 @@ fn write_knowledge_project_note(
         "Runs de ce repo : {}\n\n",
         link_or_text(
             vault_root,
-            &vault::index_note(&vault_root.join(vault::PIPELINES_DIR).join(repo)),
+            &vault::index_note(&vault_root.join(aidp_util::names::PIPELINES_DIR).join(repo)),
             repo
         )
     ));
@@ -228,10 +226,10 @@ fn write_knowledge_features_note(
     vault_root: &Path,
     dir: &Path,
     repo: &str,
+    features: &[crate::knowledge::FeatureNote],
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let features_dir = crate::knowledge::features_dir(dir);
-    let features = crate::knowledge::list(dir);
     if features.is_empty() {
         return Ok(());
     }
@@ -300,7 +298,7 @@ fn write_knowledge_features_note(
         b.push_str("| Feature | Statut | Domaine | Tickets | MAJ | Remplacée par |\n|---|---|---|---|---|---|\n");
         let mut by_slug_index: std::collections::HashMap<&str, &crate::knowledge::FeatureNote> =
             std::collections::HashMap::new();
-        for n in &features {
+        for n in features {
             by_slug_index.entry(n.slug.as_str()).or_insert(n);
         }
         for f in &history {
@@ -359,8 +357,13 @@ fn write_knowledge_features_note(
 }
 
 /// `Knowledge/_Knowledge.md` — index of every documented project.
-fn write_knowledge_index(vault_root: &Path, clock: &dyn Clock) -> Result<(), String> {
-    let root = vault_root.join(vault::KNOWLEDGE_DIR);
+/// `listed` holds the feature counts the caller already read; other projects are listed here.
+fn write_knowledge_index(
+    vault_root: &Path,
+    listed: &[(PathBuf, usize)],
+    clock: &dyn Clock,
+) -> Result<(), String> {
+    let root = vault_root.join(aidp_util::names::KNOWLEDGE_DIR);
     let path = vault::index_note(&root);
     let projects = child_dirs(&root);
 
@@ -380,10 +383,14 @@ fn write_knowledge_index(vault_root: &Path, clock: &dyn Clock) -> Result<(), Str
     } else {
         b.push_str("| Projet | Features | Sujets |\n|---|---|---|\n");
         for p in &projects {
+            let features = listed
+                .iter()
+                .find(|(dir, _)| dir == p)
+                .map_or_else(|| crate::knowledge::list(p).len(), |(_, count)| *count);
             b.push_str(&format!(
                 "| {} | {} | {} |\n",
                 link_or_text(vault_root, &vault::index_note(p), &file_label(p)),
-                crate::knowledge::list(p).len(),
+                features,
                 child_dirs(p).len()
             ));
         }
@@ -406,10 +413,7 @@ fn artifact_files(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|s| s.to_str())
-                .map(|n| {
-                    !n.starts_with(vault::NOTE_PREFIX) && !n.starts_with('.') && n != "prompt.md"
-                })
-                .unwrap_or(false)
+                .is_some_and(crate::knowledge::is_note_file)
         })
         .collect();
     out.sort();
@@ -418,17 +422,15 @@ fn artifact_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Immediate sub-directories, sorted, excluding Obsidian's own folders.
 fn child_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut v: Vec<PathBuf> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| e.file_name().to_str().is_some_and(|n| !n.starts_with('.')))
-        .map(|e| e.path())
-        .collect();
-    v.sort();
-    v
+    let mut children = aidp_util::paths::child_dirs(dir);
+    children.retain(|path| {
+        !path.is_symlink()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !name.starts_with('.'))
+    });
+    children
 }
 
 fn frontmatter(pairs: &[(&str, String)]) -> String {
@@ -443,45 +445,6 @@ fn frontmatter(pairs: &[(&str, String)]) -> String {
 fn generated_footer() -> String {
     "\n---\n*Note générée par `aidp` — toute édition manuelle sera écrasée au prochain run.*\n"
         .to_string()
-}
-
-/// Quote a scalar only when YAML would otherwise mis-read it.
-fn yaml_str(s: &str) -> String {
-    let needs_quotes = s.is_empty()
-        || s.chars()
-            .next()
-            .map(|c| !c.is_ascii_alphanumeric())
-            .unwrap_or(true)
-        || s.contains(|c: char| {
-            matches!(
-                c,
-                ':' | '#'
-                    | '{'
-                    | '}'
-                    | '['
-                    | ']'
-                    | ','
-                    | '&'
-                    | '*'
-                    | '!'
-                    | '|'
-                    | '>'
-                    | '\''
-                    | '"'
-                    | '%'
-                    | '@'
-                    | '`'
-            )
-        })
-        || matches!(
-            s.to_ascii_lowercase().as_str(),
-            "true" | "false" | "null" | "yes" | "no" | "on" | "off"
-        );
-    if needs_quotes {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s.to_string()
-    }
 }
 
 fn yaml_list(items: &[String]) -> String {
@@ -557,107 +520,10 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(describe)?;
     }
-    std::fs::write(path, content).map_err(describe)?;
+    aidp_util::fs::write_atomic(path, content.as_bytes()).map_err(describe)?;
     Ok(true)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn yaml_scalars_are_quoted_only_when_needed() {
-        assert_eq!(yaml_str("PIXEL-1234"), "PIXEL-1234");
-        assert_eq!(yaml_str("dev-csharp"), "dev-csharp");
-        // A leading underscore starts no YAML construct, but `_no-ticket` next
-        // to `[a, b]` lists reads better quoted, and `off`/`no` are YAML booleans.
-        assert_eq!(yaml_str("_no-ticket"), "\"_no-ticket\"");
-        assert_eq!(yaml_str("off"), "\"off\"");
-        assert_eq!(yaml_str("a: b"), "\"a: b\"");
-    }
-
-    #[test]
-    fn tags_drop_characters_obsidian_cannot_parse() {
-        assert_eq!(tag_safe("dev-csharp"), "dev-csharp");
-        assert_eq!(tag_safe("aidp/repo/cheat alerts"), "aidp/repo/cheat-alerts");
-        assert_eq!(tag_safe("PIXEL+1234"), "PIXEL-1234");
-    }
-
-    // Stage folders repeat across runs, so a bare `[[plan]]` would be ambiguous:
-    // links must carry the full vault-relative path.
-    #[test]
-    fn links_are_vault_absolute_and_drop_the_md_extension() {
-        let vault = Path::new("/vault");
-        let note = Path::new("/vault/Pipelines/repo/PIXEL-1/run-x/plan/_plan.md");
-        assert_eq!(
-            link_or_text(vault, note, "plan"),
-            "[[Pipelines/repo/PIXEL-1/run-x/plan/_plan|plan]]"
-        );
-    }
-
-    #[test]
-    fn multiline_summaries_cannot_break_the_surrounding_markdown() {
-        assert_eq!(inline("a\nb | c"), "a b \\| c");
-    }
-
-    #[test]
-    fn write_if_changed_leaves_identical_files_untouched() {
-        let dir = std::env::temp_dir().join(format!("aidp-obs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("n.md");
-
-        assert_eq!(write_if_changed(&f, "one"), Ok(true));
-        let first = std::fs::metadata(&f).unwrap().modified().unwrap();
-        assert_eq!(write_if_changed(&f, "one"), Ok(false));
-        assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), first);
-
-        assert_eq!(write_if_changed(&f, "two"), Ok(true));
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "two");
-    }
-
-    #[test]
-    fn features_index_splits_active_from_superseded_with_a_replacement_link() {
-        let root = std::env::temp_dir().join(format!(
-            "aidp-obs-features-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let vault_root = root.join("vault");
-        let knowledge_dir = vault_root.join("Knowledge").join("repo");
-        let features_dir = crate::knowledge::features_dir(&knowledge_dir);
-        std::fs::create_dir_all(&features_dir).unwrap();
-
-        std::fs::write(
-            features_dir.join("plafond-de-retrait-v2.md"),
-            "---\nfeature: Plafond de retrait v2\nslug: plafond-de-retrait-v2\nstatus: active\n---\n\n# Plafond de retrait v2\n",
-        )
-        .unwrap();
-        std::fs::write(
-            features_dir.join("plafond-de-retrait.md"),
-            "---\nfeature: Plafond de retrait\nslug: plafond-de-retrait\nstatus: deprecated\nvalid_until: 2026-02-01\nsuperseded_by: plafond-de-retrait-v2\n---\n\n# Plafond de retrait\n",
-        )
-        .unwrap();
-
-        write_knowledge_features_note(&vault_root, &knowledge_dir, "repo", &SystemClock).unwrap();
-
-        let note = std::fs::read_to_string(vault::index_note(&features_dir)).unwrap();
-        assert!(note.contains("## Features actives"));
-        assert!(note.contains("## Historique — supersédées"));
-        assert!(note.contains("Remplacée par"));
-
-        // The active feature must not appear in the history table, and vice
-        // versa — cheaply checked by section-relative position.
-        let active_pos = note.find("## Features actives").unwrap();
-        let history_pos = note.find("## Historique").unwrap();
-        assert!(note[active_pos..history_pos].contains("Plafond de retrait v2"));
-        assert!(!note[active_pos..history_pos].contains("Plafond de retrait\n"));
-        assert!(note[history_pos..].contains("Plafond de retrait v2")); // as the replacement link
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+#[path = "../tests/unit/obsidian_core_tests.rs"]
+mod tests;

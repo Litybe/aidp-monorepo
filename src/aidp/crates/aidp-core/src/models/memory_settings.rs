@@ -1,4 +1,3 @@
-use crate::models::constants::settings_limits::SECONDS_PER_MINUTE;
 use crate::models::constants::settings_memory::{
     DEFAULT_BUSY_TIMEOUT_MS, DEFAULT_CODE_MAX_CHARS, DEFAULT_DEDUP_SIMILARITY, DEFAULT_HOOK_K,
     DEFAULT_HOOK_MAX_CHARS, DEFAULT_MARKDOWN_MAX_CHARS, DEFAULT_MARKDOWN_OVERLAP_CHARS,
@@ -11,6 +10,7 @@ use crate::settings::{
     ratio, BOUND_BUSY_MILLIS, BOUND_CACHE_BYTES, BOUND_CHARS, BOUND_COUNT, BOUND_DAYS,
     BOUND_FILE_BYTES, BOUND_KEEP_MINUTES, BOUND_SIZE_OR_ZERO,
 };
+use aidp_util::time::SECONDS_PER_MINUTE;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

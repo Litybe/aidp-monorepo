@@ -457,3 +457,49 @@ fn absent_policy_and_description_leave_goal_block_byte_identical() {
         "the Goal block is no longer byte-identical to the pre-policy rendering:\n{prompt}"
     );
 }
+
+#[test]
+fn the_resolution_block_uses_the_configured_note_limit() {
+    let dir = knowledge_tmp("limit");
+    write_feature_note(&dir, "limite-depot", "Limite depot", "2026-01-01");
+    let state = run_state_with_knowledge(&dir, "Limite depot");
+    let block = feature_resolution_block(&state, 10);
+    assert!(block.contains("oversized"), "{block}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_note_citing_missing_files_names_them_and_counts_no_day() {
+    let dir = knowledge_tmp("missing");
+    write_feature_note(&dir, "limite-depot", "Limite depot", "2026-01-01");
+    let stale = vec![crate::knowledge_stale::StaleNote {
+        slug: "limite-depot".into(),
+        path: crate::knowledge::features_dir(&dir).join("limite-depot.md"),
+        updated: None,
+        newest_change: None,
+        days_behind: 0,
+        missing_files: vec!["src/Gone.cs".into()],
+    }];
+    std::fs::write(
+        crate::knowledge_stale::cache_path(&dir),
+        serde_json::to_string(&stale).unwrap(),
+    )
+    .unwrap();
+    let state = run_state_with_knowledge(&dir, "Limite depot");
+    let block = feature_resolution_block(&state, crate::knowledge::DEFAULT_MAX_NOTE_BYTES);
+    assert!(block.contains("src/Gone.cs"), "{block}");
+    assert!(!block.contains("precede 0 jours"), "{block}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_reply_fields_name_every_envelope_status() {
+    let status_line = super::REPLY_FIELDS.lines().next().unwrap();
+    let known: Vec<String> = crate::models::enums::envelope_status::EnvelopeStatus::ALL
+        .iter()
+        .filter(|status| **status != crate::models::enums::envelope_status::EnvelopeStatus::Unknown)
+        .map(|status| format!("`{}`", status.as_str()))
+        .collect();
+    assert!(known.iter().all(|label| status_line.contains(label)));
+    assert_eq!(status_line.matches('`').count(), 2 * (known.len() + 1));
+}

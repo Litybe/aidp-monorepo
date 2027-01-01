@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Builds a command that never opens a console window on Windows.
 pub fn command(program: &str) -> Command {
     let mut c = Command::new(program);
@@ -11,7 +14,6 @@ pub fn command(program: &str) -> Command {
 #[cfg(windows)]
 pub fn no_window(c: &mut Command) {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     c.creation_flags(CREATE_NO_WINDOW);
 }
 
@@ -20,7 +22,6 @@ pub fn no_window(c: &mut Command) {
 #[cfg(windows)]
 pub fn suspended(c: &mut Command) {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
     c.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
 }
@@ -45,8 +46,24 @@ pub fn exe_name(base: &str) -> String {
 /// Program name of a build tool: `npm` is `npm.cmd` on Windows.
 pub fn tool(name: &str) -> String {
     if cfg!(windows) {
-        crate::spec::windows_program(name)
+        windows_program(name)
     } else {
         name.to_string()
     }
+}
+
+/// On Windows `npm` & co are `.cmd` shims that `CreateProcess` cannot find
+/// without the extension; resolve them explicitly instead of using `cmd /C`.
+pub fn windows_program(prog: &str) -> String {
+    const SHIMS: [&str; 4] = ["npm", "npx", "pnpm", "yarn"];
+    if SHIMS.iter().any(|s| s.eq_ignore_ascii_case(prog)) {
+        format!("{prog}.cmd")
+    } else {
+        prog.to_string()
+    }
+}
+
+/// A path as two spellings of one Windows file compare: backslashes, lower case.
+pub(crate) fn norm(p: &str) -> String {
+    p.replace('/', "\\").to_lowercase()
 }

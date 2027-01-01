@@ -1,33 +1,49 @@
 //! One git worktree per ticket at `<root>/<repo>/<KEY>/.worktree` ([`worktrees_root`]), on `feat/<KEY>`.
 //! Every git call goes through [`ProcessRunner`] so tests can script it.
 
-use aidp_util::names::AIDP_DIR;
-use aidp_util::programs::GIT_PROGRAM;
+use aidp_core::models::constants::git::{
+    ADD, CHECKOUT, CHECK_REF_FORMAT, COUNT_FLAG, DELETE_FORCE_FLAG, DETACH_FLAG, FETCH,
+    FF_ONLY_FLAG, FORCE_FLAG, FOR_EACH_REF, HEAD_REF, IS_ANCESTOR_FLAG, IS_INSIDE_WORK_TREE_FLAG,
+    LIST, LOCAL_REF_PREFIX, LS_FILES, MERGE, MERGE_BASE, MESSAGE_FLAG, NO_TRACK_FLAG,
+    NO_VERIFY_FLAG, ORIGIN_HEAD_FULL_REF, ORIGIN_REF_PREFIX, ORIGIN_REMOTE, PATH_SEPARATOR_ARG,
+    PORCELAIN_FLAG, PRUNE, PRUNE_FLAG, QUIET_FLAG, REV_LIST, REV_PARSE, SHOW_REF,
+    SHOW_TOPLEVEL_FLAG, STATUS, SYMBOLIC_REF, TRACK_FLAG, UPDATE_REF, VERIFY_FLAG, WORKTREE,
+    WORKTREE_LINE_PREFIX,
+};
+use aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX;
+use aidp_tickets::config::WORKTREE_COPY_AIDP_JSON;
+use aidp_tickets::plan::SKIP_BRANCH_CHECKED_OUT_ELSEWHERE;
+use aidp_util::names::{AIDP_DIR, GIT_DIR};
+use aidp_util::paths::SLASH;
+use aidp_util::sync::lock;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::git_retry::checked_retrying;
 use aidp_core::safe_name;
+use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_core::vault::worktrees_root;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM as PROGRAM_GIT;
 
-pub use crate::models::constants::git_lock::{LOCK_ATTEMPTS, LOCK_RETRY_DELAY};
-use crate::models::constants::git_lock::{LOCK_FILE_MARKER, LOCK_HELD_MARKERS};
-use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
-pub use crate::models::enums::WorkspaceKind;
+use crate::models::ensure_request::EnsureRequest;
+use crate::models::enums::dirty_reason::DirtyReason;
 use crate::models::git_branches_response::GitBranchesResponse;
-use crate::models::worktree_create_request::WorktreeCreateRequest;
-use crate::models::worktree_create_response::WorktreeCreateResponse;
-pub use crate::models::Workspace;
-use crate::models::WorkspaceRequest;
-pub use crate::paths::normalize_path;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::workspace::Workspace;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_base::models::worktree_create_request::WorktreeCreateRequest;
+use aidp_gateway_base::models::worktree_create_response::WorktreeCreateResponse;
+use aidp_gateway_base::paths::normalize_path;
 
 /// Directory name of a ticket's worktree under its ticket folder.
-pub const WORKTREE_DIR: &str = ".worktree";
+pub const WORKTREE_DIR: &str = PR_WORKTREE_DIR;
 /// Namespace of the refs that keep work saved before a worktree is deleted.
 pub const WIP_REF_PREFIX: &str = "refs/aidp-wip/";
-/// Prefix of the branch every ticket works on.
-pub const BRANCH_PREFIX: &str = "feat/";
 /// Prefix of the branch every scratch worktree works on.
 pub const SCRATCH_BRANCH_PREFIX: &str = "scratch/";
 /// Prefix of a scratch worktree's folder and of its WIP ref key.
@@ -37,20 +53,8 @@ pub const REMOVE_ATTEMPTS: u32 = 6;
 /// Pause after the first failed delete attempt; the pause after attempt `n` is `n` times this.
 pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(3);
 
-const AIDP_JSON_FILES: &str = ".aidp/*.json";
 const KEY_FIELD: &str = "key";
-const GIT_DIR_FLAG: &str = "-C";
-const WORKTREE_LIST_FIELD: &str = "worktree ";
-const HEAD_FIELD: &str = "HEAD ";
-const BRANCH_FIELD: &str = "branch ";
-const DETACHED_FIELD: &str = "detached";
-const LOCKED_FIELD: &str = "locked";
-const PRUNABLE_FIELD: &str = "prunable";
-const HEADS_REF_PREFIX: &str = "refs/heads/";
 const BRANCH_DIR_COLLISION: &str = "worktree directory already holds another branch";
-const REMOTES_ORIGIN_PREFIX: &str = "refs/remotes/origin/";
-const ORIGIN_REMOTE: &str = "origin";
-const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const MASTER_BRANCH: &str = "master";
 const MAIN_BRANCH: &str = "main";
 const IGNORED_STATUS_PREFIX: &str = "!!";
@@ -58,67 +62,12 @@ const WIP_COMMIT_PREFIX: &str = "wip(";
 const WIP_COMMIT_SUFFIX: &str = "): sauvegarde avant suppression";
 const WIP_SHA_LEN: usize = 12;
 const WILDCARD: char = '*';
-const BRANCH_ELSEWHERE_SLUG: &str = "branch-checked-out-elsewhere";
-const GIT_SLUG: &str = "git";
-const IO_SLUG: &str = "io";
-const INVALID_KEY_SLUG: &str = "invalid-key";
-const NO_DEFAULT_BRANCH_MESSAGE: &str = "no default branch found on origin";
-const SLASH_STR: &str = "/";
-const SLASH: char = '/';
-const GIT_WORKTREE: &str = "worktree";
-const GIT_LIST: &str = "list";
-const GIT_STATUS: &str = "status";
-const GIT_FETCH: &str = "fetch";
-const GIT_ADD: &str = "add";
-const GIT_COMMIT: &str = "commit";
-const GIT_REV_PARSE: &str = "rev-parse";
-const GIT_MERGE_BASE: &str = "merge-base";
-const GIT_UPDATE_REF: &str = "update-ref";
-const GIT_REMOVE: &str = "remove";
+pub(crate) const NO_DEFAULT_BRANCH_MESSAGE: &str = "no default branch found on origin";
 const GIT_BRANCH: &str = "branch";
-const GIT_PRUNE: &str = "prune";
-const GIT_MERGE: &str = "merge";
-const GIT_CHECKOUT: &str = "checkout";
-const GIT_REV_LIST: &str = "rev-list";
-const GIT_SHOW_REF: &str = "show-ref";
-const GIT_SYMBOLIC_REF: &str = "symbolic-ref";
-const GIT_LS_FILES: &str = "ls-files";
-const FLAG_PORCELAIN: &str = "--porcelain";
-const FLAG_ALL: &str = "-A";
-const FLAG_NO_VERIFY: &str = "--no-verify";
-const FLAG_MESSAGE: &str = "-m";
-const FLAG_FORCE: &str = "--force";
-const FLAG_DELETE_FORCE: &str = "-D";
 const FLAG_DELETE_SAFE: &str = "-d";
-const FLAG_PRUNE_REMOTE: &str = "--prune";
 const FLAG_NEW_BRANCH: &str = "-b";
-const FLAG_NO_TRACK: &str = "--no-track";
-const FLAG_TRACK: &str = "--track";
-const FLAG_FF_ONLY: &str = "--ff-only";
-const FLAG_DETACH: &str = "--detach";
-const FLAG_COUNT: &str = "--count";
-const FLAG_IS_ANCESTOR: &str = "--is-ancestor";
 const NO_COMMIT_COUNT: &str = "0";
-const FLAG_VERIFY: &str = "--verify";
-const FLAG_QUIET: &str = "--quiet";
-const FLAG_NUL_SEPARATED: &str = "-z";
-const FLAG_END_OF_OPTIONS: &str = "--";
-const REV_HEAD: &str = "HEAD";
-const FLAG_ABBREV_REF: &str = "--abbrev-ref";
-const GIT_DIR_ENTRY: &str = ".git";
-const FLAG_SHOW_TOPLEVEL: &str = "--show-toplevel";
-const GIT_FOR_EACH_REF: &str = "for-each-ref";
-const GIT_CHECK_REF_FORMAT: &str = "check-ref-format";
-const FLAG_BRANCH: &str = "--branch";
-const FLAG_IS_INSIDE_WORK_TREE: &str = "--is-inside-work-tree";
-const FLAG_REFNAME_SHORT: &str = "--format=%(refname:short)";
-const FLAG_REF_WITH_TRACK: &str = "--format=%(refname:short)\t%(objectname)\t%(upstream:track)";
-const UPSTREAM_GONE_MARKER: &str = "[gone]";
-const REASON_LOCAL_CHANGES: &str = "local changes";
-const REASON_COMMITS_AHEAD: &str = "commits ahead of origin";
-const REASON_UNPUSHED_COMMITS: &str = "unpushed commits";
-const TAB_CHAR: char = '\t';
-pub const BRANCH_WORKTREES_DIR: &str = "worktrees";
+use aidp_util::names::WORKTREES_DIR as BRANCH_WORKTREES_DIR;
 
 /// One entry of `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,12 +87,6 @@ pub struct Ensured {
     pub reused: bool,
 }
 
-/// Outcome of [`remove`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Removed {
-    pub salvaged_ref: Option<String>,
-}
-
 /// Why a worktree could not be prepared.
 #[derive(Debug, thiserror::Error)]
 pub enum EnsureError {
@@ -161,11 +104,23 @@ impl EnsureError {
     /// Stable machine-read value for the error.
     pub fn slug(&self) -> &'static str {
         match self {
-            Self::BranchCheckedOutElsewhere { .. } => BRANCH_ELSEWHERE_SLUG,
-            Self::Git(_) => GIT_SLUG,
-            Self::InvalidKey(_) => INVALID_KEY_SLUG,
-            Self::Io(_) => IO_SLUG,
+            Self::BranchCheckedOutElsewhere { .. } => SKIP_BRANCH_CHECKED_OUT_ELSEWHERE,
+            Self::Git(_) => "git",
+            Self::InvalidKey(_) => "invalid-key",
+            Self::Io(_) => "io",
         }
+    }
+}
+
+impl From<EnsureError> for ApiError {
+    fn from(error: EnsureError) -> Self {
+        let status = match error {
+            EnsureError::BranchCheckedOutElsewhere { .. } => ApiStatus::Conflict,
+            EnsureError::InvalidKey(_) => ApiStatus::BadRequest,
+            EnsureError::Git(_) => ApiStatus::Upstream,
+            EnsureError::Io(_) => ApiStatus::Io,
+        };
+        ApiError::new(status, error)
     }
 }
 
@@ -178,20 +133,14 @@ pub enum RemoveError {
     InvalidKey(String),
     #[error("{} is not a git worktree and holds other files: left in place", path.display())]
     Stale { path: PathBuf },
-    #[error("worktree {} has unsaved work ({detail}): left in place", path.display())]
-    Dirty { path: PathBuf, detail: String },
+    #[error("worktree {} has unsaved work ({reason}): left in place", path.display())]
+    Dirty { path: PathBuf, reason: DirtyReason },
     #[error("worktree {} still in use after {attempts} attempts: {detail}", path.display())]
     Locked {
         path: PathBuf,
         attempts: u32,
         detail: String,
     },
-}
-
-struct GitOutput {
-    success: bool,
-    stdout: String,
-    stderr: String,
 }
 
 /// Path of a ticket's worktree. The key must already satisfy [`safe_name::check`].
@@ -215,7 +164,7 @@ pub fn pr_worktree_path(vault: &Path, repo: &str, number: u64) -> PathBuf {
     worktrees_root(vault)
         .join(repo)
         .join(format!("{PR_WORKTREE_DIR_PREFIX}{number}"))
-        .join(PR_WORKTREE_DIR)
+        .join(WORKTREE_DIR)
 }
 
 /// A session workspace request for an existing directory.
@@ -241,7 +190,7 @@ pub fn ticket_path_request(
 
 /// Branch a ticket works on.
 pub fn branch_for(key: &str) -> String {
-    format!("{BRANCH_PREFIX}{key}")
+    format!("{FEATURE_BRANCH_PREFIX}{key}")
 }
 
 /// Parse `git worktree list --porcelain`.
@@ -249,7 +198,7 @@ pub fn parse_worktree_list(porcelain: &str) -> Vec<WorktreeEntry> {
     let mut entries = Vec::new();
     let mut current: Option<WorktreeEntry> = None;
     for line in porcelain.lines() {
-        if let Some(path) = line.strip_prefix(WORKTREE_LIST_FIELD) {
+        if let Some(path) = line.strip_prefix(WORKTREE_LINE_PREFIX) {
             entries.extend(current.take());
             current = Some(WorktreeEntry {
                 path: PathBuf::from(path.trim()),
@@ -264,21 +213,21 @@ pub fn parse_worktree_list(porcelain: &str) -> Vec<WorktreeEntry> {
         let Some(entry) = current.as_mut() else {
             continue;
         };
-        if let Some(head) = line.strip_prefix(HEAD_FIELD) {
+        if let Some(head) = line.strip_prefix("HEAD ") {
             entry.head = head.trim().to_string();
-        } else if let Some(branch) = line.strip_prefix(BRANCH_FIELD) {
+        } else if let Some(branch) = line.strip_prefix("branch ") {
             let branch = branch.trim();
             entry.branch = Some(
                 branch
-                    .strip_prefix(HEADS_REF_PREFIX)
+                    .strip_prefix(LOCAL_REF_PREFIX)
                     .unwrap_or(branch)
                     .to_string(),
             );
-        } else if line.starts_with(DETACHED_FIELD) {
+        } else if line.starts_with("detached") {
             entry.detached = true;
-        } else if line.starts_with(LOCKED_FIELD) {
+        } else if line.starts_with("locked") {
             entry.locked = true;
-        } else if line.starts_with(PRUNABLE_FIELD) {
+        } else if line.starts_with("prunable") {
             entry.prunable = true;
         }
     }
@@ -311,7 +260,7 @@ pub fn default_branch(
 ) -> Option<String> {
     let from_head = origin_head_ref
         .map(|reference| reference.trim())
-        .and_then(|reference| reference.strip_prefix(REMOTES_ORIGIN_PREFIX))
+        .and_then(|reference| reference.strip_prefix(ORIGIN_REF_PREFIX))
         .filter(|name| !name.is_empty())
         .map(str::to_string);
     from_head
@@ -319,36 +268,21 @@ pub fn default_branch(
         .or_else(|| has_main.then(|| MAIN_BRANCH.to_string()))
 }
 
-fn git(runner: &dyn ProcessRunner, dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
-    let spec = ProcessSpec::new(GIT_PROGRAM)
-        .arg(GIT_DIR_FLAG)
-        .arg(dir.to_string_lossy().to_string())
-        .args(args.iter().copied());
-    let output = runner.output(&spec).map_err(|error| error.to_string())?;
-    Ok(GitOutput {
-        success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-    })
-}
-
-fn git_checked(runner: &dyn ProcessRunner, dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
-    let output = git(runner, dir, args)?;
-    if output.success {
-        Ok(output)
-    } else {
-        Err(format!("{}: {}", args.join(" "), output.stderr.trim()))
-    }
+/// Stdout of one git run in `dir`; the error names the arguments and keeps git's stderr.
+fn git_checked(runner: &dyn ProcessRunner, dir: &Path, args: &[&str]) -> Result<String, String> {
+    ToolClient::git(runner, dir)
+        .raw(args)
+        .map_err(|error| match error {
+            ToolError::Failed { stderr, .. } => format!("{}: {stderr}", args.join(" ")),
+            not_started => not_started.detail(),
+        })
 }
 
 /// True when `path` is itself the root of a git worktree, not a folder nested in another repository.
 pub fn is_worktree_root(runner: &dyn ProcessRunner, path: &Path) -> bool {
-    git(runner, path, &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL])
-        .ok()
-        .filter(|output| output.success)
-        .is_some_and(|output| {
-            normalize_path(Path::new(output.stdout.trim())) == normalize_path(path)
-        })
+    ToolClient::git(runner, path)
+        .raw(&[REV_PARSE, SHOW_TOPLEVEL_FLAG])
+        .is_ok_and(|top| normalize_path(Path::new(top.trim())) == normalize_path(path))
 }
 
 /// `git_checked` run in a worktree; refuses when git would walk up to another repository.
@@ -356,7 +290,7 @@ fn git_in_worktree(
     runner: &dyn ProcessRunner,
     path: &Path,
     args: &[&str],
-) -> Result<GitOutput, String> {
+) -> Result<String, String> {
     if !is_worktree_root(runner, path) {
         return Err(format!("{} is not a git worktree", path.display()));
     }
@@ -365,14 +299,6 @@ fn git_in_worktree(
 
 const GIT_ERROR_MAX_CHARS: usize = 2000;
 
-/// True when git's error says a `*.lock` file is held by another git process.
-pub fn is_lock_contention(stderr: &str) -> bool {
-    stderr.contains(LOCK_FILE_MARKER)
-        && LOCK_HELD_MARKERS
-            .iter()
-            .any(|marker| stderr.contains(marker))
-}
-
 /// `git_checked`, retried a bounded number of times while git reports a held lock.
 /// The error keeps git's own message (stderr), truncated.
 fn git_checked_retrying(
@@ -380,26 +306,19 @@ fn git_checked_retrying(
     sleeper: &dyn Fn(Duration),
     dir: &Path,
     args: &[&str],
-) -> Result<GitOutput, String> {
-    let mut attempt = 1;
-    loop {
-        let output = git(runner, dir, args)?;
-        if output.success {
-            return Ok(output);
-        }
-        if attempt < LOCK_ATTEMPTS && is_lock_contention(&output.stderr) {
-            sleeper(LOCK_RETRY_DELAY * attempt);
-            attempt += 1;
-            continue;
-        }
-        let detail: String = output
-            .stderr
-            .trim()
-            .chars()
-            .take(GIT_ERROR_MAX_CHARS)
-            .collect();
-        return Err(format!("{}: {detail}", args.join(" ")));
-    }
+) -> Result<(), String> {
+    let spec = ProcessSpec::new(PROGRAM_GIT)
+        .cwd(dir)
+        .args(args.iter().copied());
+    checked_retrying(runner, sleeper, &spec)
+        .map(drop)
+        .map_err(|error| match error {
+            ToolError::Failed { stderr, .. } => {
+                let detail: String = stderr.chars().take(GIT_ERROR_MAX_CHARS).collect();
+                format!("{}: {detail}", args.join(" "))
+            }
+            not_started => not_started.detail(),
+        })
 }
 
 /// The lock that serializes the `git worktree add` calls of one project (concurrent adds contend
@@ -408,59 +327,92 @@ fn project_lock(project: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     static LOCKS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
     > = std::sync::OnceLock::new();
-    let mut locks = LOCKS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut locks = lock(LOCKS.get_or_init(Default::default));
     locks.entry(normalize_path(project)).or_default().clone()
 }
 
 /// The branch checked out at `dir`, or `None` when it cannot be read or HEAD is detached.
-fn current_branch(runner: &dyn ProcessRunner, dir: &Path) -> Option<String> {
-    let output = git(runner, dir, &[GIT_REV_PARSE, FLAG_ABBREV_REF, REV_HEAD]).ok()?;
-    let branch = output.stdout.trim();
-    (output.success && !branch.is_empty() && branch != REV_HEAD).then(|| branch.to_string())
+pub fn current_branch(runner: &dyn ProcessRunner, dir: &Path) -> Option<String> {
+    aidp_core::git::current_branch(&ToolClient::git(runner, dir))
+        .ok()
+        .flatten()
 }
 
 fn ref_exists(runner: &dyn ProcessRunner, project: &Path, reference: &str) -> bool {
-    git(
-        runner,
-        project,
-        &[GIT_SHOW_REF, FLAG_VERIFY, FLAG_QUIET, reference],
-    )
-    .map(|output| output.success)
-    .unwrap_or(false)
+    ToolClient::git(runner, project).succeeds(&[SHOW_REF, VERIFY_FLAG, QUIET_FLAG, reference])
 }
 
 fn resolve_base(runner: &dyn ProcessRunner, project: &Path) -> Result<String, String> {
-    let origin_head = git(
-        runner,
-        project,
-        &[GIT_SYMBOLIC_REF, FLAG_QUIET, ORIGIN_HEAD_REF],
-    )
-    .ok()
-    .filter(|output| output.success)
-    .map(|output| output.stdout);
+    let origin_head = ToolClient::git(runner, project)
+        .raw(&[SYMBOLIC_REF, QUIET_FLAG, ORIGIN_HEAD_FULL_REF])
+        .ok();
     default_branch(origin_head.as_deref(), false, false)
         .or_else(|| {
-            let master = format!("{REMOTES_ORIGIN_PREFIX}{MASTER_BRANCH}");
+            let master = format!("{ORIGIN_REF_PREFIX}{MASTER_BRANCH}");
             default_branch(None, ref_exists(runner, project, &master), false)
         })
         .or_else(|| {
-            let main = format!("{REMOTES_ORIGIN_PREFIX}{MAIN_BRANCH}");
+            let main = format!("{ORIGIN_REF_PREFIX}{MAIN_BRANCH}");
             default_branch(None, false, ref_exists(runner, project, &main))
         })
         .map(|name| format!("{ORIGIN_REMOTE}/{name}"))
         .ok_or_else(|| NO_DEFAULT_BRANCH_MESSAGE.to_string())
 }
 
-/// Every worktree of the project, as git reports them.
+/// The registered worktrees of `project`, none (with a warning) when git cannot list them.
 fn all_entries(runner: &dyn ProcessRunner, project: &Path) -> Vec<WorktreeEntry> {
-    git(runner, project, &[GIT_WORKTREE, GIT_LIST, FLAG_PORCELAIN])
-        .ok()
-        .filter(|output| output.success)
-        .map(|output| parse_worktree_list(&output.stdout))
-        .unwrap_or_default()
+    try_entries(runner, project).unwrap_or_else(|error| {
+        tracing::warn!(project = %project.display(), %error, "worktrees not listed");
+        Vec::new()
+    })
+}
+
+fn try_entries(runner: &dyn ProcessRunner, project: &Path) -> Result<Vec<WorktreeEntry>, String> {
+    git_checked(runner, project, &[WORKTREE, LIST, PORCELAIN_FLAG])
+        .map(|listing| parse_worktree_list(&listing))
+}
+
+/// Runs a fetch whose failure leaves the caller on what it already has; true when it succeeded.
+fn fetch(runner: &dyn ProcessRunner, project: &Path, args: &[&str]) -> bool {
+    git_checked(runner, project, args)
+        .map_err(|error| tracing::warn!(project = %project.display(), %error, "git fetch failed"))
+        .is_ok()
+}
+
+/// Whether git still backs this registration with a directory.
+fn is_live(entry: &WorktreeEntry) -> bool {
+    !entry.prunable && entry.path.is_dir()
+}
+
+/// The registration of `path` when it is live. A dead one is pruned, so the path can be added again.
+fn live_entry(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    entries: &mut Vec<WorktreeEntry>,
+    path: &Path,
+) -> Option<WorktreeEntry> {
+    let wanted = normalize_path(path);
+    let entry = entries
+        .iter()
+        .find(|entry| normalize_path(&entry.path) == wanted)?;
+    if is_live(entry) {
+        return Some(entry.clone());
+    }
+    prune_worktrees(runner, project);
+    *entries = all_entries(runner, project);
+    None
+}
+
+/// Whether `branch` belongs to ticket `key`: its last `/` segment is the key.
+fn is_ticket_branch(branch: &str, key: &str) -> bool {
+    branch.rsplit(SLASH).next() == Some(key)
+}
+
+fn collision(path: &Path, held: &str) -> EnsureError {
+    EnsureError::Git(format!(
+        "{BRANCH_DIR_COLLISION}: {} ({held})",
+        path.display()
+    ))
 }
 
 /// The project's worktrees that live under [`worktrees_root`].
@@ -468,18 +420,32 @@ pub fn list(runner: &dyn ProcessRunner, project: &Path, vault: &Path) -> Vec<Wor
     under_pipelines(&all_entries(runner, project), vault)
 }
 
+/// Whether the worktree at `path` exists, and its [`modified_count`]; 0 when it does not.
+pub fn state_of(runner: &dyn ProcessRunner, path: &Path) -> (bool, usize) {
+    let exists = path.exists();
+    let modified = if exists {
+        modified_count(runner, path)
+    } else {
+        0
+    };
+    (exists, modified)
+}
+
 /// Number of changed or untracked, non-ignored paths in a worktree.
 pub fn modified_count(runner: &dyn ProcessRunner, path: &Path) -> usize {
-    git_in_worktree(runner, path, &[GIT_STATUS, FLAG_PORCELAIN])
-        .ok()
-        .map(|output| {
-            output
-                .stdout
-                .lines()
-                .filter(|line| !line.trim().is_empty() && !line.starts_with(IGNORED_STATUS_PREFIX))
-                .count()
-        })
-        .unwrap_or(0)
+    try_modified_count(runner, path).unwrap_or_else(|error| {
+        tracing::warn!(path = %path.display(), %error, "worktree status not read");
+        0
+    })
+}
+
+fn try_modified_count(runner: &dyn ProcessRunner, path: &Path) -> Result<usize, String> {
+    git_in_worktree(runner, path, &[STATUS, PORCELAIN_FLAG]).map(|status| {
+        status
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with(IGNORED_STATUS_PREFIX))
+            .count()
+    })
 }
 
 fn worktree_workspace(path: PathBuf, branch: String) -> Workspace {
@@ -507,27 +473,13 @@ pub fn ensure(
     ensure_with_sleeper(runner, &std::thread::sleep, project, vault, repo, key, copy)
 }
 
-/// [`ensure`] for a ticket that starts from `base` (a branch of `origin`) instead of the default branch.
+/// [`ensure`] for a ticket that starts from its `base` instead of the default branch.
 /// The base only matters while the ticket branch exists neither locally nor on `origin`.
 pub fn ensure_based(
     runner: &dyn ProcessRunner,
-    project: &Path,
-    vault: &Path,
-    repo: &str,
-    key: &str,
-    copy: &[String],
-    base: Option<&str>,
+    request: &EnsureRequest<'_>,
 ) -> Result<Ensured, EnsureError> {
-    ensure_with_sleeper_based(
-        runner,
-        &std::thread::sleep,
-        project,
-        vault,
-        repo,
-        key,
-        copy,
-        base,
-    )
+    ensure_with_sleeper_based(runner, &std::thread::sleep, request)
 }
 
 /// The worktree of `key` when its directory already holds the ticket branch: one git spawn, no
@@ -541,12 +493,25 @@ pub fn reuse_existing(
     safe_name::check(KEY_FIELD, key).ok()?;
     let path = worktree_path(vault, repo, key);
     let branch = branch_for(key);
-    (path.join(GIT_DIR_ENTRY).exists()
+    (path.join(GIT_DIR).exists()
         && current_branch(runner, &path).as_deref() == Some(branch.as_str()))
     .then(|| Ensured {
         workspace: worktree_workspace(path, branch),
         reused: true,
     })
+}
+
+/// Copies the missing local files and hydrates Unity: what follows `git worktree add`.
+/// Safe to run again, so a reuse finishes a preparation that was interrupted.
+pub fn complete_preparation(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    worktree: &Path,
+    copy: &[String],
+) -> Result<(), EnsureError> {
+    copy_local_files(runner, project, worktree, copy)?;
+    try_hydrate_unity_worktree(runner, project, worktree);
+    Ok(())
 }
 
 /// [`ensure`] with the pause between lock retries supplied by the caller.
@@ -559,61 +524,67 @@ pub fn ensure_with_sleeper(
     key: &str,
     copy: &[String],
 ) -> Result<Ensured, EnsureError> {
-    ensure_with_sleeper_based(runner, sleeper, project, vault, repo, key, copy, None)
+    let request = EnsureRequest {
+        project,
+        vault,
+        repo,
+        key,
+        copy,
+        base: None,
+    };
+    ensure_with_sleeper_based(runner, sleeper, &request)
 }
 
 /// [`ensure_based`] with the pause between lock retries supplied by the caller.
-#[allow(clippy::too_many_arguments)]
 pub fn ensure_with_sleeper_based(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
-    project: &Path,
-    vault: &Path,
-    repo: &str,
-    key: &str,
-    copy: &[String],
-    base: Option<&str>,
+    request: &EnsureRequest<'_>,
 ) -> Result<Ensured, EnsureError> {
+    let &EnsureRequest { project, key, .. } = request;
     safe_name::check(KEY_FIELD, key).map_err(|error| EnsureError::InvalidKey(error.to_string()))?;
     // The fetch is outside the lock: it can be slow and does not touch the worktree being added.
     let fetch_started = std::time::Instant::now();
-    let _ = git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]);
+    fetch(runner, project, &[FETCH, ORIGIN_REMOTE]);
     tracing::info!(
         key,
         elapsed_ms = fetch_started.elapsed().as_millis() as u64,
         "worktree: git fetch"
     );
-    let lock = project_lock(project);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    ensure_locked(runner, sleeper, project, vault, repo, key, copy, base)
+    let project_mutex = project_lock(project);
+    let _guard = lock(&project_mutex);
+    ensure_locked(runner, sleeper, request)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_locked(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
-    project: &Path,
-    vault: &Path,
-    repo: &str,
-    key: &str,
-    copy: &[String],
-    base: Option<&str>,
+    request: &EnsureRequest<'_>,
 ) -> Result<Ensured, EnsureError> {
+    let &EnsureRequest {
+        project,
+        vault,
+        repo,
+        key,
+        copy,
+        base,
+    } = request;
     let path = worktree_path(vault, repo, key);
     let branch = branch_for(key);
-    let entries = all_entries(runner, project);
-    let wanted = normalize_path(&path);
-    if entries
-        .iter()
-        .any(|entry| normalize_path(&entry.path) == wanted)
-    {
+    let mut entries = all_entries(runner, project);
+    if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
+        let held = entry.branch.unwrap_or(branch);
+        if !is_ticket_branch(&held, key) {
+            return Err(collision(&path, &held));
+        }
+        complete_preparation(runner, project, &path, copy)?;
         return Ok(Ensured {
-            workspace: worktree_workspace(path, branch),
+            workspace: worktree_workspace(path, held),
             reused: true,
         });
     }
     // A host running the flow's external steps prepares its own checkout at the ticket path.
-    if path.join(GIT_DIR_ENTRY).exists()
+    if path.join(GIT_DIR).exists()
         && current_branch(runner, &path).as_deref() == Some(branch.as_str())
     {
         return Ok(Ensured {
@@ -633,19 +604,19 @@ fn ensure_locked(
         std::fs::create_dir_all(parent)?;
     }
     let path_arg = path.to_string_lossy().to_string();
-    if ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{branch}")) {
+    if ref_exists(runner, project, &format!("{LOCAL_REF_PREFIX}{branch}")) {
         git_checked_retrying(
             runner,
             sleeper,
             project,
-            &[GIT_WORKTREE, GIT_ADD, &path_arg, &branch],
+            &[WORKTREE, ADD, &path_arg, &branch],
         )
     } else {
         // The dev flow's cleanup deletes the local branch: a later flow resumes what it pushed.
-        let base = if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{branch}")) {
+        let base = if ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{branch}")) {
             format!("{ORIGIN_REMOTE}/{branch}")
         } else if let Some(own) = base.map(str::trim).filter(|own| !own.is_empty()) {
-            let own_ref = format!("{REMOTES_ORIGIN_PREFIX}{own}");
+            let own_ref = format!("{ORIGIN_REF_PREFIX}{own}");
             if !ref_exists(runner, project, &own_ref) {
                 return Err(EnsureError::Git(format!(
                     "base branch `{own}` of {key} is not on origin"
@@ -659,19 +630,11 @@ fn ensure_locked(
             runner,
             sleeper,
             project,
-            &[
-                GIT_WORKTREE,
-                GIT_ADD,
-                FLAG_NEW_BRANCH,
-                &branch,
-                &path_arg,
-                &base,
-            ],
+            &[WORKTREE, ADD, FLAG_NEW_BRANCH, &branch, &path_arg, &base],
         )
     }
     .map_err(EnsureError::Git)?;
-    copy_local_files(runner, project, &path, copy)?;
-    try_hydrate_unity_worktree(runner, project, &path);
+    complete_preparation(runner, project, &path, copy)?;
     Ok(Ensured {
         workspace: worktree_workspace(path, branch),
         reused: false,
@@ -706,13 +669,13 @@ fn refresh_pr_worktree(
                 path: holder.path.clone(),
             });
         }
-        let local = format!("{HEADS_REF_PREFIX}{branch}");
+        let local = format!("{LOCAL_REF_PREFIX}{branch}");
         let has_local = ref_exists(runner, path, &local);
         let reachable = |reference: &str| {
             git_in_worktree(
                 runner,
                 path,
-                &[GIT_MERGE_BASE, FLAG_IS_ANCESTOR, REV_HEAD, reference],
+                &[MERGE_BASE, IS_ANCESTOR_FLAG, HEAD_REF, reference],
             )
             .is_ok()
         };
@@ -720,11 +683,11 @@ fn refresh_pr_worktree(
             return Ok(());
         }
         let checkout: &[&str] = if has_local {
-            &[GIT_CHECKOUT, branch]
+            &[CHECKOUT, branch]
         } else {
             &[
-                GIT_CHECKOUT,
-                FLAG_TRACK,
+                CHECKOUT,
+                TRACK_FLAG,
                 FLAG_NEW_BRANCH,
                 branch,
                 &remote_branch,
@@ -732,7 +695,7 @@ fn refresh_pr_worktree(
         };
         git_in_worktree(runner, path, checkout).map_err(EnsureError::Git)?;
     }
-    let _ = git_in_worktree(runner, path, &[GIT_MERGE, FLAG_FF_ONLY, &remote_branch]);
+    let _ = git_in_worktree(runner, path, &[MERGE, FF_ONLY_FLAG, &remote_branch]);
     Ok(())
 }
 
@@ -747,15 +710,18 @@ pub fn ensure_pr_worktree(
     branch: &str,
 ) -> Result<Ensured, EnsureError> {
     let path = pr_worktree_path(vault, repo, number);
-    let _ = git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]);
-    let entries = all_entries(runner, project);
-    let wanted = normalize_path(&path);
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| normalize_path(&entry.path) == wanted)
-    {
-        if modified_count(runner, &path) == 0 {
-            refresh_pr_worktree(runner, &entries, entry, branch)?;
+    fetch(runner, project, &[FETCH, ORIGIN_REMOTE]);
+    let project_mutex = project_lock(project);
+    let _guard = lock(&project_mutex);
+    let mut entries = all_entries(runner, project);
+    if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
+        let modified = try_modified_count(runner, &path).map_err(|error| {
+            tracing::warn!(path = %path.display(), %error, "PR worktree reused without refresh, status not read");
+        });
+        if modified == Ok(0) {
+            refresh_pr_worktree(runner, &entries, &entry, branch)?;
+        } else if let Some(held) = entry.branch.as_deref().filter(|held| *held != branch) {
+            return Err(collision(&path, held));
         }
         return Ok(Ensured {
             workspace: pr_workspace(path, branch),
@@ -775,18 +741,24 @@ pub fn ensure_pr_worktree(
     }
     let path_arg = path.to_string_lossy().to_string();
     let remote_branch = format!("{ORIGIN_REMOTE}/{branch}");
-    if ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{branch}")) {
-        git_checked(runner, project, &[GIT_WORKTREE, GIT_ADD, &path_arg, branch])
-            .map_err(EnsureError::Git)?;
-        let _ = git_in_worktree(runner, &path, &[GIT_MERGE, FLAG_FF_ONLY, &remote_branch]);
-    } else {
-        git_checked(
+    if ref_exists(runner, project, &format!("{LOCAL_REF_PREFIX}{branch}")) {
+        git_checked_retrying(
             runner,
+            &std::thread::sleep,
+            project,
+            &[WORKTREE, ADD, &path_arg, branch],
+        )
+        .map_err(EnsureError::Git)?;
+        let _ = git_in_worktree(runner, &path, &[MERGE, FF_ONLY_FLAG, &remote_branch]);
+    } else {
+        git_checked_retrying(
+            runner,
+            &std::thread::sleep,
             project,
             &[
-                GIT_WORKTREE,
-                GIT_ADD,
-                FLAG_TRACK,
+                WORKTREE,
+                ADD,
+                TRACK_FLAG,
                 FLAG_NEW_BRANCH,
                 branch,
                 &path_arg,
@@ -802,15 +774,18 @@ pub fn ensure_pr_worktree(
 }
 
 /// Detaches the PR worktree holding one of `branches`, so the main checkout can take it.
-/// Refuses, touching nothing, when it has local edits or unpushed commits; other worktrees are ignored.
+/// Refuses, touching nothing, when it is held, dirty or unpushed; other worktrees are ignored.
 pub fn release_pr_worktree(
     runner: &dyn ProcessRunner,
     project: &Path,
     vault: &Path,
     repo: &str,
     branches: &[String],
+    holder: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<(), String> {
-    for entry in all_entries(runner, project) {
+    let entries = try_entries(runner, project)
+        .map_err(|error| format!("PR worktrees not listed: {error}"))?;
+    for entry in entries {
         let Some(branch) = entry
             .branch
             .as_deref()
@@ -821,22 +796,29 @@ pub fn release_pr_worktree(
         if !is_pr_worktree(&entry.path, vault, repo) {
             continue;
         }
+        if let Some(holder) = holder(&entry.path) {
+            return Err(format!(
+                "PR worktree is in use by {holder}: {}",
+                entry.path.display()
+            ));
+        }
         let refused = |why: &str| {
             format!(
                 "PR worktree fix is not pushed ({why}): {}",
                 entry.path.display()
             )
         };
-        if modified_count(runner, &entry.path) > 0 {
+        let modified = try_modified_count(runner, &entry.path).map_err(|error| refused(&error))?;
+        if modified > 0 {
             return Err(refused("local changes"));
         }
-        let range = format!("{ORIGIN_REMOTE}/{branch}..{REV_HEAD}");
-        let ahead = git_in_worktree(runner, &entry.path, &[GIT_REV_LIST, FLAG_COUNT, &range])
+        let range = format!("{ORIGIN_REMOTE}/{branch}..{HEAD_REF}");
+        let ahead = git_in_worktree(runner, &entry.path, &[REV_LIST, COUNT_FLAG, &range])
             .map_err(|error| refused(&error))?;
-        if ahead.stdout.trim() != NO_COMMIT_COUNT {
+        if ahead.trim() != NO_COMMIT_COUNT {
             return Err(refused("commits ahead of origin"));
         }
-        git_in_worktree(runner, &entry.path, &[GIT_CHECKOUT, FLAG_DETACH])?;
+        git_in_worktree(runner, &entry.path, &[CHECKOUT, DETACH_FLAG])?;
     }
     Ok(())
 }
@@ -856,9 +838,7 @@ fn is_pr_worktree(path: &Path, vault: &Path, repo: &str) -> bool {
 /// Whether `branch` is a non-empty valid git branch name in `dir`.
 pub fn is_valid_branch_name(runner: &dyn ProcessRunner, dir: &Path, branch: &str) -> bool {
     !branch.is_empty()
-        && git(runner, dir, &[GIT_CHECK_REF_FORMAT, FLAG_BRANCH, branch])
-            .map(|output| output.success)
-            .unwrap_or(false)
+        && ToolClient::git(runner, dir).succeeds(&[CHECK_REF_FORMAT, "--branch", branch])
 }
 
 /// Remove a PR worktree when clean and pushed. The local branch is kept.
@@ -867,13 +847,12 @@ pub fn remove_pr_worktree(
     sleeper: &dyn Fn(Duration),
     project: &Path,
     path: &Path,
-    _number: u64,
+    pr_branch: &str,
     provider_dirs: &[String],
-) -> Result<Removed, RemoveError> {
-    let branch = current_branch(runner, path);
-    ensure_clean_and_pushed(runner, project, path, branch.as_deref(), None)?;
-    delete_worktree(runner, sleeper, project, path, None, false, provider_dirs)?;
-    Ok(Removed { salvaged_ref: None })
+) -> Result<(), RemoveError> {
+    let branch = current_branch(runner, path).unwrap_or_else(|| pr_branch.to_string());
+    ensure_clean_and_pushed(runner, project, path, Some(&branch), None)?;
+    delete_worktree(runner, sleeper, project, path, None, false, provider_dirs)
 }
 
 /// The branch ticket `key` starts from when it is not the default one (a bug ticket), read from its note.
@@ -893,21 +872,21 @@ pub fn base_sha_from(
         return base_sha(runner, project, path);
     };
     let reference = format!("{ORIGIN_REMOTE}/{own}");
-    let output = git_in_worktree(runner, path, &[GIT_MERGE_BASE, REV_HEAD, &reference])
-        .or_else(|_| git_in_worktree(runner, path, &[GIT_REV_PARSE, REV_HEAD]))?;
-    Ok(output.stdout.trim().to_string())
+    let output = git_in_worktree(runner, path, &[MERGE_BASE, HEAD_REF, &reference])
+        .or_else(|_| git_in_worktree(runner, path, &[REV_PARSE, HEAD_REF]))?;
+    Ok(output.trim().to_string())
 }
 
 /// Commit the worktree branched from: the merge base with the default branch, else its HEAD.
 pub fn base_sha(runner: &dyn ProcessRunner, project: &Path, path: &Path) -> Result<String, String> {
     let merge_base = resolve_base(runner, project)
         .ok()
-        .and_then(|base| git_in_worktree(runner, path, &[GIT_MERGE_BASE, REV_HEAD, &base]).ok());
+        .and_then(|base| git_in_worktree(runner, path, &[MERGE_BASE, HEAD_REF, &base]).ok());
     let output = match merge_base {
         Some(output) => output,
-        None => git_in_worktree(runner, path, &[GIT_REV_PARSE, REV_HEAD])?,
+        None => git_in_worktree(runner, path, &[REV_PARSE, HEAD_REF])?,
     };
-    Ok(output.stdout.trim().to_string())
+    Ok(output.trim().to_string())
 }
 
 /// The worktree of `branch` when it is `feat/<KEY>` and that worktree exists.
@@ -918,13 +897,15 @@ pub fn existing_for_branch(
     repo: &str,
     branch: &str,
 ) -> Option<Workspace> {
-    let key = branch.strip_prefix(BRANCH_PREFIX)?;
+    let key = branch.strip_prefix(FEATURE_BRANCH_PREFIX)?;
     safe_name::check(KEY_FIELD, key).ok()?;
     let wanted = normalize_path(&worktree_path(vault, repo, key));
-    list(runner, project, vault)
+    let entry = list(runner, project, vault)
         .into_iter()
         .find(|entry| normalize_path(&entry.path) == wanted)
-        .map(|entry| worktree_workspace(entry.path, branch.to_string()))
+        .filter(is_live)?;
+    let held = entry.branch.unwrap_or_else(|| branch.to_string());
+    is_ticket_branch(&held, key).then(|| worktree_workspace(entry.path, held))
 }
 
 /// Path of a scratch worktree: `<root>/<repo>/scratch-<name>/.worktree`.
@@ -960,14 +941,17 @@ pub fn ensure_scratch(
 ) -> Result<Ensured, EnsureError> {
     let path = scratch_path(vault, repo, name);
     let branch = scratch_branch_for(name);
-    let wanted = normalize_path(&path);
-    let entries = all_entries(runner, project);
-    if entries
-        .iter()
-        .any(|entry| normalize_path(&entry.path) == wanted)
-    {
+    if !path.join(GIT_DIR).exists() {
+        git_checked(runner, project, &[FETCH, ORIGIN_REMOTE]).map_err(EnsureError::Git)?;
+    }
+    let project_mutex = project_lock(project);
+    let _guard = lock(&project_mutex);
+    let mut entries = all_entries(runner, project);
+    if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
+        let mut workspace = scratch_workspace(path, name);
+        workspace.branch = entry.branch.or(workspace.branch);
         return Ok(Ensured {
-            workspace: scratch_workspace(path, name),
+            workspace,
             reused: true,
         });
     }
@@ -979,23 +963,16 @@ pub fn ensure_scratch(
             path: holder.path.clone(),
         });
     }
-    git_checked(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]).map_err(EnsureError::Git)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let base = resolve_base(runner, project).map_err(EnsureError::Git)?;
     let path_arg = path.to_string_lossy().to_string();
-    git_checked(
+    git_checked_retrying(
         runner,
+        &std::thread::sleep,
         project,
-        &[
-            GIT_WORKTREE,
-            GIT_ADD,
-            FLAG_NEW_BRANCH,
-            &branch,
-            &path_arg,
-            &base,
-        ],
+        &[WORKTREE, ADD, FLAG_NEW_BRANCH, &branch, &path_arg, &base],
     )
     .map_err(EnsureError::Git)?;
     Ok(Ensured {
@@ -1012,48 +989,54 @@ pub fn ensure_clean_and_pushed(
     branch: Option<&str>,
     merged_oid: Option<&str>,
 ) -> Result<bool, RemoveError> {
-    let top = git(runner, path, &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL]).map_err(RemoveError::Git)?;
-    if !top.success || normalize_path(Path::new(top.stdout.trim())) != normalize_path(path) {
+    let top = match ToolClient::git(runner, path).raw(&[REV_PARSE, SHOW_TOPLEVEL_FLAG]) {
+        Ok(top) => top,
+        // A directory that is gone cannot be the cwd: it has nothing to lose.
+        Err(error @ ToolError::NotStarted { .. }) if path.is_dir() => {
+            return Err(RemoveError::Git(error.detail()));
+        }
+        Err(_) => return Ok(false),
+    };
+    if normalize_path(Path::new(top.trim())) != normalize_path(path) {
         return Ok(false);
     }
-    let dirty = |detail: String| RemoveError::Dirty {
+    let dirty = |reason: DirtyReason| RemoveError::Dirty {
         path: path.to_path_buf(),
-        detail,
+        reason,
     };
-    let status = git_in_worktree(runner, path, &[GIT_STATUS, FLAG_PORCELAIN]).map_err(dirty)?;
-    if needs_salvage(&status.stdout) {
-        return Err(dirty(REASON_LOCAL_CHANGES.to_string()));
+    let git_failed = |detail: String| dirty(DirtyReason::Git(detail));
+    let status = git_in_worktree(runner, path, &[STATUS, PORCELAIN_FLAG]).map_err(git_failed)?;
+    if needs_salvage(&status) {
+        return Err(dirty(DirtyReason::LocalChanges));
     }
     if let Some(oid) = merged_oid {
-        if let Ok(head) = git_in_worktree(runner, path, &[GIT_REV_PARSE, REV_HEAD]) {
-            if head.stdout.trim() == oid {
+        if let Ok(head) = git_in_worktree(runner, path, &[REV_PARSE, HEAD_REF]) {
+            if head.trim() == oid {
                 return Ok(true);
             }
         }
     }
     let range = match branch {
-        Some(name) if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}")) => {
-            Some((
-                format!("{ORIGIN_REMOTE}/{name}..{REV_HEAD}"),
-                REASON_COMMITS_AHEAD,
-            ))
-        }
+        Some(name) if ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}")) => Some((
+            format!("{ORIGIN_REMOTE}/{name}..{HEAD_REF}"),
+            DirtyReason::CommitsAhead,
+        )),
         _ => default_start(runner, project).map(|name| {
-            let base = if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}")) {
+            let base = if ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}")) {
                 format!("{ORIGIN_REMOTE}/{name}")
             } else {
                 name
             };
-            (format!("{base}..{REV_HEAD}"), REASON_UNPUSHED_COMMITS)
+            (format!("{base}..{HEAD_REF}"), DirtyReason::UnpushedCommits)
         }),
     };
     let Some((range, reason)) = range else {
-        return Err(dirty(NO_DEFAULT_BRANCH_MESSAGE.to_string()));
+        return Err(dirty(DirtyReason::NoDefaultBranch));
     };
     let ahead =
-        git_in_worktree(runner, path, &[GIT_REV_LIST, FLAG_COUNT, &range]).map_err(dirty)?;
-    if ahead.stdout.trim() != NO_COMMIT_COUNT {
-        return Err(dirty(reason.to_string()));
+        git_in_worktree(runner, path, &[REV_LIST, COUNT_FLAG, &range]).map_err(git_failed)?;
+    if ahead.trim() != NO_COMMIT_COUNT {
+        return Err(dirty(reason));
     }
     Ok(false)
 }
@@ -1072,8 +1055,10 @@ pub fn is_managed_branch_worktree(project: &Path, path: &Path, provider_dirs: &[
 fn is_commits_ahead_error(error: &RemoveError) -> bool {
     matches!(
         error,
-        RemoveError::Dirty { detail, .. }
-            if detail == REASON_COMMITS_AHEAD || detail == REASON_UNPUSHED_COMMITS
+        RemoveError::Dirty {
+            reason: DirtyReason::CommitsAhead | DirtyReason::UnpushedCommits,
+            ..
+        }
     )
 }
 
@@ -1106,7 +1091,7 @@ pub fn release_scratch(
     workspace: &Workspace,
     provider_dirs: &[String],
     merged_oid: &dyn Fn(&str) -> Option<String>,
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     let name = workspace.name.as_deref().unwrap_or_default();
     let branch = scratch_branch_for(name);
     let force_branch =
@@ -1119,8 +1104,7 @@ pub fn release_scratch(
         Some(&branch),
         force_branch,
         provider_dirs,
-    )?;
-    Ok(Removed { salvaged_ref: None })
+    )
 }
 
 /// Remove a session-created worktree under `<project>/<dir>/worktrees/` when clean and pushed.
@@ -1185,7 +1169,7 @@ fn expand_pattern(project: &Path, pattern: &str) -> Vec<String> {
             if dir_part.is_empty() {
                 name
             } else {
-                format!("{dir_part}{SLASH_STR}{name}")
+                format!("{dir_part}/{name}")
             }
         })
         .collect();
@@ -1199,15 +1183,11 @@ fn tracked_among(
     project: &Path,
     relatives: &[String],
 ) -> Option<HashSet<String>> {
-    let mut args = vec![GIT_LS_FILES, FLAG_NUL_SEPARATED, FLAG_END_OF_OPTIONS];
+    let mut args = vec![LS_FILES, "-z", PATH_SEPARATOR_ARG];
     args.extend(relatives.iter().map(String::as_str));
-    let output = git(runner, project, &args).ok()?;
-    if !output.success {
-        return None;
-    }
+    let listing = ToolClient::git(runner, project).raw(&args).ok()?;
     Some(
-        output
-            .stdout
+        listing
             .split('\0')
             .filter(|path| !path.is_empty())
             .map(str::to_string)
@@ -1259,24 +1239,23 @@ pub fn salvage(
     if !is_worktree_root(runner, path) {
         return Ok(None);
     }
-    let status =
-        git_checked(runner, path, &[GIT_STATUS, FLAG_PORCELAIN]).map_err(RemoveError::Git)?;
-    if !needs_salvage(&status.stdout) {
+    let status = git_checked(runner, path, &[STATUS, PORCELAIN_FLAG]).map_err(RemoveError::Git)?;
+    if !needs_salvage(&status) {
         return Ok(None);
     }
     let message = format!("{WIP_COMMIT_PREFIX}{key}{WIP_COMMIT_SUFFIX}");
-    git_checked(runner, path, &[GIT_ADD, FLAG_ALL]).map_err(RemoveError::Git)?;
+    git_checked(runner, path, &[ADD, "-A"]).map_err(RemoveError::Git)?;
     git_checked(
         runner,
         path,
-        &[GIT_COMMIT, FLAG_NO_VERIFY, FLAG_MESSAGE, &message],
+        &["commit", NO_VERIFY_FLAG, MESSAGE_FLAG, &message],
     )
     .map_err(RemoveError::Git)?;
-    let head = git_checked(runner, path, &[GIT_REV_PARSE, REV_HEAD]).map_err(RemoveError::Git)?;
-    let sha = head.stdout.trim().to_string();
+    let head = git_checked(runner, path, &[REV_PARSE, HEAD_REF]).map_err(RemoveError::Git)?;
+    let sha = head.trim().to_string();
     let short: String = sha.chars().take(WIP_SHA_LEN).collect();
     let reference = format!("{WIP_REF_PREFIX}{key}-{short}");
-    git_checked(runner, project, &[GIT_UPDATE_REF, &reference, &sha]).map_err(RemoveError::Git)?;
+    git_checked(runner, project, &[UPDATE_REF, &reference, &sha]).map_err(RemoveError::Git)?;
     Ok(Some(reference))
 }
 
@@ -1308,53 +1287,53 @@ fn delete_worktree(
         return Ok(());
     }
     let path_arg = path.to_string_lossy().to_string();
-    let mut last_detail = String::new();
-    let mut deleted = false;
-    for attempt in 1..=REMOVE_ATTEMPTS {
-        match git_checked(
-            runner,
-            project,
-            &[GIT_WORKTREE, GIT_REMOVE, FLAG_FORCE, &path_arg],
-        ) {
-            Ok(_) => {
-                deleted = true;
-                break;
+    let mut failed_before = false;
+    let outcome = retry_removal(sleeper, || {
+        let args = [WORKTREE, "remove", FORCE_FLAG, &path_arg];
+        match git_checked(runner, project, &args) {
+            Ok(_) => Ok(true),
+            Err(detail) if detail.contains(NOT_A_WORKTREE) => Ok(false),
+            Err(detail) => {
+                failed_before = true;
+                Err(detail)
             }
-            Err(detail) if detail.contains(NOT_A_WORKTREE) => {
-                remove_stale(runner, sleeper, project, path, provider_dirs)?;
-                remove_empty_parent(path);
-                return Ok(());
-            }
-            Err(detail) => last_detail = detail,
         }
-        if attempt < REMOVE_ATTEMPTS {
-            sleeper(REMOVE_RETRY_DELAY * attempt);
+    });
+    match outcome {
+        Ok(true) => {}
+        Ok(false) if failed_before => {
+            remove_dir_with_retries(path, sleeper, &|dir| std::fs::remove_dir_all(dir))?;
         }
-    }
-    if !deleted {
-        return Err(RemoveError::Locked {
-            path: path.to_path_buf(),
-            attempts: REMOVE_ATTEMPTS,
-            detail: last_detail,
-        });
+        Ok(false) => {
+            remove_stale(runner, sleeper, project, path, provider_dirs)?;
+            remove_empty_parent(path);
+            return Ok(());
+        }
+        Err(detail) => {
+            return Err(RemoveError::Locked {
+                path: path.to_path_buf(),
+                attempts: REMOVE_ATTEMPTS,
+                detail,
+            });
+        }
     }
     if let Some(branch) = branch {
         let flag = if force_branch {
-            FLAG_DELETE_FORCE
+            DELETE_FORCE_FLAG
         } else {
             FLAG_DELETE_SAFE
         };
-        match git(runner, project, &[GIT_BRANCH, flag, branch]) {
-            Ok(output) if !output.success => {
-                tracing::warn!(%branch, stderr = %output.stderr.trim(), "cannot delete local branch after worktree removal");
+        match ToolClient::git(runner, project).raw(&[GIT_BRANCH, flag, branch]) {
+            Err(ToolError::Failed { stderr, .. }) => {
+                tracing::warn!(%branch, %stderr, "cannot delete local branch after worktree removal");
             }
             Err(error) => {
-                tracing::warn!(%branch, %error, "cannot delete local branch after worktree removal");
+                tracing::warn!(%branch, error = %error.detail(), "cannot delete local branch after worktree removal");
             }
             Ok(_) => {}
         }
     }
-    git_checked(runner, project, &[GIT_WORKTREE, GIT_PRUNE]).map_err(RemoveError::Git)?;
+    git_checked(runner, project, &[WORKTREE, PRUNE]).map_err(RemoveError::Git)?;
     remove_empty_parent(path);
     Ok(())
 }
@@ -1368,7 +1347,7 @@ fn remove_stale(
     path: &Path,
     provider_dirs: &[String],
 ) -> Result<(), RemoveError> {
-    let _ = git(runner, project, &[GIT_WORKTREE, GIT_PRUNE]);
+    let _ = ToolClient::git(runner, project).succeeds(&[WORKTREE, PRUNE]);
     if !path.exists() {
         return Ok(());
     }
@@ -1380,6 +1359,23 @@ fn remove_stale(
     remove_dir_with_retries(path, sleeper, &|dir| std::fs::remove_dir_all(dir))
 }
 
+/// Runs `op` up to [`REMOVE_ATTEMPTS`] times, waiting longer after each failure; the last error stands.
+fn retry_removal<T, E>(
+    sleeper: &dyn Fn(Duration),
+    mut op: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut attempt = 1;
+    loop {
+        match op() {
+            Err(_) if attempt < REMOVE_ATTEMPTS => {
+                sleeper(REMOVE_RETRY_DELAY * attempt);
+                attempt += 1;
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Deletes `path` through `delete`, retrying a locked directory (Windows `os error 32`, a handle
 /// still open) [`REMOVE_ATTEMPTS`] times with [`REMOVE_RETRY_DELAY`] between attempts.
 pub fn remove_dir_with_retries(
@@ -1387,18 +1383,11 @@ pub fn remove_dir_with_retries(
     sleeper: &dyn Fn(Duration),
     delete: &dyn Fn(&Path) -> std::io::Result<()>,
 ) -> Result<(), RemoveError> {
-    let mut detail = String::new();
-    for attempt in 1..=REMOVE_ATTEMPTS {
-        match delete(path) {
-            Ok(()) => return Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => detail = error.to_string(),
-        }
-        if attempt < REMOVE_ATTEMPTS {
-            sleeper(REMOVE_RETRY_DELAY * attempt);
-        }
-    }
-    Err(RemoveError::Locked {
+    retry_removal(sleeper, || match delete(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    })
+    .map_err(|detail| RemoveError::Locked {
         path: path.to_path_buf(),
         attempts: REMOVE_ATTEMPTS,
         detail,
@@ -1414,7 +1403,7 @@ fn only_owned_leftovers(path: &Path, provider_dirs: &[String]) -> bool {
         let name = name.to_string_lossy();
         name == AIDP_DIR
             || provider_dirs.iter().any(|dir| dir == name.as_ref())
-            || (name == GIT_DIR_ENTRY && entry.path().is_file())
+            || (name == GIT_DIR && entry.path().is_file())
     })
 }
 
@@ -1427,7 +1416,7 @@ pub fn remove(
     path: &Path,
     key: &str,
     provider_dirs: &[String],
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     remove_with_merged_oid(runner, sleeper, project, path, key, None, provider_dirs)
 }
 
@@ -1440,7 +1429,7 @@ pub fn remove_with_merged_oid(
     key: &str,
     merged_oid: Option<&str>,
     provider_dirs: &[String],
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     safe_name::check(KEY_FIELD, key).map_err(|error| RemoveError::InvalidKey(error.to_string()))?;
     let branch = branch_for(key);
     let force_branch = ensure_clean_and_pushed(runner, project, path, Some(&branch), merged_oid)?;
@@ -1452,13 +1441,12 @@ pub fn remove_with_merged_oid(
         Some(&branch),
         force_branch,
         provider_dirs,
-    )?;
-    Ok(Removed { salvaged_ref: None })
+    )
 }
 
 /// Prune stale git worktree registrations of `project`.
 pub fn prune_worktrees(runner: &dyn ProcessRunner, project: &Path) {
-    let _ = git(runner, project, &[GIT_WORKTREE, GIT_PRUNE]);
+    let _ = ToolClient::git(runner, project).succeeds(&[WORKTREE, PRUNE]);
 }
 
 /// Fetch-prune origin and delete local branches whose PR merged (exact SHA) or upstream is gone/merged.
@@ -1468,11 +1456,7 @@ pub fn sweep_merged_branches(
     project: &Path,
     merged_prs: &[(String, String)],
 ) -> Vec<String> {
-    let _ = git(
-        runner,
-        project,
-        &[GIT_FETCH, FLAG_PRUNE_REMOTE, ORIGIN_REMOTE],
-    );
+    fetch(runner, project, &[FETCH, PRUNE_FLAG, ORIGIN_REMOTE]);
     let mut protected: HashSet<String> = [MAIN_BRANCH, MASTER_BRANCH]
         .into_iter()
         .map(str::to_string)
@@ -1481,14 +1465,19 @@ pub fn sweep_merged_branches(
     if let Some(head) = &current_head {
         protected.insert(head.clone());
     }
-    for entry in all_entries(runner, project) {
+    let Ok(entries) = try_entries(runner, project)
+        .map_err(|error| tracing::warn!(%error, "merged branches not swept"))
+    else {
+        return Vec::new();
+    };
+    for entry in entries {
         if let Some(branch) = entry.branch {
             protected.insert(branch);
         }
     }
     let default_name = default_start(runner, project);
     let default_base = default_name.as_deref().map(|name| {
-        if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}")) {
+        if ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}")) {
             format!("{ORIGIN_REMOTE}/{name}")
         } else {
             name.to_string()
@@ -1497,19 +1486,16 @@ pub fn sweep_merged_branches(
     let on_default = default_name
         .as_deref()
         .is_some_and(|name| current_head.as_deref() == Some(name));
-    let Ok(output) = git(
-        runner,
-        project,
-        &[GIT_FOR_EACH_REF, FLAG_REF_WITH_TRACK, HEADS_REF_PREFIX],
-    ) else {
+    let Ok(refs) = ToolClient::git(runner, project).raw(&[
+        FOR_EACH_REF,
+        "--format=%(refname:short)\t%(objectname)\t%(upstream:track)",
+        LOCAL_REF_PREFIX,
+    ]) else {
         return Vec::new();
     };
-    if !output.success {
-        return Vec::new();
-    }
     let mut deleted = Vec::new();
-    for line in output.stdout.lines() {
-        let mut parts = line.split(TAB_CHAR);
+    for line in refs.lines() {
+        let mut parts = line.split('\t');
         let (Some(name), Some(sha)) = (parts.next(), parts.next()) else {
             continue;
         };
@@ -1521,24 +1507,16 @@ pub fn sweep_merged_branches(
             .iter()
             .any(|(pr_branch, pr_oid)| pr_branch == name && pr_oid == sha);
         if exact_merged {
-            if git(runner, project, &[GIT_BRANCH, FLAG_DELETE_FORCE, name])
-                .is_ok_and(|res| res.success)
-            {
+            if ToolClient::git(runner, project).succeeds(&[GIT_BRANCH, DELETE_FORCE_FLAG, name]) {
                 deleted.push(name.to_string());
             }
             continue;
         }
         let is_ancestor = default_base.as_deref().is_some_and(|base| {
-            git(
-                runner,
-                project,
-                &[GIT_MERGE_BASE, FLAG_IS_ANCESTOR, name, base],
-            )
-            .is_ok_and(|res| res.success)
+            ToolClient::git(runner, project).succeeds(&[MERGE_BASE, IS_ANCESTOR_FLAG, name, base])
         });
-        if ((track.contains(UPSTREAM_GONE_MARKER) && on_default) || is_ancestor)
-            && git(runner, project, &[GIT_BRANCH, FLAG_DELETE_SAFE, name])
-                .is_ok_and(|res| res.success)
+        if ((track.contains("[gone]") && on_default) || is_ancestor)
+            && ToolClient::git(runner, project).succeeds(&[GIT_BRANCH, FLAG_DELETE_SAFE, name])
         {
             deleted.push(name.to_string());
         }
@@ -1554,7 +1532,7 @@ fn default_start(runner: &dyn ProcessRunner, project: &Path) -> Option<String> {
     on_origin.or_else(|| {
         [MAIN_BRANCH, MASTER_BRANCH]
             .into_iter()
-            .find(|name| ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{name}")))
+            .find(|name| ref_exists(runner, project, &format!("{LOCAL_REF_PREFIX}{name}")))
             .map(str::to_string)
     })
 }
@@ -1567,10 +1545,8 @@ fn new_branch_start(
     branch: &str,
     base: Option<&str>,
 ) -> (String, bool) {
-    let fetched =
-        git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]).is_ok_and(|output| output.success);
-    let on_origin =
-        |name: &str| ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}"));
+    let fetched = fetch(runner, project, &[FETCH, ORIGIN_REMOTE]);
+    let on_origin = |name: &str| ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}"));
     if on_origin(branch) {
         return (format!("{ORIGIN_REMOTE}/{branch}"), true);
     }
@@ -1578,9 +1554,9 @@ fn new_branch_start(
         return (base.to_string(), false);
     }
     let Some(name) = default_start(runner, project) else {
-        return (REV_HEAD.to_string(), false);
+        return (HEAD_REF.to_string(), false);
     };
-    let local = ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{name}"));
+    let local = ref_exists(runner, project, &format!("{LOCAL_REF_PREFIX}{name}"));
     if on_origin(&name) && (fetched || !local) {
         return (format!("{ORIGIN_REMOTE}/{name}"), false);
     }
@@ -1588,12 +1564,11 @@ fn new_branch_start(
 }
 
 fn refs_under(runner: &dyn ProcessRunner, dir: &Path, prefix: &str) -> Vec<String> {
-    git(runner, dir, &[GIT_FOR_EACH_REF, FLAG_REFNAME_SHORT, prefix])
+    ToolClient::git(runner, dir)
+        .raw(&[FOR_EACH_REF, "--format=%(refname:short)", prefix])
         .ok()
-        .filter(|output| output.success)
-        .map(|output| {
-            output
-                .stdout
+        .map(|names| {
+            names
                 .lines()
                 .map(|line| line.trim().to_string())
                 .filter(|name| !name.is_empty())
@@ -1605,9 +1580,7 @@ fn refs_under(runner: &dyn ProcessRunner, dir: &Path, prefix: &str) -> Vec<Strin
 /// The local branches of the repository at `dir`, the checked out one first, the rest sorted.
 /// A folder that is not a repository yields `is_repo: false`.
 pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesResponse {
-    let inside = git(runner, dir, &[GIT_REV_PARSE, FLAG_IS_INSIDE_WORK_TREE])
-        .map(|output| output.success)
-        .unwrap_or(false);
+    let inside = ToolClient::git(runner, dir).succeeds(&[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG]);
     if !inside {
         return GitBranchesResponse {
             is_repo: false,
@@ -1618,12 +1591,12 @@ pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesRespo
         };
     }
     let current = current_branch(runner, dir);
-    let mut branches = refs_under(runner, dir, HEADS_REF_PREFIX);
+    let mut branches = refs_under(runner, dir, LOCAL_REF_PREFIX);
     branches.sort();
-    let remote_branches = refs_under(runner, dir, REMOTES_ORIGIN_PREFIX)
+    let remote_branches = refs_under(runner, dir, ORIGIN_REF_PREFIX)
         .iter()
         .filter_map(|name| name.split_once(SLASH).map(|(_, name)| name.to_string()))
-        .filter(|name| name != REV_HEAD && !branches.contains(name))
+        .filter(|name| name != HEAD_REF && !branches.contains(name))
         .collect();
     if let Some(head) = &current {
         branches.retain(|name| name != head);
@@ -1641,7 +1614,7 @@ pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesRespo
 /// Local ignored files copied into a new worktree by default: the provider's, then the daemon's.
 pub fn default_copy(provider: &dyn aidp_agents::AgentProvider) -> Vec<String> {
     let mut copy = provider.workspace_files();
-    copy.push(AIDP_JSON_FILES.to_string());
+    copy.push(WORKTREE_COPY_AIDP_JSON.to_string());
     copy
 }
 
@@ -1653,8 +1626,12 @@ pub fn create_branch_worktree(
     provider_dir: Option<&str>,
 ) -> Result<WorktreeCreateResponse, String> {
     let branch = request.branch.trim();
-    let valid = is_valid_branch_name(runner, Path::new(&request.path), branch);
-    if !valid {
+    let dir = Path::new(if request.path.is_empty() {
+        "."
+    } else {
+        request.path.as_str()
+    });
+    if !is_valid_branch_name(runner, dir, branch) {
         return Err(format!("invalid branch name: {branch}"));
     }
     let base = request
@@ -1665,12 +1642,8 @@ pub fn create_branch_worktree(
     if base.is_some_and(|base| base.starts_with('-')) {
         return Err("invalid base".to_string());
     }
-    let toplevel = git_checked(
-        runner,
-        Path::new(&request.path),
-        &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL],
-    )?;
-    let project = PathBuf::from(toplevel.stdout.trim());
+    let toplevel = git_checked(runner, dir, &[REV_PARSE, SHOW_TOPLEVEL_FLAG])?;
+    let project = PathBuf::from(toplevel.trim());
     let mut path = project
         .join(provider_dir.unwrap_or(AIDP_DIR))
         .join(BRANCH_WORKTREES_DIR);
@@ -1679,21 +1652,17 @@ pub fn create_branch_worktree(
         path: path.to_string_lossy().to_string(),
         branch: branch.to_string(),
     };
-    let local_ref = format!("{HEADS_REF_PREFIX}{branch}");
+    let local_ref = format!("{LOCAL_REF_PREFIX}{branch}");
     let start = (!ref_exists(runner, &project, &local_ref))
         .then(|| new_branch_start(runner, &project, branch, base));
-    let lock = project_lock(&project);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let wanted = normalize_path(&path);
-    let entries = all_entries(runner, &project);
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| normalize_path(&entry.path) == wanted)
-    {
+    let project_mutex = project_lock(&project);
+    let _guard = lock(&project_mutex);
+    let mut entries = all_entries(runner, &project);
+    if let Some(entry) = live_entry(runner, &project, &mut entries, &path) {
         let existing = entry
             .branch
             .as_deref()
-            .map(|b| b.trim_start_matches(HEADS_REF_PREFIX));
+            .map(|b| b.trim_start_matches(LOCAL_REF_PREFIX));
         if existing.is_some_and(|existing| existing != branch) {
             return Err(format!("{BRANCH_DIR_COLLISION}: {}", path.display()));
         }
@@ -1702,11 +1671,11 @@ pub fn create_branch_worktree(
     std::fs::create_dir_all(path.parent().unwrap_or(&project)).map_err(|e| e.to_string())?;
     let path_arg = path.to_string_lossy().to_string();
     let sleeper = std::thread::sleep;
-    let mut args = vec![GIT_WORKTREE, GIT_ADD];
+    let mut args = vec![WORKTREE, ADD];
     match &start {
         None => args.extend([path_arg.as_str(), branch]),
         Some((start, tracked)) => {
-            args.extend((!tracked).then_some(FLAG_NO_TRACK));
+            args.extend((!tracked).then_some(NO_TRACK_FLAG));
             args.extend([FLAG_NEW_BRANCH, branch, path_arg.as_str(), start.as_str()]);
         }
     }

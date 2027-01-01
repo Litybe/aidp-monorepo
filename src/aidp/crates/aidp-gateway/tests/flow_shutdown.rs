@@ -1,17 +1,26 @@
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_flows::{ActionOutcome, FlowDef, FlowStatus};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::executor::Ports;
-use aidp_gateway::flows::lock::LocalLock;
-use aidp_gateway::flows::recovery::resume_all;
-use aidp_gateway::flows::registry::{
-    ActionContext, AlwaysAllow, FlowAction, NoopAction, PipelineLaunch, ProjectRef, Registry,
-    SessionPort, SessionStart, SessionState,
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
 };
-use aidp_gateway::flows::{FlowEngine, FlowEngineConfig};
-use aidp_testkit::TempWorkspace;
+use aidp_flows::{ActionOutcome, FlowDef, FlowStatus};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, budget_guard::AlwaysAllow, enums::session_state::SessionState,
+    project_ref::ProjectRef,
+};
+use aidp_gateway_flows::flows::recovery::resume_all;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::models::Ports;
+use aidp_gateway_flows::{
+    flows::registry::{FlowAction, NoopAction, Registry, SessionPort},
+    models::{enums::SessionStart, PipelineLaunch},
+};
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::wait::wait_until;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -20,7 +29,7 @@ use std::path::PathBuf;
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const ACTION: &str = "owned-process";
 const KEY: &str = "TEST-41";
@@ -29,7 +38,6 @@ const VAULT: &str = "vault";
 const STATE: &str = "state";
 const FLOW: &str = include_str!("fixtures/flow_shutdown/action.yaml");
 const LIMIT: Duration = Duration::from_secs(15);
-const POLL: Duration = Duration::from_millis(25);
 const OWNED_PROGRAM: &str = "owned-program";
 const KILL_ONLY: &str = "the whole tree must be killed";
 const OUTPUT_REFUSED: &str = "output is not used by this action";
@@ -110,7 +118,9 @@ impl SpawnedChild for StubChild {
         None
     }
     fn wait(&mut self) -> std::io::Result<i32> {
-        wait_for(|| self.0.tree_killed.load(Ordering::SeqCst));
+        wait_until("the process tree killed", LIMIT, || {
+            self.0.tree_killed.load(Ordering::SeqCst)
+        });
         Ok(0)
     }
     fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
@@ -150,14 +160,6 @@ fn engine(
     )
 }
 
-fn wait_for(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + LIMIT;
-    while !condition() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(POLL);
-    }
-}
-
 #[test]
 fn shutdown_kills_the_owned_process_tree_and_preserves_resumable_flow() {
     let workspace = TempWorkspace::new(ACTION);
@@ -171,7 +173,9 @@ fn shutdown_kills_the_owned_process_tree_and_preserves_resumable_flow() {
             None,
         )
         .unwrap();
-    wait_for(|| processes.spawned.load(Ordering::SeqCst));
+    wait_until("the process spawned", LIMIT, || {
+        processes.spawned.load(Ordering::SeqCst)
+    });
     assert!(processes.owned.load(Ordering::SeqCst));
     assert!(!processes.tree_killed.load(Ordering::SeqCst));
     let before = serde_json::to_value(engine.get(KEY).unwrap()).unwrap();
@@ -192,6 +196,8 @@ fn shutdown_kills_the_owned_process_tree_and_preserves_resumable_flow() {
         .is_err());
     let restarted = self::engine(&workspace, Arc::new(NoopAction), &processes);
     assert_eq!(resume_all(&restarted), 1);
-    wait_for(|| restarted.get(KEY).unwrap().status == FlowStatus::Done);
+    wait_until("the resumed flow done", LIMIT, || {
+        restarted.get(KEY).unwrap().status == FlowStatus::Done
+    });
     restarted.shutdown().unwrap();
 }

@@ -1,18 +1,5 @@
 //! SQL and `meta` keys of the flow tables.
 
-pub use aidp_util::names::PIPELINES_DIR;
-
-/// `meta` row prefix marking a vault's flow tree as imported; the key ends with the vault path.
-pub const META_FLOWS_IMPORTED_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_FLOWS_IMPORTED_PREFIX;
-/// `meta` row prefix of the report an import stored; the key ends with the vault path.
-pub const META_FLOWS_REPORT_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_FLOWS_REPORT_PREFIX;
-/// `meta` row prefix of the totals an unfinished flow import already brought in.
-pub const META_FLOWS_PROGRESS_PREFIX: &str =
-    aidp_state::models::constants::plain_path::META_FLOWS_PROGRESS_PREFIX;
-/// Importer kind prefix recorded when the flow import is given up.
-pub const IMPORT_KIND_FLOWS: &str = aidp_state::models::constants::plain_path::IMPORT_KIND_FLOWS;
 /// Folder of a flow inside its ticket folder.
 pub const FLOW_DIR: &str = "flow";
 /// Legacy flow state file, read only by the import.
@@ -54,6 +41,8 @@ pub const SELECT_JOURNAL: &str =
     "SELECT at, line, actor, entry_id FROM flow_journal WHERE key = ?1 ORDER BY seq";
 pub const SELECT_ALL_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE state IS NOT NULL ORDER BY key";
 pub const SELECT_ACTIVE_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE is_active = 1";
+/// The active flows whose key or ticket snapshot (cold row, or state of an imported flow) is `?1`.
+pub const SELECT_ACTIVE_FLOWS_NAMING: &str = "SELECT f.key, f.repo, f.service, f.flow, f.status, f.current_step, f.updated_at FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.is_active = 1 AND (f.key = ?1 OR CASE WHEN json_valid(c.ticket) THEN json_extract(c.ticket, '$.key') = ?1 END OR CASE WHEN json_valid(f.state) THEN json_extract(f.state, '$.ticket.key') = ?1 END) ORDER BY f.updated_at DESC, f.key";
 pub const SELECT_ONE_FLOW: &str =
     "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE key = ?1";
 pub const SELECT_EXPORT: &str = "SELECT f.state, c.def, c.ticket, f.flow, f.runtime FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1 AND f.state IS NOT NULL";
@@ -62,8 +51,6 @@ pub const STATE_DEF_KEY: &str = "def";
 pub const STATE_TICKET_KEY: &str = "ticket";
 /// `legacy_documents.kind` of the original files of an imported flow.
 pub const LEGACY_KIND_FLOW: &str = "flow";
-/// Keeps the original text of a legacy file next to the row imported from it.
-pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";
 /// Final flows last changed before `?1` whose detail is not purged yet, oldest first; `flows_purgeable` serves it.
 pub const SELECT_PURGEABLE_FLOWS: &str = "SELECT repo, key FROM flows WHERE is_active = 0 AND detail_purged = 0 AND state IS NOT NULL AND updated_at GLOB '[0-9][0-9][0-9][0-9]-*' AND updated_at < ?1 ORDER BY updated_at LIMIT ?2";
 /// Drops the frozen definition of a flow; its ticket snapshot stays.

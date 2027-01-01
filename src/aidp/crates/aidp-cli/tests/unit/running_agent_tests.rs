@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use aidp_agents::{AgentError, ExitReason};
+use aidp_agents::{models::enums::agent_error::AgentError, ExitReason};
 
 use super::*;
 

@@ -4,26 +4,30 @@ use crate::chunking::{csharp::chunk_csharp, markdown::chunk_markdown};
 use crate::embedder::Embedder;
 use crate::embedding_index::embed_pending;
 use crate::error::{MemoryError, Result};
+use crate::files::{mtime_secs, upsert_file};
 use crate::knowledge_note::parse_knowledge;
 use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::paths::{
-    BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIRS, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
-    SEPARATOR,
+    BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIRS, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE, SEPARATOR,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::models::index_options::IndexOptions;
 use crate::models::index_report::IndexReport;
 use crate::models::index_root::IndexRoot;
 use crate::models::knowledge_note::KnowledgeNote;
 use crate::models::project_ref::ProjectRef;
 use crate::models::raw_chunk::RawChunk;
+use crate::models::stored_file::StoredFile;
 use crate::store::MemoryStore;
 use crate::text::{identifier_tokens, short_hash};
+use aidp_util::paths::{file_stem_string, to_forward_slashes};
 use rusqlite::{params, Transaction};
 use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 use walkdir::WalkDir;
 
 const CHUNK_ID_SEPARATOR: &str = "#";
@@ -35,10 +39,12 @@ struct Target {
     only_file: Option<&'static str>,
 }
 
-pub(crate) struct StoredFile {
-    pub(crate) hash: String,
-    pub(crate) mtime: i64,
-    pub(crate) size: i64,
+/// What every file of one source is indexed with.
+struct IndexRun<'a> {
+    transaction: &'a Transaction<'a>,
+    project: &'a ProjectRef,
+    source: Source,
+    full: bool,
 }
 
 /// Builds and refreshes the chunk index of a project.
@@ -82,7 +88,7 @@ impl<'a> Indexer<'a> {
             }
             let targets = targets_for(source, project, &options.extra_roots);
             if targets.is_empty() {
-                report.skipped_sources.push(source.as_str().to_string());
+                report.skipped_sources.push(source);
                 continue;
             }
             self.store.write(|transaction| {
@@ -211,11 +217,20 @@ fn index_source(
     full: bool,
     report: &mut IndexReport,
 ) -> Result<()> {
+    let run = IndexRun {
+        transaction,
+        project,
+        source,
+        full,
+    };
     let mut stored = load_files(transaction, &project.key, source)?;
     let mut seen: HashSet<String> = HashSet::new();
-    let mut oversized: HashSet<String> = HashSet::new();
+    let mut kept: HashSet<String> = HashSet::new();
+    let mut complete = true;
     for target in targets {
-        for (path, relative) in list_files(target) {
+        let (files, listed) = list_files(target);
+        complete &= listed;
+        for (path, relative) in files {
             let stored_path = join_prefix(&target.prefix, &relative);
             if !seen.insert(stored_path.clone()) {
                 continue;
@@ -227,69 +242,92 @@ fn index_source(
                     metadata
                 }
                 Ok(_) => {
-                    oversized.insert(stored_path);
+                    kept.insert(stored_path);
                     continue;
                 }
-                Err(_) => continue,
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "file not indexed");
+                    kept.insert(stored_path);
+                    continue;
+                }
             };
-            let mtime = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |elapsed| elapsed.as_secs() as i64);
-            let size = metadata.len() as i64;
             let previous = stored.remove(&stored_path);
-            if let Some(previous) = &previous {
-                if !full && previous.mtime == mtime && previous.size == size {
-                    report.unchanged += 1;
-                    continue;
-                }
-            }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let content = String::from_utf8_lossy(&bytes);
-            let hash = short_hash(&content);
-            if let Some(previous) = &previous {
-                if !full && previous.hash == hash {
-                    transaction
-                        .prepare_cached(
-                            "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
-                        )?
-                        .execute(params![mtime, size, project.key, source.as_str(), stored_path])?;
-                    report.unchanged += 1;
-                    continue;
-                }
-            }
-            delete_chunks(transaction, &project.key, source, &stored_path)?;
-            let (raw, note) = chunk_source_file(source, &path, &content);
-            insert_chunks(
-                transaction,
-                project,
-                source,
-                &stored_path,
-                mtime,
-                &raw,
-                note.as_ref(),
-            )?;
-            transaction
-                .prepare_cached(
-                    "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                )?
-                .execute(params![project.key, source.as_str(), stored_path, hash, mtime, size])?;
-            if previous.is_some() {
-                report.updated += 1;
-            } else {
-                report.indexed += 1;
-            }
+            refresh_file(&run, &path, &stored_path, &metadata, previous, report)?;
         }
     }
-    for vanished in stored.keys().filter(|path| !oversized.contains(*path)) {
+    let removable = |path: &&String| complete && !kept.contains(*path);
+    for vanished in stored.keys().filter(removable) {
         delete_chunks(transaction, &project.key, source, vanished)?;
         transaction
             .prepare_cached("DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3")?
             .execute(params![project.key, source.as_str(), vanished])?;
         report.removed += 1;
+    }
+    Ok(())
+}
+
+/// Re-chunks `path` unless its size and time, or else its content, are those of `previous`.
+fn refresh_file(
+    run: &IndexRun,
+    path: &Path,
+    stored_path: &str,
+    metadata: &Metadata,
+    previous: Option<StoredFile>,
+    report: &mut IndexReport,
+) -> Result<()> {
+    let IndexRun {
+        transaction,
+        project,
+        source,
+        full,
+    } = *run;
+    let mtime = mtime_secs(metadata);
+    let size = metadata.len() as i64;
+    if let Some(previous) = &previous {
+        if !full && previous.mtime == mtime && previous.size == size {
+            report.unchanged += 1;
+            return Ok(());
+        }
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return Ok(());
+    };
+    let content = String::from_utf8_lossy(&bytes);
+    let hash = short_hash(&content);
+    if let Some(previous) = &previous {
+        if !full && previous.hash == hash {
+            transaction
+                .prepare_cached(
+                    "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
+                )?
+                .execute(params![mtime, size, project.key, source.as_str(), stored_path])?;
+            report.unchanged += 1;
+            return Ok(());
+        }
+    }
+    delete_chunks(transaction, &project.key, source, stored_path)?;
+    let (raw, note) = chunk_source_file(source, path, &content);
+    insert_chunks(
+        transaction,
+        project,
+        source,
+        stored_path,
+        mtime,
+        &raw,
+        note.as_ref(),
+    )?;
+    let file = StoredFile { hash, mtime, size };
+    upsert_file(
+        transaction,
+        &project.key,
+        source.as_str(),
+        stored_path,
+        &file,
+    )?;
+    if previous.is_some() {
+        report.updated += 1;
+    } else {
+        report.indexed += 1;
     }
     Ok(())
 }
@@ -319,11 +357,19 @@ fn load_files(
     Ok(files)
 }
 
-fn list_files(target: &Target) -> Vec<(PathBuf, String)> {
+/// The files of a target, and whether the whole of it could be listed.
+fn list_files(target: &Target) -> (Vec<(PathBuf, String)>, bool) {
     let mut found = Vec::new();
-    if !target.dir.is_dir() {
-        return found;
+    match std::fs::metadata(&target.dir) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return (found, true),
+        Err(error) if error.kind() == ErrorKind::NotFound => return (found, true),
+        Err(error) => {
+            tracing::warn!(%error, path = %target.dir.display(), "folder not listed");
+            return (found, false);
+        }
     }
+    let mut complete = true;
     let walker = WalkDir::new(&target.dir)
         .max_depth(if target.only_file.is_some() {
             1
@@ -337,7 +383,15 @@ fn list_files(target: &Target) -> Vec<(PathBuf, String)> {
                 || !entry.file_type().is_dir()
                 || !EXCLUDED_DIRS.contains(&entry.file_name().to_string_lossy().as_ref())
         });
-    for entry in walker.flatten() {
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(%error, "folder not listed");
+                complete = false;
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -356,16 +410,14 @@ fn list_files(target: &Target) -> Vec<(PathBuf, String)> {
             continue;
         }
         if let Ok(relative) = entry.path().strip_prefix(&target.dir) {
-            found.push((entry.path().to_path_buf(), normalize(relative)));
+            found.push((
+                entry.path().to_path_buf(),
+                to_forward_slashes(&relative.to_string_lossy()),
+            ));
         }
     }
     found.sort_by(|left, right| left.1.cmp(&right.1));
-    found
-}
-
-fn normalize(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace(BACKSLASH, &SEPARATOR.to_string())
+    (found, complete)
 }
 
 fn join_prefix(prefix: &str, relative: &str) -> String {
@@ -377,10 +429,7 @@ fn join_prefix(prefix: &str, relative: &str) -> String {
 }
 
 fn chunk_file(path: &Path, content: &str) -> Vec<RawChunk> {
-    let stem = path
-        .file_stem()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let stem = file_stem_string(path);
     let is_code = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(CSHARP_EXT));
@@ -400,10 +449,7 @@ fn chunk_source_file(
     if source != Source::Knowledge {
         return (raw, None);
     }
-    let stem = path
-        .file_stem()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let stem = file_stem_string(path);
     let note = parse_knowledge(content, &stem);
     if !note.is_indexable() {
         return (Vec::new(), None);
@@ -448,15 +494,6 @@ pub(crate) fn insert_chunks(
         } else {
             String::new()
         };
-        let meta = ChunkMeta {
-            kind: chunk.kind.to_string(),
-            symbol: chunk.symbol.clone(),
-            domain: note.and_then(|note| note.front.domain.clone()),
-            agents: note.map_or_else(Vec::new, |note| note.front.agents.clone()),
-            status: note.and_then(|note| note.front.status.clone()),
-            importance: note.and_then(|note| note.front.importance),
-            tags: note.map_or_else(Vec::new, |note| note.front.tags.clone()),
-        };
         statement.execute(params![
             id,
             project.key,
@@ -469,10 +506,22 @@ pub(crate) fn insert_chunks(
             idents,
             short_hash(&chunk.text),
             mtime,
-            serde_json::to_string(&meta)?,
+            serde_json::to_string(&chunk_meta(chunk, note))?,
         ])?;
     }
     Ok(())
+}
+
+fn chunk_meta(chunk: &RawChunk, note: Option<&KnowledgeNote>) -> ChunkMeta {
+    ChunkMeta {
+        kind: chunk.kind.to_string(),
+        symbol: chunk.symbol.clone(),
+        domain: note.and_then(|note| note.front.domain.clone()),
+        agents: note.map_or_else(Vec::new, |note| note.front.agents.clone()),
+        status: note.and_then(|note| note.front.status.clone()),
+        importance: note.and_then(|note| note.front.importance),
+        tags: note.map_or_else(Vec::new, |note| note.front.tags.clone()),
+    }
 }
 
 #[cfg(test)]

@@ -4,9 +4,7 @@ use std::time::Duration;
 pub const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const TASKKILL: &str = "taskkill";
 pub const TASKKILL_FLAGS: [&str; 3] = ["/T", "/F", "/PID"];
-pub const POWERSHELL: &str = "powershell";
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-Command"];
-pub const HIDDEN_WINDOW: u32 = 0x0800_0000;
 /// Windows creation flags: detached process in a new process group.
 pub const DETACHED_PROCESS_FLAGS: u32 = 0x0000_0208;
 pub const TREE_UNCONFIRMED: &str = "owned process tree termination could not be confirmed";
@@ -39,7 +37,9 @@ try {
     exit 0
 } catch { exit 1 }
 } "#;
-/// How long a bounded run sleeps between two exit polls.
+/// The shortest pause between two exit polls of a bounded run: a quick child is not kept waiting.
+pub const FIRST_EXIT_POLL: Duration = Duration::from_millis(1);
+/// How long a bounded run sleeps between two exit polls, at most.
 pub const BOUNDED_EXIT_POLL: Duration = Duration::from_millis(50);
 /// How long a bounded run waits for its output streams once the child has ended.
 pub const DRAIN_GRACE: Duration = Duration::from_secs(2);

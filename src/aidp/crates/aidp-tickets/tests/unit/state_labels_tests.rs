@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::model::Source;
+use aidp_testkit::strings::strings;
 
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]
@@ -9,15 +10,21 @@ mod test_support;
 
 use test_support::ticket;
 
-fn labels(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| name.to_string()).collect()
-}
-
 fn with_status(status: Status, reason: Option<&str>) -> Ticket {
     let mut t = ticket("GH-1", Source::Github);
     t.status = status;
     t.autopilot.blocked_reason = reason.map(str::to_string);
     t
+}
+
+#[test]
+fn skip_wins_over_any_other_state_label() {
+    let cfg = GithubConfig::default();
+
+    assert_eq!(
+        current(&strings(&["aidp:ready", "aidp:skip"]), &cfg),
+        Some("aidp:skip".to_string())
+    );
 }
 
 #[test]
@@ -54,32 +61,32 @@ fn every_status_maps_to_its_label_of_plan_3_1() {
 #[test]
 fn a_transition_replaces_the_single_state_label() {
     let cfg = GithubConfig::default();
-    let current = labels(&["dev", "aidp:ready"]);
+    let current = strings(&["dev", "aidp:ready"]);
     let change = edit(
         &current,
         &wanted(&with_status(Status::Queued, None), &cfg),
         &cfg,
     )
     .expect("the label changes");
-    assert_eq!(change.add, labels(&["aidp:queued"]));
-    assert_eq!(change.remove, labels(&["aidp:ready"]));
-    assert_eq!(apply(&current, &change), labels(&["dev", "aidp:queued"]));
+    assert_eq!(change.add, strings(&["aidp:queued"]));
+    assert_eq!(change.remove, strings(&["aidp:ready"]));
+    assert_eq!(apply(&current, &change), strings(&["dev", "aidp:queued"]));
 }
 
 #[test]
 fn every_extra_state_label_is_removed() {
     let cfg = GithubConfig::default();
-    let current = labels(&["aidp:done", "pixelart", "aidp:need-fix", "aidp:in-progress"]);
+    let current = strings(&["aidp:done", "pixelart", "aidp:need-fix", "aidp:in-progress"]);
     let change = edit(
         &current,
         &wanted(&with_status(Status::InReview, None), &cfg),
         &cfg,
     )
     .unwrap();
-    assert_eq!(change.add, labels(&["aidp:awaiting-merge"]));
+    assert_eq!(change.add, strings(&["aidp:awaiting-merge"]));
     assert_eq!(
         change.remove,
-        labels(&["aidp:done", "aidp:need-fix", "aidp:in-progress"])
+        strings(&["aidp:done", "aidp:need-fix", "aidp:in-progress"])
     );
 }
 
@@ -87,33 +94,33 @@ fn every_extra_state_label_is_removed() {
 fn in_progress_accepts_a_flow_phase_label() {
     let cfg = GithubConfig::default();
     let in_progress = wanted(&with_status(Status::InProgress, None), &cfg);
-    assert_eq!(edit(&labels(&["aidp:review"]), &in_progress, &cfg), None);
+    assert_eq!(edit(&strings(&["aidp:review"]), &in_progress, &cfg), None);
     assert_eq!(
-        edit(&labels(&["aidp:in-progress"]), &in_progress, &cfg),
+        edit(&strings(&["aidp:in-progress"]), &in_progress, &cfg),
         None
     );
-    let from_ready = edit(&labels(&["aidp:ready"]), &in_progress, &cfg).unwrap();
-    assert_eq!(from_ready.add, labels(&["aidp:in-progress"]));
+    let from_ready = edit(&strings(&["aidp:ready"]), &in_progress, &cfg).unwrap();
+    assert_eq!(from_ready.add, strings(&["aidp:in-progress"]));
 }
 
 #[test]
 fn the_right_label_already_there_needs_no_edit() {
     let cfg = GithubConfig::default();
     let todo = wanted(&with_status(Status::Todo, None), &cfg);
-    assert_eq!(edit(&labels(&["bug", "AIDP:READY"]), &todo, &cfg), None);
+    assert_eq!(edit(&strings(&["bug", "AIDP:READY"]), &todo, &cfg), None);
 }
 
 #[test]
 fn not_ready_removes_every_state_label() {
     let cfg = GithubConfig::default();
     let change = edit(
-        &labels(&["aidp:triage", "dev"]),
+        &strings(&["aidp:triage", "dev"]),
         &WantedLabel::Nothing,
         &cfg,
     )
     .unwrap();
     assert!(change.add.is_empty());
-    assert_eq!(change.remove, labels(&["aidp:triage"]));
+    assert_eq!(change.remove, strings(&["aidp:triage"]));
 }
 
 #[test]
@@ -129,7 +136,7 @@ fn labels_read_back_as_intents() {
         LabelIntent::Held("aidp:fixing".to_string())
     );
     assert_eq!(
-        current(&labels(&["dev", "aidp:done"]), &cfg),
+        current(&strings(&["dev", "aidp:done"]), &cfg),
         Some("aidp:done".to_string())
     );
 }

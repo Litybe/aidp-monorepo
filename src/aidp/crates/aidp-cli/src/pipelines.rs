@@ -1,10 +1,9 @@
-use crate::ctx::{Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
-use aidp_core::ExitStatus;
+use crate::ctx::Ctx;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_util::{env::SKILL_ROOT_ENV, names::TEMPLATES_DIR};
 use std::path::{Path, PathBuf};
 
 const MAX_SUGGESTION_DISTANCE: usize = 3;
-const YAML_EXTENSION: &str = ".yaml";
-const YML_EXTENSION: &str = ".yml";
 
 /// Every pipeline discoverable from the skill's `templates/` and the workspace flow directory.
 pub fn discover_pipelines(ctx: &Ctx, ws: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
@@ -47,16 +46,11 @@ pub fn validate_pipeline_file(
     let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
     let effective = aidp_core::compose::expand(&pipe, &refs)?;
     aidp_core::pipeline::topo_sort(&effective)?;
-    if let Some(s) = inputs {
-        let provided: serde_json::Value =
-            serde_json::from_str(s).map_err(|e| anyhow::anyhow!("--inputs invalid JSON: {e}"))?;
-        let provided: std::collections::BTreeMap<String, serde_json::Value> = match provided {
-            serde_json::Value::Object(m) => m.into_iter().collect(),
-            _ => anyhow::bail!("--inputs must be a JSON object"),
-        };
-        aidp_core::pipeline::validate_inputs(&pipe, &provided)?;
-    }
     let mut warnings = inert_tools_warnings(&effective);
+    if let Some(s) = inputs {
+        let provided = crate::args_io::parse_inputs_json(s)?.into_iter().collect();
+        aidp_core::pipeline::validate_inputs_collect(&pipe, &provided, &mut warnings)?;
+    }
     if let Some(w) = check_skills(&effective, path)? {
         warnings.push(w);
     }
@@ -69,7 +63,7 @@ pub fn validate_pipeline_file(
 
 /// A warning per stage declaring `tools:`, which is documented as not wired into the emitter.
 /// A warning never fails validation: the field predates the check.
-fn inert_tools_warnings(effective: &aidp_core::pipeline::Pipeline) -> Vec<String> {
+fn inert_tools_warnings(effective: &aidp_core::models::pipeline::Pipeline) -> Vec<String> {
     aidp_core::pipeline::flat_stages(effective)
         .into_iter()
         .filter(|stage| stage.tools.is_some())
@@ -85,7 +79,7 @@ fn inert_tools_warnings(effective: &aidp_core::pipeline::Pipeline) -> Vec<String
 /// Fails when a declared skill would reach the prompt as `(not found)`,
 /// naming each stage and skill.
 fn check_skills(
-    pipe: &aidp_core::pipeline::Pipeline,
+    pipe: &aidp_core::models::pipeline::Pipeline,
     path: &Path,
 ) -> anyhow::Result<Option<String>> {
     let search = aidp_core::skills::default_search_paths();
@@ -116,7 +110,7 @@ fn check_skills(
 
 /// True when any stage declares a skill, in any list: against no search root
 /// every declared name is unresolved.
-fn declares_skills(pipe: &aidp_core::pipeline::Pipeline) -> bool {
+fn declares_skills(pipe: &aidp_core::models::pipeline::Pipeline) -> bool {
     !aidp_core::skills::unresolved(pipe, &[]).is_empty()
 }
 
@@ -150,8 +144,8 @@ pub fn resolve_pipeline_ref(ctx: &Ctx, ws: &Path, id_or_path: &str) -> anyhow::R
     }
     let looks_like_path = id_or_path.contains('/')
         || id_or_path.contains('\\')
-        || id_or_path.ends_with(YAML_EXTENSION)
-        || id_or_path.ends_with(YML_EXTENSION);
+        || id_or_path.ends_with(".yaml")
+        || id_or_path.ends_with(".yml");
     if looks_like_path {
         if let Err(e) = std::fs::metadata(&path) {
             anyhow::bail!("{}: {e}", path.display());

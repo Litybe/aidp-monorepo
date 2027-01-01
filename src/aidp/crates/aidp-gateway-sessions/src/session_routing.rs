@@ -1,9 +1,10 @@
 //! The routing side of the session manager: signals, decisions, cooldowns and the quota outcome of a session.
 
 use super::*;
-use crate::models::routing_status::RoutingStatus;
 use aidp_agents::routing::unavailable_reason;
 use aidp_agents::{ProviderSignals, RouteRequest, RoutingDecision};
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::routing_status::RoutingStatus;
 
 impl SessionManager {
     /// The ids of the registered providers that draw on a subscription.
@@ -75,7 +76,7 @@ impl SessionManager {
 
     /// The decision the matrix would take for `request` now; nothing is logged or remembered.
     pub fn preview_route(&self, request: &RouteRequest) -> RoutingDecision {
-        aidp_agents::route(
+        aidp_agents::routing::route(
             request,
             &lock(&self.providers_config),
             &self.routing_signals(),
@@ -95,9 +96,9 @@ impl SessionManager {
         let signals = self.launch_signals(autonomous);
         let decision = match pinned {
             Some(provider) => {
-                aidp_agents::route_pinned(provider, request, &config, &signals, &|_| None)
+                aidp_agents::routing::route_pinned(provider, request, &config, &signals, &|_| None)
             }
-            None => aidp_agents::route(request, &config, &signals),
+            None => aidp_agents::routing::route(request, &config, &signals),
         };
         self.record_decision(&new_id(), request, &decision, None, run_id);
         decision
@@ -276,9 +277,7 @@ impl SessionManager {
         let chain = crate::multi_budget::routing_chain(&config);
         let running_dispatcher = running_records
             .iter()
-            .filter(|rec| {
-                rec.origin.kind == crate::models::constants::multi_budget::DISPATCHER_ORIGIN_KIND
-            })
+            .filter(|rec| rec.origin.is(OriginKind::Dispatcher))
             .count();
         let inputs: Vec<crate::models::provider_budget_input::ProviderBudgetInput> = chain
             .into_iter()
@@ -290,11 +289,9 @@ impl SessionManager {
                     Some(info) => running_records
                         .iter()
                         .filter(|rec| {
-                            rec.origin.kind
-                                == crate::models::constants::multi_budget::DISPATCHER_ORIGIN_KIND
-                                && chrono::DateTime::parse_from_rfc3339(&rec.started_at)
-                                    .map(|dt| dt.timestamp_millis() > info.observed_at)
-                                    .unwrap_or(false)
+                            rec.origin.is(OriginKind::Dispatcher)
+                                && aidp_util::time::millis_of(&rec.started_at)
+                                    .is_some_and(|at| at > info.observed_at)
                                 && if isolated {
                                     rec.provider.as_deref() == Some(provider.as_str())
                                 } else {

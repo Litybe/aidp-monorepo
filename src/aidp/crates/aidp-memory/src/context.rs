@@ -1,18 +1,22 @@
 //! `memory context`: the Markdown block of active memories and excerpts for a stage.
 
-use crate::error::Result;
-use crate::manager::{load, parse_id, row_to_memory, save, MemoryManager, MEMORY_COLUMNS};
+use crate::error::{MemoryError, Result};
+use crate::glossary::match_expression;
+use crate::hook_context::memory_line;
+use crate::manager::{format_id, parse_id, MemoryManager};
 use crate::models::constants::limits::CHARS_PER_TOKEN;
 use crate::models::constants::limits::{MAX_CONTEXT_MEMORIES, MEMORY_BUDGET_SHARE};
 use crate::models::constants::schema::{GLOBAL_PROJECT, MEMORY_WEIGHTS};
 use crate::models::context_block::ContextBlock;
 use crate::models::context_request::ContextRequest;
-use crate::models::enums::{MemoryStatus, Route, Source};
+use crate::models::enums::{memory_status::MemoryStatus, route::Route, source::Source};
 use crate::models::memory::Memory;
 use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};
 use crate::retriever::Retriever;
-use crate::text::{estimate_tokens, match_expression};
+use crate::text::estimate_tokens;
+use aidp_util::identifier::{is_identifier_character, is_path_segment};
+use aidp_util::text::split_frontmatter;
 use regex::Regex;
 use rusqlite::params;
 use std::collections::HashMap;
@@ -21,8 +25,6 @@ use std::sync::LazyLock;
 const HEADING_MEMORIES: &str = "## Memoire du projet";
 const HEADING_EXCERPTS: &str = "## Extraits pertinents";
 const EXCERPT_K: usize = 12;
-const FRONTMATTER_OPEN: &str = "---\n";
-const FRONTMATTER_CLOSE: &str = "\n---\n";
 const SUMMARY_KEY: &str = "summary:";
 const ROUTE_KEY: &str = "route:";
 const DEFAULT_SOURCES: [Source; 4] = [Source::Bible, Source::Doc, Source::Code, Source::Knowledge];
@@ -37,48 +39,15 @@ impl MemoryManager<'_> {
         request: &ContextRequest,
         retriever: &dyn Retriever,
     ) -> Result<ContextBlock> {
-        let query_text = [
-            request.issue_text.as_deref(),
-            request.stage.as_deref(),
-            request.route.map(|route| route.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
+        let query_text = query_text(request);
         let memory_budget = (request.budget_tokens as f64 * MEMORY_BUDGET_SHARE) as usize;
-        let mut memories = self.relevant_memories(request, &query_text)?;
-        let mut used = estimate_tokens(HEADING_MEMORIES);
-        let mut kept: Vec<Memory> = Vec::new();
-        for mut memory in memories.drain(..) {
-            let mut cost = estimate_tokens(&memory_line(&memory));
-            if used + cost > memory_budget {
-                if !kept.is_empty() {
-                    continue;
-                }
-                let room = memory_budget.saturating_sub(
-                    used + estimate_tokens(&memory_line(&Memory {
-                        text: String::new(),
-                        ..memory.clone()
-                    })),
-                );
-                memory.text =
-                    aidp_util::text::head(&memory.text, room * CHARS_PER_TOKEN).to_string();
-                cost = estimate_tokens(&memory_line(&memory));
-            }
-            used += cost;
-            kept.push(memory);
-        }
+        let memories = self.relevant_memories(request, &query_text)?;
+        let (kept, mut used) = memories_within_budget(memories, memory_budget);
         if request.record_use {
             self.mark_used(&kept)?;
         }
-        let mut markdown = String::new();
-        if !kept.is_empty() {
-            markdown.push_str(&format!("{HEADING_MEMORIES} {}\n\n", request.project));
-            for memory in &kept {
-                markdown.push_str(&memory_line(memory));
-            }
-        } else {
+        let mut markdown = memories_markdown(&request.project, &kept);
+        if kept.is_empty() {
             used = 0;
         }
         let mut excerpts = Vec::new();
@@ -91,14 +60,7 @@ impl MemoryManager<'_> {
             .is_some_and(|text| !text.trim().is_empty())
             || request.stage.is_some()
         {
-            let mut query = SearchQuery::new(request.project.clone(), query_text);
-            query.k = EXCERPT_K;
-            query.domains = request.domains.clone();
-            query.agent_type = request.agent_type.clone();
-            query.sources = match request.route {
-                Some(route) => route.sources().to_vec(),
-                None => DEFAULT_SOURCES.to_vec(),
-            };
+            let query = excerpt_query(request, query_text);
             let packed = pack(retriever.search(&query)?, remaining);
             if !packed.hits.is_empty() {
                 if !markdown.is_empty() {
@@ -128,14 +90,7 @@ impl MemoryManager<'_> {
             .as_deref()
             .map(extract_paths)
             .unwrap_or_default();
-        let filter = crate::models::memory_filter::MemoryFilter {
-            status: Some(MemoryStatus::Active),
-            ..Default::default()
-        };
-        let mut active = self.list(&request.project, &filter)?;
-        if request.project != GLOBAL_PROJECT {
-            active.extend(self.list(GLOBAL_PROJECT, &filter)?);
-        }
+        let active = self.active_with_global(&request.project)?;
         let has_query = request
             .issue_text
             .as_deref()
@@ -154,11 +109,12 @@ impl MemoryManager<'_> {
                     let applies = if paths.is_empty() {
                         score > 0.0
                     } else {
-                        paths.iter().any(|path| {
-                            memory.scope.paths.iter().any(|pattern| {
-                                glob::Pattern::new(pattern).is_ok_and(|glob| glob.matches(path))
-                            })
-                        })
+                        memory
+                            .scope
+                            .paths
+                            .iter()
+                            .filter_map(|pattern| glob::Pattern::new(pattern).ok())
+                            .any(|glob| paths.iter().any(|path| glob.matches(path)))
                     };
                     if !applies {
                         return None;
@@ -195,13 +151,14 @@ impl MemoryManager<'_> {
         };
         self.store.read(|connection| {
             let mut statement = connection.prepare(&format!(
-                "SELECT {MEMORY_COLUMNS}, bm25(memories_fts, {MEMORY_WEIGHTS}) FROM memories_fts \
+                "SELECT m.num, bm25(memories_fts, {MEMORY_WEIGHTS}) FROM memories_fts \
                  JOIN memories m ON m.num = memories_fts.rowid \
-                 WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status = 'active'"
+                 WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status = ?3"
             ))?;
-            let rows = statement.query_map(params![expression, project], |row| {
-                Ok((row_to_memory(row)?.id, -row.get::<_, f64>(15)?))
-            })?;
+            let rows = statement.query_map(
+                params![expression, project, MemoryStatus::Active.as_str()],
+                |row| Ok((format_id(row.get(0)?), -row.get::<_, f64>(1)?)),
+            )?;
             Ok(rows.collect::<std::result::Result<HashMap<_, _>, _>>()?)
         })
     }
@@ -212,31 +169,92 @@ impl MemoryManager<'_> {
         }
         let now = self.now();
         self.store.write(|connection| {
+            let mut statement = connection.prepare_cached(
+                "UPDATE memories SET uses = uses + 1, last_used_at = ?1 WHERE project = ?2 AND num = ?3",
+            )?;
             for memory in memories {
-                let mut current = load(connection, &memory.project, parse_id(&memory.id)?)?;
-                current.uses += 1;
-                current.last_used_at = Some(now.clone());
-                save(connection, &current)?;
+                let number = parse_id(&memory.id)?;
+                if statement.execute(params![now, memory.project, number])? == 0 {
+                    return Err(MemoryError::NotFound(format!(
+                        "memory {} not found in project {}",
+                        format_id(number),
+                        memory.project
+                    )));
+                }
             }
             Ok(())
         })
     }
 }
 
-fn memory_line(memory: &Memory) -> String {
-    format!(
-        "- **{}** ({}) {}: {}\n",
-        memory.id, memory.kind, memory.title, memory.text
-    )
+fn query_text(request: &ContextRequest) -> String {
+    [
+        request.issue_text.as_deref(),
+        request.stage.as_deref(),
+        request.route.map(|route| route.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// The memories that fit `budget`, best first, and the tokens they take under their heading.
+/// The first one is cut short rather than dropped.
+fn memories_within_budget(memories: Vec<Memory>, budget: usize) -> (Vec<Memory>, usize) {
+    let mut used = estimate_tokens(HEADING_MEMORIES);
+    let mut kept: Vec<Memory> = Vec::new();
+    for mut memory in memories {
+        let mut cost = estimate_tokens(&memory_line(&memory, "**"));
+        if used + cost > budget {
+            if !kept.is_empty() {
+                continue;
+            }
+            let room = budget.saturating_sub(
+                used + estimate_tokens(&memory_line(
+                    &Memory {
+                        text: String::new(),
+                        ..memory.clone()
+                    },
+                    "**",
+                )),
+            );
+            memory.text = aidp_util::text::head(&memory.text, room * CHARS_PER_TOKEN).to_string();
+            cost = estimate_tokens(&memory_line(&memory, "**"));
+        }
+        used += cost;
+        kept.push(memory);
+    }
+    (kept, used)
+}
+
+fn memories_markdown(project: &str, memories: &[Memory]) -> String {
+    let mut markdown = String::new();
+    if !memories.is_empty() {
+        markdown.push_str(&format!("{HEADING_MEMORIES} {project}\n\n"));
+        for memory in memories {
+            markdown.push_str(&memory_line(memory, "**"));
+        }
+    }
+    markdown
+}
+
+fn excerpt_query(request: &ContextRequest, query_text: String) -> SearchQuery {
+    let mut query = SearchQuery::new(request.project.clone(), query_text);
+    query.k = EXCERPT_K;
+    query.domains = request.domains.clone();
+    query.agent_type = request.agent_type.clone();
+    query.sources = match request.route {
+        Some(route) => route.sources().to_vec(),
+        None => DEFAULT_SOURCES.to_vec(),
+    };
+    query
 }
 
 /// The searchable text of a mirrored ticket: its summary first, then its body, without frontmatter.
 pub fn issue_query_text(mirror: &str) -> String {
     let normalized = mirror.replace("\r\n", "\n");
-    let Some(rest) = normalized.strip_prefix(FRONTMATTER_OPEN) else {
-        return normalized;
-    };
-    let Some((front, body)) = rest.split_once(FRONTMATTER_CLOSE) else {
+    let Some((front, body)) = split_frontmatter(&normalized) else {
         return normalized;
     };
     let summary = front
@@ -250,9 +268,7 @@ pub fn issue_query_text(mirror: &str) -> String {
 /// The `route` of a mirrored ticket, read from its frontmatter.
 pub fn ticket_route(mirror: &str) -> Option<Route> {
     let normalized = mirror.replace("\r\n", "\n");
-    let (front, _) = normalized
-        .strip_prefix(FRONTMATTER_OPEN)?
-        .split_once(FRONTMATTER_CLOSE)?;
+    let (front, _) = split_frontmatter(&normalized)?;
     front
         .lines()
         .find_map(|line| line.strip_prefix(ROUTE_KEY))
@@ -261,11 +277,9 @@ pub fn ticket_route(mirror: &str) -> Option<Route> {
 
 /// The issue key when it is one path segment of `[A-Za-z0-9._-]` without `..`, else `None`.
 pub fn safe_issue(issue: &str) -> Option<&str> {
-    let valid = !issue.is_empty()
+    let valid = is_path_segment(issue)
         && !issue.contains("..")
-        && issue
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character));
+        && issue.chars().all(is_identifier_character);
     valid.then_some(issue)
 }
 

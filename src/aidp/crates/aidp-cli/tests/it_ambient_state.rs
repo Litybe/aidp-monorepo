@@ -5,7 +5,7 @@
 //! (scenario 11).
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 /// Path to a fixture shipped under `tests/fixtures/ambient_state/`.

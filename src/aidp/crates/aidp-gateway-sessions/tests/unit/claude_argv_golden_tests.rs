@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::claude_argv_recorder::*;
-use crate::bus::Bus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use crate::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 const PIPELINE_FIXTURE: &str = "tests/fixtures/claude_argv/pipeline_session.json";
 const FREE_FIXTURE: &str = "tests/fixtures/claude_argv/free_session.json";
@@ -26,7 +28,6 @@ const MCP_CONFIGURATION_ID: &str = "matrix";
 const RESUMED_CLAUDE_ID: &str = "11111111-2222-3333-4444-555555555555";
 const FIRST_SESSION_INIT: &str = r#"{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555","model":"opus","permissionMode":"default","tools":[]}"#;
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 #[test]
 fn it_pipeline_session_command_line_is_stable() {
@@ -72,8 +73,11 @@ fn it_headless_stage_session_command_line_is_stable() {
         engine: Some(ENGINE_PROMPT.to_string()),
         prompt: Some("stage prompt".to_string()),
         permission_mode: Some(DEFAULT_MODE.to_string()),
-        strict_mcp_config: Some(true),
-        denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: Some(true),
+            denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
+            ..Default::default()
+        },
         add_dirs: vec![PathBuf::from(RUN_DIR), PathBuf::from(VAULT_DIR)],
         headless: true,
         ..base_request(project_id)
@@ -120,24 +124,17 @@ fn recorded_resume() -> RecordedLaunch {
     let Launch::Started(first) = manager.start(prompt_request(project.id.clone())).unwrap() else {
         panic!("expected an immediate launch");
     };
-    let deadline = std::time::Instant::now() + WAIT;
-    while manager
-        .get(&first.id)
-        .is_none_or(|record| record.claude_session_id.as_deref() != Some(RESUMED_CLAUDE_ID))
-    {
-        assert!(std::time::Instant::now() < deadline, "no init seen");
-        std::thread::sleep(POLL);
-    }
-    while manager
-        .get(&first.id)
-        .is_some_and(|record| record.status == crate::models::enums::SessionStatus::Running)
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "first session never ended"
-        );
-        std::thread::sleep(POLL);
-    }
+    wait_until("no init seen", WAIT, || {
+        manager
+            .get(&first.id)
+            .is_some_and(|record| record.claude_session_id.as_deref() == Some(RESUMED_CLAUDE_ID))
+    });
+    wait_until("first session never ended", WAIT, || {
+        manager.get(&first.id).is_none_or(|record| {
+            record.status
+                != aidp_gateway_base::models::enums::session_status::SessionStatus::Running
+        })
+    });
     let request = StartRequest {
         resume_from: Some(first.id.clone()),
         ..prompt_request(project.id)
@@ -167,10 +164,11 @@ fn record_with_mcp(tag: &str, request: impl FnOnce(String) -> StartRequest) -> R
         projects,
         runner.clone(),
     );
-    let configuration: aidp_agents::McpConfiguration = serde_json::from_str(include_str!(
-        "../../../aidp-provider-claude/tests/fixtures/mcp/configuration.json"
-    ))
-    .unwrap();
+    let configuration: aidp_agents::models::mcp_configuration::McpConfiguration =
+        serde_json::from_str(include_str!(
+            "../../../aidp-provider-claude/tests/fixtures/mcp/configuration.json"
+        ))
+        .unwrap();
     manager
         .mcp_configurations()
         .upsert(MCP_CONFIGURATION_ID.to_string(), configuration)
@@ -238,7 +236,11 @@ fn recorded_external_resume() -> RecordedLaunch {
     let current_exe = std::env::current_exe().unwrap();
     let home = TempWorkspace::new("claude_argv_external_home");
     let home_path = home.path().to_string_lossy().to_string();
-    let _home = EnvGuard::with(&HOME_ENVS.map(|name| (name, Some(home_path.as_str()))));
+    let mut home_envs = HOME_ENVS
+        .map(|name| (name, Some(home_path.as_str())))
+        .to_vec();
+    home_envs.push(("AIDP_CLAUDE_PROJECTS_DIR", None));
+    let _home = EnvGuard::with(&home_envs);
     let _env = EnvGuard::set(AIDP_BIN_KEY, current_exe.to_str().unwrap());
     let ws = TempWorkspace::new("claude_argv_external");
     let state_dir = ws.child("state");
@@ -306,17 +308,12 @@ fn recorded_context_from() -> RecordedLaunch {
     else {
         panic!("expected an immediate launch");
     };
-    let deadline = std::time::Instant::now() + WAIT;
-    while manager
-        .get(&first.id)
-        .is_some_and(|record| record.status == crate::models::enums::SessionStatus::Running)
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "first session never ended"
-        );
-        std::thread::sleep(POLL);
-    }
+    wait_until("first session never ended", WAIT, || {
+        manager.get(&first.id).is_none_or(|record| {
+            record.status
+                != aidp_gateway_base::models::enums::session_status::SessionStatus::Running
+        })
+    });
     let Launch::Started(_) = manager
         .start(StartRequest {
             context_from: Some(first.id.clone()),
@@ -402,14 +399,17 @@ fn it_launch_matrix_command_lines_are_stable() {
         Box::new(|id| StartRequest {
             allowed_tools: vec!["Read".to_string(), "Bash(ls:*)".to_string()],
             add_dirs: vec![PathBuf::from("dir-a"), PathBuf::from("dir-b")],
-            denied_shell_commands: vec!["git push".to_string(), "rm".to_string()],
-            denied_mcp_tools: BTreeMap::from([
-                (
-                    "alpha".to_string(),
-                    vec!["one".to_string(), "two".to_string()],
-                ),
-                ("beta".to_string(), vec!["*".to_string()]),
-            ]),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                denied_shell_commands: vec!["git push".to_string(), "rm".to_string()],
+                denied_mcp_tools: BTreeMap::from([
+                    (
+                        "alpha".to_string(),
+                        vec!["one".to_string(), "two".to_string()],
+                    ),
+                    ("beta".to_string(), vec!["*".to_string()]),
+                ]),
+                ..Default::default()
+            },
             ..prompt_request(id)
         }),
     );
@@ -419,7 +419,10 @@ fn it_launch_matrix_command_lines_are_stable() {
             env: BTreeMap::from([(AUTONOMOUS_ENV.to_string(), "1".to_string())]),
             allowed_tools: vec!["Read".to_string()],
             add_dirs: vec![PathBuf::from("dir-a")],
-            denied_shell_commands: vec!["git push".to_string()],
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                denied_shell_commands: vec!["git push".to_string()],
+                ..Default::default()
+            },
             headless: true,
             ..prompt_request(id)
         }),
@@ -427,7 +430,10 @@ fn it_launch_matrix_command_lines_are_stable() {
     add(
         "strict_mcp",
         Box::new(|id| StartRequest {
-            strict_mcp_config: Some(true),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                strict_mcp_config: Some(true),
+                ..Default::default()
+            },
             ..prompt_request(id)
         }),
     );
@@ -445,7 +451,10 @@ fn it_launch_matrix_command_lines_are_stable() {
     cases.insert(
         "mcp_configuration".to_string(),
         record_with_mcp("claude_argv_matrix_mcp", |id| StartRequest {
-            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+                ..Default::default()
+            },
             ..prompt_request(id)
         }),
     );
@@ -489,7 +498,10 @@ fn it_launch_matrix_command_lines_are_stable() {
     cases.insert(
         "rag_project_with_user_mcp".to_string(),
         record_with_mcp("claude_argv_matrix_rag_mcp", |id| StartRequest {
-            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+                ..Default::default()
+            },
             rag_project: Some(RAG_PROJECT.to_string()),
             ..prompt_request(id)
         }),

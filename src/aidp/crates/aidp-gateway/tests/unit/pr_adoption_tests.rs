@@ -1,4 +1,5 @@
 use super::*;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_tickets::models::enums::pr_state::PrState;
 
 const OPEN_LIST: &[u8] = include_bytes!("../fixtures/ticket_adoption/gh_pr_list_open.json");
@@ -9,6 +10,30 @@ const CLOSED_VIEW: &str = include_str!("../fixtures/ticket_adoption/closed_pr_vi
 const TICKET_KEY: &str = "SVC-1";
 const FALLBACK_BRANCH: &str = "feat/SVC-1";
 const OPEN_LIST_NUMBER: u64 = 61;
+
+const FIX_BRANCH: &str = "fix/SVC-1";
+
+#[test]
+fn a_bug_fix_branch_pull_request_is_found_for_its_ticket() {
+    let gh = ScriptedRunner::new()
+        .rule(FIX_BRANCH, 0, OPEN_VIEW)
+        .fail("pr view", "no pull requests found for branch");
+    let _installed = aidp_core::host_runner::install(gh.runner());
+
+    let candidate = find_for_ticket(Path::new("."), TICKET_KEY)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(candidate.adopted.branch, FIX_BRANCH);
+}
+
+#[test]
+fn a_gh_failure_is_not_read_as_no_pull_request() {
+    let gh = ScriptedRunner::new().fail("pr view", "HTTP 401: Bad credentials");
+    let _installed = aidp_core::host_runner::install(gh.runner());
+
+    assert!(find_for_ticket(Path::new("."), TICKET_KEY).is_err());
+}
 
 /// An open pull request in a `gh pr list` payload is adoptable as open.
 #[test]

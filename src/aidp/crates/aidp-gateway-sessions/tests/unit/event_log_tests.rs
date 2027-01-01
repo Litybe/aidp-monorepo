@@ -1,6 +1,6 @@
 use super::*;
-use crate::store::{read_jsonl, read_jsonl_page};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::store::{read_jsonl, read_jsonl_page};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
 
 const EVENTS: usize = 500;

@@ -1,16 +1,15 @@
 //! P2: sprites and textures with their import settings and normal map link.
 
+use super::asset_kind::AssetKind;
+use super::texture_type::TextureType;
 use super::units::{id_of, parse_yaml, text_of, vec3};
 use super::{ProjectIndex, TextureMeta};
-use crate::UnityError;
+use crate::error::UnityError;
 use serde::Serialize;
 use serde_yaml::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-const TEXTURE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "tga", "webp"];
-const TEXTURE_TYPE_NORMAL_MAP: i64 = 1;
-const TEXTURE_TYPE_SPRITE: i64 = 8;
 const FILTER_POINT: i64 = 0;
 const COMPRESSION_NONE: i64 = 0;
 const NORMAL_SUFFIXES: [&str; 3] = ["_n", "_normal", "_nrm"];
@@ -34,7 +33,7 @@ pub struct SpriteInfo {
 
 /// Why a pixel-art sprite import is wrong, if it is.
 pub(super) fn pixel_art_warning(meta: &TextureMeta) -> Option<String> {
-    if meta.texture_type != Some(TEXTURE_TYPE_SPRITE) {
+    if !TextureType::Sprite.is(meta.texture_type) {
         return None;
     }
     let mut problems = Vec::new();
@@ -54,7 +53,7 @@ pub fn inspect_sprites(project_root: &Path) -> Result<Vec<SpriteInfo>, UnityErro
 }
 
 pub(super) fn is_normal_map(asset: &super::Asset) -> bool {
-    if asset.texture.as_ref().and_then(|t| t.texture_type) == Some(TEXTURE_TYPE_NORMAL_MAP) {
+    if TextureType::NormalMap.is(asset.texture.as_ref().and_then(|t| t.texture_type)) {
         return true;
     }
     let stem = asset
@@ -71,7 +70,9 @@ pub fn inspect_sprites_with_index(index: &ProjectIndex) -> Vec<SpriteInfo> {
         .iter()
         .enumerate()
         .filter(|(_, a)| {
-            !a.is_dir && TEXTURE_EXTS.contains(&a.extension().as_str()) && !is_normal_map(a)
+            !a.is_dir
+                && AssetKind::from_extension(&a.extension()) == AssetKind::Texture
+                && !is_normal_map(a)
         })
         .map(|(i, a)| {
             let meta = a.texture.clone().unwrap_or_default();
@@ -98,11 +99,10 @@ pub fn inspect_sprites_with_index(index: &ProjectIndex) -> Vec<SpriteInfo> {
                 normal_map_path: normal.map(|n| index.assets[n].path.clone()),
                 normal_map_linked_in_meta: linked.is_some(),
                 normal_map_type_ok: normal.map(|n| {
-                    index.assets[n]
+                    TextureType::NormalMap.is(index.assets[n]
                         .texture
                         .as_ref()
-                        .and_then(|t| t.texture_type)
-                        == Some(TEXTURE_TYPE_NORMAL_MAP)
+                        .and_then(|t| t.texture_type))
                 }),
                 referenced_by_count: index.referenced_by[i].len(),
             }

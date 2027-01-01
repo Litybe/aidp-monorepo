@@ -1,14 +1,15 @@
 //! `POST /api/worktrees/ensure` and `/remove` over an in-memory git.
 
+use crate::common::config;
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::ticket_terminal_response::TicketTerminalResponse;
 use aidp_gateway::models::worktree_ensure_response::WorktreeEnsureResponse;
 use aidp_gateway::models::worktree_key_request::WorktreeKeyRequest;
 use aidp_gateway::models::worktree_remove_response::WorktreeRemoveResponse;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::worktrees::WIP_REF_PREFIX;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::worktrees::WIP_REF_PREFIX;
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use std::fs;
@@ -31,6 +32,8 @@ const HOOK_TOKEN: &str = "hook-secret";
 const UI_TOKEN: &str = "ui-secret";
 const AIDP_DIR: &str = ".aidp";
 const FLOW_CONFIG_FILE: &str = "flow.json";
+const LOCAL_FILE: &str = "local.json";
+const LOCAL_CONTENT: &str = "{}";
 const CAP_ONE_CONFIG: &str = r#"{"caps":{"worktrees":1}}"#;
 const CAP_REASON: &str = "worktree_cap";
 const DIRTY_FILE: &str = "unsaved.txt";
@@ -132,12 +135,9 @@ impl Fixture {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let config = HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: vault.path().to_path_buf(),
             hook_token: HOOK_TOKEN.to_string(),
             ui_token: UI_TOKEN.to_string(),
-            read_only: false,
-            allowed_origins: vec![],
+            ..config::config(state.path().to_path_buf(), vault.path().to_path_buf())
         };
         let handle = serve_on(listener, config).unwrap();
         Fixture {
@@ -309,14 +309,41 @@ fn terminal_route_ensures_the_worktree() {
     assert!(PathBuf::from(response.path).join(README_FILE).exists());
 }
 
+/// A relaunch finishes a preparation that stopped before the local files were copied.
+#[test]
+fn terminal_route_restores_the_local_files_of_an_existing_worktree() {
+    let fixture = Fixture::start(None);
+    let local = Path::new(AIDP_DIR).join(LOCAL_FILE);
+    fs::create_dir_all(fixture.project.join(AIDP_DIR)).unwrap();
+    fs::write(fixture.project.join(&local), LOCAL_CONTENT).unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}{API_BASE}/tickets/{FIRST_KEY}/terminal",
+        fixture.port
+    );
+    let open = || -> TicketTerminalResponse {
+        ureq::post(&url)
+            .send_json(serde_json::json!({}))
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let copied = PathBuf::from(open().path).join(&local);
+    fs::remove_file(&copied).unwrap();
+
+    let response = open();
+
+    assert!(!response.created);
+    assert_eq!(fs::read_to_string(&copied).unwrap(), LOCAL_CONTENT);
+}
+
 /// Branch listing and branch worktree creation over an in-memory repository.
+/// `zeta` is ahead of master: the sweep at daemon start deletes merged branches.
 #[test]
 fn branches_and_branch_worktree_create() {
     let fixture = Fixture::start(None);
-    fixture
-        .git
-        .run(&fixture.project, &["branch", "zeta"])
-        .unwrap();
+    let git = |args: &[&str]| fixture.git.run(&fixture.project, args).unwrap();
+    let ahead = git(&["commit-tree", "HEAD", "-p", "HEAD", "-m", "zeta"]);
+    git(&["update-ref", "refs/heads/zeta", ahead.trim()]);
     let origin = format!("http://127.0.0.1:{}{API_BASE}", fixture.port);
     let project = fixture.project.to_str().unwrap();
 

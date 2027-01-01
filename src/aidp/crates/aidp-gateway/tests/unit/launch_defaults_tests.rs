@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::routing_view::RoutingView;
 use aidp_agents::UnenforcedRules;
+use aidp_testkit::strings::strings;
 use std::collections::BTreeMap;
 
 fn provider(
@@ -118,4 +119,17 @@ fn default_effort_is_resolved_per_model() {
         vec![Some("medium".to_string()), Some("low".to_string()), None]
     );
     assert_eq!(out.model, None);
+}
+
+#[test]
+fn a_configured_mode_is_read_in_either_spelling() {
+    let view = view();
+    for (configured, offered) in [
+        ("accept_edits", "acceptEdits"),
+        ("ask", "default"),
+        ("deny_unlisted", "dontAsk"),
+    ] {
+        let defaults = resolve(&view, pick(&view, None), Vec::new(), configured);
+        assert_eq!(defaults.permission_mode, offered);
+    }
 }

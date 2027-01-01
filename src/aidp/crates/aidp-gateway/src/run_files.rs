@@ -2,29 +2,28 @@
 //! `GET /api/runs/:id/files` lists them, `GET /api/runs/:id/files/*path` serves one.
 //! Every path is confined to the run directory; symbolic links are never followed.
 
-use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_TOO_LARGE};
-use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT, SEGMENT_SEPARATOR};
+use crate::models::constants::routes::MIME_MARKDOWN;
+use crate::models::constants::routes::MIME_PLAIN;
 use crate::models::static_file::StaticFile;
-use crate::native_runs::NativeRunManager;
 use crate::static_ui::{decode_segments, mime_for};
+use aidp_gateway_base::models::constants::http_api::{NO_FILE, NO_RUN, RUNS_SEGMENT, TOO_LARGE};
+use aidp_gateway_base::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_TOO_LARGE};
+use aidp_gateway_base::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::models::constants::static_ui::{
+    CACHE_REVALIDATE, MIME_DEFAULT, SEGMENT_SEPARATOR,
+};
+use aidp_gateway_runs::native_runs::NativeRunManager;
+use aidp_util::confined_file::confined_file;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
 
-const RUNS_SEGMENT: &str = "runs";
-const FILES_SEGMENT: &str = "files";
 /// Most entries one listing returns.
 pub const MAX_ENTRIES: usize = 2000;
 /// Largest file the read route serves, in bytes.
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Deepest directory level the listing walks.
 const MAX_DEPTH: usize = 32;
-const NO_RUN: &str = "run not found";
-const NO_FILE: &str = "file not found";
-const TOO_LARGE: &str = "file too large";
-const MIME_MARKDOWN: &str = "text/markdown; charset=utf-8";
-const MIME_PLAIN: &str = "text/plain; charset=utf-8";
 
 /// What the UI shows a file as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -86,11 +85,6 @@ pub fn content_type_of(name: &str) -> &'static str {
     mime_for(ext).unwrap_or(MIME_DEFAULT)
 }
 
-/// True when `path` is a symbolic link or anything the OS reports as one.
-fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).map_or(true, |meta| meta.file_type().is_symlink())
-}
-
 fn walk(dir: &Path, relative: &str, depth: usize, out: &mut Vec<RunFile>) {
     if depth > MAX_DEPTH || out.len() >= MAX_ENTRIES {
         return;
@@ -144,16 +138,10 @@ pub fn list_files(run_dir: &Path) -> Vec<RunFile> {
 /// The canonical path of the regular file `segments` names under `run_dir`,
 /// `None` when it is missing, escapes the directory or crosses a symbolic link.
 fn resolve(run_dir: &Path, segments: &[String]) -> Option<PathBuf> {
-    let root = run_dir.canonicalize().ok()?;
-    let mut current = root.clone();
-    for segment in segments {
-        current.push(segment);
-        if is_link(&current) {
-            return None;
-        }
-    }
-    let resolved = current.canonicalize().ok()?;
-    (resolved.starts_with(&root) && resolved.is_file()).then_some(resolved)
+    let candidate = segments
+        .iter()
+        .fold(run_dir.to_path_buf(), |path, segment| path.join(segment));
+    confined_file(run_dir, &candidate, false)
 }
 
 /// Reads one file of the run directory; `path` is the raw (percent-encoded) relative path.
@@ -197,7 +185,7 @@ pub fn handle(manager: &NativeRunManager, method: &Method, path: &str) -> Option
         return None;
     }
     let run_id = aidp_util::url::decode_path(parts.next()?);
-    if parts.next()? != FILES_SEGMENT {
+    if parts.next()? != "files" {
         return None;
     }
     let file_path = parts.next().unwrap_or("");

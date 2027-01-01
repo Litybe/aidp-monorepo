@@ -1,7 +1,13 @@
 //! The control side of the session manager: reply, interrupt, cancel, delete and shutdown.
 
 use super::*;
-use aidp_core::DomainError;
+use crate::bounded_base64::{decode_base64_bounded, Base64Refusal};
+use crate::models::object_view::ObjectView;
+use crate::models::reply_answer::ReplyAnswer;
+use crate::models::reply_body::ReplyBody;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::constants::uploads::MAX_UPLOAD_BYTES;
+use aidp_util::first_free::first_free;
 
 const IMAGES_LABEL: &str = "images";
 
@@ -27,7 +33,7 @@ impl SessionManager {
         live: &Live,
         send: impl FnOnce(&dyn AgentControl) -> Result<T, AgentError>,
     ) -> anyhow::Result<T> {
-        let handle = Self::agent(live).ok_or_else(|| anyhow!(INPUT_CLOSED))?;
+        let handle = Self::agent(live).ok_or_else(|| anyhow!(INPUT_CLOSED_MESSAGE))?;
         Ok(send(handle.as_ref())?)
     }
 
@@ -36,14 +42,15 @@ impl SessionManager {
         let live = self.live_of(id)?;
         let rec = self
             .snapshot(id)
-            .ok_or_else(|| anyhow!("session not found"))?;
-        if let Some(expected) = body.get(crate::models::constants::question_reply::TOOL_USE_ID) {
+            .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
+        let reply = ReplyBody::of(body);
+        if let Some(expected) = &reply.tool_use_id {
             let pending_id = rec
                 .pending_question
                 .as_ref()
                 .map(|question| question.tool_use_id.as_str());
             if expected.as_str().is_none() || expected.as_str() != pending_id {
-                return Err(AgentError::Config(
+                return Err(AgentError::InvalidReply(
                     crate::models::constants::question_reply::STALE_QUESTION.to_string(),
                 )
                 .into());
@@ -56,17 +63,22 @@ impl SessionManager {
             .cloned()
         {
             let request_id = pq.permission_request_id.as_deref().unwrap_or_default();
-            let wording = crate::models::HostedPermissionWording::new(self.provider_label(id));
-            let answer = body
-                .get("answers")
-                .and_then(|answers| answers.get(wording.question()))
-                .and_then(|answer| answer.get("answer"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| AgentError::Config(wording.invalid_answer()))?;
+            let wording = crate::models::hosted_permission_wording::HostedPermissionWording::new(
+                self.provider_label(id),
+            );
+            let chosen = reply
+                .answers
+                .get(wording.question())
+                .map(ReplyAnswer::of)
+                .unwrap_or_default();
+            let answer = chosen
+                .answer
+                .as_str()
+                .ok_or_else(|| AgentError::InvalidReply(wording.invalid_answer()))?;
             let allow = match answer {
                 hosted_permission::ALLOW => true,
                 hosted_permission::DENY => false,
-                _ => return Err(AgentError::Config(wording.invalid_answer()).into()),
+                _ => return Err(AgentError::InvalidReply(wording.invalid_answer()).into()),
             };
             let handle = Self::agent(&live).ok_or_else(|| anyhow!(wording.invalid_request()))?;
             let popped = {
@@ -84,9 +96,10 @@ impl SessionManager {
                 self.restore_question_if_empty(id, pq);
                 return Err(error.into());
             }
-            self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": body["answers"] }));
+            self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": reply.answers }));
             if let Some(record) = self.snapshot(id) {
-                self.bus.emit(EVENT_ANSWERED, Self::summary(&record));
+                self.bus
+                    .emit(SESSION_ANSWERED_EVENT, Self::summary(&record));
             }
             self.show_hosted_permission(id, &live);
             return Ok(());
@@ -96,7 +109,7 @@ impl SessionManager {
             .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
         if let (Some(pq), Some(answers)) = (
             rec.pending_question.clone(),
-            body.get("answers").filter(|a| a.is_object()),
+            Some(&reply.answers).filter(|answers| answers.is_object()),
         ) {
             let answered = agent_answers(&pq.questions, answers);
             let answered_id = pq.control_request_id.as_deref().unwrap_or(&pq.tool_use_id);
@@ -113,20 +126,19 @@ impl SessionManager {
                 json!({ "kind": SessionEventKind::UserReply, "toolUseId": pq.tool_use_id, "answers": answers }),
             );
             if let Some(rec) = self.snapshot(id) {
-                self.bus.emit(EVENT_ANSWERED, Self::summary(&rec));
+                self.bus.emit(SESSION_ANSWERED_EVENT, Self::summary(&rec));
             }
             self.show_hosted_permission(id, &live);
             return Ok(());
         }
-        let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
+        let text = reply.text.as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !images.is_empty() {
             let event = UserMessageEvent {
                 kind: SessionEventKind::UserMessage,
                 text: text.unwrap_or_default().to_string(),
                 attachments: images.len(),
             };
-            let inline: Vec<crate::session_images::InlineImage> =
-                images.iter().map(Into::into).collect();
+            let inline = images.clone();
             if rec.status == SessionStatus::Idle {
                 self.checkpoint_turn(&rec, text.unwrap_or(IMAGES_LABEL));
             }
@@ -232,12 +244,12 @@ impl SessionManager {
                 record.effort = effort.clone();
             }
         })
-        .ok_or_else(|| anyhow!("session not found"))?;
+        .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
         if let Ok(live) = self.live_of(id) {
             self.push_event(
                 id,
                 &live,
-                json!({ "kind": "model", "model": model, "effort": effort }),
+                json!({ "kind": SessionEventKind::Model, "model": model, "effort": effort }),
             );
         }
         self.emit_updated(id);
@@ -252,7 +264,7 @@ impl SessionManager {
         data_base64: &str,
     ) -> anyhow::Result<PathBuf> {
         self.snapshot(id)
-            .ok_or_else(|| anyhow!("session not found"))?;
+            .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
         self.write_upload(id, filename, data_base64)
     }
 
@@ -263,23 +275,20 @@ impl SessionManager {
         filename: &str,
         data_base64: &str,
     ) -> anyhow::Result<PathBuf> {
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data_base64.as_bytes())
-            .map_err(|_| anyhow!("dataBase64 is not valid base64"))?;
-        anyhow::ensure!(
-            bytes.len() <= MAX_UPLOAD_BYTES,
-            "file exceeds {MAX_UPLOAD_BYTES} bytes"
-        );
+        let bytes =
+            decode_base64_bounded(data_base64, MAX_UPLOAD_BYTES).map_err(
+                |refusal| match refusal {
+                    Base64Refusal::Invalid => anyhow!(refusal),
+                    Base64Refusal::TooLarge => anyhow!("file exceeds {MAX_UPLOAD_BYTES} bytes"),
+                },
+            )?;
         let dir = self.uploads_dir(id);
         std::fs::create_dir_all(&dir)?;
         let name = sanitize_filename(filename);
-        let mut path = dir.join(&name);
-        let mut copy = 1;
-        while path.exists() {
-            copy += 1;
-            path = dir.join(format!("{copy}-{name}"));
-        }
+        let path = first_free(|copy| match copy {
+            1 => dir.join(&name),
+            _ => dir.join(format!("{copy}-{name}")),
+        });
         std::fs::write(&path, bytes)?;
         Ok(path)
     }
@@ -444,31 +453,45 @@ impl SessionManager {
         }
         if let Some(record) = record {
             let key = workspace_key_of(&record);
-            if !crate::session_db::workspace_in_use(&self.database, &key, &record.id) {
-                self.release_session_workspace(&record)?;
+            match crate::session_db::workspace_in_use(&self.database, &key, &record.id) {
+                Ok(false) => self.release_session_workspace(&record)?,
+                Ok(true) => {}
+                Err(error) => {
+                    warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "workspace left in place");
+                }
             }
         }
+        let stored = crate::session_db::delete(&self.database, id)
+            .map_err(|error| format!("cannot delete the session: {error:#}"))?;
         let cached = lock(&self.index).remove(id).is_some();
-        let stored = crate::session_db::delete(&self.database, id).unwrap_or(false);
         if !cached && !stored {
             return Ok(false);
         }
         self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
-        self.remove_attachments(id);
+        self.remove_session_files(id);
         Ok(true)
     }
 
     /// Drop every `orphaned` session and return the purged ids.
     /// Never call `self.delete()` here: it locks the index and would deadlock.
     pub fn purge_orphaned(&self) -> Vec<String> {
-        let mut ids = crate::session_db::orphaned_ids(&self.database).unwrap_or_default();
+        let mut ids = crate::session_db::orphaned_ids(&self.database).unwrap_or_else(|error| {
+            warn!(target: SESSIONS_LOG_TARGET, "orphaned sessions not purged: {error:#}");
+            Vec::new()
+        });
         {
             let mut idx = lock(&self.index);
-            for id in &ids {
-                idx.remove(id);
-                let _ = crate::session_db::delete(&self.database, id);
-            }
+            ids.retain(|id| match crate::session_db::delete(&self.database, id) {
+                Ok(_) => {
+                    idx.remove(id);
+                    true
+                }
+                Err(error) => {
+                    warn!(target: SESSIONS_LOG_TARGET, session = %id, "session not purged: {error:#}");
+                    false
+                }
+            });
         }
         ids.sort();
         if ids.is_empty() {
@@ -476,7 +499,7 @@ impl SessionManager {
         }
         for id in &ids {
             let _ = std::fs::remove_file(self.events_file(id));
-            self.remove_attachments(id);
+            self.remove_session_files(id);
         }
         self.bus.emit(
             EVENT_PURGED,
@@ -580,9 +603,6 @@ fn kills_agent(effects: &[SessionEffect]) -> bool {
     })
 }
 
-/// Most decoded bytes of an uploaded file.
-pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
-
 /// A bare file name: no directory part, no reserved character, never empty.
 pub fn sanitize_filename(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -605,14 +625,5 @@ pub fn sanitize_filename(raw: &str) -> String {
 }
 
 #[cfg(test)]
-mod upload_tests {
-    use super::sanitize_filename;
-
-    #[test]
-    fn upload_names_cannot_traverse() {
-        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_filename("..\\x\\a:b.txt"), "a_b.txt");
-        assert_eq!(sanitize_filename(".."), "file");
-        assert_eq!(sanitize_filename("ok.png"), "ok.png");
-    }
-}
+#[path = "../tests/unit/session_control_tests.rs"]
+mod upload_tests;

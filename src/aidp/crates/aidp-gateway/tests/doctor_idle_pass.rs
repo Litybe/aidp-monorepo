@@ -4,10 +4,10 @@
 use crate::doctor_flow::{world_full, Investigation, MALFORMED_REPLY};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_record::NativeColumns;
-use aidp_core::run::{RunState, StageState, StageStatus};
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::native_stage_view::NativeStageView;
+use aidp_core::models::run_state::{RunState, StageState, StageStatus};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_stage_view::NativeStageView;
 
 const RUN_ID: &str = "20261109-110000-art1";
 const TEMPLATE: &str = "art-produce";
@@ -17,7 +17,7 @@ const REPLY_TEXT: &str = "429 rate limit reached";
 const PASS_STATEMENT_BUDGET: usize = 6;
 
 fn paused_art_run(root: &std::path::Path) -> (RunState, NativeRunView) {
-    let started_at = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let started_at = aidp_util::time::iso_millis(chrono::Utc::now() - chrono::Duration::hours(1));
     let run_dir = root.join("art-run");
     let stage_dir = run_dir.join(STAGE);
     std::fs::create_dir_all(&stage_dir).unwrap();
@@ -69,7 +69,8 @@ fn the_second_doctor_pass_over_a_paused_art_run_lists_no_folder_and_runs_few_sta
         &[],
     );
     let database =
-        aidp_state::StateDb::shared(&aidp_state::db_path(world.root.state_dir())).unwrap();
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(world.root.state_dir()))
+            .unwrap();
     let (state, view) = paused_art_run(world.root.path());
     let columns = NativeColumns {
         status: "paused".into(),

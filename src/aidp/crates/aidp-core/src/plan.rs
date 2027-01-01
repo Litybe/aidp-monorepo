@@ -26,9 +26,18 @@
 //! what ran.
 
 use crate::clock::{Clock, SystemClock};
+use crate::graph;
+use crate::json_schema::CompiledSchema;
+use crate::models::enums::plan_error::PlanError;
+use crate::models::enums::schema_compile_error::SchemaCompileError;
+use crate::models::enums::task_kind::TaskKind;
+use crate::models::write_conflicts::WriteConflicts;
+use aidp_util::fs::{read_text_capped, ReadCappedError};
+use aidp_util::paths::to_forward_slashes;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Contract marker written by the planner (and validated when present).
 pub const PLAN_SCHEMA_ID: &str = "aidp-plan.v1";
@@ -64,8 +73,8 @@ pub struct Plan {
 pub struct Task {
     pub id: String,
     pub title: String,
-    #[serde(default = "default_kind")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: TaskKind,
     pub prompt: String,
     #[serde(default)]
     pub instructions: Vec<String>,
@@ -93,10 +102,6 @@ pub struct Task {
     pub notes: String,
 }
 
-fn default_kind() -> String {
-    "code".to_string()
-}
-
 // ---------------------------------------------------------------------------
 // Loading + validation
 // ---------------------------------------------------------------------------
@@ -108,47 +113,47 @@ fn default_kind() -> String {
 pub const MAX_PLAN_BYTES: u64 = 1024 * 1024;
 
 pub fn load(path: &Path) -> anyhow::Result<Plan> {
-    use anyhow::Context;
-    use std::io::Read;
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_PLAN_BYTES + 1).read_to_string(&mut text))
-        .with_context(|| format!("failed to read plan {}", path.display()))?;
-    if text.len() as u64 > MAX_PLAN_BYTES {
-        anyhow::bail!(
+    let text = read_text_capped(path, MAX_PLAN_BYTES).map_err(|error| match error {
+        ReadCappedError::TooLarge => anyhow::anyhow!(PlanError::Invalid(format!(
             "plan {} exceeds the {MAX_PLAN_BYTES}-byte limit",
             path.display()
-        );
-    }
-    parse(crate::text::strip_bom(&text)).map_err(|e| anyhow::anyhow!("{} — {e}", path.display()))
+        ))),
+        ReadCappedError::Io(error) => PlanError::Read {
+            path: path.to_path_buf(),
+            source: error,
+        }
+        .into(),
+    })?;
+    parse(aidp_util::text::strip_bom(&text))
+        .map_err(|e| anyhow::anyhow!(PlanError::Invalid(format!("{} — {e}", path.display()))))
 }
 
 /// Same as [`load`] on an in-memory document (used by tests and by callers that
 /// already hold the bytes).
 pub fn parse(text: &str) -> anyhow::Result<Plan> {
-    let json: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| anyhow::anyhow!("plan is not valid JSON: {e}"))?;
+    let json: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| anyhow::anyhow!(PlanError::Invalid(format!("plan is not valid JSON: {e}"))))?;
     validate_json(&json)?;
-    let plan: Plan = serde_json::from_value(json)
-        .map_err(|e| anyhow::anyhow!("plan does not match the aidp-plan.v1 shape: {e}"))?;
+    let plan: Plan = serde_json::from_value(json).map_err(|e| {
+        anyhow::anyhow!(PlanError::Invalid(format!(
+            "plan does not match the aidp-plan.v1 shape: {e}"
+        )))
+    })?;
     validate_structure(&plan)?;
     Ok(plan)
 }
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
-    let schema: serde_json::Value = serde_json::from_str(SCHEMA)?;
-    let compiled = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
-        .map_err(|e| anyhow::anyhow!("plan schema compile: {e}"))?;
-    if let Err(errors) = compiled.validate(instance) {
-        let msgs: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
-        anyhow::bail!(
+    static COMPILED: LazyLock<Result<CompiledSchema, SchemaCompileError>> =
+        LazyLock::new(|| CompiledSchema::draft7(SCHEMA));
+    let compiled = COMPILED
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!(PlanError::Invalid(format!("plan schema compile: {e}"))))?;
+    if let Err(msgs) = compiled.violations(instance) {
+        anyhow::bail!(PlanError::Invalid(format!(
             "plan violates schema/plan.schema.json:\n  {}",
             msgs.join("\n  ")
-        );
+        )));
     }
     Ok(())
 }
@@ -158,34 +163,40 @@ fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
 fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
     if let Some(s) = &plan.schema {
         if s != PLAN_SCHEMA_ID {
-            anyhow::bail!("plan `schema` is `{s}`, expected `{PLAN_SCHEMA_ID}`");
+            anyhow::bail!(PlanError::Invalid(format!(
+                "plan `schema` is `{s}`, expected `{PLAN_SCHEMA_ID}`"
+            )));
         }
     }
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for t in &plan.tasks {
         if !seen.insert(t.id.as_str()) {
-            anyhow::bail!("duplicate task id `{}` — ids must be unique", t.id);
+            anyhow::bail!(PlanError::Invalid(format!(
+                "duplicate task id `{}` — ids must be unique",
+                t.id
+            )));
         }
     }
     for t in &plan.tasks {
         for d in &t.needs {
             if d == &t.id {
-                anyhow::bail!("task `{}` depends on itself", t.id);
+                anyhow::bail!(PlanError::Invalid(format!(
+                    "task `{}` depends on itself",
+                    t.id
+                )));
             }
             if !seen.contains(d.as_str()) {
-                anyhow::bail!(
+                anyhow::bail!(PlanError::Invalid(format!(
                     "task `{}` needs unknown task `{d}` — every `needs` entry must be another task's id",
                     t.id
-                );
+                )));
             }
         }
-        if !KINDS.contains(&t.kind.as_str()) {
-            anyhow::bail!(
+        if matches!(t.kind, TaskKind::Other(_)) {
+            anyhow::bail!(PlanError::Invalid(format!(
                 "task `{}` has kind `{}` — expected one of {:?}",
-                t.id,
-                t.kind,
-                KINDS
-            );
+                t.id, t.kind, KINDS
+            )));
         }
     }
     // Cycle detection over the declared edges only (implicit conflict edges are
@@ -196,32 +207,20 @@ fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
         .enumerate()
         .map(|(i, t)| (t.id.as_str(), i))
         .collect();
-    let mut indeg = vec![0usize; plan.tasks.len()];
-    for t in &plan.tasks {
-        indeg[idx[t.id.as_str()]] += t.needs.len();
-    }
-    let mut queue: Vec<usize> = (0..plan.tasks.len()).filter(|i| indeg[*i] == 0).collect();
-    let mut placed = 0usize;
-    while let Some(i) = queue.pop() {
-        placed += 1;
-        for (j, t) in plan.tasks.iter().enumerate() {
-            if t.needs.iter().any(|d| idx[d.as_str()] == i) {
-                indeg[j] -= 1;
-                if indeg[j] == 0 {
-                    queue.push(j);
-                }
-            }
-        }
-    }
-    if placed != plan.tasks.len() {
-        let stuck: Vec<&str> = plan
-            .tasks
+    let deps: Vec<Vec<usize>> = plan
+        .tasks
+        .iter()
+        .map(|t| t.needs.iter().map(|d| idx[d.as_str()]).collect())
+        .collect();
+    if let Err(cycle) = graph::layers(&deps) {
+        let stuck: Vec<&str> = cycle
+            .stuck
             .iter()
-            .enumerate()
-            .filter(|(i, _)| indeg[*i] > 0)
-            .map(|(_, t)| t.id.as_str())
+            .map(|&i| plan.tasks[i].id.as_str())
             .collect();
-        anyhow::bail!("cycle in task `needs` among: {stuck:?}");
+        anyhow::bail!(PlanError::Invalid(format!(
+            "cycle in task `needs` among: {stuck:?}"
+        )));
     }
     Ok(())
 }
@@ -283,10 +282,21 @@ pub struct Schedule {
     pub shared_files: Vec<String>,
 }
 
+fn effective_parallel(max_parallel: u32, width: usize) -> usize {
+    (max_parallel as usize).min(width.max(1))
+}
+
+impl ScheduleState {
+    /// [`Schedule::effective_parallel`] of the persisted slice.
+    pub(crate) fn effective_parallel(&self) -> usize {
+        effective_parallel(self.max_parallel, self.width)
+    }
+}
+
 impl Schedule {
     /// Concurrency actually achievable: the cap, bounded by the graph's width.
     pub fn effective_parallel(&self) -> usize {
-        (self.max_parallel as usize).min(self.width.max(1))
+        effective_parallel(self.max_parallel, self.width)
     }
 
     pub fn task(&self, id: &str) -> Option<&ScheduledTask> {
@@ -316,7 +326,7 @@ impl Schedule {
                 .map(|t| TaskState {
                     id: t.task.id.clone(),
                     title: t.task.title.clone(),
-                    kind: t.task.kind.clone(),
+                    kind: t.task.kind.to_string(),
                     wave: t.wave,
                     deps: t.deps.clone(),
                     mutex_after: t.mutex_after.clone(),
@@ -334,24 +344,8 @@ impl Schedule {
 /// `kinds` filters which tasks this stage claims (empty = all). `max_parallel`
 /// is the stage's concurrency cap — it never changes the graph, only how many
 /// ready tasks the emitted script lets run at once.
-pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Result<Schedule> {
-    let claimed: Vec<&Task> = plan
-        .tasks
-        .iter()
-        .filter(|t| kinds.is_empty() || kinds.iter().any(|k| k == &t.kind))
-        .collect();
-    if claimed.is_empty() {
-        anyhow::bail!(
-            "no plan task matches kinds {:?} (plan has {} task(s): {})",
-            kinds,
-            plan.tasks.len(),
-            plan.tasks
-                .iter()
-                .map(|t| format!("{}:{}", t.id, t.kind))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
+pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::Result<Schedule> {
+    let claimed = claim_tasks(plan, kinds)?;
     let n = claimed.len();
     let idx: BTreeMap<&str, usize> = claimed
         .iter()
@@ -360,17 +354,93 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
         .collect();
 
     let mut warnings: Vec<String> = Vec::new();
+    let declared = declared_edges(&claimed, &idx, &mut warnings);
 
+    // Reachability closure over the declared edges only.
+    let mut reach = closure(&declared, n);
+
+    let writes = write_sets(plan, &claimed, &mut warnings);
+    let conflicts = serialize_write_conflicts(&claimed, &writes, &declared, &mut reach);
+
+    // Published `deps`: declared semantics only — a real `needs` edge, whose
+    // failure must propagate.
+    let deps = predecessor_ids(&claimed, &declared);
+    // Published `mutex_after`: file-lock orderings only — waited on, but a
+    // failure here must never cancel the successor (see `runTask`).
+    let mutex_after = predecessor_ids(&claimed, &conflicts.mutex_edges);
+
+    // Effective deps per task (declared ∪ mutex) — internal only. `indeg`,
+    // `level` and the topological order below MUST be derived from this, not
+    // from the published `deps`, or restricting `deps` to declared-only would
+    // silently reorder execution and reopen the very race this scheduler
+    // exists to prevent.
+    let effective_deps = predecessor_ids(&claimed, &conflicts.effective_edges);
+
+    let order = topological_order(&conflicts.effective_edges, &effective_deps)?;
+    let level = levels(&order, &effective_deps, &idx);
+    let waves = waves(&claimed, &level);
+    let width = waves.iter().map(|w| w.len()).max().unwrap_or(0);
+
+    let tasks: Vec<ScheduledTask> = order
+        .iter()
+        .map(|&i| ScheduledTask {
+            task: claimed[i].clone(),
+            deps: deps[i].clone(),
+            mutex_after: mutex_after[i].clone(),
+            wave: level[i],
+        })
+        .collect();
+
+    Ok(Schedule {
+        tasks,
+        waves,
+        serializations: conflicts.serializations,
+        warnings,
+        max_parallel: max_parallel.max(1),
+        width,
+        shared_files: plan.shared_files.clone(),
+    })
+}
+
+/// The plan tasks of the stage's `kinds` (empty = all), refusing an empty claim.
+fn claim_tasks<'a>(plan: &'a Plan, kinds: &[TaskKind]) -> Result<Vec<&'a Task>, PlanError> {
+    let claimed: Vec<&Task> = plan
+        .tasks
+        .iter()
+        .filter(|t| kinds.is_empty() || kinds.contains(&t.kind))
+        .collect();
+    if claimed.is_empty() {
+        return Err(PlanError::Invalid(format!(
+            "no plan task matches kinds {:?} (plan has {} task(s): {})",
+            kinds,
+            plan.tasks.len(),
+            plan.tasks
+                .iter()
+                .map(|t| format!("{}:{}", t.id, t.kind))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    Ok(claimed)
+}
+
+/// Successors of each claimed task along the declared `needs` edges.
+fn declared_edges(
+    claimed: &[&Task],
+    idx: &BTreeMap<&str, usize>,
+    warnings: &mut Vec<String>,
+) -> Vec<BTreeSet<usize>> {
+    let n = claimed.len();
     // Declared edges — the planner's semantic `needs` graph, and *only* that.
     // A `needs` pointing at a task this stage does not claim (e.g. a `tests`
     // task depending on a `code` task claimed by another stage) cannot be
     // enforced here — surface it instead of dropping it silently.
-    let mut declared_edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n]; // successors of i
+    let mut edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n]; // successors of i
     for (j, t) in claimed.iter().enumerate() {
         for d in &t.needs {
             match idx.get(d.as_str()) {
                 Some(&i) => {
-                    declared_edges[i].insert(j);
+                    edges[i].insert(j);
                 }
                 None => warnings.push(format!(
                     "task `{}` needs `{d}`, which this stage does not claim (different `kind`) — that ordering is enforced by the stage dependency, not inside this stage",
@@ -379,10 +449,16 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
             }
         }
     }
+    edges
+}
 
-    // Reachability closure over the declared edges only.
-    let mut reach = closure(&declared_edges, n);
-
+/// Each claimed task's owned files, normalized path to displayed path.
+fn write_sets(
+    plan: &Plan,
+    claimed: &[&Task],
+    warnings: &mut Vec<String>,
+) -> Vec<BTreeMap<String, String>> {
+    let n = claimed.len();
     // Write sets, normalized for comparison. A file the plan declared shared is
     // no task's to own: drop it from the write set (and say so) so the merge
     // step stays the single writer instead of every claimant being serialized.
@@ -416,7 +492,17 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
         }
         writes.push(m);
     }
+    writes
+}
 
+/// Orders every unordered pair of tasks that write the same file, in plan order.
+fn serialize_write_conflicts(
+    claimed: &[&Task],
+    writes: &[BTreeMap<String, String>],
+    declared: &[BTreeSet<usize>],
+    reach: &mut [Vec<bool>],
+) -> WriteConflicts {
+    let n = claimed.len();
     // Conflict serialization: any two tasks that could run concurrently and
     // write the same file are ordered in plan order. Checking `reach` first
     // means an already-ordered pair costs nothing, and orienting the new edge
@@ -430,7 +516,7 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
     // produces is byte-for-byte identical to before the split. Only the two
     // vectors published on `ScheduledTask` (`deps`, `mutex_after`) differ.
     let mut mutex_edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
-    let mut effective_edges: Vec<BTreeSet<usize>> = declared_edges.clone();
+    let mut effective_edges: Vec<BTreeSet<usize>> = declared.to_vec();
     let mut serializations: Vec<Serialization> = Vec::new();
     for i in 0..n {
         for j in (i + 1)..n {
@@ -447,7 +533,7 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
             }
             effective_edges[i].insert(j);
             mutex_edges[i].insert(j);
-            link(&mut reach, i, j, n);
+            link(reach, i, j, n);
             serializations.push(Serialization {
                 before: claimed[i].id.clone(),
                 after: claimed[j].id.clone(),
@@ -455,36 +541,30 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
             });
         }
     }
+    WriteConflicts {
+        effective_edges,
+        mutex_edges,
+        serializations,
+    }
+}
 
-    // Published `deps`: declared semantics only — a real `needs` edge, whose
-    // failure must propagate.
-    let mut deps: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for &j in &declared_edges[i] {
-            deps[j].push(claimed[i].id.clone());
+/// For each task, the ids of the tasks `edges` places before it.
+fn predecessor_ids(claimed: &[&Task], edges: &[BTreeSet<usize>]) -> Vec<Vec<String>> {
+    let mut ids: Vec<Vec<String>> = vec![Vec::new(); claimed.len()];
+    for (i, successors) in edges.iter().enumerate() {
+        for &j in successors {
+            ids[j].push(claimed[i].id.clone());
         }
     }
-    // Published `mutex_after`: file-lock orderings only — waited on, but a
-    // failure here must never cancel the successor (see `runTask`).
-    let mut mutex_after: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for &j in &mutex_edges[i] {
-            mutex_after[j].push(claimed[i].id.clone());
-        }
-    }
+    ids
+}
 
-    // Effective deps per task (declared ∪ mutex) — internal only. `indeg`,
-    // `level` and the topological order below MUST be derived from this, not
-    // from the published `deps`, or restricting `deps` to declared-only would
-    // silently reorder execution and reopen the very race this scheduler
-    // exists to prevent.
-    let mut effective_deps: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for &j in &effective_edges[i] {
-            effective_deps[j].push(claimed[i].id.clone());
-        }
-    }
-
+/// Task indices in dependency order, refusing a cycle.
+fn topological_order(
+    effective_edges: &[BTreeSet<usize>],
+    effective_deps: &[Vec<String>],
+) -> Result<Vec<usize>, PlanError> {
+    let n = effective_deps.len();
     // Topological order, plan order as the tie-break so emission is stable.
     let mut indeg: Vec<usize> = effective_deps.iter().map(|d| d.len()).collect();
     let mut order: Vec<usize> = Vec::with_capacity(n);
@@ -501,12 +581,22 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
         }
     }
     if order.len() != n {
-        anyhow::bail!("internal: task graph not acyclic after conflict serialization");
+        return Err(PlanError::Invalid(
+            "internal: task graph not acyclic after conflict serialization".to_string(),
+        ));
     }
+    Ok(order)
+}
 
+/// Wave level of each task: 1 + the highest level among its predecessors.
+fn levels(
+    order: &[usize],
+    effective_deps: &[Vec<String>],
+    idx: &BTreeMap<&str, usize>,
+) -> Vec<usize> {
     // Waves: level = 1 + max(level(effective deps)).
-    let mut level = vec![0usize; n];
-    for &i in &order {
+    let mut level = vec![0usize; order.len()];
+    for &i in order {
         let l = effective_deps[i]
             .iter()
             .filter_map(|d| idx.get(d.as_str()).map(|&k| level[k] + 1))
@@ -514,32 +604,17 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Res
             .unwrap_or(0);
         level[i] = l;
     }
+    level
+}
+
+/// Task ids grouped by level, in plan order.
+fn waves(claimed: &[&Task], level: &[usize]) -> Vec<Vec<String>> {
     let depth = level.iter().copied().max().map(|m| m + 1).unwrap_or(0);
     let mut waves: Vec<Vec<String>> = vec![Vec::new(); depth];
-    for i in 0..n {
-        waves[level[i]].push(claimed[i].id.clone());
+    for (task, &l) in claimed.iter().zip(level) {
+        waves[l].push(task.id.clone());
     }
-    let width = waves.iter().map(|w| w.len()).max().unwrap_or(0);
-
-    let tasks: Vec<ScheduledTask> = order
-        .iter()
-        .map(|&i| ScheduledTask {
-            task: claimed[i].clone(),
-            deps: deps[i].clone(),
-            mutex_after: mutex_after[i].clone(),
-            wave: level[i],
-        })
-        .collect();
-
-    Ok(Schedule {
-        tasks,
-        waves,
-        serializations,
-        warnings,
-        max_parallel: max_parallel.max(1),
-        width,
-        shared_files: plan.shared_files.clone(),
-    })
+    waves
 }
 
 /// Transitive closure of `edges` (Floyd–Warshall on booleans; task counts are
@@ -581,7 +656,7 @@ fn link(reach: &mut [Vec<bool>], i: usize, j: usize, n: usize) {
 /// Normalizes a repo-relative path for comparison: `\` to `/`, drop `./`, trim slashes.
 /// Lowercases the result, since Windows and macOS paths are case-insensitive.
 pub fn normalize_plan_path(path: &str) -> String {
-    let t = path.trim().replace('\\', "/");
+    let t = to_forward_slashes(path.trim());
     let mut t = t.as_str();
     while let Some(rest) = t.strip_prefix("./") {
         t = rest;
@@ -694,315 +769,5 @@ pub struct TaskState {
 mod status_tests;
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn load_refuses_oversized_plan() {
-        let dir = tempfile::tempdir().unwrap();
-        let f = dir.path().join("plan.json");
-        std::fs::write(&f, vec![b' '; (super::MAX_PLAN_BYTES + 1) as usize]).unwrap();
-        let err = super::load(&f).unwrap_err().to_string();
-        assert!(err.contains("1048576"), "{err}");
-    }
-
-    #[test]
-    fn load_small_plan_is_not_refused_for_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let f = dir.path().join("plan.json");
-        std::fs::write(&f, "{}").unwrap();
-        if let Err(e) = super::load(&f) {
-            assert!(!e.to_string().contains("byte limit"), "{e}");
-        }
-    }
-
-    use super::*;
-
-    fn plan_json(tasks: &str) -> String {
-        format!(r#"{{"schema":"aidp-plan.v1","summary":"s","tasks":[{tasks}]}}"#)
-    }
-
-    fn task(id: &str, kind: &str, needs: &[&str], files: &[&str]) -> String {
-        format!(
-            r#"{{"id":"{id}","title":"t {id}","kind":"{kind}","prompt":"do {id}","needs":{},"files":{}}}"#,
-            serde_json::to_string(needs).unwrap(),
-            serde_json::to_string(files).unwrap()
-        )
-    }
-
-    #[test]
-    fn parses_and_schedules_a_linear_chain() {
-        let text = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["src/a.cs"]),
-            task("T2", "tests", &["T1"], &["tests/a.tests.cs"])
-        ));
-        let plan = parse(&text).unwrap();
-        let s = schedule(&plan, 4, &[]).unwrap();
-        assert_eq!(s.tasks.len(), 2);
-        assert_eq!(
-            s.waves,
-            vec![vec!["T1".to_string()], vec!["T2".to_string()]]
-        );
-        assert_eq!(s.task("T2").unwrap().deps, vec!["T1".to_string()]);
-        assert!(s.serializations.is_empty());
-        assert_eq!(s.width, 1);
-        assert_eq!(s.effective_parallel(), 1);
-    }
-
-    #[test]
-    fn independent_tasks_share_a_wave() {
-        let text = plan_json(&format!(
-            "{},{},{}",
-            task("T1", "code", &[], &["src/a.cs"]),
-            task("T2", "code", &[], &["src/b.cs"]),
-            task("T3", "code", &[], &["src/c.cs"])
-        ));
-        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
-        assert_eq!(s.waves.len(), 1, "no deps → one wave: {:?}", s.waves);
-        assert_eq!(s.width, 3);
-        assert_eq!(s.effective_parallel(), 3);
-        // A cap below the width bounds concurrency without changing the graph.
-        let s2 = schedule(&parse(&text).unwrap(), 2, &[]).unwrap();
-        assert_eq!(s2.waves.len(), 1);
-        assert_eq!(s2.effective_parallel(), 2);
-    }
-
-    // The whole point of `files`: two concurrent writers of one file are ordered
-    // by aidp, and the decision is recorded rather than silently applied.
-    #[test]
-    fn overlapping_write_sets_are_serialized_and_recorded() {
-        let text = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["src/Shared.cs", "src/a.cs"]),
-            task("T2", "code", &[], &["src/shared.cs", "src/b.cs"])
-        ));
-        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
-        // C9 (Lot 3, Capitalisation): this ordering was inserted purely because
-        // of the shared write set — neither task declared `needs` — so it must
-        // land on `mutex_after`, never on the semantic `deps` a `blocked`/
-        // `failed` upstream propagates through.
-        assert!(
-            s.task("T2").unwrap().deps.is_empty(),
-            "no `needs` declared: deps must stay empty"
-        );
-        assert_eq!(
-            s.task("T2").unwrap().mutex_after,
-            vec!["T1".to_string()],
-            "T2 must still wait for T1"
-        );
-        assert_eq!(s.waves.len(), 2, "the conflict costs one wave");
-        assert_eq!(
-            s.serializations,
-            vec![Serialization {
-                before: "T1".into(),
-                after: "T2".into(),
-                // Case-insensitive match, reported with the earlier task's spelling.
-                files: vec!["src/Shared.cs".into()],
-            }]
-        );
-    }
-
-    // C9 (Lot 3, Capitalisation): the split between `deps` (declared) and
-    // `mutex_after` (file-lock only) must not change what the scheduler
-    // actually does — waves and topological order are byte-for-byte identical
-    // to what this same two-task, no-`needs` scenario produced before the
-    // split (see `overlapping_write_sets_are_serialized_and_recorded` above).
-    // That identity, not just the new field's value, is the non-regression
-    // guarantee this chantier exists to prove.
-    #[test]
-    fn mutex_edges_are_not_declared_dependencies() {
-        let text = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["a.cs"]),
-            task("T2", "code", &[], &["a.cs"])
-        ));
-        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
-        assert!(
-            s.task("T1").unwrap().deps.is_empty(),
-            "no declared needs → deps must be empty"
-        );
-        assert!(
-            s.task("T2").unwrap().deps.is_empty(),
-            "a file-lock ordering must never leak into `deps`: {:?}",
-            s.task("T2").unwrap().deps
-        );
-        assert!(
-            s.task("T1").unwrap().mutex_after.is_empty(),
-            "T1 has no predecessor to wait for"
-        );
-        assert_eq!(
-            s.task("T2").unwrap().mutex_after,
-            vec!["T1".to_string()],
-            "the write conflict must still be recorded, just on the right field"
-        );
-        // Non-regression: wave placement...
-        assert_eq!(
-            s.waves,
-            vec![vec!["T1".to_string()], vec!["T2".to_string()]],
-            "the split must not change wave placement"
-        );
-        // ...and the topological order the emitter walks tasks in.
-        assert_eq!(
-            s.tasks
-                .iter()
-                .map(|t| t.task.id.clone())
-                .collect::<Vec<_>>(),
-            vec!["T1".to_string(), "T2".to_string()],
-            "the split must not change topological order"
-        );
-    }
-
-    // An already-ordered pair pays nothing, and a conflict edge is never
-    // inserted against an existing path (that would create a cycle).
-    #[test]
-    fn existing_order_is_respected_both_ways() {
-        // T2 needs T1 and they share a file → no extra edge, no serialization.
-        let text = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["src/a.cs"]),
-            task("T2", "code", &["T1"], &["src/a.cs"])
-        ));
-        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
-        assert!(
-            s.serializations.is_empty(),
-            "declared order already covers it"
-        );
-        assert_eq!(s.task("T2").unwrap().deps, vec!["T1".to_string()]);
-
-        // Backwards declared order (T1 needs T2) + a shared file: the edge must
-        // stay T2 → T1, never both.
-        let back = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &["T2"], &["src/a.cs"]),
-            task("T2", "code", &[], &["src/a.cs"])
-        ));
-        let s2 = schedule(&parse(&back).unwrap(), 4, &[]).unwrap();
-        assert!(s2.serializations.is_empty());
-        assert_eq!(s2.task("T1").unwrap().deps, vec!["T2".to_string()]);
-        assert_eq!(s2.tasks[0].task.id, "T2", "topo order must put T2 first");
-    }
-
-    // Transitive orderings count as ordered: T1 → T2 → T3 means T1/T3 need no
-    // conflict edge even when they write the same file.
-    #[test]
-    fn transitive_order_counts_as_ordered() {
-        let text = plan_json(&format!(
-            "{},{},{}",
-            task("T1", "code", &[], &["src/a.cs"]),
-            task("T2", "code", &["T1"], &["src/b.cs"]),
-            task("T3", "code", &["T2"], &["src/a.cs"])
-        ));
-        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
-        assert!(
-            s.serializations.is_empty(),
-            "T1..T3 already ordered: {:?}",
-            s.serializations
-        );
-        assert_eq!(s.waves.len(), 3);
-    }
-
-    // shared_files belong to the merge step: claiming one does not serialize
-    // every claimant, it just warns and drops the claim.
-    #[test]
-    fn shared_files_are_not_owned_by_tasks() {
-        let text = format!(
-            r#"{{"schema":"aidp-plan.v1","shared_files":["src/Program.cs"],"tasks":[{},{}]}}"#,
-            task("T1", "code", &[], &["src/Program.cs", "src/a.cs"]),
-            task("T2", "code", &[], &["src/Program.cs", "src/b.cs"])
-        );
-        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
-        assert!(
-            s.serializations.is_empty(),
-            "a shared file must not serialize tasks"
-        );
-        assert_eq!(s.waves.len(), 1, "both tasks stay concurrent");
-        assert_eq!(
-            s.warnings.len(),
-            2,
-            "both claims are reported: {:?}",
-            s.warnings
-        );
-        assert!(s.warnings[0].contains("shared_files"));
-    }
-
-    #[test]
-    fn kinds_filter_claims_a_subset() {
-        let text = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["src/a.cs"]),
-            task("T2", "tests", &["T1"], &["tests/a.cs"])
-        ));
-        let plan = parse(&text).unwrap();
-        let code = schedule(&plan, 4, &["code".to_string()]).unwrap();
-        assert_eq!(code.tasks.len(), 1);
-        let tests = schedule(&plan, 4, &["tests".to_string()]).unwrap();
-        assert_eq!(tests.tasks.len(), 1);
-        // T2's cross-stage dep can't be enforced inside the tests stage — warned.
-        assert!(
-            tests.warnings.iter().any(|w| w.contains("does not claim")),
-            "cross-kind dependency must be surfaced: {:?}",
-            tests.warnings
-        );
-        // A filter that matches nothing is an error, never an empty stage.
-        assert!(schedule(&plan, 4, &["docs".to_string()]).is_err());
-    }
-
-    #[test]
-    fn rejects_bad_plans_with_actionable_errors() {
-        // Missing required field (`files`).
-        let e = parse(r#"{"tasks":[{"id":"T1","title":"t","kind":"code","prompt":"p"}]}"#)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("files"), "must name the missing field: {e}");
-
-        // Empty task list.
-        assert!(parse(r#"{"tasks":[]}"#).is_err());
-
-        // Duplicate ids.
-        let dup = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["a"]),
-            task("T1", "code", &[], &["b"])
-        ));
-        let e = parse(&dup).unwrap_err().to_string();
-        assert!(e.contains("duplicate task id"), "got: {e}");
-
-        // Unknown dependency.
-        let unknown = plan_json(&task("T1", "code", &["TX"], &["a"]));
-        let e = parse(&unknown).unwrap_err().to_string();
-        assert!(e.contains("unknown task `TX`"), "got: {e}");
-
-        // Cycle.
-        let cyc = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &["T2"], &["a"]),
-            task("T2", "code", &["T1"], &["b"])
-        ));
-        let e = parse(&cyc).unwrap_err().to_string();
-        assert!(e.contains("cycle"), "got: {e}");
-
-        // Wrong schema marker.
-        let e = parse(r#"{"schema":"aidp-plan.v9","tasks":[]}"#)
-            .unwrap_err()
-            .to_string();
-        assert!(!e.is_empty());
-
-        // Not JSON at all.
-        assert!(parse("# Plan\n\n1. do the thing").is_err());
-    }
-
-    #[test]
-    fn to_state_snapshots_the_schedule() {
-        let text = plan_json(&format!(
-            "{},{}",
-            task("T1", "code", &[], &["src/a.cs"]),
-            task("T2", "tests", &["T1"], &["tests/a.cs"])
-        ));
-        let s = schedule(&parse(&text).unwrap(), 3, &[]).unwrap();
-        let st = s.to_state("implement", Path::new("/ws/plan/plan.json"));
-        assert_eq!(st.stage, "implement");
-        assert_eq!(st.max_parallel, 3);
-        assert_eq!(st.tasks.len(), 2);
-        assert!(st.tasks.iter().all(|t| t.status == TaskStatus::Pending));
-        assert_eq!(st.waves.len(), 2);
-    }
-}
+#[path = "../tests/unit/plan_core_tests.rs"]
+mod tests;

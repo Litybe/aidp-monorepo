@@ -1,6 +1,5 @@
-use crate::models::constants::flow_git::{
-    FEATURE_BRANCH_PREFIX, FEATURE_COMMIT_TYPE, FIX_BRANCH_PREFIX, FIX_COMMIT_TYPE,
-};
+use crate::models::constants::flow_git::{FEATURE_COMMIT_TYPE, FIX_COMMIT_TYPE};
+use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_tickets::model::IssueType;
 
 /// The branch family of a ticket: `fix/` for a bug, `feat/` for everything else.

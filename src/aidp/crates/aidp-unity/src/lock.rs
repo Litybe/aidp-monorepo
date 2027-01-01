@@ -3,9 +3,9 @@
 //! The holder is derived from the flow runs: a step with `resource:` that is running holds it,
 //! so a restart rebuilds the holders from the persisted runs and never leaves a phantom lock.
 
-pub use crate::models::enums::Acquire;
-pub use crate::models::{Change, ResourceHolder};
-use aidp_core::sync::lock;
+use crate::models::enums::Acquire;
+use crate::models::{Change, ResourceHolder};
+use aidp_util::sync::lock;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 

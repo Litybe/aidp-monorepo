@@ -1,7 +1,5 @@
-use super::constants::aidp::{
-    AIDP_PROGRAM, FORMAT_FLAG, FORMAT_JSON_COMPACT, FROM_RESULT_FLAG, RECORD_RESUME_SUBCOMMAND,
-    RUN_FLAG, RUN_SUBCOMMAND,
-};
+use aidp_core::aidp_binary::AIDP_PROGRAM_NAME as AIDP_PROGRAM;
+use aidp_core::Format;
 use std::fmt;
 use std::path::Path;
 
@@ -15,7 +13,7 @@ impl AidpCommand {
     pub fn json_action<'a>(args: impl IntoIterator<Item = &'a str>) -> Self {
         let args = args
             .into_iter()
-            .chain([FORMAT_FLAG, FORMAT_JSON_COMPACT])
+            .chain(["--format", Format::JsonCompact.as_str()])
             .map(String::from)
             .collect();
         Self { args }
@@ -28,17 +26,11 @@ impl AidpCommand {
 
     /// `aidp run record-resume --run <run_id> --from-result <path>`.
     pub fn record_resume_from_result(run_id: &str, result_path: &Path) -> Self {
-        let args = [
-            RUN_SUBCOMMAND,
-            RECORD_RESUME_SUBCOMMAND,
-            RUN_FLAG,
-            run_id,
-            FROM_RESULT_FLAG,
-        ]
-        .into_iter()
-        .map(String::from)
-        .chain(std::iter::once(result_path.display().to_string()))
-        .collect();
+        let args = ["run", "record-resume", "--run", run_id, "--from-result"]
+            .into_iter()
+            .map(String::from)
+            .chain(std::iter::once(result_path.display().to_string()))
+            .collect();
         Self { args }
     }
 }

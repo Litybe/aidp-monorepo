@@ -1,7 +1,7 @@
 //! `aidp gh pr-comment` posts a conversation comment through a scripted fake `gh`.
 
 use crate::common;
-use common::gh_mock::FakeGh;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use common::*;
 use serde_json::Value;
 
@@ -20,7 +20,7 @@ const REPLY_JSON: &str =
 #[test]
 fn pr_comment_posts_the_stdin_body_and_emits_id_and_url() {
     let ws = workspace();
-    let gh = FakeGh::new().with_default_stdout(REPLY_JSON);
+    let gh = ScriptedRunner::new().with_default_stdout(REPLY_JSON);
     let output = aidp(&ws)
         .runner(gh.runner())
         .args([

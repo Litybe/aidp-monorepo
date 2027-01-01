@@ -2,6 +2,7 @@
 
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::enums::switch_arg::SwitchArg;
+use aidp_memory::models::constants::limits::DEFAULT_SEARCH_BUDGET;
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -48,7 +49,7 @@ pub enum RagOp {
         #[arg(long, default_value_t = 20)]
         k: usize,
         /// Token budget of the packed excerpts (tokens are characters / 4).
-        #[arg(long, default_value_t = 1500)]
+        #[arg(long, default_value_t = DEFAULT_SEARCH_BUDGET)]
         budget: usize,
         /// Force BM25 only, even when the embedding model is installed.
         #[arg(long)]
@@ -154,7 +155,7 @@ pub enum MemoryOp {
         #[arg(long)]
         route: Option<String>,
         /// Token budget of the answer.
-        #[arg(long, default_value_t = 1500)]
+        #[arg(long, default_value_t = DEFAULT_SEARCH_BUDGET)]
         budget: usize,
         /// Force BM25 only, even when the embedding model is installed.
         #[arg(long)]

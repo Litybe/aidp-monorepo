@@ -1,15 +1,16 @@
 //! Pure assembly of a pull request test report from the files of a CI run.
 
 use crate::error::UnityError;
-use crate::models::constants::nunit::RESULT_INCONCLUSIVE;
 use crate::models::constants::pr_tests::{MESSAGE_MAX_CHARS, SCENARIO_PATTERN};
 use crate::models::constants::workflow::{CONCLUSION_SUCCESS, STATUS_COMPLETED};
-use crate::models::enums::TestPlatform;
-use crate::models::{
-    NunitCase, PlatformReport, PrPlatformReport, PrScenarioResult, PrTestFailure, PrTestsInput,
-    PrTestsReport,
-};
 use crate::nunit::parse_nunit_cases;
+use crate::{models::enums::NunitResult, TestPlatform};
+use crate::{
+    models::{
+        NunitCase, PrPlatformReport, PrScenarioResult, PrTestFailure, PrTestsInput, PrTestsReport,
+    },
+    PlatformReport,
+};
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -49,7 +50,7 @@ pub fn assemble(input: PrTestsInput) -> Result<PrTestsReport, UnityError> {
         && TestPlatform::All.expand().iter().all(|wanted| {
             platforms
                 .iter()
-                .any(|found| found.platform == wanted.as_str() && found.total > 0)
+                .any(|found| found.platform == *wanted && found.total > 0)
         });
     Ok(PrTestsReport {
         pr: input.pr,
@@ -89,7 +90,7 @@ fn platform_of(report: PlatformReport, cases: &[NunitCase]) -> PrPlatformReport 
         known_failures: failures_of(report.known_failures),
         inconclusive: cases
             .iter()
-            .filter(|case| case.result == RESULT_INCONCLUSIVE)
+            .filter(|case| case.result == NunitResult::Inconclusive)
             .map(|case| case.full_name.clone())
             .collect(),
     }

@@ -1,11 +1,12 @@
 use super::*;
-use crate::models::agent_session_report::AgentSessionReport;
-use crate::models::constants::agent_jobs::{
-    REASON_HOST_TIMEOUT, REASON_INTERRUPTED_TWICE, REASON_NO_HOST, REASON_REPLY_REJECTED,
-};
 use crate::native_runs::agent_job_builder::fixture::{sample_job, RUN_ID, VALID_REPLY};
 use crate::native_runs::reply::REPLY_FILE;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
+use aidp_gateway_base::models::agent_session_report::AgentSessionReport;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    REASON_HOST_TIMEOUT, REASON_INTERRUPTED_TWICE, REASON_NO_HOST, REASON_REPLY_REJECTED,
+    RESUME_HEADING, RESUME_INSTRUCTION,
+};
 
 const LABEL: &str = "implement";
 const OTHER_LABEL: &str = "implement#T2";
@@ -170,7 +171,7 @@ fn an_expired_lease_returns_the_job_resumed_with_the_resume_note() {
     assert!(second.job.prompt.text.ends_with(RESUME_INSTRUCTION));
     assert_eq!(
         second.job.prompt.sha256,
-        crate::native_runs::agent_job_builder::sha256_hex(&second.job.prompt.text)
+        aidp_util::hash::sha256_hex(&second.job.prompt.text)
     );
     assert_eq!(
         second.job.prompt.chars,
@@ -189,7 +190,7 @@ fn a_second_expiry_fails_the_job() {
     claim(&board, &published.job_id, NOW + lease);
     board.sweep(NOW + 2 * lease).unwrap();
     let record = board.record(&published.job_id).unwrap();
-    assert_eq!(record.state, AgentJobState::Done);
+    assert_eq!(record.phase, AgentJobPhase::Done);
     assert_eq!(
         record.verdict,
         Some(AgentVerdict::Failed(REASON_INTERRUPTED_TWICE.to_string()))
@@ -251,7 +252,7 @@ fn a_valid_reply_settles_the_job() {
     assert_eq!(ack.next, NEXT_SETTLED);
     assert_eq!(ack.repair_job_id, None);
     let record = board.record(&published.job_id).unwrap();
-    assert_eq!(record.state, AgentJobState::Done);
+    assert_eq!(record.phase, AgentJobPhase::Done);
     assert!(matches!(record.verdict, Some(AgentVerdict::Accepted(_))));
     assert_eq!(
         record.report.and_then(|report| report.session_id),
@@ -427,12 +428,34 @@ fn a_reloaded_board_keeps_its_jobs_and_never_reuses_an_id() {
     board.cancel_all().unwrap();
     let reloaded = open_board(dir.path());
     assert_eq!(
-        reloaded.record(&published.job_id).unwrap().state,
-        AgentJobState::Cancelled
+        reloaded.record(&published.job_id).unwrap().phase,
+        AgentJobPhase::Cancelled
     );
     let fresh = publish(&reloaded, LABEL, dir.path());
     assert!(fresh.fresh);
     assert_eq!(fresh.job_id, job_id_of(RUN_ID, 2));
+}
+
+#[test]
+fn an_unreadable_job_file_keeps_its_number_and_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = dir.path().join(AGENT_JOBS_DIR);
+    std::fs::create_dir_all(&jobs).unwrap();
+    let broken = jobs.join(format!("1.{JOB_FILE_EXTENSION}"));
+    std::fs::write(&broken, "{ truncated").unwrap();
+    let board = open_board(dir.path());
+    assert_eq!(
+        publish(&board, LABEL, dir.path()).job_id,
+        job_id_of(RUN_ID, 2)
+    );
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ truncated");
+}
+
+#[test]
+fn a_job_folder_that_cannot_be_listed_refuses_to_open() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(AGENT_JOBS_DIR), "not a folder").unwrap();
+    assert!(AgentBoard::default().ensure_open(dir.path(), NOW).is_err());
 }
 
 #[test]
@@ -522,7 +545,7 @@ fn a_host_that_lost_its_lease_cannot_heartbeat_or_deliver_before_the_sweep() {
         .unwrap_err();
     assert!(matches!(session_error(&beat), DomainError::Conflict(_)));
     let record = board.record(&published.job_id).unwrap();
-    assert_eq!(record.state, AgentJobState::Pending);
+    assert_eq!(record.phase, AgentJobPhase::Pending);
     assert!(record.resumed);
 }
 
@@ -588,8 +611,8 @@ fn a_failed_job_refuses_a_late_result_from_its_old_host() {
     let second = claim(&board, &published.job_id, NOW + lease);
     board.sweep(NOW + 2 * lease).unwrap();
     assert_eq!(
-        board.record(&published.job_id).unwrap().state,
-        AgentJobState::Done
+        board.record(&published.job_id).unwrap().phase,
+        AgentJobPhase::Done
     );
     let error = board
         .deliver(
@@ -621,8 +644,8 @@ fn a_pending_job_unclaimed_cannot_be_delivered_and_a_cancel_after_done_changes_n
         .unwrap();
     assert_eq!(board.cancel_all().unwrap(), 0);
     assert_eq!(
-        board.record(&published.job_id).unwrap().state,
-        AgentJobState::Done
+        board.record(&published.job_id).unwrap().phase,
+        AgentJobPhase::Done
     );
 }
 
@@ -640,13 +663,15 @@ fn consuming_a_done_job_marks_it_and_a_second_consume_changes_nothing() {
             NOW,
         )
         .unwrap();
-    assert!(!board.record(&published.job_id).unwrap().consumed);
+    assert_eq!(
+        board.record(&published.job_id).unwrap().phase,
+        AgentJobPhase::Done
+    );
     board.consume(&published.job_id).unwrap();
     let once = board.record(&published.job_id).unwrap();
     board.consume(&published.job_id).unwrap();
     assert_eq!(board.record(&published.job_id).unwrap(), once);
-    assert!(once.consumed);
-    assert_eq!(once.state, AgentJobState::Done);
+    assert_eq!(once.phase, AgentJobPhase::Consumed);
 }
 
 #[test]
@@ -667,16 +692,16 @@ fn a_reload_after_a_restart_keeps_every_state_and_expires_a_stale_lease() {
         )
         .unwrap();
     let reloaded = open_board(dir.path());
-    let state_of = |id: &str| reloaded.record(id).unwrap().state;
-    assert_eq!(state_of(&pending.job_id), AgentJobState::Pending);
-    assert_eq!(state_of(&claimed_job.job_id), AgentJobState::Claimed);
-    assert_eq!(state_of(&done.job_id), AgentJobState::Done);
+    let state_of = |id: &str| reloaded.record(id).unwrap().phase;
+    assert_eq!(state_of(&pending.job_id), AgentJobPhase::Pending);
+    assert_eq!(state_of(&claimed_job.job_id), AgentJobPhase::Claimed);
+    assert_eq!(state_of(&done.job_id), AgentJobPhase::Done);
     let later = NOW + (LEASE_SECONDS as i64 + 1) * SECOND;
     assert!(reloaded
         .heartbeat(&claimed_job.job_id, &claimed.claim_token, later)
         .is_err());
     let record = reloaded.record(&claimed_job.job_id).unwrap();
-    assert_eq!(record.state, AgentJobState::Pending);
+    assert_eq!(record.phase, AgentJobPhase::Pending);
     assert!(record.resumed);
 }
 
@@ -723,7 +748,10 @@ fn consuming_twice_or_a_job_that_is_not_done_leaves_the_file_alone() {
     let board = open_board(dir.path());
     let published = publish(&board, LABEL, dir.path());
     board.consume(&published.job_id).unwrap();
-    assert!(!board.record(&published.job_id).unwrap().consumed);
+    assert_eq!(
+        board.record(&published.job_id).unwrap().phase,
+        AgentJobPhase::Pending
+    );
     let claimed = claim(&board, &published.job_id, NOW);
     board
         .deliver(
@@ -736,7 +764,10 @@ fn consuming_twice_or_a_job_that_is_not_done_leaves_the_file_alone() {
     assert!(!persist(&mut lock(&board.inner), 1).unwrap());
     board.consume(&published.job_id).unwrap();
     assert!(!persist(&mut lock(&board.inner), 1).unwrap());
-    assert!(board.record(&published.job_id).unwrap().consumed);
+    assert_eq!(
+        board.record(&published.job_id).unwrap().phase,
+        AgentJobPhase::Consumed
+    );
 }
 
 #[test]
@@ -838,8 +869,8 @@ fn a_host_alive_across_a_long_restart_keeps_its_job_by_heartbeating_again() {
 
     let record = after.record(&job_id).unwrap();
     assert_eq!(
-        (record.state, record.resumed),
-        (AgentJobState::Claimed, false)
+        (record.phase, record.resumed),
+        (AgentJobPhase::Claimed, false)
     );
 }
 
@@ -855,8 +886,8 @@ fn a_host_dead_before_or_during_a_restart_is_detected_one_lease_after_the_restar
 
     let record = after.record(&job_id).unwrap();
     assert_eq!(
-        (record.state, record.resumed),
-        (AgentJobState::Pending, true)
+        (record.phase, record.resumed),
+        (AgentJobPhase::Pending, true)
     );
 }
 
@@ -871,12 +902,12 @@ fn a_second_restart_gives_a_new_full_lease_and_a_dead_host_still_fails_the_job_t
 
     assert!(!after.sweep(second + LEASE_MS - 1).unwrap());
     assert!(after.sweep(second + LEASE_MS).unwrap());
-    assert_eq!(after.record(&job_id).unwrap().state, AgentJobState::Pending);
+    assert_eq!(after.record(&job_id).unwrap().phase, AgentJobPhase::Pending);
     let reclaimed = claim(&after, &job_id, second + LEASE_MS);
     assert!(reclaimed.resumed);
     assert!(after.sweep(second + 2 * LEASE_MS).unwrap());
     let record = after.record(&job_id).unwrap();
-    assert_eq!(record.state, AgentJobState::Done);
+    assert_eq!(record.phase, AgentJobPhase::Done);
     assert_eq!(
         record.verdict,
         Some(AgentVerdict::Failed(REASON_INTERRUPTED_TWICE.to_string()))
@@ -896,8 +927,21 @@ fn a_job_past_its_session_limit_at_restart_is_re_pended_as_before_not_failed() {
 
     let record = after.record(&job_id).unwrap();
     assert_eq!(
-        (record.state, record.resumed),
-        (AgentJobState::Pending, true)
+        (record.phase, record.resumed),
+        (AgentJobPhase::Pending, true)
     );
     assert_eq!(record.verdict, None);
+}
+
+#[test]
+fn a_consumed_job_is_still_stored_as_done_plus_consumed() {
+    let job = serde_json::to_string(&sample_job(LABEL, Path::new("run"))).unwrap();
+    let stored =
+        r#"{"job":JOB,"state":"done","created_ms":1,"consumed":true}"#.replace("JOB", &job);
+    let record: AgentJobRecord = serde_json::from_str(&stored).unwrap();
+    assert_eq!(record.phase, AgentJobPhase::Consumed);
+    let written = serde_json::to_value(&record).unwrap();
+    assert_eq!(written["state"], "done");
+    assert_eq!(written["consumed"], true);
+    assert!(written.get("phase").is_none());
 }

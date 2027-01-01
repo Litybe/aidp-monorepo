@@ -1,12 +1,16 @@
 //! Launch queue: at most one session runs per workspace, extra launches wait here as `queued`
 //! sessions. `SessionManager` launches them once the running session ends.
 
-use crate::bus::Bus;
-use crate::models::enums::queue_reason::QueueReason;
-pub use crate::models::queued_launch::QueuedLaunch;
-use crate::sessions::SessionRecord;
-use crate::store::{document_error_of, UnreadableDocument};
-use crate::sync::lock;
+use crate::models::lane_request::LaneRequest;
+use crate::models::session_dequeued::SessionDequeued;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::bus_events::SESSION_DEQUEUED_EVENT;
+use aidp_gateway_base::models::enums::dequeue_reason::DequeueReason;
+use aidp_gateway_base::models::enums::queue_reason::QueueReason;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
+use aidp_util::sync::lock;
 use serde_json::json;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -14,8 +18,6 @@ use std::sync::{Arc, Mutex};
 /// The legacy JSON document the queue used to live in.
 pub const QUEUE_FILE: &str = "queue.json";
 const SESSION_QUEUED_EVENT: &str = "session.queued";
-const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
-const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Admission {
@@ -49,13 +51,16 @@ fn shares_writer_group(workspace_key: &str, group: Option<&str>, writers: &[Writ
 /// Admission for a session that may be read-only (permission mode `plan`).
 /// Writers need a free workspace key unless every live writer there shares their group.
 pub fn admit_lane(
-    workspace_key: &str,
-    read_only: bool,
-    shared_writer_group: Option<&str>,
+    request: LaneRequest<'_>,
     writers: &[WriterLane],
     read_only_keys: &[String],
     read_only_ceiling: usize,
 ) -> Admission {
+    let LaneRequest {
+        workspace_key,
+        read_only,
+        shared_writer_group,
+    } = request;
     if !read_only {
         let writer_keys: Vec<String> = writers.iter().map(|(key, _)| key.clone()).collect();
         if admit(workspace_key, &writer_keys) == Admission::Start
@@ -99,7 +104,7 @@ fn queued_instant(entry: &QueuedLaunch) -> i64 {
 }
 
 pub struct Queue {
-    database: Arc<aidp_state::StateDb>,
+    database: Arc<aidp_state::db::StateDb>,
     list: Mutex<Vec<QueuedLaunch>>,
     bus: Arc<Bus>,
 }
@@ -111,8 +116,11 @@ pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
 
 impl Queue {
     /// The queue stored in the `session_queue` table of `database`.
-    pub fn load(database: Arc<aidp_state::StateDb>, bus: Arc<Bus>) -> Self {
-        let list = crate::session_db::queued_launches(&database);
+    pub fn load(database: Arc<aidp_state::db::StateDb>, bus: Arc<Bus>) -> Self {
+        let list = crate::session_db::queued_launches(&database).unwrap_or_else(|error| {
+            tracing::error!(%error, "queue not loaded");
+            Vec::new()
+        });
         Queue {
             database,
             list: Mutex::new(list),
@@ -197,11 +205,11 @@ impl Queue {
         lock(&self.list).retain(|entry| entry.id != id);
         self.bus.emit(
             SESSION_DEQUEUED_EVENT,
-            json!({
-                "queueId": removed.id,
-                "projectId": removed.project_id,
-                "reason": DEQUEUE_REASON_CANCELLED,
-            }),
+            json!(SessionDequeued::new(
+                &removed.id,
+                &removed.project_id,
+                DequeueReason::Cancelled
+            )),
         );
         Ok(Some(removed))
     }
@@ -211,18 +219,6 @@ impl Queue {
     pub fn take(&self, id: &str) -> Option<QueuedLaunch> {
         let mut l = lock(&self.list);
         let pos = l.iter().position(|e| e.id == id)?;
-        Some(l.remove(pos))
-    }
-
-    /// Unlists and returns the first entry waiting on `workspace_key`, in dispatch order.
-    /// Emits nothing; the caller emits `session.dequeued`.
-    pub fn take_next(&self, workspace_key: &str) -> Option<QueuedLaunch> {
-        let mut l = lock(&self.list);
-        let sorted = Self::sorted(l.clone());
-        let next = sorted
-            .into_iter()
-            .find(|e| e.admission_key() == workspace_key)?;
-        let pos = l.iter().position(|e| e.id == next.id)?;
         Some(l.remove(pos))
     }
 }

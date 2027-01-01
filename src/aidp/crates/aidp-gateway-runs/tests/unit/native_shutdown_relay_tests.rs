@@ -2,11 +2,11 @@
 
 use super::*;
 use aidp_agents::{
-    AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
-    ExitReason,
+    models::{agent_handle::AgentHandle, agent_spec::AgentSpec, enums::agent_error::AgentError},
+    AgentControl, AgentEvent, AgentProvider, Capabilities, ExitReason,
 };
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{channel, Sender};
 
@@ -98,8 +98,8 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             events: Mutex::default(),
         }),
     );
-    let crate::sessions::Launch::Started(record) = manager
-        .start(crate::sessions::StartRequest {
+    let aidp_gateway_base::models::launch::Launch::Started(record) = manager
+        .start(aidp_gateway_base::models::start_request::StartRequest {
             project_id: project.id,
             engine: Some(PROMPT_ENGINE.to_string()),
             prompt: Some(PROMPT.to_string()),
@@ -115,8 +115,8 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             manager.clone(),
             projects,
             bus,
-            Arc::new(crate::models::budget_guard::AlwaysAllow),
-            Arc::new(crate::models::LocalLock::default()),
+            Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+            Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
             &state,
             None,
         )
@@ -131,14 +131,14 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             .contains(message));
         assert_eq!(
             manager.get(&id).unwrap().status,
-            crate::models::enums::SessionStatus::Running
+            aidp_gateway_base::models::enums::session_status::SessionStatus::Running
         );
     }
     phase.store(2, Ordering::SeqCst);
     native.try_shutdown().unwrap();
     assert_eq!(
         manager.get(&id).unwrap().status,
-        crate::models::enums::SessionStatus::Orphaned
+        aidp_gateway_base::models::enums::session_status::SessionStatus::Orphaned
     );
     native.try_shutdown().unwrap();
 }

@@ -1,7 +1,7 @@
 //! Local per-machine marks on pull requests, persisted in `pr-marks.json`.
 
-use crate::json_store::JsonStore;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use aidp_integrations::models::pr_mark::PrMark;
 use std::collections::BTreeMap;
 use std::path::Path;

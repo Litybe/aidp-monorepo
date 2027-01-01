@@ -1,8 +1,11 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use super::exit_signal::ExitSignal;
-use crate::claude_provider::{ChildCell, PermissionCell, QuestionCell, StdinCell};
+use crate::models::child_cell::ChildCell;
+use crate::models::permission_cell::PermissionCell;
+use crate::models::question_cell::QuestionCell;
+use crate::models::stdin_cell::StdinCell;
+use aidp_provider_stdio::ExitSignal;
 
 /// Cancels, answers permissions and questions for, and awaits one running Claude child.
 #[derive(Clone)]

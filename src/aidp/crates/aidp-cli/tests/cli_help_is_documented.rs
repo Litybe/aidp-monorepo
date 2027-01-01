@@ -1,7 +1,7 @@
 //! Every option and subcommand listed by `--help` carries a description.
 
 use crate::common;
-use common::{aidp, workspace, SUBCOMMANDS};
+use common::{aidp, workspace};
 
 const COMMANDS_HEADING: &str = "Commands:";
 const OPTIONS_HEADING: &str = "Options:";
@@ -88,9 +88,13 @@ fn help_of(path: &[&str], flag: &str) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-fn snapshotted_help_paths() -> Vec<Vec<&'static str>> {
-    let mut paths: Vec<Vec<&'static str>> = vec![vec![]];
-    paths.extend(SUBCOMMANDS.iter().map(|name| vec![*name]));
+fn snapshotted_help_paths() -> Vec<Vec<String>> {
+    let mut paths: Vec<Vec<String>> = vec![vec![]];
+    paths.extend(
+        aidp_cli::subcommand_names()
+            .into_iter()
+            .map(|name| vec![name]),
+    );
     paths
 }
 
@@ -98,7 +102,8 @@ fn snapshotted_help_paths() -> Vec<Vec<&'static str>> {
 fn no_option_or_subcommand_has_an_empty_description() {
     let mut failures = Vec::new();
     for path in snapshotted_help_paths() {
-        for name in undocumented_items(&help_of(&path, "-h")) {
+        let words: Vec<&str> = path.iter().map(String::as_str).collect();
+        for name in undocumented_items(&help_of(&words, "-h")) {
             failures.push(format!("aidp {} -h: `{name}`", path.join(" ")));
         }
     }

@@ -2,6 +2,7 @@
 
 use crate::models::body_payload::BodyPayload;
 use crate::models::comment_write_outcome::CommentWriteOutcome;
+use crate::models::constants::gh_args::{API_COMMAND, INPUT_FLAG, METHOD_FLAG};
 use crate::models::enums::comment_kind::CommentKind;
 use crate::models::enums::review_event::ReviewEvent;
 use crate::models::inline_comment_payload::InlineCommentPayload;
@@ -9,17 +10,15 @@ use crate::models::review_comment_payload::ReviewCommentPayload;
 use crate::models::review_draft::ReviewDraft;
 use crate::models::review_payload::ReviewPayload;
 use crate::models::review_submit_outcome::ReviewSubmitOutcome;
+use crate::models::wire_rest_reply::WireRestReply;
 use crate::IntegrationError;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const GH_API: &str = "api";
-const METHOD_FLAG: &str = "-X";
-const INPUT_FLAG: &str = "--input";
 const POST: &str = "POST";
 const PATCH: &str = "PATCH";
 const DELETE: &str = "DELETE";
@@ -28,19 +27,6 @@ const TEMP_SUFFIX: &str = ".json";
 const BAD_REPLY: &str = "unexpected reply from gh";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Field names read from GitHub replies.
-mod wire {
-    pub const ID: &str = "id";
-    pub const HTML_URL: &str = "html_url";
-    pub const STATE: &str = "state";
-    pub const USER: &str = "user";
-    pub const LOGIN: &str = "login";
-}
-
-fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
 
 fn bad_reply() -> IntegrationError {
     IntegrationError::upstream(BAD_REPLY.to_string())
@@ -58,8 +44,9 @@ pub(crate) fn strings(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| part.to_string()).collect()
 }
 
-fn parse(text: &str) -> Result<Value, IntegrationError> {
-    serde_json::from_str(text).map_err(upstream)
+fn parse(text: &str) -> Result<WireRestReply, IntegrationError> {
+    let value: Value = serde_json::from_str(text).map_err(IntegrationError::upstream_from)?;
+    Ok(WireRestReply::deserialize(value).unwrap_or_default())
 }
 
 /// Request body written to a temp file for `gh api --input`, removed on drop.
@@ -73,7 +60,7 @@ impl BodyFile {
             std::process::id()
         );
         let path = std::env::temp_dir().join(name);
-        let text = serde_json::to_string(payload).map_err(upstream)?;
+        let text = serde_json::to_string(payload).map_err(IntegrationError::upstream_from)?;
         std::fs::write(&path, text)?;
         Ok(Self(path))
     }
@@ -95,7 +82,7 @@ pub(crate) fn send(
     path: String,
     payload: Option<&impl Serialize>,
 ) -> Result<String, IntegrationError> {
-    let mut args = strings(&[GH_API, METHOD_FLAG, method]);
+    let mut args = strings(&[API_COMMAND, METHOD_FLAG, method]);
     args.push(path);
     let file = match payload {
         Some(body) => Some(BodyFile::write(body)?),
@@ -107,19 +94,11 @@ pub(crate) fn send(
     run_gh(runner, args)
 }
 
-fn text_of(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
 fn comment_outcome(text: &str) -> Result<CommentWriteOutcome, IntegrationError> {
-    let value = parse(text)?;
-    let id = value
-        .get(wire::ID)
-        .and_then(Value::as_u64)
-        .ok_or_else(bad_reply)?;
+    let reply = parse(text)?;
     Ok(CommentWriteOutcome {
-        id,
-        url: text_of(&value, wire::HTML_URL),
+        id: reply.id.ok_or_else(bad_reply)?,
+        url: reply.html_url,
     })
 }
 
@@ -237,15 +216,11 @@ pub fn review_submit(
 ) -> Result<ReviewSubmitOutcome, IntegrationError> {
     let payload = review_payload(event, body, head_sha, drafts);
     let path = format!("repos/{repo}/pulls/{number}/reviews");
-    let value = parse(&send(runner, POST, path, Some(&payload))?)?;
-    let id = value
-        .get(wire::ID)
-        .and_then(Value::as_u64)
-        .ok_or_else(bad_reply)?;
+    let reply = parse(&send(runner, POST, path, Some(&payload))?)?;
     Ok(ReviewSubmitOutcome {
-        id,
-        state: text_of(&value, wire::STATE).unwrap_or_default(),
-        url: text_of(&value, wire::HTML_URL),
+        id: reply.id.ok_or_else(bad_reply)?,
+        state: reply.state.unwrap_or_default(),
+        url: reply.html_url,
         comment_count: drafts.len(),
     })
 }
@@ -257,14 +232,13 @@ pub fn comment_author(
     kind: CommentKind,
     id: u64,
 ) -> Result<String, IntegrationError> {
-    let args = vec![GH_API.to_string(), comment_path(repo, kind, id)];
-    let value = parse(&run_gh(runner, args)?)?;
-    value
-        .get(wire::USER)
-        .and_then(|user| text_of(user, wire::LOGIN))
+    let args = vec![API_COMMAND.to_string(), comment_path(repo, kind, id)];
+    parse(&run_gh(runner, args)?)?
+        .user
+        .and_then(|user| user.login)
         .ok_or_else(bad_reply)
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_writes_tests.rs"]
+#[path = "../tests/unit/pr_writes_tests.rs"]
 mod pr_writes_tests;

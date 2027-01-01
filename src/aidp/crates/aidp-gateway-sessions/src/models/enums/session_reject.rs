@@ -1,5 +1,5 @@
-use crate::models::constants::session_reject::{
-    SESSION_ILLEGAL_CODE, SESSION_NOT_SAVED_CODE, SESSION_TERMINAL_CODE,
+use aidp_gateway_base::models::constants::session_reject::{
+    SESSION_ILLEGAL_CODE, SESSION_TERMINAL_CODE,
 };
 
 /// Why the session machine refused an event.
@@ -19,7 +19,7 @@ impl SessionReject {
         match self {
             SessionReject::Terminal => SESSION_TERMINAL_CODE,
             SessionReject::Illegal => SESSION_ILLEGAL_CODE,
-            SessionReject::NotSaved => SESSION_NOT_SAVED_CODE,
+            SessionReject::NotSaved => "session_not_saved",
         }
     }
 }

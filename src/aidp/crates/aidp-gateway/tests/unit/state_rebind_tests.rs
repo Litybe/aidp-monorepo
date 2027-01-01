@@ -1,7 +1,7 @@
 use super::*;
-use aidp_core::models::constants::run_sql::META_RUNS_REPORT_PREFIX;
-use aidp_core::run::{RunState, StageState, StageStatus};
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::run_state::{RunState, StageState, StageStatus};
+use aidp_state::models::constants::plain_path::META_RUNS_REPORT_PREFIX;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::store::TicketStore;
 use std::fs;
 use std::sync::Arc;
@@ -125,7 +125,7 @@ fn a_new_root_that_extends_the_old_one_is_applied_once_and_siblings_are_left_alo
     let (dir, data, revision) = run_row(&database, "run-a");
     assert_eq!(dir, stored_new.join("Pipelines").display().to_string());
     let parsed: serde_json::Value = serde_json::from_str(&data).unwrap();
-    assert!(aidp_state::same_path(
+    assert!(aidp_util::paths::same_path(
         parsed["run_dir"].as_str().unwrap(),
         &stored_new.join("Pipelines").display().to_string()
     ));
@@ -427,13 +427,14 @@ fn verbatim_spellings_inside_escaped_json_are_rewritten_and_read_back_as_values(
     let mapping = Mapping::new("D:\\AIDP\\Vault", "E:\\Moved");
     let text =
         r#"{"run_dir":"\\\\?\\D:\\AIDP\\Vault\\Pipelines\\x","other":"D:\\AIDP\\Vault2\\y"}"#;
-    let moved = mapping.json_text(text).expect("the verbatim value moves");
+    let moved = aidp_state::path_rewrite::rewrite_json(text, &|value| mapping.value(value))
+        .expect("the verbatim value moves");
     assert!(
         !moved.contains("E:\\Moved\\Pipelines"),
         "raw text holds escaped backslashes: {moved}"
     );
     let value: serde_json::Value = serde_json::from_str(&moved).unwrap();
-    assert!(aidp_state::same_path(
+    assert!(aidp_util::paths::same_path(
         value["run_dir"].as_str().unwrap(),
         "E:\\Moved\\Pipelines\\x"
     ));

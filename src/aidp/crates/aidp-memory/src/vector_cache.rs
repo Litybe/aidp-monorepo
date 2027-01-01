@@ -3,10 +3,11 @@
 use crate::error::Result;
 use crate::models::constants::embedding::{BYTES_PER_COMPONENT, MIN_COSINE, SCAN_PRUNE_FACTOR};
 use crate::models::constants::vector_cache::SWEEP_INTERVAL;
-use crate::models::enums::Source;
+use crate::models::enums::source::Source;
 use crate::retriever::project_scope;
 use crate::store::MemoryStore;
-use crate::vectors::{cosine_row, norm};
+use crate::vectors::{cosine_row, extend_vector, norm};
+use aidp_util::sync::lock;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -68,6 +69,7 @@ pub struct VectorMatrix {
     sources: Vec<Source>,
     norms: Vec<f64>,
     values: Vec<f32>,
+    skipped: usize,
 }
 
 impl VectorMatrix {
@@ -86,23 +88,32 @@ impl VectorMatrix {
             sources: Vec::new(),
             norms: Vec::new(),
             values: Vec::new(),
+            skipped: 0,
         };
         while let Some(row) = rows.next()? {
             let blob = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
             if blob.len() != dim * BYTES_PER_COMPONENT {
+                matrix.skipped += 1;
                 continue;
             }
             let Ok(source) = Source::parse(&row.get::<_, String>(1)?) else {
+                matrix.skipped += 1;
                 continue;
             };
             let start = matrix.values.len();
-            matrix.values.extend(
-                blob.chunks_exact(BYTES_PER_COMPONENT)
-                    .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
-            );
+            extend_vector(&mut matrix.values, blob);
             matrix.norms.push(norm(&matrix.values[start..]));
             matrix.ids.push(row.get(0)?);
             matrix.sources.push(source);
+        }
+        if matrix.skipped > 0 {
+            tracing::warn!(
+                project,
+                model,
+                dim,
+                skipped = matrix.skipped,
+                "vectors of another size or an unknown source left out of the search"
+            );
         }
         Ok(matrix)
     }
@@ -110,6 +121,11 @@ impl VectorMatrix {
     /// Number of vectors.
     pub fn len(&self) -> usize {
         self.ids.len()
+    }
+
+    /// Stored vectors left out for their size or their source.
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     /// Whether the matrix holds no vector.
@@ -166,7 +182,11 @@ pub fn matrix_for(
     model: &str,
     dim: usize,
 ) -> Result<Arc<VectorMatrix>> {
-    GLOBAL.matrix(store, project, model, dim, Some(&GLOBAL))
+    let matrix = GLOBAL.matrix(store, project, model, dim)?;
+    if store.file_path().is_some() {
+        GLOBAL.ensure_sweeper();
+    }
+    Ok(matrix)
 }
 
 impl VectorCache {
@@ -203,21 +223,17 @@ impl VectorCache {
     }
 
     fn slots(&self) -> MutexGuard<'_, HashMap<CacheKey, Arc<Slot>>> {
-        self.slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.slots)
     }
 
     /// The matrix of `project` and `model`, reloaded only when a write changed the vectors since it
-    /// was built. A database without a file is read each time. With `sweep`, an idle sweeper
-    /// thread is running while the cache holds anything.
+    /// was built. A database without a file is read each time.
     pub fn matrix(
         &self,
         store: &MemoryStore,
         project: &str,
         model: &str,
         dim: usize,
-        sweep: Option<&'static VectorCache>,
     ) -> Result<Arc<VectorMatrix>> {
         let Some(path) = store.file_path() else {
             return store.read(|connection| {
@@ -234,10 +250,7 @@ impl VectorCache {
         );
         let slot = self.slots().entry(key).or_default().clone();
         self.touch(&slot);
-        let mut guard = slot
-            .matrix
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = lock(&slot.matrix);
         let matrix = store.read(|connection| {
             let generation = vector_generation(connection)?;
             if let Some((cached, matrix)) = guard.as_ref() {
@@ -262,9 +275,6 @@ impl VectorCache {
         slot.bytes.store(matrix.bytes(), Ordering::Relaxed);
         self.touch(&slot);
         self.enforce_bounds(&slot);
-        if let Some(global) = sweep {
-            global.ensure_sweeper();
-        }
         Ok(matrix)
     }
 

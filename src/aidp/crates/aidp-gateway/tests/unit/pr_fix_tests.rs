@@ -1,20 +1,19 @@
 use super::*;
-use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
-use crate::models::constants::pr_fix_keys::{
-    KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_DIFF_HUNK, KEY_IS_RESOLVED, KEY_KIND, KEY_LINE,
-    KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
-};
 use crate::models::constants::pr_fix_limits::TAIL_LINE_SEPARATOR;
 use crate::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
-use crate::models::enums::{SessionEventKind, WorkspaceKind};
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::pr_comment_state::PrCommentState;
 use crate::pr_marks::PrMarks;
-use crate::projects::Project;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_core::clock::{Clock, FixedClock};
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::SpawnedChild;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
+use aidp_gateway_base::models::enums::{queue_reason::QueueReason, workspace_kind::WorkspaceKind};
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_sessions::projects::Project;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
+use aidp_integrations::models::thread_comment::ThreadComment;
+use aidp_testkit::exit_status::exit_status;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::process::Output;
@@ -39,11 +38,15 @@ const OPEN_ONE: &str = "PRRT_open_1";
 const OPEN_TWO: &str = "PRRT_open_2";
 const RESOLVED: &str = "PRRT_done";
 const SESSION_ID: &str = "sess-1";
+const TRUNCATED_DOCUMENT: &str = r#"{"threads":[
+{"thread_id":"PRRT_open_1","commentsTruncated":true,"comments":[]},
+{"thread_id":"PRRT_open_2","commentsTruncated":true,"comments":[]}]}"#;
 const NOW: &str = "2026-10-08T10:00:00Z";
 const PUSHED_SHA: &str = "abc1234";
 const PROJECT_ID: &str = "p1";
 const GIT_PROGRAM: &str = "git";
 const TRACK_FLAG: &str = "--track";
+const ABBREV_REF_FLAG: &str = "--abbrev-ref";
 const EFFORT: &str = "high";
 const NOTE: &str = "keep it small";
 const ORIGIN_PREFIX: &str = "origin/";
@@ -71,7 +74,7 @@ const FIRST_TEXT: &str = "first";
 const LAST_TEXT: &str = "last";
 const IGNORED_TEXT: &str = "ignored";
 const HUNK_PATH: &str = "src/one.rs";
-const HUNK_LINE: u64 = 3;
+const HUNK_LINE: i64 = 3;
 const FIRST_AUTHOR: &str = "alice";
 const SECOND_AUTHOR: &str = "bob";
 
@@ -109,7 +112,7 @@ impl PrFixGithub for FakeGithub {
         Ok(self.pull.clone())
     }
 
-    fn threads(&self, _repo: &str, _number: u64) -> Result<Value, IntegrationError> {
+    fn threads(&self, _repo: &str, _number: u64) -> Result<ReviewThreads, IntegrationError> {
         let text = match self.script.reads.fetch_add(1, Ordering::SeqCst) {
             0 => THREADS_DOCUMENT,
             _ => self
@@ -124,10 +127,12 @@ impl PrFixGithub for FakeGithub {
 #[derive(Default)]
 struct FakeHost {
     holder: Option<String>,
-    queued: bool,
+    queued: Option<QueueReason>,
+    stays_queued: bool,
     started: Mutex<Vec<StartRequest>>,
     cancelled: Mutex<Vec<String>>,
     hook: Mutex<Option<SessionEndCallback>>,
+    start_error: Mutex<Option<aidp_agents::models::enums::agent_error::AgentError>>,
 }
 
 impl FakeHost {
@@ -158,14 +163,18 @@ impl PrFixHost for FakeHost {
 
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession> {
         self.started.lock().unwrap().push(request);
+        if let Some(error) = self.start_error.lock().unwrap().take() {
+            return Err(error.into());
+        }
         Ok(StartedSession {
             id: SESSION_ID.to_string(),
             queued: self.queued,
         })
     }
 
-    fn cancel_queued(&self, queue_id: &str) {
+    fn cancel_queued(&self, queue_id: &str) -> bool {
         self.cancelled.lock().unwrap().push(queue_id.to_string());
+        !self.stays_queued
     }
 
     fn on_end(&self, _session_id: &str, hook: SessionEndCallback) {
@@ -176,6 +185,7 @@ impl PrFixHost for FakeHost {
 #[derive(Default)]
 struct RecordingRunner {
     calls: Mutex<Vec<Vec<String>>>,
+    ticket_branch: Mutex<Option<String>>,
 }
 
 impl RecordingRunner {
@@ -190,29 +200,24 @@ impl RecordingRunner {
     }
 }
 
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code)
-    }
-}
-
 impl ProcessRunner for RecordingRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         assert_eq!(spec.program, GIT_PROGRAM);
         self.calls.lock().unwrap().push(spec.args.clone());
         let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG)
             && !spec.args.iter().any(|arg| arg == ORIGIN_MAIN_REF);
+        let cwd = spec.cwd.clone().unwrap_or_default();
         let stdout = if spec.args.iter().any(|arg| arg == "--show-toplevel") {
-            spec.args[1].clone().into_bytes()
+            cwd.to_string_lossy().into_owned().into_bytes()
         } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
             ZERO_COMMITS.as_bytes().to_vec()
+        } else if spec.args.iter().any(|arg| arg == ABBREV_REF_FLAG)
+            && cwd.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(TICKET_KEY))
+        {
+            let branch = self.ticket_branch.lock().unwrap().clone();
+            branch
+                .unwrap_or_else(|| TICKET_BRANCH.to_string())
+                .into_bytes()
         } else {
             Vec::new()
         };
@@ -235,6 +240,7 @@ struct Harness {
     project: Project,
     marks: PrMarks,
     comment_state: PrCommentState,
+    tracked: Arc<PrFixTrackings>,
     bus: Arc<Bus>,
     runner: Arc<RecordingRunner>,
     clock: FixedClock,
@@ -264,6 +270,7 @@ fn harness() -> Harness {
         },
         marks: PrMarks::new(&state_dir),
         comment_state: PrCommentState::new(&state_dir),
+        tracked: Arc::new(PrFixTrackings::new(&state_dir)),
         bus: Arc::new(Bus::new()),
         runner: Arc::new(RecordingRunner::default()),
         clock: FixedClock::from_rfc3339(NOW),
@@ -310,6 +317,7 @@ fn attempt(
         clock: &harness.clock,
         marks: &harness.marks,
         comment_state: &harness.comment_state,
+        tracked: harness.tracked.clone(),
         vault_root: &harness.vault,
         skill_root: &harness.skill_root,
         project: &harness.project,
@@ -438,6 +446,50 @@ fn pr_fix_refuses_a_busy_workspace_and_names_the_holder() {
 }
 
 #[test]
+fn pr_fix_answers_an_agent_start_failure_by_its_kind() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        start_error: Mutex::new(Some(
+            aidp_agents::models::enums::agent_error::AgentError::Spawn("no binary".to_string()),
+        )),
+        ..Default::default()
+    };
+    let error = attempt(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 502);
+    assert_eq!(error.error.message, "failed to start agent: no binary");
+}
+
+#[test]
+fn pr_fix_answers_conflict_for_an_unknown_provider() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        start_error: Mutex::new(Some(
+            aidp_agents::models::enums::agent_error::AgentError::UnknownProvider {
+                name: "nope".to_string(),
+                origin: aidp_agents::ProviderOrigin::LaunchOverride,
+            },
+        )),
+        ..Default::default()
+    };
+    let error = attempt(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 409);
+}
+
+#[test]
 fn pr_fix_drops_a_resolved_thread_and_keeps_the_open_ones() {
     let harness = harness();
     ticket_worktree(&harness);
@@ -485,11 +537,33 @@ fn pr_fix_uses_the_ticket_worktree_for_a_ticket_branch() {
     let response: PrFixResponse = serde_json::from_value(reply).unwrap();
     assert_eq!(response.workspace_kind, WorkspaceKind::Ticket);
     assert_eq!(PathBuf::from(&response.workspace), path);
-    assert!(harness.runner.git_calls().is_empty());
+    assert!(!harness.runner.has_call(&[WORKTREE_ARG]));
     let start = host.only_start();
     assert_eq!(
         start.workspace.unwrap().path,
         Some(path.display().to_string())
+    );
+}
+
+#[test]
+fn pr_fix_leaves_a_ticket_worktree_checked_out_on_another_branch() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    *harness.runner.ticket_branch.lock().unwrap() = Some(OTHER_BRANCH.to_string());
+    let host = FakeHost::default();
+
+    let reply = run(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    );
+
+    let response: PrFixResponse = serde_json::from_value(reply).unwrap();
+    assert_eq!(response.workspace_kind, WorkspaceKind::PrWorktree);
+    assert_eq!(
+        PathBuf::from(&response.workspace),
+        worktrees::pr_worktree_path(&harness.vault, REPO_DIR, NUMBER)
     );
 }
 
@@ -557,7 +631,7 @@ fn pr_fix_cancels_a_launch_that_got_queued() {
     let harness = harness();
     ticket_worktree(&harness);
     let host = FakeHost {
-        queued: true,
+        queued: Some(QueueReason::WorkspaceBusy),
         ..Default::default()
     };
     let error = attempt(
@@ -576,6 +650,25 @@ fn pr_fix_cancels_a_launch_that_got_queued() {
 }
 
 #[test]
+fn pr_fix_follows_a_queued_launch_that_cannot_be_withdrawn() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        queued: Some(QueueReason::WorkspaceBusy),
+        stays_queued: true,
+        ..Default::default()
+    };
+    run(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    );
+    assert!(host.hook.lock().unwrap().is_some());
+    assert!(!harness.marks.all().is_empty());
+}
+
+#[test]
 fn pr_fix_writes_the_marks_and_hands_the_threads() {
     let harness = harness();
     ticket_worktree(&harness);
@@ -587,7 +680,7 @@ fn pr_fix_writes_the_marks_and_hands_the_threads() {
         request(&[OPEN_ONE, OPEN_TWO]),
     );
     let marks = harness.marks.all();
-    let mark = &marks[&mark_key(REPO, NUMBER)];
+    let mark = &marks[&pr_key(REPO, NUMBER)];
     assert_eq!(mark.fix_session.as_deref(), Some(SESSION_ID));
     assert_eq!(
         mark.fix_at.as_deref(),
@@ -688,15 +781,15 @@ fn pr_fix_never_removes_a_ticket_worktree() {
     assert_eq!(ended[0].pushed_sha.as_deref(), Some(PUSHED_SHA));
     assert_eq!(ended[0].worktree_kept, None);
     assert!(path.is_dir());
-    assert!(harness.runner.git_calls().is_empty());
+    assert!(!harness.runner.has_call(&[WORKTREE_ARG]));
 }
 
 #[test]
 fn pr_fix_transcript_tail_keeps_assistant_text_and_turn_results() {
     let events = vec![
-        json!({ (KEY_KIND): SessionEventKind::Text.as_str(), (KEY_TEXT): FIRST_TEXT }),
-        json!({ (KEY_KIND): IGNORED_KIND, (KEY_TEXT): IGNORED_TEXT }),
-        json!({ (KEY_KIND): SessionEventKind::TurnEnd.as_str(), (KEY_RESULT): LAST_TEXT }),
+        json!({ "kind": SessionEventKind::Text.as_str(), "text": FIRST_TEXT }),
+        json!({ "kind": IGNORED_KIND, "text": IGNORED_TEXT }),
+        json!({ "kind": SessionEventKind::TurnEnd.as_str(), "result": LAST_TEXT }),
     ];
     assert_eq!(
         transcript_tail(&events),
@@ -706,14 +799,19 @@ fn pr_fix_transcript_tail_keeps_assistant_text_and_turn_results() {
 
 #[test]
 fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
-    let workspace = aidp_testkit::TempWorkspace::new("pr-fix-branch");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("pr-fix-branch");
     let home = workspace.path().to_str().unwrap();
-    let _env = aidp_testkit::EnvGuard::with(&[("USERPROFILE", Some(home)), ("HOME", Some(home))]);
-    let sessions = crate::sessions::SessionManager::load_with_runner(
+    let _env = aidp_testkit::env_guard::EnvGuard::with(&[
+        ("USERPROFILE", Some(home)),
+        ("HOME", Some(home)),
+    ]);
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::load_with_runner(
         workspace.path(),
-        Arc::new(crate::bus::Bus::new()),
-        Arc::new(crate::projects::Projects::load(workspace.path())),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_gateway_base::bus::Bus::new()),
+        Arc::new(aidp_gateway_sessions::projects::Projects::load(
+            workspace.path(),
+        )),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     );
     assert!(sessions.validate_push_branch(TICKET_BRANCH).is_ok());
     let error = sessions.validate_push_branch("--force").unwrap_err();
@@ -722,18 +820,25 @@ fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
 
 #[test]
 fn pr_fix_thread_input_reads_the_diff_hunk_of_the_first_comment() {
-    let document = json!({
-        (KEY_THREADS): [{
-            (KEY_THREAD_ID): HUNK_THREAD,
-            (KEY_IS_RESOLVED): false,
-            (KEY_PATH): HUNK_PATH,
-            (KEY_LINE): HUNK_LINE,
-            (KEY_COMMENTS): [
-                { (KEY_AUTHOR): FIRST_AUTHOR, (KEY_BODY): FIRST_TEXT, (KEY_DIFF_HUNK): HUNK },
-                { (KEY_AUTHOR): SECOND_AUTHOR, (KEY_BODY): LAST_TEXT, (KEY_DIFF_HUNK): IGNORED_TEXT }
-            ]
-        }]
-    });
+    let comment = |author: &str, body: &str, diff_hunk: &str| ThreadComment {
+        author: Some(author.to_string()),
+        body: Some(body.to_string()),
+        diff_hunk: Some(diff_hunk.to_string()),
+        ..Default::default()
+    };
+    let document = ReviewThreads {
+        threads: vec![ReviewThread {
+            thread_id: Some(HUNK_THREAD.to_string()),
+            path: Some(HUNK_PATH.to_string()),
+            line: Some(HUNK_LINE),
+            comments: vec![
+                comment(FIRST_AUTHOR, FIRST_TEXT, HUNK),
+                comment(SECOND_AUTHOR, LAST_TEXT, IGNORED_TEXT),
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
     let (open, dropped) = split_selection(&document, &[HUNK_THREAD.to_string()]);
     assert!(dropped.is_empty());
     assert_eq!(open[0].diff_hunk, HUNK);
@@ -801,6 +906,16 @@ fn pr_fix_ended_event_counts_no_new_comment_as_unanswered_even_on_success() {
 #[test]
 fn pr_fix_ended_event_is_unverified_when_github_cannot_be_read() {
     let ended = ended_after_reading(FakeGithub::ending_with(pull(OTHER_BRANCH), None));
+    assert_eq!(ended.reply_check, PrFixReplyCheck::Unverified);
+    assert_eq!(ended.unanswered, None);
+}
+
+#[test]
+fn pr_fix_ended_event_is_unverified_when_the_thread_comments_are_cut() {
+    let ended = ended_after_reading(FakeGithub::ending_with(
+        pull(OTHER_BRANCH),
+        Some(TRUNCATED_DOCUMENT),
+    ));
     assert_eq!(ended.reply_check, PrFixReplyCheck::Unverified);
     assert_eq!(ended.unanswered, None);
 }
@@ -920,4 +1035,48 @@ fn the_pr_fix_model_comes_from_the_settings() {
         request(&[OPEN_ONE]),
     );
     assert_eq!(host.only_start().model.as_deref(), Some("opus"));
+}
+
+#[test]
+fn pr_fix_names_the_session_limit_when_the_launch_got_queued_by_it() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        queued: Some(QueueReason::GlobalCeiling),
+        ..Default::default()
+    };
+    let error = attempt(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.error.message, SESSION_LIMIT_MESSAGE);
+}
+
+#[test]
+fn pr_fix_ends_a_session_started_before_a_restart() {
+    let harness = harness();
+    let github = FakeGithub::new(pull(OTHER_BRANCH));
+    run(
+        &harness,
+        &github,
+        &FakeHost::default(),
+        request(&[OPEN_ONE]),
+    );
+    let restarted = FakeHost::default();
+    resume_fixes(
+        &restarted,
+        harness.runner.clone(),
+        Arc::new(|_| {}),
+        harness.bus.clone(),
+        Arc::new(github.clone()),
+        harness.tracked.clone(),
+    );
+    restarted.end(success(summary_tail(Some(PUSHED_SHA))));
+    assert_eq!(events_of(&harness, PrFixPhase::Ended).len(), 1);
+    assert!(harness.runner.has_call(&[WORKTREE_ARG, REMOVE_ARG]));
+    assert!(harness.tracked.all().is_empty());
 }

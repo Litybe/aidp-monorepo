@@ -1,6 +1,11 @@
 //! The workspace side of the session manager: holds, lanes, scratch checkouts and launch workspace resolution.
 
 use super::*;
+use crate::models::ensure_request::EnsureRequest;
+use aidp_gateway_base::models::enums::origin_kind::OriginKind;
+use aidp_gateway_base::models::origin::Origin;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_base::models::worktree_refused::WorktreeRefused;
 
 impl SessionManager {
     /// Every workspace key with a live session; collects live ids first, then locks the index.
@@ -81,7 +86,9 @@ impl SessionManager {
             return false;
         }
         let key = workspace_key_of(record);
-        !crate::session_db::workspace_in_use(&self.database, &key, &record.id)
+        crate::session_db::workspace_in_use(&self.database, &key, &record.id)
+            .map_err(|error| tracing::warn!(session_id = %record.id, %error, "scratch kept"))
+            .is_ok_and(|used| !used)
     }
 
     /// Removes the session worktree (scratch or managed `.aidp/worktrees/*`) when clean and pushed.
@@ -103,8 +110,7 @@ impl SessionManager {
                 workspace,
                 &self.workspace_dirs(),
                 &merged_oid,
-            )
-            .map(|_| ()),
+            ),
             WorkspaceKind::Path => worktrees::release_branch_worktree(
                 self.runner.as_ref(),
                 &thread::sleep,
@@ -115,19 +121,21 @@ impl SessionManager {
                 &merged_oid,
             )
             .map(|_| ()),
-            _ => Ok(()),
+            WorkspaceKind::Project | WorkspaceKind::Ticket | WorkspaceKind::PrWorktree => Ok(()),
         };
         if let Err(error) = result {
             let message = error.to_string();
             warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot release session workspace");
             self.bus.emit(
-                EVENT_WORKTREE_REMOVE_FAILED,
-                json!({
-                    FIELD_KEY: record.id,
-                    FIELD_PATH: workspace.path,
-                    "error": message,
-                    "attempts": 1,
-                }),
+                WORKTREE_REMOVE_FAILED_EVENT,
+                json!(
+                    crate::models::worktree_remove_failed::WorktreeRemoveFailed {
+                        attempts: 1,
+                        error: &message,
+                        key: &record.id,
+                        path: &workspace.path,
+                    }
+                ),
             );
             return Err(message);
         }
@@ -213,7 +221,7 @@ impl SessionManager {
             .map(str::trim)
             .filter(|key| !key.is_empty());
         let ci_feature = (origin.is(OriginKind::Ci))
-            .then(|| req.inputs.as_ref()?.get(FEATURE_INPUT).cloned())
+            .then(|| req.inputs.as_ref()?.get(INPUT_FEATURE).cloned())
             .flatten();
         let Some(vault) = self.configured_vault()? else {
             let warnings = requested
@@ -230,32 +238,33 @@ impl SessionManager {
             let base = aidp_tickets::store::TicketStore::open(&vault.root)
                 .ok()
                 .and_then(|store| worktrees::ticket_base(&store, key));
-            let ensured = worktrees::ensure_based(
-                self.runner.as_ref(),
-                project_path,
-                &vault.root,
-                &repo,
+            let request = EnsureRequest {
+                project: project_path,
+                vault: &vault.root,
+                repo: &repo,
                 key,
-                &copy,
-                base.as_deref(),
-            )
-            .map_err(|error| match error {
-                worktrees::EnsureError::BranchCheckedOutElsewhere { .. } => {
-                    anyhow::Error::new(WorktreeRefused {
-                        slug: error.slug(),
-                        detail: error.to_string(),
-                    })
-                }
-                other => anyhow!(other),
-            })?;
+                copy: &copy,
+                base: base.as_deref(),
+            };
+            let ensured = worktrees::ensure_based(self.runner.as_ref(), &request).map_err(
+                |error| match error {
+                    worktrees::EnsureError::BranchCheckedOutElsewhere { .. } => {
+                        anyhow::Error::new(WorktreeRefused {
+                            slug: error.slug(),
+                            detail: error.to_string(),
+                        })
+                    }
+                    other => anyhow!(other),
+                },
+            )?;
             self.bus.emit(
                 EVENT_WORKTREE_CREATED,
                 json!({
-                    FIELD_KEY: key,
-                    FIELD_PROJECT: project.id,
-                    FIELD_PATH: ensured.workspace.path,
-                    FIELD_BRANCH: ensured.workspace.branch,
-                    FIELD_REUSED: ensured.reused,
+                    "key": key,
+                    "project": project.id,
+                    "path": ensured.workspace.path,
+                    "branch": ensured.workspace.branch,
+                    "reused": ensured.reused,
                 }),
             );
             return Ok(ResolvedWorkspace {
@@ -294,16 +303,6 @@ impl SessionManager {
         let resolved = self.resolve_workspace(req, &origin, &project)?;
         let checkout = project_workspace(&project.path).path;
         Ok((resolved.workspace.path != checkout).then_some(resolved.workspace.path))
-    }
-}
-
-/// The checkout of a project, as a workspace.
-pub(super) fn project_workspace(path: &str) -> Workspace {
-    Workspace {
-        kind: WorkspaceKind::Project,
-        path: PathBuf::from(path),
-        branch: None,
-        name: None,
     }
 }
 

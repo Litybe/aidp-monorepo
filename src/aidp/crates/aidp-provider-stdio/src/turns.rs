@@ -1,29 +1,35 @@
 //! One-prompt processes chained into a session: each message runs the CLI once, resuming the
 //! provider session; the session only ends on a failure, a close or a cancel.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::ops::ControlFlow;
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use aidp_agents::redact::redact_event;
-use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, ExitReason};
-use aidp_core::sync::lock;
+use aidp_agents::{
+    models::{agent_handle::AgentHandle, enums::agent_error::AgentError},
+    AgentControl, AgentEvent, AgentImage, ExitReason,
+};
+use aidp_core::process_runner::wait_for_child;
+use aidp_util::sync::{lock, recover};
+use aidp_util::text::strip_bom;
 
 use crate::dialect::{StdioDialect, TurnTranslator};
 use crate::launch::{first_persona, process_spec};
-use crate::models::constants::child_process::{
-    ERROR_SUBTYPE, EXIT_GRACE, FOLLOW_UP_WAIT, INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE, PUMP_POLL,
-};
+use crate::models::constants::child_process::{EXIT_GRACE, FOLLOW_UP_WAIT};
 use crate::models::enums::SessionPhase;
 use crate::models::exit_signal::ExitSignal;
 use crate::models::session_setup::SessionSetup;
 use crate::models::stdio_control::StdioControl;
 use crate::models::stdio_session::StdioSession;
 use crate::models::turn_state::TurnState;
-use crate::streams::{collect_stderr, read_lines, wait_for_child};
+use crate::streams::{closed_input, collect_stderr, join_within, read_lines, read_until_end};
+use aidp_agents::models::constants::child_process::NO_STDOUT_MESSAGE;
 
 /// Opens a session with no process: each message, the first included, runs the CLI once.
 pub fn start_session<D: StdioDialect>(setup: SessionSetup) -> AgentHandle {
@@ -40,13 +46,6 @@ pub fn start_session<D: StdioDialect>(setup: SessionSetup) -> AgentHandle {
     AgentHandle::new(receiver, Box::new(StdioControl { session }))
 }
 
-fn closed_input() -> AgentError {
-    AgentError::Io(std::io::Error::new(
-        std::io::ErrorKind::BrokenPipe,
-        INPUT_CLOSED_MESSAGE,
-    ))
-}
-
 impl<D: StdioDialect> StdioSession<D> {
     fn send(&self, event: AgentEvent) {
         let _ = self.events.send(redact_event(&self.setup.secrets, event));
@@ -55,8 +54,7 @@ impl<D: StdioDialect> StdioSession<D> {
     /// Records the session end once: the exit event, the waiters and the senders blocked on a turn.
     fn end(&self, state: &mut TurnState, code: Option<i32>, reason: ExitReason) {
         state.phase = SessionPhase::Ended;
-        *lock(&self.exit.reason) = Some(reason);
-        self.exit.ended.notify_all();
+        self.exit.set(reason);
         self.changed.notify_all();
         self.send(AgentEvent::Exited { code, reason });
     }
@@ -123,7 +121,7 @@ impl<D: StdioDialect> StdioSession<D> {
             let id = state
                 .provider_session_id
                 .clone()
-                .ok_or_else(|| AgentError::Config(D::MESSAGES.no_session.to_string()))?;
+                .ok_or_else(|| AgentError::InvalidReply(D::MESSAGES.no_session.to_string()))?;
             (Some(id), None)
         };
         let args = D::args(&self.setup.spec, &self.setup.fixed_args, resume.as_deref());
@@ -170,7 +168,7 @@ impl<D: StdioDialect> StdioSession<D> {
     fn fail_start(&self, state: &mut TurnState, error: AgentError) -> AgentError {
         self.send(AgentEvent::TurnEnded {
             is_error: true,
-            subtype: Some(ERROR_SUBTYPE.to_string()),
+            subtype: Some(TurnSubtype::Error.as_str().to_string()),
             result: error.to_string(),
             cost_usd: None,
             usage: None,
@@ -206,7 +204,7 @@ fn forward_line<D: StdioDialect>(
     bytes: &[u8],
 ) {
     let line = String::from_utf8_lossy(bytes);
-    let trimmed = line.trim();
+    let trimmed = strip_bom(&line).trim();
     if trimmed.is_empty() {
         return;
     }
@@ -226,37 +224,28 @@ fn read_turn<D: StdioDialect>(
     read_lines(stdout, sender);
     let mut last_output = Instant::now();
     let mut heard = false;
-    let mut exited_at: Option<Instant> = None;
-    loop {
-        match lines.recv_timeout(PUMP_POLL) {
-            Ok(bytes) => {
+    read_until_end(
+        &lines,
+        || child_exited(session),
+        |line, exited| {
+            if let Some(bytes) = line {
                 heard = true;
                 last_output = Instant::now();
-                forward_line(session, translator, &bytes);
+                forward_line(session, translator, bytes);
+                return ControlFlow::Continue(());
             }
-            Err(RecvTimeoutError::Disconnected) => return None,
-            Err(RecvTimeoutError::Timeout) => {
-                if exited_at.is_none() && child_exited(session) {
-                    exited_at = Some(Instant::now());
-                }
-                if exited_at.is_some_and(|at| at.elapsed() >= EXIT_GRACE) {
-                    while let Ok(bytes) = lines.try_recv() {
-                        forward_line(session, translator, &bytes);
-                    }
-                    return None;
-                }
-                let (limit, message) = if heard {
-                    (session.setup.inactivity_timeout, D::MESSAGES.inactivity)
-                } else {
-                    (session.setup.startup_timeout, D::MESSAGES.startup_silence)
-                };
-                if exited_at.is_none() && last_output.elapsed() >= limit {
-                    let _ = session.kill_child();
-                    return Some(message);
-                }
+            let (limit, message) = if heard {
+                (session.setup.inactivity_timeout, D::MESSAGES.inactivity)
+            } else {
+                (session.setup.startup_timeout, D::MESSAGES.startup_silence)
+            };
+            if !exited && last_output.elapsed() >= limit {
+                let _ = session.kill_child();
+                return ControlFlow::Break(message);
             }
-        }
-    }
+            ControlFlow::Continue(())
+        },
+    )
 }
 
 /// Reads stdout, then settles the session; send failures mean the consumer left.
@@ -268,9 +257,7 @@ fn pump<D: StdioDialect>(
     let mut translator = D::Translator::default();
     let silence = read_turn(session, stdout, &mut translator);
     let code = wait_for_child(&session.child);
-    let stderr_tail = stderr
-        .and_then(|collector| collector.join().ok())
-        .unwrap_or_default();
+    let stderr_tail = join_within(stderr, EXIT_GRACE);
     let (cancelled, interrupted) = {
         let state = session.lock_state();
         (state.cancelled, state.interrupted)
@@ -307,32 +294,21 @@ impl<D: StdioDialect> AgentControl for StdioControl<D> {
     }
 
     fn wait(&self) -> Result<ExitReason, AgentError> {
-        let exit = &self.session.exit;
-        let mut reason = lock(&exit.reason);
-        loop {
-            if let Some(reason) = *reason {
-                return Ok(reason);
-            }
-            reason = exit
-                .ended
-                .wait(reason)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
+        Ok(self.session.exit.wait())
     }
 
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {
         if !images.is_empty() {
-            return Err(AgentError::Config(
+            return Err(AgentError::InvalidReply(
                 D::MESSAGES.images_unsupported.to_string(),
             ));
         }
         let session = &self.session;
-        let (mut state, _) = session
-            .changed
-            .wait_timeout_while(session.lock_state(), FOLLOW_UP_WAIT, |state| {
-                state.phase == SessionPhase::Running && state.turn_reported
-            })
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut state, _) = recover(session.changed.wait_timeout_while(
+            session.lock_state(),
+            FOLLOW_UP_WAIT,
+            |state| state.phase == SessionPhase::Running && state.turn_reported,
+        ));
         match state.phase {
             SessionPhase::Ended => Err(closed_input()),
             SessionPhase::Running => Err(AgentError::Busy(D::MESSAGES.turn_running.to_string())),

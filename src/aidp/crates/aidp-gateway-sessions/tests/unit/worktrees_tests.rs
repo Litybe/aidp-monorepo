@@ -1,11 +1,13 @@
 use super::*;
+use crate::models::enums::dirty_reason::DirtyReason;
 use std::io;
-use std::process::{ExitStatus, Output};
+use std::process::Output;
 use std::sync::Mutex;
 
 use aidp_core::process_runner::SpawnedChild;
-use aidp_core::vault::WORKTREE_ROOT_ENV_VAR;
-use aidp_testkit::EnvGuard;
+use aidp_testkit::env_guard::EnvGuard;
+use aidp_testkit::exit_status::exit_status;
+use aidp_util::env::WORKTREE_ROOT_ENV as WORKTREE_ROOT_ENV_VAR;
 
 const HOME_VARIABLES: [&str; 2] = ["HOME", "USERPROFILE"];
 
@@ -19,6 +21,7 @@ struct Rule {
 struct FakeRunner {
     rules: Vec<Rule>,
     calls: Mutex<Vec<String>>,
+    cwds: Mutex<Vec<Option<PathBuf>>>,
 }
 
 impl FakeRunner {
@@ -43,27 +46,15 @@ impl FakeRunner {
     }
 }
 
-fn status(code: i32) -> ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        ExitStatus::from_raw(code << 8)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        ExitStatus::from_raw(code as u32)
-    }
-}
-
 impl ProcessRunner for FakeRunner {
     fn output(&self, spec: &ProcessSpec) -> io::Result<Output> {
         let line = spec.args.join(" ");
         self.calls.lock().unwrap().push(line.clone());
+        self.cwds.lock().unwrap().push(spec.cwd.clone());
         let rule = self.rules.iter().find(|rule| line.contains(rule.needle));
         let toplevel = line
             .contains("--show-toplevel")
-            .then(|| spec.args[1].clone());
+            .then(|| spec.cwd.clone().unwrap_or_default().display().to_string());
         let (code, stdout) = match (rule, toplevel) {
             (Some(rule), _) => (rule.code, rule.stdout.clone()),
             (None, Some(dir)) => (0, dir),
@@ -75,7 +66,7 @@ impl ProcessRunner for FakeRunner {
             stdout.clone().into_bytes()
         };
         Ok(Output {
-            status: status(code),
+            status: exit_status(code),
             stdout: stdout.into_bytes(),
             stderr,
         })
@@ -228,6 +219,7 @@ fn ensure_resumes_the_branch_only_the_remote_still_has() {
 fn ensure_reuses_a_registered_worktree() {
     let vault = tempfile::tempdir().unwrap();
     let path = worktree_path(vault.path(), "repo", "K-1");
+    std::fs::create_dir_all(&path).unwrap();
     let listing = format!(
         "worktree {}\nHEAD a\nbranch refs/heads/feat/K-1\n",
         path.display()
@@ -320,7 +312,7 @@ fn remove_retries_every_attempt_then_reports_locked() {
 
 #[test]
 fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
-    let workspace = aidp_testkit::TempWorkspace::new("worktrees-stale");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("worktrees-stale");
     let gone = workspace.child("gone");
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
@@ -339,8 +331,7 @@ fn remove_cleans_branch_and_registration_when_clean() {
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
         .rule("rev-list --count", 0, "0");
-    let removed = remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
-    assert_eq!(removed.salvaged_ref, None);
+    remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
     assert_eq!(runner.count("branch -d feat/K-1"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
 }
@@ -548,7 +539,7 @@ fn release_scratch_accepts_squash_merged_head_via_fallback() {
         looked_up.lock().unwrap().push(branch.to_string());
         Some(SQUASH_OID.to_string())
     };
-    let removed = release_scratch(
+    release_scratch(
         &runner,
         &no_sleep,
         &nowhere(),
@@ -557,7 +548,6 @@ fn release_scratch_accepts_squash_merged_head_via_fallback() {
         &merged_oid,
     )
     .unwrap();
-    assert_eq!(removed.salvaged_ref, None);
     assert_eq!(*looked_up.lock().unwrap(), vec![SCRATCH_BRANCH.to_string()]);
     assert_eq!(runner.count("branch -D scratch/idea"), 1);
 }
@@ -579,7 +569,13 @@ fn release_scratch_skips_merged_lookup_on_local_changes() {
         &merged_oid,
     )
     .unwrap_err();
-    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(matches!(
+        error,
+        RemoveError::Dirty {
+            reason: DirtyReason::LocalChanges,
+            ..
+        }
+    ));
     assert_eq!(*calls.lock().unwrap(), 0);
 }
 
@@ -628,7 +624,96 @@ fn release_branch_worktree_refuses_when_merged_oid_differs_from_head() {
         &merged_oid,
     )
     .unwrap_err();
-    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(matches!(
+        error,
+        RemoveError::Dirty {
+            reason: DirtyReason::UnpushedCommits | DirtyReason::CommitsAhead,
+            ..
+        }
+    ));
     assert_eq!(*looked_up.lock().unwrap(), vec![FEATURE_BRANCH.to_string()]);
     assert_eq!(runner.count("worktree remove"), 0);
+}
+
+#[test]
+fn create_branch_worktree_runs_git_in_the_current_directory_for_an_empty_path() {
+    let repo = tempfile::tempdir().unwrap();
+    let toplevel = repo.path().to_string_lossy().to_string();
+    let runner = FakeRunner::default().rule("--show-toplevel", 0, &toplevel);
+    let request = WorktreeCreateRequest {
+        path: String::new(),
+        branch: "feat/K-1".to_string(),
+        base: None,
+        pr: None,
+    };
+    create_branch_worktree(&runner, &request, None).unwrap();
+    let cwds = runner.cwds.lock().unwrap();
+    assert_eq!(
+        cwds[..2],
+        [Some(PathBuf::from(".")), Some(PathBuf::from("."))]
+    );
+}
+
+#[test]
+fn an_ensure_failure_keeps_its_status_on_the_api() {
+    use aidp_gateway_base::models::api_error::ApiError;
+    use aidp_gateway_base::models::enums::api_status::ApiStatus;
+
+    let io_error = EnsureError::Io(io::Error::other("disk"));
+    for (error, expected) in [
+        (
+            EnsureError::BranchCheckedOutElsewhere { path: nowhere() },
+            ApiStatus::Conflict,
+        ),
+        (EnsureError::InvalidKey("..".into()), ApiStatus::BadRequest),
+        (EnsureError::Git("boom".into()), ApiStatus::Upstream),
+        (io_error, ApiStatus::Io),
+    ] {
+        let message = error.to_string();
+        let api = ApiError::from(error);
+        assert_eq!(api.status, expected);
+        assert_eq!(api.message, message);
+    }
+}
+
+#[test]
+fn release_pr_worktree_refuses_when_git_cannot_list_the_worktrees() {
+    let runner = FakeRunner::default().rule("worktree list", 128, "boom");
+    let error = release_pr_worktree(
+        &runner,
+        &nowhere(),
+        &nowhere(),
+        "repo",
+        &[FEATURE_BRANCH.to_string()],
+        &|_| None,
+    )
+    .unwrap_err();
+    assert!(error.contains("boom"), "{error}");
+}
+
+#[test]
+fn release_pr_worktree_keeps_a_worktree_whose_status_cannot_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = default_root(home.path());
+    let vault = PathBuf::from("/v");
+    let path = pr_worktree_path(&vault, "repo", 7);
+    let listing = format!(
+        "worktree {}\nHEAD aaa\nbranch refs/heads/{FEATURE_BRANCH}\n",
+        path.display()
+    );
+    let runner = FakeRunner::default()
+        .rule("worktree list", 0, &listing)
+        .rule("status --porcelain", 128, "boom")
+        .rule("rev-list --count", 0, "0");
+    let error = release_pr_worktree(
+        &runner,
+        &nowhere(),
+        &vault,
+        "repo",
+        &[FEATURE_BRANCH.to_string()],
+        &|_| None,
+    )
+    .unwrap_err();
+    assert!(error.contains("boom"), "{error}");
+    assert_eq!(runner.count("checkout --detach"), 0);
 }

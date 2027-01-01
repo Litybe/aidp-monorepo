@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-pub const HTTPS_SCHEME: &str = "https";
 pub const GITHUB_HOST: &str = "github.com";
 pub const RAW_HOST: &str = "raw.githubusercontent.com";
 /// Hosts serving public or pre-signed files: read without a token.
@@ -19,19 +18,13 @@ pub const ATTACHMENTS_PATH_PREFIX: &str = "/user-attachments/";
 pub const REPO_IMAGE_SEGMENTS: [&str; 2] = ["assets", "raw"];
 pub const REPO_IMAGE_SEGMENT_INDEX: usize = 3;
 pub const PATH_SEPARATOR: char = '/';
-pub const SLUG_SEPARATOR: char = '/';
-pub const SLUG_EXTRA_CHARS: [char; 3] = ['-', '_', '.'];
 
 /// Media types served back to the viewer: images, and the videos GitHub accepts as attachments.
 pub const MEDIA_PREFIXES: [&str; 2] = ["image/", "video/"];
 pub const MAX_ASSET_BYTES: u64 = 30 * 1024 * 1024;
-pub const AUTHORIZATION_HEADER: &str = "Authorization";
-pub const BEARER_PREFIX: &str = "Bearer ";
-pub const GH_API: &str = "api";
 pub const GH_AUTH: &str = "auth";
 pub const GH_TOKEN: &str = "token";
 pub const GH_TOKEN_LABEL: &str = "gh auth token";
-pub const GH_FIELD_FLAG: &str = "-f";
 pub const MARKDOWN_PATH: &str = "markdown";
 pub const MARKDOWN_MODE_FIELD: &str = "mode=gfm";
 pub const MARKDOWN_TEXT_FIELD: &str = "text=";

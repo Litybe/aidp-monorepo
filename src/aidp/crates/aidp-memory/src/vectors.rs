@@ -20,10 +20,18 @@ pub fn decode_vector(bytes: &[u8]) -> Result<Vec<f32>> {
             bytes.len()
         )));
     }
-    Ok(bytes
-        .chunks_exact(BYTES_PER_COMPONENT)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect())
+    let mut vector = Vec::with_capacity(bytes.len() / BYTES_PER_COMPONENT);
+    extend_vector(&mut vector, bytes);
+    Ok(vector)
+}
+
+/// Appends the f32 of a blob to `values`; trailing bytes short of one f32 are ignored.
+pub fn extend_vector(values: &mut Vec<f32>, bytes: &[u8]) {
+    values.extend(
+        bytes
+            .chunks_exact(BYTES_PER_COMPONENT)
+            .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
+    );
 }
 
 /// Cosine similarity of two vectors; 0 when their sizes differ or one is null.

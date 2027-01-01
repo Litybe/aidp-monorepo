@@ -2,11 +2,12 @@
 //! once it is older than its TTL. Only the first read of a key waits for the computation.
 
 use crate::models::constants::swr_cache::{
-    EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, MAX_ENTRIES, REFRESH_THREAD_NAME,
-    SWEEP_ABOVE_ENTRIES,
+    EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, REFRESH_THREAD_NAME, SWEEP_ABOVE_ENTRIES,
 };
-use crate::sync::lock;
+use crate::threads::guarded;
+use aidp_core::models::constants::settings_caches::DEFAULT_SWR_MAX_ENTRIES as MAX_ENTRIES;
 use aidp_core::settings::current;
+use aidp_util::sync::{lock, try_lock};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -133,13 +134,21 @@ where
         }
     }
 
-    fn store(&self, key: K, value: V) {
+    fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::SeqCst)
+    }
+
+    /// Stores a value as of `stored_at`, unless the cache was cleared since `generation`.
+    fn store_if_current(&self, key: K, value: V, generation: u64, stored_at: Instant) {
         let mut entries = lock(&self.shared.entries);
+        if self.generation() != generation {
+            return;
+        }
         entries.insert(
             key.clone(),
             Entry {
                 value,
-                stored_at: Instant::now(),
+                stored_at,
                 refreshing: false,
             },
         );
@@ -182,12 +191,12 @@ where
     }
 
     fn end_refresh(&self, key: &K, generation: u64, result: Option<V>) {
-        if self.shared.generation.load(Ordering::SeqCst) != generation {
-            return;
-        }
         match result {
-            Some(value) => self.store(key.clone(), value),
+            Some(value) => self.store_if_current(key.clone(), value, generation, Instant::now()),
             None => {
+                if self.generation() != generation {
+                    return;
+                }
                 if let Some(entry) = lock(&self.shared.entries).get_mut(key) {
                     entry.refreshing = false;
                     entry.stored_at = Instant::now();
@@ -202,12 +211,12 @@ where
         compute: impl FnOnce() -> Result<V, E> + Send + 'static,
     ) -> bool {
         let cache = self.clone();
-        let generation = self.shared.generation.load(Ordering::SeqCst);
+        let generation = self.generation();
         let thread_key = key;
         std::thread::Builder::new()
             .name(REFRESH_THREAD_NAME.to_string())
             .spawn(move || {
-                let result = compute().ok();
+                let result = guarded(REFRESH_THREAD_NAME, compute).and_then(Result::ok);
                 cache.end_refresh(&thread_key, generation, result);
             })
             .is_ok()
@@ -238,7 +247,7 @@ where
             Lookup::Fresh(value) | Lookup::Stale(value) => Ok(value),
             Lookup::Refresh(value) => {
                 if !self.spawn_refresh(key.clone(), compute) {
-                    self.end_refresh(&key, self.shared.generation.load(Ordering::SeqCst), None);
+                    self.end_refresh(&key, self.generation(), None);
                 }
                 Ok(value)
             }
@@ -248,9 +257,10 @@ where
                 if let Some(value) = self.cached(&key) {
                     return Ok(value);
                 }
+                let generation = self.generation();
                 let computed = compute();
                 if let Ok(value) = &computed {
-                    self.store(key.clone(), value.clone());
+                    self.store_if_current(key.clone(), value.clone(), generation, Instant::now());
                 }
                 lock(&self.shared.flights).remove(&key);
                 computed
@@ -260,9 +270,77 @@ where
 
     /// Computes now, stores the value and returns it, whatever is cached.
     pub fn refresh<E>(&self, key: K, compute: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
+        let generation = self.generation();
         let value = compute()?;
-        self.store(key, value.clone());
+        self.store_if_current(key, value.clone(), generation, Instant::now());
         Ok(value)
+    }
+
+    /// Stores `value` as if it had been computed at `stored_at`.
+    pub fn store_at(&self, key: K, value: V, stored_at: Instant) {
+        self.store_if_current(key, value, self.generation(), stored_at);
+    }
+
+    fn read_since(&self, key: &K, newer_than: Option<Instant>) -> Option<V> {
+        lock(&self.shared.entries)
+            .get(key)
+            .filter(|entry| {
+                newer_than.map_or(entry.stored_at.elapsed() < self.ttl(), |asked| {
+                    entry.stored_at > asked
+                })
+            })
+            .map(|entry| entry.value.clone())
+    }
+
+    /// The value computed after `newer_than`, or within the TTL without one; else `compute` gets
+    /// the held value and concurrent callers share its result, dated from when it began.
+    pub fn get_since(
+        &self,
+        key: K,
+        newer_than: Option<Instant>,
+        compute: impl FnOnce(Option<V>) -> V,
+    ) -> V {
+        if let Some(value) = self.read_since(&key, newer_than) {
+            return value;
+        }
+        let flight = self.flight(&key);
+        let _turn = lock(&flight);
+        if let Some(value) = self.read_since(&key, newer_than) {
+            return value;
+        }
+        let (started, generation) = (Instant::now(), self.generation());
+        let value = compute(self.cached(&key));
+        self.store_if_current(key, value.clone(), generation, started);
+        value
+    }
+
+    /// An expired value younger than `limit` at once, `compute` running behind it; anything
+    /// else as [`Self::get_since`].
+    pub fn get_within(
+        &self,
+        key: K,
+        limit: Duration,
+        compute: impl FnOnce(Option<V>) -> V + Send + 'static,
+    ) -> V {
+        let expired = self.ttl()..limit;
+        let stale = lock(&self.shared.entries)
+            .get(&key)
+            .filter(|entry| expired.contains(&entry.stored_at.elapsed()))
+            .map(|entry| entry.value.clone());
+        let Some(value) = stale else {
+            return self.get_since(key, None, compute);
+        };
+        if try_lock(&self.flight(&key)).is_some() {
+            let cache = self.clone();
+            let _ = std::thread::Builder::new()
+                .name(REFRESH_THREAD_NAME.to_string())
+                .spawn(move || {
+                    guarded(REFRESH_THREAD_NAME, move || {
+                        cache.get_since(key, None, compute)
+                    });
+                });
+        }
+        value
     }
 
     /// Forgets every entry; a refresh running meanwhile does not bring one back.

@@ -2,61 +2,21 @@
 //! Behind `GET /api/usage?groupBy=ticket|model|stage|route`, `GET /api/tickets/:key/cost`
 //! and `GET /api/cost/anomalies`.
 
-use crate::models::constants::ticket_cost::{GROUP_ROUTE, GROUP_STAGE};
+use crate::models::enums::cost_group::CostGroup;
 use crate::models::ticket_cost_brief::TicketCostBrief;
-use crate::run_costs::RunCosts;
-use crate::sessions::{RateLimitInfo, SessionRecord};
+use crate::run_costs::{route_of_key_in, RunCosts};
 use crate::ticket_cost::{
     aggregate_contextual, anomalies, run_of, ticket_cost, ticket_of, ticket_totals, AnomalyReport,
     CostContext, TicketCost,
 };
+use crate::ticket_route::template_route_of;
 use crate::usage::{in_range, UsageReport};
-use aidp_tickets::models::enums::BudgetRoute;
-use aidp_tickets::store::TicketStore;
-use aidp_tickets::ticket_route::{route_of_template, route_of_ticket};
+use aidp_gateway_base::models::{rate_limit_info::RateLimitInfo, session_record::SessionRecord};
+use aidp_tickets::store::{or_warn, TicketStore};
+use aidp_tickets::ticket_route::route_of_template;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-
-/// The route of a run from its `route` input and its pipeline id.
-pub(crate) fn route_of_parts(route_input: Option<&str>, pipeline_id: &str) -> Option<String> {
-    route_input
-        .and_then(BudgetRoute::parse)
-        .or_else(|| route_of_template(pipeline_id))
-        .map(|route| route.as_str().to_string())
-}
-
-/// The route of the first record of ticket `key` whose template tells one.
-pub(crate) fn template_route_of<I>(records: I, key: &str) -> Option<String>
-where
-    I: IntoIterator,
-    I::Item: Borrow<SessionRecord>,
-{
-    records.into_iter().find_map(|record| {
-        let record = record.borrow();
-        (ticket_of(record) == Some(key))
-            .then(|| record.template_id.as_deref().and_then(route_of_template))
-            .flatten()
-            .map(|route| route.as_str().to_string())
-    })
-}
-
-/// The route name of a ticket: its note when the vault has one, else the route of its latest
-/// run in the index, else `fallback` (its sessions' template).
-pub(crate) fn route_of_key_in(
-    index: &RunCosts,
-    vault: &Path,
-    key: &str,
-    fallback: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    let from_note = (!vault.as_os_str().is_empty())
-        .then(|| TicketStore::open(vault).ok())
-        .flatten()
-        .and_then(|store| store.get(key).ok())
-        .and_then(|(ticket, _, _)| route_of_ticket(&ticket))
-        .map(|route| route.as_str().to_string());
-    from_note.or_else(|| index.route_of(key)).or_else(fallback)
-}
 
 /// What one pass over the sessions in range tells the route and stage lookups.
 #[derive(Default)]
@@ -111,23 +71,27 @@ pub fn usage_report<R>(
     from: Option<&str>,
     to: Option<&str>,
     group_by: &str,
-    vault: &Path,
+    vault: Option<&Path>,
 ) -> UsageReport
 where
     R: IntoIterator + Copy,
     R::Item: Borrow<SessionRecord>,
 {
     let mut context = CostContext::default();
-    if group_by == GROUP_STAGE || group_by == GROUP_ROUTE {
+    let group = CostGroup::from_label(group_by);
+    if matches!(group, Some(CostGroup::Stage | CostGroup::Route)) {
         let index = RunCosts::open(vault);
         let facts = range_facts(records, from, to);
-        if group_by == GROUP_ROUTE {
+        if group == Some(CostGroup::Route) {
             context.run_routes = run_routes(&facts, &index);
         }
+        let store = vault
+            .filter(|_| group == Some(CostGroup::Route))
+            .and_then(|vault| TicketStore::open(vault).ok());
         for key in &facts.tickets {
-            if group_by == GROUP_STAGE {
+            if group == Some(CostGroup::Stage) {
                 context.stages.insert(key.clone(), index.stage_rows(key));
-            } else if let Some(route) = route_of_key_in(&index, vault, key, || {
+            } else if let Some(route) = route_of_key_in(&index, store.as_ref(), key, || {
                 facts.template_routes.get(key).cloned()
             }) {
                 context.routes.insert(key.clone(), route);
@@ -141,22 +105,22 @@ where
 pub fn ticket_cost_report(
     key: &str,
     records: &[SessionRecord],
-    vault: &Path,
+    vault: Option<&Path>,
     rate_limit: Option<&RateLimitInfo>,
 ) -> Option<TicketCost> {
     let has_sessions = records.iter().any(|record| ticket_of(record) == Some(key));
-    let has_note = !vault.as_os_str().is_empty()
-        && TicketStore::open(vault)
-            .ok()
-            .is_some_and(|store| store.get(key).is_ok());
+    let store = vault.and_then(|vault| TicketStore::open(vault).ok());
+    let has_note = store.as_ref().is_some_and(|store| store.get(key).is_ok());
     if !has_sessions && !has_note {
         return None;
     }
     let index = RunCosts::open(vault);
     let stages = index.stage_rows(key);
-    let route = route_of_key_in(&index, vault, key, || template_route_of(records, key));
+    let route = route_of_key_in(&index, store.as_ref(), key, || {
+        template_route_of(records, key)
+    });
     let mut report = ticket_cost(key, records, &stages, route, rate_limit);
-    if !vault.as_os_str().is_empty() {
+    if let Some(vault) = vault {
         let (budget, pixellab) = crate::ticket_ceiling::report(vault, key, records);
         report.budget = Some(budget);
         report.pixellab = Some(pixellab);
@@ -168,7 +132,7 @@ pub fn ticket_cost_report(
 /// sessions. `keys` limits the answer; a ticket no session and no note knows is left out.
 pub fn ticket_costs_report<I>(
     records: I,
-    vault: &Path,
+    vault: Option<&Path>,
     keys: Option<&[String]>,
 ) -> BTreeMap<String, TicketCostBrief>
 where
@@ -177,16 +141,13 @@ where
 {
     let wanted: Option<HashSet<&str>> = keys.map(|keys| keys.iter().map(String::as_str).collect());
     let mut costs = ticket_totals(records, wanted.as_ref());
-    let noted: Vec<String> = if vault.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        TicketStore::open(vault)
-            .map(|store| match keys {
-                Some(keys) => store.statuses_of(keys).into_keys().collect(),
-                None => store.all_keys(),
-            })
-            .unwrap_or_default()
-    };
+    let noted: Vec<String> = vault
+        .and_then(|vault| TicketStore::open(vault).ok())
+        .map(|store| match keys {
+            Some(keys) => or_warn(store.statuses_of(keys)).into_keys().collect(),
+            None => or_warn(store.all_keys()),
+        })
+        .unwrap_or_default();
     for key in noted {
         if wanted
             .as_ref()

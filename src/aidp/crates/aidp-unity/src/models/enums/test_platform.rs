@@ -2,13 +2,15 @@ use crate::error::UnityError;
 use crate::models::constants::cli_values::{
     ARG_PLATFORM, PLATFORM_ALL, PLATFORM_EDIT_MODE, PLATFORM_PLAY_MODE,
 };
+use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
 /// The Unity test platform; `All` runs `EditMode` then `PlayMode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestPlatform {
     EditMode,
     PlayMode,
+    #[serde(rename = "all")]
     All,
 }
 

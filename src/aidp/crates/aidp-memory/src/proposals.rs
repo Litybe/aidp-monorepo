@@ -7,7 +7,9 @@ use crate::models::constants::limits::{
 };
 use crate::models::constants::paths::PROPOSALS_FILE;
 use crate::models::constants::proposal_fields::{ISSUE_SEGMENT_PATTERN, RUN_SEGMENT_PATTERN};
-use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Route};
+use crate::models::enums::{
+    memory_kind::MemoryKind, memory_status::MemoryStatus, ref_type::RefType, route::Route,
+};
 use crate::models::ingest_report::{IngestRejection, IngestReport};
 use crate::models::memory_ref::MemoryRef;
 use crate::models::memory_scope::MemoryScope;
@@ -47,8 +49,10 @@ struct Proposal {
 
 /// Parses and validates one proposals document; nothing is created on error.
 fn parse(content: &str) -> Result<Vec<NewMemoryDraft>> {
-    let invalid =
-        |error: serde_json::Error| MemoryError::Invalid(format!("invalid proposals file: {error}"));
+    let invalid = |error: serde_json::Error| MemoryError::Malformed {
+        context: "invalid proposals file".to_string(),
+        cause: Box::new(error),
+    };
     let mut document: Value = serde_json::from_str(content).map_err(invalid)?;
     canonicalize_document(&mut document);
     let file: ProposalFile = serde_json::from_value(document).map_err(invalid)?;
@@ -85,6 +89,14 @@ struct NewMemoryDraft {
     confidence: f64,
 }
 
+/// What ingesting the proposals of one file did.
+#[derive(Default)]
+struct IngestCounts {
+    created: usize,
+    deduplicated: usize,
+    activated: usize,
+}
+
 impl MemoryManager<'_> {
     /// Ingests a proposals file, or every `memory-proposals.json` under a folder.
     ///
@@ -105,7 +117,7 @@ impl MemoryManager<'_> {
         let mut report = IngestReport::default();
         for file in files {
             report.files += 1;
-            let outcome = aidp_core::text::read_text_lenient(&file)
+            let outcome = aidp_util::text::read_text_file(&file)
                 .map_err(MemoryError::from)
                 .and_then(|content| parse(&content))
                 .and_then(|drafts| {
@@ -113,10 +125,10 @@ impl MemoryManager<'_> {
                     self.add_all(project, drafts)
                 });
             match outcome {
-                Ok((created, deduplicated, activated)) => {
-                    report.created += created;
-                    report.deduplicated += deduplicated;
-                    report.activated += activated;
+                Ok(counts) => {
+                    report.created += counts.created;
+                    report.deduplicated += counts.deduplicated;
+                    report.activated += counts.activated;
                 }
                 Err(error) => report.rejected.push(IngestRejection {
                     file: file.display().to_string(),
@@ -127,13 +139,11 @@ impl MemoryManager<'_> {
         Ok(report)
     }
 
-    fn add_all(&self, project: &str, drafts: Vec<NewMemoryDraft>) -> Result<(usize, usize, usize)> {
+    fn add_all(&self, project: &str, drafts: Vec<NewMemoryDraft>) -> Result<IngestCounts> {
         for draft in &drafts {
             validate_text(&draft.title, &draft.text, draft.confidence)?;
         }
-        let mut created = 0;
-        let mut deduplicated = 0;
-        let mut activated = 0;
+        let mut counts = IngestCounts::default();
         for draft in drafts {
             let outcome = self.add(NewMemory {
                 project: project.to_string(),
@@ -148,15 +158,15 @@ impl MemoryManager<'_> {
                 auto_activate: true,
             })?;
             if outcome.deduplicated {
-                deduplicated += 1;
+                counts.deduplicated += 1;
             } else {
-                created += 1;
+                counts.created += 1;
             }
             if outcome.activated {
-                activated += 1;
+                counts.activated += 1;
             }
         }
-        Ok((created, deduplicated, activated))
+        Ok(counts)
     }
 }
 

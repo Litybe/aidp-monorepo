@@ -1,7 +1,8 @@
 use super::*;
-use crate::models::constants::pr_workspace_holder::HOLDER_FILE_NAME;
-use crate::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET};
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::constants::run_inputs::INPUT_TARGET;
+use aidp_gateway_base::models::constants::pr_workspace_holder::HOLDER_FILE_NAME;
+use aidp_gateway_base::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_PR_NUMBER};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -120,4 +121,35 @@ fn pr_number_of_skips_unparseable_values_and_follows_the_name_order() {
     );
     assert_eq!(pr_number_of(&inputs_of(INPUT_PR, json!(true))), None);
     assert_eq!(pr_number_of(&BTreeMap::new()), None);
+}
+
+#[test]
+fn a_release_keeps_the_holder_another_run_wrote() {
+    let workspace = TempWorkspace::new("gw-holder-release");
+    let other = PrWorkspaceHolder {
+        run_id: Some("run-2".to_string()),
+        ..holder()
+    };
+    write(workspace.path(), REPO_SEGMENT, NUMBER, &other).unwrap();
+
+    release(workspace.path(), REPO_SEGMENT, NUMBER, &holder());
+    assert_eq!(
+        read(workspace.path(), REPO_SEGMENT, NUMBER),
+        Some(other.clone())
+    );
+
+    release(workspace.path(), REPO_SEGMENT, NUMBER, &other);
+    assert_eq!(read(workspace.path(), REPO_SEGMENT, NUMBER), None);
+}
+
+/// The temporary file has a name of its own: nothing sitting next to the holder blocks a write.
+#[test]
+fn a_leftover_named_like_the_old_temporary_file_does_not_block_a_write() {
+    let workspace = TempWorkspace::new("gw-holder-leftover");
+    let path = holder_path(workspace.path(), REPO_SEGMENT, NUMBER);
+    std::fs::create_dir_all(path.with_file_name(format!("{HOLDER_FILE_NAME}.tmp"))).unwrap();
+
+    write(workspace.path(), REPO_SEGMENT, NUMBER, &holder()).unwrap();
+
+    assert_eq!(read(workspace.path(), REPO_SEGMENT, NUMBER), Some(holder()));
 }

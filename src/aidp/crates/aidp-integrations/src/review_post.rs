@@ -2,14 +2,15 @@
 
 use crate::diff_hunks::{anchor_in_hunks, parse_hunks};
 use crate::gh::pr_review_threads;
+use crate::models::constants::gh_args::{API_COMMAND, PAGINATE_FLAG, SLURP_FLAG};
 use crate::models::constants::review_post::{
     BAD_REVIEWS_REPLY, BODY_KEY, COMMENT_HEADING_CLOSE, COMMENT_HEADING_OPEN, DEFAULT_SEVERITY,
-    FILES_PER_PAGE, FIRST_PAGE, GH_API, HEAD_SHA_POINTER, INVALID_FINDINGS, MAX_FILE_PAGES,
-    NO_HEAD_SHA, NO_LOCATION, REVIEW_OUT_OF_DIFF_HEADING, REVIEW_SUMMARY, THREADS_KEY,
-    THREAD_ID_KEY, THREAD_LINE_KEY, THREAD_PATH_KEY,
+    FILES_PER_PAGE, FIRST_PAGE, INVALID_FINDINGS, MAX_FILE_PAGES, NO_HEAD_SHA, NO_LOCATION,
+    REVIEW_OUT_OF_DIFF_HEADING, REVIEW_SUMMARY,
 };
 use crate::models::diff_hunk::DiffHunk;
 use crate::models::enums::review_event::ReviewEvent;
+use crate::models::enums::thread_action::ThreadAction;
 use crate::models::finding_marker::FindingMarker;
 use crate::models::posted_thread::PostedThread;
 use crate::models::pr_file::PrFile;
@@ -17,11 +18,12 @@ use crate::models::review_draft::ReviewDraft;
 use crate::models::review_finding::ReviewFinding;
 use crate::models::review_findings_file::ReviewFindingsFile;
 use crate::models::review_post_outcome::ReviewPostOutcome;
+use crate::models::review_threads::ReviewThreads;
 use crate::models::thread_reopen_outcome::ThreadReopenOutcome;
 use crate::models::thread_result::ThreadResult;
 use crate::pr_actions::{thread_reply, thread_resolve};
 use crate::pr_detail::pr_files;
-use crate::pr_writes::{review_submit, run_gh};
+use crate::pr_writes::{review_submit, run_gh, strings};
 use crate::IntegrationError;
 use aidp_core::models::finding_location::FindingLocation;
 use aidp_core::process_runner::ProcessRunner;
@@ -29,15 +31,13 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
-type ThreadReader<'a> = &'a dyn Fn() -> Result<Value, IntegrationError>;
+const REVIEWS_PER_PAGE: u32 = 100;
 
-fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
+type ThreadReader<'a> = &'a dyn Fn() -> Result<ReviewThreads, IntegrationError>;
 
 fn read_api(runner: &dyn ProcessRunner, path: String) -> Result<Value, IntegrationError> {
-    let reply = run_gh(runner, vec![GH_API.to_string(), path])?;
-    serde_json::from_str(&reply).map_err(upstream)
+    let reply = run_gh(runner, vec![API_COMMAND.to_string(), path])?;
+    serde_json::from_str(&reply).map_err(IntegrationError::upstream_from)
 }
 
 fn load_findings(path: &Path) -> Result<Vec<ReviewFinding>, IntegrationError> {
@@ -48,25 +48,17 @@ fn load_findings(path: &Path) -> Result<Vec<ReviewFinding>, IntegrationError> {
 }
 
 /// Threads of the PR whose first comment carries a marker, as read from the threads reply.
-fn marked_threads(reply: &Value) -> Vec<(FindingMarker, PostedThread)> {
-    let threads = reply
-        .get(THREADS_KEY)
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    threads
+fn marked_threads(reply: &ReviewThreads) -> Vec<(FindingMarker, PostedThread)> {
+    reply
+        .threads
         .iter()
         .filter_map(|thread| {
-            let body = thread.get(BODY_KEY)?.as_str()?;
-            let marker = FindingMarker::parse(body)?;
-            let thread_id = thread.get(THREAD_ID_KEY)?.as_str()?.to_string();
+            let marker = FindingMarker::parse(thread.body.as_deref()?)?;
             let posted = PostedThread {
                 finding_id: marker.id.clone(),
-                thread_id,
-                path: thread
-                    .get(THREAD_PATH_KEY)
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                line: thread.get(THREAD_LINE_KEY).and_then(Value::as_i64),
+                thread_id: thread.thread_id.clone()?,
+                path: thread.path.clone(),
+                line: thread.line,
             };
             Some((marker, posted))
         })
@@ -77,7 +69,7 @@ fn same_pass(marker: &FindingMarker, run_id: &str, pass: u32) -> bool {
     marker.run == run_id && marker.pass == pass
 }
 
-fn pass_threads(reply: &Value, run_id: &str, pass: u32) -> Vec<PostedThread> {
+fn pass_threads(reply: &ReviewThreads, run_id: &str, pass: u32) -> Vec<PostedThread> {
     marked_threads(reply)
         .into_iter()
         .filter(|(marker, _)| same_pass(marker, run_id, pass))
@@ -90,12 +82,23 @@ fn review_body_markers(
     repo: &str,
     number: u64,
 ) -> Result<Vec<FindingMarker>, IntegrationError> {
-    let reviews = read_api(runner, format!("repos/{repo}/pulls/{number}/reviews"))?;
-    let list = reviews
+    let args = [
+        API_COMMAND,
+        PAGINATE_FLAG,
+        SLURP_FLAG,
+        &format!("repos/{repo}/pulls/{number}/reviews?per_page={REVIEWS_PER_PAGE}"),
+    ];
+    let reply = run_gh(runner, strings(&args))?;
+    let pages: Value = serde_json::from_str(&reply).map_err(IntegrationError::upstream_from)?;
+    let list = pages
         .as_array()
-        .ok_or_else(|| upstream(BAD_REVIEWS_REPLY))?;
+        .ok_or_else(|| IntegrationError::upstream(BAD_REVIEWS_REPLY))?;
     Ok(list
         .iter()
+        .flat_map(|page| {
+            page.as_array()
+                .map_or(std::slice::from_ref(page), Vec::as_slice)
+        })
         .filter_map(|review| review.get(BODY_KEY).and_then(Value::as_str))
         .flat_map(FindingMarker::parse_all)
         .collect())
@@ -123,7 +126,7 @@ fn head_sha(
     number: u64,
 ) -> Result<String, IntegrationError> {
     let pull = read_api(runner, format!("repos/{repo}/pulls/{number}"))?;
-    pull.pointer(HEAD_SHA_POINTER)
+    pull.pointer("/head/sha")
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| IntegrationError::not_found(NO_HEAD_SHA.to_string()))
@@ -291,7 +294,10 @@ pub fn review_post(
     run_id: &str,
 ) -> Result<ReviewPostOutcome, IntegrationError> {
     let number_text = number.to_string();
-    let read_threads = || pr_review_threads(Some(&number_text), Some(repo), true).map_err(upstream);
+    let read_threads = || {
+        pr_review_threads(Some(&number_text), Some(repo), true)
+            .map_err(IntegrationError::upstream_from)
+    };
     review_post_with(
         runner,
         &read_threads,
@@ -306,12 +312,12 @@ pub fn review_post(
 /// Replies on a thread then reopens it, through the supplied GitHub calls.
 pub fn thread_reopen_with(
     reply: &dyn Fn(&str, &str) -> Result<(), IntegrationError>,
-    resolve: &dyn Fn(&[String], bool) -> Vec<ThreadResult>,
+    resolve: &dyn Fn(&[String], ThreadAction) -> Vec<ThreadResult>,
     thread_id: &str,
     body: &str,
 ) -> Result<ThreadReopenOutcome, IntegrationError> {
     reply(thread_id, body)?;
-    let results = resolve(&[thread_id.to_string()], true);
+    let results = resolve(&[thread_id.to_string()], ThreadAction::Reopen);
     Ok(ThreadReopenOutcome {
         thread_id: thread_id.to_string(),
         replied: true,

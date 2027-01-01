@@ -4,7 +4,7 @@ use crate::error::{MemoryError, Result};
 use crate::models::constants::knowledge_proposals::{
     MAX_EVIDENCE_CHARS, MAX_KNOWLEDGE_PROPOSALS, MAX_NOTE_BODY_CHARS, MAX_NOTE_TITLE_CHARS,
 };
-use crate::models::enums::ProposalAction;
+use crate::models::enums::proposal_action::ProposalAction;
 use crate::models::knowledge_proposal::KnowledgeProposal;
 use crate::models::knowledge_proposal_file::KnowledgeProposalFile;
 use crate::note_paths::knowledge_rel_path;
@@ -110,8 +110,11 @@ pub fn validate_proposal(proposal: &KnowledgeProposal) -> Result<()> {
 
 /// Parses a `knowledge-proposals.json`; one invalid proposal, an unknown field or more than five proposals refuse the whole file.
 pub fn parse_knowledge_proposals(bytes: &[u8]) -> Result<KnowledgeProposalFile> {
-    let file: KnowledgeProposalFile = serde_json::from_slice(bytes)
-        .map_err(|error| MemoryError::Invalid(format!("invalid knowledge proposals: {error}")))?;
+    let file: KnowledgeProposalFile =
+        serde_json::from_slice(bytes).map_err(|error| MemoryError::Malformed {
+            context: "invalid knowledge proposals".to_string(),
+            cause: Box::new(error),
+        })?;
     if file.proposals.len() > MAX_KNOWLEDGE_PROPOSALS {
         return Err(MemoryError::Invalid(format!(
             "{} proposals; at most {MAX_KNOWLEDGE_PROPOSALS} per file",

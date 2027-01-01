@@ -1,7 +1,8 @@
 use crate::config::Config;
 use crate::jobs::{log, run_streamed, step, Tx};
+use crate::kind::Kind;
 use crate::proc_util;
-use crate::services::{Kind, Services};
+use crate::services::Services;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -106,11 +107,10 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
         // One-shot pause so the OS releases the files of the stopped binaries before the build.
         thread::sleep(Duration::from_millis(800));
     }
-    let root = Path::new(&cfg.repo_root);
     let mut ok = true;
     if t.daemon && ok {
         step(tx, "Building daemon (cargo build --release -p aidp-cli)");
-        let dir = root.join("src").join("aidp");
+        let dir = cfg.crate_dir();
         ok = cargo_build(&dir, &["build", "--release", "-p", "aidp-cli"], "build", tx)
             && install(
                 &dir.join("target")
@@ -121,7 +121,7 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
                 tx,
             );
     }
-    let studio = root.join("src").join("aidp-studio");
+    let studio = cfg.studio_dir();
     let installed = modified(&studio.join("node_modules").join(".package-lock.json"));
     let lock = modified(&studio.join("package-lock.json"));
     if (t.desk || t.web) && ok && needs_npm_ci(t, installed, lock) {
@@ -161,7 +161,7 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
                 tx,
                 "Building desk (cargo build --release --features custom-protocol)",
             );
-            let dir = root.join("src").join("aidp-desk-web").join("src-tauri");
+            let dir = cfg.tauri_dir();
             ok = cargo_build(
                 &dir,
                 &["build", "--release", "--features", "custom-protocol"],

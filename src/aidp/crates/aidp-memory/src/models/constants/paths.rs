@@ -1,6 +1,5 @@
 use super::knowledge_proposals::HISTORY_DIR;
 use super::sessions::JOURNAL_DIR;
-pub use aidp_util::names::PROJECTS_FILE;
 
 /// Folder of the BIBLE under a project.
 pub const BIBLE_DIR: &str = ".claude/BIBLE";
@@ -46,9 +45,7 @@ pub const EVAL_DIR: &str = "_eval";
 pub const CSHARP_EXT: &str = "cs";
 /// Extension of Markdown files.
 pub const MARKDOWN_EXT: &str = "md";
-/// Path separator stored in the index.
+/// Separator of the folders of an index path or a vault path.
 pub const SEPARATOR: char = '/';
-/// Windows path separator folded into `SEPARATOR`.
-pub const BACKSLASH: char = '\\';
 /// File holding the model service settings, under the memory folder.
 pub const MODEL_SETTINGS_FILE: &str = "model.json";

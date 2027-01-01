@@ -1,25 +1,31 @@
 //! Typed entry points for every local `aidp ticket` verb.
 //! Each takes an open [`TicketStore`] and returns the value the verb reports.
 
-use crate::ledger::{self, Event};
-use crate::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
-use crate::models::constants::cli::{
-    APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON,
-    DETAIL_PURGED_FIELD, ERRORS_FIELD, FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD,
-    LEFT_FIELD, NO_PREVIOUS_STATUS, NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED,
-    SYNC_FIELD, TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
-};
+use crate::ledger;
+use crate::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
+use crate::models::archive_reply::ArchiveReply;
+use crate::models::constants::cli::{DEFAULT_CANCEL_REASON, DETAIL_PURGED_FIELD, UNROUTED_SERVICE};
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
+use crate::models::enums::cli_error::CliError;
+use crate::models::event::Event;
+use crate::models::import_notes_reply::ImportNotesReply;
+use crate::models::key_reply::KeyReply;
+use crate::models::list_filter::ListFilter;
+use crate::models::local_ticket::LocalTicket;
+use crate::models::plan_inputs::PlanInputs;
+use crate::models::route_batch_reply::RouteBatchReply;
+use crate::models::show_reply::ShowReply;
 use crate::models::track::Track;
+use crate::models::transition_reply::TransitionReply;
 use crate::note;
 use crate::plan;
 use crate::routing;
-use crate::store::{ListFilter, TicketStore};
-pub use aidp_core::render_value;
-use aidp_core::DomainError;
-pub use aidp_core::Format;
-pub use aidp_core::Format as Fmt;
-use chrono::Utc;
+use crate::store::TicketStore;
+use crate::transition::transition;
+use aidp_core::domain_error::DomainError;
+use aidp_core::render::render_value;
+use aidp_core::Format;
+use aidp_util::env::SKILL_ROOT_ENV;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -109,71 +115,42 @@ pub fn new_ticket(store: &TicketStore, params: NewTicket) -> anyhow::Result<serd
     } = params;
     TicketStore::check_service(store.vault_root(), &service, allow_unknown_service)?;
 
-    let issue_type = issue_type.unwrap_or(IssueType::Task);
-    let priority = priority.unwrap_or(Priority::Medium);
-
-    let key = store.allocate_key()?;
-
-    let template = template.or_else(|| store.routing().template_for(&service).map(str::to_string));
-
-    let raw_body = read_body(&body, &key, &summary)?;
-    let body = note::normalise_body(&raw_body);
-
-    let now = Utc::now();
-    let mut ticket = Ticket {
-        key: key.clone(),
-        source: Source::Local,
-        r#type: issue_type,
-        summary,
-        status: Status::Todo,
-        priority,
-        priority_rank: 0,
+    let body = match body {
+        BodySource::Template => None,
+        source => Some(read_body(&source, "", &summary)?),
+    };
+    let draft = LocalTicket {
         service,
+        summary,
+        issue_type: issue_type.unwrap_or(IssueType::Task),
+        priority: priority.unwrap_or(Priority::Medium),
+        labels: labels.map(|s| split_csv(&s)).unwrap_or_default(),
         template,
         track,
-        labels: labels.map(|s| split_csv(&s)).unwrap_or_default(),
-        components: Vec::new(),
         epic,
-        assignee: None,
-        created: now,
-        updated: now,
-        github: None,
-        route: None,
-        flow: None,
-        milestone: None,
-        autopilot: Autopilot::default(),
-        tags: Vec::new(),
+        body,
     };
+    let key = store.create_local(draft, Actor::Cli)?;
 
-    store.save(&mut ticket, &body, &serde_yaml::Mapping::new())?;
-
-    ledger::append(
-        store.vault_root(),
-        &Event {
-            ts: Utc::now(),
-            key: key.clone(),
-            from: None,
-            to: Status::Todo,
-            actor: Actor::Cli,
-            reason: None,
-            session_id: None,
-        },
-    );
-
-    Ok(serde_json::json!({ KEY_FIELD: key }))
+    Ok(serde_json::to_value(KeyReply { key: &key })?)
 }
 
 /// Resolves a [`BodySource`] to raw text.
 fn read_body(source: &BodySource, key: &str, summary: &str) -> anyhow::Result<String> {
     match source {
-        BodySource::File(path) => std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("failed to read --body-file {}: {e}", path.display())),
+        BodySource::File(path) => std::fs::read_to_string(path).map_err(|cause| {
+            CliError::BodyFile {
+                path: path.clone(),
+                cause,
+            }
+            .into()
+        }),
         BodySource::Inline(text) => Ok(text.clone()),
         BodySource::Stdin => {
             let mut text = String::new();
             std::io::stdin()
                 .read_to_string(&mut text)
-                .map_err(|e| anyhow::anyhow!("failed to read --stdin: {e}"))?;
+                .map_err(CliError::Stdin)?;
             Ok(text)
         }
         BodySource::Template => Ok(note::default_body(key, summary)),
@@ -197,7 +174,7 @@ pub fn list(store: &TicketStore, query: ListQuery, fmt: Format) -> anyhow::Resul
         archived,
         updated_since_ms: None,
     };
-    let mut tickets = store.list(&filter);
+    let mut tickets = store.list(&filter)?;
     if let Some(want) = &reason {
         tickets.retain(|t| t.autopilot.blocked_reason.as_deref() == Some(want.as_str()));
     }
@@ -216,7 +193,7 @@ pub fn list(store: &TicketStore, query: ListQuery, fmt: Format) -> anyhow::Resul
 /// A `[no-template]` flag is appended when `template` is unset.
 fn list_text_line(t: &Ticket) -> String {
     let flag = if t.template.is_none() {
-        NO_TEMPLATE_FLAG
+        " [no-template]"
     } else {
         ""
     };
@@ -234,7 +211,7 @@ fn list_text_line(t: &Ticket) -> String {
 /// Shows one ticket: frontmatter and body, rendered in `fmt`.
 pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<String> {
     let (ticket, body, extra) = store.get(key)?;
-    let purged = store.detail_purged(key);
+    let purged = store.detail_purged(key)?;
     if purged && matches!(fmt, Format::Text) {
         return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
@@ -242,21 +219,23 @@ pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<Strin
     if purged {
         ticket_json[DETAIL_PURGED_FIELD] = serde_json::Value::Bool(true);
     }
+    if matches!(fmt, Format::Text) {
+        return Ok(note::render(&ticket, &body, &extra));
+    }
+    let reply = serde_json::to_value(ShowReply {
+        ticket: ticket_json,
+        body,
+    })?;
     Ok(match fmt {
-        Format::Text => note::render(&ticket, &body, &extra),
-        Format::JsonPretty => serde_json::to_string_pretty(
-            &serde_json::json!({ TICKET_FIELD: ticket_json, BODY_FIELD: body }),
-        )?,
-        Format::JsonCompact | Format::Ndjson => {
-            serde_json::json!({ TICKET_FIELD: ticket_json, BODY_FIELD: body }).to_string()
-        }
+        Format::JsonPretty => serde_json::to_string_pretty(&reply)?,
+        _ => reply.to_string(),
     })
 }
 
 /// Returns a ticket's body exactly as stored: no frontmatter, no heading.
 pub fn render(store: &TicketStore, key: &str) -> anyhow::Result<String> {
     let (_ticket, body, _extra) = store.get(key)?;
-    if store.detail_purged(key) {
+    if store.detail_purged(key)? {
         return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
     Ok(body)
@@ -279,14 +258,13 @@ pub fn edit(
         epic,
         body: new_body,
     } = changes;
-    if let Some(new_service) = service.as_deref() {
-        route_ticket(store, key, new_service, template.as_deref())?;
-    }
-
     let body_text = match &new_body {
         Some(BodySource::Template) | None => None,
         Some(source) => Some(read_body(source, key, "")?),
     };
+    if let Some(new_service) = service.as_deref() {
+        route_ticket(store, key, new_service, template.as_deref())?;
+    }
     store.update(key, |ticket, body, _| {
         if let Some(p) = priority {
             ticket.priority = p;
@@ -317,7 +295,7 @@ pub fn edit(
         }
         Ok(())
     })?;
-    Ok(serde_json::json!({ KEY_FIELD: key }))
+    Ok(serde_json::to_value(KeyReply { key })?)
 }
 
 /// Shared by `route` and `edit`: check the service and move the ticket.
@@ -357,13 +335,13 @@ fn route_mode(
 ) -> anyhow::Result<RouteMode> {
     if from_unrouted {
         if key.is_some() || service.is_some() {
-            anyhow::bail!(FROM_UNROUTED_CONFLICT);
+            return Err(CliError::RouteFlagsExclusive.into());
         }
         return Ok(RouteMode::FromUnrouted);
     }
     match (key, service) {
         (Some(key), Some(service)) => Ok(RouteMode::One { key, service }),
-        _ => anyhow::bail!(ROUTE_ARGS_REQUIRED),
+        _ => Err(CliError::RouteFlagsMissing.into()),
     }
 }
 
@@ -379,7 +357,7 @@ pub fn route(
     match route_mode(key, service, from_unrouted)? {
         RouteMode::One { key, service } => {
             route_ticket(store, &key, &service, template.as_deref())?;
-            Ok(serde_json::json!({ KEY_FIELD: key }))
+            Ok(serde_json::to_value(KeyReply { key: &key })?)
         }
         RouteMode::FromUnrouted => route_from_unrouted(store),
     }
@@ -391,7 +369,7 @@ fn route_from_unrouted(store: &TicketStore) -> anyhow::Result<serde_json::Value>
     let tickets = store.list(&ListFilter {
         service: Some(UNROUTED_SERVICE.to_string()),
         ..ListFilter::default()
-    });
+    })?;
 
     let mut routed_keys: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
@@ -428,12 +406,12 @@ fn route_from_unrouted(store: &TicketStore) -> anyhow::Result<serde_json::Value>
         }
     }
 
-    Ok(serde_json::json!({
-        ROUTED_FIELD: routed_keys.len(),
-        LEFT_FIELD: left,
-        KEYS_FIELD: routed_keys,
-        ERRORS_FIELD: errors,
-    }))
+    Ok(serde_json::to_value(RouteBatchReply {
+        routed: routed_keys.len(),
+        left,
+        keys: routed_keys,
+        errors,
+    })?)
 }
 
 /// Move one `unrouted/` ticket to `route.service`, set `track` and clear the blocked reason.
@@ -443,28 +421,28 @@ fn apply_unrouted_route(
     key: &str,
     route: &routing::Route,
 ) -> anyhow::Result<()> {
+    let check = |from: Status| match from {
+        Status::Todo => Ok(()),
+        _ => model::guard(from, Status::Todo, Actor::Cli, false),
+    };
+    check(store.get(key)?.0.status)?;
     route_ticket(store, key, &route.service, route.template.as_deref())?;
 
     let from = store.update(key, |ticket, _, _| {
         let from = ticket.status;
-        model::guard(from, Status::Todo, Actor::Cli, false)?;
+        check(from)?;
         ticket.track = route.track;
         ticket.autopilot.blocked_reason = None;
         ticket.status = Status::Todo;
         Ok(from)
     })?;
 
+    if from == Status::Todo {
+        return Ok(());
+    }
     ledger::append(
         store.vault_root(),
-        &Event {
-            ts: Utc::now(),
-            key: key.to_string(),
-            from: Some(from),
-            to: Status::Todo,
-            actor: Actor::Cli,
-            reason: None,
-            session_id: None,
-        },
+        &Event::new(key, Some(from), Status::Todo, Actor::Cli),
     );
 
     Ok(())
@@ -478,7 +456,7 @@ pub fn status(
     reason: Option<String>,
     force: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    transition(store, key, to, reason, Actor::Human, force)
+    human_transition(store, key, to, reason, force)
 }
 
 /// `cancel` is `status <KEY> cancelled` as a human, and always forces the transition.
@@ -489,51 +467,23 @@ pub fn cancel(
     reason: Option<String>,
 ) -> anyhow::Result<serde_json::Value> {
     let reason = reason.unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
-    transition(
-        store,
-        key,
-        Status::Cancelled,
-        Some(reason),
-        Actor::Human,
-        true,
-    )
+    human_transition(store, key, Status::Cancelled, Some(reason), true)
 }
 
-/// Guard, apply and journal one status transition.
-/// A refusal leaves the ticket and the journal untouched.
-fn transition(
+/// One human transition, reported as `{key, from, to}`.
+fn human_transition(
     store: &TicketStore,
     key: &str,
     to: Status,
     reason: Option<String>,
-    actor: Actor,
     force: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    let from = store.update(key, |ticket, _, _| {
-        let from = ticket.status;
-        model::guard(from, to, actor, force)?;
-        ticket.status = to;
-        Ok(from)
-    })?;
-
-    ledger::append(
-        store.vault_root(),
-        &Event {
-            ts: Utc::now(),
-            key: key.to_string(),
-            from: Some(from),
-            to,
-            actor,
-            reason,
-            session_id: None,
-        },
-    );
-
-    Ok(serde_json::json!({
-        KEY_FIELD: key,
-        FROM_FIELD: from.as_str(),
-        TO_FIELD: to.as_str(),
-    }))
+    let from = transition(store, key, to, reason, Actor::Human, force)?;
+    Ok(serde_json::to_value(TransitionReply {
+        key,
+        from: from.as_str(),
+        to: to.as_str(),
+    })?)
 }
 
 /// Reads the transition journal, most recent last, rendered in `fmt`.
@@ -557,7 +507,7 @@ pub fn log(
 
 /// One `log --format text` line.
 fn log_text_line(e: &Event) -> String {
-    let from = e.from.map(Status::as_str).unwrap_or(NO_PREVIOUS_STATUS);
+    let from = e.from.map(Status::as_str).unwrap_or("-");
     let reason = e
         .reason
         .as_deref()
@@ -565,7 +515,7 @@ fn log_text_line(e: &Event) -> String {
         .unwrap_or_default();
     format!(
         "{} {} {} -> {} ({}){}",
-        e.ts.to_rfc3339(),
+        aidp_util::time::iso_millis(e.ts),
         e.key,
         from,
         e.to.as_str(),
@@ -577,13 +527,16 @@ fn log_text_line(e: &Event) -> String {
 /// Archives the finished tickets older than `local.archive_after_days`. Returns `{archived}`.
 pub fn archive(store: &TicketStore) -> anyhow::Result<serde_json::Value> {
     let archived = store.archive_sweep()?;
-    Ok(serde_json::json!({ ARCHIVED_FIELD: archived }))
+    Ok(serde_json::to_value(ArchiveReply { archived })?)
 }
 
 /// Lists, and with `retry` inserts, the legacy notes whose key the database lacks; never updates a ticket.
 pub fn import_notes(store: &TicketStore, retry: bool) -> anyhow::Result<serde_json::Value> {
     let outcome = crate::note_sync::sync(store.database(), store.vault_root(), retry)?;
-    Ok(serde_json::json!({ APPLIED_FIELD: retry, SYNC_FIELD: outcome }))
+    Ok(serde_json::to_value(ImportNotesReply {
+        applied: retry,
+        notes: outcome,
+    })?)
 }
 
 /// The local, no-daemon preview of [`plan::plan`], rendered in `fmt`, with no running sessions.
@@ -597,23 +550,23 @@ pub fn plan(
         status: vec![Status::Todo, Status::Queued],
         ..ListFilter::default()
     };
-    let candidates = store.list(&filter);
+    let candidates = store.list(&filter)?;
 
     let (catalog, warnings) = template_catalog(skill_root);
 
-    let statuses = store.statuses_of(&crate::links::blocker_keys(&candidates));
-    let dispatch_plan = plan::plan_with_lanes(
-        &candidates,
-        &[],
-        &plan::Verdict::unconstrained(),
-        &catalog,
-        &store.config().dispatcher,
-        &std::collections::HashMap::new(),
-        &plan::LaneLoad {
+    let statuses = store.statuses_of(&crate::links::blocker_keys(&candidates))?;
+    let dispatch_plan = plan::plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &plan::BudgetGate::unconstrained(),
+        templates: &catalog,
+        cfg: &store.config().dispatcher,
+        worktree_holders: None,
+        lanes: Some(&plan::LaneLoad {
             statuses,
             ..plan::LaneLoad::default()
-        },
-    );
+        }),
+    });
 
     let text = match fmt {
         Format::JsonCompact | Format::Ndjson => serde_json::to_string(&dispatch_plan)?,
@@ -629,17 +582,23 @@ fn template_catalog(skill_root: Option<&Path>) -> (plan::TemplateCatalog, Vec<St
         Some(root) if root.is_dir() => (plan::TemplateCatalog::from_skill_root(root), Vec::new()),
         Some(root) => (
             plan::TemplateCatalog::empty(),
-            vec![
-                crate::models::constants::cli::skill_root_unreadable_warning(
-                    &root.display().to_string(),
-                ),
-            ],
+            vec![skill_root_unreadable_warning(&root.display().to_string())],
         ),
         None => (
             plan::TemplateCatalog::empty(),
-            vec![crate::models::constants::cli::SKILL_ROOT_UNSET_WARNING.to_string()],
+            vec![format!(
+                "aidp ticket plan: {SKILL_ROOT_ENV} is not set; using an empty template catalog"
+            )],
         ),
     }
+}
+
+/// The stderr warning for an unreadable skill root.
+fn skill_root_unreadable_warning(root: &str) -> String {
+    format!(
+        "aidp ticket plan: {SKILL_ROOT_ENV} ({root}) is not a readable directory; \
+         using an empty template catalog"
+    )
 }
 
 /// The `plan --format text` lines: launches first, then skipped tickets.
@@ -669,10 +628,7 @@ fn demand_text(d: &plan::Demand) -> String {
 }
 
 fn split_csv(s: &str) -> Vec<String> {
-    s.split(CSV_SEPARATOR)
-        .map(|x| x.trim().to_string())
-        .filter(|x| !x.is_empty())
-        .collect()
+    aidp_util::text::comma_list(s).map(str::to_string).collect()
 }
 
 #[cfg(test)]

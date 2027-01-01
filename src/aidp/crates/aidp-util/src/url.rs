@@ -1,10 +1,24 @@
-//! Percent-decoding. `+` is a space in a query, a plain `+` in a path.
+//! Percent-encoding and decoding. When decoding, `+` is a space in a query, a plain `+` in a path.
 
 const PERCENT: u8 = b'%';
 const PLUS: u8 = b'+';
 const SPACE: u8 = b' ';
 const HEX_RADIX: u32 = 16;
 const ESCAPE_LEN: usize = 3;
+
+/// Percent-encodes `text` for one URL path segment.
+pub fn encode_segment(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
 
 /// The byte the `%XX` escape at `index` stands for, read as raw bytes and never by slicing the text.
 fn escaped_byte(bytes: &[u8], index: usize) -> Option<u8> {

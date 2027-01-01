@@ -1,5 +1,3 @@
-/// `meta` row recording the vault the database serves.
-pub const META_VAULT_ROOT: &str = aidp_state::models::constants::plain_path::META_VAULT_ROOT;
 /// `meta` row set once the `TODO/` tree was imported.
 pub const META_TICKETS_IMPORTED: &str = "tickets_imported";
 /// `meta` row holding the JSON report of the import.
@@ -17,10 +15,6 @@ pub const META_TICKET_CEILINGS: &str = "tickets.ticket_ceilings";
 /// `meta` row holding the report of the last GitHub sync.
 pub const META_GITHUB_SYNC: &str = "tickets.github_sync";
 
-/// Hand-edited settings file, in the state directory.
-pub const CONFIG_FILE: &str = "config.yaml";
-/// Hand-edited routing file, in the state directory.
-pub const ROUTING_FILE: &str = "routing.yaml";
 /// Largest `config.yaml` whose content is hashed to catch an edit that keeps the stamp.
 pub const CONFIG_HASH_MAX_BYTES: u64 = 64 * 1024;
 /// Separator of a setting path such as `gateway.max_live_sessions`.

@@ -1,4 +1,7 @@
 use super::*;
+use crate::models::pipeline::InputSpec;
+use crate::models::pipeline::Settings;
+use crate::models::pipeline::SkillsBy;
 
 const DEFAULT_PIPELINE_KIND: &str = "pipeline";
 
@@ -244,6 +247,8 @@ fn new_stage_keys_survive_a_serde_round_trip() {
 
 mod validate_inputs {
     use super::*;
+    use crate::models::pipeline::InputSpec;
+    use crate::models::pipeline::Settings;
 
     fn pipe_with_inputs(inputs: BTreeMap<String, InputSpec>) -> Pipeline {
         Pipeline {
@@ -470,4 +475,32 @@ mod validate_inputs {
             "coercion is a filet for a missing value, never an override of an explicit one"
         );
     }
+}
+
+#[test]
+fn max_parallel_is_a_field_that_keeps_what_the_template_wrote() {
+    let settings: Settings = serde_yaml::from_str("max_parallel: 5").unwrap();
+    assert_eq!(settings.max_parallel(), Some(5));
+    assert!(!settings.extra.contains_key("max_parallel"));
+    assert_eq!(settings.value("max_parallel"), Some(5.into()));
+
+    let text: Settings = serde_yaml::from_str("max_parallel: many").unwrap();
+    assert_eq!(text.max_parallel(), None);
+    assert_eq!(
+        serde_yaml::to_value(&text).unwrap()["max_parallel"],
+        serde_yaml::Value::from("many")
+    );
+}
+
+#[test]
+fn an_undeclared_input_kind_is_written_back_as_the_template_wrote_it() {
+    let spec: InputSpec = serde_yaml::from_str("kind: duration").unwrap();
+    assert_ne!(
+        spec.kind,
+        crate::models::enums::input_kind::InputKind::String
+    );
+    assert_eq!(
+        serde_yaml::to_value(&spec).unwrap()["kind"],
+        serde_yaml::Value::from("duration")
+    );
 }

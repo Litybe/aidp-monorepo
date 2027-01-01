@@ -5,6 +5,7 @@
 use crate::github_issues::GhIssuePort;
 use crate::pr_writes::{run_gh, strings};
 use aidp_core::process_runner::ProcessRunner;
+use aidp_tickets::models::constants::github::CLOSING_KEYWORD_PREFIX;
 use aidp_tickets::models::enums::state_label::StateLabel;
 use aidp_tickets::models::github_port::GithubPort;
 use regex::Regex;
@@ -18,7 +19,7 @@ pub const NEED_FIX_LABEL: &str = "aidp:need-fix";
 
 /// Closing keywords followed by an issue number in a PR body.
 static CLOSING_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")
+    Regex::new(&format!(r"{CLOSING_KEYWORD_PREFIX}(\d+)"))
         .expect("closing reference pattern is valid")
 });
 
@@ -263,5 +264,5 @@ pub fn apply(runner: Arc<dyn ProcessRunner>, mut plan: MigrationPlan) -> Migrati
 }
 
 #[cfg(test)]
-#[path = "tests/units/github_labels_tests.rs"]
+#[path = "../tests/unit/github_labels_tests.rs"]
 mod tests;

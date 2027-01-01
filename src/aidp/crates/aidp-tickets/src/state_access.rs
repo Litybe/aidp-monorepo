@@ -6,19 +6,30 @@
 //! without a `TODO/` folder records no ticket marker either: once the folder was imported and
 //! archived the marker exists already, and a vault that never had one costs one `stat` per process.
 
-use crate::config;
 use crate::import;
-use crate::models::constants::sql::{COUNT_IMPORTED_NOTES, SELECT_META, UPSERT_META};
+use crate::models::constants::default_config::DEFAULT_CONFIG_YAML;
+use crate::models::constants::sql::COUNT_IMPORTED_NOTES;
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED,
-    META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
+    IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
+    META_TICKETS_IMPORTED,
 };
-use aidp_state::{import_state, StateDb};
+use crate::models::enums::ticket_error::TicketError;
+use aidp_state::meta::{meta_get, meta_set};
+use aidp_state::models::constants::plain_path::META_VAULT_ROOT;
+use aidp_state::{db::StateDb, import_state};
+use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
+use aidp_util::sync::lock;
 use anyhow::Context;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Names the read that failed, keeping its cause.
+pub(crate) fn read_failed(what: impl Into<String>) -> impl FnOnce(anyhow::Error) -> TicketError {
+    let what = what.into();
+    |source| TicketError::Read { what, source }
+}
 
 /// A database ready to serve one vault.
 #[derive(Clone)]
@@ -29,7 +40,7 @@ pub struct VaultState {
 
 /// Resolves the database bound to `vault_root` (or the process default) and prepares it.
 pub fn ready(vault_root: &Path) -> anyhow::Result<VaultState> {
-    let (database, binding_root) = aidp_state::resolve_for_vault(vault_root)?;
+    let (database, binding_root) = aidp_state::vault_binding::resolve_for_vault(vault_root)?;
     prepare(vault_root, &binding_root, database)
 }
 
@@ -43,9 +54,9 @@ pub fn prepare(
         .file_path()
         .and_then(Path::parent)
         .map(Path::to_path_buf);
-    let vault_root = aidp_state::plain_path(vault_root);
+    let vault_root = aidp_util::paths::plain_path(vault_root);
     let vault_root = vault_root.as_path();
-    let expected = aidp_state::plain_path_str(&binding_root.display().to_string());
+    let expected = aidp_util::paths::plain_path_str(&binding_root.display().to_string());
     let ready_key = format!("{}|{expected}", vault_root.display());
     if database.is_ready(&ready_key) {
         return finish(config_dir, database);
@@ -54,7 +65,7 @@ pub fn prepare(
     let recorded = database.read(|connection| Ok(meta_get(connection, META_VAULT_ROOT)?))?;
     if let Some(existing) = recorded
         .as_ref()
-        .filter(|existing| !aidp_state::same_path(existing, &expected))
+        .filter(|existing| !aidp_util::paths::same_path(existing, &expected))
     {
         anyhow::bail!(
             "the state database {} serves the vault {existing}, not {expected}: if the vault moved, run `aidp state rebind --vault {expected}`; otherwise pass --state-dir (or set AIDP_GATEWAY_DIR) to a directory of its own for this vault",
@@ -79,7 +90,7 @@ pub fn prepare(
     if needs_record || needs_import || needs_repair || needs_recovery {
         let outcome = database.write(|transaction| {
             if needs_record && meta_get(transaction, META_VAULT_ROOT)?.is_none() {
-                transaction.execute(UPSERT_META, [META_VAULT_ROOT, expected.as_str()])?;
+                meta_set(transaction, META_VAULT_ROOT, expected.as_str())?;
             }
             if needs_import && meta_get(transaction, META_TICKETS_IMPORTED)?.is_none() {
                 import::run(transaction, vault_root, config_dir.as_deref())?;
@@ -149,15 +160,15 @@ fn finish(config_dir: Option<PathBuf>, database: Arc<StateDb>) -> anyhow::Result
 static CONFIGURED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
-    let mut checked = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut checked = lock(&CONFIGURED);
     if checked.iter().any(|known| known == dir) {
         return Ok(());
     }
-    let file = dir.join(CONFIG_FILE);
+    let file = dir.join(CONFIG_YAML_FILE);
     let missing = matches!(std::fs::metadata(&file), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
     if missing {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        std::fs::write(&file, config::default_yaml())
+        std::fs::write(&file, DEFAULT_CONFIG_YAML)
             .with_context(|| format!("writing {}", file.display()))?;
     }
     checked.push(dir.to_path_buf());
@@ -166,7 +177,7 @@ fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
 
 /// `config.yaml` of the vault's state directory.
 pub fn config_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
-    state_dir(vault_root).map(|dir| dir.join(CONFIG_FILE))
+    state_dir(vault_root).map(|dir| dir.join(CONFIG_YAML_FILE))
 }
 
 /// `routing.yaml` of the vault's state directory.
@@ -178,7 +189,7 @@ pub fn routing_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
 /// the directory of the database bound to the vault, else the process default. The flag is true
 /// when a bound database gave the answer, false for the default fallback.
 pub fn state_dir_path(vault_root: &Path) -> anyhow::Result<(PathBuf, bool)> {
-    let bound: Vec<(Arc<StateDb>, PathBuf)> = aidp_state::vault_binding::bound_databases()
+    let bound: Vec<(Arc<StateDb>, PathBuf)> = aidp_state::db::bound_databases()
         .into_iter()
         .filter_map(|database| {
             let dir = database.file_path()?.parent()?.to_path_buf();
@@ -216,32 +227,45 @@ pub fn state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
         .context("this state database has no directory for config files")
 }
 
-/// Reads one `meta` row.
-pub fn meta_get(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
-    connection
-        .query_row(SELECT_META, [key], |row| row.get(0))
-        .optional()
+/// Loads the JSON document kept under `key`; absent or invalid yields `None`, an unreadable
+/// database is an error.
+pub fn load_document<T: DeserializeOwned>(
+    vault_root: &Path,
+    key: &str,
+) -> Result<Option<T>, TicketError> {
+    let text = ready(vault_root)
+        .and_then(|state| {
+            state
+                .database
+                .read(|connection| Ok(meta_get(connection, key)?))
+        })
+        .map_err(read_failed(format!("reading state document {key}")))?;
+    Ok(text.and_then(|text| {
+        serde_json::from_str(&text)
+            .map_err(|error| {
+                tracing::warn!("invalid state document {key}: {error}; using defaults");
+            })
+            .ok()
+    }))
 }
 
-/// Writes one `meta` row.
-pub fn meta_set(connection: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
-    connection.execute(UPSERT_META, [key, value]).map(|_| ())
-}
-
-/// Loads the JSON document kept under `key`; absent, unreadable or invalid yields `None`.
-pub fn load_document<T: DeserializeOwned>(vault_root: &Path, key: &str) -> Option<T> {
-    let state = ready(vault_root).ok()?;
-    let text = state
-        .database
-        .read(|connection| Ok(meta_get(connection, key)?))
-        .ok()??;
-    match serde_json::from_str(&text) {
-        Ok(document) => Some(document),
-        Err(error) => {
-            tracing::warn!("invalid state document {key}: {error}; using defaults");
-            None
-        }
-    }
+/// Changes the document of `key` in one write transaction; a stored one that does not read is left
+/// untouched and returned as an error.
+pub fn update_document<T: DeserializeOwned + Serialize + Default>(
+    vault_root: &Path,
+    key: &str,
+    change: impl FnOnce(&mut T),
+) -> anyhow::Result<()> {
+    ready(vault_root)?.database.write(|transaction| {
+        let mut document = match meta_get(transaction, key)? {
+            Some(text) => serde_json::from_str::<T>(&text)
+                .with_context(|| format!("invalid state document {key}"))?,
+            None => T::default(),
+        };
+        change(&mut document);
+        let text = serde_json::to_string_pretty(&document)?;
+        Ok(meta_set(transaction, key, &text)?)
+    })
 }
 
 /// Stores `document` as JSON under `key`.

@@ -1,7 +1,6 @@
 {
   "launch_tail": ["--disallowedTools", "AskUserQuestion"],
   "permissions": {
-    "policy": "allow",
     "deny": [
       "Bash(git push --force*)",
       "Bash(git push -f*)",

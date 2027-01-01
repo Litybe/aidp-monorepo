@@ -1,4 +1,5 @@
 use super::*;
+use crate::glossary::match_expression;
 
 #[test]
 fn splits_camel_snake_and_acronyms() {
@@ -63,4 +64,13 @@ fn a_long_query_keeps_its_first_line_identifiers_and_frequent_words() {
     for wanted in ["buste", "macaire", "playermotor", "dash"] {
         assert!(terms.iter().any(|term| term == wanted), "{wanted}");
     }
+}
+
+#[test]
+fn a_ligature_is_searched_both_folded_and_as_written() {
+    assert_eq!(fold("Cœur"), "coeur");
+    assert_eq!(
+        match_expression_with("cœur", None).as_deref(),
+        Some("(\"coeur\"* OR \"cœur\"*)")
+    );
 }

@@ -26,6 +26,7 @@ jobs:
     outputs:
       rust: ${{ github.event_name != 'pull_request' || steps.f.outputs.rust }}
       studio: ${{ github.event_name != 'pull_request' || steps.f.outputs.studio }}
+      duplicates: ${{ github.event_name != 'pull_request' || steps.f.outputs.duplicates }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -38,6 +39,9 @@ jobs:
             studio:
               - 'src/aidp-studio/**'
               - '.github/workflows/ci.yml'
+            duplicates:
+              - '.jscpd.json'
+              - '.jscpd.tests.json'
 
   # Dependabot does not regenerate aidp-workspace-hack. A push with GITHUB_TOKEN triggers no
   # workflow, so the Rust jobs test the SHA this job outputs.
@@ -125,10 +129,10 @@ jobs:
           git config --global user.email ci@example.invalid
       - run: cargo nextest run -P windows -p aidp-cli -p aidp-core -p aidp-gateway -p aidp-gateway-runs
 
-  # Copied blocks over the ceiling of .jscpd.json: reuse the shared piece instead of raising it.
+  # Copied blocks over the ceilings of .jscpd.json and .jscpd.tests.json (tests directories): reuse the shared piece instead of raising it.
   duplicates:
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.studio == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.studio == 'true' || needs.changes.outputs.duplicates == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -136,6 +140,7 @@ jobs:
         with:
           node-version: 22
       - run: npx --yes jscpd@4.0.5 src
+      - run: npx --yes jscpd@4.0.5 --config .jscpd.tests.json src
 
   studio:
     needs: changes
@@ -183,6 +188,7 @@ jobs:
         with:
           node-version: 22
       - run: npx --yes jscpd@4.0.5 src
+      - run: npx --yes jscpd@4.0.5 --config .jscpd.tests.json src
       - name: studio
         if: steps.f.outputs.studio == 'true'
         working-directory: src/aidp-studio

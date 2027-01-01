@@ -36,7 +36,7 @@ fn walk_dir(root: &Path) -> std::io::Result<Vec<String>> {
     Ok(files)
 }
 
-/// Test that running all 23 commands of the net (root + subcommands) writes nothing
+/// Test that running all commands of the net (root + subcommands) writes nothing
 /// into the fake home or vault directories.
 ///
 /// Rationale: `aidp vault init` writes `~/.aidp/config.json` unless `--no-config`,
@@ -53,9 +53,9 @@ fn no_write_into_fake_home() {
     assert!(output.status.success(), "root --help failed: {output:?}");
 
     // Run each subcommand with --help
-    for subcommand in common::SUBCOMMANDS {
+    for subcommand in aidp_cli::subcommand_names() {
         let mut cmd = common::aidp(&ws);
-        cmd.arg(subcommand).arg("--help");
+        cmd.arg(&subcommand).arg("--help");
         let output = cmd
             .output()
             .unwrap_or_else(|e| panic!("{subcommand} --help should run: {e}"));
@@ -108,7 +108,7 @@ fn home_dir_prefers_userprofile_over_home() {
     // Take the guard, setting BOTH HOME and USERPROFILE to distinct paths.
     // The guard serializes this test against home_dir_prefers_userprofile_over_home
     // to prevent interference. Keep the scope as short as possible.
-    let _guard = aidp_testkit::EnvGuard::with(&[
+    let _guard = aidp_testkit::env_guard::EnvGuard::with(&[
         ("HOME", Some(&home_path)),
         ("USERPROFILE", Some(&profile_path)),
     ]);
@@ -135,7 +135,7 @@ fn home_dir_prefers_userprofile_over_home() {
 fn poisoned_parent_env_changes_nothing() {
     let ws = common::workspace();
 
-    // Collect output from all 23 commands with a clean parent environment
+    // Collect output from all commands with a clean parent environment
     let clean_outputs = {
         let mut outputs = BTreeMap::new();
 
@@ -151,9 +151,9 @@ fn poisoned_parent_env_changes_nothing() {
         outputs.insert("root".to_string(), common::normalize_output(&stdout, &ws));
 
         // Each subcommand --help
-        for subcommand in common::SUBCOMMANDS {
+        for subcommand in aidp_cli::subcommand_names() {
             let mut cmd = common::aidp(&ws);
-            cmd.arg(subcommand).arg("--help");
+            cmd.arg(&subcommand).arg("--help");
             let output = cmd
                 .output()
                 .unwrap_or_else(|e| panic!("{} --help should run: {}", subcommand, e));
@@ -179,7 +179,7 @@ fn poisoned_parent_env_changes_nothing() {
     let poison_nowhere = ws.child("nowhere").to_string_lossy().to_string();
     let poison_prices = "C:/nowhere.json".to_string();
 
-    let _guard = aidp_testkit::EnvGuard::with(&[
+    let _guard = aidp_testkit::env_guard::EnvGuard::with(&[
         ("HOME", Some(&poison_home)),
         ("USERPROFILE", Some(&poison_profile)),
         ("AIDP_VAULT", Some(&poison_vault)),
@@ -193,7 +193,7 @@ fn poisoned_parent_env_changes_nothing() {
         ("AIDP_HOOK_TOKEN", Some("poison")),
     ]);
 
-    // Collect output from all 23 commands with poisoned parent environment
+    // Collect output from all commands with poisoned parent environment
     let poisoned_outputs = {
         let mut outputs = BTreeMap::new();
 
@@ -209,9 +209,9 @@ fn poisoned_parent_env_changes_nothing() {
         outputs.insert("root".to_string(), common::normalize_output(&stdout, &ws));
 
         // Each subcommand --help
-        for subcommand in common::SUBCOMMANDS {
+        for subcommand in aidp_cli::subcommand_names() {
             let mut cmd = common::aidp(&ws);
-            cmd.arg(subcommand).arg("--help");
+            cmd.arg(&subcommand).arg("--help");
             let output = cmd
                 .output()
                 .unwrap_or_else(|e| panic!("{} --help should run: {}", subcommand, e));
@@ -247,7 +247,7 @@ fn windows_doctor_resolves_cmd_only_aidp_on_path() {
     std::fs::create_dir_all(&bin_dir).unwrap();
     let shim = bin_dir.join("aidp.cmd");
     std::fs::write(&shim, b"@echo off\r\n").unwrap();
-    let expected = aidp_state::plain_path(&std::fs::canonicalize(&shim).unwrap());
+    let expected = aidp_util::paths::plain_path(&std::fs::canonicalize(&shim).unwrap());
 
     let mut cmd = common::aidp(&ws);
     cmd.env("PATH", bin_dir.as_os_str());

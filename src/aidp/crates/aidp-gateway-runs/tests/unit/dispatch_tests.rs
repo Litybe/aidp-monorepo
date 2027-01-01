@@ -264,3 +264,131 @@ fn a_clean_verdict_has_no_consequence() {
         );
     }
 }
+
+/// Each stage session gets what the run has not spent yet; a spent cap starts no session.
+#[test]
+fn a_stage_session_is_capped_to_what_the_run_cap_leaves() {
+    assert_eq!(remaining_budget(None, 4.0).unwrap(), None);
+    assert_eq!(remaining_budget(Some(5.0), 1.5).unwrap(), Some(3.5));
+    assert!(remaining_budget(Some(5.0), 5.0).is_err());
+}
+
+#[test]
+fn the_resume_note_is_added_once() {
+    let noted = with_resume_note("do the work");
+    assert!(noted.starts_with("do the work"));
+    assert!(noted.ends_with(RESUME_INSTRUCTION));
+    assert_eq!(with_resume_note(&noted), noted);
+}
+
+struct BudgetRecorder {
+    seen: Arc<std::sync::Mutex<Vec<Option<f64>>>>,
+}
+
+impl aidp_agents::AgentProvider for BudgetRecorder {
+    fn id(&self) -> &str {
+        "claude"
+    }
+
+    fn capabilities(&self) -> aidp_agents::Capabilities {
+        aidp_agents::Capabilities::default()
+    }
+
+    fn start(
+        &self,
+        spec: aidp_agents::models::agent_spec::AgentSpec,
+    ) -> Result<
+        aidp_agents::models::agent_handle::AgentHandle,
+        aidp_agents::models::enums::agent_error::AgentError,
+    > {
+        self.seen.lock().unwrap().push(spec.max_budget_usd);
+        Err(aidp_agents::models::enums::agent_error::AgentError::UnsupportedControl)
+    }
+}
+
+/// The session a stage launches carries what the cap of the run request leaves.
+#[test]
+fn a_dispatched_session_carries_the_rest_of_the_run_cap() {
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("native-budget");
+    let home = workspace.path().to_str().unwrap().to_string();
+    let _environment = aidp_testkit::env_guard::EnvGuard::with(&[
+        ("HOME", Some(home.as_str())),
+        ("USERPROFILE", Some(home.as_str())),
+        ("AIDP_VAULT", Some("off")),
+    ]);
+    let state_dir = workspace.child("state");
+    let project_dir = workspace.child("project");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let bus = Arc::new(aidp_gateway_base::bus::Bus::new());
+    let projects = Arc::new(aidp_gateway_sessions::projects::Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sessions = aidp_gateway_sessions::sessions::SessionManager::load_with_runner(
+        &state_dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    )
+    .with_provider("claude", Arc::new(BudgetRecorder { seen: seen.clone() }));
+    let deps = Arc::new(NativeDeps::new(
+        sessions,
+        projects,
+        bus,
+        Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+        Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
+        &state_dir,
+        None,
+    ));
+    let state = aidp_core::models::run_state::RunState {
+        run_id: RUN_ID.to_string(),
+        run_dir: workspace.child(RUN_DIR),
+        workspace_root: project_dir.clone(),
+        ..Default::default()
+    };
+    let request = aidp_gateway_base::models::native_run_start::StartNativeRun {
+        project_id: project.id,
+        no_vault: true,
+        max_budget_usd: Some(5.0),
+        ..Default::default()
+    };
+    let database = aidp_core::run::database_for(None, &project_dir).unwrap();
+    let store = RunStore::create_in(database, state, &request, project_dir.clone()).unwrap();
+    let dispatcher = Dispatcher::new(
+        deps,
+        Arc::new(store),
+        Arc::new(serde_yaml::from_str("version: 7\nid: demo\nstages: []\n").unwrap()),
+        Arc::default(),
+    );
+    let job = SessionJob {
+        stage: aidp_core::models::stage_spec::StageSpec {
+            name: STAGE_NAME.to_string(),
+            agent: aidp_core::models::enums::AgentRole::Executor,
+            agent_type: "executor".to_string(),
+            model: aidp_core::models::enums::ModelTier::Medium,
+            effort: None,
+            skills: Vec::new(),
+            needs: Vec::new(),
+            outputs: Vec::new(),
+            scope: None,
+            isolation: None,
+            gate: None,
+            when: None,
+            retries: 0,
+            soft_pause: false,
+            loop_linked: false,
+            reply_schema: aidp_core::models::enums::reply_schema_kind::ReplySchemaKind::Standard,
+            contracts: Vec::new(),
+        },
+        label: STAGE_NAME.to_string(),
+        prompt: "do the work".to_string(),
+        reply_dir: workspace.child(RUN_DIR),
+        declared_outputs: Vec::new(),
+        guard_scope: false,
+        workspace: None,
+    };
+
+    let launched = dispatcher.launch(&job, &job.prompt, PermissionMode::Default, None, Some(1.5));
+
+    assert_eq!(*seen.lock().unwrap(), [Some(3.5)], "{launched:?}");
+}

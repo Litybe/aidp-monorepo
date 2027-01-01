@@ -153,7 +153,7 @@ fn refuses_a_wrong_version_no_rule_and_a_second_document() {
     ));
     assert!(matches!(
         parse_policy(&format!("{STARTER}---\n{STARTER}")),
-        Err(PolicyError::Yaml(_))
+        Err(PolicyError::Yaml { .. })
     ));
 }
 
@@ -298,4 +298,16 @@ fn a_bad_reviewer_block_refuses_the_whole_policy_and_names_the_key() {
             .to_string();
         assert!(error.contains(expected), "{block}: {error}");
     }
+}
+
+#[test]
+fn a_yaml_error_keeps_its_place() {
+    assert!(matches!(
+        parse_policy("version: 1\nrules: b: c\n"),
+        Err(PolicyError::Yaml {
+            line: Some(2),
+            column: Some(9),
+            ..
+        })
+    ));
 }

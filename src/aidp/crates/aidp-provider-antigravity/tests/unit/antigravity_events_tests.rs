@@ -1,4 +1,4 @@
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 use aidp_provider_stdio::TurnTranslator;
 use serde_json::{json, Value};
 
@@ -254,7 +254,7 @@ fn text_steps_do_not_merge_and_blank_text_is_dropped() {
     }
     events.extend(translator.abort("stop"));
     assert_eq!(texts(&events), ["one\n", "two"]);
-    assert_eq!(translator.last_reply, "two");
+    assert_eq!(translator.reply.last_reply, "two");
 }
 
 /// A tool call is reported once per step, named from `tool_info` when the step has no name, and a

@@ -10,5 +10,3 @@ pub const CONTEXT_OUTPUT_KEYS: [&str; 7] = [
     "summary",
     "follow_ups",
 ];
-/// Context key naming the step the outputs come from.
-pub const CONTEXT_FROM_STEP: &str = "from_step";

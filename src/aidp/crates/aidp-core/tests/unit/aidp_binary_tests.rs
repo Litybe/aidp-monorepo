@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::time::Duration;
 
 const WORKSPACE_TAG: &str = "aidp-binary";
@@ -136,14 +136,6 @@ fn windows_verbatim_prefix_and_case_are_normalized() {
 }
 
 #[test]
-fn normalize_unifies_separators() {
-    assert_eq!(
-        normalize(Path::new(r"\\?\UNC\host\share\aidp")),
-        normalize(Path::new(r"\\host\share\aidp"))
-    );
-}
-
-#[test]
 fn to_json_exposes_the_camel_case_keys() {
     let mut stale = facts(OTHER_BINARY, RELEASE_BINARY);
     stale.resolved_modified = at(0);
@@ -163,8 +155,8 @@ fn to_json_exposes_the_camel_case_keys() {
         ]
     );
     assert_eq!(object["ok"], false);
-    assert_eq!(object["issues"], serde_json::json!([ISSUE_MISMATCH]));
-    assert_eq!(object["modifiedAt"], "1970-01-01T00:00:00+00:00");
+    assert_eq!(object["issues"], serde_json::json!(["mismatch"]));
+    assert_eq!(object["modifiedAt"], "1970-01-01T00:00:00.000Z");
     assert!(object["runningModifiedAt"].is_null());
 }
 
@@ -181,6 +173,19 @@ fn issue_slugs_are_stable() {
         AidpBinaryIssue::OlderThanSources.slug(),
         "older_than_sources"
     );
+}
+
+#[test]
+fn every_issue_is_serialized_as_its_slug() {
+    for issue in [
+        AidpBinaryIssue::Absent,
+        AidpBinaryIssue::TargetBuild,
+        AidpBinaryIssue::Mismatch,
+        AidpBinaryIssue::OlderThanRunning,
+        AidpBinaryIssue::OlderThanSources,
+    ] {
+        assert_eq!(serde_json::to_value(issue).unwrap(), issue.slug());
+    }
 }
 
 #[test]

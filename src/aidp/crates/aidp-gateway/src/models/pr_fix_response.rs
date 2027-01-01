@@ -1,4 +1,4 @@
-use crate::models::enums::workspace_kind::WorkspaceKind;
+use aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind;
 use serde::{Deserialize, Serialize};
 
 /// Reply of `POST /api/prs/fix`; `dropped_threads` were already resolved on GitHub.

@@ -1,4 +1,4 @@
-use aidp_memory::ModelStatus;
+use aidp_memory::models::model_status::ModelStatus;
 use serde::Serialize;
 
 /// What `aidp memory model status` prints when the daemon does not answer: the files and the vectors on disk.

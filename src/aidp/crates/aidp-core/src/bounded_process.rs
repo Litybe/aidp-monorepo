@@ -8,10 +8,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::models::constants::process_tree::{
-    BOUNDED_EXIT_POLL, DRAIN_GRACE, DRAIN_READ_BYTES, MAX_CAPTURED_BYTES,
+    BOUNDED_EXIT_POLL, DRAIN_GRACE, DRAIN_READ_BYTES, FIRST_EXIT_POLL, MAX_CAPTURED_BYTES,
 };
+use crate::models::process::ProcessSpec;
+use crate::models::process_timed_out::ProcessTimedOut;
 use crate::process_runner::{spawn_owned, SpawnedChild};
-use crate::sync::lock;
+use aidp_util::sync::lock;
 
 /// How a bounded child ended, and the last [`MAX_CAPTURED_BYTES`] of each piped stream.
 #[derive(Debug)]
@@ -51,7 +53,7 @@ fn keep_last(bytes: &mut Vec<u8>, count: usize) {
     bytes.drain(..excess);
 }
 
-fn drain(stream: Option<Box<dyn Read + Send>>) -> Option<Drain> {
+fn drain(stream: Option<Box<dyn Read + Send>>, keep: usize) -> Option<Drain> {
     let mut stream = stream?;
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let (sender, ended) = channel();
@@ -67,8 +69,8 @@ fn drain(stream: Option<Box<dyn Read + Send>>) -> Option<Drain> {
             };
             let mut collected = lock(&sink);
             collected.extend_from_slice(&chunk[..count]);
-            if collected.len() > 2 * MAX_CAPTURED_BYTES {
-                keep_last(&mut collected, MAX_CAPTURED_BYTES);
+            if collected.len() > keep.saturating_mul(2) {
+                keep_last(&mut collected, keep);
             }
         }
         let _ = sender.send(());
@@ -77,7 +79,7 @@ fn drain(stream: Option<Box<dyn Read + Send>>) -> Option<Drain> {
 }
 
 /// What was read, waiting until `deadline` for the stream to end: a surviving grandchild may hold it.
-fn collect(drain: Option<Drain>, deadline: Instant) -> Vec<u8> {
+fn collect(drain: Option<Drain>, deadline: Instant, keep: usize) -> Vec<u8> {
     let Some(drain) = drain else {
         return Vec::new();
     };
@@ -85,7 +87,7 @@ fn collect(drain: Option<Drain>, deadline: Instant) -> Vec<u8> {
         .ended
         .recv_timeout(deadline.saturating_duration_since(Instant::now()));
     let mut bytes = std::mem::take(&mut *lock(&drain.bytes));
-    keep_last(&mut bytes, MAX_CAPTURED_BYTES);
+    keep_last(&mut bytes, keep);
     bytes
 }
 
@@ -106,7 +108,9 @@ fn exit_within(child: &mut dyn SpawnedChild, limit: Duration) -> std::io::Result
         match child.try_wait() {
             Ok(Some(code)) => return Ok(Some(code)),
             Ok(None) if started.elapsed() >= limit => return stop(child).map(|()| None),
-            Ok(None) => thread::sleep(BOUNDED_EXIT_POLL),
+            Ok(None) => {
+                thread::sleep((started.elapsed() / 16).clamp(FIRST_EXIT_POLL, BOUNDED_EXIT_POLL))
+            }
             Err(error) => {
                 let _ = stop(child);
                 return Err(error);
@@ -121,14 +125,42 @@ pub fn finish_within(
     child: &mut dyn SpawnedChild,
     limit: Duration,
 ) -> std::io::Result<BoundedOutput> {
-    let (stdout, stderr) = (drain(child.take_stdout()), drain(child.take_stderr()));
+    finish_keeping(child, limit, MAX_CAPTURED_BYTES)
+}
+
+fn finish_keeping(
+    child: &mut dyn SpawnedChild,
+    limit: Duration,
+    keep: usize,
+) -> std::io::Result<BoundedOutput> {
+    let stdout = drain(child.take_stdout(), keep);
+    let stderr = drain(child.take_stderr(), keep);
     let code = exit_within(child, limit)?;
     let deadline = Instant::now() + DRAIN_GRACE;
     Ok(BoundedOutput {
         code,
-        stdout: collect(stdout, deadline),
-        stderr: collect(stderr, deadline),
+        stdout: collect(stdout, deadline, keep),
+        stderr: collect(stderr, deadline, keep),
     })
+}
+
+/// [`finish_within`] under `spec.timeout` with whole streams; past it, a [`ProcessTimedOut`] error.
+pub fn finish_whole(
+    child: &mut dyn SpawnedChild,
+    spec: &ProcessSpec,
+) -> std::io::Result<BoundedOutput> {
+    let limit = spec.timeout.unwrap_or(Duration::MAX);
+    let finished = finish_keeping(child, limit, usize::MAX)?;
+    if finished.timed_out() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            ProcessTimedOut {
+                program: spec.program.clone(),
+                limit,
+            },
+        ));
+    }
+    Ok(finished)
 }
 
 /// Runs `command` without a window or input, both outputs captured, for at most `limit`.
@@ -139,3 +171,7 @@ pub fn run_bounded(command: &mut Command, limit: Duration) -> std::io::Result<Bo
         .stderr(Stdio::piped());
     finish_within(&mut *spawn_owned(command)?, limit)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/bounded_process_tests.rs"]
+mod tests;

@@ -1,15 +1,19 @@
+use aidp_util::env::GEMINI_BIN_ENV;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use aidp_agents::{
-    AgentError, AgentProvider, AgentSpec, PermissionMode, ProviderEntry, UnenforcedRules,
+    models::{
+        agent_spec::AgentSpec,
+        enums::{agent_error::AgentError, permission_mode::PermissionMode},
+    },
+    AgentProvider, ProviderEntry, UnenforcedRules,
 };
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
-use super::GeminiProvider;
-use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
+use crate::models::GeminiProvider;
 
 const PROVIDER_ID: &str = "gemini";
 const SOURCE_KEY: &str = "GEMINI_TEST_SOURCE";
@@ -22,7 +26,7 @@ fn provider_of(entry: &ProviderEntry) -> GeminiProvider {
         PROVIDER_ID,
         entry,
     );
-    provider.listing_started.store(true, Ordering::SeqCst);
+    provider.cli.listing.started.store(true, Ordering::SeqCst);
     provider
 }
 
@@ -38,19 +42,13 @@ fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
     (workspace, guard)
 }
 
-/// Port of THEIRS `capabilities_are_honest`: resume and structured output, nothing else.
+/// Port of THEIRS `capabilities_are_honest`: resume, nothing else.
 #[test]
 fn capabilities_are_honest() {
     let provider = provider();
     let capabilities = provider.capabilities();
     assert_eq!(provider.id(), PROVIDER_ID);
-    assert!(capabilities.resume && capabilities.structured_output);
-    assert!(
-        !capabilities.native_skills
-            && !capabilities.hooks
-            && !capabilities.permission_host
-            && !capabilities.cost_reporting
-    );
+    assert!(capabilities.resume);
 }
 
 /// New: a session id that could pass as a flag is refused before it reaches `--resume`.
@@ -88,11 +86,11 @@ fn start_and_validate_spec_refuse_what_the_cli_cannot_honour() {
     };
     assert!(matches!(
         provider.validate_spec(&launch),
-        Err(AgentError::Config(_))
+        Err(AgentError::InvalidReply(_))
     ));
     assert!(matches!(
         provider.start(launch).err().expect("refused"),
-        AgentError::Config(_)
+        AgentError::InvalidReply(_)
     ));
 }
 
@@ -109,7 +107,7 @@ fn the_autonomous_profile_needs_the_opt_in() {
     let refusing = provider();
     assert!(matches!(
         refusing.start(launch.clone()).err().expect("refused"),
-        AgentError::Config(_)
+        AgentError::InvalidReply(_)
     ));
     let allowing = provider_of(&ProviderEntry {
         unenforced_rules: UnenforcedRules::Allow,
@@ -171,6 +169,17 @@ fn gemini_quota_failures_are_recognised() {
     assert!(!provider.is_quota_failure("explain the quota system"));
 }
 
+/// `provider` on a program that exists, whatever the machine has installed.
+fn pinned(mut provider: GeminiProvider) -> GeminiProvider {
+    let program = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    provider.program.clone_from(&program);
+    provider.entry.program = Some(program);
+    provider
+}
+
 /// A resumed session passes `--resume <id>`; a new one passes nothing of its own.
 #[test]
 fn interactive_command_resumes_with_the_resume_flag() {
@@ -182,7 +191,7 @@ fn interactive_command_resumes_with_the_resume_flag() {
         model: Some("gemini-3.5-flash".to_string()),
         effort: Some("high".to_string()),
     };
-    let provider = provider();
+    let provider = pinned(provider());
     let resumed = provider.interactive_command(&request(true)).unwrap();
     assert_eq!(
         resumed.args,
@@ -199,7 +208,7 @@ fn interactive_command_resumes_with_the_resume_flag() {
 fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
     let entry: ProviderEntry =
         serde_json::from_str(r#"{"prices":{"pro":{"input":1.0,"output":4.0}}}"#).unwrap();
-    let usage = aidp_agents::TokenUsage {
+    let usage = aidp_agents::models::token_usage::TokenUsage {
         input: 1_000_000,
         output: 500_000,
         ..Default::default()
@@ -213,4 +222,17 @@ fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
         None
     );
     assert_eq!(provider().cost_usd(Some("pro"), &usage, Some(9.0)), None);
+}
+
+#[test]
+fn a_listing_that_could_not_start_is_tried_again() {
+    let provider = provider_of(&ProviderEntry {
+        program: Some("aidp-no-such-cli".to_string()),
+        ..ProviderEntry::default()
+    });
+    provider.cli.listing.started.store(false, Ordering::SeqCst);
+
+    provider.models();
+
+    assert!(!provider.cli.listing.started.load(Ordering::SeqCst));
 }

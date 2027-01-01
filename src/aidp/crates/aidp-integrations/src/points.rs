@@ -2,16 +2,16 @@
 
 use crate::models::classified_line::ClassifiedLine;
 use crate::models::comment_point::CommentPoint;
+use aidp_util::text::CODE_FENCE;
 
-const FENCE: &str = "```";
-const HEADING_MARK: char = '#';
+const FENCES: [&str; 2] = [CODE_FENCE, "~~~"];
 const MIN_HEADING_LEVEL: usize = 2;
 const MAX_HEADING_LEVEL: usize = 4;
 const BULLET_MARKERS: [&str; 2] = ["- ", "* "];
 const ORDERED_SUFFIX: &str = ". ";
 
 fn heading_title(line: &str) -> Option<String> {
-    let level = line.chars().take_while(|c| *c == HEADING_MARK).count();
+    let level = line.chars().take_while(|c| *c == '#').count();
     if !(MIN_HEADING_LEVEL..=MAX_HEADING_LEVEL).contains(&level) {
         return None;
     }
@@ -28,14 +28,20 @@ fn is_item(line: &str) -> bool {
 }
 
 fn classify(markdown: &str) -> Vec<ClassifiedLine<'_>> {
-    let mut in_fence = false;
+    let mut open: Option<&str> = None;
     markdown
         .lines()
         .map(|text| {
-            let fence_line = text.trim_start().starts_with(FENCE);
-            let outside = !in_fence && !fence_line;
-            if fence_line {
-                in_fence = !in_fence;
+            let trimmed = text.trim_start();
+            let fence = FENCES
+                .iter()
+                .copied()
+                .find(|fence| trimmed.starts_with(fence));
+            let outside = open.is_none() && fence.is_none();
+            match open {
+                None => open = fence,
+                Some(opener) if trimmed.starts_with(opener) => open = None,
+                Some(_) => {}
             }
             ClassifiedLine {
                 text,

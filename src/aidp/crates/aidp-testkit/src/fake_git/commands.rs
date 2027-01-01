@@ -2,9 +2,22 @@
 
 use std::path::{Path, PathBuf};
 
+use aidp_core::models::constants::git::{
+    ABBREV_REF_FLAG, ADD, BINARY_FLAG, CACHED_FLAG, CAT_FILE, CHECKOUT, CHECK_FLAG,
+    CHECK_REF_FORMAT, CONFIG_FLAG, COUNT_FLAG, DELETE_FORCE_FLAG, DETACH_FLAG, DIFF, EXISTS_FLAG,
+    FETCH, FF_ONLY_FLAG, FORCE_FLAG, FOR_EACH_REF, GIT_DIR_FLAG, HARD_FLAG, HEAD_REF,
+    IS_INSIDE_WORK_TREE_FLAG, LIST, LOCAL_REF_PREFIX, LOG, LS_FILES, LS_REMOTE, MERGE, MERGE_BASE,
+    MESSAGE_FLAG, NAME_ONLY_FLAG, NAME_STATUS_FLAG, ORIGIN_REMOTE, PATH_SEPARATOR_ARG, PRUNE,
+    QUIET_FLAG, REVISION_PATH_SEPARATOR, REV_LIST, REV_PARSE, SHORT_FLAG, SHOW_REF,
+    SHOW_TOPLEVEL_FLAG, STATUS, SWITCH, SYMBOLIC_REF, UNTRACKED_ALL_FLAG, UPDATE_INDEX, UPDATE_REF,
+    USER_EMAIL_KEY, WORKTREE, WORKTREE_LINE_PREFIX,
+};
+use aidp_util::names::GIT_DIR;
+
 use super::merge;
 use super::state::{
-    ignored, key, matches_paths, scan, write_files, Context, Files, Head, Repo, State, Tree,
+    create_dirs, ignored, key, matches_paths, scan, write_disk, write_files, Context, Files, Head,
+    Repo, State, Tree,
 };
 use crate::models::constants::fake_git::*;
 
@@ -53,7 +66,7 @@ impl Call<'_> {
         let end = self
             .args
             .iter()
-            .position(|arg| *arg == PATH_ARGUMENT_SEPARATOR)
+            .position(|arg| *arg == PATH_SEPARATOR_ARG)
             .unwrap_or(self.args.len());
         self.args[1..end]
             .iter()
@@ -63,11 +76,7 @@ impl Call<'_> {
     }
 
     pub(super) fn paths(&self) -> Vec<String> {
-        match self
-            .args
-            .iter()
-            .position(|arg| *arg == PATH_ARGUMENT_SEPARATOR)
-        {
+        match self.args.iter().position(|arg| *arg == PATH_SEPARATOR_ARG) {
             Some(index) => self.args[index + 1..]
                 .iter()
                 .map(|path| path.to_string())
@@ -88,8 +97,8 @@ impl State {
         let mut rest: &[String] = arguments;
         while let Some(flag) = rest.first() {
             match (flag.as_str(), rest.get(1)) {
-                (FLAG_DIRECTORY, Some(path)) => directory = PathBuf::from(path),
-                (FLAG_CONFIG, Some(_)) => {}
+                (GIT_DIR_FLAG, Some(path)) => directory = PathBuf::from(path),
+                (CONFIG_FLAG, Some(_)) => {}
                 _ => break,
             }
             rest = &rest[2..];
@@ -102,13 +111,13 @@ impl State {
             args: rest.iter().map(String::as_str).collect(),
         };
         match command.as_str() {
-            CMD_CONFIG if call.args.last() == Some(&CONFIG_USER_EMAIL) => {
+            CMD_CONFIG if call.args.last() == Some(&USER_EMAIL_KEY) => {
                 ok(format!("{AUTHOR_EMAIL}\n"))
             }
-            CMD_CONFIG if call.args.get(1) == Some(&CONFIG_ADD) => self.config_add(&call),
-            CMD_CONFIG | CMD_MAINTENANCE => ok(""),
-            CMD_REMOTE => self.remote(&call),
-            CMD_CHECK_REF_FORMAT => check_ref_format(&call),
+            CMD_CONFIG if call.args.get(1) == Some(&"--add") => self.config_add(&call),
+            CMD_CONFIG | "maintenance" => ok(""),
+            "remote" => self.remote(&call),
+            CHECK_REF_FORMAT => check_ref_format(&call),
             other => match self.locate(&call.cwd) {
                 None => fail(EXIT_FATAL, NOT_A_REPOSITORY),
                 Some(context) => self.dispatch(other, &call, &context),
@@ -118,40 +127,40 @@ impl State {
 
     fn dispatch(&mut self, command: &str, call: &Call<'_>, context: &Context) -> Reply {
         match command {
-            CMD_REV_PARSE => self.rev_parse(call, context),
-            CMD_STATUS => self.status(call, context),
-            CMD_DIFF => self.diff(call, context),
-            CMD_CAT_FILE => self.cat_file(call, context),
-            CMD_LOG => self.log(call, context),
-            CMD_MERGE_BASE => self.merge_base_command(call, context),
-            CMD_REV_LIST => self.rev_list(call, context),
-            CMD_MERGE_TREE => self.merge_tree(call, context),
-            CMD_FETCH => self.fetch(call, context),
-            CMD_WORKTREE => self.worktree(call, context),
-            CMD_SHOW_REF => self.show_ref(call, context),
-            CMD_SYMBOLIC_REF => self.symbolic_ref(call, context),
-            CMD_BRANCH => self.branch(call, context),
-            CMD_RESET => self.reset(call, context),
-            CMD_CHECKOUT => self.checkout(call, context),
-            CMD_ADD => self.add(call, context),
-            CMD_REMOVE => self.remove_from_index(call, context),
-            CMD_LS_FILES => self.ls_files(call, context),
-            CMD_LS_TREE => self.ls_tree(call, context),
-            CMD_READ_TREE => self.read_tree(call, context),
-            CMD_WRITE_TREE => self.write_tree(context),
-            CMD_COMMIT_TREE => self.commit_tree(call, context),
-            CMD_UPDATE_REF => self.update_ref(call, context),
-            CMD_FOR_EACH_REF => self.for_each_ref(call, context),
-            CMD_RESTORE => self.restore(call, context),
-            CMD_COMMIT => self.commit(call, context),
-            CMD_MERGE => self.merge_command(call, context),
-            CMD_PULL => self.pull(call, context),
-            CMD_PUSH => self.push(call, context),
-            CMD_APPLY => self.apply(call, context),
+            REV_PARSE => self.rev_parse(call, context),
+            STATUS => self.status(call, context),
+            DIFF => self.diff(call, context),
+            CAT_FILE => self.cat_file(call, context),
+            LOG => self.log(call, context),
+            MERGE_BASE => self.merge_base_command(call, context),
+            REV_LIST => self.rev_list(call, context),
+            "merge-tree" => self.merge_tree(call, context),
+            FETCH => self.fetch(call, context),
+            WORKTREE => self.worktree(call, context),
+            SHOW_REF => self.show_ref(call, context),
+            SYMBOLIC_REF => self.symbolic_ref(call, context),
+            "branch" => self.branch(call, context),
+            "reset" => self.reset(call, context),
+            CHECKOUT => self.checkout(call, context),
+            ADD => self.add(call, context),
+            "rm" => self.remove_from_index(call, context),
+            LS_FILES => self.ls_files(call, context),
+            "ls-tree" => self.ls_tree(call, context),
+            "read-tree" => self.read_tree(call, context),
+            "write-tree" => self.write_tree(context),
+            "commit-tree" => self.commit_tree(call, context),
+            UPDATE_REF => self.update_ref(call, context),
+            FOR_EACH_REF => self.for_each_ref(call, context),
+            "restore" => self.restore(call, context),
+            "commit" => self.commit(call, context),
+            MERGE => self.merge_command(call, context),
+            "pull" => self.pull(call, context),
+            "push" => self.push(call, context),
+            "apply" => self.apply(call, context),
             CMD_SHOW => self.show(call, context),
-            CMD_SWITCH => self.switch(call, context),
-            CMD_LS_REMOTE => self.ls_remote(call, context),
-            CMD_UPDATE_INDEX => self.update_index(call, context),
+            SWITCH => self.switch(call, context),
+            LS_REMOTE => self.ls_remote(call, context),
+            UPDATE_INDEX => self.update_index(call, context),
             _ => fail(
                 EXIT_FATAL,
                 format!("{UNSUPPORTED}: {}", call.args.join(" ")),
@@ -180,7 +189,7 @@ impl State {
             .and_then(|path| self.trees.get(path))
             .map(|tree| &tree.head);
         if let Some(Head::Branch(branch)) = head {
-            let name = format!("{CONFIG_BRANCH_PREFIX}{branch}{CONFIG_MERGE_SUFFIX}");
+            let name = format!("branch.{branch}.merge");
             let heads = self.merge_heads.get(&(context.repo.clone(), name));
             if heads.is_some_and(|heads| heads.len() > 1) {
                 return fail(EXIT_FATAL, SEVERAL_MERGE_HEADS);
@@ -204,11 +213,11 @@ impl State {
             positional.get(2),
             repo,
         ) {
-            (Some(SUB_SET_URL | SUB_ADD), Some(name), Some(url), Some(repo)) => {
+            (Some("set-url" | ADD), Some(name), Some(url), Some(repo)) => {
                 repo.remotes.insert(name.to_string(), key(Path::new(url)));
                 ok("")
             }
-            (Some(SUB_GET_URL), Some(name), _, Some(repo)) => match repo.remotes.get(*name) {
+            (Some("get-url"), Some(name), _, Some(repo)) => match repo.remotes.get(*name) {
                 Some(url) => ok(format!("{}\n", url.display())),
                 None => fail(EXIT_FATAL, format!("{NO_SUCH_REMOTE}: {name}")),
             },
@@ -221,15 +230,15 @@ impl State {
 
     fn rev_parse(&self, call: &Call<'_>, context: &Context) -> Reply {
         let tree = context.tree.as_ref().and_then(|path| self.trees.get(path));
-        if call.has(FLAG_INSIDE_WORK_TREE) {
+        if call.has(IS_INSIDE_WORK_TREE_FLAG) {
             return if tree.is_some() {
                 ok("true\n")
             } else {
                 ok("false\n")
             };
         }
-        if call.has(FLAG_GIT_DIR) && call.has(FLAG_COMMON_DIR) {
-            let common = context.repo.join(GIT_MARKER);
+        if call.has("--git-dir") && call.has("--git-common-dir") {
+            let common = context.repo.join(GIT_DIR);
             let git_dir = match &context.tree {
                 Some(tree) if key(tree) != key(&context.repo) => {
                     let name = tree
@@ -241,27 +250,27 @@ impl State {
                 _ => common.clone(),
             };
             let mut out = format!("{}\n{}\n", git_dir.display(), common.display());
-            if call.has(FLAG_TOPLEVEL) {
+            if call.has(SHOW_TOPLEVEL_FLAG) {
                 if let Some(tree) = &context.tree {
                     out.push_str(&format!("{}\n", tree.display()));
                 }
             }
             return ok(out);
         }
-        if call.has(FLAG_TOPLEVEL) {
+        if call.has(SHOW_TOPLEVEL_FLAG) {
             return match &context.tree {
                 Some(path) => ok(format!("{}\n", path.display())),
                 None => fail(EXIT_FATAL, NOT_A_REPOSITORY),
             };
         }
-        if call.has(FLAG_ABBREV_REF) {
+        if call.has(ABBREV_REF_FLAG) {
             return match tree.map(|tree| &tree.head) {
                 Some(Head::Branch(name)) => ok(format!("{name}\n")),
-                Some(Head::Detached(_)) => ok(format!("{HEAD_NAME}\n")),
+                Some(Head::Detached(_)) => ok(format!("{HEAD_REF}\n")),
                 None => fail(EXIT_FATAL, NOT_A_REPOSITORY),
             };
         }
-        let quiet = call.has(FLAG_QUIET);
+        let quiet = call.has(QUIET_FLAG);
         let Some(spec) = call.positional().last().copied() else {
             return fail(EXIT_FATAL, UNSUPPORTED);
         };
@@ -276,9 +285,9 @@ impl State {
         let Some(tree) = &context.tree else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let all = call.has(FLAG_UNTRACKED_ALL) || call.has(FLAG_UNTRACKED_ALL_SHORT);
+        let all = call.has(FLAG_UNTRACKED_ALL) || call.has(UNTRACKED_ALL_FLAG);
         let mut entries = self.status_lines(tree, &call.paths(), all);
-        if call.has(FLAG_UNTRACKED_NONE) {
+        if call.has("-uno") {
             entries.retain(|entry| !entry.starts_with(STATUS_UNTRACKED));
         }
         if call.has(FLAG_NUL) {
@@ -311,7 +320,7 @@ impl State {
                 (committed.get(old) == tree.index.get(path)).then(|| (index, old.to_string()))
             });
             if let Some((index, old)) = source {
-                entries[position] = format!("{STATUS_RENAMED}{STATUS_CLEAN} {path}\0{old}");
+                entries[position] = format!("R{STATUS_CLEAN} {path}\0{old}");
                 entries[index].clear();
             }
         }
@@ -324,7 +333,7 @@ impl State {
         let resolve = |spec: &str| self.resolve(context, spec).map(|id| self.files_of(&id));
         let (left, right) = match (revisions.first(), revisions.get(1)) {
             (Some(first), Some(second)) => (resolve(first), resolve(second)),
-            (Some(first), None) if call.has(FLAG_CACHED) => {
+            (Some(first), None) if call.has(CACHED_FLAG) => {
                 let tree = context.tree.as_ref().and_then(|path| self.trees.get(path));
                 (resolve(first), tree.map(|tree| tree.index.clone()))
             }
@@ -337,7 +346,7 @@ impl State {
                 });
                 (resolve(first), disk)
             }
-            _ if call.has(FLAG_QUIET) => {
+            _ if call.has(QUIET_FLAG) || call.has(NAME_ONLY_FLAG) => {
                 let Some(path) = &context.tree else {
                     return fail(EXIT_FATAL, NOT_A_REPOSITORY);
                 };
@@ -349,13 +358,16 @@ impl State {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
         };
         let mut changed = State::paths_changed(&left, &right, &filters);
-        if call.has(FLAG_IGNORE_CR) {
+        if revisions.is_empty() && call.has(NAME_ONLY_FLAG) {
+            changed.retain(|path| left.contains_key(path));
+        }
+        if call.has("--ignore-cr-at-eol") {
             let text = |bytes: Option<&Vec<u8>>| {
                 bytes.map(|bytes| String::from_utf8_lossy(bytes).replace("\r\n", "\n"))
             };
             changed.retain(|path| text(left.get(path)) != text(right.get(path)));
         }
-        if call.has(FLAG_QUIET) {
+        if call.has(QUIET_FLAG) {
             let differs = if revisions.is_empty() {
                 changed.iter().any(|path| right.contains_key(path))
             } else {
@@ -367,13 +379,13 @@ impl State {
                 ok("")
             };
         }
-        if call.has(FLAG_BINARY) {
+        if call.has(BINARY_FLAG) {
             return ok(changed
                 .iter()
                 .map(|path| file_patch(path, left.get(path), right.get(path)))
                 .collect::<String>());
         }
-        if call.has(FLAG_NAME_ONLY) {
+        if call.has(NAME_ONLY_FLAG) {
             if call.has(FLAG_NUL) {
                 return ok(changed
                     .iter()
@@ -382,23 +394,33 @@ impl State {
             }
             return lines(changed);
         }
-        if call.has(FLAG_NAME_STATUS) {
-            return lines(changed.into_iter().map(|path| {
+        if call.has(NAME_STATUS_FLAG) {
+            let nul = call.has(FLAG_NUL);
+            let rows = changed.into_iter().map(|path| {
                 let code = match (left.contains_key(&path), right.contains_key(&path)) {
                     (false, _) => STATUS_ADDED,
                     (_, false) => STATUS_DELETED,
                     _ => STATUS_MODIFIED,
                 };
-                format!("{code}\t{path}")
-            }));
+                let separator = if nul { '\0' } else { '\t' };
+                format!("{code}{separator}{path}")
+            });
+            if nul {
+                return ok(rows.map(|row| format!("{row}\0")).collect::<String>());
+            }
+            return lines(rows);
         }
-        if call.has(FLAG_NUMSTAT) {
-            return lines(changed.into_iter().map(|path| {
+        if call.has("--numstat") {
+            let rows = changed.into_iter().map(|path| {
                 let (added, removed) = line_delta(left.get(&path), right.get(&path));
                 format!("{added}\t{removed}\t{path}")
-            }));
+            });
+            if call.has(FLAG_NUL) {
+                return ok(rows.map(|row| format!("{row}\0")).collect::<String>());
+            }
+            return lines(rows);
         }
-        if call.has(FLAG_STAT) {
+        if call.has("--stat") {
             return lines(changed.into_iter().map(|path| {
                 let (added, removed) = line_delta(left.get(&path), right.get(&path));
                 format!(
@@ -441,8 +463,8 @@ impl State {
         else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let others = call.has(FLAG_OTHERS) || call.has(FLAG_OTHERS_SHORT);
-        let cached = call.has(FLAG_CACHED) || !others;
+        let others = call.has("--others") || call.has("-o");
+        let cached = call.has(CACHED_FLAG) || !others;
         let filters = call.paths();
         let mut names = std::collections::BTreeSet::new();
         if cached {
@@ -459,16 +481,13 @@ impl State {
         ok(names
             .iter()
             .filter(|name| matches_paths(name, &filters))
-            .map(|name| {
-                match (
-                    call.has(FLAG_VERBOSE),
-                    self.skipped.contains(&root.join(name)),
-                ) {
+            .map(
+                |name| match (call.has("-v"), self.skipped.contains(&root.join(name))) {
                     (false, _) => format!("{name}{end}"),
                     (true, true) => format!("S {name}{end}"),
                     (true, false) => format!("H {name}{end}"),
-                }
-            })
+                },
+            )
             .collect::<String>())
     }
 
@@ -535,11 +554,11 @@ impl State {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
         };
         let parents = call
-            .after(FLAG_PARENT)
+            .after("-p")
             .and_then(|spec| self.resolve(context, spec))
             .into_iter()
             .collect();
-        let message = call.after(FLAG_MESSAGE).unwrap_or_default();
+        let message = call.after(MESSAGE_FLAG).unwrap_or_default();
         let files = self.files_of(&tree);
         ok(format!(
             "{}
@@ -578,7 +597,7 @@ impl State {
             .args
             .iter()
             .find_map(|arg| arg.strip_prefix(FORMAT_PREFIX))
-            .unwrap_or(DEFAULT_REF_FORMAT);
+            .unwrap_or("%(objectname) commit%09%(refname)");
         let patterns = call.positional();
         let Some(repo) = self.repos.get(&context.repo) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
@@ -600,7 +619,7 @@ impl State {
                         .and_then(|commit| commit.message.lines().next())
                         .unwrap_or_default();
                     let short = name
-                        .strip_prefix(HEADS_PREFIX)
+                        .strip_prefix(LOCAL_REF_PREFIX)
                         .or_else(|| name.strip_prefix(REMOTES_PREFIX))
                         .unwrap_or(name);
                     format
@@ -619,7 +638,7 @@ impl State {
         let source = call
             .args
             .iter()
-            .find_map(|arg| arg.strip_prefix(SOURCE_PREFIX))
+            .find_map(|arg| arg.strip_prefix("--source="))
             .and_then(|spec| self.resolve(context, spec));
         let (Some(id), Some(tree)) = (source, context.tree.clone()) else {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
@@ -633,8 +652,8 @@ impl State {
         let Some(spec) = call.positional().last().copied() else {
             return fail(EXIT_FATAL, UNSUPPORTED);
         };
-        if call.has(FLAG_EXISTS) && !spec.contains(REVISION_PATH_SEPARATOR) {
-            let revision = spec.strip_suffix(COMMIT_PEEL_SUFFIX).unwrap_or(spec);
+        if call.has(EXISTS_FLAG) && !spec.contains(REVISION_PATH_SEPARATOR) {
+            let revision = spec.strip_suffix("^{commit}").unwrap_or(spec);
             return match self.resolve(context, revision) {
                 Some(_) => ok(""),
                 None => fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}")),
@@ -642,8 +661,8 @@ impl State {
         }
         match self.blob(context, spec) {
             None => fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}")),
-            Some(bytes) if call.has(FLAG_SIZE) => ok(format!("{}\n", bytes.len())),
-            Some(_) if call.has(FLAG_EXISTS) => ok(""),
+            Some(bytes) if call.has("-s") => ok(format!("{}\n", bytes.len())),
+            Some(_) if call.has(EXISTS_FLAG) => ok(""),
             Some(bytes) => ok(String::from_utf8_lossy(&bytes).into_owned()),
         }
     }
@@ -657,7 +676,7 @@ impl State {
         let limit = call
             .args
             .iter()
-            .find_map(|arg| arg.strip_prefix(LIMIT_PREFIX))
+            .find_map(|arg| arg.strip_prefix("-n"))
             .and_then(|count| count.parse::<usize>().ok())
             .or_else(|| call.has("-1").then_some(1));
         let spec = call
@@ -665,8 +684,8 @@ impl State {
             .into_iter()
             .find(|arg| !arg.is_empty() && !arg.starts_with(EXCLUDE_PREFIX))
             .map(str::to_string)
-            .unwrap_or_else(|| HEAD_NAME.to_string());
-        let Some(mut ids) = self.range(&spec, context, call.has(FLAG_FIRST_PARENT)) else {
+            .unwrap_or_else(|| HEAD_REF.to_string());
+        let Some(mut ids) = self.range(&spec, context, call.has("--first-parent")) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}"));
         };
         for excluded in call
@@ -698,7 +717,7 @@ impl State {
         if call.has(FLAG_REVERSE) {
             ids.reverse();
         }
-        let name_only = call.has(FLAG_NAME_ONLY);
+        let name_only = call.has(NAME_ONLY_FLAG);
         lines(ids.into_iter().flat_map(|id| {
             let header = format
                 .replace("%H", &id)
@@ -714,10 +733,10 @@ impl State {
                 .replace("%cI", COMMIT_TIMESTAMP)
                 .replace("%ae", AUTHOR_EMAIL)
                 .replace("%ce", AUTHOR_EMAIL)
-                .replace("%cn", AUTHOR_NAME)
+                .replace("%cn", "t")
                 .replace("%x09", "\t")
                 .replace("%aI", COMMIT_TIMESTAMP)
-                .replace(FIELD_SEPARATOR_TOKEN, FIELD_SEPARATOR);
+                .replace("%x1f", "\u{1f}");
             let mut entry = vec![header];
             if name_only {
                 let commit = &self.commits[&id];
@@ -764,7 +783,7 @@ impl State {
         if call.has("--no-merges") {
             ids.retain(|id| self.commits[id].parents.len() < 2);
         }
-        if call.has(FLAG_COUNT) {
+        if call.has(COUNT_FLAG) {
             return ok(format!("{}\n", ids.len()));
         }
         if call.has(FLAG_REVERSE) {
@@ -805,7 +824,7 @@ impl State {
         let remote = positional
             .first()
             .copied()
-            .unwrap_or(DEFAULT_REMOTE)
+            .unwrap_or(ORIGIN_REMOTE)
             .to_string();
         let Some(source) = self
             .repos
@@ -818,7 +837,7 @@ impl State {
         let Some(remote_refs) = self.repos.get(&source).map(|repo| repo.refs.clone()) else {
             return fail(EXIT_FATAL, format!("{NO_SUCH_REMOTE}: {remote}"));
         };
-        let heads = |branch: &str| format!("{HEADS_PREFIX}{branch}");
+        let heads = |branch: &str| format!("{LOCAL_REF_PREFIX}{branch}");
         let wanted: Vec<String> = if positional.len() > 1 {
             positional[1..]
                 .iter()
@@ -827,7 +846,7 @@ impl State {
         } else {
             remote_refs
                 .keys()
-                .filter_map(|name| name.strip_prefix(HEADS_PREFIX))
+                .filter_map(|name| name.strip_prefix(LOCAL_REF_PREFIX))
                 .map(str::to_string)
                 .collect()
         };
@@ -835,7 +854,10 @@ impl State {
             .iter()
             .find(|branch| !remote_refs.contains_key(&heads(branch)))
         {
-            return fail(EXIT_FATAL, format!("{REMOTE_REF_MISSING} {missing}"));
+            return fail(
+                EXIT_FATAL,
+                format!("fatal: couldn't find remote ref {missing}"),
+            );
         }
         let Some(repo) = self.repos.get_mut(&context.repo) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
@@ -851,11 +873,11 @@ impl State {
     fn worktree(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let positional = call.positional();
         match positional.first().copied() {
-            Some(SUB_LIST) => self.worktree_list(context),
-            Some(SUB_ADD) => self.worktree_add(call, context),
-            Some(SUB_REMOVE) => self.worktree_remove(call, context),
-            Some(SUB_PRUNE) => {
-                self.trees.retain(|path, _| path.join(GIT_MARKER).exists());
+            Some(LIST) => self.worktree_list(context),
+            Some(ADD) => self.worktree_add(call, context),
+            Some("remove") => self.worktree_remove(call, context),
+            Some(PRUNE) => {
+                self.trees.retain(|path, _| path.join(GIT_DIR).exists());
                 ok("")
             }
             _ => fail(
@@ -874,13 +896,13 @@ impl State {
             .collect();
         entries.sort_by_key(|(path, _)| **path != context.repo);
         for (path, tree) in entries {
-            text.push_str(&format!("worktree {}\n", path.display()));
+            text.push_str(&format!("{WORKTREE_LINE_PREFIX}{}\n", path.display()));
             text.push_str(&format!(
                 "HEAD {}\n",
                 self.head_id(tree).unwrap_or_default()
             ));
             match &tree.head {
-                Head::Branch(name) => text.push_str(&format!("branch {HEADS_PREFIX}{name}\n")),
+                Head::Branch(name) => text.push_str(&format!("branch {LOCAL_REF_PREFIX}{name}\n")),
                 Head::Detached(_) => text.push_str("detached\n"),
             }
             text.push('\n');
@@ -902,10 +924,10 @@ impl State {
         let Some(path) = operands.first() else {
             return fail(EXIT_FATAL, UNSUPPORTED);
         };
-        let start = operands.get(1).copied().unwrap_or(HEAD_NAME);
-        let detach = call.has(FLAG_DETACH);
+        let start = operands.get(1).copied().unwrap_or(HEAD_REF);
+        let detach = call.has(DETACH_FLAG);
         let tracked = (new_branch.is_none() && !detach && self.resolve(context, start).is_none())
-            .then(|| self.resolve(context, &format!("{DEFAULT_REMOTE}/{start}")))
+            .then(|| self.resolve(context, &format!("{ORIGIN_REMOTE}/{start}")))
             .flatten();
         let new_branch = new_branch.or_else(|| tracked.is_some().then(|| start.to_string()));
         let Some(commit) = tracked.or_else(|| self.resolve(context, start)) else {
@@ -913,7 +935,7 @@ impl State {
         };
         let head = match &new_branch {
             Some(name) => {
-                let reference = format!("{HEADS_PREFIX}{name}");
+                let reference = format!("{LOCAL_REF_PREFIX}{name}");
                 let Some(repo) = self.repos.get_mut(&context.repo) else {
                     return fail(EXIT_FATAL, NOT_A_REPOSITORY);
                 };
@@ -932,12 +954,12 @@ impl State {
             None => Head::Detached(commit.clone()),
         };
         let target = Path::new(path);
-        let _ = std::fs::create_dir_all(target);
+        create_dirs(target);
         let files = self.files_of(&commit);
         write_files(target, &Files::new(), &files);
-        let _ = std::fs::write(
-            target.join(GIT_MARKER),
-            format!("{GITDIR_PREFIX}{}\n", context.repo.display()),
+        write_disk(
+            &target.join(GIT_DIR),
+            format!("gitdir: {}\n", context.repo.display()),
         );
         self.trees.insert(
             key(target),
@@ -962,9 +984,12 @@ impl State {
         if !known {
             return fail(EXIT_FATAL, format!("{NOT_A_REPOSITORY}: {path}"));
         }
-        let forced = call.has(FLAG_FORCE) || call.has(FLAG_FORCE_SHORT);
+        let forced = call.has(FORCE_FLAG) || call.has(FLAG_FORCE_SHORT);
         if !forced && !self.status_lines(&wanted, &[], false).is_empty() {
-            return fail(EXIT_FATAL, DIRTY_WORKTREE);
+            return fail(
+                EXIT_FATAL,
+                "fatal: contains modified or untracked files, use --force to delete it",
+            );
         }
         self.trees.remove(&wanted);
         let _ = std::fs::remove_dir_all(path);
@@ -997,7 +1022,7 @@ impl State {
                     .map(|branch| (remote, branch))
             });
         match target {
-            Some((remote, branch)) if call.has(FLAG_SHORT) => ok(format!("{remote}/{branch}\n")),
+            Some((remote, branch)) if call.has(SHORT_FLAG) => ok(format!("{remote}/{branch}\n")),
             Some((remote, branch)) => ok(format!("{REMOTES_PREFIX}{remote}/{branch}\n")),
             None => fail(EXIT_FAILED, ""),
         }
@@ -1005,9 +1030,9 @@ impl State {
 
     fn branch(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let positional = call.positional();
-        if call.has(FLAG_DELETE_FORCE) || call.has(FLAG_DELETE) {
+        if call.has(DELETE_FORCE_FLAG) || call.has(FLAG_DELETE) {
             let reference = format!(
-                "{HEADS_PREFIX}{}",
+                "{LOCAL_REF_PREFIX}{}",
                 positional.first().copied().unwrap_or_default()
             );
             let removed = self
@@ -1019,14 +1044,14 @@ impl State {
                 None => fail(EXIT_FAILED, format!("{UNKNOWN_REVISION} {reference}")),
             };
         }
-        if call.has(FLAG_SHOW_CURRENT) {
+        if call.has("--show-current") {
             let head = context.tree.as_ref().and_then(|path| self.trees.get(path));
             return lines(head.and_then(|tree| match &tree.head {
                 Head::Branch(name) => Some(name.clone()),
                 Head::Detached(_) => None,
             }));
         }
-        if call.has(FLAG_LIST) || positional.is_empty() {
+        if call.has("--list") || positional.is_empty() {
             let current = context
                 .tree
                 .as_ref()
@@ -1038,7 +1063,7 @@ impl State {
             let names = self.repos.get(&context.repo).map(|repo| {
                 repo.refs
                     .keys()
-                    .filter_map(|name| name.strip_prefix(HEADS_PREFIX))
+                    .filter_map(|name| name.strip_prefix(LOCAL_REF_PREFIX))
                     .filter(|name| positional.first().is_none_or(|wanted| wanted == name))
                     .map(|name| {
                         let marker = if current.as_deref() == Some(name) {
@@ -1053,18 +1078,18 @@ impl State {
             return lines(names.unwrap_or_default());
         }
         let name = positional[0];
-        let start = positional.get(1).copied().unwrap_or(HEAD_NAME);
+        let start = positional.get(1).copied().unwrap_or(HEAD_REF);
         let Some(commit) = self.resolve(context, start) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {start}"));
         };
-        let forced = call.has(FLAG_FORCE_SHORT) || call.has(FLAG_FORCE);
+        let forced = call.has(FLAG_FORCE_SHORT) || call.has(FORCE_FLAG);
         if forced && self.branch_held(&context.repo, name) {
             return fail(EXIT_FATAL, format!("{BRANCH_HELD}: {name}"));
         }
         let Some(repo) = self.repos.get_mut(&context.repo) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let reference = format!("{HEADS_PREFIX}{name}");
+        let reference = format!("{LOCAL_REF_PREFIX}{name}");
         if !forced && repo.refs.contains_key(&reference) {
             return fail(EXIT_FATAL, format!("{BRANCH_EXISTS}: {name}"));
         }
@@ -1073,7 +1098,7 @@ impl State {
     }
 
     fn has_branch(&self, repo: &Path, name: &str) -> bool {
-        let reference = format!("{HEADS_PREFIX}{name}");
+        let reference = format!("{LOCAL_REF_PREFIX}{name}");
         self.repos
             .get(repo)
             .is_some_and(|repo| repo.refs.contains_key(&reference))
@@ -1087,7 +1112,7 @@ impl State {
             Head::Branch(name) => {
                 if let Some(repo) = self.repos.get_mut(&tree.repo) {
                     repo.refs
-                        .insert(format!("{HEADS_PREFIX}{name}"), commit.to_string());
+                        .insert(format!("{LOCAL_REF_PREFIX}{name}"), commit.to_string());
                 }
             }
             Head::Detached(_) => tree.head = Head::Detached(commit.to_string()),
@@ -1110,13 +1135,13 @@ impl State {
         let Some(tree_path) = context.tree.clone() else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        if !call.has(FLAG_HARD) {
+        if !call.has(HARD_FLAG) {
             return fail(
                 EXIT_FATAL,
                 format!("{UNSUPPORTED}: {}", call.args.join(" ")),
             );
         }
-        let spec = call.positional().last().copied().unwrap_or(HEAD_NAME);
+        let spec = call.positional().last().copied().unwrap_or(HEAD_REF);
         let Some(commit) = self.resolve(context, spec) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}"));
         };
@@ -1164,26 +1189,24 @@ impl State {
             for (name, bytes) in files.iter().filter(|(name, _)| matches_paths(name, &paths)) {
                 let target = tree_path.join(name);
                 if let Some(parent) = target.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    create_dirs(parent);
                 }
-                let _ = std::fs::write(target, bytes);
+                write_disk(&target, bytes);
                 if let Some(tree) = self.trees.get_mut(&tree_path) {
                     tree.index.insert(name.clone(), bytes.clone());
                 }
             }
             return ok("");
         }
-        let created = call
-            .after(FLAG_BRANCH_CREATE)
-            .or_else(|| call.after(FLAG_BRANCH_RESET));
+        let created = call.after(FLAG_BRANCH_CREATE).or_else(|| call.after("-B"));
         if let Some(name) = created.map(str::to_string) {
-            let start = positional.get(1).copied().unwrap_or(HEAD_NAME);
+            let start = positional.get(1).copied().unwrap_or(HEAD_REF);
             let Some(commit) = self.resolve(context, start) else {
                 return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {start}"));
             };
             if let Some(repo) = self.repos.get_mut(&context.repo) {
                 repo.refs
-                    .insert(format!("{HEADS_PREFIX}{name}"), commit.clone());
+                    .insert(format!("{LOCAL_REF_PREFIX}{name}"), commit.clone());
             }
             let files = self.files_of(&commit);
             self.checkout_files(&tree_path, &files);
@@ -1192,9 +1215,9 @@ impl State {
             }
             return ok("");
         }
-        let detach = call.has(FLAG_DETACH);
+        let detach = call.has(DETACH_FLAG);
         let Some(target) = positional.first().copied() else {
-            let head = self.resolve(context, HEAD_NAME).filter(|_| detach);
+            let head = self.resolve(context, HEAD_REF).filter(|_| detach);
             return match (head, self.trees.get_mut(&tree_path)) {
                 (Some(commit), Some(tree)) => {
                     tree.head = Head::Detached(commit);
@@ -1206,10 +1229,10 @@ impl State {
         let Some(commit) = self.resolve(context, target) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {target}"));
         };
-        let is_branch = self
-            .repos
-            .get(&context.repo)
-            .is_some_and(|repo| repo.refs.contains_key(&format!("{HEADS_PREFIX}{target}")));
+        let is_branch = self.repos.get(&context.repo).is_some_and(|repo| {
+            repo.refs
+                .contains_key(&format!("{LOCAL_REF_PREFIX}{target}"))
+        });
         let files = self.files_of(&commit);
         self.checkout_files(&tree_path, &files);
         if let Some(tree) = self.trees.get_mut(&tree_path) {
@@ -1263,7 +1286,7 @@ impl State {
         let Some(tree_path) = context.tree.clone() else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let message = call.after(FLAG_MESSAGE).unwrap_or_default().to_string();
+        let message = call.after(MESSAGE_FLAG).unwrap_or_default().to_string();
         let Some(tree) = self.trees.get(&tree_path) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
@@ -1273,7 +1296,7 @@ impl State {
         if unchanged {
             return Reply {
                 code: EXIT_FAILED,
-                stdout: format!("{NOTHING_TO_COMMIT}\n"),
+                stdout: "nothing to commit, working tree clean\n".to_string(),
                 stderr: String::new(),
             };
         }
@@ -1287,9 +1310,9 @@ impl State {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
         if call.has("--abort") {
-            return fail(EXIT_FATAL, NO_MERGE_IN_PROGRESS);
+            return fail(EXIT_FATAL, "fatal: there is no merge to abort");
         }
-        let message = call.after(FLAG_MESSAGE).map(str::to_string);
+        let message = call.after(MESSAGE_FLAG).map(str::to_string);
         let target = call
             .positional()
             .into_iter()
@@ -1299,7 +1322,7 @@ impl State {
             return fail(EXIT_FATAL, UNSUPPORTED);
         };
         let (Some(ours), Some(theirs)) = (
-            self.resolve(context, HEAD_NAME),
+            self.resolve(context, HEAD_REF),
             self.resolve(context, target),
         ) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {target}"));
@@ -1307,9 +1330,9 @@ impl State {
         if self.ancestors(&ours).contains(&theirs) {
             return ok("Already up to date.\n");
         }
-        if call.has(FLAG_FF_ONLY) {
+        if call.has(FF_ONLY_FLAG) {
             if !self.ancestors(&theirs).contains(&ours) {
-                return fail(EXIT_FATAL, NOT_FAST_FORWARD);
+                return fail(EXIT_FATAL, "fatal: Not possible to fast-forward, aborting.");
             }
             let files = self.files_of(&theirs);
             self.checkout_files(&tree_path, &files);
@@ -1322,10 +1345,13 @@ impl State {
             .unwrap_or_default();
         let (merged, conflicts) =
             merge::three_way(&base, &self.files_of(&ours), &self.files_of(&theirs));
-        if !conflicts.is_empty() || call.has(FLAG_NO_COMMIT) {
+        if !conflicts.is_empty() || call.has("--no-commit") {
             return Reply {
                 code: EXIT_FAILED,
-                stdout: format!("{MERGE_CONFLICT}: {}\n", conflicts.join(", ")),
+                stdout: format!(
+                    "CONFLICT: automatic merge failed: {}\n",
+                    conflicts.join(", ")
+                ),
                 stderr: String::new(),
             };
         }
@@ -1341,19 +1367,19 @@ impl State {
         let remote = positional
             .first()
             .copied()
-            .unwrap_or(DEFAULT_REMOTE)
+            .unwrap_or(ORIGIN_REMOTE)
             .to_string();
-        let spec = positional.get(1).copied().unwrap_or(HEAD_NAME);
-        let forced = spec.starts_with('+') || call.has(FLAG_FORCE) || call.has(FLAG_FORCE_SHORT);
+        let spec = positional.get(1).copied().unwrap_or(HEAD_REF);
+        let forced = spec.starts_with('+') || call.has(FORCE_FLAG) || call.has(FLAG_FORCE_SHORT);
         let spec = spec.trim_start_matches('+');
         let (source, destination) = spec.split_once(':').unwrap_or((spec, spec));
-        let destination = if destination == HEAD_NAME {
+        let destination = if destination == HEAD_REF {
             source
         } else {
             destination
         };
         let destination = destination
-            .strip_prefix(HEADS_PREFIX)
+            .strip_prefix(LOCAL_REF_PREFIX)
             .unwrap_or(destination);
         let Some(commit) = self.resolve(context, source) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {source}"));
@@ -1366,7 +1392,7 @@ impl State {
         else {
             return fail(EXIT_FATAL, format!("{NO_SUCH_REMOTE}: {remote}"));
         };
-        let reference = format!("{HEADS_PREFIX}{destination}");
+        let reference = format!("{LOCAL_REF_PREFIX}{destination}");
         let existing = self
             .repos
             .get(&url)
@@ -1374,7 +1400,7 @@ impl State {
             .cloned();
         if let Some(old) = existing {
             if !forced && !self.ancestors(&commit).contains(&old) {
-                return fail(EXIT_FAILED, PUSH_REJECTED);
+                return fail(EXIT_FAILED, "! [rejected] non-fast-forward");
             }
         }
         if let Some(target) = self.repos.get_mut(&url) {
@@ -1394,7 +1420,7 @@ impl State {
         let Ok(text) = std::fs::read_to_string(file) else {
             return fail(EXIT_FATAL, format!("error: can't open patch '{file}'"));
         };
-        match merge::apply(&text, root, !call.has(FLAG_CHECK)) {
+        match merge::apply(&text, root, !call.has(CHECK_FLAG)) {
             Ok(()) => ok(""),
             Err(message) => fail(EXIT_FAILED, message),
         }
@@ -1425,23 +1451,23 @@ impl State {
 
     pub fn seed(&mut self, workspace: &Path, origin: Option<&Path>, branch: &str, files: &Files) {
         let id = self.make_commit(Vec::new(), "initial", files.clone());
-        let heads = format!("{HEADS_PREFIX}{branch}");
+        let heads = format!("{LOCAL_REF_PREFIX}{branch}");
         let mut repo = Repo::default();
         repo.refs.insert(heads.clone(), id.clone());
         let workspace_key = key(workspace);
         write_files(workspace, &Files::new(), files);
-        let _ = std::fs::create_dir_all(workspace.join(GIT_MARKER));
+        create_dirs(&workspace.join(GIT_DIR));
         if let Some(origin) = origin {
             let origin_key = key(origin);
-            let _ = std::fs::create_dir_all(origin);
+            create_dirs(origin);
             let mut bare = Repo::default();
             bare.refs.insert(heads, id.clone());
             self.repos.insert(origin_key.clone(), bare);
-            repo.remotes.insert(DEFAULT_REMOTE.to_string(), origin_key);
+            repo.remotes.insert(ORIGIN_REMOTE.to_string(), origin_key);
             repo.refs
-                .insert(format!("{REMOTES_PREFIX}{DEFAULT_REMOTE}/{branch}"), id);
+                .insert(format!("{REMOTES_PREFIX}{ORIGIN_REMOTE}/{branch}"), id);
             repo.remote_heads
-                .insert(DEFAULT_REMOTE.to_string(), branch.to_string());
+                .insert(ORIGIN_REMOTE.to_string(), branch.to_string());
         }
         self.repos.insert(workspace_key.clone(), repo);
         self.trees.insert(

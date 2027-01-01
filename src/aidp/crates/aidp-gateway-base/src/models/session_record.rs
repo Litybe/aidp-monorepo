@@ -1,10 +1,16 @@
-use super::{AgentTask, ContextUsage, Origin, PendingQuestion, TokenTotals, Workspace};
 use crate::models::constants::engine::ENGINE_PROMPT;
-use crate::models::enums::{OriginKind, SessionKind, SessionStatus};
+use crate::models::enums::{
+    origin_kind::OriginKind, session_kind::SessionKind, session_status::SessionStatus,
+};
+use crate::models::{
+    context_usage::ContextUsage, origin::Origin, pending_question::PendingQuestion,
+    token_totals::TokenTotals, workspace::Workspace,
+};
+use aidp_agents::AgentTask;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +137,20 @@ impl SessionRecord {
             .or_else(|| self.claude_session_id.clone())
     }
 
+    /// What names the session on screen: its title, first prompt, target or template, the first that
+    /// is not blank; a caller with none falls back to an id.
+    pub fn display_title<'a>(&'a self, first_prompt: Option<&'a str>) -> Option<&'a str> {
+        [
+            self.title.as_deref(),
+            first_prompt,
+            self.target.as_deref(),
+            self.template_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.trim().is_empty())
+    }
+
     /// The instant the session lists sort and group by; same rule as the `activity_at` column.
     pub fn activity_at(&self) -> &str {
         self.last_activity_at
@@ -141,9 +161,9 @@ impl SessionRecord {
 
     /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.
     pub fn use_plain_paths(&mut self) {
-        self.cwd = aidp_state::plain_path_str(&self.cwd);
+        self.cwd = aidp_util::paths::plain_path_str(&self.cwd);
         if let Some(workspace) = self.workspace.as_mut() {
-            workspace.path = aidp_state::plain_path(&workspace.path);
+            workspace.path = aidp_util::paths::plain_path(&workspace.path);
         }
     }
 

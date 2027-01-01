@@ -1,4 +1,4 @@
-use crate::models::enums::IssueCode;
+use crate::IssueCode;
 use serde::{Deserialize, Serialize};
 
 /// One validation finding. `message` is the human sentence.

@@ -1,6 +1,7 @@
 use aidp_api_types::UsageLevel;
 use serde::{Deserialize, Serialize};
 
+use super::enums::provider_runner::ProviderRunner;
 use super::quota_subscription::QuotaSubscription;
 
 /// One quota window of a provider, e.g. its five-hour limit.
@@ -61,7 +62,7 @@ impl QuotaReport {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderQuota {
     pub provider: String,
-    pub runner: String,
+    pub runner: ProviderRunner,
     #[serde(flatten)]
     pub report: QuotaReport,
     pub fetched_at: String,

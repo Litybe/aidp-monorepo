@@ -1,19 +1,21 @@
 //! Forced move of a ticket to any board column: the active flow is aborted, the status,
 //! phase and state label are written, and a flow restarts from the entry of that column.
 
-use crate::bus::Bus;
-use crate::flows::FlowEngine;
-use crate::models::constants::ticket_force::{
-    EVENT_TICKET_STATUS, FLOWS_UNAVAILABLE, FORCED_BLOCKED_REASON, FORCED_REASON_PREFIX,
-    FORCE_ACTOR, REASON_SEPARATOR, UNKNOWN_TARGET,
-};
-use crate::models::enums::{ApiStatus, ForceTarget};
-use crate::models::ticket_flow_request::TicketFlowRequest;
+use crate::models::enums::force_target::ForceTarget;
 use crate::models::ticket_transition_event::TicketTransitionEvent;
-use crate::models::{ApiRefusal, TicketForceReply, TicketForceRequest};
+use crate::models::{TicketForceReply, TicketForceRequest};
 use aidp_core::clock::{Clock, SystemClock};
-use aidp_tickets::ledger::{self, Event};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::api_refusal::ApiRefusal;
+use aidp_gateway_base::models::constants::ticket_force::{
+    EVENT_TICKET_STATUS, FORCED_BLOCKED_REASON, FORCED_REASON_PREFIX, FORCE_ACTOR,
+};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_tickets::ledger;
 use aidp_tickets::model::{Actor, Ticket};
+use aidp_tickets::models::event::Event;
 use aidp_tickets::store::TicketStore;
 use std::sync::Arc;
 
@@ -55,7 +57,8 @@ fn flow_to_restart(
     if !target.restarts_flow() {
         return Ok(None);
     }
-    let engine = flows.ok_or_else(|| refusal(ApiStatus::Config, FLOWS_UNAVAILABLE))?;
+    let engine =
+        flows.ok_or_else(|| refusal(ApiStatus::Config, "the flow engine is not running"))?;
     let candidates = route_flows(store, ticket, target);
     let names: Vec<&str> = candidates.iter().map(String::as_str).collect();
     engine
@@ -77,8 +80,20 @@ fn flow_to_restart(
 fn journal_reason(target: ForceTarget, reason: Option<&str>) -> String {
     let forced = format!("{FORCED_REASON_PREFIX}{}", target.as_str());
     match reason.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => format!("{forced}{REASON_SEPARATOR}{text}"),
+        Some(text) => format!("{forced} {text}"),
         None => forced,
+    }
+}
+
+/// Aborts the flow that still owns `key`, if any, its running session included; true when one was.
+pub(crate) fn abort_active_flow(
+    flows: Option<&Arc<FlowEngine>>,
+    key: &str,
+    actor: &str,
+) -> anyhow::Result<bool> {
+    match flows.filter(|engine| engine.has_active_run(key)) {
+        Some(engine) => engine.abort(key, actor).map(|_| true),
+        None => Ok(false),
     }
 }
 
@@ -92,13 +107,10 @@ pub fn force_ticket(
     request: &TicketForceRequest,
 ) -> anyhow::Result<TicketForceReply> {
     let target = ForceTarget::parse(&request.target)
-        .ok_or_else(|| refusal(ApiStatus::BadRequest, UNKNOWN_TARGET))?;
+        .ok_or_else(|| refusal(ApiStatus::BadRequest, ForceTarget::unknown_message()))?;
     let (ticket, _, _) = store.get(key)?;
     let flow = flow_to_restart(store, flows, &ticket, target)?;
-    let aborted = match flows.filter(|engine| engine.has_active_run(key)) {
-        Some(engine) => engine.abort(key, FORCE_ACTOR).map(|_| true)?,
-        None => false,
-    };
+    let aborted = abort_active_flow(flows, key, FORCE_ACTOR)?;
     let now = SystemClock.now_utc();
     let to = target.status();
     let (ticket, from) = store.update_with(key, |ticket, _, _| {
@@ -120,12 +132,7 @@ pub fn force_ticket(
         store.vault_root(),
         &Event {
             ts: now,
-            key: key.to_string(),
-            from: Some(from),
-            to,
-            actor: Actor::Human,
-            reason: Some(reason.clone()),
-            session_id: None,
+            ..Event::new(key, Some(from), to, Actor::Human).with_reason(reason.clone())
         },
     );
     let event = TicketTransitionEvent {
@@ -139,9 +146,12 @@ pub fn force_ticket(
     bus.emit(EVENT_TICKET_STATUS, serde_json::to_value(event)?);
     if ticket.github.is_some() {
         let port = aidp_integrations::github_issues::GhIssuePort::new();
-        if let Err(error) =
-            aidp_tickets::github_sync::label_ticket(store, &port, key, target.state_label())
-        {
+        if let Err(error) = aidp_tickets::github_sync::label_ticket(
+            store,
+            &port,
+            key,
+            target.state_label().suffix(),
+        ) {
             tracing::warn!(key, %error, "forced state label left for the next write-back");
         }
     }

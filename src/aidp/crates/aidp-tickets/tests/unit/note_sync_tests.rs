@@ -4,8 +4,10 @@ use crate::models::constants::sql::{MARK_ARCHIVED, SELECT_TICKET_REVISION, UPDAT
 use crate::models::constants::state_keys::{
     META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED,
 };
-use crate::store::{ListFilter, TicketStore};
-use aidp_testkit::TempWorkspace;
+use crate::models::list_filter::ListFilter;
+use crate::store::TicketStore;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::write_file::write_file;
 use std::fs;
 use std::sync::Arc;
 
@@ -14,18 +16,13 @@ const NOTE_B: &str = include_str!("../fixtures/legacy_todo/live_b.md");
 const BROKEN: &str = include_str!("../fixtures/legacy_todo/broken.md");
 const SERVICE: &str = "PixelHood";
 
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
 fn database(workspace: &TempWorkspace) -> Arc<StateDb> {
     Arc::new(StateDb::open_in(&workspace.path().join("state")).unwrap())
 }
 
 fn vault(workspace: &TempWorkspace) -> std::path::PathBuf {
     let vault = workspace.path().join("vault");
-    write(&vault.join("TODO").join(SERVICE).join("GH-378.md"), NOTE_A);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-378.md", NOTE_A);
     vault
 }
 
@@ -35,7 +32,7 @@ fn a_wrong_vault_path_records_nothing_and_a_later_real_vault_still_imports() {
     let database = database(&workspace);
     let missing = workspace.path().join("nowhere");
     let store = TicketStore::open_with(&missing, database.clone()).unwrap();
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
     for key in ["vault_root", "tickets_imported", "tickets_import_report"] {
         let found = database
             .read(|connection| Ok(meta_get(connection, key)?))
@@ -94,9 +91,9 @@ fn a_note_added_after_the_import_is_inserted_and_an_edited_one_is_a_conflict() {
     TicketStore::open_with(&vault, database.clone()).unwrap();
     assert!(sync(&database, &vault, false).unwrap().imported.is_empty());
 
-    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-389.md", NOTE_B);
     let edited = NOTE_A.replace("test en échec", "test edité à la main");
-    write(&vault.join("TODO").join(SERVICE).join("GH-378.md"), &edited);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-378.md", &edited);
 
     let planned = sync(&database, &vault, false).unwrap();
     assert_eq!(planned.imported.len(), 1);
@@ -130,7 +127,7 @@ fn a_database_edit_that_never_bumped_the_revision_is_not_overwritten_by_an_edite
         })
         .unwrap();
     let edited = NOTE_A.replace("test en échec", "test edité à la main");
-    write(&vault.join("TODO").join(SERVICE).join("GH-378.md"), &edited);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-378.md", &edited);
     let outcome = assert_same_answer(&database, &vault);
     assert_eq!(outcome.conflicts.len(), 1);
     assert_eq!(summary_of(&store, "GH-378"), "edited in the database");
@@ -165,7 +162,7 @@ fn a_note_reusing_the_key_of_a_ticket_the_application_created_never_overwrites_i
     ticket.summary = "created by the app".to_string();
     store.save(&mut ticket, &body, &extra).unwrap();
     let reused = NOTE_A.replace("key: GH-378", "key: LOC-50");
-    write(&vault.join("TODO").join(SERVICE).join("LOC-50.md"), &reused);
+    write_file(&vault.join("TODO").join(SERVICE), "LOC-50.md", &reused);
     let outcome = assert_same_answer(&database, &vault);
     assert_eq!(outcome.conflicts.len(), 1);
     assert_eq!(summary_of(&store, "LOC-50"), "created by the app");
@@ -177,12 +174,9 @@ fn a_key_present_live_and_archived_keeps_the_live_ticket_and_reports_the_other_n
     let database = database(&workspace);
     let vault = vault(&workspace);
     let stale = NOTE_A.replace("test en échec", "copie périmée");
-    write(
-        &vault
-            .join("TODO")
-            .join(SERVICE)
-            .join("archive")
-            .join("GH-378.md"),
+    write_file(
+        &vault.join("TODO").join(SERVICE).join("archive"),
+        "GH-378.md",
         &stale,
     );
     let store = TicketStore::open_with(&vault, database.clone()).unwrap();
@@ -216,13 +210,13 @@ fn a_note_that_failed_to_parse_is_kept_in_the_report_until_it_is_fixed() {
     let database = database(&workspace);
     let vault = vault(&workspace);
     let broken = vault.join("TODO").join(SERVICE).join("broken.md");
-    write(&broken, BROKEN);
+    write_file(&vault, &broken, BROKEN);
     TicketStore::open_with(&vault, database.clone()).unwrap();
     assert_eq!(unreadable_count(&database), 1);
     assert_eq!(sync(&database, &vault, true).unwrap().unreadable.len(), 1);
     assert_eq!(unreadable_count(&database), 1);
 
-    write(&broken, &NOTE_B.replace("GH-389", "GH-390"));
+    write_file(&vault, &broken, NOTE_B.replace("GH-389", "GH-390"));
     let outcome = sync(&database, &vault, true).unwrap();
     assert!(outcome.unreadable.is_empty());
     assert_eq!(outcome.imported.len(), 1);
@@ -235,7 +229,7 @@ const LEGACY_INSERT_TICKET: &str = "INSERT INTO tickets (key, service, status, s
 /// A state database of an earlier build: migrations 1 to 8 applied by hand, the notes imported
 /// with their hash recorded in the version 8 table (keyed by ticket key).
 fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::path::PathBuf {
-    let file = aidp_state::db_path(&workspace.path().join("state"));
+    let file = aidp_state::paths::db_path(&workspace.path().join("state"));
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let mut connection = rusqlite::Connection::open(&file).unwrap();
     for script in aidp_state::models::constants::schema::MIGRATIONS
@@ -248,7 +242,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
         .pragma_update(None, "user_version", LEGACY_SCHEMA_VERSION)
         .unwrap();
     let transaction = connection.transaction().unwrap();
-    for (path, archived) in legacy_notes(&vault.join("TODO")) {
+    for (path, archived) in legacy_notes(&vault.join("TODO")).0 {
         let (ticket, body, extra, text) = read_note(&path).unwrap();
         transaction
             .execute(
@@ -273,7 +267,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
         transaction
             .execute(
                 "INSERT INTO ticket_imported_notes (key, path, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, 1)",
-                rusqlite::params![ticket.key, path.display().to_string(), hash_text(&text), archived],
+                rusqlite::params![ticket.key, path.display().to_string(), sha256_hex(&text), archived],
             )
             .unwrap();
     }
@@ -285,7 +279,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
         (META_JOURNAL_REPAIRED, "2026-11-10T00:00:00Z"),
         ("vault_root", recorded_root.as_str()),
     ] {
-        transaction.execute(UPSERT_META, [key, value]).unwrap();
+        meta_set(&transaction, key, value).unwrap();
     }
     transaction.commit().unwrap();
     file
@@ -295,7 +289,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
 fn recorded_hashes_survive_the_migration_to_the_path_keyed_table() {
     let workspace = TempWorkspace::new("note-migrate-hashes");
     let vault = vault(&workspace);
-    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-389.md", NOTE_B);
     let file = legacy_database_with_hashes(&workspace, &vault);
     let database = Arc::new(StateDb::open(&file).unwrap());
     TicketStore::open_with(&vault, database.clone()).unwrap();
@@ -311,7 +305,7 @@ fn recorded_hashes_survive_the_migration_to_the_path_keyed_table() {
     assert_eq!(kept, 2);
     assert!(assert_same_answer(&database, &vault).conflicts.is_empty());
     let edited = NOTE_A.replace("test en échec", "test edité à la main");
-    write(&vault.join("TODO").join(SERVICE).join("GH-378.md"), &edited);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-378.md", &edited);
     assert_eq!(assert_same_answer(&database, &vault).conflicts.len(), 1);
 }
 
@@ -332,7 +326,7 @@ fn lose_the_hashes(database: &StateDb) {
 fn hashes_lost_by_the_old_migration_are_recovered_only_for_untouched_notes() {
     let workspace = TempWorkspace::new("note-recover-hashes");
     let vault = vault(&workspace);
-    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-389.md", NOTE_B);
     let database = database(&workspace);
     TicketStore::open_with(&vault, database.clone()).unwrap();
     lose_the_hashes(&database);
@@ -346,7 +340,7 @@ fn hashes_lost_by_the_old_migration_are_recovered_only_for_untouched_notes() {
 fn recovery_leaves_a_modified_database_row_a_conflict() {
     let workspace = TempWorkspace::new("note-recover-modified");
     let vault = vault(&workspace);
-    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-389.md", NOTE_B);
     let database = database(&workspace);
     let store = TicketStore::open_with(&vault, database.clone()).unwrap();
     store
@@ -404,7 +398,7 @@ fn run_sql(database: &StateDb, sql: &'static str) {
 fn a_note_whose_row_cannot_be_written_is_reported_and_skipped_and_the_import_commits() {
     let workspace = TempWorkspace::new("note-bad-row");
     let vault = vault(&workspace);
-    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    write_file(&vault.join("TODO").join(SERVICE), "GH-389.md", NOTE_B);
     let database = database(&workspace);
     run_sql(
         &database,

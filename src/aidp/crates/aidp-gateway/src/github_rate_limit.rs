@@ -1,11 +1,11 @@
 //! The GitHub quotas served to the viewer, cached briefly: reading them costs no quota
 //! but spawns `gh`.
 
-use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_integrations::gh_runner::OsGhRunner;
 use aidp_integrations::github_rate_limit::rate_limit;
 use aidp_integrations::models::github_rate_limit::GithubRateLimit;
-use aidp_integrations::squad::OsGhRunner;
+use aidp_util::sync::lock;
 use std::sync::Mutex;
 
 pub const RATE_LIMIT_TTL_MS: i64 = 30_000;
@@ -20,7 +20,7 @@ pub struct GhRateLimitReader;
 
 impl RateLimitReader for GhRateLimitReader {
     fn read(&self) -> Result<GithubRateLimit, String> {
-        rate_limit(&OsGhRunner, &SystemClock)
+        rate_limit(&OsGhRunner::new(), &SystemClock).map_err(|error| error.to_string())
     }
 }
 

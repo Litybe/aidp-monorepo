@@ -1,21 +1,21 @@
 //! `aidp memory model`: drive the one embedding model the daemon owns.
 
-use super::gh::daemon_failure;
 use super::memory::wants_json;
-use super::CommandOutput;
 use crate::args::memory::MemoryModelOp;
 use crate::ctx::Ctx;
+use crate::exit::daemon_failure;
+use crate::models::command_output::CommandOutput;
 use crate::models::model_status_fallback::ModelStatusFallback;
 use aidp_gateway::client;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
+use aidp_gateway_base::models::constants::model_service::SEGMENT_EMBED_PENDING;
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_status_body::ModelStatusBody;
-use aidp_memory::{model_status, MemoryStore};
+use aidp_memory::{model_resolver::model_status, store::MemoryStore};
 use serde_json::Value;
 
 const ACTION_START: &str = "start";
 const ACTION_STOP: &str = "stop";
-const ACTION_EMBED_PENDING: &str = "embed-pending";
 const BYTES_PER_MEGABYTE: u64 = 1024 * 1024;
 const NO_DAEMON: &str = "daemon: arrete (statut lu sur le disque, aucun modele charge)";
 const NONE: &str = "-";
@@ -29,7 +29,7 @@ pub fn run(ctx: &Ctx, op: MemoryModelOp) -> anyhow::Result<CommandOutput> {
         MemoryModelOp::Autostart { value } => {
             client::memory_model_autostart(&None, value.enabled())
         }
-        MemoryModelOp::EmbedPending => client::memory_model_action(&None, ACTION_EMBED_PENDING),
+        MemoryModelOp::EmbedPending => client::memory_model_action(&None, SEGMENT_EMBED_PENDING),
     };
     render(ctx, reply.map_err(daemon_failure)?)
 }
@@ -53,7 +53,7 @@ fn status(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
 }
 
 fn offline(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
-    let gateway = aidp_gateway::paths::state_dir()?;
+    let gateway = aidp_gateway_base::paths::state_dir()?;
     let store = MemoryStore::open_in(&gateway)?;
     let status = model_status(&store, &gateway)?;
     if wants_json(ctx) {
@@ -70,10 +70,10 @@ fn offline(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
         "{NO_DAEMON}\nmodele: {}\nchemin: {}\ninstalle: {}\nchunks vectorises: {} / {}\nchunks d'un autre modele: {}\n",
         status.model,
         status.path.display(),
-        yes_no(status.present),
-        status.embedded_chunks,
-        status.total_chunks,
-        status.stale_chunks,
+        yes_no(status.installed),
+        status.chunks.embedded,
+        status.chunks.total,
+        status.chunks.stale,
     )))
 }
 

@@ -1,7 +1,7 @@
 use super::*;
-use crate::models::native_run_start::StartNativeRun;
 use aidp_core::models::constants::settings_doctor::DEFAULT_WAITING_EXTERNAL_MINUTES as WAITING_EXTERNAL_MINUTES;
 use aidp_flows::{FlowDef, FlowState, Frame, FrameKind};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -62,7 +62,7 @@ fn flow(status: FlowStatus, step: &str, row: StepState) -> DoctorFlowSnapshot {
 fn row(status: StepStatus, reason: Option<StepReason>, started_at: &str) -> StepState {
     StepState {
         status,
-        reason: reason.map(|reason| reason.as_str().to_string()),
+        reason,
         started_at: Some(started_at.to_string()),
         ..StepState::default()
     }
@@ -95,9 +95,9 @@ fn run(run_id: &str, template: &str, status: RunStatus) -> NativeRunView {
         started_at: LONG_AGO.to_string(),
         ended_at: Some(LONG_AGO.to_string()),
         plan: Vec::new(),
-        stages: vec![crate::models::native_stage_view::NativeStageView::pending(
-            IMPLEMENT,
-        )],
+        stages: vec![
+            aidp_gateway_base::models::native_stage_view::NativeStageView::pending(IMPLEMENT),
+        ],
         autonomous: true,
         assumptions: Vec::new(),
         escalations: Vec::new(),
@@ -178,7 +178,7 @@ fn a_human_or_product_escalation_is_out_of_scope() {
         let snapshot = flow(
             FlowStatus::Escalated,
             IMPLEMENT,
-            row(StepStatus::Escalated, Some(reason), LONG_AGO),
+            row(StepStatus::Escalated, Some(reason.clone()), LONG_AGO),
         );
         assert!(
             detect_with(&[snapshot], &[], DoctorLiveRun::Running).is_empty(),
@@ -325,10 +325,10 @@ fn a_long_external_wait_is_an_incident_and_a_short_one_is_not() {
     let found = detect_with(&[long], &[], DoctorLiveRun::Running);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].trigger, DoctorTrigger::WaitingTooLong);
-    let short_start =
+    let short_start = aidp_util::time::iso_millis(
         chrono::DateTime::from_timestamp_millis(now_ms() - (WAITING_EXTERNAL_MINUTES - 1) * 60_000)
-            .unwrap()
-            .to_rfc3339();
+            .unwrap(),
+    );
     let short = flow(
         FlowStatus::WaitingExternal,
         WAIT_CI,

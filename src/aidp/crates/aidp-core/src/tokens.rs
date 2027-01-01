@@ -26,6 +26,18 @@ pub struct TokenUsage {
     pub cache_creation_1h_tokens: u64,
 }
 
+impl TokenUsage {
+    /// The four counters every provider reports.
+    pub fn counts(&self) -> aidp_agents::models::token_usage::TokenUsage {
+        aidp_agents::models::token_usage::TokenUsage {
+            input: self.input_tokens,
+            output: self.output_tokens,
+            cache_creation: self.cache_creation_input_tokens,
+            cache_read: self.cache_read_input_tokens,
+        }
+    }
+}
+
 /// Per-agent usage, attributed to a run/stage/task by scanning the JSONL
 /// prompt text (line 0's `message.content`), so it works for any pipeline
 /// version whose `prompt.rs`/`workflow_emit.rs` follow the same headers.

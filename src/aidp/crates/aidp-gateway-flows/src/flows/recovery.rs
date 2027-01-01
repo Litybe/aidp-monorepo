@@ -1,11 +1,14 @@
 //! Restart and wake-ups: session end on the bus, GitHub webhook, 60 s timer.
 
 use super::FlowEngine;
-pub use crate::models::enums::FlowWorker;
-use crate::native_runs::EVENT_RUN_ENDED;
-use crate::sessions::EVENT_SESSION_ENDED;
-use crate::shutdown::Shutdown;
-use crate::threads;
+use crate::models::enums::FlowWorker;
+use aidp_gateway_base::models::bus_event::BusEvent;
+use aidp_gateway_base::models::constants::flow_facts::{OUTPUT_RUN_ID, OUTPUT_SESSION_ID};
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_base::threads;
+use aidp_gateway_runs::native_runs::EVENT_RUN_ENDED;
+use aidp_gateway_sessions::sessions::EVENT_SESSION_ENDED;
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -13,28 +16,18 @@ use std::time::Duration;
 
 /// Interval of the timer that polls every active run.
 pub const TICK_INTERVAL: Duration = Duration::from_secs(60);
-const EVENT_TYPE_KEY: &str = "type";
-const EVENT_DATA_KEY: &str = "data";
-const SESSION_ID_KEY: &str = "sessionId";
-const RUN_ID_KEY: &str = "runId";
-const SLICE: Duration = Duration::from_millis(200);
 const BUS_RECV_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Reloads every active run and re-attaches its sessions and waits.
-/// Returns how many runs were examined. Call once, when the daemon starts.
+/// Polls every active run (sessions, waits, budget retries): at start, on the timer, on a webhook.
+/// Returns how many runs were examined.
 pub fn resume_all(engine: &Arc<FlowEngine>) -> usize {
-    engine.executor().reconcile_all()
-}
-
-/// One poll of every active run: finished sessions, waits, budget retries.
-pub fn tick(engine: &Arc<FlowEngine>) -> usize {
     engine.executor().reconcile_all()
 }
 
 /// The hook point for the GitHub webhook: any delivery re-polls the waits.
 /// `payload` is the webhook body; its content is not needed to decide.
 pub fn wake_from_webhook(engine: &Arc<FlowEngine>, _payload: &Value) -> usize {
-    tick(engine)
+    resume_all(engine)
 }
 
 /// The resident threads of the flow engine.
@@ -72,26 +65,20 @@ pub fn spawn_background(
 
 fn run_timer(engine: &Arc<FlowEngine>, shutdown: &Shutdown, interval: Duration) {
     let _loop = threads::enter_loop(FlowWorker::Timer.as_str());
-    let mut elapsed = Duration::ZERO;
-    while !shutdown.is_set() {
-        std::thread::sleep(SLICE);
-        elapsed += SLICE;
-        if elapsed < interval {
-            continue;
-        }
-        elapsed = Duration::ZERO;
-        threads::guarded(FlowWorker::Timer.as_str(), || tick(engine));
+    while !shutdown.is_set() && shutdown.sleep(interval) {
+        threads::guarded(FlowWorker::Timer.as_str(), || resume_all(engine));
     }
 }
 
 /// `None` when the event does not wake the flows; else the session or run id it names, if any.
 pub fn wake_owner(event: &Value) -> Option<Option<String>> {
-    let id_key = match event[EVENT_TYPE_KEY].as_str()? {
-        EVENT_SESSION_ENDED => SESSION_ID_KEY,
-        EVENT_RUN_ENDED => RUN_ID_KEY,
+    let event = BusEvent::deserialize(event).ok()?;
+    let id_key = match event.ty.as_str() {
+        EVENT_SESSION_ENDED => OUTPUT_SESSION_ID,
+        EVENT_RUN_ENDED => OUTPUT_RUN_ID,
         _ => return None,
     };
-    Some(event[EVENT_DATA_KEY][id_key].as_str().map(str::to_string))
+    Some(event.data[id_key].as_str().map(str::to_string))
 }
 
 fn run_bus_listener(engine: &Arc<FlowEngine>, shutdown: &Shutdown) {

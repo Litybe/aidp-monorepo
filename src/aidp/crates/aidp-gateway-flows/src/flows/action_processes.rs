@@ -1,9 +1,12 @@
-use crate::models::constants::flow_shutdown::*;
 use crate::models::flow_action_child::FlowActionChild;
 use crate::models::flow_action_process::FlowActionProcess;
-pub use crate::models::flow_action_processes::FlowActionProcesses;
-use crate::sync::lock;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use crate::models::flow_action_processes::FlowActionProcesses;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_gateway_base::models::constants::flow_shutdown::*;
+use aidp_util::sync::lock;
 use std::io::{Read, Write};
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,7 +70,7 @@ impl ProcessRunner for FlowActionProcesses {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
-                STOPPED,
+                "flow runtime is shutting down",
             ));
         }
         let mut owned_spec = spec.clone();
@@ -133,7 +136,7 @@ impl FlowActionProcess {
             if Instant::now() >= deadline {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    EXIT_UNCONFIRMED,
+                    "flow action process exit could not be confirmed",
                 ));
             }
             std::thread::sleep(PROCESS_POLL);

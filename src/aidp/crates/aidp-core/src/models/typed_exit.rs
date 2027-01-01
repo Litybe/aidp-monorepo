@@ -1,4 +1,4 @@
-use crate::models::enums::ExitStatus;
+use crate::models::enums::exit_status::ExitStatus;
 
 /// An error carrying the [`ExitStatus`] the CLI should terminate with, and the
 /// exact message to print (verbatim, no added prefix).

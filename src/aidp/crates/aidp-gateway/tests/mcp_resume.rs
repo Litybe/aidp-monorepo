@@ -1,17 +1,19 @@
-use aidp_agents::{McpConfiguration, PermissionPolicy, ProvidersConfig};
+use aidp_agents::{models::mcp_configuration::McpConfiguration, PermissionPolicy, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::models::constants::mcp_configuration::UNKNOWN_REFERENCE;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
-use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::mcp_configuration::UNKNOWN_REFERENCE;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_provider_claude::models::claude_stream_normalizer::ClaudeStreamNormalizer;
+use aidp_testkit::models::fake_script::FakeScript;
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::FakeProvider;
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const STREAM: &str =
     include_str!("../../aidp-gateway-sessions/tests/fixtures/fake_provider/stream.jsonl");
@@ -30,7 +32,6 @@ const VAULT_DISABLED: &str = "off";
 const PROMPT_ENGINE: &str = "prompt";
 const PROMPT: &str = "hello from the provider test";
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
 const HEADLESS_RESUME_TAG: &str = "session_headless_resume";
 const DONT_ASK_MODE: &str = "deny_unlisted";
 
@@ -44,17 +45,11 @@ fn start_request(project_id: &str) -> StartRequest {
 }
 
 fn wait_for_completion(manager: &SessionManager, session_id: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !manager
-        .get(session_id)
-        .is_some_and(|record| record.status == SessionStatus::Done)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for completion"
-        );
-        std::thread::sleep(POLL);
-    }
+    wait_until("completion", WAIT, || {
+        manager
+            .get(session_id)
+            .is_some_and(|record| record.status == SessionStatus::Done)
+    });
 }
 
 /// A session manager over `state_directory` whose default provider is the fake `provider`.
@@ -99,7 +94,7 @@ fn resume_of_a_headless_session_stays_headless_after_restart() {
             script = script.emit(event);
         }
     }
-    let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(script.exit_code(0)));
     let project = Projects::load(&state_directory).add(project_directory.to_str().unwrap());
     let manager = fake_manager(&state_directory, &provider);
     let mut request = start_request(&project.id);
@@ -154,7 +149,7 @@ fn resume_inherits_runtime_mcp_reference_and_refuses_it_after_runtime_restart() 
             script = script.emit(event);
         }
     }
-    let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(script.exit_code(0)));
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state_directory));
     let project = projects.add(project_directory.to_str().unwrap());
@@ -183,7 +178,7 @@ fn resume_inherits_runtime_mcp_reference_and_refuses_it_after_runtime_restart() 
         )
         .unwrap();
     let mut request = start_request(&project.id);
-    request.mcp_config_id = Some(MCP_CONFIGURATION_ID.to_string());
+    request.limits.mcp_config_id = Some(MCP_CONFIGURATION_ID.to_string());
     let Launch::Started(parent) = manager.start(request).unwrap() else {
         panic!("session must start");
     };

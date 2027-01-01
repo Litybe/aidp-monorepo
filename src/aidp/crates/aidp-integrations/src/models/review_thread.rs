@@ -1,11 +1,12 @@
 use crate::models::enums::addressed::Addressed;
 use crate::models::enums::last_by::LastBy;
 use crate::models::thread_comment::ThreadComment;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A pull request review thread: the first-comment fields plus the full conversation.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default)]
 pub struct ReviewThread {
     pub thread_id: Option<String>,
     pub reply_to_id: Option<String>,

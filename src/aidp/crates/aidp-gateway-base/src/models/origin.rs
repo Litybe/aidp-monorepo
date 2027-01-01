@@ -1,7 +1,7 @@
-use crate::models::enums::OriginKind;
+use crate::models::enums::origin_kind::OriginKind;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Origin {
     pub kind: String,

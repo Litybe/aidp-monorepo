@@ -1,6 +1,5 @@
 use crate::models::agent_role::AgentRole;
-use crate::models::enums::{Domain, Route};
-pub use aidp_util::names::KNOWLEDGE_DIR;
+use crate::models::enums::{domain::Domain, route::Route};
 
 /// Glossary file under `<vault>/Knowledge`.
 pub const GLOSSARY_FILE: &str = "_glossary.md";
@@ -8,8 +7,6 @@ pub const GLOSSARY_FILE: &str = "_glossary.md";
 pub const GLOSSARY_NOTE_TYPE: &str = "glossary";
 /// Opening line of the glossary YAML block.
 pub const GLOSSARY_BLOCK_OPEN: &str = "```yaml";
-/// Closing line of a fenced block.
-pub const BLOCK_FENCE: &str = "```";
 /// Share of the score a note gains at importance 1.
 pub const IMPORTANCE_BOOST: f64 = 0.5;
 /// Separator of a plugin prefix and an agent name.
@@ -64,7 +61,5 @@ pub const AGENT_ROLES: &[AgentRole] = &[
 ];
 /// Separator of the parts of the query of a stage.
 pub const STAGE_QUERY_SEPARATOR: &str = " ";
-/// Prefix of a Markdown heading the stage block demotes.
-pub const HEADING_PREFIX: &str = "## ";
-/// The same heading one level lower.
+/// A section heading one level lower, as the stage block writes it.
 pub const DEMOTED_HEADING_PREFIX: &str = "### ";

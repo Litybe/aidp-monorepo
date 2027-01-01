@@ -1,4 +1,4 @@
-use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_agents::{models::token_usage::TokenUsage, AgentEvent};
 use aidp_provider_stdio::TurnTranslator;
 use serde_json::{json, Value};
 
@@ -307,4 +307,15 @@ fn a_warning_or_tool_activity_keeps_the_synthetic_success() {
         r#"{"type":"tool_use","tool_name":"ls","tool_id":"t1","parameters":{}}"#,
     ]);
     assert!(!turn_end(&tooled).0);
+}
+
+/// A byte order mark before a line does not turn it into a log line.
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_line() {
+    let mut translator = GeminiTranslator::default();
+    let events = translator.translate("\u{feff}{\"type\":\"heartbeat\"}");
+    assert_eq!(
+        events,
+        [AgentEvent::Raw(serde_json::json!({"type": "heartbeat"}))]
+    );
 }

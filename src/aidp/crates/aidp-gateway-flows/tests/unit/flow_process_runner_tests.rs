@@ -1,6 +1,7 @@
 use super::*;
-use crate::models::constants::flow_execution::{GATEWAY_URL_ENV, UI_TOKEN_ENV, VAULT_ENV};
 use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_daemon_client::ENV_GATEWAY_URL as GATEWAY_URL_ENV;
+use aidp_util::env::{ENV_UI_TOKEN as UI_TOKEN_ENV, VAULT_ENV};
 
 const FIRST_URL: &str = "http://127.0.0.1:4101";
 const SECOND_URL: &str = "http://127.0.0.1:4102";

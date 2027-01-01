@@ -3,12 +3,12 @@
 use crate::ci_runs::progress_file;
 use crate::error::UnityError;
 use crate::models::constants::batch::*;
-use crate::models::constants::ci_tests::PROGRESS_ENV;
-use crate::models::enums::TestPlatform;
-use crate::models::{PlatformReport, TestRunRequest};
 use crate::nunit::parse_nunit;
 use crate::process::run_with_timeout;
 use crate::triage::triage;
+use crate::TestPlatform;
+use crate::{models::TestCounts, PlatformReport, TestRunRequest};
+use aidp_util::env::TEST_PROGRESS_ENV;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -87,13 +87,24 @@ fn run_once(
     let mut command = Command::new(editor);
     command.args(args);
     if let Some(dir) = &request.progress_dir {
-        command.env(PROGRESS_ENV, progress_file(dir, platform));
+        command.env(TEST_PROGRESS_ENV, progress_file(dir, platform));
     }
     let code = run_with_timeout(&mut command, request.timeout_seconds)?;
     check_exit(code)?;
-    let xml = std::fs::read_to_string(&results)
-        .map_err(|_| UnityError::MissingResult { path: results })?;
+    let xml = std::fs::read_to_string(&results).map_err(|error| unread_result(results, &error))?;
     Ok(parse_nunit(&xml))
+}
+
+/// Only an absent result file is missing; any other failure keeps its cause.
+fn unread_result(path: PathBuf, error: &std::io::Error) -> UnityError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        UnityError::MissingResult { path }
+    } else {
+        UnityError::Unreadable {
+            path,
+            reason: error.to_string(),
+        }
+    }
 }
 
 /// Runs one platform, reruns the few failures by name, and builds its report.
@@ -112,7 +123,11 @@ pub fn run_batch(
     })?;
     Ok(PlatformReport::completed(
         platform,
-        (first.total, first.passed, first.skipped),
+        TestCounts {
+            total: first.total,
+            passed: first.passed,
+            skipped: first.skipped,
+        },
         outcome,
         started.elapsed().as_secs(),
     ))

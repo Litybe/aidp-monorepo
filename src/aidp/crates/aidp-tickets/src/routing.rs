@@ -15,8 +15,21 @@
 //! template, the flow and the track.
 
 use crate::config::Routing;
+use crate::models::rule_criteria::RuleCriteria;
 use crate::models::track::Track;
-use serde::{Deserialize, Serialize};
+use regex::Regex;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+/// Compiled routing patterns by source text, `None` for an invalid one: a pattern never goes stale.
+static COMPILED: LazyLock<Mutex<HashMap<String, Option<Regex>>>> = LazyLock::new(Mutex::default);
+
+fn compiled(pattern: &str) -> Option<Regex> {
+    aidp_util::sync::lock(&COMPILED)
+        .entry(pattern.to_string())
+        .or_insert_with(|| Regex::new(pattern).ok())
+        .clone()
+}
 
 /// The facts a routing rule matches against. Built by the caller (the GitHub
 /// sync, or `aidp ticket route --from-unrouted` reading a `Ticket`'s
@@ -31,58 +44,6 @@ pub struct RouteFacts {
     pub epic: Option<String>,
     /// Issue body, searched by the `keywords` criterion with the summary.
     pub body: String,
-}
-
-/// The criteria of one rule's `match:`. Every field is optional; a criterion
-/// that is `None` is not checked (vacuously true). All present criteria are
-/// ANDed together by [`route`]. `summary_regex` is kept as a plain `String`
-/// (not a compiled `Regex`) so `Rule`/`Routing` can keep deriving
-/// `PartialEq`/`Serialize`/`Deserialize`; it is compiled on demand by
-/// [`route`] and at validation time by [`compile_rules`].
-///
-/// `label` and every entry of `labels` compare case-insensitively and accept
-/// a trailing `*` as a prefix glob (`pixel:*`); `labels` holds when any entry
-/// matches. `keywords` holds when any keyword appears as a whole word,
-/// case-insensitively, in the summary or the body.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RuleCriteria {
-    pub component: Option<String>,
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub labels: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<String>,
-    pub epic: Option<String>,
-    pub key_prefix: Option<String>,
-    pub summary_regex: Option<String>,
-    pub issuetype: Option<String>,
-}
-
-impl RuleCriteria {
-    /// True when no criterion is set at all — such a `match: {}` must never
-    /// win a route (see [`route`]).
-    fn is_empty(&self) -> bool {
-        self.component.is_none()
-            && self.label.is_none()
-            && self.labels.is_empty()
-            && self.keywords.is_empty()
-            && self.epic.is_none()
-            && self.key_prefix.is_none()
-            && self.summary_regex.is_none()
-            && self.issuetype.is_none()
-    }
-}
-
-/// One entry of `routing.yaml`'s `rules:` list. The YAML key is `match`, a
-/// Rust keyword, hence the raw identifier `r#match`. `route:` is accepted as
-/// a synonym of `service:`, the clearer word for a GitHub mirror.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Rule {
-    #[serde(default)]
-    pub r#match: RuleCriteria,
-    #[serde(alias = "route")]
-    pub service: String,
 }
 
 /// The outcome of a successful [`route`]: the matched rule's `service`, plus
@@ -120,7 +81,7 @@ fn has_word(text: &str, keyword: &str) -> bool {
         return false;
     }
     let pattern = format!(r"(?i)\b{}\b", regex::escape(keyword));
-    regex::Regex::new(&pattern).is_ok_and(|re| re.is_match(text))
+    compiled(&pattern).is_some_and(|re| re.is_match(text))
 }
 
 /// Does `criteria` match `facts`? Every present criterion must hold (AND); a
@@ -167,17 +128,8 @@ fn criteria_match(criteria: &RuleCriteria, facts: &RouteFacts) -> bool {
         }
     }
     if let Some(pattern) = &criteria.summary_regex {
-        match regex::Regex::new(pattern) {
-            Ok(re) => {
-                if !re.is_match(&facts.summary) {
-                    return false;
-                }
-            }
-            // A rule surviving compile_rules always has a valid regex; this
-            // arm only guards against a future caller building a Rule by
-            // hand. Never panic: treat an uncompilable pattern as "does not
-            // match" rather than crashing the sync.
-            Err(_) => return false,
+        if !compiled(pattern).is_some_and(|re| re.is_match(&facts.summary)) {
+            return false;
         }
     }
     if let Some(issuetype) = &criteria.issuetype {
@@ -245,216 +197,6 @@ pub fn summary_regex_error(pattern: &str) -> Option<String> {
         .map(|error| error.to_string())
 }
 
-/// Tolerantly compile the raw `rules:` YAML value into a list of [`Rule`]s.
-/// Never fails: an absent or non-sequence `rules:` yields an empty list (with
-/// a warning for the latter); each sequence entry is validated on its own —
-/// a malformed entry, an unknown criterion key, or an uncompilable
-/// `summary_regex` drops *that entry only*, with a warning naming its index
-/// and the reason. This is what keeps a bad `rules:` section from ever
-/// costing the file its `repos:` table (see [`crate::config::load_routing`]).
-pub(crate) fn compile_rules(raw: Option<&serde_yaml::Value>) -> Vec<Rule> {
-    let Some(value) = raw else {
-        return Vec::new();
-    };
-    let Some(seq) = value.as_sequence() else {
-        tracing::warn!("'rules' is not a list; ignoring it (routing.repos is kept)");
-        return Vec::new();
-    };
-
-    let mut rules = Vec::with_capacity(seq.len());
-    for (idx, entry) in seq.iter().enumerate() {
-        match serde_yaml::from_value::<Rule>(entry.clone()) {
-            Ok(rule) => {
-                if let Some(pattern) = &rule.r#match.summary_regex {
-                    if let Err(e) = regex::Regex::new(pattern) {
-                        tracing::warn!(
-                            "rules[{idx}]: invalid summary_regex \
-                             '{pattern}': {e}; dropping this rule"
-                        );
-                        continue;
-                    }
-                }
-                rules.push(rule);
-            }
-            Err(e) => {
-                tracing::warn!("rules[{idx}]: malformed rule: {e}; dropping it");
-            }
-        }
-    }
-    rules
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::{Routing, RoutingDefaults};
-    use std::collections::BTreeMap;
-
-    fn facts() -> RouteFacts {
-        RouteFacts {
-            key: "PIXEL-1".to_string(),
-            summary: "Cheat alert on lambda pipeline".to_string(),
-            issuetype: Some("Bug".to_string()),
-            labels: vec!["aidp-viewer".to_string()],
-            components: vec!["cheat-alerts-service".to_string()],
-            epic: Some("PIXEL-5000".to_string()),
-            body: String::new(),
-        }
-    }
-
-    fn routing_with_rules(rules: Vec<Rule>) -> Routing {
-        Routing {
-            defaults: RoutingDefaults::default(),
-            rules,
-            repos: BTreeMap::new(),
-        }
-    }
-
-    #[test]
-    fn first_matching_rule_wins() {
-        let rules = vec![
-            Rule {
-                r#match: RuleCriteria {
-                    component: Some("cheat-alerts-service".to_string()),
-                    ..Default::default()
-                },
-                service: "cheat-alerts-service".to_string(),
-            },
-            Rule {
-                r#match: RuleCriteria {
-                    label: Some("aidp-viewer".to_string()),
-                    ..Default::default()
-                },
-                service: "aidp-viewer".to_string(),
-            },
-        ];
-        let routing = routing_with_rules(rules);
-
-        let route = route(&facts(), &routing).expect("a rule matches");
-
-        assert_eq!(route.service, "cheat-alerts-service");
-    }
-
-    #[test]
-    fn and_semantics_require_every_criterion() {
-        let rules = vec![Rule {
-            r#match: RuleCriteria {
-                component: Some("cheat-alerts-service".to_string()),
-                label: Some("does-not-exist".to_string()),
-                ..Default::default()
-            },
-            service: "cheat-alerts-service".to_string(),
-        }];
-        let routing = routing_with_rules(rules);
-
-        assert_eq!(route(&facts(), &routing), None);
-    }
-
-    #[test]
-    fn key_prefix_matches_only_with_the_dash_boundary() {
-        let rule = |prefix: &str| Rule {
-            r#match: RuleCriteria {
-                key_prefix: Some(prefix.to_string()),
-                ..Default::default()
-            },
-            service: "svc".to_string(),
-        };
-
-        let matching = routing_with_rules(vec![rule("PIXEL")]);
-        assert!(route(&facts(), &matching).is_some());
-
-        let mut other_facts = facts();
-        other_facts.key = "PIXELX-1".to_string();
-        let non_matching = routing_with_rules(vec![rule("PIXEL")]);
-        assert_eq!(route(&other_facts, &non_matching), None);
-    }
-
-    #[test]
-    fn service_absent_from_repos_still_routes_with_no_template() {
-        let rules = vec![Rule {
-            r#match: RuleCriteria {
-                component: Some("cheat-alerts-service".to_string()),
-                ..Default::default()
-            },
-            service: "unlisted-service".to_string(),
-        }];
-        let routing = routing_with_rules(rules);
-
-        let route = route(&facts(), &routing).expect("rule matches");
-
-        assert_eq!(
-            route,
-            Route {
-                service: "unlisted-service".to_string(),
-                template: None,
-                track: None,
-                flow: None,
-                route: "unlisted-service".to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn invalid_summary_regex_is_dropped_others_survive() {
-        let raw: serde_yaml::Value = serde_yaml::from_str(
-            r#"
-- match: { summary_regex: "(" }
-  service: broken
-- match: { component: cheat-alerts-service }
-  service: cheat-alerts-service
-"#,
-        )
-        .unwrap();
-
-        let rules = compile_rules(Some(&raw));
-
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].service, "cheat-alerts-service");
-    }
-
-    #[test]
-    fn defaults_track_fills_in_when_repo_entry_has_none() {
-        use crate::config::RepoRoute;
-
-        let mut repos = BTreeMap::new();
-        repos.insert(
-            "cheat-alerts-service".to_string(),
-            RepoRoute {
-                template: Some("dev-csharp".to_string()),
-                track: None,
-                flow: None,
-                route: None,
-                test_flow: None,
-            },
-        );
-        let routing = Routing {
-            defaults: RoutingDefaults {
-                track: Some(crate::models::track::Track::Standard),
-            },
-            rules: vec![Rule {
-                r#match: RuleCriteria {
-                    component: Some("cheat-alerts-service".to_string()),
-                    ..Default::default()
-                },
-                service: "cheat-alerts-service".to_string(),
-            }],
-            repos,
-        };
-
-        let route = route(&facts(), &routing).expect("rule matches");
-
-        assert_eq!(route.template, Some("dev-csharp".to_string()));
-        assert_eq!(route.track, Some(crate::models::track::Track::Standard));
-    }
-
-    #[test]
-    fn empty_match_never_matches() {
-        let rules = vec![Rule {
-            r#match: RuleCriteria::default(),
-            service: "should-not-win".to_string(),
-        }];
-        let routing = routing_with_rules(rules);
-
-        assert_eq!(route(&facts(), &routing), None);
-    }
-}
+#[path = "../tests/unit/routing_tests.rs"]
+mod tests;

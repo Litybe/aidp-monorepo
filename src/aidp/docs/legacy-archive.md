@@ -39,6 +39,7 @@ untouched. The blockers are:
 
 - a failure recorded by an importer: an unreadable ticket note, run file, flow state or session record, an
   importer given up after repeated failures, and an unparsed journal line (`bad_events`);
+- a stored ticket import report that cannot be read, since what the ticket import skipped is then unknown;
 - a run, flow or session id that is in a file but not in the database after the import;
 - a ticket note that differs from the database: edited since the import, recorded by no import while the
   database already has its key, or sharing its key with another note;

@@ -11,8 +11,13 @@
 //! expressions on `.` and joins stage names into filesystem paths — a `.` in a
 //! stage name would be both misparsed and turned into a nested directory.
 
+use crate::expr::unquoted_chars;
+use crate::models::enums::compose_error::ComposeError;
 use crate::models::enums::ModelTier;
-use crate::pipeline::{self, InputSpec, Pipeline, Stage};
+use crate::{
+    models::pipeline::{InputSpec, Pipeline, Stage},
+    pipeline::{self, strip_ext},
+};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +36,9 @@ pub(crate) const SEP: &str = "__";
 /// the full replacement for the entire span (it decides whether to keep the
 /// `{{ }}` wrapping), or `None` to leave the span untouched.
 type Rewriter<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+/// (composite name, exposed output) -> (namespaced inner stage, inner output).
+type AliasMap = BTreeMap<(String, String), (String, String)>;
 
 /// Resolve a composite stage's `uses:` reference to a pipeline YAML file.
 /// Tries, in order: a direct file path, `<root>/<ref>` and `<root>/<ref>.yaml`
@@ -67,13 +75,9 @@ pub fn resolve_ref(reference: &str, roots: &[&Path]) -> anyhow::Result<PathBuf> 
         }
     }
     if refused_direct || id_match_outside_roots {
-        anyhow::bail!(
-            "pipeline reference '{reference}' refused: the file lies outside every composition root"
-        );
+        anyhow::bail!(ComposeError::Invalid(format!("pipeline reference '{reference}' refused: the file lies outside every composition root")));
     }
-    anyhow::bail!(
-        "unknown pipeline reference '{reference}' (not a file, and no discovered pipeline has that id)"
-    )
+    anyhow::bail!(ComposeError::Invalid(format!("unknown pipeline reference '{reference}' (not a file, and no discovered pipeline has that id)")))
 }
 
 /// True when `path` canonicalizes to a location under one of `roots`
@@ -94,7 +98,7 @@ fn under_roots(path: &Path, roots: &[&Path]) -> bool {
 pub fn expand(pipe: &Pipeline, roots: &[&Path]) -> anyhow::Result<Pipeline> {
     let mut visited = vec![pipe.id.clone()];
     let mut mcp = pipe.mcp.clone();
-    let (stages, _entries) = expand_inner(pipe, roots, &mut visited, 0, &mut mcp)?;
+    let (stages, _entries, _aliases) = expand_inner(pipe, roots, &mut visited, 0, &mut mcp)?;
     let mut out = pipe.clone();
     out.mcp = mcp;
     out.stages = stages;
@@ -109,12 +113,10 @@ pub fn expand(pipe: &Pipeline, roots: &[&Path]) -> anyhow::Result<Pipeline> {
         .unwrap_or(DEFAULT_MAX_TOTAL_STAGES);
     let total = out.stages.len() + out.stages.iter().map(|s| s.body.len()).sum::<usize>();
     if total > limit {
-        anyhow::bail!(
+        anyhow::bail!(ComposeError::Invalid(format!(
             "pipeline '{}': composition expands to {} stages (top-level + loop bodies), exceeding the limit of {} — raise `settings.max_total_stages` if this is intentional",
-            out.id,
-            total,
-            limit
-        );
+            out.id, total, limit
+        )));
     }
     Ok(out)
 }
@@ -136,30 +138,8 @@ fn expand_inner(
     visited: &mut Vec<String>,
     depth: usize,
     mcp: &mut Vec<String>,
-) -> anyhow::Result<(Vec<Stage>, HashSet<String>)> {
-    // Reject composites AND nested loops inside loop bodies (unsupported in v1).
-    // A nested loop would be silently flattened by the emitter into one-shot
-    // calls that never iterate, so fail loud at compose time instead.
-    for s in &pipe.stages {
-        if s.is_loop() {
-            for b in &s.body {
-                if b.is_composite() {
-                    anyhow::bail!(
-                        "pipeline '{}': `type: pipeline` inside a loop body is not supported (stage '{}')",
-                        pipe.id,
-                        b.name
-                    );
-                }
-                if b.is_loop() {
-                    anyhow::bail!(
-                        "pipeline '{}': a `type: loop` nested inside a loop body is not supported (stage '{}') — it would never iterate",
-                        pipe.id,
-                        b.name
-                    );
-                }
-            }
-        }
-    }
+) -> anyhow::Result<(Vec<Stage>, HashSet<String>, AliasMap)> {
+    reject_nested_in_loops(pipe)?;
 
     let mut out: Vec<Stage> = Vec::new();
     // `pipe`'s own entry points, in the namespace of `out` — see the doc
@@ -168,8 +148,7 @@ fn expand_inner(
     let mut entries: HashSet<String> = HashSet::new();
     // composite original name -> namespaced terminal stage names
     let mut composite_terminals: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // (composite name, declared output name) -> (namespaced inner stage, inner output)
-    let mut alias_map: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+    let mut alias_map = AliasMap::new();
 
     for s in &pipe.stages {
         if !s.is_composite() {
@@ -181,57 +160,15 @@ fn expand_inner(
         }
 
         // --- composite stage ---
-        if s.agent.is_some() {
-            anyhow::bail!("composite stage '{}' must not set 'agent'", s.name);
-        }
-        if !s.skills.is_empty() {
-            anyhow::bail!("composite stage '{}' must not set 'skills'", s.name);
-        }
-        if !s.body.is_empty() {
-            anyhow::bail!("composite stage '{}' must not set 'body'", s.name);
-        }
-        if depth + 1 > MAX_DEPTH {
-            let mut chain = visited.clone();
-            chain.push(format!("(uses {})", s.uses.clone().unwrap_or_default()));
-            anyhow::bail!(
-                "composition exceeds max depth {MAX_DEPTH}: {}",
-                chain.join(" -> ")
-            );
-        }
+        check_composite_shape(s, visited, depth)?;
+        let (child_path, child) = load_child(s, roots)?;
+        check_cycle(visited, &child)?;
 
-        let reference = s
-            .uses
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("composite stage '{}' missing 'uses'", s.name))?;
-        let child_path = resolve_ref(reference, roots)
-            .map_err(|e| anyhow::anyhow!("composite stage '{}': {e}", s.name))?;
-        let child = {
-            use anyhow::Context;
-            pipeline::load(&child_path).with_context(|| {
-                format!(
-                    "composite stage '{}': uses '{reference}' -> {}",
-                    s.name,
-                    child_path.display()
-                )
-            })?
-        };
-
-        if visited.contains(&child.id) {
-            let mut chain = visited.clone();
-            chain.push(child.id.clone());
-            anyhow::bail!("composition cycle detected: {}", chain.join(" -> "));
-        }
-
-        // Child search roots: the child file's own directory first, then inherited.
-        let mut child_roots: Vec<PathBuf> = Vec::new();
-        if let Some(p) = child_path.parent() {
-            child_roots.push(p.to_path_buf());
-        }
-        child_roots.extend(roots.iter().map(|p| p.to_path_buf()));
+        let child_roots = child_search_roots(&child_path, roots);
         let child_root_refs: Vec<&Path> = child_roots.iter().map(|p| p.as_path()).collect();
 
         visited.push(child.id.clone());
-        let (child_flat, child_entries) =
+        let (child_flat, child_entries, child_aliases) =
             expand_inner(&child, &child_root_refs, visited, depth + 1, mcp)?;
         visited.pop();
         for server in &child.mcp {
@@ -242,97 +179,10 @@ fn expand_inner(
 
         // Validate required child inputs are satisfied by the composite mapping.
         let input_map = build_input_map(s);
-        for (k, spec) in &child.inputs {
-            if spec.required && !input_map.contains_key(k) && spec.default.is_none() {
-                anyhow::bail!(
-                    "composite stage '{}' (uses '{}'): required input '{}' not provided via with:/inputs:",
-                    s.name,
-                    child.id,
-                    k
-                );
-            }
-        }
-        // Reject inputs the child does NOT declare — these are silently dropped
-        // today (the root cause of the dev-composed `axes` drift), so fail loud.
-        for k in input_map.keys() {
-            if !child.inputs.contains_key(k) {
-                anyhow::bail!(
-                    "composite stage '{}' (uses '{}'): input '{}' is not declared by the referenced pipeline",
-                    s.name,
-                    child.id,
-                    k
-                );
-            }
-        }
+        check_child_inputs(s, &child, &input_map)?;
 
-        // The set of stage names defined inside the child (top-level + bodies),
-        // used to decide which `stages.X` refs to namespace.
-        let child_names: HashSet<String> = child_flat
-            .iter()
-            .flat_map(|st| {
-                let mut v = vec![st.name.clone()];
-                v.extend(st.body.iter().map(|b| b.name.clone()));
-                v
-            })
-            .collect();
-
-        let ns = s.name.clone();
-        let child_inputs = child.inputs.clone();
-        // Carry the child's own settings so a reused sub-pipeline's
-        // `{{ settings.X }}` (e.g. a loop's max_correction_iterations) binds to
-        // the child's value, not the parent's (WI-P0-4).
-        let child_settings = child.settings.clone();
-        let rewriter: Box<Rewriter> = Box::new(move |expr: &str| {
-            child_expr_rewrite(
-                expr,
-                &ns,
-                &child_names,
-                &input_map,
-                &child_inputs,
-                &child_settings,
-            )
-        });
-
-        // Namespace + rewrite every child stage.
-        let mut inlined: Vec<Stage> = child_flat
-            .iter()
-            .map(|cs| rewrite_child_stage(cs, &s.name, s.model, rewriter.as_ref()))
-            .collect();
-
-        // Entry stages (the child's own real entry points, resolved through
-        // any further nesting via `child_entries` — NOT `child.stages`
-        // filtered by empty `needs`, which only holds if the child's entry is
-        // not itself composite) inherit the composite stage's needs / gate /
-        // when.
-        let entry_set: HashSet<String> = child_entries
-            .iter()
-            .map(|e| format!("{}{SEP}{}", s.name, e))
-            .collect();
-        let gate_truthy = gate_is_truthy(&s.gate);
-        for st in &mut inlined {
-            // LOC-51: the composite's `when:` reaches EVERY inlined stage, not
-            // just the entries — a skipped `needs` does not skip its successor,
-            // so a non-entry stage (e.g. `review__review`) would otherwise run.
-            // Loop bodies follow their container.
-            if let Some(w) = &s.when {
-                st.composite_when.push(w.clone());
-            }
-            if entry_set.contains(&st.name) {
-                st.needs = s.needs.clone();
-                // Unconditional overwrite (not `if st.composite_entry.is_none()`):
-                // a doubly-composite entry was already stamped by the recursive
-                // call that produced `child_flat`, and this outer level's stamp
-                // must win — one Workflow-pass boundary per top-level `uses:`,
-                // not per nesting level.
-                st.composite_entry = Some(s.name.clone());
-                if gate_truthy && st.gate.is_none() {
-                    st.gate = s.gate.clone();
-                }
-                if st.when.is_none() {
-                    st.when = s.when.clone();
-                }
-            }
-        }
+        let mut inlined = rewrite_child_stages(s, &child, &child_flat, &input_map);
+        let entry_set = inherit_composite_fields(s, &child_entries, &mut inlined);
         // If `s` itself has no `needs` declared in `pipe`, it is one of
         // `pipe`'s own entry points — and since `s` is composite, its
         // position in `out` is really held by `entry_set` (already
@@ -351,32 +201,260 @@ fn expand_inner(
         composite_terminals.insert(s.name.clone(), namespaced_terminals(&child_flat, &s.name));
 
         // Record output aliases declared on the composite stage.
-        record_output_aliases(s, &child.stages, &inlined, &mut alias_map)?;
+        record_output_aliases(s, &inlined, &child_aliases, &mut alias_map)?;
 
         out.extend(inlined);
     }
 
-    // --- self-heal pass for this level ---
+    remap_composite_refs(&mut out, &composite_terminals, &alias_map);
+
+    Ok((out, entries, alias_map))
+}
+
+/// Refuses a composite or a loop inside a loop body.
+fn reject_nested_in_loops(pipe: &Pipeline) -> Result<(), ComposeError> {
+    // Reject composites AND nested loops inside loop bodies (unsupported in v1).
+    // A nested loop would be silently flattened by the emitter into one-shot
+    // calls that never iterate, so fail loud at compose time instead.
+    for s in &pipe.stages {
+        if s.is_loop() {
+            for b in &s.body {
+                if b.is_composite() {
+                    return Err(ComposeError::Invalid(format!(
+                        "pipeline '{}': `type: pipeline` inside a loop body is not supported (stage '{}')",
+                        pipe.id, b.name
+                    )));
+                }
+                if b.is_loop() {
+                    return Err(ComposeError::Invalid(format!(
+                        "pipeline '{}': a `type: loop` nested inside a loop body is not supported (stage '{}') — it would never iterate",
+                        pipe.id, b.name
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the fields a composite stage cannot carry, and nesting past `MAX_DEPTH`.
+fn check_composite_shape(s: &Stage, visited: &[String], depth: usize) -> Result<(), ComposeError> {
+    if s.agent.is_some() {
+        return Err(ComposeError::Invalid(format!(
+            "composite stage '{}' must not set 'agent'",
+            s.name
+        )));
+    }
+    if !s.skills.is_empty() {
+        return Err(ComposeError::Invalid(format!(
+            "composite stage '{}' must not set 'skills'",
+            s.name
+        )));
+    }
+    if !s.body.is_empty() {
+        return Err(ComposeError::Invalid(format!(
+            "composite stage '{}' must not set 'body'",
+            s.name
+        )));
+    }
+    if depth + 1 > MAX_DEPTH {
+        let mut chain = visited.to_vec();
+        chain.push(format!("(uses {})", s.uses.clone().unwrap_or_default()));
+        return Err(ComposeError::Invalid(format!(
+            "composition exceeds max depth {MAX_DEPTH}: {}",
+            chain.join(" -> ")
+        )));
+    }
+    Ok(())
+}
+
+/// Loads the pipeline the composite stage `uses:`, with the path it was found at.
+fn load_child(s: &Stage, roots: &[&Path]) -> Result<(PathBuf, Pipeline), ComposeError> {
+    let reference = s.uses.as_deref().ok_or_else(|| {
+        ComposeError::Invalid(format!("composite stage '{}' missing 'uses'", s.name))
+    })?;
+    let child_path = resolve_ref(reference, roots)
+        .map_err(|e| ComposeError::Invalid(format!("composite stage '{}': {e}", s.name)))?;
+    let child = pipeline::load(&child_path).map_err(|source| ComposeError::Child {
+        label: format!(
+            "composite stage '{}': uses '{reference}' -> {}",
+            s.name,
+            child_path.display()
+        ),
+        source,
+    })?;
+    Ok((child_path, child))
+}
+
+/// Refuses a child already on the composition chain.
+fn check_cycle(visited: &[String], child: &Pipeline) -> Result<(), ComposeError> {
+    if visited.contains(&child.id) {
+        let mut chain = visited.to_vec();
+        chain.push(child.id.clone());
+        return Err(ComposeError::Invalid(format!(
+            "composition cycle detected: {}",
+            chain.join(" -> ")
+        )));
+    }
+    Ok(())
+}
+
+/// Where the child resolves its own `uses:`.
+fn child_search_roots(child_path: &Path, roots: &[&Path]) -> Vec<PathBuf> {
+    // Child search roots: the child file's own directory first, then inherited.
+    let mut child_roots: Vec<PathBuf> = Vec::new();
+    if let Some(p) = child_path.parent() {
+        child_roots.push(p.to_path_buf());
+    }
+    child_roots.extend(roots.iter().map(|p| p.to_path_buf()));
+    child_roots
+}
+
+/// Refuses a missing required input and an input the child does not declare.
+fn check_child_inputs(
+    s: &Stage,
+    child: &Pipeline,
+    input_map: &BTreeMap<String, String>,
+) -> Result<(), ComposeError> {
+    for (k, spec) in &child.inputs {
+        if spec.required && !input_map.contains_key(k) && spec.default.is_none() {
+            return Err(ComposeError::Invalid(format!(
+                "composite stage '{}' (uses '{}'): required input '{}' not provided via with:/inputs:",
+                s.name, child.id, k
+            )));
+        }
+    }
+    // Reject inputs the child does NOT declare — these are silently dropped
+    // today (the root cause of the dev-composed `axes` drift), so fail loud.
+    for k in input_map.keys() {
+        if !child.inputs.contains_key(k) {
+            return Err(ComposeError::Invalid(format!(
+                "composite stage '{}' (uses '{}'): input '{}' is not declared by the referenced pipeline",
+                s.name, child.id, k
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The child's stages namespaced under the composite stage, their references and inputs bound.
+fn rewrite_child_stages(
+    s: &Stage,
+    child: &Pipeline,
+    child_flat: &[Stage],
+    input_map: &BTreeMap<String, String>,
+) -> Vec<Stage> {
+    // The set of stage names defined inside the child (top-level + bodies),
+    // used to decide which `stages.X` refs to namespace.
+    let child_names: HashSet<String> = child_flat
+        .iter()
+        .flat_map(|st| {
+            let mut v = vec![st.name.clone()];
+            v.extend(st.body.iter().map(|b| b.name.clone()));
+            v
+        })
+        .collect();
+
+    let ns = s.name.clone();
+    let child_inputs = child.inputs.clone();
+    // Carry the child's own settings so a reused sub-pipeline's
+    // `{{ settings.X }}` (e.g. a loop's max_correction_iterations) binds to
+    // the child's value, not the parent's (WI-P0-4).
+    let child_settings = child.settings.clone();
+    let rewriter: Box<Rewriter> = Box::new(|expr: &str| {
+        child_expr_rewrite(
+            expr,
+            &ns,
+            &child_names,
+            input_map,
+            &child_inputs,
+            &child_settings,
+        )
+    });
+
+    // Namespace + rewrite every child stage.
+    let mut inlined: Vec<Stage> = child_flat
+        .iter()
+        .map(|cs| rewrite_child_stage(cs, &s.name, s.model, rewriter.as_ref()))
+        .collect();
+    for st in &mut inlined {
+        if st.is_loop() && st.max_iterations.is_none() {
+            st.max_iterations = Some(serde_yaml::Value::from(
+                child.settings.max_correction_iterations,
+            ));
+        }
+        bind_skills_by(st, input_map, &child.inputs);
+    }
+    inlined
+}
+
+/// Carries the composite stage's `needs`, gate and `when` onto the inlined stages; returns the entry names.
+fn inherit_composite_fields(
+    s: &Stage,
+    child_entries: &HashSet<String>,
+    inlined: &mut [Stage],
+) -> HashSet<String> {
+    // Entry stages (the child's own real entry points, resolved through
+    // any further nesting via `child_entries` — NOT `child.stages`
+    // filtered by empty `needs`, which only holds if the child's entry is
+    // not itself composite) inherit the composite stage's needs / gate /
+    // when.
+    let entry_set: HashSet<String> = child_entries
+        .iter()
+        .map(|e| format!("{}{SEP}{}", s.name, e))
+        .collect();
+    let gate_truthy = s.declares_gate();
+    for st in inlined {
+        // LOC-51: the composite's `when:` reaches EVERY inlined stage, not
+        // just the entries — a skipped `needs` does not skip its successor,
+        // so a non-entry stage (e.g. `review__review`) would otherwise run.
+        // Loop bodies follow their container.
+        if let Some(w) = &s.when {
+            st.composite_when.push(w.clone());
+        }
+        if entry_set.contains(&st.name) {
+            st.needs = s.needs.clone();
+            // Unconditional overwrite (not `if st.composite_entry.is_none()`):
+            // a doubly-composite entry was already stamped by the recursive
+            // call that produced `child_flat`, and this outer level's stamp
+            // must win — one Workflow-pass boundary per top-level `uses:`,
+            // not per nesting level.
+            st.composite_entry = Some(s.name.clone());
+            if gate_truthy && st.gate.is_none() {
+                st.gate = s.gate.clone();
+            }
+            if st.when.is_none() {
+                st.when = s.when.clone();
+            }
+        }
+    }
+    entry_set
+}
+
+/// Self-heal pass of one level: points references to composites at their inlined stages.
+fn remap_composite_refs(
+    out: &mut [Stage],
+    composite_terminals: &BTreeMap<String, Vec<String>>,
+    alias_map: &AliasMap,
+) {
     if !composite_terminals.is_empty() {
-        for st in &mut out {
-            remap_needs(&mut st.needs, &composite_terminals);
+        for st in out.iter_mut() {
+            remap_stage_refs(st, composite_terminals);
             for b in &mut st.body {
-                remap_needs(&mut b.needs, &composite_terminals);
+                remap_stage_refs(b, composite_terminals);
             }
         }
     }
     if !alias_map.is_empty() {
         let alias_rewriter: Box<Rewriter> =
-            Box::new(move |expr: &str| alias_expr_rewrite(expr, &alias_map));
-        for st in &mut out {
+            Box::new(|expr: &str| alias_expr_rewrite(expr, alias_map));
+        for st in out.iter_mut() {
             apply_templates(st, alias_rewriter.as_ref());
             for b in &mut st.body {
                 apply_templates(b, alias_rewriter.as_ref());
             }
         }
     }
-
-    Ok((out, entries))
 }
 
 /// Build the composite stage's input mapping: `inputs` first, then `with`
@@ -392,28 +470,40 @@ fn build_input_map(s: &Stage) -> BTreeMap<String, String> {
     m
 }
 
-/// Rewrite a child template expression: substitute `inputs.K` with the parent
-/// mapping (or the child default), and namespace `stages.X` refs to inner stages.
+/// Substitutes `inputs.K` with the parent mapping or child default (empty when unbound, never the
+/// parent's input of the same name), and namespaces `stages.X` refs to inner stages.
 fn child_expr_rewrite(
     expr: &str,
     ns: &str,
     child_names: &HashSet<String>,
     input_map: &BTreeMap<String, String>,
     child_inputs: &BTreeMap<String, InputSpec>,
-    child_settings: &pipeline::Settings,
+    child_settings: &crate::models::pipeline::Settings,
 ) -> Option<String> {
+    if !is_bare_ref(expr) {
+        return rewrite_refs(expr, |parts| match parts {
+            ["inputs", k, rest @ ..] => {
+                let Some(bound) = bound_input(k, input_map, child_inputs) else {
+                    return child_inputs.contains_key(*k).then(|| "null".to_string());
+                };
+                let operand = as_operand(&bound)?;
+                if rest.is_empty() {
+                    return Some(operand);
+                }
+                (bound.trim_start().starts_with("{{") && !operand.contains('|'))
+                    .then(|| format!("{operand}.{}", rest.join(".")))
+            }
+            ["settings", k] => as_operand(&child_setting_literal(child_settings, k)?),
+            ["stages", st, ..] if child_names.contains(*st) => {
+                Some(format!("stages.{ns}{SEP}{}", parts[1..].join(".")))
+            }
+            _ => None,
+        });
+    }
     let parts: Vec<&str> = expr.split('.').map(str::trim).collect();
     match parts.as_slice() {
-        ["inputs", k] => {
-            if let Some(val) = input_map.get(*k) {
-                Some(val.clone())
-            } else {
-                child_inputs
-                    .get(*k)
-                    .and_then(|spec| spec.default.as_ref())
-                    .map(yaml_scalar_to_string)
-            }
-        }
+        ["inputs", k] => bound_input(k, input_map, child_inputs)
+            .or_else(|| child_inputs.contains_key(*k).then(String::new)),
         // Bind the child's own settings for its inlined stages; an unknown key
         // falls through (None) to be resolved against the parent at runtime.
         ["settings", k] => child_setting_literal(child_settings, k),
@@ -428,15 +518,115 @@ fn child_expr_rewrite(
     }
 }
 
-/// Resolve `settings.<k>` against the child pipeline's own settings to a scalar
-/// literal. Known fields always resolve (they carry serde defaults); unknown
-/// keys fall through to `extra`, then to `None` (→ resolved against the parent).
-fn child_setting_literal(settings: &pipeline::Settings, k: &str) -> Option<String> {
-    match k {
-        "max_correction_iterations" => Some(settings.max_correction_iterations.to_string()),
-        "max_total_stages" => settings.max_total_stages.map(|n| n.to_string()),
-        other => settings.extra.get(other).map(yaml_scalar_to_string),
+/// The value a composite gives a child input: its own mapping, else the child's default.
+fn bound_input(
+    name: &str,
+    input_map: &BTreeMap<String, String>,
+    child_inputs: &BTreeMap<String, InputSpec>,
+) -> Option<String> {
+    input_map.get(name).cloned().or_else(|| {
+        child_inputs
+            .get(name)
+            .and_then(|spec| spec.default.as_ref())
+            .map(yaml_scalar_to_string)
+    })
+}
+
+/// The `X` of a value that is `{{ inputs.X }}`, filtered or not.
+fn referenced_input(value: &str) -> Option<&str> {
+    let inner = value.trim().strip_prefix("{{")?.strip_suffix("}}")?;
+    let head = inner.split('|').next()?.trim();
+    head.strip_prefix("inputs.")
+        .filter(|name| name.chars().all(|c| is_ref_char(c) && c != '.'))
+}
+
+/// Points a child's `skills_by` at what the composite binds, since init only reads the parent's inputs.
+fn bind_skills_by(
+    stage: &mut Stage,
+    input_map: &BTreeMap<String, String>,
+    child_inputs: &BTreeMap<String, InputSpec>,
+) {
+    for body in &mut stage.body {
+        bind_skills_by(body, input_map, child_inputs);
     }
+    let Some(mut skills_by) = stage.skills_by.take() else {
+        return;
+    };
+    if !child_inputs.contains_key(&skills_by.input) {
+        stage.skills_by = Some(skills_by);
+        return;
+    }
+    let bound = bound_input(&skills_by.input, input_map, child_inputs);
+    if let Some(parent) = bound.as_deref().and_then(referenced_input) {
+        skills_by.input = parent.to_string();
+        stage.skills_by = Some(skills_by);
+    } else {
+        let literal = bound.filter(|value| !value.contains("{{"));
+        stage.skills = skills_by.resolve(&stage.skills, literal.as_deref());
+    }
+}
+
+fn is_ref_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.')
+}
+
+/// Whether `expr` is one dotted reference rather than an expression around references.
+fn is_bare_ref(expr: &str) -> bool {
+    expr.split('.')
+        .all(|part| part.trim().chars().all(is_ref_char))
+}
+
+/// Rewrites through `f` each dotted reference found outside quotes in a compound expression.
+fn rewrite_refs(expr: &str, f: impl Fn(&[&str]) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut copied = 0;
+    for (i, c) in unquoted_chars(expr) {
+        if i < copied || !c.is_alphabetic() || expr[..i].ends_with(is_ref_char) {
+            continue;
+        }
+        let end = expr[i..]
+            .find(|c| !is_ref_char(c))
+            .map_or(expr.len(), |len| i + len);
+        let parts: Vec<&str> = expr[i..end].split('.').collect();
+        if let Some(replacement) = f(&parts) {
+            out.push_str(&expr[copied..i]);
+            out.push_str(&replacement);
+            copied = end;
+        }
+    }
+    (copied > 0).then(|| {
+        out.push_str(&expr[copied..]);
+        format!("{{{{ {out} }}}}")
+    })
+}
+
+/// The text standing for a bound value inside a compound expression; `None` if it cannot be one operand.
+fn as_operand(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix("{{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+    {
+        let inner = inner.trim();
+        let head = inner.split('|').next().unwrap_or(inner).trim();
+        return (!inner.contains("{{") && is_bare_ref(head)).then(|| inner.to_string());
+    }
+    if trimmed.contains("{{") {
+        return None;
+    }
+    if matches!(trimmed, "true" | "false" | "null") || trimmed.parse::<f64>().is_ok() {
+        return Some(trimmed.to_string());
+    }
+    ['\'', '"']
+        .into_iter()
+        .find(|quote| !value.contains(*quote))
+        .map(|quote| format!("{quote}{value}{quote}"))
+}
+
+/// Resolve `settings.<k>` against the child pipeline's own settings to a scalar
+/// literal; `None` leaves the reference to the parent.
+fn child_setting_literal(settings: &crate::models::pipeline::Settings, k: &str) -> Option<String> {
+    settings.value(k).map(|value| yaml_scalar_to_string(&value))
 }
 
 /// Rewrite a sibling reference to a composite stage's aliased output, e.g.
@@ -445,18 +635,22 @@ fn alias_expr_rewrite(
     expr: &str,
     alias_map: &BTreeMap<(String, String), (String, String)>,
 ) -> Option<String> {
-    let parts: Vec<&str> = expr.split('.').map(str::trim).collect();
-    match parts.as_slice() {
+    let aliased = |parts: &[&str]| match parts {
         ["stages", comp, "outputs", out, rest @ ..] => {
             let key = (comp.to_string(), out.to_string());
             alias_map.get(&key).map(|(stage, inner_out)| {
                 let mut tail = vec![stage.clone(), "outputs".to_string(), inner_out.clone()];
                 tail.extend(rest.iter().map(|r| r.to_string()));
-                format!("{{{{ stages.{} }}}}", tail.join("."))
+                format!("stages.{}", tail.join("."))
             })
         }
         _ => None,
+    };
+    if !is_bare_ref(expr) {
+        return rewrite_refs(expr, aliased);
     }
+    let parts: Vec<&str> = expr.split('.').map(str::trim).collect();
+    aliased(&parts).map(|reference| format!("{{{{ {reference} }}}}"))
 }
 
 /// F-5 (Lot 3, Capitalisation): checklist of every `Stage` field that
@@ -470,7 +664,7 @@ fn alias_expr_rewrite(
 ///     - `needs`
 ///     - `merge_findings.from`
 ///   encoding "handlebars span"  (`{{ stages.<name>.* }}`, namespaced in
-///                                `apply_templates` via `rewrite_str`)
+///                                `apply_templates` via `expr::rewrite_spans`)
 ///     - `fan_out.from`
 ///     - `plan_tasks.from`
 ///
@@ -514,15 +708,15 @@ fn apply_templates(s: &mut Stage, f: &Rewriter) {
         *v = rewrite_value(v, f);
     }
     if let Some(w) = s.when.take() {
-        s.when = Some(rewrite_value(&w, f));
+        s.when = Some(rewrite_condition(&w, f));
     }
     s.composite_when = s
         .composite_when
         .iter()
-        .map(|w| rewrite_value(w, f))
+        .map(|w| rewrite_condition(w, f))
         .collect();
     if let Some(g) = s.gate.take() {
-        s.gate = Some(rewrite_value(&g, f));
+        s.gate = Some(rewrite_condition(&g, f));
     }
     if let Some(mi) = s.max_iterations.take() {
         s.max_iterations = Some(rewrite_value(&mi, f));
@@ -532,14 +726,14 @@ fn apply_templates(s: &mut Stage, f: &Rewriter) {
     // namespaced along with the producer stage, or the emitter can't resolve it.
     if let Some(fo) = &mut s.fan_out {
         if let Some(from) = fo.from.take() {
-            fo.from = Some(rewrite_str(&from, f));
+            fo.from = Some(crate::expr::rewrite_spans(&from, f));
         }
     }
     // Same for a plan-driven stage's `from: {{ stages.<planner>.outputs.<name> }}`:
     // the producer is namespaced by composition, so the ref must follow or the
     // emitter cannot locate plan.json.
     if let Some(pt) = &mut s.plan_tasks {
-        pt.from = rewrite_str(&pt.from, f);
+        pt.from = crate::expr::rewrite_spans(&pt.from, f);
     }
     if let Some(sc) = &mut s.scope {
         sc.allowed = rewrite_str_vec(&sc.allowed, f);
@@ -549,14 +743,22 @@ fn apply_templates(s: &mut Stage, f: &Rewriter) {
     }
 }
 
+/// A condition emptied by an unbound input stays false instead of being unreadable.
+fn rewrite_condition(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
+    match rewrite_value(v, f) {
+        serde_yaml::Value::String(s) if s.is_empty() => serde_yaml::Value::from("false"),
+        other => other,
+    }
+}
+
 fn rewrite_str_vec(v: &[String], f: &Rewriter) -> Vec<String> {
-    v.iter().map(|s| rewrite_str(s, f)).collect()
+    v.iter().map(|s| crate::expr::rewrite_spans(s, f)).collect()
 }
 
 /// Recursively rewrite template spans inside a YAML value.
 fn rewrite_value(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
     match v {
-        serde_yaml::Value::String(s) => serde_yaml::Value::String(rewrite_str(s, f)),
+        serde_yaml::Value::String(s) => serde_yaml::Value::String(crate::expr::rewrite_spans(s, f)),
         serde_yaml::Value::Sequence(seq) => {
             serde_yaml::Value::Sequence(seq.iter().map(|e| rewrite_value(e, f)).collect())
         }
@@ -569,32 +771,6 @@ fn rewrite_value(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
         }
         other => other.clone(),
     }
-}
-
-/// Walk `{{ ... }}` spans in a string (same grammar as `prompt::substitute`),
-/// replacing each via `f` when it returns `Some`.
-fn rewrite_str(s: &str, f: &Rewriter) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find("{{") {
-        let Some(end) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let raw = &rest[start + 2..start + 2 + end];
-        let expr = raw.trim();
-        match f(expr) {
-            Some(replacement) => out.push_str(&replacement),
-            None => {
-                out.push_str("{{");
-                out.push_str(raw);
-                out.push_str("}}");
-            }
-        }
-        rest = &rest[start + 2 + end + 2..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Terminal top-level stages of a child pipeline (no other top-level stage
@@ -637,6 +813,14 @@ fn body_terminals(body: &[Stage]) -> Vec<String> {
         .collect()
 }
 
+/// Repoints the stage lists naming a composite, `needs` and `merge_findings.from`, to its sinks.
+fn remap_stage_refs(stage: &mut Stage, map: &BTreeMap<String, Vec<String>>) {
+    remap_needs(&mut stage.needs, map);
+    if let Some(merge) = &mut stage.merge_findings {
+        remap_needs(&mut merge.from, map);
+    }
+}
+
 fn remap_needs(needs: &mut Vec<String>, map: &BTreeMap<String, Vec<String>>) {
     let mut new: Vec<String> = Vec::new();
     for n in needs.iter() {
@@ -663,20 +847,36 @@ fn remap_needs(needs: &mut Vec<String>, map: &BTreeMap<String, Vec<String>>) {
 /// namespaced stage output.
 fn record_output_aliases(
     s: &Stage,
-    child_stages: &[Stage],
     inlined: &[Stage],
-    alias_map: &mut BTreeMap<(String, String), (String, String)>,
+    child_aliases: &AliasMap,
+    alias_map: &mut AliasMap,
 ) -> anyhow::Result<()> {
+    let nested = |stage: &str, out: &str| (format!("{}{SEP}{stage}", s.name), out.to_string());
     for o in &s.outputs {
         match o {
             serde_yaml::Value::String(name) => {
                 // Alias to the inner stage that declares an output with this name.
-                let inner = find_declaring_stage(name, inlined, &s.name).map_err(|e| {
-                    anyhow::anyhow!("composite stage '{}': output '{}': {e}", s.name, name)
+                let target = strip_ext(name);
+                let mut inner = find_declaring_stage(name, inlined, &s.name).map_err(|e| {
+                    anyhow::anyhow!(ComposeError::Invalid(format!(
+                        "composite stage '{}': output '{}': {e}",
+                        s.name, name
+                    )))
                 })?;
-                if let Some((stage, out)) = inner {
-                    alias_map.insert((s.name.clone(), strip_ext(name)), (stage, out));
+                if inner.is_none() {
+                    let mut hits = child_aliases
+                        .iter()
+                        .filter(|((_, exposed), _)| *exposed == target)
+                        .map(|(_, (stage, out))| nested(stage, out));
+                    inner = hits.next().filter(|_| hits.next().is_none());
                 }
+                let inner = inner.ok_or_else(|| {
+                    anyhow::anyhow!(ComposeError::Invalid(format!(
+                        "composite stage '{}': output '{}' is not declared by exactly one inner stage",
+                        s.name, name
+                    )))
+                })?;
+                alias_map.insert((s.name.clone(), target), inner);
             }
             serde_yaml::Value::Mapping(m) => {
                 let from = m
@@ -687,36 +887,38 @@ fn record_output_aliases(
                     .and_then(|v| v.as_str());
                 if let Some(from) = from {
                     let (inner_stage, inner_out) = from.split_once('.').ok_or_else(|| {
-                        anyhow::anyhow!(
+                        anyhow::anyhow!(ComposeError::Invalid(format!(
                             "composite stage '{}': output `from: {}` must be `<stage>.<output>`",
-                            s.name,
-                            from
-                        )
+                            s.name, from
+                        )))
                     })?;
-                    // Verify the inner stage exists in the child.
-                    if !child_stages.iter().any(|cs| cs.name == inner_stage)
-                        && !child_stages
-                            .iter()
-                            .flat_map(|cs| cs.body.iter())
-                            .any(|b| b.name == inner_stage)
+                    let inner_out = strip_ext(inner_out);
+                    let namespaced = format!("{}{SEP}{inner_stage}", s.name);
+                    let is_inlined = inlined.iter().any(|st| {
+                        st.name == namespaced || st.body.iter().any(|b| b.name == namespaced)
+                    });
+                    let target = if let Some((stage, out)) =
+                        child_aliases.get(&(inner_stage.to_string(), inner_out.clone()))
                     {
-                        anyhow::bail!(
-                            "composite stage '{}': output `from: {}` references unknown inner stage '{}'",
-                            s.name,
-                            from,
-                            inner_stage
-                        );
-                    }
-                    let exposed = declared
-                        .map(strip_ext)
-                        .unwrap_or_else(|| strip_ext(inner_out));
-                    alias_map.insert(
-                        (s.name.clone(), exposed),
-                        (
-                            format!("{}{SEP}{}", s.name, inner_stage),
-                            strip_ext(inner_out),
-                        ),
-                    );
+                        nested(stage, out)
+                    } else if is_inlined {
+                        (namespaced, inner_out.clone())
+                    } else {
+                        let prefix = format!("{namespaced}{SEP}");
+                        let within: Vec<Stage> = inlined
+                            .iter()
+                            .filter(|st| st.name.starts_with(&prefix))
+                            .cloned()
+                            .collect();
+                        find_declaring_stage(&inner_out, &within, &s.name)?.ok_or_else(|| {
+                            anyhow::anyhow!(ComposeError::Invalid(format!(
+                                "composite stage '{}': output `from: {}` references unknown inner stage '{}'",
+                                s.name, from, inner_stage
+                            )))
+                        })?
+                    };
+                    let exposed = declared.map(strip_ext).unwrap_or(inner_out);
+                    alias_map.insert((s.name.clone(), exposed), target);
                 }
             }
             _ => {}
@@ -747,19 +949,10 @@ fn find_declaring_stage(
     match hits.len() {
         0 => Ok(None),
         1 => Ok(Some((hits.remove(0), target))),
-        _ => anyhow::bail!(
+        _ => anyhow::bail!(ComposeError::Invalid(format!(
             "ambiguous output '{output_name}' declared by multiple inner stages: {}",
             hits.join(", ")
-        ),
-    }
-}
-
-fn gate_is_truthy(gate: &Option<serde_yaml::Value>) -> bool {
-    match gate {
-        None => false,
-        Some(serde_yaml::Value::Bool(b)) => *b,
-        Some(serde_yaml::Value::Null) => false,
-        Some(_) => true,
+        ))),
     }
 }
 
@@ -772,23 +965,22 @@ fn yaml_scalar_to_string(v: &serde_yaml::Value) -> String {
     }
 }
 
-fn strip_ext(s: &str) -> String {
-    match s.rsplit_once('.') {
-        Some((n, _)) => n.to_string(),
-        None => s.to_string(),
-    }
-}
-
 /// Bail if any stage name (top-level or body) appears more than once.
 fn check_duplicate_names(pipe: &Pipeline) -> anyhow::Result<()> {
     let mut seen: HashSet<&str> = HashSet::new();
     for s in &pipe.stages {
         if !seen.insert(s.name.as_str()) {
-            anyhow::bail!("duplicate stage name after expansion: '{}'", s.name);
+            anyhow::bail!(ComposeError::Invalid(format!(
+                "duplicate stage name after expansion: '{}'",
+                s.name
+            )));
         }
         for b in &s.body {
             if !seen.insert(b.name.as_str()) {
-                anyhow::bail!("duplicate stage name after expansion: '{}'", b.name);
+                anyhow::bail!(ComposeError::Invalid(format!(
+                    "duplicate stage name after expansion: '{}'",
+                    b.name
+                )));
             }
         }
     }
@@ -796,1112 +988,9 @@ fn check_duplicate_names(pipe: &Pipeline) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "../tests/unit/compose_core_tests.rs"]
+mod tests;
 
-    #[test]
-    fn it_resolve_ref_refuses_absolute_path_outside_roots() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let yaml = outside.path().join("evil.yaml");
-        std::fs::write(
-            &yaml,
-            "version: 5
-id: evil
-stages: []
-",
-        )
-        .unwrap();
-        let reference = yaml.to_string_lossy().to_string();
-        let err = resolve_ref(&reference, &[root.path()]).unwrap_err();
-        assert!(err.to_string().contains(&reference), "{err}");
-    }
-
-    #[test]
-    fn it_resolve_ref_accepts_relative_ref_inside_root() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(
-            root.path().join("child.yaml"),
-            "version: 5
-id: child
-stages: []
-",
-        )
-        .unwrap();
-        let got = resolve_ref("child", &[root.path()]).unwrap();
-        assert!(got.ends_with("child.yaml"));
-        let abs = root.path().join("child.yaml");
-        let got = resolve_ref(&abs.to_string_lossy(), &[root.path()]).unwrap();
-        assert_eq!(got, abs);
-    }
-
-    #[test]
-    fn it_resolve_ref_refuses_id_match_via_symlink_outside_roots() {
-        // A symlinked YAML *inside* a composition root, whose `id:` matches the
-        // reference, must not resolve via the pipeline::discover ID-match path
-        // when it canonicalizes to a location outside every root.
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let real = outside.path().join("evil.yaml");
-        std::fs::write(
-            &real,
-            "version: 5
-id: evil-id
-stages: []
-",
-        )
-        .unwrap();
-        let link = root.path().join("evil-link.yaml");
-        #[cfg(unix)]
-        let symlinked = std::os::unix::fs::symlink(&real, &link).is_ok();
-        #[cfg(windows)]
-        let symlinked = std::os::windows::fs::symlink_file(&real, &link).is_ok();
-        #[cfg(not(any(unix, windows)))]
-        let symlinked = false;
-        if !symlinked {
-            // Unprivileged environment (common on Windows without dev mode /
-            // admin rights) — symlink creation itself failed, nothing to test.
-            return;
-        }
-        let err = resolve_ref("evil-id", &[root.path()]).unwrap_err();
-        assert!(err.to_string().contains("refused"), "{err}");
-    }
-    use super::*;
-    use crate::pipeline;
-
-    fn templates_dir() -> PathBuf {
-        aidp_testkit::fixtures::templates_dir()
-    }
-
-    fn tmp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("aidp-compose-{}-{}", tag, std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    fn stage<'a>(p: &'a Pipeline, name: &str) -> &'a Stage {
-        p.stages
-            .iter()
-            .find(|s| s.name == name)
-            .unwrap_or_else(|| panic!("missing stage {name}"))
-    }
-
-    fn input_str(s: &Stage, key: &str) -> String {
-        match s.inputs.get(key) {
-            Some(serde_yaml::Value::String(v)) => v.clone(),
-            other => panic!("input {key} not a string: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn it_expand_dev_composed_inlines_audit() {
-        let tpl = templates_dir();
-        let pipe = pipeline::load(&tpl.join("dev-composed.yaml")).unwrap();
-        let roots = [tpl.as_path()];
-        let eff = expand(&pipe, &roots).unwrap();
-
-        let names: Vec<&str> = eff.stages.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec![
-                // `dev-composed` is plan-driven now: its implementation stage is
-                // `implement` (compiled from plan.json), not the old `code` fan-out.
-                "prepare_branch",
-                // Prompt mode's demand stage: it turns the free text into the
-                // requirements note `plan` reads. Guarded on `inputs.prompt`, so a
-                // Jira run drops it at compile time — it is listed here because
-                // `expand` runs before any `when:` is evaluated.
-                "discover_prompt",
-                "plan",
-                "implement",
-                "qa__explore",
-                "qa__dim_correctness",
-                "qa__dim_security",
-                "qa__dim_perf",
-                "qa__dim_maintainability",
-                "qa__verify",
-                "qa__report",
-                "pr"
-            ]
-        );
-
-        // No composites remain.
-        assert!(eff.stages.iter().all(|s| !s.is_composite()));
-
-        // Entry of the child inherits the composite's needs.
-        assert_eq!(stage(&eff, "qa__explore").needs, vec!["implement"]);
-        // Internal child needs are namespaced.
-        assert_eq!(
-            stage(&eff, "qa__dim_correctness").needs,
-            vec!["qa__explore"]
-        );
-        assert_eq!(
-            stage(&eff, "qa__verify").needs,
-            vec![
-                "qa__dim_correctness",
-                "qa__dim_security",
-                "qa__dim_perf",
-                "qa__dim_maintainability"
-            ]
-        );
-        assert_eq!(stage(&eff, "qa__report").needs, vec!["qa__verify"]);
-        // Downstream `needs: [qa]` remapped to the child terminal.
-        assert_eq!(stage(&eff, "pr").needs, vec!["qa__report"]);
-
-        // Child input mapped to a parent expression stays a parent-context ref.
-        assert_eq!(
-            input_str(stage(&eff, "qa__explore"), "path"),
-            "{{ inputs.target_path }}"
-        );
-        // Sibling reference to the composite output is rewritten via the alias.
-        assert_eq!(
-            input_str(stage(&eff, "pr"), "audit_report"),
-            "{{ stages.qa__report.outputs.audit-report }}"
-        );
-
-        // find_stage + topo_sort operate on namespaced names.
-        assert!(pipeline::find_stage(&eff, "qa__report").is_some());
-        let layers = pipeline::topo_sort(&eff).unwrap();
-        assert!(layers.iter().flatten().any(|n| n == "qa__report"));
-    }
-
-    // A composite entry stage that is itself composite (`type: pipeline`) must
-    // not swallow an outer composite's `needs`: the real, doubly-namespaced
-    // entry stage has to inherit it transitively. `templates/dev.yaml`
-    // composes `discover` (`needs: [prepare_branch]`, uses `dev-discovery`),
-    // whose own first stage `knowledge` is itself composite (`uses:
-    // knowledge-read`, no `needs:` declared — an entry of `dev-discovery`),
-    // which composes the single stage `knowledge_read`. Before the fix,
-    // `entry_set` was computed from `child.stages` (the child's raw,
-    // unexpanded declarations) using each raw stage's own name — but a raw
-    // entry that is itself composite never survives expansion under that
-    // name, so the match silently failed and `discover__knowledge__knowledge_read`
-    // ended up with `needs: []`, free to dispatch before `prepare_branch`.
-    #[test]
-    fn it_triple_nested_composite_propagates_needs_to_the_real_entry() {
-        let tpl = templates_dir();
-        let pipe = pipeline::load(&tpl.join("dev.yaml")).unwrap();
-        let eff = expand(&pipe, &[tpl.as_path()]).unwrap();
-
-        assert_eq!(
-            stage(&eff, "discover__knowledge__knowledge_read").needs,
-            vec!["prepare_branch"]
-        );
-    }
-
-    // Mirror of `triple_nested_composite_propagates_needs_to_the_real_entry`
-    // for the TERMINAL / outbound side. A downstream `needs: [<composite>]`
-    // is remapped to that composite's terminal stages — but when the child's
-    // own sink stage is ITSELF composite, the raw declaration names a stage
-    // that never survives expansion. `namespaced_terminals` has no branch for
-    // `is_composite()` (only for `is_loop()`), so walking `child.stages`
-    // emitted `<ns>__<raw sink name>` — a phantom. Walking the expanded
-    // `child_flat` yields the real, doubly-namespaced sink instead.
-    #[test]
-    fn it_nested_composite_terminal_remaps_downstream_needs_to_the_real_sink() {
-        let dir = tmp_dir("nestedterm");
-        // 3 levels: outer -> mid (uses inner as its own sink) -> inner.
-        std::fs::write(
-            dir.join("inner.yaml"),
-            "version: 5
-id: inner
-stages:
-  - { name: i_first, agent: executor }
-  - { name: i_last, agent: executor, needs: [i_first] }
-",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("mid.yaml"),
-            "version: 5
-id: mid
-stages:
-  - { name: m_first, agent: executor }
-  - { name: m_sink, type: pipeline, uses: inner, needs: [m_first] }
-",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("outer.yaml"),
-            "version: 5
-id: outer
-stages:
-  - { name: c, type: pipeline, uses: mid }
-  - { name: after, agent: executor, needs: [c] }
-",
-        )
-        .unwrap();
-
-        let pipe = pipeline::load(&dir.join("outer.yaml")).unwrap();
-        let eff = expand(&pipe, &[dir.as_path()]).unwrap();
-
-        // The real sink is doubly namespaced; `c__m_sink` never exists.
-        let names: Vec<&str> = eff.stages.iter().map(|s| s.name.as_str()).collect();
-        assert!(
-            names.contains(&"c__m_sink__i_last"),
-            "expected the doubly-namespaced sink, got: {names:?}"
-        );
-        assert!(!names.contains(&"c__m_sink"), "got: {names:?}");
-
-        assert_eq!(stage(&eff, "after").needs, vec!["c__m_sink__i_last"]);
-        // And the whole thing must actually topo-sort.
-        pipeline::topo_sort(&eff).expect("expanded pipeline must topo-sort");
-    }
-
-    // The 7 real templates that compose `dev-discovery` — whose own sink
-    // stage `knowledge_sync` is composite (`uses: knowledge-update`, itself a
-    // 2-stage pipeline sinking on `knowledge_feature_update`) — used to have
-    // their downstream `needs: [discover]` remapped to the phantom
-    // `discover__knowledge_sync`, so `topo_sort` failed and the downstream
-    // stage silently lost its "## Upstream outputs" prompt section.
-    #[test]
-    fn it_templates_composing_dev_discovery_topo_sort() {
-        let tpl = templates_dir();
-        for id in [
-            "dev",
-            "dev-angular",
-            "dev-csharp",
-            "dev-csharp-cheat-stack",
-            "dev-lambda-ts",
-            "dev-lambda-tsgit",
-            "test-csharp",
-        ] {
-            let pipe = pipeline::load(&tpl.join(format!("{id}.yaml"))).unwrap();
-            let eff = expand(&pipe, &[tpl.as_path()]).unwrap();
-
-            let names: Vec<&str> = eff.stages.iter().map(|s| s.name.as_str()).collect();
-            assert!(
-                names.contains(&"discover__knowledge_sync__knowledge_feature_update"),
-                "{id}: expected the real dev-discovery sink, got: {names:?}"
-            );
-            assert!(
-                !names.contains(&"discover__knowledge_sync"),
-                "{id}: phantom composite stage survived expansion: {names:?}"
-            );
-            // Every `needs` entry must name a stage that actually exists.
-            for st in &eff.stages {
-                for n in &st.needs {
-                    assert!(
-                        names.contains(&n.as_str()),
-                        "{id}: stage '{}' needs unknown stage '{n}'",
-                        st.name
-                    );
-                }
-            }
-            pipeline::topo_sort(&eff)
-                .unwrap_or_else(|e| panic!("{id}: topo_sort must succeed, got: {e}"));
-
-            // The real symptom was not the topo error (run.rs degrades to an
-            // empty plan on it) but the downstream stage silently losing its
-            // "## Upstream outputs" prompt section: workflow_emit emits
-            // `up({needs})` verbatim from this list, and `up()` no-ops on a
-            // name absent from `results`. So assert the remap target itself,
-            // not merely that the sort succeeds.
-            assert_eq!(
-                stage(&eff, "plan").needs,
-                vec!["discover__knowledge_sync__knowledge_feature_update"],
-                "{id}: stage 'plan' must depend on the real dev-discovery sink"
-            );
-        }
-    }
-
-    #[test]
-    fn it_effective_pipeline_revalidates() {
-        let tpl = templates_dir();
-        let pipe = pipeline::load(&tpl.join("dev-composed.yaml")).unwrap();
-        let eff = expand(&pipe, &[tpl.as_path()]).unwrap();
-
-        let dir = tmp_dir("revalidate");
-        let out = dir.join("effective.yaml");
-        std::fs::write(&out, serde_yaml::to_string(&eff).unwrap()).unwrap();
-        // load() runs schema validation; must pass with namespaced names.
-        pipeline::load(&out).expect("effective pipeline must re-validate against schema");
-    }
-
-    #[test]
-    fn it_cycle_is_detected() {
-        let dir = tmp_dir("cycle");
-        std::fs::write(
-            dir.join("a.yaml"),
-            "version: 4\nid: a\nstages:\n  - { name: s, type: pipeline, uses: b }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("b.yaml"),
-            "version: 4\nid: b\nstages:\n  - { name: s, type: pipeline, uses: a }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("a.yaml")).unwrap();
-        let err = expand(&pipe, &[dir.as_path()]).unwrap_err().to_string();
-        assert!(err.contains("cycle"), "expected cycle error, got: {err}");
-    }
-
-    // WI-P3-2: the total flattened-stage count is bounded; a pipeline that
-    // exceeds its `settings.max_total_stages` bails, while the default (256)
-    // leaves normal pipelines untouched.
-    // WI-P0-4: a reused child's `{{ settings.X }}` binds to the CHILD's value,
-    // not the parent's, for its inlined stages.
-    #[test]
-    fn it_child_settings_bind_for_inlined_child() {
-        let dir = tmp_dir("childsettings");
-        std::fs::write(
-            dir.join("child.yaml"),
-            "version: 5\nid: childs\nsettings: { max_correction_iterations: 5 }\nstages:\n  - { name: work, agent: executor, inputs: { cap: \"{{ settings.max_correction_iterations }}\" } }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 5\nid: parents\nsettings: { max_correction_iterations: 2 }\nstages:\n  - { name: c, type: pipeline, uses: childs }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let eff = expand(&pipe, &[dir.as_path()]).unwrap();
-        // The inlined child stage must see the CHILD's 5, not the parent's 2.
-        assert_eq!(input_str(stage(&eff, "c__work"), "cap"), "5");
-    }
-
-    #[test]
-    fn it_total_stage_budget_enforced() {
-        let dir = tmp_dir("stagebudget");
-        std::fs::write(
-            dir.join("wide.yaml"),
-            "version: 5\nid: wide\nsettings: { max_total_stages: 2 }\nstages:\n  - { name: a, agent: analyzer }\n  - { name: b, agent: analyzer }\n  - { name: c, agent: analyzer }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("wide.yaml")).unwrap();
-        let err = expand(&pipe, &[dir.as_path()]).unwrap_err().to_string();
-        assert!(err.contains("exceeding the limit of 2"), "got: {err}");
-
-        std::fs::write(
-            dir.join("ok.yaml"),
-            "version: 5\nid: okwide\nstages:\n  - { name: a, agent: analyzer }\n  - { name: b, agent: analyzer }\n  - { name: c, agent: analyzer }\n",
-        )
-        .unwrap();
-        let pipe2 = pipeline::load(&dir.join("ok.yaml")).unwrap();
-        assert!(
-            expand(&pipe2, &[dir.as_path()]).is_ok(),
-            "default limit must not reject a small pipeline"
-        );
-    }
-
-    // WI-P2-7: a `type: loop` nested in a loop body is rejected at compose time.
-    #[test]
-    fn it_nested_loop_in_loop_body_rejected() {
-        let dir = tmp_dir("nestloop");
-        std::fs::write(
-            dir.join("p.yaml"),
-            "version: 5\nid: nest\nstages:\n  - name: outer\n    type: loop\n    body:\n      - name: inner\n        type: loop\n        body:\n          - { name: step, agent: executor }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("p.yaml")).unwrap();
-        let err = expand(&pipe, &[dir.as_path()]).unwrap_err().to_string();
-        assert!(err.contains("nested inside a loop body"), "got: {err}");
-    }
-
-    // WI-P2-7: a composite passing an input the child does not declare is rejected.
-    #[test]
-    fn it_unknown_child_input_rejected() {
-        let dir = tmp_dir("unknowninput");
-        std::fs::write(
-            dir.join("child.yaml"),
-            "version: 5\nid: ch\ninputs:\n  known: { kind: string }\nstages:\n  - { name: work, agent: executor, inputs: { x: \"{{ inputs.known }}\" } }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 5\nid: par\nstages:\n  - { name: c, type: pipeline, uses: ch, with: { known: \"a\", bogus: \"b\" } }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let err = expand(&pipe, &[dir.as_path()]).unwrap_err().to_string();
-        assert!(
-            err.contains("not declared by the referenced pipeline"),
-            "got: {err}"
-        );
-    }
-
-    // LOC-51: a composite's `when:` must reach its non-entry stages too — a
-    // skipped `needs` does not skip its successor, so without it the child's
-    // synthesis stage ran on a skipped review. A stage's own `when:` is kept.
-    #[test]
-    fn it_composite_when_reaches_non_entry_stages() {
-        let dir = tmp_dir("compwhen");
-        std::fs::write(
-            dir.join("child.yaml"),
-            "version: 5
-id: chw
-stages:
-  - { name: axis, agent: reviewer }
-  - { name: synth, agent: reviewer, needs: [axis], when: \"{{ inputs.x == 'y' }}\" }
-  - { name: tail, agent: reviewer, needs: [synth] }
-",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 5
-id: parw
-inputs:
-  track: { kind: string, default: standard }
-  x: { kind: string, default: y }
-stages:
-  - { name: c, type: pipeline, uses: chw, when: \"{{ inputs.track == 'deep' }}\" }
-  - { name: after, agent: executor, needs: [c] }
-",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let eff = expand(&pipe, &[dir.as_path()]).unwrap();
-        let cond = serde_yaml::Value::String("{{ inputs.track == 'deep' }}".into());
-        for name in ["c__axis", "c__synth", "c__tail"] {
-            assert_eq!(
-                stage(&eff, name).composite_when,
-                vec![cond.clone()],
-                "{name}"
-            );
-        }
-        assert!(stage(&eff, "c__synth").when.is_some());
-        assert!(stage(&eff, "after").composite_when.is_empty());
-    }
-
-    // A dynamic fan-out's `from: {{ stages.<producer>.signals.<prop> }}` must be
-    // namespaced when the child pipeline is inlined, else the emitter can't
-    // resolve the producer stage.
-    #[test]
-    fn it_fanout_from_is_namespaced_on_inline() {
-        let dir = tmp_dir("fanoutns");
-        std::fs::write(
-            dir.join("child.yaml"),
-            "version: 5\nid: chfo\nstages:\n  - { name: plan, agent: planner }\n  - name: work\n    agent: executor\n    needs: [plan]\n    fan_out: { from: \"{{ stages.plan.signals.shards }}\", max: 4 }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 5\nid: parfo\nstages:\n  - { name: c, type: pipeline, uses: chfo }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let eff = expand(&pipe, &[dir.as_path()]).unwrap();
-        let work = stage(&eff, "c__work");
-        let from = work.fan_out.as_ref().unwrap().from.as_deref().unwrap();
-        assert_eq!(from, "{{ stages.c__plan.signals.shards }}");
-    }
-
-    // A doubly-composite entry (an entry stage reached through two nested
-    // `uses:` levels) is stamped by the OUTERMOST composite only — one
-    // Workflow-pass boundary per top-level `uses:`, not one per nesting
-    // level. The inner stamp (`m`) must be overwritten by the outer one
-    // (`c`), never merged or left as a second, inner-scoped marker.
-    #[test]
-    fn it_nested_composite_entry_is_stamped_by_the_outermost_uses() {
-        let dir = tmp_dir("nestedentry");
-        std::fs::write(
-            dir.join("inner.yaml"),
-            "version: 5\nid: innerdbl\nstages:\n  - { name: x, agent: executor }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("mid.yaml"),
-            "version: 5\nid: middbl\nstages:\n  - { name: m, type: pipeline, uses: innerdbl }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 5\nid: outerdbl\nstages:\n  - { name: c, type: pipeline, uses: middbl }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let eff = expand(&pipe, &[dir.as_path()]).unwrap();
-        let entry = stage(&eff, "c__m__x");
-        assert_eq!(
-            entry.composite_entry.as_deref(),
-            Some("c"),
-            "the outermost composite (`c`) must own the pass boundary, not the inner `m`"
-        );
-    }
-
-    // F-5: `merge_findings.from` names producer stages the "bare name" way
-    // (like `needs`, not a handlebars span), so it must be namespaced the
-    // same way `needs` already is on inline composition — mirror of
-    // `fanout_from_is_namespaced_on_inline` for the other encoding.
-    #[test]
-    fn it_merge_findings_from_is_namespaced_on_inline() {
-        let dir = tmp_dir("mergefindns");
-        std::fs::write(
-            dir.join("child.yaml"),
-            "version: 5\nid: chmf\nstages:\n  - { name: a, agent: reviewer, outputs: [findings.json] }\n  - { name: b, agent: reviewer, outputs: [findings.json] }\n  - name: synth\n    agent: reviewer\n    needs: [a, b]\n    merge_findings: { from: [a, b], out: findings.json }\n    outputs: [findings.json]\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 5\nid: parmf\nstages:\n  - { name: c, type: pipeline, uses: chmf }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let eff = expand(&pipe, &[dir.as_path()]).unwrap();
-        let synth = stage(&eff, "c__synth");
-        let from = &synth.merge_findings.as_ref().unwrap().from;
-        assert_eq!(from, &vec!["c__a".to_string(), "c__b".to_string()]);
-    }
-
-    #[test]
-    fn it_missing_reference_errors() {
-        let dir = tmp_dir("missing");
-        std::fs::write(
-            dir.join("p.yaml"),
-            "version: 4\nid: p\nstages:\n  - { name: s, type: pipeline, uses: nope }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("p.yaml")).unwrap();
-        let err = expand(&pipe, &[dir.as_path()]).unwrap_err().to_string();
-        assert!(err.contains("unknown pipeline reference"), "got: {err}");
-    }
-
-    #[test]
-    fn it_required_child_input_must_be_provided() {
-        let dir = tmp_dir("reqinput");
-        std::fs::write(
-            dir.join("child.yaml"),
-            "version: 4\nid: child\ninputs:\n  must: { required: true, kind: string }\nstages:\n  - { name: work, agent: executor, inputs: { x: \"{{ inputs.must }}\" } }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("parent.yaml"),
-            "version: 4\nid: parent\nstages:\n  - { name: c, type: pipeline, uses: child }\n",
-        )
-        .unwrap();
-        let pipe = pipeline::load(&dir.join("parent.yaml")).unwrap();
-        let err = expand(&pipe, &[dir.as_path()]).unwrap_err().to_string();
-        assert!(err.contains("required input 'must'"), "got: {err}");
-    }
-
-    // ======================================================================
-    // Lot T ratchet: one cargo test per migration rule, locking down the
-    // park's post-migration state so it cannot regress. Every test below
-    // PARSES the YAML (via `pipeline::load`, same as the production code
-    // path) and walks the resulting structure — never a raw line-oriented
-    // grep of the file text. That distinction is load-bearing: a raw count
-    // of the substring "model:" over these 39 templates finds 260 lines,
-    // but only 259 are real pins (the 260th is prose inside a
-    // `description:`), and 47 of the real pins live inside single-line
-    // inline flow mappings (`{ name: x, model: sonnet }`) that a
-    // line-oriented scan would misparse as one unit instead of two fields.
-    // Measured on ae20d7a / 2026-09-11 — verify these counts on the tree
-    // you are running against, do not force them.
-    // ======================================================================
-
-    /// Recursively collect every string scalar reachable from a `serde_yaml`
-    /// value (sequence/mapping contents), preserving nothing about its
-    /// position — callers only care about substring content.
-    fn collect_yaml_strings<'a>(v: &'a serde_yaml::Value, out: &mut Vec<&'a str>) {
-        match v {
-            serde_yaml::Value::String(s) => out.push(s.as_str()),
-            serde_yaml::Value::Sequence(seq) => {
-                for item in seq {
-                    collect_yaml_strings(item, out);
-                }
-            }
-            serde_yaml::Value::Mapping(m) => {
-                for val in m.values() {
-                    collect_yaml_strings(val, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Every string in `pipe` that could plausibly embed a `{{ inputs.X }}`
-    /// handlebars reference: pipeline/stage `description`/`policy`, a
-    /// stage's `inputs:`/`with:` call arguments, `when:`/`gate:`/
-    /// `max_iterations:`, its `scope:` path lists, and the fan-out /
-    /// plan-tasks merge hints. Deliberately excludes `Pipeline.inputs`
-    /// (`InputSpec.description` is schema documentation for a human filling
-    /// in `--inputs`, never evaluated as an expression). Recurses into loop
-    /// bodies via `pipeline::flat_stages`; a composite (`type: pipeline`)
-    /// stage's own referenced pipeline is a separate file, walked on its own
-    /// turn by the same loop in each caller.
-    fn all_template_strings(pipe: &Pipeline) -> Vec<&str> {
-        let mut out = vec![pipe.description.as_str()];
-        out.extend(pipe.policy.iter().map(String::as_str));
-        for st in pipeline::flat_stages(pipe) {
-            out.push(st.description.as_str());
-            out.extend(st.policy.iter().map(String::as_str));
-            for v in st.inputs.values() {
-                collect_yaml_strings(v, &mut out);
-            }
-            for v in st.with.values() {
-                collect_yaml_strings(v, &mut out);
-            }
-            if let Some(w) = &st.when {
-                collect_yaml_strings(w, &mut out);
-            }
-            if let Some(g) = &st.gate {
-                collect_yaml_strings(g, &mut out);
-            }
-            if let Some(mi) = &st.max_iterations {
-                collect_yaml_strings(mi, &mut out);
-            }
-            if let Some(sc) = &st.scope {
-                out.extend(sc.allowed.iter().map(String::as_str));
-                out.extend(sc.denied.iter().map(String::as_str));
-                out.extend(sc.writes.iter().map(String::as_str));
-                out.extend(sc.reads.iter().map(String::as_str));
-            }
-            if let Some(fo) = &st.fan_out {
-                out.extend(fo.items.iter().map(String::as_str));
-                if let Some(f) = &fo.from {
-                    out.push(f.as_str());
-                }
-                if let Some(h) = &fo.merge_hint {
-                    out.push(h.as_str());
-                }
-            }
-            if let Some(pt) = &st.plan_tasks {
-                out.push(pt.from.as_str());
-                if let Some(h) = &pt.merge_hint {
-                    out.push(h.as_str());
-                }
-            }
-        }
-        out
-    }
-
-    /// Every `inputs.<NAME>` identifier found strictly inside a `{{ ... }}`
-    /// handlebars span of `text` — never a bare `inputs.X` substring, which
-    /// can legitimately appear in prose (a description explaining "lands in
-    /// inputs.target" is not itself a reference the schema must satisfy).
-    /// The identifier is matched in full (`[A-Za-z0-9_]+`), so
-    /// `inputs.target_path` is never mistaken for a truncated `inputs.target`.
-    fn input_refs_in(text: &str) -> Vec<String> {
-        use once_cell::sync::Lazy;
-        static SPAN: Lazy<regex::Regex> =
-            Lazy::new(|| regex::Regex::new(r"\{\{([^}]*)\}\}").unwrap());
-        static NAME: Lazy<regex::Regex> =
-            Lazy::new(|| regex::Regex::new(r"inputs\.([A-Za-z0-9_]+)").unwrap());
-        let mut out = Vec::new();
-        for span in SPAN.captures_iter(text) {
-            for name in NAME.captures_iter(&span[1]) {
-                out.push(name[1].to_string());
-            }
-        }
-        out
-    }
-
-    // 1) R-*: the base sanity check every other test below depends on — every
-    // template in the park must still load, expand (composites inlined) and
-    // topo-sort. Catches a template that fails to even parse or compose (bad
-    // YAML, a broken `uses:`, a cycle, an unresolved `needs:`) that a
-    // narrower rule-specific test below would never touch. The fail-closed
-    // count guards against the whole test silently vacuously passing if
-    // `templates_dir()` ever pointed at an empty or missing directory.
-    #[test]
-    fn it_every_template_in_the_park_loads_and_expands() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        let discovered = pipeline::discover(&roots).expect("discover templates/");
-        let n = discovered.len();
-        assert!(
-            n >= 39,
-            "aucun template decouvert - la disposition du depot a change"
-        );
-        for (id, path) in discovered {
-            let pipe = pipeline::load(&path)
-                .unwrap_or_else(|e| panic!("load {id} ({}): {e}", path.display()));
-            let eff = expand(&pipe, &roots).unwrap_or_else(|e| panic!("expand {id}: {e}"));
-            // The `KNOWN_TERMINAL_REMAP_REGRESSION` named-exception list that
-            // stood here (7 templates asserted to FAIL `topo_sort`, because a
-            // composite terminal that was itself composite got remapped to a
-            // name that never survives expansion) is gone: the bug it tracked
-            // is fixed. `composite_terminals` is now built from the flattened
-            // `child_flat` rather than the raw `child.stages`, so there is no
-            // exception left — every template must topo-sort. The dedicated
-            // regression tests are, below in this module,
-            // `nested_composite_terminal_remaps_downstream_needs_to_the_real_sink`
-            // and `templates_composing_dev_discovery_topo_sort`, plus
-            // `workflow_emit::nested_composite_sink_is_emitted_as_a_resolvable_upstream`
-            // for the emitted `up(...)` call site.
-            pipeline::topo_sort(&eff).unwrap_or_else(|e| panic!("topo_sort {id}: {e}"));
-        }
-    }
-
-    // 3) R-KIND-1: a template marked `kind: fragment` is a composition brick,
-    // never meant to run standalone, so if nothing in the park actually
-    // `uses:` it, it is a dead file nobody discovers by browsing
-    // `templates/` (marking it `fragment` hides it from a human's mental map
-    // of runnable pipelines, but grants no benefit if truly orphaned). This
-    // is the test that would have caught the `dev-tests-csharp` orphan
-    // before Lot T archived it (T8) instead of leaving it to a human's
-    // periodic audit.
-    #[test]
-    fn it_every_fragment_is_referenced_by_some_uses() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        let discovered = pipeline::discover(&roots).expect("discover templates/");
-
-        let mut fragments: Vec<String> = Vec::new();
-        let mut used: HashSet<String> = HashSet::new();
-        for (id, path) in &discovered {
-            let pipe = pipeline::load(path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-            if pipe.kind == "fragment" {
-                fragments.push(id.clone());
-            }
-            for st in pipeline::flat_stages(&pipe) {
-                if let Some(u) = &st.uses {
-                    used.insert(u.clone());
-                    // `uses:` can also name a path (`dir/child.yaml`); a
-                    // fragment referenced that way still counts, matched on
-                    // the referencing file's basename.
-                    if let Some(stem) = Path::new(u).file_stem().and_then(|s| s.to_str()) {
-                        used.insert(stem.to_string());
-                    }
-                }
-            }
-        }
-
-        for id in &fragments {
-            assert!(
-                used.contains(id),
-                "template {id} is kind: fragment but no `uses:` anywhere in the park references it - orphaned fragment"
-            );
-        }
-    }
-
-    // 4) R-INP-1: a `{{ inputs.X }}` reference to an input the pipeline never
-    // declares in its own `inputs:` block silently resolves to nothing at
-    // render time (the literal `{{ inputs.X }}` text is left in the emitted
-    // prompt instead of failing) — this is the class of bug where an input
-    // gets renamed or removed but a stray reference to the old name survives
-    // in some other stage. `target` and `jira_key` are exempt by name: the
-    // CLI driver injects both unconditionally regardless of what a pipeline
-    // declares (see `pipeline::validate_inputs`'s own doc comment), so
-    // several templates read them without ever declaring them.
-    #[test]
-    fn it_every_input_reference_is_declared() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            let pipe = pipeline::load(&path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-            for text in all_template_strings(&pipe) {
-                for name in input_refs_in(text) {
-                    if name == "target" || name == "jira_key" {
-                        continue;
-                    }
-                    assert!(
-                        pipe.inputs.contains_key(&name),
-                        "template {id}: `{{{{ inputs.{name} }}}}` is referenced but not declared in `inputs:` (found in {text:?})"
-                    );
-                }
-            }
-        }
-    }
-
-    // 5) R-INP-2: `InputSpec::description` is a `String`, not an
-    // `Option<String>` — the type lets it silently default to `""`, so an
-    // empty description on a `required: true` input slips through schema
-    // validation and stays invisible until a human reads the rendered prompt
-    // and finds no explanation of what to actually pass. An optional input
-    // is exempt: it can reasonably lean on its `default:` to communicate
-    // intent instead.
-    #[test]
-    fn it_every_required_input_has_a_description() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            let pipe = pipeline::load(&path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-            for (name, spec) in &pipe.inputs {
-                if spec.required {
-                    assert!(
-                        !spec.description.trim().is_empty(),
-                        "template {id}: required input '{name}' has no description"
-                    );
-                }
-            }
-        }
-    }
-
-    // 6) R-INP-3: a declared input nobody reads anywhere is either dead
-    // weight (safe to delete) or wired through a channel this scan cannot
-    // see — every survivor in today's park is the latter, so each gets a
-    // NAMED, commented exception here instead of a silent pass that could
-    // just as easily hide a real dead input tomorrow. `skills_by.input`
-    // counts as a reference even though it is not a `{{ inputs.X }}`
-    // handlebars span: `SkillsBy::resolve` reads that input's runtime value
-    // directly, exactly like a handlebars ref would — without this,
-    // `dev.yaml`'s `stack` input (read only via `skills_by: { input: stack,
-    // ... }`) would wrongly read as unreferenced and fail this test.
-    #[test]
-    fn it_every_declared_input_is_referenced() {
-        // `feature` feeds `run::feature_key` (git branch name AND vault
-        // folder) entirely outside prompt rendering, so it is never a
-        // `{{ inputs.feature }}` handlebars span in these 21 templates
-        // specifically. `gha-fix` / `sonar-fix` / `pr-comments` set it from
-        // the CI autopilot's dispatch plan (the PR's ticket key) rather than
-        // from a `{{ feature }}` on the command line, but the same rule
-        // applies: nothing in their stage bodies renders it. `func-doc.yaml`
-        // also declares `feature` but DOES reference `{{ inputs.feature }}`
-        // directly (twice) — it is therefore correctly absent from this
-        // list; adding it back here would hide a real regression if that
-        // reference were ever deleted.
-        const FEATURE_EXEMPT: &[&str] = &[
-            "cartography-cheat",
-            "correction-after-test-dev",
-            "dev",
-            "dev-aidp",
-            "dev-aidp-viewer",
-            "dev-angular",
-            "dev-composed",
-            "dev-csharp",
-            "dev-csharp-cheat-stack",
-            "dev-csharp-short",
-            "dev-flow",
-            "dev-from-audit",
-            "dev-from-audit-lambda-ts",
-            "dev-lambda-ts",
-            "dev-lambda-tsgit",
-            "dev-model-mix",
-            "cheat-local-dev",
-            "gha-fix",
-            "knowledge-init",
-            "pr-comments",
-            "sonar-fix",
-            "test-csharp",
-        ];
-
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            let pipe = pipeline::load(&path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-
-            let mut referenced: HashSet<String> = HashSet::new();
-            for text in all_template_strings(&pipe) {
-                referenced.extend(input_refs_in(text));
-            }
-            for st in pipeline::flat_stages(&pipe) {
-                if let Some(sb) = &st.skills_by {
-                    referenced.insert(sb.input.clone());
-                }
-            }
-
-            for name in pipe.inputs.keys() {
-                if referenced.contains(name) {
-                    continue;
-                }
-                let exempt = (name == "feature" && FEATURE_EXEMPT.contains(&id.as_str()))
-                    // ticket_id: mapped by test-us-e2e.yaml's `with:` into its
-                    // composed `design` stage (`uses: test-scenarios`) — not
-                    // read inside test-scenarios.yaml itself, but
-                    // `compose::expand` fails hard on a child input the
-                    // parent maps that the child does not declare, so
-                    // removing it here breaks composition even though this
-                    // scan sees no reference.
-                    || (name == "ticket_id" && id == "test-scenarios")
-                    // pr: declared on these 3, but every stage in them reads
-                    // `inputs.target` instead — a documented detour (see
-                    // each file's own comment), not dead weight.
-                    || (name == "pr" && matches!(id.as_str(), "gha-fix" | "pr-comments" | "sonar-fix"))
-                    // prompt: cheat-local-dev declares it as an alternative to
-                    // jira_keys (documented at the top of the file), used by the
-                    // planner stage to frame the discovery, but not referenced in
-                    // any stage input binding or handlebars template.
-                    || (name == "prompt" && id == "cheat-local-dev");
-
-                assert!(
-                    exempt,
-                    "template {id}: declared input '{name}' is never referenced (no handlebars span, no skills_by.input) and is not in a named exception list"
-                );
-            }
-        }
-    }
-
-    // 7) R-POL-1: the ONE lexical/heuristic test in this ratchet — every
-    // other test here parses structure, but "imperative/prohibitive doctrine
-    // left in prose" has no structural shape to test for, so this greps on
-    // purpose. Doctrine belongs in `policy:` (rendered under its own "##
-    // Règles non négociables" heading by `prompt.rs`), never smuggled back
-    // into `description:`, where nothing stops a future edit from drifting
-    // it out of sync with the real rule. Scoped to `Pipeline.description`
-    // and `Stage.description` only (recursing into loop bodies) —
-    // `InputSpec.description` is schema documentation for a human filling in
-    // `--inputs`, a different audience, and scanning it would catch
-    // unrelated false positives (e.g. an enum input documenting its own
-    // `always`/`never` VALUES in prose).
-    #[test]
-    fn it_no_doctrine_left_in_descriptions() {
-        // Restrict the markers to words that are genuinely prohibitive
-        // ("never"/"jamais"/"must not") — NOT "always"/"toujours", which
-        // mostly narrate a factual constant (e.g. dev-aidp.yaml: "DEMAND is
-        // always plain text") and would drag in false positives beyond the
-        // named list below. If a future rewrite trips a NEW false positive,
-        // the fix is to narrow this regex further, never to widen the
-        // exception list to paper over it.
-        let markers = regex::Regex::new(
-            r"(?i)\b(never|jamais|must\s+not|must\s+never|ne\s+doit\s+jamais|ne\s+fait\s+jamais)\b",
-        )
-        .unwrap();
-
-        // Named, commented exceptions: known false positives where the
-        // matched word describes a mechanism or an architecture boundary,
-        // not anti-gaming doctrine directed at a correction loop.
-        const EXEMPT: &[&str] = &[
-            // "Ce pipeline N'ÉCRIT JAMAIS dans le dépôt du service" states
-            // what this pipeline touches (read-only cartography), not a
-            // correction-loop rule.
-            "cartography-cheat",
-            // "which this pipeline reads but never edits" states the
-            // viewer/daemon architecture boundary, not doctrine.
-            "dev-aidp-viewer",
-            // "the unused one is never dispatched" describes the dual-mode
-            // `when:` compile-time skip mechanism, not a rule for the model.
-            "dev-discovery",
-            // "must not both touch" / "never production code" describe the
-            // two-stage split's file ownership, not anti-gaming doctrine.
-            "dev-tests-csharp-split",
-        ];
-
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            if EXEMPT.contains(&id.as_str()) {
-                continue;
-            }
-            let pipe = pipeline::load(&path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-            assert!(
-                !markers.is_match(&pipe.description),
-                "template {id}: pipeline description still carries doctrine-sounding prose - move it to `policy:` ({:?})",
-                pipe.description
-            );
-            for st in pipeline::flat_stages(&pipe) {
-                assert!(
-                    !markers.is_match(&st.description),
-                    "template {id}, stage {}: stage description still carries doctrine-sounding prose - move it to `policy:` ({:?})",
-                    st.name,
-                    st.description
-                );
-            }
-        }
-    }
-
-    // 8) R-ID-1: `uses: <name>` and `--pipeline <id>` both resolve a bare
-    // name against either a filename or a discovered `id:` (see
-    // `compose::resolve_ref` and `pipeline::discover`) — when a file's `id:`
-    // disagrees with its own filename, `uses: <filename-without-extension>`
-    // silently loads whatever OTHER pipeline happens to declare that id,
-    // instead of failing loud. T8 fixed the one known mismatch
-    // (`devPlan.yaml` -> `dev-model-mix.yaml`); this pins it down so it
-    // cannot come back unnoticed.
-    #[test]
-    fn it_template_id_matches_its_filename() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            assert_eq!(
-                stem,
-                id,
-                "template at {}: id '{}' does not match its filename stem '{}'",
-                path.display(),
-                id,
-                stem
-            );
-        }
-    }
-
-    // 9) A stray `.bak` / editor-swap file left in `templates/` by a bad
-    // merge or an interrupted edit sits invisible forever: `pipeline::
-    // discover` already filters to `.yaml`, so nothing else in the CLI path
-    // would ever surface it. `templates/legacy/README.md` is the one
-    // deliberate non-yaml file (see `pipeline::ARCHIVE_DIR`), covered by
-    // allowing `.md` everywhere rather than special-casing that directory.
-    #[test]
-    fn it_no_backup_files_in_templates() {
-        let tpl = templates_dir();
-        for entry in walkdir::WalkDir::new(&tpl)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let ext = entry.path().extension().and_then(|e| e.to_str());
-            assert!(
-                matches!(ext, Some("yaml") | Some("md")),
-                "unexpected non-yaml/md file under templates/: {}",
-                entry.path().display()
-            );
-        }
-    }
-
-    // 10) `rolling_context_window` was removed as a typed `Settings` field
-    // (see `pipeline::tests::removed_rolling_context_window_lands_in_extra_
-    // not_a_typed_field`), but `Settings` carries `#[serde(flatten)] extra`,
-    // so a template that still sets it — or misspells a real setting —
-    // deserializes fine and is silently swallowed forever, never surfacing
-    // as an error anywhere else. This is the only test that would ever
-    // catch that.
-    #[test]
-    fn it_no_template_sets_a_dead_setting() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            let pipe = pipeline::load(&path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-            assert!(
-                !pipe.settings.extra.contains_key("rolling_context_window"),
-                "template {id} still sets the removed setting `rolling_context_window:` (silently swallowed by Settings::extra)"
-            );
-        }
-    }
-
-    // 11) R-DUP-1: the decisive proof of the dev.yaml/dev-lambda-ts.yaml
-    // consolidation — `implement`'s skill list now routes through
-    // `skills_by` keyed on `stack` instead of dev.yaml and dev-lambda-ts.yaml
-    // each hard-coding a near-duplicate list. Needs neither a compiled
-    // binary nor a fixture: `SkillsBy::resolve` must reproduce
-    // dev-lambda-ts.yaml's `implement.skills` EXACTLY (same content, same
-    // ORDER — `prompt.rs` renders one bullet per skill in list order, so a
-    // reordering is a different prompt). The day dev-lambda-ts.yaml's skill
-    // list diverges from what this resolves to, this test goes red — that IS
-    // the signal: either dev.yaml's `skills_by.map` is stale, or
-    // dev-lambda-ts.yaml earned a genuine difference and should stop being
-    // treated as a collapsed duplicate.
-    #[test]
-    fn it_collapsed_variants_reproduce_their_predecessor() {
-        let tpl = templates_dir();
-        let dev = pipeline::load(&tpl.join("dev.yaml")).unwrap();
-        let dev_lambda_ts = pipeline::load(&tpl.join("dev-lambda-ts.yaml")).unwrap();
-
-        let dev_implement = stage(&dev, "implement");
-        let lambda_ts_implement = stage(&dev_lambda_ts, "implement");
-
-        let skills_by = dev_implement
-            .skills_by
-            .as_ref()
-            .expect("dev.yaml's implement stage must declare skills_by");
-
-        let resolved_lambda_ts = skills_by.resolve(&dev_implement.skills, Some("lambda-ts"));
-        assert_eq!(
-            resolved_lambda_ts, lambda_ts_implement.skills,
-            "dev.yaml's skills_by.resolve(_, \"lambda-ts\") must reproduce dev-lambda-ts.yaml's implement.skills exactly"
-        );
-
-        // `None` and the unmapped-but-named "generic" both fall back to the
-        // SAME generic bucket — the multi-stack list dev.yaml hard-coded
-        // before Lot T.
-        let expected_generic = vec![
-            "graphify-context".to_string(),
-            "csharp-dev-aidp".to_string(),
-            "lambda-ts-dev-aidp".to_string(),
-            "feature-testing-aidp".to_string(),
-            "reqnroll-testing-aidp".to_string(),
-        ];
-        assert_eq!(
-            skills_by.resolve(&dev_implement.skills, Some("generic")),
-            expected_generic
-        );
-        assert_eq!(
-            skills_by.resolve(&dev_implement.skills, None),
-            expected_generic
-        );
-    }
-}
+#[cfg(test)]
+#[path = "../tests/unit/compose_tests.rs"]
+mod composition_tests;

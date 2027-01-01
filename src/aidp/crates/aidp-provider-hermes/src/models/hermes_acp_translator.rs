@@ -1,3 +1,4 @@
+use aidp_agents::models::json_rpc_response::JsonRpcResponse;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -7,8 +8,8 @@ use crate::models::constants::hermes_acp::{
 };
 use crate::models::enums::AcpAgentRequest;
 use crate::models::{
-    AcpElicitationAnswer, AcpElicitationResult, AcpOutcome, AcpOutcomeResult, AcpResponse,
-    PendingClarify, PendingClarifyBatch, PendingPermission,
+    AcpElicitationAnswer, AcpElicitationResult, AcpOutcome, AcpOutcomeResult, PendingClarify,
+    PendingClarifyBatch, PendingPermission,
 };
 
 /// Turns the JSON-RPC frames of one `hermes acp` process into neutral agent events.
@@ -108,29 +109,29 @@ impl HermesAcpTranslator {
 }
 
 /// The reply selecting `option_id` for the viewer request `id`.
-pub fn selected_reply(id: &Value, option_id: &str) -> Value {
+pub fn selected_reply(id: &Value, option_id: &str) -> serde_json::Result<Value> {
     let result = AcpOutcomeResult {
         outcome: AcpOutcome {
             outcome: OUTCOME_SELECTED,
             option_id: Some(option_id.to_string()),
         },
     };
-    serde_json::to_value(AcpResponse::new(id.clone(), result)).unwrap_or(Value::Null)
+    serde_json::to_value(JsonRpcResponse::result(id.clone(), result))
 }
 
 /// The reply cancelling the viewer permission request `id`.
-pub fn cancelled_reply(id: &Value) -> Value {
+pub fn cancelled_reply(id: &Value) -> serde_json::Result<Value> {
     let result = AcpOutcomeResult {
         outcome: AcpOutcome {
             outcome: OUTCOME_CANCELLED,
             option_id: None,
         },
     };
-    serde_json::to_value(AcpResponse::new(id.clone(), result)).unwrap_or(Value::Null)
+    serde_json::to_value(JsonRpcResponse::result(id.clone(), result))
 }
 
 /// The reply to an elicitation `id`: `answer` accepted, or a cancel when there is none.
-pub fn elicitation_reply(id: &Value, answer: Option<Value>) -> Value {
+pub fn elicitation_reply(id: &Value, answer: Option<Value>) -> serde_json::Result<Value> {
     let result = AcpElicitationResult {
         action: if answer.is_some() {
             ACTION_ACCEPT
@@ -139,5 +140,5 @@ pub fn elicitation_reply(id: &Value, answer: Option<Value>) -> Value {
         },
         content: answer.map(|answer| AcpElicitationAnswer { answer }),
     };
-    serde_json::to_value(AcpResponse::new(id.clone(), result)).unwrap_or(Value::Null)
+    serde_json::to_value(JsonRpcResponse::result(id.clone(), result))
 }

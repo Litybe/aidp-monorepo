@@ -1,35 +1,35 @@
 //! `aidp unity test`, `ready`, `sync` and `restore`: thin front over the `aidp-unity` crate.
 
-use super::CommandOutput;
+use crate::args::common::{PatchArgs, ProjectDir};
 use crate::args::unity::{UnityCowOp, UnityOp};
 use crate::ctx::Ctx;
-use aidp_core::ExitStatus;
-use aidp_gateway::json_store::JsonStore;
+use crate::models::command_output::CommandOutput;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_gateway_base::json_store::JsonStore;
 use aidp_unity::ci_runs::{default_root, progress_file, prune, run_dir};
 use aidp_unity::inspect::{
     inspect_anim, inspect_animator_with_index, inspect_audio, inspect_build_with_index,
     inspect_dependencies, inspect_health, inspect_palette_with_index, inspect_prefab,
     inspect_scenes_with_index, inspect_scriptable_table_with_index, inspect_sprites,
     list_animators_with_index, list_anims, list_prefabs, list_scriptable_types_with_index,
-    parse_palette_colors, patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch,
-    ProjectIndex,
+    patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch, ProjectIndex,
 };
 use aidp_unity::models::constants::ci_tests::{
     HEAD_REF_ENV, REF_NAME_ENV, REPOSITORY_ENV, RUN_FILE, RUN_ID_ENV, SERVER_URL_ENV,
 };
 use aidp_unity::models::CiRunInfo;
 use aidp_unity::{
-    ensure_ready, run_tests, sync_project, TestMode, TestPlatform, TestRunRequest,
-    UnityReadyRequest, UnitySyncMode, UnitySyncRequest,
+    error::UnityError, ready::ensure_ready, runner::run_tests, sync::sync_project, TestMode,
+    TestPlatform, TestRunRequest, UnityReadyRequest, UnitySyncMode, UnitySyncRequest,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
     match op {
         UnityOp::Test {
             mode,
             platform,
-            project,
+            project: ProjectDir { project },
             editor,
             out,
             known_failures,
@@ -51,7 +51,7 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             Ok(verdict(serde_json::to_string(&summary)?, summary.ok))
         }
         UnityOp::Ready {
-            project,
+            project: ProjectDir { project },
             branch,
             editor,
             no_open,
@@ -65,28 +65,39 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             let report = ensure_ready(&*ctx.runner, &request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.ok))
         }
-        UnityOp::Health { project } => json(&inspect_health(&ctx.absolute(&project))?),
-        UnityOp::Deps { project, path } => {
-            json(&inspect_dependencies(&ctx.absolute(&project), &path)?)
-        }
-        UnityOp::Sprites { project } => json(&inspect_sprites(&ctx.absolute(&project))?),
-        UnityOp::Audio { project } => json(&inspect_audio(&ctx.absolute(&project))?),
-        UnityOp::Prefabs { project } => {
-            let root = ctx.absolute(&project);
-            json(&list_prefabs(&root, &ProjectIndex::build(&root)?))
-        }
-        UnityOp::Prefab { project, path } => {
-            let root = ctx.absolute(&project);
-            json(&inspect_prefab(&root, &ProjectIndex::build(&root)?, &path)?)
-        }
-        UnityOp::PrefabPatch {
-            project,
+        UnityOp::Health {
+            project: ProjectDir { project },
+        } => json(&inspect_health(&ctx.absolute(&project))?),
+        UnityOp::Deps {
+            project: ProjectDir { project },
             path,
-            file_id,
-            property,
-            value,
-            patches_json,
-            dry_run,
+        } => json(&inspect_dependencies(&ctx.absolute(&project), &path)?),
+        UnityOp::Sprites {
+            project: ProjectDir { project },
+        } => json(&inspect_sprites(&ctx.absolute(&project))?),
+        UnityOp::Audio {
+            project: ProjectDir { project },
+        } => json(&inspect_audio(&ctx.absolute(&project))?),
+        UnityOp::Prefabs {
+            project: ProjectDir { project },
+        } => with_index(ctx, &project, |root, index| Ok(list_prefabs(root, index))),
+        UnityOp::Prefab {
+            project: ProjectDir { project },
+            path,
+        } => with_index(ctx, &project, |root, index| {
+            inspect_prefab(root, index, &path)
+        }),
+        UnityOp::PrefabPatch {
+            project: ProjectDir { project },
+            path,
+            patch:
+                PatchArgs {
+                    file_id,
+                    property,
+                    value,
+                    patches_json,
+                    dry_run,
+                },
         } => {
             let patches = patches_of(file_id, property, value, patches_json)?;
             json(&patch_prefab(
@@ -96,52 +107,48 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
                 dry_run,
             )?)
         }
-        UnityOp::Anims { project } => {
-            let root = ctx.absolute(&project);
-            json(&list_anims(&root, &ProjectIndex::build(&root)?))
-        }
-        UnityOp::Anim { project, path } => {
-            let root = ctx.absolute(&project);
-            json(&inspect_anim(&root, &ProjectIndex::build(&root)?, &path)?)
-        }
-        UnityOp::Animators { project } => {
-            let root = ctx.absolute(&project);
-            json(&list_animators_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-            ))
-        }
-        UnityOp::Animator { project, path } => {
-            let root = ctx.absolute(&project);
-            json(&inspect_animator_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-                &path,
-            )?)
-        }
-        UnityOp::Scriptables { project } => {
-            let root = ctx.absolute(&project);
-            json(&list_scriptable_types_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-            ))
-        }
-        UnityOp::ScriptableTable { project, script } => {
-            let root = ctx.absolute(&project);
-            json(&inspect_scriptable_table_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-                &script,
-            )?)
-        }
-        UnityOp::ScriptablePatch {
-            project,
+        UnityOp::Anims {
+            project: ProjectDir { project },
+        } => with_index(ctx, &project, |root, index| Ok(list_anims(root, index))),
+        UnityOp::Anim {
+            project: ProjectDir { project },
             path,
-            file_id,
-            property,
-            value,
-            patches_json,
-            dry_run,
+        } => with_index(ctx, &project, |root, index| {
+            inspect_anim(root, index, &path)
+        }),
+        UnityOp::Animators {
+            project: ProjectDir { project },
+        } => with_index(ctx, &project, |root, index| {
+            Ok(list_animators_with_index(root, index))
+        }),
+        UnityOp::Animator {
+            project: ProjectDir { project },
+            path,
+        } => with_index(ctx, &project, |root, index| {
+            inspect_animator_with_index(root, index, &path)
+        }),
+        UnityOp::Scriptables {
+            project: ProjectDir { project },
+        } => with_index(ctx, &project, |root, index| {
+            Ok(list_scriptable_types_with_index(root, index))
+        }),
+        UnityOp::ScriptableTable {
+            project: ProjectDir { project },
+            script,
+        } => with_index(ctx, &project, |root, index| {
+            inspect_scriptable_table_with_index(root, index, &script)
+        }),
+        UnityOp::ScriptablePatch {
+            project: ProjectDir { project },
+            path,
+            patch:
+                PatchArgs {
+                    file_id,
+                    property,
+                    value,
+                    patches_json,
+                    dry_run,
+                },
         } => {
             let patches = patches_of(file_id, property, value, patches_json)?;
             json(&patch_scriptable(
@@ -151,45 +158,28 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
                 dry_run,
             )?)
         }
-        UnityOp::Scenes { project } => {
-            let root = ctx.absolute(&project);
-            json(&inspect_scenes_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-            )?)
-        }
+        UnityOp::Scenes {
+            project: ProjectDir { project },
+        } => with_index(ctx, &project, inspect_scenes_with_index),
         UnityOp::Palette {
-            project,
+            project: ProjectDir { project },
             palette,
             palette_file,
             tolerance,
         } => {
-            let root = ctx.absolute(&project);
             let options = PaletteOptions {
-                custom_palette: palette
-                    .as_deref()
-                    .map(parse_palette_colors)
-                    .transpose()?
-                    .filter(|colors| !colors.is_empty()),
-                palette_file,
                 tolerance,
-                ..PaletteOptions::default()
+                ..PaletteOptions::from_text(palette.as_deref(), palette_file)?
             };
-            json(&inspect_palette_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-                &options,
-            )?)
+            with_index(ctx, &project, |root, index| {
+                inspect_palette_with_index(root, index, &options)
+            })
         }
-        UnityOp::Build { project } => {
-            let root = ctx.absolute(&project);
-            json(&inspect_build_with_index(
-                &root,
-                &ProjectIndex::build(&root)?,
-            )?)
-        }
+        UnityOp::Build {
+            project: ProjectDir { project },
+        } => with_index(ctx, &project, inspect_build_with_index),
         UnityOp::Sync {
-            project,
+            project: ProjectDir { project },
             target_ref,
             base,
             refresh_timeout,
@@ -203,7 +193,7 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             Ok(verdict(serde_json::to_string(&report)?, report.passed))
         }
         UnityOp::Restore {
-            project,
+            project: ProjectDir { project },
             base,
             refresh_timeout,
         } => {
@@ -257,7 +247,7 @@ fn ci_progress_dir(platform: TestPlatform) -> Option<PathBuf> {
 fn run_cow(ctx: &Ctx, op: UnityCowOp) -> anyhow::Result<CommandOutput> {
     match op {
         UnityCowOp::Doctor {
-            project,
+            project: ProjectDir { project },
             cache_root,
         } => {
             let project = ctx.absolute(&project);
@@ -272,7 +262,7 @@ fn run_cow(ctx: &Ctx, op: UnityCowOp) -> anyhow::Result<CommandOutput> {
             Ok(verdict(serde_json::to_string(&report)?, report.ok))
         }
         UnityCowOp::Seed {
-            project,
+            project: ProjectDir { project },
             cache_root,
             force,
         } => {
@@ -323,6 +313,17 @@ fn patches_of(
         }]),
         _ => anyhow::bail!("pass --file-id, --property and --value, or --patches-json"),
     }
+}
+
+/// Indexes the project once and prints what `read` finds in it.
+fn with_index<T: serde::Serialize>(
+    ctx: &Ctx,
+    project: &Path,
+    read: impl FnOnce(&Path, &ProjectIndex) -> Result<T, UnityError>,
+) -> anyhow::Result<CommandOutput> {
+    let root = ctx.absolute(project);
+    let index = ProjectIndex::build(&root)?;
+    json(&read(&root, &index)?)
 }
 
 fn json(value: &impl serde::Serialize) -> anyhow::Result<CommandOutput> {

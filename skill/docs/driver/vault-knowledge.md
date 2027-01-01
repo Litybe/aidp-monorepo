@@ -76,7 +76,8 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
   overlap) and returns `update` with the file to edit, `create` with the exact path to write,
   `ambiguous` with the candidates to read, or `supersede` when the best match is itself superseded —
   its score is capped at `0.50` (still a candidate, never an update target) and the target becomes the
-  note named by that note's `superseded_by`. Every `knowledge: feature` stage gets that decision
+  end of that note's `superseded_by` chain; a taken file name gets a `-v2` suffix, and at equal score
+  a current note wins over a superseded one. Every `knowledge: feature` stage gets that decision
   **already computed** in its prompt. A run identified only by a ticket key is reported as `weak`:
   the agent is told to resolve again with the business name rather than assume the feature is new.
 - **Bootstrapping a service**: `knowledge-init` (archived) (`/run-pipeline-v7 knowledge-init .`) creates a base

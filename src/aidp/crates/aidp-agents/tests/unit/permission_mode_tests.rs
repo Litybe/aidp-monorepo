@@ -40,6 +40,24 @@ fn legacy_strings_are_accepted_as_aliases() {
     }
 }
 
+/// The list fronts and refusals read misses no mode.
+#[test]
+fn the_offered_list_holds_every_mode() {
+    for mode in PermissionMode::ALL {
+        assert!(PermissionMode::OFFERED.contains(&mode), "{mode:?}");
+    }
+}
+
+/// The CLI help of `--permission-mode` names every spelling a launch accepts.
+#[test]
+fn the_help_text_names_every_spelling() {
+    for mode in PermissionMode::ALL {
+        for spelling in [mode.as_wire_str(), mode.legacy_wire_str()] {
+            assert!(wire::PERMISSION_MODE_HELP.contains(spelling), "{spelling}");
+        }
+    }
+}
+
 /// Only a non-headless default or acceptEdits asks; a headless dontAsk refuses.
 #[test]
 fn policy_follows_the_mode_and_the_headless_flag() {

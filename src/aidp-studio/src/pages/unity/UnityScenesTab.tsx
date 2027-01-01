@@ -56,6 +56,7 @@ function SceneTable({ scenes, layer }: { scenes: SceneSummary[]; layer: string |
               <tr key={scene.path} className="border-t border-line align-top">
                 <td className="whitespace-nowrap px-1 py-1">
                   <Button variant="bare" className="whitespace-nowrap text-left font-mono hover:underline" onClick={() => setOpen(open === scene.path ? null : scene.path)}>{scene.path}</Button>
+                  {scene.error ? <p className="text-[11px] text-err">{scene.error}</p> : null}
                   {open === scene.path || layer ? (
                     <ul className="mt-1 text-[11px] text-ink-muted">
                       {Object.entries(scene.sorting_layer_usage).filter(([name]) => !layer || name === layer).map(([name, count]) => <li key={name}>{name}: {count}</li>)}

@@ -15,7 +15,13 @@ pub fn all(database: &StateDb) -> anyhow::Result<BTreeMap<String, serde_json::Va
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
-            .filter_map(|(key, text)| Some((key, serde_json::from_str(&text).ok()?)))
+            .filter_map(|(key, text)| match serde_json::from_str(&text) {
+                Ok(value) => Some((key, value)),
+                Err(error) => {
+                    tracing::warn!(%error, key, "unreadable preference ignored");
+                    None
+                }
+            })
             .collect())
     })
 }

@@ -1,14 +1,25 @@
 //! Render the Task prompt for a stage.
 //! Rule: paths only, never inline upstream artifact bodies.
 
-use crate::expr::{self, EvalCtx};
-use crate::models::constants::knowledge_context::KNOWLEDGE_BLOCK_HEADING;
+use crate::models::constants::knowledge_context::{
+    KNOWLEDGE_BLOCK_HEADING, SETTINGS_KNOWLEDGE_KEY,
+};
+use crate::models::constants::run_inputs::{
+    INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET, INPUT_TARGETS, NO_TICKET_SEGMENT,
+};
+use crate::models::constants::skills::SKILL_CALL_PREFIX;
+use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::AgentRole;
 use crate::models::prompt_form::PromptForm;
-use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};
-use crate::run::RunState;
+use crate::models::run_state::RunState;
 use crate::skills;
-use std::collections::BTreeSet;
+use crate::{expr, models::expr::EvalCtx};
+use crate::{
+    models::pipeline::{KnowledgeLayer, Pipeline, Placement, Stage},
+    pipeline,
+};
+use aidp_util::env::{AGENT_SESSION_ENV, RUN_ENV, STAGE_ENV};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Build the full Task prompt for a stage as a string, without writing a file.
@@ -29,7 +40,7 @@ pub fn build_prompt_text_with_form(
     form: PromptForm,
 ) -> anyhow::Result<String> {
     let stage = pipeline::find_stage(pipe, stage_name)
-        .ok_or_else(|| anyhow::anyhow!("unknown stage: {stage_name}"))?;
+        .ok_or_else(|| PipelineError::UnknownStage(format!("unknown stage: {stage_name}")))?;
     let stage_dir = state.stage_dir(stage_name, stage.placement());
     Ok(build_prompt_with_form(pipe, stage, state, &stage_dir, form))
 }
@@ -80,7 +91,7 @@ fn skills_section(stage: &Stage) -> String {
          `Skill` tool once per skill above, in this order:\n\n",
     );
     for name in &stage.skills {
-        s.push_str(&format!("- Skill(\"{name}\")\n"));
+        s.push_str(&format!("{SKILL_CALL_PREFIX}{name}\")\n"));
     }
     s.push_str(
         "\nIf the `Skill` tool is not available, `Read` each SKILL.md path above in full \
@@ -117,8 +128,55 @@ fn build_prompt_with_form(
     form: PromptForm,
 ) -> String {
     let ctx = EvalCtx::new(state, pipe).with_loop_body(active_loop_body(pipe, state, &stage.name));
-    let mut s = String::new();
-    s.push_str(&format!("# Stage `{}`\n\n", stage.name));
+    let mut s = heading_section(pipe, stage, state);
+    s.push_str(&environment_section(stage, state, form));
+    s.push_str(&goal_section(pipe, stage));
+    s.push_str(&stage_knowledge_section(state, &stage.name));
+    s.push_str(&rules_section("pipeline", &pipe.policy));
+    s.push_str(&rules_section("stage", &stage.policy));
+
+    if let Some(layer) = stage.knowledge_layer() {
+        let max_note_bytes = knowledge_max_note_bytes(pipe);
+        s.push_str(&knowledge_writer_section(
+            state,
+            layer,
+            stage_dir,
+            max_note_bytes,
+        ));
+    }
+
+    if stage.is_research() || stage.agent_role() == AgentRole::Planner {
+        s.push_str(&project_knowledge_section(pipe, state, stage));
+    }
+
+    if stage.is_research() {
+        s.push_str(&shared_research_section(stage_dir));
+    }
+
+    s.push_str(&values_section(
+        "With (resolved against {{ inputs.* }} and {{ stages.*.outputs.* }})",
+        &stage.with,
+        &ctx,
+    ));
+    s.push_str(&values_section(
+        "Inputs (paths or values)",
+        &stage.inputs,
+        &ctx,
+    ));
+    s.push_str(&needs_section(pipe, stage, state));
+    s.push_str(&skills_section(stage));
+    s.push_str(&knowledge_graph_section(state));
+    s.push_str(&vault_section(state));
+    s.push_str(&outputs_section(stage, stage_dir));
+    s.push_str(&scope_section(stage));
+    s.push_str(&reply_envelope_section(form, stage_dir));
+
+    s
+}
+
+/// Title, agent and pipeline lines that open the prompt.
+fn heading_section(pipe: &Pipeline, stage: &Stage, state: &RunState) -> String {
+    let mut s = format!("# Stage `{}`\n\n", stage.name);
     if let Some(agent) = &stage.agent {
         s.push_str(&format!("**Agent:** `{agent}`\n\n"));
     }
@@ -126,18 +184,26 @@ fn build_prompt_with_form(
         "**Pipeline:** `{}` (run `{}`)\n\n",
         pipe.id, state.run_id
     ));
+    s
+}
 
-    s.push_str("## Environment\n\n");
+/// The "## Environment" section.
+fn environment_section(stage: &Stage, state: &RunState, form: PromptForm) -> String {
+    let mut s = String::from("## Environment\n\n");
     s.push_str(environment_intro(form));
     s.push_str("Working environment variables for this stage:\n\n");
     s.push_str("```\n");
-    s.push_str(&format!("AIDP_RUN={}\n", state.run_id));
-    s.push_str(&format!("AIDP_STAGE={}\n", stage.name));
-    s.push_str("AIDP_AGENT_SESSION=1\n");
+    s.push_str(&format!("{RUN_ENV}={}\n", state.run_id));
+    s.push_str(&format!("{STAGE_ENV}={}\n", stage.name));
+    s.push_str(&format!("{AGENT_SESSION_ENV}=1\n"));
     s.push_str("```\n\n");
     s.push_str(environment_outro(form));
+    s
+}
 
-    s.push_str("## Goal\n\n");
+/// The "## Goal" section, followed by the stage description.
+fn goal_section(pipe: &Pipeline, stage: &Stage) -> String {
+    let mut s = String::from("## Goal\n\n");
     s.push_str(&format!(
         "Execute the `{}` stage of pipeline `{}`.\n\n",
         stage.name, pipe.id
@@ -147,45 +213,43 @@ fn build_prompt_with_form(
         s.push_str(&stage.description);
         s.push_str("\n\n");
     }
+    s
+}
 
-    s.push_str(&stage_knowledge_section(state, &stage.name));
-
-    if !pipe.policy.is_empty() {
-        s.push_str("## Règles non négociables (pipeline)\n\n");
-        for rule in &pipe.policy {
+/// The non-negotiable rules of one `level`; empty without rules.
+fn rules_section(level: &str, rules: &[String]) -> String {
+    let mut s = String::new();
+    if !rules.is_empty() {
+        s.push_str(&format!("## Règles non négociables ({level})\n\n"));
+        for rule in rules {
             s.push_str(&format!("- {rule}\n"));
         }
         s.push('\n');
     }
+    s
+}
 
-    if !stage.policy.is_empty() {
-        s.push_str("## Règles non négociables (stage)\n\n");
-        for rule in &stage.policy {
-            s.push_str(&format!("- {rule}\n"));
-        }
-        s.push('\n');
-    }
+/// The reuse contract of a research stage's shared output directory.
+fn shared_research_section(stage_dir: &Path) -> String {
+    let mut s = String::from("## Shared research — reuse across runs\n\n");
+    s.push_str(&format!(
+        "This is a research / discovery stage. Its output directory `{}` is at the **ticket root**, SHARED by every pipeline run for this ticket — not inside this run's folder. Before doing any new work, list and read the artifacts already there from previous runs. If they exist and are still relevant, REUSE them and only incrementally update what is stale or missing, instead of redoing the research from scratch. This is how repeated discovery/study over the same ticket avoids duplicated work.\n\n",
+        stage_dir.display()
+    ));
+    s
+}
 
-    if let Some(layer) = stage.knowledge_layer() {
-        s.push_str(&knowledge_writer_section(state, layer, stage_dir));
-    }
-
-    if stage.is_research() || stage.agent_role() == AgentRole::Planner {
-        s.push_str(&project_knowledge_section(pipe, state, stage));
-    }
-
-    if stage.is_research() {
-        s.push_str("## Shared research — reuse across runs\n\n");
-        s.push_str(&format!(
-            "This is a research / discovery stage. Its output directory `{}` is at the **ticket root**, SHARED by every pipeline run for this ticket — not inside this run's folder. Before doing any new work, list and read the artifacts already there from previous runs. If they exist and are still relevant, REUSE them and only incrementally update what is stale or missing, instead of redoing the research from scratch. This is how repeated discovery/study over the same ticket avoids duplicated work.\n\n",
-            stage_dir.display()
-        ));
-    }
-
-    if !stage.with.is_empty() {
-        s.push_str("## With (resolved against {{ inputs.* }} and {{ stages.*.outputs.* }})\n\n");
-        for (k, v) in &stage.with {
-            let resolved = resolve_value(v, &ctx);
+/// A titled list of resolved stage values, untrusted ones framed; empty without values.
+fn values_section(
+    title: &str,
+    values: &BTreeMap<String, serde_yaml::Value>,
+    ctx: &EvalCtx,
+) -> String {
+    let mut s = String::new();
+    if !values.is_empty() {
+        s.push_str(&format!("## {title}\n\n"));
+        for (k, v) in values {
+            let resolved = resolve_value(v, ctx);
             let resolved = frame_untrusted_value(&format!("input.{k}"), &resolved)
                 .map(|f| format!("\n{f}"))
                 .unwrap_or(resolved);
@@ -193,19 +257,12 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
+    s
+}
 
-    if !stage.inputs.is_empty() {
-        s.push_str("## Inputs (paths or values)\n\n");
-        for (k, v) in &stage.inputs {
-            let resolved = resolve_value(v, &ctx);
-            let resolved = frame_untrusted_value(&format!("input.{k}"), &resolved)
-                .map(|f| format!("\n{f}"))
-                .unwrap_or(resolved);
-            s.push_str(&format!("- `{k}`: {resolved}\n"));
-        }
-        s.push('\n');
-    }
-
+/// The stage directories of the upstream stages.
+fn needs_section(pipe: &Pipeline, stage: &Stage, state: &RunState) -> String {
+    let mut s = String::new();
     if !stage.needs.is_empty() {
         s.push_str("## Needs (upstream stage_dirs)\n\n");
         for n in &stage.needs {
@@ -217,9 +274,12 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
+    s
+}
 
-    s.push_str(&skills_section(stage));
-
+/// The knowledge-graph pointers of the run; empty without a graph.
+fn knowledge_graph_section(state: &RunState) -> String {
+    let mut s = String::new();
     if let Some(kg) = &state.knowledge_graph {
         if kg.has_graph() {
             s.push_str("## Project context — knowledge graph\n\n");
@@ -244,7 +304,12 @@ fn build_prompt_with_form(
             s.push('\n');
         }
     }
+    s
+}
 
+/// Note-writing conventions, for a run whose stage folder lives in a vault.
+fn vault_section(state: &RunState) -> String {
+    let mut s = String::new();
     if let Some(vault_root) = &state.vault_root {
         s.push_str("## Vault Obsidian — conventions d'écriture\n\n");
         s.push_str(&format!(
@@ -259,7 +324,12 @@ fn build_prompt_with_form(
             "- N'édite aucune note `_*.md` existante : elles sont régénérées à chaque run.\n\n",
         );
     }
+    s
+}
 
+/// The declared output files; empty without outputs.
+fn outputs_section(stage: &Stage, stage_dir: &Path) -> String {
+    let mut s = String::new();
     if !stage.outputs.is_empty() {
         s.push_str(&format!(
             "## Outputs (write into `{}`)\n\n",
@@ -270,7 +340,12 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
+    s
+}
 
+/// The stage's write scope; empty without one.
+fn scope_section(stage: &Stage) -> String {
+    let mut s = String::new();
     if let Some(scope) = &stage.scope {
         s.push_str("## Scope\n\n");
         if let Some(m) = &scope.mode {
@@ -287,9 +362,6 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
-
-    s.push_str(&reply_envelope_section(form, stage_dir));
-
     s
 }
 
@@ -344,24 +416,17 @@ fn resolve_value(v: &serde_yaml::Value, ctx: &EvalCtx) -> String {
 /// `{{ ... }}` substitution delegating each token to the shared expression engine.
 /// Unknown refs pass through unchanged so authoring mistakes stay visible.
 fn substitute(s: &str, ctx: &EvalCtx) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find("{{") {
-        let Some(end) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let expr = rest[start + 2..start + 2 + end].trim();
-        out.push_str(&expr::render_token(expr, ctx));
-        rest = &rest[start + 2 + end + 2..];
-    }
-    out.push_str(rest);
-    out
+    expr::rewrite_spans(s, |token| Some(expr::render_token(token, ctx)))
 }
 
 /// The contract for a stage that WRITES the knowledge base, specialised per layer.
 /// Transverse and feature layers follow different curation rules.
-fn knowledge_writer_section(state: &RunState, layer: KnowledgeLayer, stage_dir: &Path) -> String {
+fn knowledge_writer_section(
+    state: &RunState,
+    layer: KnowledgeLayer,
+    stage_dir: &Path,
+    max_note_bytes: usize,
+) -> String {
     let mut s = String::new();
     if matches!(layer, KnowledgeLayer::Service | KnowledgeLayer::All) {
         s.push_str("## Project knowledge — you are writing the project's knowledge base\n\n");
@@ -377,14 +442,24 @@ fn knowledge_writer_section(state: &RunState, layer: KnowledgeLayer, stage_dir: 
         ));
     }
     if matches!(layer, KnowledgeLayer::Feature | KnowledgeLayer::All) {
-        s.push_str(&knowledge_feature_section(state, layer, stage_dir));
+        s.push_str(&knowledge_feature_section(
+            state,
+            layer,
+            stage_dir,
+            max_note_bytes,
+        ));
     }
     s
 }
 
 /// The per-feature-note contract plus the already-computed create-or-update decision.
 /// The agent is told the filename; it does not choose it.
-fn knowledge_feature_section(state: &RunState, layer: KnowledgeLayer, stage_dir: &Path) -> String {
+fn knowledge_feature_section(
+    state: &RunState,
+    layer: KnowledgeLayer,
+    stage_dir: &Path,
+    max_note_bytes: usize,
+) -> String {
     let base = state.knowledge_dir();
     let dir = crate::knowledge::features_dir(&base);
     let mut s = String::new();
@@ -411,7 +486,7 @@ fn knowledge_feature_section(state: &RunState, layer: KnowledgeLayer, stage_dir:
         .and_then(|k| k.feature_resolution.as_deref())
     {
         Some(frozen) => s.push_str(frozen),
-        None => s.push_str(&feature_resolution_block(state)),
+        None => s.push_str(&feature_resolution_block(state, max_note_bytes)),
     }
     s.push_str("If this run touched a **second** business feature, resolve it before writing rather than guessing:\n\n```bash\naidp knowledge resolve --name \"<feature name>\"\n```\n\nIt prints the same decision (`update` with the existing file, or `create` with the exact path to use). Never invent a filename, and never create a second note for a feature that already has one — a forked base is worse than no base.\n\n");
 
@@ -425,12 +500,13 @@ fn knowledge_feature_section(state: &RunState, layer: KnowledgeLayer, stage_dir:
 
 /// The create-or-update decision for this run's feature note, read live from the base.
 /// Empty when the run names no feature to resolve.
-pub(crate) fn feature_resolution_block(state: &RunState) -> String {
+pub(crate) fn feature_resolution_block(state: &RunState, max_note_bytes: usize) -> String {
     let base = state.knowledge_dir();
     let queries = feature_queries(state);
     let mut s = String::new();
     if !queries.is_empty() {
-        let r = crate::knowledge::resolve(&base, &queries);
+        let notes = crate::knowledge::list_with_limit(&base, max_note_bytes);
+        let r = crate::knowledge::resolve_within(&base, &notes, &queries);
         s.push_str("### Which note to write — already resolved for you\n\n");
         s.push_str(&format!(
             "`aidp knowledge resolve` matched this run ({}) against the existing feature notes:\n\n- **decision**: `{}`\n",
@@ -458,14 +534,12 @@ pub(crate) fn feature_resolution_block(state: &RunState) -> String {
         s.push_str(&format!("\n{}\n\n", r.instruction));
         s.push_str("This decision was taken when this run was first compiled and is replayed unchanged on every resume. If the file to write already exists when you start — an earlier stage of this same run may have created it — update it in place; never create a second note.\n\n");
 
-        if r.decision == crate::knowledge::Decision::Supersede {
-            if let Some(old) = r.candidates.first() {
-                s.push_str(&format!(
-                    "> [!warning] Note historique — {}\n> N'ecris PAS dans `{}` : c'est la trace de l'ancien design, pas ta cible.\n\n",
-                    why_line(old),
-                    old.slug
-                ));
-            }
+        if let Some(old) = &r.superseded {
+            s.push_str(&format!(
+                "> [!warning] Note historique — {}\n> N'ecris PAS dans `{}` : c'est la trace de l'ancien design, pas ta cible.\n\n",
+                why_line(old),
+                old.slug
+            ));
         }
 
         if let Some(target) = &r.target {
@@ -482,10 +556,16 @@ pub(crate) fn feature_resolution_block(state: &RunState) -> String {
             }
             let stale_cache = crate::knowledge_stale::load_cache(&base);
             if let Some(sn) = stale_cache.iter().find(|sn| &sn.path == target) {
-                if sn.days_behind > 0 || !sn.missing_files.is_empty() {
+                if sn.days_behind > 0 {
                     s.push_str(&format!(
                         "cette note precede {} jours de changements sur les fichiers qu'elle decrit — verifie avant de t'y fier\n\n",
                         sn.days_behind
+                    ));
+                }
+                if !sn.missing_files.is_empty() {
+                    s.push_str(&format!(
+                        "cette note cite des fichiers introuvables ou sans historique : {} — verifie avant de t'y fier\n\n",
+                        sn.missing_files.join(", ")
                     ));
                 }
             }
@@ -581,13 +661,13 @@ fn push_within_budget(out: &mut String, line: &str, used: &mut usize, budget: us
 fn feature_queries(state: &RunState) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for key in [
-        "feature",
+        INPUT_FEATURE,
         "topic",
         "title",
-        "jira_keys",
-        "targets",
-        "jira_key",
-        "target",
+        INPUT_JIRA_KEYS,
+        INPUT_TARGETS,
+        INPUT_JIRA_KEY,
+        INPUT_TARGET,
     ] {
         match state.inputs.get(key) {
             Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
@@ -607,7 +687,7 @@ fn feature_queries(state: &RunState) -> Vec<String> {
     }
     if out.is_empty() {
         if let Some(f) = &state.feature {
-            if f != "_no-ticket" {
+            if f != NO_TICKET_SEGMENT {
                 out.push(f.clone());
             }
         }
@@ -755,7 +835,7 @@ fn project_knowledge_section(pipe: &Pipeline, state: &RunState, stage: &Stage) -
                             target.display()
                         ));
                     }
-                    if let Some(old) = r.candidates.first() {
+                    if let Some(old) = &r.superseded {
                         s.push_str(&format!(
                             "- superseded note: `{}` — {}\n",
                             old.slug,
@@ -800,30 +880,20 @@ const MAX_WHY_LINES: usize = 5;
 /// Default character budget for the transverse and feature listings combined.
 const KNOWLEDGE_SECTION_BUDGET_CHARS: usize = 6_000;
 
+/// `settings.knowledge.<key>` as a size. Read through `Settings::extra`.
+fn knowledge_limit(pipe: &Pipeline, key: &str) -> Option<usize> {
+    let knowledge = pipe.settings.extra.get(SETTINGS_KNOWLEDGE_KEY)?;
+    knowledge.get(key)?.as_u64().map(|n| n as usize)
+}
+
 /// `settings.knowledge.prompt_budget_chars`, else [`KNOWLEDGE_SECTION_BUDGET_CHARS`].
-/// Read through `Settings::extra`.
 fn knowledge_prompt_budget(pipe: &Pipeline) -> usize {
-    pipe.settings
-        .extra
-        .get("knowledge")
-        .and_then(|v| v.as_mapping())
-        .and_then(|m| m.get(serde_yaml::Value::String("prompt_budget_chars".to_string())))
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(KNOWLEDGE_SECTION_BUDGET_CHARS)
+    knowledge_limit(pipe, "prompt_budget_chars").unwrap_or(KNOWLEDGE_SECTION_BUDGET_CHARS)
 }
 
 /// `settings.knowledge.max_note_bytes`, else [`crate::knowledge::DEFAULT_MAX_NOTE_BYTES`].
-/// Read through `Settings::extra`, like [`knowledge_prompt_budget`].
 pub(crate) fn knowledge_max_note_bytes(pipe: &Pipeline) -> usize {
-    pipe.settings
-        .extra
-        .get("knowledge")
-        .and_then(|v| v.as_mapping())
-        .and_then(|m| m.get(serde_yaml::Value::String("max_note_bytes".to_string())))
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(crate::knowledge::DEFAULT_MAX_NOTE_BYTES)
+    knowledge_limit(pipe, "max_note_bytes").unwrap_or(crate::knowledge::DEFAULT_MAX_NOTE_BYTES)
 }
 
 /// Render order for the feature listing: resolution candidates by score first,

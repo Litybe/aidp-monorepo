@@ -53,7 +53,7 @@ fn methods_are_chunks_with_exact_lines() {
 fn nested_types_get_qualified_names() {
     let chunks = chunk_csharp(SOURCE, "PlayerMovement");
     let ping = find(&chunks, "PlayerMovement.Inner.Ping");
-    assert_eq!(ping.kind, "method");
+    assert_eq!(ping.kind.as_str(), "method");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn members_after_methods_form_their_own_chunk() {
 fn file_without_type_falls_back_to_text_chunks() {
     let chunks = chunk_csharp("// nothing here\nint x = 1;\n", "Loose");
     assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].kind, "text");
+    assert_eq!(chunks[0].kind.as_str(), "text");
     assert_eq!(chunks[0].title, "Loose");
 }
 

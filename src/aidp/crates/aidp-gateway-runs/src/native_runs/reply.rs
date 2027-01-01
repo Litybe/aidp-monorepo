@@ -2,21 +2,22 @@
 
 use crate::models::enums::native_reply_error::NativeReplyError;
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
-use aidp_core::models::enums::agent_role::AgentRole;
+use aidp_core::json_schema::CompiledSchema;
+use aidp_core::models::enums::schema_compile_error::SchemaCompileError;
+use aidp_core::models::enums::AgentRole;
+use aidp_util::json_reply::parse_json_reply;
+use aidp_util::paths::BACKSLASH;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Name of the reply file a stage agent writes.
 pub const REPLY_FILE: &str = "reply.md";
-const FENCE_OPEN: &str = "```json";
-const FENCE_CLOSE: &str = "```";
 const SIGNALS_KEY: &str = "signals";
 /// Signal key set by reviewers when findings block.
 pub const HAS_BLOCKING_KEY: &str = "has_blocking_findings";
 /// Signal key counting checks a reviewer could not run.
 pub const UNEVALUATED_KEY: &str = "unevaluated_checks";
-const BACKSLASH: char = '\\';
-const JSON_ESCAPES: &str = "\"\\/bfnrtu";
 const URL_MARKER: &str = "://";
 /// The control characters a JSON escape such as `\f` decodes to, with the letter that wrote it.
 const DECODED_ESCAPES: [(char, char); 5] = [
@@ -39,11 +40,11 @@ pub fn read_reply(
     if !reply_path.is_file() {
         return Err(NativeReplyError::Missing(reply_path));
     }
-    let text = aidp_core::text::read_text_lenient(&reply_path)
+    let text = aidp_util::text::read_text_file(&reply_path)
         .map_err(|e| NativeReplyError::Unreadable(e.to_string()))?;
     let value = extract_json(&text)?;
     validate_schema(&value)?;
-    if role == AgentRole::Reviewer {
+    if role == aidp_core::models::enums::AgentRole::Reviewer {
         validate_reviewer_signals(&value)?;
     }
     let mut envelope: NativeReplyEnvelope = serde_json::from_value(value)
@@ -216,74 +217,19 @@ pub fn holds_envelope(text: &str) -> bool {
     extract_json(text).is_ok()
 }
 
-/// Parses the whole text as JSON, else the first fenced json block.
-/// A text only rejected for its Windows paths is read again with those backslashes escaped.
 fn extract_json(text: &str) -> Result<Value, NativeReplyError> {
-    parse_json(text)
-        .or_else(|first_error| parse_json(&escape_stray_backslashes(text)).map_err(|_| first_error))
-}
-
-/// Doubles every backslash that does not start a JSON escape, as in `C:\\Users\\a`.
-fn escape_stray_backslashes(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(current) = chars.next() {
-        escaped.push(current);
-        if current != BACKSLASH {
-            continue;
-        }
-        match chars.peek() {
-            Some(next) if JSON_ESCAPES.contains(*next) => {
-                escaped.push(*next);
-                chars.next();
-            }
-            _ => escaped.push(BACKSLASH),
-        }
-    }
-    escaped
-}
-
-fn parse_json(text: &str) -> Result<Value, NativeReplyError> {
-    match serde_json::from_str::<Value>(text.trim()) {
-        Ok(value) => Ok(value),
-        Err(whole_err) => match fenced_block(text) {
-            Some(block) => serde_json::from_str(block)
-                .map_err(|e| NativeReplyError::InvalidJson(e.to_string())),
-            None => Err(NativeReplyError::InvalidJson(whole_err.to_string())),
-        },
-    }
-}
-
-/// Returns the body of the first json fenced block.
-fn fenced_block(text: &str) -> Option<&str> {
-    let start = text.find(FENCE_OPEN)? + FENCE_OPEN.len();
-    let rest = &text[start..];
-    let end = rest.find(FENCE_CLOSE)?;
-    Some(rest[..end].trim())
-}
-
-/// Drops the relative `$id`, which the validator cannot resolve without a base URL.
-fn strip_relative_id(schema: &mut Value) {
-    if let Some(object) = schema.as_object_mut() {
-        object.remove("$id");
-    }
+    parse_json_reply(text).map_err(|e| NativeReplyError::InvalidJson(e.to_string()))
 }
 
 fn validate_schema(value: &Value) -> Result<(), NativeReplyError> {
-    let mut schema: Value = serde_json::from_str(REPLY_SCHEMA)
+    static COMPILED: LazyLock<Result<CompiledSchema, SchemaCompileError>> =
+        LazyLock::new(|| CompiledSchema::draft7(REPLY_SCHEMA));
+    let compiled = COMPILED
+        .as_ref()
         .map_err(|e| NativeReplyError::SchemaViolation(e.to_string()))?;
-    strip_relative_id(&mut schema);
-    let compiled = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
-        .map_err(|e| NativeReplyError::SchemaViolation(e.to_string()))?;
-    if let Err(errors) = compiled.validate(value) {
-        let messages: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
-        return Err(NativeReplyError::SchemaViolation(messages.join("; ")));
-    }
-    Ok(())
+    compiled
+        .violations(value)
+        .map_err(|messages| NativeReplyError::SchemaViolation(messages.join("; ")))
 }
 
 /// Mirrors the reviewer reply schema: both signals are required and typed.

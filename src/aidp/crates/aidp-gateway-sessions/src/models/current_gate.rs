@@ -1,5 +1,4 @@
 use serde::Serialize;
-use serde_json::Value;
 
 /// `currentGate` payload of a paused run. `workflow_run_id` and
 /// `resume_command` are only present when the resume anchor was never
@@ -39,9 +38,5 @@ impl CurrentGate {
             workflow_run_id,
             resume_command: Some(resume_command),
         }
-    }
-
-    pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).unwrap_or(Value::Null)
     }
 }

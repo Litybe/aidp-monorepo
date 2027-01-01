@@ -9,3 +9,20 @@ pub enum UpdateWhen {
     Idle,
     Now,
 }
+
+impl UpdateWhen {
+    /// The wire spellings, in declaration order.
+    pub const LABELS: &'static [&'static str] = &["idle", "now"];
+
+    pub fn from_label(text: &str) -> Option<Self> {
+        match text {
+            "idle" => Some(Self::Idle),
+            "now" => Some(Self::Now),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/update_when_tests.rs"]
+mod tests;

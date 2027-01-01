@@ -1,17 +1,20 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::bus::Bus;
-use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{AgentSpec, ProviderEntry, ProvidersConfig, RateWindowSignal, RouteRequest};
+use crate::sessions::SessionManager;
+use aidp_agents::{
+    models::agent_spec::AgentSpec, ProviderEntry, ProvidersConfig, RateWindowSignal, RouteRequest,
+};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
-use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_provider_claude::models::claude_stream_normalizer::ClaudeStreamNormalizer;
+use aidp_testkit::models::fake_script::FakeScript;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::wait::wait_until;
 use aidp_tickets::budget::BudgetStats;
 use aidp_tickets::config::BudgetConfig;
 use serde_json::Value;
@@ -26,7 +29,6 @@ const SESSION_PLACEHOLDER: &str = "<SESSION>";
 const PROJECT_PLACEHOLDER: &str = "<PROJECT>";
 const VOLATILE_KEYS: &[&str] = &["id", "ts", "projectId"];
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
 const BACKSLASH: char = '\\';
 const ENDED_EVENT: &str = "session.ended";
 const CHANGES_EVENT: &str = "session.changes";
@@ -118,14 +120,6 @@ fn harness_with(
     }
 }
 
-fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
-}
-
 fn scrub(value: &Value, session_id: &str, project_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -163,17 +157,14 @@ fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
         Launch::Started(record) => record.id.clone(),
         Launch::Queued(_) => panic!("expected an immediate launch"),
     };
-    wait_until(
-        || {
-            harness.manager.get(&session_id).is_some_and(|record| {
-                !matches!(
-                    record.status,
-                    SessionStatus::Running | SessionStatus::WaitingUser
-                )
-            })
-        },
-        "session to end",
-    );
+    wait_until("session to end", WAIT, || {
+        harness.manager.get(&session_id).is_some_and(|record| {
+            !matches!(
+                record.status,
+                SessionStatus::Running | SessionStatus::WaitingUser
+            )
+        })
+    });
     let status = harness.manager.get(&session_id).unwrap().status;
     assert_eq!(status, SessionStatus::Done);
     let seen = |kind: &str| {
@@ -183,8 +174,8 @@ fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
             .iter()
             .any(|event| event["type"] == kind)
     };
-    wait_until(|| seen(ENDED_EVENT), "session.ended event");
-    wait_until(|| seen(CHANGES_EVENT), "session.changes event");
+    wait_until("session.ended event", WAIT, || seen(ENDED_EVENT));
+    wait_until("session.changes event", WAIT, || seen(CHANGES_EVENT));
     let project_dir = harness.project_dir.replace(BACKSLASH, "/");
     let events = harness
         .bus
@@ -202,7 +193,7 @@ fn fake_provider_session_matches_the_builtin_provider_events() {
     let builtin = harness("session_fake_provider_builtin", |manager| manager);
     let (_, builtin_events) = run_session(&builtin);
 
-    let provider = Arc::new(FakeProvider::new(fake_script()));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(fake_script()));
     let fake = harness("session_fake_provider_fake", |manager| {
         let config = ProvidersConfig {
             default: Some(FAKE_PROVIDER_ID.to_string()),
@@ -259,7 +250,7 @@ fn tiered_config(default: Option<&str>) -> ProvidersConfig {
 /// A configured tier resolves to the configured model of the default provider.
 #[test]
 fn configured_tier_maps_to_the_configured_model() {
-    let provider = Arc::new(FakeProvider::new(fake_script()));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(fake_script()));
     let tiered = harness("session_provider_tier", |manager| {
         manager
             .with_provider(FAKE_PROVIDER_ID, provider.clone())
@@ -278,7 +269,7 @@ fn configured_tier_maps_to_the_configured_model() {
 /// The launch override selects the provider although the config default is another one.
 #[test]
 fn launch_override_selects_the_provider() {
-    let provider = Arc::new(FakeProvider::new(fake_script()));
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(fake_script()));
     let overridden = harness("session_provider_override", |manager| {
         manager
             .with_provider(FAKE_PROVIDER_ID, provider.clone())
@@ -317,14 +308,19 @@ fn a_provider_held_by_the_budget_is_left_by_new_autonomous_launches_only() {
     ];
     let held = harness("session_provider_budget_hold", |manager| {
         manager
-            .with_provider(FAKE_PROVIDER_ID, Arc::new(FakeProvider::new(fake_script())))
+            .with_provider(
+                FAKE_PROVIDER_ID,
+                Arc::new(aidp_testkit::FakeProvider::new(fake_script())),
+            )
             .with_provider(
                 FALLBACK_PROVIDER_ID,
-                Arc::new(FakeProvider::new(fake_script()).with_id(FALLBACK_PROVIDER_ID)),
+                Arc::new(
+                    aidp_testkit::FakeProvider::new(fake_script()).with_id(FALLBACK_PROVIDER_ID),
+                ),
             )
             .with_providers_config(config)
     });
-    let now = crate::time::now_ms();
+    let now = aidp_gateway_base::time::now_ms();
     held.manager.note_provider_monthly_cap(
         FAKE_PROVIDER_ID,
         Some(RateWindowSignal {
@@ -399,7 +395,7 @@ fn holding_manager(name: &str) -> (Arc<SessionManager>, Vec<String>, TempWorkspa
             projects.add(dir.to_str().unwrap()).id
         })
         .collect();
-    let provider = Arc::new(FakeProvider::new(
+    let provider = Arc::new(aidp_testkit::FakeProvider::new(
         FakeScript::new().delay(HOLD).exit_code(0),
     ));
     let config = ProvidersConfig {
@@ -454,8 +450,12 @@ fn global_ceiling_queues_with_its_own_reason_and_admits_once_one_ends() {
     assert_eq!(manager.queue_depth(), 1);
 
     manager.cancel(&first).expect("cancel");
-    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
-    wait_until(|| running_count(&manager) == 2, "two running sessions");
+    wait_until("queued launch to start", WAIT, || {
+        manager.queue_depth() == 0
+    });
+    wait_until("two running sessions", WAIT, || {
+        running_count(&manager) == 2
+    });
 }
 
 /// A single replay per ended session would leave one launch queued here.
@@ -471,11 +471,12 @@ fn raising_the_ceiling_then_ending_a_session_starts_every_admissible_queued_laun
     let _raised = SettingsGuard::set_ceiling(3);
     manager.cancel(&live).expect("cancel");
 
-    wait_until(
-        || manager.queue_depth() == 0,
-        "both queued launches to start",
-    );
-    wait_until(|| running_count(&manager) == 2, "two running sessions");
+    wait_until("both queued launches to start", WAIT, || {
+        manager.queue_depth() == 0
+    });
+    wait_until("two running sessions", WAIT, || {
+        running_count(&manager) == 2
+    });
 }
 
 /// Without `drain_queue` nothing starts: no session ends, so no dequeue ever runs.
@@ -493,7 +494,9 @@ fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_o
     manager.drain_queue();
 
     assert_eq!(manager.queue_depth(), 0);
-    wait_until(|| running_count(&manager) == 3, "three running sessions");
+    wait_until("three running sessions", WAIT, || {
+        running_count(&manager) == 3
+    });
     let mut started: Vec<String> = manager
         .bus
         .recent(100, 0)
@@ -607,8 +610,10 @@ fn a_queued_auto_launch_is_routed_when_it_starts() {
     let providers: Vec<_> = [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]
         .into_iter()
         .map(|id| {
-            let provider =
-                Arc::new(FakeProvider::new(FakeScript::new().delay(HOLD).exit_code(0)).with_id(id));
+            let provider = Arc::new(
+                aidp_testkit::FakeProvider::new(FakeScript::new().delay(HOLD).exit_code(0))
+                    .with_id(id),
+            );
             manager.clone().with_provider(id, provider.clone());
             provider
         })
@@ -640,11 +645,12 @@ fn a_queued_auto_launch_is_routed_when_it_starts() {
 
     manager.start_cooldown(ALPHA_PROVIDER_ID);
     manager.cancel(&first).expect("cancel");
-    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
-    wait_until(
-        || manager.get(&queued.id).unwrap().status == SessionStatus::Running,
-        "queued launch to run",
-    );
+    wait_until("queued launch to start", WAIT, || {
+        manager.queue_depth() == 0
+    });
+    wait_until("queued launch to run", WAIT, || {
+        manager.get(&queued.id).unwrap().status == SessionStatus::Running
+    });
 
     assert_eq!(
         manager.get(&queued.id).unwrap().provider.as_deref(),

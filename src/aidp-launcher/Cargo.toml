@@ -9,12 +9,14 @@ publish = false
 
 [dependencies]
 aidp-api-types = { path = "../aidp/crates/aidp-api-types" }
+aidp-daemon-client = { path = "../aidp/crates/aidp-daemon-client" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = { version = "0.31", default-features = false }
 ureq = { version = "2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+thiserror = "2"
 
 [profile.release]
 opt-level = "s"

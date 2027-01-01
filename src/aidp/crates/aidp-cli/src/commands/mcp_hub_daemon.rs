@@ -1,18 +1,19 @@
 //! The hub's switches on the daemon: those of its session, else the defaults plus its own.
 
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as HUB_SERVER;
+use aidp_daemon_client::bearer;
 use aidp_gateway::mcp_hub_session::McpHubSession;
-use aidp_gateway::models::constants::mcp_hub::HUB_SERVER;
 use aidp_gateway::models::mcp_hub_enable_input::McpHubEnableInput;
 use aidp_gateway::models::mcp_hub_grants::McpHubGrants;
 use aidp_gateway::models::mcp_hub_view::McpHubView;
-use aidp_integrations::github_issues::encode_segment;
-use aidp_memory::models::constants::remote::BEARER_PREFIX;
+use aidp_gateway_base::routes::SESSIONS;
+use aidp_util::http::{APPLICATION_JSON, AUTHORIZATION, CONTENT_TYPE};
+use aidp_util::url::encode_segment;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use crate::models::constants::mcp_hub::{
-    DAEMON_ERROR_CHARS, DAEMON_TIMEOUT, DAEMON_UNAVAILABLE, DEFAULTS_PATH, HEADER_AUTHORIZATION,
-    SESSIONS_PATH, SESSION_MCP_PATH,
+    DAEMON_ERROR_CHARS, DAEMON_TIMEOUT, DAEMON_UNAVAILABLE, DEFAULTS_PATH, SESSION_MCP_PATH,
 };
 
 pub struct DaemonHubSession {
@@ -28,7 +29,7 @@ impl DaemonHubSession {
     fn url(&self) -> String {
         match &self.session {
             Some(session) => format!(
-                "{}{SESSIONS_PATH}/{}{SESSION_MCP_PATH}",
+                "{}{SESSIONS}/{}{SESSION_MCP_PATH}",
                 self.base_url,
                 encode_segment(session)
             ),
@@ -42,8 +43,8 @@ impl DaemonHubSession {
             .timeout(DAEMON_TIMEOUT)
             .build()
             .request(method, &url);
-        match &self.token {
-            Some(token) => request.set(HEADER_AUTHORIZATION, &format!("{BEARER_PREFIX}{token}")),
+        match self.token.as_deref().and_then(bearer) {
+            Some(value) => request.set(AUTHORIZATION, &value),
             None => request,
         }
     }
@@ -101,7 +102,7 @@ impl McpHubSession for DaemonHubSession {
         })
         .map_err(|error| error.to_string())?;
         self.request("POST")
-            .set("Content-Type", "application/json")
+            .set(CONTENT_TYPE, APPLICATION_JSON)
             .send_string(&body)
             .map(|_| ())
             .map_err(failure)

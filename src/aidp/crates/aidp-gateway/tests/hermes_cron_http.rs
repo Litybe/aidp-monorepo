@@ -1,9 +1,14 @@
 //! `GET /api/hermes/cron` over an isolated Hermes store, and the session file routes of an unknown session.
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_gateway::hermes_cron::install_runner;
-use aidp_gateway::http::{serve_on, HttpConfig};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use crate::common::config;
+use aidp_core::host_runner::install as install_runner;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_gateway::http::serve_on;
+use aidp_testkit::exit_status::exit_status;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -32,14 +37,7 @@ fn hermes_cron_lists_the_isolated_store_and_session_file_routes_404_for_an_unkno
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
         listener,
-        HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
+        config::config(state.path().to_path_buf(), PathBuf::new()),
     )
     .unwrap();
     let base = format!("http://127.0.0.1:{port}/api");
@@ -83,12 +81,8 @@ impl ProcessRunner for FakeCronRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
         self.calls.lock().unwrap().push(spec.args.clone());
         fs::write(&self.jobs_path, PAUSED_STORE)?;
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
         Ok(std::process::Output {
-            status,
+            status: exit_status(0),
             stdout: Vec::new(),
             stderr: Vec::new(),
         })
@@ -128,14 +122,7 @@ fn hermes_cron_put_runs_the_fake_binary_and_rereads_the_job() {
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
         listener,
-        HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
+        config::config(state.path().to_path_buf(), PathBuf::new()),
     )
     .unwrap();
     let url = format!("http://127.0.0.1:{port}/api/hermes/cron");

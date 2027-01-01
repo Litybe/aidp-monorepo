@@ -1,0 +1,8 @@
+crates/aidp-core/src/process_runner.rs
+crates/aidp-gateway/src/health.rs
+crates/aidp-gateway/src/hermes_cron.rs
+crates/aidp-gateway/src/update_source.rs
+crates/aidp-provider-claude/src/claude_runner.rs
+crates/aidp-provider-hermes/src/hermes_catalog.rs
+crates/aidp-provider-stdio/src/streams.rs
+crates/aidp-unity/src/batch.rs

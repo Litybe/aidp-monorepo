@@ -39,7 +39,7 @@ One `Format` enum replaces the three that disagreed. Values: `json-compact`, `js
 | `ticket status <KEY> <STATUS>` | a known status |
 | `git outcomes --overlap` | `0.0` to `1.0` |
 | `git outcomes --window` | `>= 1` |
-| `--input k=v` (`run init`, `run start`) | `k=v` with a non-empty key; unknown keys are still reported by `run init` as warnings |
+| `--input k=v` (`run init`, `run start`, `gateway start`) | `k=v` with a non-empty key, neither side trimmed; unknown keys are still reported by `run init` as warnings |
 | `gateway --bind` | an IP address (for example `127.0.0.1`), not a host name |
 
 ## Conflicts and removals

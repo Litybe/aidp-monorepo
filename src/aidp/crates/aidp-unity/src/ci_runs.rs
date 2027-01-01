@@ -2,8 +2,8 @@
 
 use crate::ci_fold::fold_progress;
 use crate::models::constants::ci_tests::*;
-use crate::models::enums::{CiRunState, TestPlatform};
 use crate::models::{CiPlatformFold, CiRunInfo, CiRunView, CiTestsReport};
+use crate::{models::enums::CiRunState, TestPlatform};
 use aidp_util::time::{iso_of_millis, millis_of};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -121,7 +121,7 @@ pub fn latest_report(
     // PlayMode is played last: without it the run is only between two platforms, or was cancelled.
     let played_last = platforms
         .iter()
-        .any(|platform| platform.platform == TestPlatform::PlayMode.as_str());
+        .any(|platform| platform.platform == TestPlatform::PlayMode);
     let state = if played_last && platforms.iter().all(|platform| platform.finished) {
         CiRunState::Finished
     } else if now_millis - last_write > STALE_MILLIS {

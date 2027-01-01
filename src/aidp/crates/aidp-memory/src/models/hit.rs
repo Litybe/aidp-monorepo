@@ -1,4 +1,4 @@
-use crate::models::enums::Source;
+use crate::models::enums::{source::Source, via::Via};
 use serde::{Deserialize, Serialize};
 
 /// A ranked search result.
@@ -13,8 +13,7 @@ pub struct Hit {
     pub title: String,
     pub score: f64,
     pub text: String,
-    /// `bm25` for a direct match, `graph` for a neighbour of a matched symbol.
-    pub via: String,
+    pub via: Via,
 }
 
 impl Hit {

@@ -1,14 +1,15 @@
 use super::*;
-use crate::ledger::{self, Event};
+use crate::ledger;
 use crate::model::Actor;
 use crate::model::Status;
-use aidp_core::DomainError;
+use crate::models::event::Event;
+use aidp_core::domain_error::DomainError;
 use aidp_core::Format;
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]
 mod test_support;
 
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use test_support::{seed_exact, ticket as shared_ticket, SEED_BODY};
 
 const SERVICE_A: &str = "svc";
@@ -46,13 +47,14 @@ fn an_archived_ticket_loads_with_its_body_and_journal_and_is_not_listed() {
     assert_eq!(ticket.status, Status::Done);
     assert_eq!(body, SEED_BODY);
     assert_eq!(ledger::read(workspace.path(), Some(KEY), 10).len(), 1);
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
     assert_eq!(
         store
             .list(&ListFilter {
                 archived: true,
                 ..Default::default()
             })
+            .unwrap()
             .len(),
         1
     );
@@ -149,13 +151,13 @@ fn only_old_archived_final_tickets_lose_their_detail_oldest_first_within_the_bat
     set_archive_instant(&store, "LOC-6", 0);
 
     assert_eq!(purge(&store, 1), 1);
-    assert!(store.detail_purged("LOC-1"));
-    assert!(!store.detail_purged("LOC-2"));
+    assert!(store.detail_purged("LOC-1").unwrap());
+    assert!(!store.detail_purged("LOC-2").unwrap());
     assert_eq!(purge(&store, 10), 1);
     assert_eq!(purge(&store, 10), 0);
 
     for kept in ["LOC-3", "LOC-4", "LOC-5", "LOC-6"] {
-        assert!(!store.detail_purged(kept), "{kept}");
+        assert!(!store.detail_purged(kept).unwrap(), "{kept}");
         assert_eq!(store.get(kept).unwrap().1, SEED_BODY, "{kept}");
     }
     assert_eq!(ledger::read(workspace.path(), Some("LOC-3"), 10).len(), 1);
@@ -175,13 +177,14 @@ fn a_purged_ticket_keeps_its_summary_and_loses_its_body_and_journal() {
     );
     assert!(body.is_empty() && extra.is_empty());
     assert!(ledger::read(workspace.path(), Some("LOC-1"), 10).is_empty());
-    assert!(store.detail_purged("LOC-1"));
+    assert!(store.detail_purged("LOC-1").unwrap());
     assert_eq!(
         store
             .list(&ListFilter {
                 archived: true,
                 ..Default::default()
             })
+            .unwrap()
             .len(),
         3
     );
@@ -219,7 +222,7 @@ fn a_purged_ticket_refuses_a_body_a_reopening_and_never_regrows_a_cold_row() {
             Some(DomainError::Conflict(message)) if message.contains("purged")
         ));
     }
-    assert!(store.detail_purged("LOC-1"));
+    assert!(store.detail_purged("LOC-1").unwrap());
     assert_eq!(store.get("LOC-1").unwrap().0.status, Status::Done);
     assert_eq!(cold_rows(&store), cold_before);
 }

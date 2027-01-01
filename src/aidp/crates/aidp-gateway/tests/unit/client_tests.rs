@@ -110,26 +110,6 @@ fn text_dispatcher_plan_only_shape() {
 }
 
 #[test]
-fn auth_header_value_empty_is_none() {
-    assert_eq!(auth_header_value(""), None);
-}
-
-#[test]
-fn auth_header_value_whitespace_is_none() {
-    assert_eq!(auth_header_value("  "), None);
-}
-
-#[test]
-fn auth_header_value_nonempty_is_bearer() {
-    assert_eq!(auth_header_value("abc"), Some("Bearer abc".to_string()));
-}
-
-#[test]
-fn base_defaults_to_loopback() {
-    assert_eq!(base(&None), "http://127.0.0.1:3001");
-}
-
-#[test]
 fn start_body_includes_context_from() {
     let with_context = start_body(StartBodyArgs {
         pid: "proj-1".to_string(),
@@ -188,12 +168,14 @@ fn start_body_carries_workspace() {
         max_budget_usd: None,
         context_from: None,
         keep_open: false,
-        workspace: Some(crate::models::WorkspaceRequest {
-            kind: crate::models::enums::WorkspaceKind::Scratch,
-            ticket: None,
-            name: Some("try".to_string()),
-            path: None,
-        }),
+        workspace: Some(
+            aidp_gateway_base::models::workspace_request::WorkspaceRequest {
+                kind: aidp_gateway_base::models::enums::workspace_kind::WorkspaceKind::Scratch,
+                ticket: None,
+                name: Some("try".to_string()),
+                path: None,
+            },
+        ),
     });
     assert_eq!(body["workspace"]["kind"], json!("scratch"));
     assert_eq!(body["workspace"]["name"], json!("try"));
@@ -259,4 +241,106 @@ fn start_flow_body_omits_unset_flow_and_settings() {
 fn start_flow_body_fails_without_a_ticket_object() {
     let err = start_flow_body(&json!({ "error": "not found" }), "GH-9", None, None).unwrap_err();
     assert!(err.to_string().contains("GH-9"));
+}
+
+/// The renderer reads by key: feeding it the daemon's own structs makes a rename fail here.
+#[test]
+fn text_dispatcher_reads_the_structs_the_daemon_writes() {
+    use crate::models::dispatch_report::DispatchReport;
+    use crate::models::plan_preview::PlanPreview;
+    use aidp_tickets::dispatcher_state::{
+        BudgetState, DispatcherState, LastPlan, RunningEntry, SkippedEntry, SlotsState,
+    };
+
+    let skipped = vec![SkippedEntry {
+        key: "B-1".to_string(),
+        reason: "locked".to_string(),
+        detail: None,
+    }];
+    let state = DispatcherState {
+        mode: aidp_tickets::models::enums::dispatcher_mode::DispatcherMode::from_label("normal"),
+        last_tick_at: "now".to_string(),
+        last_reason: "timer".to_string(),
+        slots: SlotsState {
+            used: 1,
+            max: 3,
+            ..Default::default()
+        },
+        running: vec![RunningEntry {
+            key: "A-1".to_string(),
+            session_id: "s-1".to_string(),
+            project: "shop".to_string(),
+            ..Default::default()
+        }],
+        last_plan: LastPlan {
+            launched: vec!["A-1".to_string()],
+            skipped: skipped.clone(),
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        text_dispatcher(&serde_json::to_value(state).unwrap()),
+        format!(
+            "mode normal · slots 1/3 · last tick now (timer)\nrunning  {:<14} {:<22} session=s-1\nlaunched A-1\nskip     {:<14} locked",
+            "A-1", "shop", "B-1"
+        )
+    );
+
+    let report = DispatchReport {
+        launched: vec!["A-1".to_string()],
+        skipped,
+        slots_used: Some(1),
+        slots_max: Some(3),
+        ..Default::default()
+    };
+    assert_eq!(
+        text_dispatcher(&serde_json::to_value(report).unwrap()),
+        format!(
+            "mode - · slots 1/3 · last tick - (-)\nlaunched A-1\nskip     {:<14} locked",
+            "B-1"
+        )
+    );
+
+    let plan = aidp_tickets::plan::DispatchPlan {
+        launches: Vec::new(),
+        skipped: Vec::new(),
+        slots_used: 2,
+        slots_max: 3,
+        test_slots_used: 0,
+        test_slots_max: 0,
+        bug_slots_used: 0,
+        bug_slots_max: 0,
+    };
+    let preview = PlanPreview {
+        plan: &plan,
+        mode: Some("paused"),
+        budget: &BudgetState::default(),
+    };
+    assert_eq!(
+        text_dispatcher(&serde_json::to_value(preview).unwrap()),
+        "mode paused · slots 2/3 · last tick - (-)"
+    );
+}
+
+#[test]
+fn start_body_keeps_its_wire_text() {
+    let body = start_body(StartBodyArgs {
+        pid: "proj-1".to_string(),
+        template: None,
+        target: None,
+        inputs_map: serde_json::Map::new(),
+        prompt: Some("go".to_string()),
+        permission_mode: None,
+        model: None,
+        effort: None,
+        provider: None,
+        max_budget_usd: None,
+        context_from: None,
+        keep_open: false,
+        workspace: None,
+    });
+    assert_eq!(
+        body.to_string(),
+        r#"{"autoClose":true,"contextFrom":null,"effort":null,"engine":"prompt","inputs":{},"maxBudgetUsd":null,"model":null,"origin":{"kind":"api","label":"cli"},"permissionMode":null,"projectId":"proj-1","prompt":"go","target":null,"templateId":null,"workspace":null}"#
+    );
 }

@@ -1,5 +1,5 @@
 use crate::models::constants::exit_status as slug;
-use crate::models::enums::ErrorKind;
+use aidp_util::error_kind::ErrorKind;
 
 /// Process exit status this binary can terminate with, one variant per
 /// distinct outcome family a caller (a script, a CI job, a hook) branches on.
@@ -66,6 +66,8 @@ impl ExitStatus {
             ErrorKind::Upstream => ExitStatus::UpstreamFailure,
             ErrorKind::ShuttingDown => ExitStatus::UpstreamFailure,
             ErrorKind::Io => ExitStatus::Internal,
+            ErrorKind::Invalid => ExitStatus::Usage,
+            ErrorKind::Internal => ExitStatus::Internal,
         }
     }
 }

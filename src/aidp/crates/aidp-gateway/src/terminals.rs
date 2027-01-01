@@ -1,14 +1,15 @@
 //! Daemon-hosted interactive PTY terminals: survive desk restarts, stream raw bytes over SSE with
 //! a bounded scrollback ring for instant reattach.
-use crate::sync::lock;
-use crate::time::now_iso;
+use crate::models::enums::terminal_error::TerminalError;
+use aidp_gateway_base::time::now_iso;
+use aidp_util::sync::lock;
 use base64::Engine as _;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -56,6 +57,9 @@ pub struct StartTerminalRequest {
     pub program: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
+    /// Inherited variables to drop, set by the daemon from the provider; `env` still wins.
+    #[serde(skip)]
+    pub env_remove: Vec<String>,
     pub cols: Option<u16>,
     pub rows: Option<u16>,
 }
@@ -71,8 +75,64 @@ struct TermEntry {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    ring: Mutex<VecDeque<u8>>,
-    subs: Mutex<Vec<SyncSender<TermChunk>>>,
+    stream: Mutex<TermStream>,
+}
+
+/// Scrollback, exit state and subscribers, under one lock so a subscriber misses nothing.
+#[derive(Default)]
+struct TermStream {
+    ring: VecDeque<u8>,
+    exit: Option<Option<i32>>,
+    subs: Vec<SyncSender<TermChunk>>,
+}
+
+/// The size a PTY is given: 2 to 500 columns, 1 to 200 rows.
+fn clamp_size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        cols: cols.clamp(2, 500),
+        rows: rows.clamp(1, 200),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+impl TermStream {
+    fn push(&mut self, chunk: &[u8]) {
+        let kept = &chunk[chunk.len().saturating_sub(SCROLLBACK_CAP)..];
+        let overflow = (self.ring.len() + kept.len()).saturating_sub(SCROLLBACK_CAP);
+        self.ring.drain(..overflow);
+        self.ring.extend(kept);
+        let msg = TermChunk::Data(chunk.to_vec());
+        self.subs.retain(|tx| deliver(tx, msg.clone()));
+    }
+
+    fn finish(&mut self, exit_code: Option<i32>) {
+        self.exit = Some(exit_code);
+        for tx in self.subs.drain(..) {
+            deliver(&tx, TermChunk::Exit(exit_code));
+        }
+    }
+
+    fn subscribe(&mut self) -> Subscription {
+        let replay = self.ring.iter().copied().collect();
+        let (tx, rx) = sync_channel(SUB_CAP);
+        if self.exit.is_none() {
+            self.subs.push(tx);
+        }
+        (replay, self.exit.is_none(), self.exit.flatten(), rx)
+    }
+}
+
+/// False drops the subscriber: a full one lost a chunk, so it must reconnect and replay.
+fn deliver(tx: &SyncSender<TermChunk>, chunk: TermChunk) -> bool {
+    match tx.try_send(chunk) {
+        Ok(()) => true,
+        Err(TrySendError::Full(_)) => {
+            tracing::warn!("slow terminal subscriber closed");
+            false
+        }
+        Err(TrySendError::Disconnected(_)) => false,
+    }
 }
 
 #[derive(Default)]
@@ -102,18 +162,16 @@ impl TerminalManager {
     /// Spawns a new daemon-hosted PTY and begins capturing its output into the scrollback ring.
     pub fn start(&self, req: StartTerminalRequest) -> anyhow::Result<TerminalInfo> {
         anyhow::ensure!(!req.program.trim().is_empty(), "program is required");
-        let cols = req.cols.unwrap_or(100).clamp(2, 500);
-        let rows = req.rows.unwrap_or(30).clamp(1, 200);
-        let pair = native_pty_system().openpty(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        let size = clamp_size(req.cols.unwrap_or(100), req.rows.unwrap_or(30));
+        let PtySize { cols, rows, .. } = size;
+        let pair = native_pty_system().openpty(size)?;
         let mut cmd = CommandBuilder::new(req.program.trim());
         cmd.args(&req.args);
         if !req.cwd.trim().is_empty() && Path::new(&req.cwd).is_dir() {
             cmd.cwd(&req.cwd);
+        }
+        for name in &req.env_remove {
+            cmd.env_remove(name);
         }
         for (k, v) in &req.env {
             if v.is_empty() {
@@ -157,8 +215,7 @@ impl TerminalManager {
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             killer: Mutex::new(killer),
-            ring: Mutex::new(VecDeque::with_capacity(8192)),
-            subs: Mutex::new(Vec::new()),
+            stream: Mutex::new(TermStream::default()),
         });
         lock(&self.entries).insert(id.clone(), Arc::clone(&entry));
 
@@ -170,23 +227,7 @@ impl TerminalManager {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let Some(e) = weak.upgrade() else { break };
-                        let chunk = buf[..n].to_vec();
-                        {
-                            let mut ring = lock(&e.ring);
-                            for &b in &chunk {
-                                if ring.len() == SCROLLBACK_CAP {
-                                    ring.pop_front();
-                                }
-                                ring.push_back(b);
-                            }
-                        }
-                        let msg = TermChunk::Data(chunk);
-                        let mut subs = lock(&e.subs);
-                        subs.retain(|tx| match tx.try_send(msg.clone()) {
-                            Ok(()) => true,
-                            Err(std::sync::mpsc::TrySendError::Full(_)) => true,
-                            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
-                        });
+                        lock(&e.stream).push(&buf[..n]);
                     }
                 }
             }
@@ -197,10 +238,7 @@ impl TerminalManager {
                     info.alive = false;
                     info.exit_code = exit_code;
                 }
-                let mut subs = lock(&e.subs);
-                for tx in subs.drain(..) {
-                    let _ = tx.try_send(TermChunk::Exit(exit_code));
-                }
+                lock(&e.stream).finish(exit_code);
             }
         });
 
@@ -210,44 +248,31 @@ impl TerminalManager {
     /// Atomically snapshots the scrollback ring and subscribes to future chunks.
     pub fn subscribe(&self, id: &str) -> Option<Subscription> {
         let e = lock(&self.entries).get(id).cloned()?;
-        let replay: Vec<u8> = lock(&e.ring).iter().copied().collect();
-        let (alive, exit_code) = {
-            let info = lock(&e.info);
-            (info.alive, info.exit_code)
-        };
-        let (tx, rx) = sync_channel(SUB_CAP);
-        if alive {
-            lock(&e.subs).push(tx);
-        }
-        Some((replay, alive, exit_code, rx))
+        let subscription = lock(&e.stream).subscribe();
+        Some(subscription)
     }
 
-    pub fn write_input(&self, id: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    pub fn write_input(&self, id: &str, bytes: &[u8]) -> Result<(), TerminalError> {
         let e = lock(&self.entries)
             .get(id)
             .cloned()
-            .ok_or("terminal not found")?;
+            .ok_or(TerminalError::NotFound)?;
         let mut w = lock(&e.writer);
-        w.write_all(bytes).map_err(|_| "write failed")?;
-        let _ = w.flush();
-        Ok(())
+        w.write_all(bytes)
+            .and_then(|()| w.flush())
+            .map_err(TerminalError::Write)
     }
 
-    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), &'static str> {
+    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), TerminalError> {
         let e = lock(&self.entries)
             .get(id)
             .cloned()
-            .ok_or("terminal not found")?;
-        let cols = cols.clamp(2, 500);
-        let rows = rows.clamp(1, 200);
+            .ok_or(TerminalError::NotFound)?;
+        let size = clamp_size(cols, rows);
+        let PtySize { cols, rows, .. } = size;
         lock(&e.master)
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|_| "resize failed")?;
+            .resize(size)
+            .map_err(|error| TerminalError::Resize(error.into()))?;
         let mut info = lock(&e.info);
         info.cols = cols;
         info.rows = rows;
@@ -281,46 +306,9 @@ pub fn decode_b64(s: &str) -> Result<Vec<u8>, base64::DecodeError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "../tests/unit/terminals_core_tests.rs"]
+mod tests;
 
-    #[test]
-    fn start_subscribe_resize_and_close() {
-        let mgr = TerminalManager::default();
-        let (program, args) = if cfg!(windows) {
-            (
-                "cmd.exe".to_string(),
-                vec!["/C".into(), "echo aidp_pty_ok".into()],
-            )
-        } else {
-            (
-                "sh".to_string(),
-                vec!["-c".into(), "echo aidp_pty_ok".into()],
-            )
-        };
-        let info = mgr
-            .start(StartTerminalRequest {
-                program,
-                args,
-                title: "Test".into(),
-                ..Default::default()
-            })
-            .expect("spawn pty");
-        assert!(mgr.list().iter().any(|t| t.id == info.id));
-        assert!(mgr.resize(&info.id, 120, 40).is_ok());
-
-        let (mut replay, alive, _, rx) = mgr.subscribe(&info.id).expect("subscribe");
-        if alive {
-            while let Ok(chunk) = rx.recv_timeout(std::time::Duration::from_secs(3)) {
-                match chunk {
-                    TermChunk::Data(d) => replay.extend_from_slice(&d),
-                    TermChunk::Exit(_) => break,
-                }
-            }
-        }
-        let text = String::from_utf8_lossy(&replay);
-        assert!(text.contains("aidp_pty_ok"), "output was: {text:?}");
-        assert!(mgr.close(&info.id));
-        assert!(!mgr.close(&info.id));
-    }
-}
+#[cfg(test)]
+#[path = "../tests/unit/terminals_tests.rs"]
+mod stream_tests;

@@ -4,14 +4,14 @@ use super::{
     accepted_encodings, cache_control, decode_segments, encode_json, is_api_path, mime_for,
     StaticUi,
 };
-use crate::models::constants::static_ui::{
-    ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT,
-    MIME_HTML,
-};
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::static_file::StaticFile;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::constants::static_ui::{
+    ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT,
+    MIME_HTML,
+};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use flate2::read::GzDecoder;
 use std::fs;
 use std::io::Read;

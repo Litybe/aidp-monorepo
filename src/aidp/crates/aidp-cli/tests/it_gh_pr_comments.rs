@@ -1,15 +1,15 @@
 //! `aidp gh pr-comments` and the enriched `pr-review-threads --all` against a scripted fake `gh`.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
-use serde_json::Value;
 use std::fs;
 use std::process::Output;
 
 const GH: &str = "gh";
 const GATEWAY_DIR_VAR: &str = "AIDP_GATEWAY_DIR";
-const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const STATE_SUBDIR: &str = "prs";
 const STATE_FILE: &str = "owner__name__1.json";
@@ -23,18 +23,18 @@ const THREADS_PAYLOAD: &str =
 const PR_VIEW_PAYLOAD: &str = r#"{"number":1,"url":"https://github.com/owner/name/pull/1"}"#;
 
 struct FakeGh {
-    mock: common::gh_mock::FakeGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: common::gh_mock::FakeGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        self.mock.rule(needle, exit_code, stdout);
+        self.mock.add(needle, exit_code, stdout, "");
     }
 
     fn run(&self, ws: &TempWorkspace, gateway_dir: &std::path::Path, args: &[&str]) -> Output {
@@ -46,10 +46,6 @@ impl FakeGh {
             .output()
             .expect("run aidp gh")
     }
-}
-
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
 }
 
 /// Points carry their bot flag and the summary comment is left out.
@@ -65,7 +61,7 @@ fn pr_comments_prints_points_with_bot_flags_and_skips_the_summary() {
         &["pr-comments", "1", REPO_FLAG, REPO_SLUG],
     );
     assert_eq!(output.status.code(), Some(0));
-    let comments = stdout_json(&output);
+    let comments = output.json();
     let comments = comments.as_array().expect("array of comments");
     let ids: Vec<u64> = comments.iter().map(|c| c["id"].as_u64().unwrap()).collect();
     assert_eq!(ids, vec![11, 12, 13, 21]);
@@ -111,7 +107,7 @@ fn review_threads_all_marks_handed_threads_indirect() {
         &["pr-review-threads", "1", REPO_FLAG, REPO_SLUG, "--all"],
     );
     assert_eq!(output.status.code(), Some(0));
-    let document = stdout_json(&output);
+    let document = output.json();
     let threads = document["threads"].as_array().expect("threads");
     assert_eq!(threads.len(), 3);
     let handed = threads

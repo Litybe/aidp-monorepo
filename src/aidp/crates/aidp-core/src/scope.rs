@@ -3,17 +3,21 @@
 
 use crate::git::{Git, GitCli};
 use crate::models::constants::scope::{
-    DOCS_DIR, FIELD_ALLOWED, FIELD_DENIED, JS_TESTS_DIR, MODE_CUSTOM, MODE_PRODUCTION,
-    MODE_REPO_WIDE, MODE_STAGE_DIR_ONLY, MODE_TESTS, NO_RULES_REASON, SCOPE_JSON_FILE, TESTS_DIR,
+    DOCS_DIR, FIELD_ALLOWED, FIELD_DENIED, JS_TESTS_DIR, MODE_REPO_WIDE, MODE_STAGE_DIR_ONLY,
+    NO_RULES_REASON, SCOPE_JSON_FILE, TESTS_DIR,
 };
-pub use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
-use crate::pipeline::{self, ScopeSpec};
-use crate::run::{RunState, StageStatus};
-use crate::Error;
+use crate::models::enums::scope_error::ScopeError;
+use crate::models::enums::scope_mode::ScopeMode;
+use crate::models::run_state::{RunState, StageStatus};
+use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
+use crate::{
+    models::pipeline::{ScopeSpec, Stage},
+    pipeline,
+};
 use std::path::{Path, PathBuf};
 
 impl ScopeRules {
-    fn require_in_workspace(&self, file: &Path, path: &str) -> Result<(), Error> {
+    fn require_in_workspace(&self, file: &Path, path: &str) -> Result<(), ScopeError> {
         let candidate = if file.is_relative() {
             self.workspace_root.join(file)
         } else {
@@ -22,38 +26,38 @@ impl ScopeRules {
         if path_under(&candidate, &self.workspace_root) {
             Ok(())
         } else {
-            Err(Error::ScopeViolation(format!(
+            Err(ScopeError::Violation(format!(
                 "not under workspace_root: {path}"
             )))
         }
     }
 
-    pub fn check(&self, file: &Path) -> Result<(), Error> {
+    pub fn check(&self, file: &Path) -> Result<(), ScopeError> {
         let path = file.to_string_lossy();
         if self.denied.iter().any(|pattern| pattern.matches(&path)) {
-            return Err(Error::ScopeViolation(format!("denied: {path}")));
+            return Err(ScopeError::Violation(format!("denied: {path}")));
         }
-        match self.mode.as_str() {
-            MODE_STAGE_DIR_ONLY => {
+        match ScopeMode::from_label(&self.mode) {
+            Some(ScopeMode::StageDirOnly) => {
                 if path_under(file, &self.stage_dir) {
                     Ok(())
                 } else {
-                    Err(Error::ScopeViolation(format!(
+                    Err(ScopeError::Violation(format!(
                         "not under stage_dir: {path}"
                     )))
                 }
             }
-            MODE_PRODUCTION => {
+            Some(ScopeMode::Production) => {
                 self.require_in_workspace(file, &path)?;
                 if has_dir_component(&path, TESTS_DIR) || has_dir_component(&path, DOCS_DIR) {
-                    Err(Error::ScopeViolation(format!(
+                    Err(ScopeError::Violation(format!(
                         "production scope excludes tests/docs: {path}"
                     )))
                 } else {
                     Ok(())
                 }
             }
-            MODE_TESTS => {
+            Some(ScopeMode::Tests) => {
                 self.require_in_workspace(file, &path)?;
                 let is_test = has_dir_component(&path, TESTS_DIR)
                     || has_dir_component(&path, JS_TESTS_DIR)
@@ -61,20 +65,23 @@ impl ScopeRules {
                 if is_test {
                     Ok(())
                 } else {
-                    Err(Error::ScopeViolation(format!("not in tests: {path}")))
+                    Err(ScopeError::Violation(format!("not in tests: {path}")))
                 }
             }
-            MODE_REPO_WIDE => Ok(()),
-            MODE_CUSTOM => {
+            Some(ScopeMode::RepoWide) => Ok(()),
+            Some(ScopeMode::Custom) => {
                 if self.allowed.iter().any(|pattern| pattern.matches(&path)) {
                     Ok(())
                 } else {
-                    Err(Error::ScopeViolation(format!(
+                    Err(ScopeError::Violation(format!(
                         "not in custom allow: {path}"
                     )))
                 }
             }
-            other => Err(Error::Other(format!("unknown scope mode: {other}"))),
+            None => Err(ScopeError::Invalid(format!(
+                "unknown scope mode: {}",
+                self.mode
+            ))),
         }
     }
 }
@@ -87,14 +94,16 @@ fn has_dir_component(path: &str, dir: &str) -> bool {
 }
 
 /// Whether a file name follows a test convention (`FooTests.cs`, `foo.test.ts`).
-/// Lookalikes such as `latest.cs` are excluded.
+/// Lookalikes such as `latest.cs` or `SpecialOffer.cs` are excluded.
 fn looks_like_test_file(file: &Path) -> bool {
     let Some(raw) = file.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
     let lowered = raw.to_ascii_lowercase();
-    raw.contains("Test")
-        || raw.contains("Spec")
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or(raw);
+    ["Test", "Tests", "Spec", "Specs"]
+        .iter()
+        .any(|suffix| stem.ends_with(suffix))
         || lowered.contains(".test.")
         || lowered.contains(".spec.")
         || lowered.contains("_test.")
@@ -163,23 +172,25 @@ fn normalize_lexical(path: &Path) -> Option<PathBuf> {
 pub fn rules_for(state: &RunState, stage_name: &str) -> anyhow::Result<ScopeRules> {
     let pipe = pipeline::load(&state.pipeline_path)?;
     let stage = pipeline::find_stage(&pipe, stage_name).ok_or_else(|| {
-        crate::Error::NotFound(format!(
+        ScopeError::UnknownStage(format!(
             "{} {stage_name}",
             crate::models::constants::messages::UNKNOWN_STAGE
         ))
     })?;
+    stage_rules(state, stage)
+}
+
+fn stage_rules(state: &RunState, stage: &Stage) -> anyhow::Result<ScopeRules> {
     let spec = stage.scope.clone().unwrap_or(ScopeSpec {
-        mode: Some(crate::models::constants::messages::DEFAULT_SCOPE_MODE.into()),
+        mode: Some(MODE_STAGE_DIR_ONLY.into()),
         allowed: vec![],
         denied: vec![],
         writes: vec![],
         reads: vec![],
     });
     Ok(ScopeRules {
-        mode: spec
-            .mode
-            .unwrap_or_else(|| crate::models::constants::messages::DEFAULT_SCOPE_MODE.into()),
-        stage_dir: state.stage_dir(stage_name, stage.placement()),
+        mode: spec.mode.unwrap_or_else(|| MODE_STAGE_DIR_ONLY.into()),
+        stage_dir: state.stage_dir(&stage.name, stage.placement()),
         workspace_root: state.workspace_root.clone(),
         allowed: compile_globs(FIELD_ALLOWED, &spec.allowed)?,
         denied: compile_globs(FIELD_DENIED, &spec.denied)?,
@@ -189,11 +200,11 @@ pub fn rules_for(state: &RunState, stage_name: &str) -> anyhow::Result<ScopeRule
 /// Compile every pattern or fail naming the offending one: a glob silently
 /// dropped from `denied` would widen the scope without anyone noticing.
 fn compile_globs(field: &str, patterns: &[String]) -> anyhow::Result<Vec<glob::Pattern>> {
-    patterns
-        .iter()
-        .map(|pattern| {
-            glob::Pattern::new(pattern).map_err(|error| {
-                anyhow::anyhow!("invalid scope.{field} glob \"{pattern}\": {error}")
+    crate::globs::compile_globs(patterns)
+        .into_iter()
+        .map(|compiled| {
+            compiled.map_err(|invalid| {
+                ScopeError::Invalid(format!("invalid scope.{field} glob {invalid}")).into()
             })
         })
         .collect()
@@ -220,14 +231,9 @@ pub fn scope_json(state: &RunState, stage_name: &str) -> anyhow::Result<Resolved
     })
 }
 
-pub fn write_scope_json(
-    state: &RunState,
-    stage_name: &str,
-    report: &ResolvedScope,
-) -> anyhow::Result<PathBuf> {
-    let stage_dir = rules_for(state, stage_name)?.stage_dir;
-    std::fs::create_dir_all(&stage_dir)?;
-    let path = stage_dir.join(SCOPE_JSON_FILE);
+pub fn write_scope_json(report: &ResolvedScope) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(&report.stage_dir)?;
+    let path = report.stage_dir.join(SCOPE_JSON_FILE);
     std::fs::write(&path, serde_json::to_vec_pretty(report)?)?;
     Ok(path)
 }
@@ -295,9 +301,12 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         let Some(sdef) = pipeline::find_stage(&pipe, &stage.name) else {
             continue;
         };
-        let rules = match rules_for(state, &stage.name) {
+        let rules = match stage_rules(state, sdef) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(error) => {
+                uninspected_stages.push(format!("{}: {error}", stage.name));
+                continue;
+            }
         };
         if rules.mode == MODE_REPO_WIDE {
             union_universal = true;
@@ -308,7 +317,7 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
                 continue;
             }
             for worktree in &extra_worktrees {
-                let paths = git.changed(worktree, &base_sha);
+                let paths = changed_in(git, worktree, &base_sha)?;
                 violations.extend(classify(&paths, &[(stage.name.clone(), rules.clone())]));
             }
             continue;
@@ -316,12 +325,12 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         own_tree_rules.push((stage.name.clone(), rules));
     }
 
-    let own_paths = git.changed(&state.workspace_root, &base_sha);
+    let own_paths = git.changed(&state.workspace_root, &base_sha)?;
     violations.extend(classify(&own_paths, &own_tree_rules));
 
     let mut all_paths = own_paths;
     for worktree in &extra_worktrees {
-        all_paths.extend(git.changed(worktree, &base_sha));
+        all_paths.extend(changed_in(git, worktree, &base_sha)?);
     }
     let vault_leaks = crate::vault_leak::detect(&all_paths, state.vault_root.is_some());
 
@@ -333,12 +342,15 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
     })
 }
 
-/// Projection of [`verify_run_report`] onto `RunState.scope_violations`.
-pub fn verify_run(state: &RunState) -> anyhow::Result<Vec<Violation>> {
-    verify_run_with(state, &GitCli)
+/// The changes of a linked worktree; one registered but removed from disk holds none.
+fn changed_in(git: &dyn Git, worktree: &Path, base: &str) -> anyhow::Result<Vec<String>> {
+    match git.changed(worktree, base) {
+        Err(_) if !worktree.is_dir() => Ok(Vec::new()),
+        changed => Ok(changed?),
+    }
 }
 
-/// [`verify_run`] through an injected [`Git`] port.
+/// Projection of [`verify_run_report`] onto `RunState.scope_violations`, through a [`Git`] port.
 pub fn verify_run_with(state: &RunState, git: &dyn Git) -> anyhow::Result<Vec<Violation>> {
     Ok(verify_run_report_with(state, git)?.violations)
 }

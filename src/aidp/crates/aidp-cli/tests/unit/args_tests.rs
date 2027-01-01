@@ -1,4 +1,5 @@
 use super::*;
+use crate::args::parsers::{parse_key_value, parse_overlap, parse_window};
 use clap::error::ErrorKind;
 
 fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
@@ -280,4 +281,68 @@ fn the_mcp_hub_session_is_optional_and_it_takes_no_server_list() {
         Err(clap::error::ErrorKind::UnknownArgument)
     );
     assert_eq!(parse(&["--session", "session"]), Ok(()));
+}
+
+#[test]
+fn an_unknown_counterfactual_baseline_is_refused() {
+    let counterfactual = |baseline: &str| {
+        parse(&[
+            "cost",
+            "counterfactual",
+            "--run",
+            "r",
+            "--baseline",
+            baseline,
+        ])
+        .map(|_| ())
+        .map_err(|error| error.kind())
+    };
+    assert_eq!(counterfactual("all"), Ok(()));
+    assert_eq!(counterfactual("all-sonnet"), Ok(()));
+    assert_eq!(counterfactual("opus"), Ok(()));
+    assert_eq!(counterfactual("fable"), Ok(()));
+    assert_eq!(counterfactual("sonet"), Err(ErrorKind::ValueValidation));
+}
+
+#[test]
+fn help_lists_every_exit_status_with_its_code() {
+    let table: Vec<String> = aidp_core::models::enums::exit_status::ALL
+        .iter()
+        .map(|status| format!("{} {}", status.code(), status.family().replace('_', " ")))
+        .collect();
+    assert_eq!(
+        EXIT_CODES_AFTER_HELP,
+        format!(
+            "Exit codes: {}. See the \"Exit codes\" section of README.md.",
+            table.join(", ")
+        )
+    );
+}
+
+#[test]
+fn each_unity_patch_command_describes_its_own_fields() {
+    let help = |verb: &str, flag: &str| {
+        let cli = <Cli as clap::CommandFactory>::command();
+        let command = cli.find_subcommand("unity").expect("unity");
+        let text = command
+            .find_subcommand(verb)
+            .expect("verb")
+            .get_arguments()
+            .find(|argument| argument.get_id().as_str() == flag)
+            .and_then(|argument| argument.get_help())
+            .map(ToString::to_string);
+        text
+    };
+    assert_eq!(
+        help("prefab-patch", "property").as_deref(),
+        Some("Field, for example m_Name or m_LocalPosition.x")
+    );
+    assert_eq!(
+        help("scriptable-patch", "property").as_deref(),
+        Some("Field name, for example reward")
+    );
+    assert_eq!(
+        help("scriptable-patch", "file_id").as_deref(),
+        Some("fileID of the MonoBehaviour block (with --property and --value)")
+    );
 }

@@ -3,33 +3,40 @@
 use aidp_core::clock::FixedClock;
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::{ProcessRunner, SpawnedChild};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::lock::{LocalLock, WorkspaceGuard, WorkspaceLock};
-use aidp_gateway::models::constants::pr_fix::PR_FIX_EVENT;
-use aidp_gateway::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
-use aidp_gateway::models::constants::pr_fix_keys::{KEY_COMMENTS, KEY_THREADS, KEY_THREAD_ID};
 use aidp_gateway::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
 use aidp_gateway::models::enums::pr_fix_phase::PrFixPhase;
 use aidp_gateway::models::enums::pr_fix_reply_check::PrFixReplyCheck;
-use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway::models::pr_fix_request::PrFixRequest;
 use aidp_gateway::models::pr_fix_session_event::PrFixSessionEvent;
 use aidp_gateway::models::pr_fix_summary::PrFixSummary;
-use aidp_gateway::models::pr_workspace_holder::PrWorkspaceHolder;
 use aidp_gateway::pr_comment_state::PrCommentState;
-use aidp_gateway::pr_fix::{
-    fix_pull_request, PrFixGithub, PrFixHost, PrFixPorts, PrFixPull, SessionEndCallback,
-    SessionOutcome, StartedSession,
-};
+use aidp_gateway::pr_fix_tracking::PrFixTrackings;
 use aidp_gateway::pr_marks::PrMarks;
-use aidp_gateway::pr_workspace_holder;
-use aidp_gateway::projects::Project;
-use aidp_gateway::prs::PrRouteError;
-use aidp_gateway::sessions::StartRequest;
-use aidp_gateway::worktrees;
+use aidp_gateway::{
+    models::{
+        pr_fix_ports::PrFixPorts, pr_fix_pull::PrFixPull, session_outcome::SessionOutcome,
+        started_session::StartedSession,
+    },
+    pr_fix::{fix_pull_request, PrFixGithub, PrFixHost, SessionEndCallback},
+};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_EVENT;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_base::models::{local_lock::LocalLock, workspace_lock::WorkspaceLock};
+use aidp_gateway_flows::models::WorkspaceGuard;
+use aidp_gateway_flows::prs::PrRouteError;
+use aidp_gateway_runs::pr_workspace_holder;
+use aidp_gateway_sessions::projects::Project;
+use aidp_gateway_sessions::worktrees;
+use aidp_integrations::models::review_threads::ReviewThreads;
+use aidp_integrations::models::thread_comment::ThreadComment;
 use aidp_integrations::pr::PrState;
 use aidp_integrations::IntegrationError;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::exit_status::exit_status;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Output;
@@ -66,6 +73,7 @@ const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
 const REV_LIST_ARG: &str = "rev-list";
 const ZERO_COMMITS: &str = "0";
 const SHOW_TOPLEVEL_ARG: &str = "--show-toplevel";
+const ABBREV_REF_ARG: &str = "--abbrev-ref";
 const WORKTREE_ARG: &str = "worktree";
 const REMOVE_ARG: &str = "remove";
 const EVENT_TYPE_KEY: &str = "type";
@@ -77,13 +85,6 @@ const STATUS_FORBIDDEN: u16 = 403;
 const STATUS_CONFLICT: u16 = 409;
 const EVENT_LIMIT: usize = 100;
 const REPLY_BODY: &str = "done";
-
-/// A comment the viewer left on a thread.
-#[derive(serde::Serialize)]
-struct ViewerReply {
-    author: &'static str,
-    body: &'static str,
-}
 
 /// A scripted `gh`: serves one pull request and the thread document, records thread replies.
 struct FakeGh {
@@ -104,19 +105,20 @@ impl FakeGh {
     }
 
     /// The thread document where each replied thread gained a comment by the viewer.
-    fn document_with_replies(&self) -> Value {
-        let mut document: Value = serde_json::from_str(THREADS_DOCUMENT).unwrap();
+    fn document_with_replies(&self) -> ReviewThreads {
+        let mut document: ReviewThreads = serde_json::from_str(THREADS_DOCUMENT).unwrap();
         let replied = self.replied();
-        let threads = document[KEY_THREADS].as_array_mut().unwrap();
-        for thread in threads {
-            let id = thread[KEY_THREAD_ID].as_str().unwrap().to_string();
-            if replied.contains(&id) {
-                let reply = serde_json::to_value(ViewerReply {
-                    author: VIEWER,
-                    body: REPLY_BODY,
-                })
-                .unwrap();
-                thread[KEY_COMMENTS].as_array_mut().unwrap().push(reply);
+        for thread in &mut document.threads {
+            if thread
+                .thread_id
+                .as_ref()
+                .is_some_and(|id| replied.contains(id))
+            {
+                thread.comments.push(ThreadComment {
+                    author: Some(VIEWER.to_string()),
+                    body: Some(REPLY_BODY.to_string()),
+                    ..Default::default()
+                });
             }
         }
         document
@@ -130,7 +132,7 @@ impl PrFixGithub for GhPort {
         Ok(self.0.pull.clone())
     }
 
-    fn threads(&self, _repo: &str, _number: u64) -> Result<Value, IntegrationError> {
+    fn threads(&self, _repo: &str, _number: u64) -> Result<ReviewThreads, IntegrationError> {
         Ok(self.0.document_with_replies())
     }
 }
@@ -210,11 +212,13 @@ impl PrFixHost for FakeSessions {
         self.started.lock().unwrap().push(request);
         Ok(StartedSession {
             id: SESSION_ID.to_string(),
-            queued: false,
+            queued: None,
         })
     }
 
-    fn cancel_queued(&self, _queue_id: &str) {}
+    fn cancel_queued(&self, _queue_id: &str) -> bool {
+        true
+    }
 
     fn on_end(&self, _session_id: &str, hook: SessionEndCallback) {
         *self.hook.lock().unwrap() = Some(hook);
@@ -236,19 +240,6 @@ impl RecordingGit {
     }
 }
 
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code)
-    }
-}
-
 impl ProcessRunner for RecordingGit {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         assert_eq!(spec.program, GIT_PROGRAM);
@@ -256,10 +247,16 @@ impl ProcessRunner for RecordingGit {
         let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG)
             && !spec.args.iter().any(|arg| arg == ORIGIN_MAIN_REF);
         let toplevel = spec.args.iter().any(|arg| arg == SHOW_TOPLEVEL_ARG);
+        let cwd = spec.cwd.clone().unwrap_or_default();
         let stdout = if toplevel {
-            spec.args[1].clone().into_bytes()
+            cwd.to_string_lossy().into_owned().into_bytes()
         } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
             ZERO_COMMITS.as_bytes().to_vec()
+        } else if spec.args.iter().any(|arg| arg == ABBREV_REF_ARG)
+            && cwd.parent().and_then(std::path::Path::file_name)
+                == Some(std::ffi::OsStr::new(TICKET_KEY))
+        {
+            TICKET_BRANCH.as_bytes().to_vec()
         } else {
             Vec::new()
         };
@@ -282,6 +279,7 @@ struct Daemon {
     project: Project,
     marks: PrMarks,
     comment_state: PrCommentState,
+    tracked: Arc<PrFixTrackings>,
     bus: Arc<Bus>,
     git: Arc<RecordingGit>,
     clock: FixedClock,
@@ -311,6 +309,7 @@ fn daemon(tag: &str) -> Daemon {
         },
         marks: PrMarks::new(&state_dir),
         comment_state: PrCommentState::new(&state_dir),
+        tracked: Arc::new(PrFixTrackings::new(&state_dir)),
         bus: Arc::new(Bus::new()),
         git: Arc::new(RecordingGit::default()),
         clock: FixedClock::from_rfc3339(NOW),
@@ -355,6 +354,7 @@ fn post(
         clock: &daemon.clock,
         marks: &daemon.marks,
         comment_state: &daemon.comment_state,
+        tracked: daemon.tracked.clone(),
         vault_root: &daemon.vault,
         skill_root: &daemon.skill_root,
         project: &daemon.project,

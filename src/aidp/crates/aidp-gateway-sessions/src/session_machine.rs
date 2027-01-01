@@ -1,13 +1,18 @@
 //! The pure session machine: status transitions and the effects they request.
 
+use crate::models::enums::{
+    session_effect::SessionEffect, session_event::SessionEvent, session_reject::SessionReject,
+};
+use crate::models::session_machine_state::SessionMachineState;
+use aidp_fsm::Machine;
 #[cfg(test)]
-use crate::models::constants::session_reject::{SESSION_ILLEGAL_CODE, SESSION_TERMINAL_CODE};
-use crate::models::enums::SessionStatus::{
+use aidp_gateway_base::models::constants::session_reject::{
+    SESSION_ILLEGAL_CODE, SESSION_TERMINAL_CODE,
+};
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus::{
     Cancelled, Cancelling, Done, Failed, Idle, Orphaned, Queued, Running, Starting, WaitingUser,
 };
-use crate::models::enums::{SessionEffect, SessionEvent, SessionReject, SessionStatus};
-use crate::models::SessionMachineState;
-use aidp_fsm::Machine;
 
 /// The session machine; see [`Machine`].
 pub struct SessionMachine;

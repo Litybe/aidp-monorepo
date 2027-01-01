@@ -7,4 +7,5 @@ pub enum SquadDegradedKind {
     Team,
     Batch,
     Repo,
+    Config,
 }

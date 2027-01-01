@@ -1,5 +1,7 @@
 use super::*;
-use crate::models::enums::{ApiStatus, ImageMediaType};
+use aidp_gateway_base::models::enums::{api_status::ApiStatus, image_media_type::ImageMediaType};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::json;
 
 const PNG_WIRE_TYPE: &str = "image/png";
@@ -52,4 +54,10 @@ fn rejects_invalid_base64() {
     };
     let error = validate_and_build(&[invalid]).unwrap_err();
     assert_eq!(error.status, ApiStatus::BadRequest);
+}
+
+#[test]
+fn a_missing_field_is_named_instead_of_the_media_type() {
+    let error = parse_attachments(&[json!({"mediaType": PNG_WIRE_TYPE})]).unwrap_err();
+    assert_eq!(error.message, "attachments[0]: missing field `dataBase64`");
 }

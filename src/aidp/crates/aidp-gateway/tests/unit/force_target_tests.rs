@@ -18,7 +18,7 @@ fn merge_lands_in_progress_in_the_test_lane_with_the_awaiting_merge_label() {
     let target = ForceTarget::Merge;
     assert_eq!(target.status(), Status::InProgress);
     assert_eq!(target.phase(), Some(Phase::Testing));
-    assert_eq!(target.state_label(), AWAITING_MERGE);
+    assert_eq!(target.state_label().suffix(), AWAITING_MERGE);
     assert!(target.restarts_flow());
     assert!(target.test_lane_first());
 }
@@ -35,4 +35,12 @@ fn ready_to_test_blocked_and_done_restart_no_flow() {
     }
     assert_eq!(ForceTarget::ToTest.phase(), Some(Phase::ToTest));
     assert_eq!(ForceTarget::Done.status(), Status::Done);
+}
+
+#[test]
+fn the_unknown_target_message_lists_every_target() {
+    assert_eq!(
+        ForceTarget::unknown_message(),
+        "target must be ready, review, to-test, testing, merge, blocked or done"
+    );
 }

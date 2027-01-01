@@ -1,13 +1,17 @@
 //! Publishes a ticket branch without `git push`: the committed worktree becomes one commit that
 //! GitHub creates and signs through its GraphQL API, then the worktree lands on that commit.
 
+use crate::graphql_reply::graphql_errors;
 use crate::models::commit_message::CommitMessage;
 use crate::models::committable_branch::CommittableBranch;
 use crate::models::constants::branch_publish::*;
-use crate::models::constants::gh_flow::{API_COMMAND, INPUT_FLAG, METHOD_FLAG, POST_METHOD};
-use crate::models::constants::process::{GH_PROGRAM, GIT_PROGRAM, REV_PARSE};
+use crate::models::constants::gh_args::{
+    API_COMMAND, ERROR_SEPARATOR, GRAPHQL_COMMAND, GRAPHQL_FAILED, INPUT_FLAG, METHOD_FLAG,
+};
+use crate::models::constants::gh_flow::POST_METHOD;
 use crate::models::create_commit_on_branch_input::CreateCommitOnBranchInput;
 use crate::models::create_ref_input::CreateRefInput;
+use crate::models::diff_entry::DiffEntry;
 use crate::models::file_addition::FileAddition;
 use crate::models::file_changes::FileChanges;
 use crate::models::file_deletion::FileDeletion;
@@ -16,13 +20,24 @@ use crate::models::github_repository::GithubRepository;
 use crate::models::graphql_input::GraphqlInput;
 use crate::models::graphql_request::GraphqlRequest;
 use crate::models::publish_context::PublishContext;
+use crate::models::wire_envelope::WireEnvelope;
 use crate::IntegrationError;
-use aidp_core::models::enums::ExitStatus;
-use aidp_core::models::TypedExit;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::bounded_process::finish_whole;
+use aidp_core::models::constants::git::{
+    CAT_FILE, CONFIG_FLAG, DIFF, FETCH, HEAD_REF, IS_ANCESTOR_FLAG, LOCAL_REF_PREFIX, LOG,
+    MERGE_BASE, ORIGIN_REF_PREFIX, ORIGIN_REMOTE, PRUNE_FLAG, QUIET_FLAG, REV_PARSE, SHORT_FLAG,
+    SYMBOLIC_REF, VERIFY_FLAG,
+};
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_core::tool_client::ToolClient;
+use aidp_core::TypedExit;
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_util::programs::GIT_PROGRAM;
+use aidp_util::repo_slug::RepoSlug;
 use base64::Engine as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
 
@@ -60,8 +75,8 @@ pub fn publish(
     if branch == default_branch {
         return Err(conflict(format!("{DEFAULT_BRANCH_REFUSED} `{branch}`")));
     }
-    git(context, &[FETCH, ORIGIN, PRUNE_FLAG])?;
-    let remote_ref = format!("{REMOTE_REF_PREFIX}{branch}");
+    git(context, &[FETCH, ORIGIN_REMOTE, PRUNE_FLAG])?;
+    let remote_ref = format!("{ORIGIN_REF_PREFIX}{branch}");
     let remote_head = git_optional(context, &[REV_PARSE, VERIFY_FLAG, QUIET_FLAG, &remote_ref])?;
     let expected_head = match &remote_head {
         Some(head) => head.clone(),
@@ -69,8 +84,8 @@ pub fn publish(
             let base_branch = base
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or(&default_branch);
-            let default_ref = format!("{REMOTE_REF_PREFIX}{base_branch}");
-            git_text(context, &[MERGE_BASE, HEAD, &default_ref])?
+            let default_ref = format!("{ORIGIN_REF_PREFIX}{base_branch}");
+            git_text(context, &[MERGE_BASE, HEAD_REF, &default_ref])?
         }
     };
     let changes = collect_changes(context, &expected_head)?;
@@ -88,14 +103,14 @@ pub fn publish(
     if remote_head.is_some()
         && !git_succeeds(
             context,
-            &[MERGE_BASE, IS_ANCESTOR_FLAG, &expected_head, HEAD],
+            &[MERGE_BASE, IS_ANCESTOR_FLAG, &expected_head, HEAD_REF],
         )?
     {
         return Err(conflict(format!(
-            "{ORIGIN}{REMOTE_BRANCH_SEPARATOR}{branch} {REMOTE_MOVED}"
+            "{ORIGIN_REMOTE}{REMOTE_BRANCH_SEPARATOR}{branch} {REMOTE_MOVED}"
         )));
     }
-    let last_message = git_text(context, &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD])?;
+    let last_message = git_text(context, &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF])?;
     if remote_head.is_none() {
         create_ref(context, &repository_id, &branch, &expected_head)?;
     }
@@ -107,8 +122,13 @@ pub fn publish(
         changes,
     );
     let reply = graphql(context, CREATE_COMMIT_REQUEST_FILE, &request)?;
-    let sha = text_at(&reply, COMMIT_OID_POINTER, NO_COMMIT_OID)?;
-    git(context, &[FETCH, ORIGIN, &branch])?;
+    let oid = reply
+        .data
+        .and_then(|data| data.create_commit_on_branch)
+        .and_then(|created| created.commit)
+        .and_then(|commit| commit.oid);
+    let sha = required(oid, NO_COMMIT_OID)?;
+    git(context, &[FETCH, ORIGIN_REMOTE, &branch])?;
     git(context, &[RESET, SOFT_FLAG, &sha])?;
     Ok(FlowPushReport {
         branch,
@@ -119,21 +139,14 @@ pub fn publish(
 
 /// The `owner/name` an `origin` URL names, HTTPS (with or without a credential) or SSH.
 pub fn parse_owner_repo(remote_url: &str) -> Option<GithubRepository> {
-    let trimmed = remote_url.trim();
-    let trimmed = trimmed.strip_suffix(GIT_SUFFIX).unwrap_or(trimmed);
-    let (rest, name) = trimmed.rsplit_once(URL_SEPARATORS)?;
-    let (_, owner) = rest.rsplit_once(URL_SEPARATORS)?;
-    if owner.is_empty() || name.is_empty() {
-        return None;
-    }
-    Some(GithubRepository {
-        owner: owner.to_string(),
-        name: name.to_string(),
+    RepoSlug::from_remote_url(remote_url).map(|slug| GithubRepository {
+        owner: slug.owner().to_string(),
+        name: slug.name().to_string(),
     })
 }
 
 /// The files `HEAD` changes against `base`: whole committed contents, base64 encoded, and deletions.
-/// A rename is a deletion plus an addition; a submodule path has no blob and is left out.
+/// A rename is a deletion plus an addition; a submodule has no blob and is left out.
 pub fn collect_changes(context: &PublishContext<'_>, base: &str) -> anyhow::Result<FileChanges> {
     let listing = git_bytes(
         context,
@@ -142,52 +155,147 @@ pub fn collect_changes(context: &PublishContext<'_>, base: &str) -> anyhow::Resu
             LITERAL_PATHS,
             DIFF,
             NO_RENAMES_FLAG,
-            NAME_STATUS_FLAG,
+            RAW_FLAG,
+            NO_ABBREV_FLAG,
             NUL_FLAG,
             base,
-            HEAD,
+            HEAD_REF,
         ],
     )?;
     let mut changes = FileChanges::default();
-    let mut payload = 0usize;
-    for (status, path) in name_status_entries(&listing) {
-        if status.starts_with(DELETED_STATUS) {
-            changes.deletions.push(FileDeletion { path });
-            continue;
+    let mut files = Vec::new();
+    for entry in raw_entries(&listing)? {
+        if entry.status.starts_with(DELETED_STATUS) {
+            changes.deletions.push(FileDeletion { path: entry.path });
+        } else if entry.new_mode != GITLINK_MODE {
+            files.push(entry);
         }
-        let object = format!("{HEAD}{OBJECT_SEPARATOR}{path}");
-        let size = git_optional(context, &[CAT_FILE, SIZE_FLAG, &object])?
-            .and_then(|text| text.parse::<u64>().ok());
-        let Some(size) = size else {
-            continue;
-        };
+    }
+    if files.is_empty() {
+        return Ok(changes);
+    }
+    let objects: String = files
+        .iter()
+        .map(|file| format!("{}\n", file.new_sha))
+        .collect();
+    let sizes = cat_file_batch(context, BATCH_CHECK_FLAG, objects.clone())?;
+    ensure_publishable(&files, &String::from_utf8_lossy(&sizes))?;
+    let blobs = cat_file_batch(context, BATCH_FLAG, objects)?;
+    let mut rest = blobs.as_slice();
+    for DiffEntry { path, .. } in files {
+        let (content, after) = next_blob(rest).ok_or_else(|| no_size(&path))?;
+        rest = after;
+        changes.additions.push(FileAddition {
+            path,
+            contents: base64::engine::general_purpose::STANDARD.encode(content),
+        });
+    }
+    Ok(changes)
+}
+
+/// Refuses a file or a total over the publish limits, from the sizes alone.
+fn ensure_publishable(files: &[DiffEntry], report: &str) -> anyhow::Result<()> {
+    let mut lines = report.lines();
+    let mut payload = 0u64;
+    for DiffEntry { path, .. } in files {
+        let size = lines
+            .next()
+            .and_then(object_size)
+            .ok_or_else(|| no_size(path))?;
         if size > MAX_FILE_BYTES {
             return Err(conflict(format!(
                 "`{path}` ({} MiB) {FILE_TOO_LARGE}",
                 size / BYTES_PER_MEBIBYTE
             )));
         }
-        let contents = base64::engine::general_purpose::STANDARD
-            .encode(git_bytes(context, &[CAT_FILE, BLOB, &object])?);
-        payload += contents.len();
-        if payload > MAX_TOTAL_BASE64 {
+        payload += size.div_ceil(3) * 4;
+        if payload > MAX_TOTAL_BASE64 as u64 {
             return Err(conflict(format!("{PAYLOAD_TOO_LARGE} `{path}`")));
         }
-        changes.additions.push(FileAddition { path, contents });
     }
-    Ok(changes)
+    Ok(())
 }
 
-/// The `(status, path)` records of a `git diff --name-status -z` listing.
-pub fn name_status_entries(listing: &[u8]) -> Vec<(String, String)> {
-    let tokens: Vec<String> = listing
+fn no_size(path: &str) -> anyhow::Error {
+    IntegrationError::upstream(format!("{BAD_SIZE} `{path}`")).into()
+}
+
+/// The size a `<sha> blob <size>` header states; `None` for `<sha> missing`.
+fn object_size(header: &str) -> Option<u64> {
+    header.rsplit(' ').next()?.trim().parse().ok()
+}
+
+/// Splits the first `header\ncontent\n` record of a `cat-file --batch` output off the rest.
+fn next_blob(batch: &[u8]) -> Option<(&[u8], &[u8])> {
+    let end = batch.iter().position(|byte| *byte == b'\n')?;
+    let header = std::str::from_utf8(&batch[..end]).ok()?;
+    let size = usize::try_from(object_size(header)?).ok()?;
+    let body = &batch[end + 1..];
+    Some((body.get(..size)?, body.get(size + 1..)?))
+}
+
+/// The stdout of one `git cat-file` batch fed `objects` on stdin.
+/// Stdin is written from a thread: git answers before it has read everything.
+fn cat_file_batch(
+    context: &PublishContext<'_>,
+    mode: &str,
+    objects: String,
+) -> anyhow::Result<Vec<u8>> {
+    let spec = ProcessSpec {
+        cwd: Some(context.workspace.to_path_buf()),
+        piped_stdin: true,
+        piped_stdout: true,
+        piped_stderr: true,
+        owned_process_group: true,
+        ..ProcessSpec::new(GIT_PROGRAM).args([CAT_FILE, mode])
+    };
+    let failed = |cause: String| {
+        IntegrationError::upstream(format!(
+            "{GIT_FAILED}: {GIT_PROGRAM} {CAT_FILE} {mode}: {cause}"
+        ))
+    };
+    let mut child = context
+        .runner
+        .spawn(&spec)
+        .map_err(|error| failed(error.to_string()))?;
+    let writer = child
+        .take_stdin()
+        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(objects.as_bytes())));
+    let finished = finish_whole(&mut *child, &spec).map_err(|error| failed(error.to_string()))?;
+    if !finished.success() {
+        return Err(failed(finished.stderr_text().trim().to_string()).into());
+    }
+    match writer.map(std::thread::JoinHandle::join) {
+        Some(Ok(Ok(()))) => Ok(finished.stdout),
+        _ => Err(failed("stdin was not written".to_string()).into()),
+    }
+}
+
+/// The entries of a `git diff --raw -z` listing: `:old new sha sha status`, then the path.
+pub fn raw_entries(listing: &[u8]) -> anyhow::Result<Vec<DiffEntry>> {
+    let tokens: Vec<&[u8]> = listing
         .split(|byte| *byte == NUL)
         .filter(|token| !token.is_empty())
-        .map(|token| String::from_utf8_lossy(token).to_string())
         .collect();
     tokens
         .chunks_exact(2)
-        .map(|record| (record[0].clone(), record[1].clone()))
+        .map(|record| -> anyhow::Result<DiffEntry> {
+            let header = String::from_utf8_lossy(record[0]);
+            let mut fields = header.split_whitespace().skip(1);
+            let new_mode = fields.next().unwrap_or_default().to_string();
+            let new_sha = fields.nth(1).unwrap_or_default().to_string();
+            let status = fields.last().unwrap_or_default().to_string();
+            let path = std::str::from_utf8(record[1]).map_err(|_| {
+                let shown = String::from_utf8_lossy(record[1]);
+                IntegrationError::upstream(format!("`{shown}` {PATH_NOT_UTF8}"))
+            })?;
+            Ok(DiffEntry {
+                new_mode,
+                new_sha,
+                status,
+                path: path.to_string(),
+            })
+        })
         .collect()
 }
 
@@ -243,7 +351,7 @@ pub fn create_ref_request(
         variables: GraphqlInput {
             input: CreateRefInput {
                 repository_id: repository_id.to_string(),
-                name: format!("{BRANCH_REF_PREFIX}{branch}"),
+                name: format!("{LOCAL_REF_PREFIX}{branch}"),
                 oid: oid.to_string(),
             },
         },
@@ -263,12 +371,8 @@ fn nothing_to_publish(default_branch: &str) -> anyhow::Error {
     .into()
 }
 
-fn upstream(message: String) -> anyhow::Error {
-    IntegrationError::upstream(message).into()
-}
-
 fn current_branch(context: &PublishContext<'_>) -> anyhow::Result<String> {
-    git_optional(context, &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD])?
+    git_optional(context, &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD_REF])?
         .ok_or_else(|| conflict(DETACHED_HEAD.to_string()))
 }
 
@@ -289,9 +393,16 @@ fn repository_target(
         variables: repository.clone(),
     };
     let reply = graphql(context, REPOSITORY_REQUEST_FILE, &request)?;
+    let target = reply
+        .data
+        .and_then(|data| data.repository)
+        .unwrap_or_default();
     Ok((
-        text_at(&reply, REPOSITORY_ID_POINTER, NO_REPOSITORY_ID)?,
-        text_at(&reply, DEFAULT_BRANCH_POINTER, NO_DEFAULT_BRANCH)?,
+        required(target.id, NO_REPOSITORY_ID)?,
+        required(
+            target.default_branch_ref.and_then(|branch| branch.name),
+            NO_DEFAULT_BRANCH,
+        )?,
     ))
 }
 
@@ -314,16 +425,15 @@ fn graphql(
     context: &PublishContext<'_>,
     file_name: &str,
     request: &impl Serialize,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<WireEnvelope> {
     let body_path = context.scratch.join(file_name);
     std::fs::write(&body_path, serde_json::to_vec(request)?).map_err(IntegrationError::from)?;
     let body_argument = body_path.to_string_lossy().to_string();
     let output = run(
-        context,
-        GH_PROGRAM,
+        ToolClient::gh(context.runner).within(context.workspace),
         &[
             API_COMMAND,
-            GRAPHQL_ENDPOINT,
+            GRAPHQL_COMMAND,
             METHOD_FLAG,
             POST_METHOD,
             INPUT_FLAG,
@@ -335,60 +445,35 @@ fn graphql(
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
     let errors = graphql_errors(&reply);
     if !errors.is_empty() {
-        return Err(upstream(format!(
+        return Err(IntegrationError::upstream(format!(
             "{GRAPHQL_FAILED}: {}",
             errors.join(ERROR_SEPARATOR)
-        )));
+        ))
+        .into());
     }
     if !output.status.success() {
-        return Err(upstream(format!(
+        return Err(IntegrationError::upstream(format!(
             "{GH_FAILED}: {}",
             String::from_utf8_lossy(&output.stderr).trim()
-        )));
+        ))
+        .into());
     }
-    Ok(reply)
+    Ok(WireEnvelope::deserialize(reply).unwrap_or_default())
 }
 
-/// The messages of the `errors` a GraphQL reply carries.
-fn graphql_errors(reply: &Value) -> Vec<String> {
-    reply
-        .get(ERRORS_KEY)
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .map(|error| {
-                    error
-                        .get(MESSAGE_KEY)
-                        .and_then(Value::as_str)
-                        .map_or_else(|| error.to_string(), str::to_string)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn text_at(reply: &Value, pointer: &str, missing: &str) -> anyhow::Result<String> {
-    reply
-        .pointer(pointer)
-        .and_then(Value::as_str)
+fn required(value: Option<String>, missing: &str) -> anyhow::Result<String> {
+    value
         .filter(|text| !text.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| upstream(missing.to_string()))
+        .ok_or_else(|| IntegrationError::upstream(missing.to_string()).into())
 }
 
-fn run(context: &PublishContext<'_>, program: &str, args: &[&str]) -> anyhow::Result<Output> {
-    let spec = ProcessSpec::new(program)
-        .args(args.iter().copied())
-        .cwd(context.workspace);
-    context
-        .runner
-        .output(&spec)
+fn run(tool: ToolClient<'_>, args: &[&str]) -> anyhow::Result<Output> {
+    tool.output(args)
         .map_err(|error| IntegrationError::from(error).into())
 }
 
 fn git_output(context: &PublishContext<'_>, args: &[&str]) -> anyhow::Result<Output> {
-    run(context, GIT_PROGRAM, args)
+    run(ToolClient::git(context.runner, context.workspace), args)
 }
 
 /// The stdout of a git call that must succeed.
@@ -397,11 +482,12 @@ fn git_bytes(context: &PublishContext<'_>, args: &[&str]) -> anyhow::Result<Vec<
     if output.status.success() {
         return Ok(output.stdout);
     }
-    Err(upstream(format!(
+    Err(IntegrationError::upstream(format!(
         "{GIT_FAILED}: {GIT_PROGRAM} {}: {}",
         args.join(" "),
         String::from_utf8_lossy(&output.stderr).trim()
-    )))
+    ))
+    .into())
 }
 
 fn git(context: &PublishContext<'_>, args: &[&str]) -> anyhow::Result<()> {

@@ -1,37 +1,58 @@
 //! Executor driven in-process: temp vault, fake sessions, scripted processes.
 //! A restart is a second engine over the same directories and sessions.
 
-use crate::bus::Bus;
-use crate::flows::executor::{ascii_json, ticket_status_of, Ports};
-use crate::flows::lock::{workspace_key, LocalLock, WorkspaceLock};
-use crate::flows::recovery::{resume_all, tick};
-use crate::flows::registry::{
-    classify_exit, ActionContext, BudgetGuard, BuiltinAction, FlowAction, ManagerSessions,
-    PipelineLaunch, ProbeContext, ProbeOutcome, ProjectRef, Registry, SessionPort, SessionStart,
-    SessionState, SubprocessAction, WaitProbe,
-};
-use crate::flows::{FlowEngine, FlowEngineConfig, FlowEngineError};
-use crate::models::enums::engine::Engine;
-use crate::models::enums::SessionStatus;
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::flows::lock::workspace_key;
+use crate::flows::recovery::resume_all;
+use crate::flows::FlowEngine;
 use crate::models::PendingAgentQuestion;
-use crate::pr_workspace_holder;
-use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use crate::worktrees::{Workspace, WorkspaceKind};
+use crate::{
+    flows::executor::{ticket_status_of, Executor},
+    models::Ports,
+};
+use crate::{
+    flows::registry::{
+        classify_exit, FlowAction, ManagerSessions, Registry, SessionPort, SubprocessAction,
+        WaitProbe,
+    },
+    models::{
+        enums::{BuiltinAction, SessionStart},
+        PipelineLaunch, ProbeContext, ProbeOutcome,
+    },
+};
 use aidp_core::clock::Clock;
 use aidp_core::id::IdGen;
-use aidp_core::process_runner::{ProcessRunner, ScriptedOutput, ScriptedProcessRunner};
+use aidp_core::{
+    models::process::ScriptedOutput,
+    process_runner::{ProcessRunner, ScriptedProcessRunner},
+};
 use aidp_flows::{
     ActionOutcome, FlowDef, FlowState, FlowStatus, ManualRequest, Step, StepKind, StepStatus,
 };
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, budget_guard::BudgetGuard, enums::session_state::SessionState,
+    project_ref::ProjectRef,
+};
+use aidp_gateway_base::models::{
+    enums::flow_engine_error::FlowEngineError, flow_engine_config::FlowEngineConfig,
+};
+use aidp_gateway_base::models::{enums::workspace_kind::WorkspaceKind, workspace::Workspace};
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_base::models::{local_lock::LocalLock, workspace_lock::WorkspaceLock};
+use aidp_gateway_runs::pr_workspace_holder;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::wait::wait_until;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const DEPLOY_APPROVAL_GATE: &str = "deploy_approval";
 const MANUAL_LABEL: &str = "manual-0";
@@ -48,7 +69,6 @@ const PURGE_CUTOFF: &str = "9999-01-01T00:00:00Z";
 const RUN_WAITING_GATE: &str = "waiting_gate";
 const RUN_UNKNOWN: &str = "mystery";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
-const WAIT_POLL: Duration = Duration::from_millis(10);
 const SHORT_LOCK_WAIT: Duration = Duration::from_millis(60);
 const START_EPOCH_MS: i64 = 1_790_000_000_000;
 const MINUTE_MS: i64 = 61_000;
@@ -141,29 +161,37 @@ fn it_execution_request_recovers_a_state_persisted_before_start_event() {
     restarted.abort(EXECUTION_KEY, ACTOR).unwrap();
 }
 
-fn execution_request(pipeline: bool, human: bool) -> crate::models::TicketFlowRequest {
-    crate::models::TicketFlowRequest {
+fn execution_request(
+    pipeline: bool,
+    human: bool,
+) -> aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest {
+    aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest {
         execution_key: Some(EXECUTION_KEY.to_string()),
         ticket: ticket(BUSINESS_TICKET_KEY),
         flow: Some(EXECUTION_FLOW.to_string()),
         settings: settings(pipeline, false, human),
-        policy: Some(crate::models::flow_execution_policy::FlowExecutionPolicy {
-            provider: Some(aidp_agents::config::CLAUDE_PROVIDER.to_string()),
-            permission_mode: Some(
-                crate::models::enums::PermissionMode::DontAsk
-                    .as_wire_str()
-                    .to_string(),
-            ),
-            strict_mcp_config: Some(true),
-            mcp_servers: Some(Vec::new()),
-            denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
-            denied_mcp_tools: BTreeMap::from([(
-                DENIED_MCP_SERVER.to_string(),
-                vec![DENIED_MCP_TOOL.to_string()],
-            )]),
-            headless: true,
-            ..Default::default()
-        }),
+        policy: Some(
+            aidp_gateway_base::models::flow_execution_policy::FlowExecutionPolicy {
+                provider: Some(aidp_agents::config::CLAUDE_PROVIDER.to_string()),
+                permission_mode: Some(
+                    aidp_agents::models::enums::permission_mode::PermissionMode::DontAsk
+                        .as_wire_str()
+                        .to_string(),
+                ),
+                limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+                    strict_mcp_config: Some(true),
+                    mcp_servers: Some(Vec::new()),
+                    denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
+                    denied_mcp_tools: BTreeMap::from([(
+                        DENIED_MCP_SERVER.to_string(),
+                        vec![DENIED_MCP_TOOL.to_string()],
+                    )]),
+                    ..Default::default()
+                },
+                headless: true,
+                ..Default::default()
+            },
+        ),
         entry: None,
     }
 }
@@ -189,10 +217,10 @@ fn it_execution_request_is_idempotent_concurrently_after_completion_and_restart(
     );
     assert_eq!(harness.runs.load(Ordering::SeqCst), 1);
     engine.approve(EXECUTION_KEY, STEP_APPROVE, ACTOR).unwrap();
-    wait_for(RUN_DONE, || {
+    wait_until(RUN_DONE, WAIT_LIMIT, || {
         run_status(&engine, EXECUTION_KEY) == FlowStatus::Done
     });
-    wait_for(RUN_DONE, || engine.executor().is_idle());
+    wait_until(RUN_DONE, WAIT_LIMIT, || engine.executor().is_idle());
     let restarted = harness.engine();
     let state = restarted.start_request(request.clone()).unwrap();
     assert_eq!(state.status, FlowStatus::Done);
@@ -216,10 +244,10 @@ fn a_retried_start_of_a_purged_flow_conflicts_and_its_view_says_purged() {
         StepStatus::WaitingHuman,
     );
     engine.approve(EXECUTION_KEY, STEP_APPROVE, ACTOR).unwrap();
-    wait_for(RUN_DONE, || {
+    wait_until(RUN_DONE, WAIT_LIMIT, || {
         run_status(&engine, EXECUTION_KEY) == FlowStatus::Done
     });
-    wait_for(RUN_DONE, || engine.executor().is_idle());
+    wait_until(RUN_DONE, WAIT_LIMIT, || engine.executor().is_idle());
     assert!(engine.view(EXECUTION_KEY).unwrap()["detailPurged"].is_null());
     let purged = engine
         .executor()
@@ -241,7 +269,8 @@ fn a_retried_start_with_another_executor_conflicts() {
     let request = execution_request(false, true);
     engine.start_request(request.clone()).unwrap();
     let mut external = request;
-    external.policy.as_mut().unwrap().executor = crate::models::enums::FlowExecutorMode::External;
+    external.policy.as_mut().unwrap().executor =
+        aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode::External;
 
     let error = engine.start_request(external).unwrap_err();
 
@@ -257,7 +286,9 @@ fn it_sibling_executions_keep_ticket_identity_and_override_pipeline_policy() {
     let mut sibling = request;
     sibling.execution_key = Some(SIBLING_EXECUTION_KEY.to_string());
     engine.start_request(sibling).unwrap();
-    wait_for(STEP_DEVELOP, || harness.sessions.launch_count() == 2);
+    wait_until(STEP_DEVELOP, WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 2
+    });
     let launches = harness.sessions.launches.lock().unwrap().clone();
     for launch in launches {
         assert_eq!(launch.ticket_key, BUSINESS_TICKET_KEY);
@@ -272,19 +303,21 @@ fn it_sibling_executions_keep_ticket_identity_and_override_pipeline_policy() {
         assert!(start.headless);
         assert_eq!(start.target.as_deref(), Some(BUSINESS_TICKET_KEY));
         assert_eq!(start.worktree.as_deref(), Some(launch.key.as_str()));
-        assert_eq!(start.strict_mcp_config, Some(true));
-        assert_eq!(start.mcp_servers, Some(Vec::new()));
+        assert_eq!(start.limits.strict_mcp_config, Some(true));
+        assert_eq!(start.limits.mcp_servers, Some(Vec::new()));
         assert_eq!(
-            start.denied_shell_commands,
+            start.limits.denied_shell_commands,
             vec![DENIED_SHELL_COMMAND.to_string()]
         );
         assert_eq!(
-            start.denied_mcp_tools[DENIED_MCP_SERVER],
+            start.limits.denied_mcp_tools[DENIED_MCP_SERVER],
             vec![DENIED_MCP_TOOL.to_string()]
         );
         assert_eq!(
             start.permission_mode.as_deref(),
-            Some(crate::models::enums::PermissionMode::DontAsk.as_wire_str())
+            Some(
+                aidp_agents::models::enums::permission_mode::PermissionMode::DontAsk.as_wire_str()
+            )
         );
     }
     assert_ne!(
@@ -300,11 +333,12 @@ fn it_unsupported_mcp_definitions_are_refused_before_flow_persistence() {
     let harness = Harness::new(UNSUPPORTED_MCP_DEFINITION);
     let engine = harness.engine();
     let mut request = execution_request(false, false);
-    request.policy.as_mut().unwrap().mcp_servers = Some(vec![json!(UNSUPPORTED_MCP_DEFINITION)]);
+    request.policy.as_mut().unwrap().limits.mcp_servers =
+        Some(vec![json!(UNSUPPORTED_MCP_DEFINITION)]);
     let error = engine.start_request(request).unwrap_err();
     assert_eq!(
         error.to_string(),
-        crate::models::constants::flow_execution::UNSUPPORTED_MCP_DEFINITIONS
+        aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS
     );
     assert!(engine.list(None, None).is_empty());
 }
@@ -381,7 +415,7 @@ impl Clock for ManualClock {
     }
 
     fn now_rfc3339(&self) -> String {
-        self.now_utc().to_rfc3339()
+        aidp_util::time::iso_millis(self.now_utc())
     }
 
     fn now_ms(&self) -> i64 {
@@ -412,21 +446,24 @@ impl BudgetGuard for Switch {
         self.0.load(Ordering::SeqCst)
     }
 
-    fn ticket_ceiling(&self, _ticket: &str) -> Option<crate::ticket_ceiling::CeilingHit> {
-        self.1
-            .hit
-            .load(Ordering::SeqCst)
-            .then(|| crate::ticket_ceiling::CeilingHit {
+    fn ticket_ceiling(
+        &self,
+        _ticket: &str,
+    ) -> Option<aidp_gateway_base::models::ceiling_hit::CeilingHit> {
+        self.1.hit.load(Ordering::SeqCst).then(|| {
+            aidp_gateway_base::models::ceiling_hit::CeilingHit {
                 what: "tokens",
                 used: 12,
                 limit: 10,
                 prompt: "Plafond atteint".to_string(),
-            })
+            }
+        })
     }
 
-    fn raise_ticket_ceiling(&self, _ticket: &str) {
+    fn raise_ticket_ceiling(&self, _ticket: &str) -> anyhow::Result<()> {
         self.1.raised.fetch_add(1, Ordering::SeqCst);
         self.1.hit.store(false, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -516,12 +553,24 @@ impl SessionPort for FakeSessions {
         Ok(SessionStart::Started(id))
     }
 
+    fn live_run_of(&self, execution_key: &str, ticket_key: &str, step: &str) -> Option<String> {
+        let launches = self.launches.lock().unwrap();
+        (0..launches.len())
+            .filter(|index| {
+                launches[*index].key == execution_key
+                    && launches[*index].ticket_key == ticket_key
+                    && launches[*index].step == step
+            })
+            .map(|index| self.session_of(index))
+            .find(|id| self.is_running(id))
+    }
+
     fn state(&self, session_id: &str) -> SessionState {
         let sessions = self.sessions.lock().unwrap();
         match sessions.get(session_id).map(|(state, _)| state.clone()) {
             Some(FakeSession::Running) => SessionState::Running,
             Some(FakeSession::Ended(run_status)) => SessionState::Ended {
-                run_status,
+                run_status: run_status.into(),
                 outputs: self.outputs.lock().unwrap().clone(),
             },
             Some(FakeSession::Gone) | None => SessionState::Gone,
@@ -615,14 +664,11 @@ impl Harness {
             }),
         );
         if let Some(policy) = self.policy.lock().unwrap().clone() {
-            registry.register_action(
-                crate::models::constants::flow_actions::ACTION_APPROVALS_CHECK,
-                policy,
-            );
+            registry.register_action(aidp_flows::models::constants::merge::POLICY_ACTION, policy);
         }
         if let Some(restore) = self.restore.lock().unwrap().clone() {
             registry.register_action(
-                crate::models::constants::flow_actions::ACTION_GIT_RESTORE,
+                aidp_gateway_base::models::constants::flow_actions::ACTION_GIT_RESTORE,
                 restore,
             );
         }
@@ -654,17 +700,6 @@ fn ticket(key: &str) -> Value {
     json!({ "key": key, "service": SERVICE, "source": "jira" })
 }
 
-fn wait_for(description: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + WAIT_LIMIT;
-    while !condition() {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {description}"
-        );
-        std::thread::sleep(WAIT_POLL);
-    }
-}
-
 fn step_status(engine: &FlowEngine, key: &str, step: &str) -> Option<StepStatus> {
     engine.get(key).ok()?.steps.get(step).map(|s| s.status)
 }
@@ -675,23 +710,25 @@ fn run_status(engine: &FlowEngine, key: &str) -> FlowStatus {
 
 /// Waits until the executor recorded the effect, so a "restart" never overlaps its work.
 fn wait_effect(engine: &FlowEngine, key: &str, effect: &str) {
-    wait_for(&format!("effect {effect}"), || {
+    wait_until(&format!("effect {effect}"), WAIT_LIMIT, || {
         engine
             .get(key)
             .is_ok_and(|state| state.effects_applied.contains(effect))
     });
-    wait_for("the engine to go idle", || engine.executor().is_idle());
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
 }
 
 fn wait_step(engine: &FlowEngine, key: &str, step: &str, status: StepStatus) {
-    wait_for(&format!("{step} to be {status:?}"), || {
+    wait_until(&format!("{step} to be {status:?}"), WAIT_LIMIT, || {
         step_status(engine, key, step) == Some(status)
     });
 }
 
 fn conflict_of(error: &anyhow::Error) -> bool {
     matches!(
-        error.downcast_ref::<FlowEngineError>(),
+        FlowEngineError::of(error),
         Some(FlowEngineError::Conflict { .. })
     )
 }
@@ -732,20 +769,25 @@ fn it_full_run_goes_through_pipeline_human_and_noop_steps() {
         .unwrap();
 
     wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Running);
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), RUN_DONE);
-    tick(&engine);
+    resume_all(&engine);
 
     wait_step(&engine, "LOC-1", STEP_APPROVE, StepStatus::WaitingHuman);
     assert_eq!(run_status(&engine, "LOC-1"), FlowStatus::WaitingHuman);
     let inbox = engine.inbox_entries();
     assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].kind, "flow.human");
+    assert_eq!(
+        inbox[0].kind,
+        aidp_gateway_base::models::enums::inbox_kind::InboxKind::Human
+    );
 
     engine.approve("LOC-1", STEP_APPROVE, ACTOR).unwrap();
-    wait_for("the run to end", || {
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&engine, "LOC-1") == FlowStatus::Done
     });
     assert_eq!(harness.runs.load(Ordering::SeqCst), 2);
@@ -755,7 +797,7 @@ fn it_full_run_goes_through_pipeline_human_and_noop_steps() {
     assert!(journal
         .iter()
         .any(|l| l.line.contains(ACTOR) && l.line.contains("approve")));
-    wait_for("the lifecycle events", || {
+    wait_until("the lifecycle events", WAIT_LIMIT, || {
         let events: Vec<String> = harness
             .bus
             .recent(200, 0)
@@ -782,11 +824,13 @@ fn a_run_ending_in_a_status_the_flow_does_not_know_escalates_the_step() {
             .start(ticket("LOC-1"), Some("test-flow"), None)
             .unwrap();
         wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Running);
-        wait_for("the session", || harness.sessions.launch_count() == 1);
+        wait_until("the session", WAIT_LIMIT, || {
+            harness.sessions.launch_count() == 1
+        });
         harness
             .sessions
             .finish(&harness.sessions.session_of(0), status);
-        tick(&engine);
+        resume_all(&engine);
         wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Escalated);
         let journal = engine.journal("LOC-1").unwrap();
         assert!(
@@ -810,11 +854,13 @@ fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
         .start(ticket(STORAGE_FLOW_KEY), Some(EXECUTION_FLOW), None)
         .unwrap();
     wait_step(&engine, STORAGE_FLOW_KEY, STEP_DEVELOP, StepStatus::Running);
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), RUN_DONE);
-    tick(&engine);
+    resume_all(&engine);
     wait_step(
         &engine,
         STORAGE_FLOW_KEY,
@@ -822,15 +868,17 @@ fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
         StepStatus::WaitingHuman,
     );
     for _ in 0..IDLE_TICKS {
-        tick(&engine);
+        resume_all(&engine);
     }
     engine
         .approve(STORAGE_FLOW_KEY, STEP_APPROVE, ACTOR)
         .unwrap();
-    wait_for("the run to end", || {
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&engine, STORAGE_FLOW_KEY) == FlowStatus::Done
     });
-    wait_for("the engine to go idle", || engine.executor().is_idle());
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
 
     let transactions = database.io_counts().1 - transactions_before;
     let rows: Vec<(String, i64, i64, i64, i64, i64, i64)> = database
@@ -921,7 +969,9 @@ fn it_pipeline_inputs_are_written_as_ascii_escaped_json() {
     engine
         .start(ticket("LOC-2"), Some("test-flow"), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
 
     let launch = harness.sessions.launches.lock().unwrap()[0].clone();
     let text = std::fs::read_to_string(&launch.inputs_file).unwrap();
@@ -944,7 +994,9 @@ fn first_launch_autonomous(tag: &str, key: &str, with: BTreeMap<String, Value>) 
     engine
         .start_with_def(ticket(key), single_step_flow(step), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     let autonomous = harness.sessions.launches.lock().unwrap()[0].autonomous;
     autonomous
 }
@@ -965,13 +1017,6 @@ fn pipeline_step_explicit_false_stays_not_autonomous() {
 }
 
 #[test]
-fn ascii_json_escapes_astral_characters_as_surrogate_pairs() {
-    let text = ascii_json(&json!({ "emoji": "\u{1F600}" }));
-    assert!(text.is_ascii());
-    assert!(text.contains("\\ud83d\\ude00"));
-}
-
-#[test]
 fn it_second_start_for_the_same_ticket_conflicts_with_the_existing_run() {
     let harness = Harness::new("flows_single_run");
     let engine = harness.engine();
@@ -982,7 +1027,7 @@ fn it_second_start_for_the_same_ticket_conflicts_with_the_existing_run() {
     let error = engine
         .start(ticket("LOC-3"), Some("test-flow"), None)
         .unwrap_err();
-    match error.downcast_ref::<FlowEngineError>() {
+    match FlowEngineError::of(&error) {
         Some(FlowEngineError::Conflict { existing, .. }) => {
             let existing = existing.as_ref().expect("the existing run");
             assert_eq!(existing["key"], "LOC-3");
@@ -1006,7 +1051,7 @@ fn it_decision_on_a_step_that_is_not_waiting_conflicts() {
     assert!(conflict_of(&error));
     let missing = engine.approve("LOC-404", STEP_APPROVE, ACTOR).unwrap_err();
     assert!(matches!(
-        missing.downcast_ref::<FlowEngineError>(),
+        FlowEngineError::of(&missing),
         Some(FlowEngineError::NotFound(_))
     ));
 }
@@ -1025,9 +1070,9 @@ fn it_pause_lets_the_running_step_finish_then_stops() {
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), RUN_DONE);
-    tick(&engine);
+    resume_all(&engine);
 
-    wait_for("the run to pause", || {
+    wait_until("the run to pause", WAIT_LIMIT, || {
         run_status(&engine, "LOC-5") == FlowStatus::Paused
     });
     assert_eq!(
@@ -1049,7 +1094,9 @@ fn it_a_control_event_saves_its_state_marks_and_journal_lines_in_one_transaction
         .start(ticket("LOC-62"), Some("test-flow"), None)
         .unwrap();
     wait_step(&engine, "LOC-62", STEP_DEVELOP, StepStatus::Running);
-    wait_for("the engine to go idle", || engine.executor().is_idle());
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
     let lines_before = engine.journal("LOC-62").unwrap().len();
     let writes_before = database.io_counts().1;
 
@@ -1078,12 +1125,14 @@ fn it_a_flow_ended_over_the_retention_keeps_its_row_and_refuses_further_events()
             settings(false, false, false),
         )
         .unwrap();
-    wait_for("the run to end", || {
+    wait_until("the run to end", WAIT_LIMIT, || {
         engine
             .get(PURGE_KEY)
             .is_ok_and(|state| state.status == FlowStatus::Done)
     });
-    wait_for("the engine to go idle", || engine.executor().is_idle());
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
     assert!(!engine.journal(PURGE_KEY).unwrap().is_empty());
 
     engine.purge_old_details();
@@ -1117,12 +1166,12 @@ fn it_a_flow_ended_over_the_retention_keeps_its_row_and_refuses_further_events()
         )
         .unwrap();
     assert_eq!(again.def.steps.len(), 5);
-    wait_for("the new run to end", || {
+    wait_until("the new run to end", WAIT_LIMIT, || {
         engine
             .get(PURGE_KEY)
             .is_ok_and(|state| state.status == FlowStatus::Done && !state.def.steps.is_empty())
     });
-    assert!(!engine.executor().store().detail_purged(PURGE_KEY));
+    assert!(!engine.executor().store().detail_purged(PURGE_KEY).unwrap());
 }
 
 #[test]
@@ -1132,7 +1181,9 @@ fn it_abort_cancels_the_running_session() {
     engine
         .start(ticket("LOC-6"), Some("test-flow"), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     let session = harness.sessions.session_of(0);
 
     engine.abort("LOC-6", ACTOR).unwrap();
@@ -1164,7 +1215,7 @@ fn it_restart_during_a_human_step_keeps_the_inbox_entry() {
     assert_eq!(run_status(&second, "LOC-7"), FlowStatus::WaitingHuman);
 
     second.approve("LOC-7", STEP_APPROVE, ACTOR).unwrap();
-    wait_for("the run to end", || {
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&second, "LOC-7") == FlowStatus::Done
     });
     assert_eq!(harness.runs.load(Ordering::SeqCst), 2);
@@ -1182,11 +1233,13 @@ fn a_human_step_inbox_item_carries_the_context_of_the_step_before() {
     engine
         .start(ticket("LOC-40"), Some("test-flow"), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), RUN_DONE);
-    tick(&engine);
+    resume_all(&engine);
     wait_step(&engine, "LOC-40", STEP_APPROVE, StepStatus::WaitingHuman);
     wait_effect(&engine, "LOC-40", "approve:0:create_inbox");
 
@@ -1239,14 +1292,22 @@ fn it_restart_with_a_vanished_session_fails_the_step_as_orphaned_and_retry_relau
     assert_eq!(state.status, FlowStatus::Failed);
     let develop = &state.steps[STEP_DEVELOP];
     assert_eq!(develop.status, StepStatus::Failed);
-    assert_eq!(develop.reason.as_deref(), Some("orphaned"));
+    assert_eq!(
+        develop
+            .reason
+            .as_ref()
+            .map(aidp_flows::models::enums::StepReason::as_str),
+        Some("orphaned")
+    );
     assert_eq!(
         ticket_status_of(&state),
         Some(aidp_tickets::model::Status::Blocked)
     );
 
     second.retry("LOC-9", STEP_DEVELOP, ACTOR).unwrap();
-    wait_for("a second launch", || harness.sessions.launch_count() == 2);
+    wait_until("a second launch", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 2
+    });
     assert_eq!(
         step_status(&second, "LOC-9", STEP_DEVELOP),
         Some(StepStatus::Running)
@@ -1306,8 +1367,8 @@ fn it_restart_during_a_wait_resumes_it_without_replaying_done_steps() {
     assert_eq!(harness.runs.load(Ordering::SeqCst), 1);
 
     harness.clock.advance(MINUTE_MS);
-    tick(&second);
-    wait_for("the run to end", || {
+    resume_all(&second);
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&second, "LOC-10") == FlowStatus::Done
     });
     assert_eq!(harness.runs.load(Ordering::SeqCst), 2);
@@ -1328,17 +1389,50 @@ fn it_insufficient_budget_parks_the_pipeline_step_until_it_returns() {
 
     wait_step(&engine, "LOC-11", STEP_DEVELOP, StepStatus::WaitingExternal);
     let state = engine.get("LOC-11").unwrap();
-    assert_eq!(state.steps[STEP_DEVELOP].reason.as_deref(), Some("budget"));
+    assert_eq!(
+        state.steps[STEP_DEVELOP]
+            .reason
+            .as_ref()
+            .map(aidp_flows::models::enums::StepReason::as_str),
+        Some("budget")
+    );
     assert_eq!(state.status, FlowStatus::WaitingExternal);
     assert_eq!(harness.sessions.launch_count(), 0);
 
     harness.budget.store(true, Ordering::SeqCst);
-    tick(&engine);
-    wait_for("the launch", || harness.sessions.launch_count() == 1);
+    resume_all(&engine);
+    wait_until("the launch", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     assert_eq!(
         step_status(&engine, "LOC-11", STEP_DEVELOP),
         Some(StepStatus::Running)
     );
+}
+
+#[test]
+fn it_a_paused_run_waiting_for_budget_starts_nothing_until_resume() {
+    let harness = Harness::new("flows_budget_pause");
+    harness.budget.store(false, Ordering::SeqCst);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-14"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-14", STEP_DEVELOP, StepStatus::WaitingExternal);
+    engine.pause("LOC-14", "alexis").unwrap();
+
+    harness.budget.store(true, Ordering::SeqCst);
+    resume_all(&engine);
+
+    assert_eq!(
+        step_status(&engine, "LOC-14", STEP_DEVELOP),
+        Some(StepStatus::WaitingExternal)
+    );
+    engine.resume("LOC-14", "alexis").unwrap();
+    resume_all(&engine);
+    wait_until("the launch", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
 }
 
 #[test]
@@ -1352,7 +1446,9 @@ fn it_two_tickets_of_one_repo_run_their_pipelines_in_parallel() {
         .start(ticket("LOC-13"), Some("test-flow"), None)
         .unwrap();
 
-    wait_for("both sessions", || harness.sessions.launch_count() == 2);
+    wait_until("both sessions", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 2
+    });
     assert!(harness.sessions.is_running("s0") && harness.sessions.is_running("s1"));
     let keys = harness.sessions.workspace_keys();
     assert_eq!(keys.len(), 2);
@@ -1376,8 +1472,8 @@ fn it_a_writing_action_waits_for_the_workspace_then_runs() {
     );
 
     harness.sessions.lock.release(&held);
-    tick(&engine);
-    wait_for("the run to end", || {
+    resume_all(&engine);
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&engine, "LOC-14") == FlowStatus::Done
     });
     assert_eq!(harness.writes.load(Ordering::SeqCst), 1);
@@ -1397,14 +1493,14 @@ fn it_failing_actions_map_to_failed_escalated_or_a_warning() {
     engine
         .start_with_def(ticket("LOC-15"), single_step_flow(fail("technical")), None)
         .unwrap();
-    wait_for("failure", || {
+    wait_until("failure", WAIT_LIMIT, || {
         run_status(&engine, "LOC-15") == FlowStatus::Failed
     });
 
     engine
         .start_with_def(ticket("LOC-16"), single_step_flow(fail("business")), None)
         .unwrap();
-    wait_for("escalation", || {
+    wait_until("escalation", WAIT_LIMIT, || {
         run_status(&engine, "LOC-16") == FlowStatus::Escalated
     });
 
@@ -1415,7 +1511,7 @@ fn it_failing_actions_map_to_failed_escalated_or_a_warning() {
         ..single_step_flow(action_step("unused", COUNT_ACTION))
     };
     engine.start_with_def(ticket("LOC-17"), flow, None).unwrap();
-    wait_for("the run to end", || {
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&engine, "LOC-17") == FlowStatus::Done
     });
     assert_eq!(
@@ -1438,7 +1534,7 @@ fn it_manual_action_is_journaled_and_runs_beside_the_flow() {
         with: BTreeMap::new(),
     };
     engine.manual("LOC-18", request, ACTOR).unwrap();
-    wait_for("the manual action", || {
+    wait_until("the manual action", WAIT_LIMIT, || {
         engine
             .journal("LOC-18")
             .unwrap()
@@ -1466,9 +1562,10 @@ fn it_state_is_written_before_effects_and_list_filters_by_status() {
         .join("Pipelines")
         .join(REPO)
         .join("LOC-19");
-    wait_for("state and journal rows", || {
+    wait_until("state and journal rows", WAIT_LIMIT, || {
         let store = engine.executor().store();
-        store.load_state(REPO, "LOC-19").is_some() && !store.read_journal(REPO, "LOC-19").is_empty()
+        store.load_state(REPO, "LOC-19").is_some()
+            && !store.read_journal(REPO, "LOC-19").unwrap().is_empty()
     });
     assert!(!ticket_dir.join("flow/state.json").exists());
     assert!(!ticket_dir.join("flow/journal.jsonl").exists());
@@ -1478,7 +1575,7 @@ fn it_state_is_written_before_effects_and_list_filters_by_status() {
     assert!(engine.list(Some("done"), None).is_empty());
     assert!(engine.list(None, Some("other")).is_empty());
 
-    wait_for("the pipeline effect to be recorded", || {
+    wait_until("the pipeline effect to be recorded", WAIT_LIMIT, || {
         engine.get("LOC-19").is_ok_and(|state| {
             state
                 .effects_applied
@@ -1495,7 +1592,7 @@ fn subprocess_exit_codes_map_to_outcomes() {
         classify_exit(5, "", "", &business),
         ActionOutcome::TechnicalError(format!(
             "exit 5: {}",
-            crate::models::constants::flow_execution::EMPTY_ACTION_ERROR
+            aidp_gateway_base::models::constants::flow_execution::EMPTY_ACTION_ERROR
         ))
     );
     assert!(matches!(
@@ -1573,7 +1670,7 @@ fn session_admission_waits_for_a_held_workspace() {
     assert!(matches!(manager.start(request).unwrap(), Launch::Queued(_)));
 
     manager.release_workspace(&checkout);
-    wait_for("the queued launch to finish", || {
+    wait_until("the queued launch to finish", WAIT_LIMIT, || {
         let done = manager
             .list(None, None, 10)
             .iter()
@@ -1601,16 +1698,21 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         projects.clone(),
         runner,
     );
-    let native = crate::native_runs::NativeRunManager::new(crate::native_runs::NativeDeps::new(
+    let native = aidp_gateway_runs::native_runs::NativeRunManager::new(
+        aidp_gateway_runs::native_runs::NativeDeps::new(
+            manager.clone(),
+            projects.clone(),
+            Arc::new(Bus::new()),
+            Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+            Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
+            &state_dir,
+            None,
+        ),
+    );
+    let launcher = Arc::new(aidp_gateway_runs::launcher::RunLauncher::new(
         manager.clone(),
-        projects.clone(),
-        Arc::new(Bus::new()),
-        Arc::new(crate::flows::registry::AlwaysAllow),
-        Arc::new(crate::models::LocalLock::default()),
-        &state_dir,
-        None,
+        native,
     ));
-    let launcher = Arc::new(crate::launcher::RunLauncher::new(manager.clone(), native));
     let port = ManagerSessions::new(manager.clone(), projects, launcher);
 
     let reference = port
@@ -1623,11 +1725,7 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         ticket_key: MANAGER_TICKET_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: None,
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits::default(),
         step: STEP_DEVELOP.to_string(),
         template: "dev-aidp".to_string(),
         project: reference,
@@ -1637,7 +1735,7 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         headless: false,
         engine: Some(Engine::Workflow),
         effort: None,
-        agent_executor: crate::models::enums::agent_executor::AgentExecutor::Internal,
+        agent_executor: aidp_gateway_base::models::enums::agent_executor::AgentExecutor::Internal,
         project_checkout: false,
         flow: Default::default(),
         flow_mcp: Vec::new(),
@@ -1651,11 +1749,11 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
     assert_eq!(record.origin.r#ref.as_deref(), Some(MANAGER_TICKET_KEY));
     assert_eq!(record.origin.label.as_deref(), Some(STEP_DEVELOP));
     assert!(record.prompt.contains(inputs_file.to_str().unwrap()));
-    wait_for("the session to end", || {
+    wait_until("the session to end", WAIT_LIMIT, || {
         matches!(port.state(&session_id), SessionState::Ended { .. })
     });
     match port.state(&session_id) {
-        SessionState::Ended { run_status, .. } => assert_eq!(run_status, RUN_DONE),
+        SessionState::Ended { run_status, .. } => assert_eq!(run_status.as_str(), RUN_DONE),
         other => panic!("unexpected state {other:?}"),
     }
     assert_eq!(port.state("unknown"), SessionState::Gone);
@@ -1692,16 +1790,21 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         projects.clone(),
         runner,
     );
-    let native = crate::native_runs::NativeRunManager::new(crate::native_runs::NativeDeps::new(
+    let native = aidp_gateway_runs::native_runs::NativeRunManager::new(
+        aidp_gateway_runs::native_runs::NativeDeps::new(
+            manager.clone(),
+            projects.clone(),
+            Arc::new(Bus::new()),
+            Arc::new(aidp_gateway_base::models::budget_guard::AlwaysAllow),
+            Arc::new(aidp_gateway_base::models::local_lock::LocalLock::default()),
+            &state_dir,
+            None,
+        ),
+    );
+    let launcher = Arc::new(aidp_gateway_runs::launcher::RunLauncher::new(
         manager.clone(),
-        projects.clone(),
-        Arc::new(Bus::new()),
-        Arc::new(crate::flows::registry::AlwaysAllow),
-        Arc::new(crate::models::LocalLock::default()),
-        &state_dir,
-        None,
+        native,
     ));
-    let launcher = Arc::new(crate::launcher::RunLauncher::new(manager.clone(), native));
     let port = ManagerSessions::new(manager.clone(), projects, launcher);
     let ticket = json!({ "key": MANAGER_TICKET_KEY, "service": project.name });
     assert_eq!(
@@ -1713,11 +1816,7 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         ticket_key: MANAGER_TICKET_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: None,
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits::default(),
         step: STEP_DEVELOP.to_string(),
         template: "dev-aidp".to_string(),
         project: port.project_for(&ticket).unwrap(),
@@ -1727,7 +1826,7 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         headless: false,
         engine: Some(Engine::Workflow),
         effort: None,
-        agent_executor: crate::models::enums::agent_executor::AgentExecutor::Internal,
+        agent_executor: aidp_gateway_base::models::enums::agent_executor::AgentExecutor::Internal,
         project_checkout: true,
         flow: Default::default(),
         flow_mcp: Vec::new(),
@@ -1736,7 +1835,7 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         panic!("expected a started session");
     };
     let cwd = manager.get(&session_id).expect("the session record").cwd;
-    wait_for("the session to end", || {
+    wait_until("the session to end", WAIT_LIMIT, || {
         matches!(port.state(&session_id), SessionState::Ended { .. })
     });
     (cwd, project_dir, clone_dir)
@@ -1782,7 +1881,7 @@ fn it_probe_state_round_trips_between_polls() {
     engine.start_with_def(ticket("LOC-21"), flow, None).unwrap();
     wait_step(&engine, "LOC-21", STEP_WATCH, StepStatus::WaitingExternal);
 
-    tick(&engine);
+    resume_all(&engine);
     wait_step(&engine, "LOC-21", STEP_WATCH, StepStatus::Done);
     let state = engine.get("LOC-21").unwrap();
     assert_eq!(
@@ -1834,7 +1933,7 @@ fn holder_around_step(
     engine
         .start_with_def(ticket("LOC-90"), single_step_flow(step), None)
         .unwrap();
-    wait_for("the run to end", || {
+    wait_until("the run to end", WAIT_LIMIT, || {
         run_status(&engine, "LOC-90") == FlowStatus::Done
     });
     let after = pr_workspace_holder::read(&harness.sessions.vault, REPO, number);
@@ -1896,15 +1995,17 @@ fn manual_busy_launch_records_the_workspace_refusal() {
         .start_pipeline(
             REPO,
             &state,
-            &aidp_flows::effect_id(
-                MANUAL_LABEL,
-                0,
-                aidp_flows::EffectName::StartPipeline.as_str(),
-            ),
-            MANUAL_LABEL,
-            PIPELINE_TEMPLATE,
-            &BTreeMap::new(),
-            None,
+            crate::models::StepLaunch {
+                effect: &aidp_flows::machine::effect_id(
+                    MANUAL_LABEL,
+                    0,
+                    aidp_flows::EffectName::StartPipeline.as_str(),
+                ),
+                step: MANUAL_LABEL,
+                template: PIPELINE_TEMPLATE,
+                with: &BTreeMap::new(),
+                effort: None,
+            },
         )
         .unwrap();
     assert_eq!(harness.sessions.launch_count(), 0);
@@ -1956,15 +2057,15 @@ fn rejected_gate_retry_creates_a_fresh_inbox_entry() {
 
 fn first_launch_agent_executor(
     tag: &str,
-    policy: crate::models::flow_execution_policy::FlowExecutionPolicy,
-) -> crate::models::enums::agent_executor::AgentExecutor {
+    policy: aidp_gateway_base::models::flow_execution_policy::FlowExecutionPolicy,
+) -> aidp_gateway_base::models::enums::agent_executor::AgentExecutor {
     let harness = Harness::new(tag);
     let engine = harness.engine();
     let step = Step {
         use_: Some(PIPELINE_TEMPLATE.to_string()),
         ..Step::new(STEP_DEVELOP, StepKind::Pipeline)
     };
-    let request = crate::models::TicketFlowRequest {
+    let request = aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest {
         ticket: ticket(BUSINESS_TICKET_KEY),
         policy: Some(policy),
         ..Default::default()
@@ -1972,7 +2073,9 @@ fn first_launch_agent_executor(
     engine
         .start_request_with_def(request, single_step_flow(step))
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     let executor = harness.sessions.launches.lock().unwrap()[0].agent_executor;
     engine.abort(BUSINESS_TICKET_KEY, ACTOR).unwrap();
     executor
@@ -1980,9 +2083,9 @@ fn first_launch_agent_executor(
 
 #[test]
 fn an_external_agents_policy_launches_the_pipeline_with_external_agents() {
-    use crate::models::enums::agent_executor::AgentExecutor;
-    use crate::models::enums::FlowExecutorMode;
-    use crate::models::flow_execution_policy::FlowExecutionPolicy;
+    use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+    use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
+    use aidp_gateway_base::models::flow_execution_policy::FlowExecutionPolicy;
     let external = FlowExecutionPolicy {
         executor: FlowExecutorMode::External,
         external_agents: true,
@@ -2025,17 +2128,43 @@ fn it_a_ticket_past_its_ceiling_asks_to_continue_and_approval_starts_the_step() 
     wait_step(&engine, "LOC-15", STEP_DEVELOP, StepStatus::WaitingHuman);
     let state = engine.get("LOC-15").unwrap();
     assert_eq!(
-        state.steps[STEP_DEVELOP].reason.as_deref(),
+        state.steps[STEP_DEVELOP]
+            .reason
+            .as_ref()
+            .map(aidp_flows::models::enums::StepReason::as_str),
         Some("ticket-budget")
     );
     assert_eq!(harness.sessions.launch_count(), 0);
-    tick(&engine);
-    wait_for("the inbox entry", || engine.inbox_entries().len() == 1);
+    resume_all(&engine);
+    wait_until("the inbox entry", WAIT_LIMIT, || {
+        engine.inbox_entries().len() == 1
+    });
 
     engine.approve("LOC-15", STEP_DEVELOP, ACTOR).unwrap();
 
     assert_eq!(harness.ceiling.raised.load(Ordering::SeqCst), 1);
-    wait_for("the launch", || harness.sessions.launch_count() == 1);
+    wait_until("the launch", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
+}
+
+#[test]
+fn it_an_approval_refused_on_a_paused_run_leaves_the_ceiling_as_it_was() {
+    let harness = Harness::new("flows_ticket_ceiling_paused");
+    harness.ceiling.hit.store(true, Ordering::SeqCst);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-17"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-17", STEP_DEVELOP, StepStatus::WaitingHuman);
+    engine.pause("LOC-17", ACTOR).unwrap();
+
+    assert!(engine.approve("LOC-17", STEP_DEVELOP, ACTOR).is_err());
+    assert_eq!(harness.ceiling.raised.load(Ordering::SeqCst), 0);
+
+    engine.resume("LOC-17", ACTOR).unwrap();
+    engine.approve("LOC-17", STEP_DEVELOP, ACTOR).unwrap();
+    assert_eq!(harness.ceiling.raised.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -2218,7 +2347,7 @@ fn merge_job(key: &str, effect_id: &str) -> crate::models::ActionJob {
         key: key.to_string(),
         repo: REPO.to_string(),
         effect_id: effect_id.to_string(),
-        name: crate::models::constants::flow_actions::ACTION_GH_MERGE.to_string(),
+        name: aidp_flows::models::constants::merge::MERGE_ACTION.to_string(),
         with: BTreeMap::new(),
     }
 }
@@ -2230,7 +2359,7 @@ fn it_a_merge_is_refused_until_a_human_step_of_the_run_is_approved() {
     engine
         .start(ticket("LOC-80"), Some("human-merge"), None)
         .unwrap();
-    wait_for("the approval gate", || {
+    wait_until("the approval gate", WAIT_LIMIT, || {
         step_status(&engine, "LOC-80", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
     let job = merge_job("LOC-80", "merge:0:run_action");
@@ -2242,7 +2371,7 @@ fn it_a_merge_is_refused_until_a_human_step_of_the_run_is_approved() {
     };
     assert_eq!(
         message,
-        crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+        aidp_gateway_base::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
     );
     engine.approve("LOC-80", STEP_APPROVE, ACTOR).unwrap();
     assert!(engine.executor().merge_refusal(&job).is_none());
@@ -2262,7 +2391,7 @@ fn it_a_merge_into_a_parent_branch_needs_no_approval_but_one_into_main_does() {
     });
     engine.start(bug, Some("human-merge"), None).unwrap();
     engine.start(main_bug, Some("human-merge"), None).unwrap();
-    wait_for("the approval gates", || {
+    wait_until("the approval gates", WAIT_LIMIT, || {
         step_status(&engine, "LOC-83", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
             && step_status(&engine, "LOC-84", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
@@ -2314,7 +2443,7 @@ fn it_a_merge_the_policy_allows_is_authorized_and_pinned_to_the_commit_it_read()
     engine
         .start(ticket("LOC-85"), Some(POLICY_FLOW), None)
         .unwrap();
-    wait_for("the gate after the policy", || {
+    wait_until("the gate after the policy", WAIT_LIMIT, || {
         step_status(&engine, "LOC-85", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
 
@@ -2338,7 +2467,7 @@ fn ignore_checks_of(
     engine
         .executor()
         .with_facts(job, vec![SHA_PLACEHOLDER.to_string()], false)
-        .get(crate::models::constants::flow_actions::WITH_IGNORE_CHECKS)
+        .get(aidp_gateway_base::models::constants::flow_actions::WITH_IGNORE_CHECKS)
         .cloned()
 }
 
@@ -2349,7 +2478,7 @@ fn it_a_merge_ignores_checks_after_a_human_approval_but_not_on_the_policy_alone(
     engine
         .start(ticket("LOC-87"), Some(POLICY_FLOW), None)
         .unwrap();
-    wait_for("the gate after the policy", || {
+    wait_until("the gate after the policy", WAIT_LIMIT, || {
         step_status(&engine, "LOC-87", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
     assert_eq!(ignore_checks_of(&engine, &job), None);
@@ -2365,7 +2494,7 @@ fn it_a_merge_asked_by_hand_ignores_checks_and_a_flow_cannot_set_it() {
     engine
         .start(ticket("LOC-88"), Some("human-merge"), None)
         .unwrap();
-    wait_for("the approval gate", || {
+    wait_until("the approval gate", WAIT_LIMIT, || {
         step_status(&engine, "LOC-88", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
 
@@ -2374,7 +2503,7 @@ fn it_a_merge_asked_by_hand_ignores_checks_and_a_flow_cannot_set_it() {
 
     let mut forged = merge_job("LOC-88", "merge:0:run_action");
     forged.with.insert(
-        crate::models::constants::flow_actions::WITH_IGNORE_CHECKS.to_string(),
+        aidp_gateway_base::models::constants::flow_actions::WITH_IGNORE_CHECKS.to_string(),
         json!(true),
     );
     assert_eq!(ignore_checks_of(&engine, &forged), None);
@@ -2387,7 +2516,7 @@ fn it_a_merge_the_policy_does_not_allow_still_needs_a_human() {
     engine
         .start(ticket("LOC-86"), Some(POLICY_FLOW), None)
         .unwrap();
-    wait_for("the gate after the policy", || {
+    wait_until("the gate after the policy", WAIT_LIMIT, || {
         step_status(&engine, "LOC-86", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
 
@@ -2403,7 +2532,7 @@ fn it_a_merge_asked_by_hand_is_not_held_back_by_the_guard() {
     engine
         .start(ticket("LOC-81"), Some("human-merge"), None)
         .unwrap();
-    wait_for("the approval gate", || {
+    wait_until("the approval gate", WAIT_LIMIT, || {
         step_status(&engine, "LOC-81", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
     });
 
@@ -2422,7 +2551,7 @@ fn it_a_flow_without_any_human_step_fails_its_merge_step_and_merges_nothing() {
         .start(ticket("LOC-82"), Some("merge-unapproved"), None)
         .unwrap();
 
-    wait_for("the refused merge", || {
+    wait_until("the refused merge", WAIT_LIMIT, || {
         step_status(&engine, "LOC-82", STEP_MERGE_ID) == Some(StepStatus::Escalated)
     });
 
@@ -2431,7 +2560,7 @@ fn it_a_flow_without_any_human_step_fails_its_merge_step_and_merges_nothing() {
     assert_eq!(merge.status, StepStatus::Escalated);
     assert_eq!(
         merge.detail.as_deref(),
-        Some(crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE)
+        Some(aidp_gateway_base::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE)
     );
     assert_ne!(state.status, FlowStatus::Done);
 }
@@ -2446,7 +2575,7 @@ fn it_a_busy_workspace_is_journaled_once_not_at_every_retry() {
         .start(ticket("LOC-30"), Some("test-flow"), None)
         .unwrap();
     for _ in 0..3 {
-        tick(&engine);
+        resume_all(&engine);
     }
     let waiting = |engine: &FlowEngine| {
         engine
@@ -2456,9 +2585,9 @@ fn it_a_busy_workspace_is_journaled_once_not_at_every_retry() {
             .filter(|line| line.line.contains("waiting to start: workspace busy"))
             .count()
     };
-    wait_for("the busy line", || waiting(&engine) >= 1);
+    wait_until("the busy line", WAIT_LIMIT, || waiting(&engine) >= 1);
     for _ in 0..3 {
-        tick(&engine);
+        resume_all(&engine);
     }
     assert_eq!(waiting(&engine), 1);
     assert_eq!(harness.sessions.launch_count(), 0);
@@ -2471,11 +2600,13 @@ fn it_a_worktree_flow_pipeline_denies_the_unity_mcp() {
     engine
         .start(ticket("LOC-31"), Some("test-flow"), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     let launches = harness.sessions.launches.lock().unwrap();
     assert!(!launches[0].project_checkout);
     assert_eq!(
-        launches[0].denied_mcp_tools.get("unity-mcp"),
+        launches[0].limits.denied_mcp_tools.get("unity-mcp"),
         Some(&vec!["*".to_string()])
     );
 }
@@ -2526,7 +2657,7 @@ fn it_a_failed_end_restore_is_journaled_once_held_in_the_test_lane_and_retried()
     assert_eq!(engine.lane_load().1.values().sum::<usize>(), 1);
 
     engine.abort("LOC-32", ACTOR).unwrap();
-    wait_for("the failed restore", || {
+    wait_until("the failed restore", WAIT_LIMIT, || {
         !engine.executor().failed_restores().is_empty()
     });
     let failures = |engine: &FlowEngine| {
@@ -2537,12 +2668,12 @@ fn it_a_failed_end_restore_is_journaled_once_held_in_the_test_lane_and_retried()
             .filter(|line| line.line.contains("git.restore failed"))
             .count()
     };
-    wait_for("the failure line", || failures(&engine) == 1);
+    wait_until("the failure line", WAIT_LIMIT, || failures(&engine) == 1);
     assert_eq!(failures(&engine), 1);
     // The ended run still occupies the test checkout.
     assert_eq!(engine.lane_load().1.values().sum::<usize>(), 1);
 
-    wait_for("the restore to work", || {
+    wait_until("the restore to work", WAIT_LIMIT, || {
         engine.retry_failed_restores();
         engine.executor().failed_restores().is_empty()
     });
@@ -2560,8 +2691,8 @@ fn it_an_aborted_run_forgets_its_start_wait_reason() {
     engine
         .start(ticket("LOC-33"), Some("test-flow"), None)
         .unwrap();
-    tick(&engine);
-    wait_for("the busy line", || {
+    resume_all(&engine);
+    wait_until("the busy line", WAIT_LIMIT, || {
         engine
             .journal("LOC-33")
             .unwrap()
@@ -2606,10 +2737,10 @@ fn it_a_slow_restore_is_not_respawned_by_every_retry() {
     engine.start_with_def(ticket("LOC-34"), flow, None).unwrap();
     wait_step(&engine, "LOC-34", "gate", StepStatus::WaitingHuman);
     engine.abort("LOC-34", ACTOR).unwrap();
-    wait_for("the first failure", || {
+    wait_until("the first failure", WAIT_LIMIT, || {
         !engine.executor().failed_restores().is_empty()
     });
-    wait_for("the retry to start", || {
+    wait_until("the retry to start", WAIT_LIMIT, || {
         engine.retry_failed_restores();
         slow.0.load(Ordering::SeqCst) == 2
     });
@@ -2623,7 +2754,14 @@ const QUESTION_SESSION: &str = "stage-session";
 const QUESTION_TEXT: &str = "Which engine? [A / B]";
 
 fn step_reason(engine: &FlowEngine, key: &str, step: &str) -> Option<String> {
-    engine.get(key).ok()?.steps.get(step)?.reason.clone()
+    engine
+        .get(key)
+        .ok()?
+        .steps
+        .get(step)?
+        .reason
+        .clone()
+        .map(String::from)
 }
 
 #[test]
@@ -2633,7 +2771,9 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
     engine
         .start(ticket("LOC-30"), Some("test-flow"), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     let session = harness.sessions.session_of(0);
 
     *harness.sessions.question.lock().unwrap() = Some(PendingAgentQuestion {
@@ -2641,8 +2781,8 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
         tool_use_id: "tool-1".to_string(),
         summary: QUESTION_TEXT.to_string(),
     });
-    tick(&engine);
-    wait_for("the question", || {
+    resume_all(&engine);
+    wait_until("the question", WAIT_LIMIT, || {
         step_reason(&engine, "LOC-30", STEP_DEVELOP).as_deref() == Some("agent-question")
     });
 
@@ -2655,8 +2795,14 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
     assert_eq!(harness.sessions.launch_count(), 1);
     let inbox = engine.inbox_entries();
     assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].kind, "gate");
-    assert_eq!(inbox[0].action, "reply");
+    assert_eq!(
+        inbox[0].kind,
+        aidp_gateway_base::models::enums::inbox_kind::InboxKind::Gate
+    );
+    assert_eq!(
+        inbox[0].action,
+        aidp_gateway_base::models::enums::inbox_action::InboxAction::Reply
+    );
     assert_eq!(inbox[0].session_id.as_deref(), Some(QUESTION_SESSION));
     assert!(engine.view("LOC-30").unwrap()["inbox"][0]
         .get("context")
@@ -2665,11 +2811,13 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
     assert_eq!(inbox[0].detail.as_deref(), Some("LOC-30 / develop"));
 
     *harness.sessions.question.lock().unwrap() = None;
-    tick(&engine);
-    wait_for("the answer", || {
+    resume_all(&engine);
+    wait_until("the answer", WAIT_LIMIT, || {
         step_reason(&engine, "LOC-30", STEP_DEVELOP).is_none()
     });
-    wait_for("the entry to resolve", || engine.inbox_entries().is_empty());
+    wait_until("the entry to resolve", WAIT_LIMIT, || {
+        engine.inbox_entries().is_empty()
+    });
     assert_eq!(
         step_status(&engine, "LOC-30", STEP_DEVELOP),
         Some(StepStatus::Running)
@@ -2684,29 +2832,36 @@ fn aborting_a_step_waiting_on_a_question_cancels_the_session_and_resolves_the_en
     engine
         .start(ticket("LOC-31"), Some("test-flow"), None)
         .unwrap();
-    wait_for("the session", || harness.sessions.launch_count() == 1);
+    wait_until("the session", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
     let session = harness.sessions.session_of(0);
     *harness.sessions.question.lock().unwrap() = Some(PendingAgentQuestion {
         session_id: QUESTION_SESSION.to_string(),
         tool_use_id: "tool-2".to_string(),
         summary: QUESTION_TEXT.to_string(),
     });
-    tick(&engine);
-    wait_for("the entry", || engine.inbox_entries().len() == 1);
+    resume_all(&engine);
+    wait_until("the entry", WAIT_LIMIT, || {
+        engine.inbox_entries().len() == 1
+    });
 
     engine.abort("LOC-31", ACTOR).unwrap();
 
     assert!(!harness.sessions.is_running(&session));
-    wait_for("the entry to resolve", || engine.inbox_entries().is_empty());
+    wait_until("the entry to resolve", WAIT_LIMIT, || {
+        engine.inbox_entries().is_empty()
+    });
 }
 
 #[test]
 fn a_status_document_is_merged_only_in_the_merged_state() {
     use crate::flows::executor::status_is_merged;
-    assert!(status_is_merged(&json!({ "state": "merged" })));
-    assert!(status_is_merged(&json!({ "state": "MERGED" })));
-    assert!(!status_is_merged(&json!({ "state": "open" })));
-    assert!(!status_is_merged(&json!({})));
+    use crate::pr_status_fixture::pr_status;
+    assert!(status_is_merged(&pr_status(json!({ "state": "merged" }))));
+    assert!(status_is_merged(&pr_status(json!({ "state": "MERGED" }))));
+    assert!(!status_is_merged(&pr_status(json!({ "state": "open" }))));
+    assert!(!status_is_merged(&pr_status(json!({}))));
 }
 
 #[test]
@@ -2714,12 +2869,12 @@ fn an_idle_recovery_tick_runs_one_indexed_read_and_touches_nothing() {
     let harness = Harness::new("idle-recovery");
     let engine = harness.engine();
     let database = engine.executor().store().database().unwrap();
-    crate::flows::recovery::tick(&engine);
+    resume_all(&engine);
     let root = harness.workspace.path();
-    let files_before = aidp_testkit::tree_stamps(root);
+    let files_before = aidp_testkit::snapshot_tree::tree_stamps(root);
     let counts_before = database.io_counts();
 
-    assert_eq!(crate::flows::recovery::tick(&engine), 0);
+    assert_eq!(resume_all(&engine), 0);
 
     let counts_after = database.io_counts();
     assert_eq!(counts_after.1, counts_before.1, "no write");
@@ -2728,9 +2883,177 @@ fn an_idle_recovery_tick_runs_one_indexed_read_and_touches_nothing() {
         1,
         "one read of the active flows"
     );
-    let mut files_after = aidp_testkit::tree_stamps(root);
+    let mut files_after = aidp_testkit::snapshot_tree::tree_stamps(root);
     let mut files_before = files_before;
     files_after.retain(|name, _| !name.contains("state.db"));
     files_before.retain(|name, _| !name.contains("state.db"));
     assert_eq!(files_after, files_before);
+}
+
+fn stored_paused_run(executor: &Executor) {
+    let mut state = FlowState::new(EXECUTION_KEY, FlowDef::default());
+    state.ticket = ticket(BUSINESS_TICKET_KEY);
+    state.status = FlowStatus::Paused;
+    state.started_at = Some(executor.now());
+    executor
+        .store
+        .save_state(REPO, &state, &executor.now())
+        .unwrap();
+}
+
+#[test]
+fn an_unreadable_runtime_is_reported_and_never_rewritten() {
+    let harness = Harness::new(EXECUTION_KEY);
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    let database = executor.store().database().unwrap();
+    database
+        .write(|transaction| {
+            Ok(transaction.execute(
+                "UPDATE flows SET runtime = '{' WHERE key = ?1",
+                [EXECUTION_KEY],
+            )?)
+        })
+        .unwrap();
+
+    executor.cancel_manual(EXECUTION_KEY);
+
+    assert!(executor.reconcile(EXECUTION_KEY).is_err());
+    let stored: String = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT runtime FROM flows WHERE key = ?1",
+                [EXECUTION_KEY],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stored, "{");
+}
+
+#[test]
+fn cancelling_manual_sessions_waits_for_the_key_lock() {
+    let harness = Harness::new(EXECUTION_KEY);
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    let mut runtime = crate::models::Runtime::default();
+    runtime.sessions.insert(
+        format!("{MANUAL_LABEL}:0:start_pipeline"),
+        "session-1".to_string(),
+    );
+    executor
+        .store
+        .save_runtime(REPO, EXECUTION_KEY, &runtime)
+        .unwrap();
+    harness.sessions.sessions.lock().unwrap().insert(
+        "session-1".to_string(),
+        (FakeSession::Running, EXECUTION_KEY.to_string()),
+    );
+    let guard = executor.key_lock(EXECUTION_KEY);
+
+    std::thread::scope(|scope| {
+        let held = guard.lock().unwrap();
+        let cancelling = scope.spawn(|| executor.cancel_manual(EXECUTION_KEY));
+        std::thread::sleep(SHORT_LOCK_WAIT);
+        assert_eq!(
+            executor.store.load_runtime(REPO, EXECUTION_KEY).sessions,
+            runtime.sessions
+        );
+        drop(held);
+        cancelling.join().unwrap();
+    });
+
+    assert!(executor
+        .store
+        .load_runtime(REPO, EXECUTION_KEY)
+        .sessions
+        .is_empty());
+}
+
+fn refuse_writes(executor: &crate::flows::executor::Executor, trigger: &'static str) {
+    executor
+        .store
+        .database()
+        .unwrap()
+        .write(|transaction| Ok(transaction.execute_batch(trigger)?))
+        .unwrap();
+}
+
+#[test]
+fn a_failed_effect_is_not_recorded_as_applied() {
+    let harness = Harness::new("flows_failed_effect");
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    refuse_writes(
+        executor,
+        "CREATE TRIGGER no_runtime BEFORE UPDATE OF runtime ON flows BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    let effect = aidp_flows::Effect {
+        id: "gate-resolve".to_string(),
+        kind: aidp_flows::EffectKind::ResolveInboxEntry {
+            step: "gate".to_string(),
+        },
+    };
+    executor
+        .apply_effects(REPO, EXECUTION_KEY, vec![effect])
+        .unwrap();
+    let (_, state) = executor.load(EXECUTION_KEY).unwrap();
+    assert!(!state.effects_applied.contains("gate-resolve"));
+}
+
+#[test]
+fn a_manual_result_that_could_not_be_delivered_is_kept() {
+    let harness = Harness::new("flows_manual_retry");
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    let effect = aidp_flows::machine::effect_id(
+        MANUAL_LABEL,
+        0,
+        aidp_flows::EffectName::StartPipeline.as_str(),
+    );
+    let mut runtime = executor.store.load_runtime(REPO, EXECUTION_KEY);
+    runtime.sessions.insert(effect.clone(), "lost".to_string());
+    executor
+        .store
+        .save_runtime(REPO, EXECUTION_KEY, &runtime)
+        .unwrap();
+    refuse_writes(
+        executor,
+        "CREATE TRIGGER no_journal BEFORE INSERT ON flow_journal BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    executor.reconcile(EXECUTION_KEY).unwrap();
+    let kept = executor.store.load_runtime(REPO, EXECUTION_KEY).sessions;
+    assert!(kept.contains_key(&effect));
+}
+
+#[test]
+fn a_reconcile_adopts_the_live_session_of_the_step_instead_of_launching_another() {
+    let harness = Harness::new("flows_adopt");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-21"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-21", STEP_DEVELOP, StepStatus::Running);
+    wait_until("the launch", WAIT_LIMIT, || {
+        harness.sessions.launch_count() == 1
+    });
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
+    let store = engine.executor().store();
+    let mut runtime = store.load_runtime(REPO, "LOC-21");
+    let recorded = std::mem::take(&mut runtime.sessions);
+    store.save_runtime(REPO, "LOC-21", &runtime).unwrap();
+    for key in harness.sessions.workspace_keys() {
+        harness.sessions.lock.release(&key);
+    }
+
+    engine.executor().reconcile("LOC-21").unwrap();
+
+    assert_eq!(harness.sessions.launch_count(), 1);
+    assert_eq!(store.load_runtime(REPO, "LOC-21").sessions, recorded);
 }

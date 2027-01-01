@@ -1,7 +1,9 @@
-use crate::error::FlowError;
+use crate::models::constants::policy::{KEYWORD_FALSE, KEYWORD_TRUE};
 use crate::models::enums::Token;
-pub use crate::models::enums::{BinaryOp, Expr};
-pub use crate::models::Context;
+use crate::Context;
+use crate::FlowError;
+use crate::{models::enums::BinaryOp, Expr};
+use aidp_util::truth::is_truthy;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -16,8 +18,6 @@ const MAX_SOURCE_BYTES: usize = 16 * 1024;
 const MAX_OPERATORS: usize = 256;
 const SOURCE_TOO_LONG: &str = "expression too long";
 const TOO_MANY_OPERATORS: &str = "expression has too many operators";
-const KEYWORD_TRUE: &str = "true";
-const KEYWORD_FALSE: &str = "false";
 const KEYWORD_NULL: &str = "null";
 
 fn is_ident_start(ch: char) -> bool {
@@ -270,18 +270,6 @@ pub fn parse(source: &str) -> Result<Expr, FlowError> {
     match parser.peek() {
         None => Ok(expr),
         Some(token) => Err(FlowError::Parse(format!("unexpected token {token:?}"))),
-    }
-}
-
-/// Truthiness used by `!`, `&&`, `||` and conditions.
-pub fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(map) => !map.is_empty(),
     }
 }
 

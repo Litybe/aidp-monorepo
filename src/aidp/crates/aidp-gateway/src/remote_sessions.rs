@@ -1,18 +1,21 @@
 //! The remote-control servers the daemon spawned through a provider: in memory, never persisted.
 
 use crate::models::constants::remote_sessions::{
-    ERROR_LINE_SEPARATOR, KEPT_OUTPUT_LINES, SPAWN_ERROR_PREFIX,
+    KEPT_OUTPUT_LINES, RUNNING_EXIT_POLL, SPAWN_ERROR_PREFIX, STARTING_EXIT_POLL,
 };
 use crate::models::enums::remote_session_status::RemoteSessionStatus;
 use crate::models::remote_session::RemoteSession;
-use crate::projects::Project;
-use crate::sync::lock;
-use crate::time::now_iso;
-use aidp_agents::{AgentError, AgentProvider};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_agents::{models::enums::agent_error::AgentError, AgentProvider};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{for_each_line, ProcessRunner, SpawnedChild},
+};
+use aidp_gateway_base::time::now_iso;
+use aidp_gateway_sessions::projects::Project;
+use aidp_util::sync::lock;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::io::Read;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -65,10 +68,10 @@ fn read_lines(
 ) -> Option<thread::JoinHandle<()>> {
     let stream = stream?;
     Some(thread::spawn(move || {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        for_each_line(stream, |line| {
             with_entry(&entries, &id, |entry| {
                 if entry.session.url.is_none() {
-                    if let Some(url) = provider.remote_control_url(&line) {
+                    if let Some(url) = provider.remote_control_url(line) {
                         entry.session.url = Some(url);
                         entry.session.status = RemoteSessionStatus::Running;
                     }
@@ -80,7 +83,8 @@ fn read_lines(
                     }
                 }
             });
-        }
+            ControlFlow::Continue(())
+        });
     }))
 }
 
@@ -107,7 +111,7 @@ impl RemoteSessions {
             .unwrap_or(&project.name)
             .to_string();
         let mut session = RemoteSession {
-            id: crate::ids::new_id(),
+            id: aidp_gateway_base::ids::new_id(),
             project_id: project.id.clone(),
             project_name: project.name.clone(),
             cwd: project.path.clone(),
@@ -125,23 +129,7 @@ impl RemoteSessions {
                 other => anyhow::anyhow!(other),
             })
             .and_then(|command| {
-                let mut spec = ProcessSpec::new(command.get_program().to_string_lossy()).args(
-                    command
-                        .get_args()
-                        .map(|arg| arg.to_string_lossy().into_owned()),
-                );
-                if let Some(dir) = command.get_current_dir() {
-                    spec.cwd = Some(PathBuf::from(dir));
-                }
-                for (name, value) in command.get_envs() {
-                    let name = name.to_string_lossy().into_owned();
-                    match value {
-                        Some(value) => {
-                            spec.envs.insert(name, value.to_string_lossy().into_owned());
-                        }
-                        None => spec.env_remove.push(name),
-                    }
-                }
+                let mut spec = ProcessSpec::from(&command);
                 spec.piped_stdin = true;
                 spec.piped_stdout = true;
                 spec.piped_stderr = true;
@@ -197,9 +185,14 @@ impl RemoteSessions {
         let id = session.id.clone();
         thread::spawn(move || {
             let code = loop {
-                match lock(&child).try_wait() {
+                let polled = lock(&child).try_wait();
+                match polled {
                     Ok(Some(code)) => break Some(code),
-                    Ok(None) => thread::sleep(std::time::Duration::from_millis(15)),
+                    Ok(None) => {
+                        let url_found =
+                            with_entry(&entries, &id, |entry| entry.session.url.is_some());
+                        thread::sleep(exit_poll_interval(url_found == Some(true)));
+                    }
                     Err(_) => break None,
                 }
             };
@@ -216,7 +209,7 @@ impl RemoteSessions {
                     entry.session.error = Some(if lines.is_empty() {
                         format!("exited with code {}", code.unwrap_or(-1))
                     } else {
-                        lines.join(ERROR_LINE_SEPARATOR)
+                        lines.join("\n")
                     });
                 }
             });
@@ -246,6 +239,14 @@ impl RemoteSessions {
     }
 }
 
+fn exit_poll_interval(url_found: bool) -> std::time::Duration {
+    if url_found {
+        RUNNING_EXIT_POLL
+    } else {
+        STARTING_EXIT_POLL
+    }
+}
+
 fn kill_entry(entry: &Entry) {
     if let Some(child) = &entry.child {
         let mut child = lock(child);
@@ -256,5 +257,5 @@ fn kill_entry(entry: &Entry) {
 }
 
 #[cfg(test)]
-#[path = "tests/units/remote_sessions_tests.rs"]
+#[path = "../tests/unit/remote_sessions_tests.rs"]
 mod tests;

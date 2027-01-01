@@ -1,10 +1,11 @@
 //! Renders the fix-pr-comments recipe from the selected threads and points.
 
-use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
 use crate::models::constants::pr_fix_recipe::*;
 use crate::models::pr_fix_recipe_input::PrFixRecipeInput;
 use crate::models::pr_fix_thread_input::PrFixThreadInput;
 use crate::models::selection_point::SelectionPoint;
+use aidp_gateway_base::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
+use aidp_util::text::CODE_FENCE;
 use anyhow::Context;
 use std::path::Path;
 
@@ -17,41 +18,33 @@ pub fn load_recipe(skill_root: &Path) -> anyhow::Result<String> {
 
 /// Neutralizes code fences and placeholder openers in user-originated text.
 fn escape(text: &str) -> String {
-    text.replace(FENCE, FENCE_NEUTRALIZED)
+    text.replace(CODE_FENCE, FENCE_NEUTRALIZED)
         .replace(PLACEHOLDER_OPEN, OPEN_NEUTRALIZED)
 }
 
 fn fenced(body: &str) -> String {
-    format!("{FENCE}\n{}\n{FENCE}", escape(body))
+    format!("{CODE_FENCE}\n{}\n{CODE_FENCE}", escape(body))
 }
 
 fn render_thread(thread: &PrFixThreadInput) -> String {
     let line = thread.line.map(|n| format!(":{n}")).unwrap_or_default();
     let mut block = format!(
-        "{THREAD_HEADING} {}\n{FILE_LABEL} {}{line}\n\n",
+        "### Thread {}\nFile: {}{line}\n\n",
         escape(&thread.id),
         escape(&thread.path)
     );
     block.push_str(&format!(
-        "{DIFF_FENCE_OPEN}\n{}\n{FENCE}\n\n{CONVERSATION_LABEL}\n",
+        "{DIFF_FENCE_OPEN}\n{}\n{CODE_FENCE}\n\nConversation:\n",
         escape(&thread.diff_hunk)
     ));
     for (author, body) in &thread.conversation {
-        block.push_str(&format!(
-            "\n{COMMENT_AUTHOR_LABEL} {}\n{}\n",
-            escape(author),
-            fenced(body)
-        ));
+        block.push_str(&format!("\nAuthor: {}\n{}\n", escape(author), fenced(body)));
     }
     block
 }
 
 fn render_point(point: &SelectionPoint) -> String {
-    format!(
-        "{POINT_HEADING} {}\n{}\n",
-        escape(&point.id),
-        fenced(&point.body)
-    )
+    format!("### Point {}\n{}\n", escape(&point.id), fenced(&point.body))
 }
 
 fn join_or_none(blocks: Vec<String>) -> String {
@@ -71,17 +64,17 @@ fn render_note(note: Option<&str>) -> String {
 
 fn placeholder_value(name: &str, input: &PrFixRecipeInput) -> Option<String> {
     match name {
-        PLACEHOLDER_REPO => Some(escape(&input.repo)),
-        PLACEHOLDER_PR_NUMBER => Some(input.pr_number.to_string()),
-        PLACEHOLDER_HEAD_BRANCH => Some(escape(&input.head_branch)),
-        PLACEHOLDER_THREADS => Some(join_or_none(
+        "repo" => Some(escape(&input.repo)),
+        "pr_number" => Some(input.pr_number.to_string()),
+        "head_branch" => Some(escape(&input.head_branch)),
+        "threads" => Some(join_or_none(
             input.threads.iter().map(render_thread).collect(),
         )),
-        PLACEHOLDER_POINTS => Some(join_or_none(
+        "points" => Some(join_or_none(
             input.points.iter().map(render_point).collect(),
         )),
-        PLACEHOLDER_NOTE => Some(render_note(input.note.as_deref())),
-        PLACEHOLDER_SUMMARY_PREFIX => Some(PR_FIX_SUMMARY_PREFIX.to_string()),
+        "note" => Some(render_note(input.note.as_deref())),
+        "summary_prefix" => Some(PR_FIX_SUMMARY_PREFIX.to_string()),
         _ => None,
     }
 }

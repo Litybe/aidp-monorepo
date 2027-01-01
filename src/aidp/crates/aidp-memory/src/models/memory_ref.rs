@@ -1,4 +1,4 @@
-use crate::models::enums::RefType;
+use crate::models::enums::ref_type::RefType;
 use serde::{Deserialize, Serialize};
 
 /// A pointer from a memory to the issue, pull request or run that taught it.

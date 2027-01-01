@@ -27,41 +27,49 @@
 
 use crate::blockers::{self, BodyReference};
 use crate::config::{GithubConfig, GithubRepo};
-use crate::ledger::{self, Event};
+use crate::ledger;
+use crate::mirrors::{github_mirrors, github_of};
 use crate::model::{guard, Actor, Autopilot, IssueType, Phase, Priority, Source, Status, Ticket};
 use crate::models::blocker_link::BlockerLink;
 use crate::models::constants::github::{
     ACCEPTANCE_CRITERION_PATTERN, BUG_LABEL, CLOSED_REASON, CLOSED_UNDONE_REASON, CLOSES_PREFIX,
-    CLOSING_KEYWORD_PATTERN, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
-    NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOTES_LOCALES_HEADING, NOT_READY_REASON,
-    PRIORITY_LABEL_PREFIX, SKIP_REASON, VALID_REGEX,
+    CLOSING_KEYWORD_PREFIX, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
+    NOTES_LOCALES_HEADING, PRIORITY_LABEL_PREFIX, SOURCE_GITHUB, VALID_REGEX,
 };
+use crate::models::enums::blocked_reason::BlockedReason;
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
+use crate::models::event::Event;
 use crate::models::github_issue::{GithubIssue, IssueDependency};
 use crate::models::github_meta::GithubMeta;
 use crate::models::github_port::GithubPort;
 use crate::note;
-use crate::routing::{route, RouteFacts};
+use crate::routing::{route, Route, RouteFacts};
 use crate::state_labels::{self, LabelIntent, WantedLabel};
-use crate::store::{ListFilter, TicketStore};
+use crate::store::TicketStore;
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::LazyLock;
 
-/// The source a sync report names.
-const SOURCE_GITHUB: &str = "github";
+static ACCEPTANCE_CRITERION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(ACCEPTANCE_CRITERION_PATTERN).expect(VALID_REGEX));
 
 /// Blocked reasons the sync owns: a mirror blocked for one of them is re-evaluated each sync.
-const GATE_REASONS: [&str; 4] = [
-    NEEDS_ROUTING_REASON,
-    NEEDS_REFINE_REASON,
-    SKIP_REASON,
-    NOT_READY_REASON,
-];
+fn is_sync_owned(reason: &str) -> bool {
+    matches!(
+        BlockedReason::parse(reason),
+        Some(
+            BlockedReason::NeedsRouting
+                | BlockedReason::NeedsRefine
+                | BlockedReason::Skip
+                | BlockedReason::NotReady
+        )
+    )
+}
 
 /// Sync options.
 #[derive(Debug, Clone, Default)]
@@ -131,6 +139,28 @@ struct Gates {
     has_criteria: bool,
 }
 
+/// What one pass over one repository reads; the report it fills is passed beside it.
+struct SyncCtx<'a> {
+    store: &'a TicketStore,
+    port: &'a dyn GithubPort,
+    cfg: &'a GithubConfig,
+    repo: &'a GithubRepo,
+    opts: &'a SyncOptions,
+    now: DateTime<Utc>,
+}
+
+/// One open issue as the sync reads it, before it touches the mirror.
+struct IssueRead {
+    key: String,
+    issue_type: IssueType,
+    routed: Option<Route>,
+    gates: Gates,
+    label: Option<String>,
+    intent: LabelIntent,
+    meta: GithubMeta,
+    fresh_body: String,
+}
+
 /// The repositories a sync covers: `opts.repo` alone, else every configured one.
 fn repos_to_sync(cfg: &GithubConfig, opts: &SyncOptions) -> Vec<GithubRepo> {
     match &opts.repo {
@@ -161,17 +191,15 @@ pub fn sync(
         match port.list_open(&repo.repo, limit) {
             Ok(issues) => {
                 let complete = issues.len() < limit as usize;
-                pull_repo(
+                let ctx = SyncCtx {
                     store,
                     port,
-                    &cfg,
+                    cfg: &cfg,
                     repo,
-                    &issues,
-                    complete,
                     opts,
                     now,
-                    &mut report,
-                );
+                };
+                pull_repo(&ctx, &issues, complete, &mut report);
             }
             Err(e) => report.errors.push(format!("{}: {e:#}", repo.repo)),
         }
@@ -202,18 +230,14 @@ fn persist(store: &TicketStore, report: &mut Report) {
 }
 
 /// Mirrors one repository's open issues, then settles the mirrors no longer listed.
-#[allow(clippy::too_many_arguments)]
-fn pull_repo(
-    store: &TicketStore,
-    port: &dyn GithubPort,
-    cfg: &GithubConfig,
-    repo: &GithubRepo,
-    issues: &[GithubIssue],
-    complete: bool,
-    opts: &SyncOptions,
-    now: DateTime<Utc>,
-    report: &mut Report,
-) {
+fn pull_repo(ctx: &SyncCtx<'_>, issues: &[GithubIssue], complete: bool, report: &mut Report) {
+    let SyncCtx {
+        store,
+        port,
+        cfg,
+        repo,
+        ..
+    } = *ctx;
     let open: HashSet<u64> = issues.iter().map(|issue| issue.number).collect();
     let children = crate::bug_ticket::open_children(issues);
     let native = if cfg.native_dependencies {
@@ -222,6 +246,7 @@ fn pull_repo(
         HashMap::new()
     };
     let views = RefCell::new(HashMap::new());
+    let unread = RefCell::new(Vec::new());
     for issue in issues {
         if let Some(label) = state_labels::current(&issue.labels, cfg) {
             *report.labels_seen.entry(label).or_insert(0) += 1;
@@ -234,15 +259,34 @@ fn pull_repo(
             complete,
             children: &children,
             views: &views,
+            unread: &unread,
         };
-        let blocked_by = lookup.resolve(issue, native.get(&issue.number));
-        if let Err(e) = apply_issue(store, cfg, repo, issue, blocked_by, opts, now, report) {
+        let native_links = native.get(&issue.number);
+        let mut blocked_by = lookup.resolve(issue, native_links);
+        if cfg.native_dependencies && native_links.is_none() {
+            if let Ok((ticket, _, _)) = store.get(&repo.key_of(issue.number)) {
+                if let Some(meta) = &ticket.github {
+                    keep_known(&mut blocked_by, &meta.blocked_by);
+                }
+            }
+        }
+        if let Err(e) = apply_issue(ctx, issue, blocked_by, report) {
             report
                 .errors
                 .push(format!("{}: {e:#}", repo.key_of(issue.number)));
         }
     }
-    settle_absent(store, port, cfg, repo, &open, &children, opts, now, report);
+    report.errors.append(&mut unread.borrow_mut());
+    settle_absent(ctx, &open, &children, report);
+}
+
+/// Adds back the blockers of `known` missing from `links`: unread dependencies are not gone ones.
+fn keep_known(links: &mut Vec<BlockerLink>, known: &[BlockerLink]) {
+    for link in known {
+        if !links.iter().any(|fresh| fresh.key == link.key) {
+            links.push(link.clone());
+        }
+    }
 }
 
 /// The native `blocked_by` dependencies of every issue, read on a few threads at once.
@@ -265,10 +309,16 @@ fn native_dependencies(
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap_or_default())
-            .collect()
+        let mut read = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => read.extend(part),
+                Err(_) => report
+                    .errors
+                    .push(format!("{repo}: dependencies: a reader thread panicked")),
+            }
+        }
+        read
     });
     let mut out = HashMap::new();
     for (number, result) in results {
@@ -295,6 +345,8 @@ struct BlockerLookup<'a> {
     children: &'a HashMap<u64, Vec<u64>>,
     /// Remote states already read during this sync, by (repo, number).
     views: &'a RefCell<HashMap<(String, u64), IssueState>>,
+    /// Referenced issues that could not be read and so count as open.
+    unread: &'a RefCell<Vec<String>>,
 }
 
 impl BlockerLookup<'_> {
@@ -366,7 +418,12 @@ impl BlockerLookup<'_> {
                 let fetched = match self.port.view(&target.repo, reference.number) {
                     Ok(Some(found)) => found.state,
                     Ok(None) => IssueState::Closed,
-                    Err(_) => IssueState::Open,
+                    Err(e) => {
+                        self.unread
+                            .borrow_mut()
+                            .push(format!("{}#{}: {e:#}", target.repo, reference.number));
+                        IssueState::Open
+                    }
                 };
                 self.views.borrow_mut().insert(memo_key, fetched);
                 fetched
@@ -381,9 +438,7 @@ impl BlockerLookup<'_> {
 
 /// True when the body names at least one `CA-n` acceptance criterion.
 pub fn has_acceptance_criteria(body: &str) -> bool {
-    Regex::new(ACCEPTANCE_CRITERION_PATTERN)
-        .expect(VALID_REGEX)
-        .is_match(body)
+    ACCEPTANCE_CRITERION.is_match(body)
 }
 
 /// The priority the `prio:*` labels give, `Medium` without one.
@@ -411,7 +466,7 @@ fn issue_type_of(labels: &[String]) -> IssueType {
 
 /// `body` ending with a closing keyword for issue `number`: unchanged when it already closes it.
 pub fn with_closing_line(body: &str, number: u64) -> String {
-    let pattern = CLOSING_KEYWORD_PATTERN.replace("{n}", &number.to_string());
+    let pattern = format!(r"{CLOSING_KEYWORD_PREFIX}{number}\b");
     if Regex::new(&pattern).is_ok_and(|re| re.is_match(body)) {
         return body.to_string();
     }
@@ -426,7 +481,7 @@ pub fn with_closing_line(body: &str, number: u64) -> String {
 fn build_body(key: &str, issue: &GithubIssue) -> String {
     let body = note::normalise_body(&issue.body);
     let body = body.trim();
-    let mut out = format!("# {key} - {}\n\n", issue.title.trim());
+    let mut out = format!("{}\n\n", note::title_line(key, issue.title.trim()));
     if !body.is_empty() {
         out.push_str(body);
         out.push_str("\n\n");
@@ -461,28 +516,28 @@ fn merged_body(fresh: &str, old_body: &str) -> String {
 fn target_for(intent: &LabelIntent, cfg: &GithubConfig) -> (Status, Option<String>) {
     match intent {
         LabelIntent::Unlabelled | LabelIntent::Triage if cfg.ready_required => {
-            (Status::Blocked, Some(NOT_READY_REASON.to_string()))
+            (Status::Blocked, Some(BlockedReason::NotReady.to_string()))
         }
         LabelIntent::Unlabelled
         | LabelIntent::Triage
         | LabelIntent::Ready
         | LabelIntent::ToTest => (Status::Todo, None),
-        LabelIntent::Skip => (Status::Blocked, Some(SKIP_REASON.to_string())),
+        LabelIntent::Skip => (Status::Blocked, Some(BlockedReason::Skip.to_string())),
         LabelIntent::Held(label) => (Status::Blocked, Some(state_labels::held_reason(label))),
     }
 }
 
 /// The status the gates impose, `None` when every gate passes.
 fn gate_target(intent: &LabelIntent, gates: Gates) -> Option<(Status, Option<String>)> {
-    let blocked = |reason: &str| Some((Status::Blocked, Some(reason.to_string())));
+    let blocked = |reason: BlockedReason| Some((Status::Blocked, Some(reason.to_string())));
     if *intent == LabelIntent::Skip {
-        return blocked(SKIP_REASON);
+        return blocked(BlockedReason::Skip);
     }
     if !gates.routed {
-        return blocked(NEEDS_ROUTING_REASON);
+        return blocked(BlockedReason::NeedsRouting);
     }
     if !gates.has_criteria {
-        return blocked(NEEDS_REFINE_REASON);
+        return blocked(BlockedReason::NeedsRefine);
     }
     None
 }
@@ -495,15 +550,18 @@ fn decide(
     gates: Gates,
     cfg: &GithubConfig,
 ) -> (Status, Option<String>) {
+    if let Some((Status::Cancelled, _)) = current {
+        if !label_changed {
+            return (Status::Cancelled, None);
+        }
+    }
     if let Some(gated) = gate_target(intent, gates) {
         return gated;
     }
     match current {
-        None | Some((Status::Cancelled, _)) => target_for(intent, cfg),
+        None => target_for(intent, cfg),
         Some(_) if label_changed => target_for(intent, cfg),
-        Some((Status::Blocked, Some(reason))) if GATE_REASONS.contains(&reason) => {
-            target_for(intent, cfg)
-        }
+        Some((Status::Blocked, Some(reason))) if is_sync_owned(reason) => target_for(intent, cfg),
         Some((status, reason)) => (status, reason.map(str::to_string)),
     }
 }
@@ -514,7 +572,8 @@ fn is_editable(ticket: &Ticket) -> bool {
         .autopilot
         .blocked_reason
         .as_deref()
-        .is_some_and(|reason| reason.starts_with("gate:"));
+        .and_then(BlockedReason::parse)
+        .is_some_and(|reason| matches!(reason, BlockedReason::Gate(_)));
     matches!(
         ticket.status,
         Status::Todo | Status::Queued | Status::Blocked | Status::Cancelled
@@ -535,12 +594,7 @@ fn event(
 ) -> Event {
     Event {
         ts,
-        key: key.to_string(),
-        from,
-        to,
-        actor: Actor::Sync,
-        reason,
-        session_id: None,
+        ..Event::new(key, from, to, Actor::Sync).with_reason(reason)
     }
 }
 
@@ -597,18 +651,41 @@ fn journal_reason(label_changed: bool, label: Option<&str>, reason: Option<&str>
     format!("{GATE_REASON_PREFIX} {}", reason.unwrap_or("ready"))
 }
 
+/// Drops the to-test phase.
+fn leave_to_test(ticket: &mut Ticket) {
+    if ticket.autopilot.phase() == Phase::ToTest {
+        ticket.autopilot.phase = None;
+        ticket.autopilot.phase_at = None;
+    }
+}
+
 /// Creates or updates the mirror of one open issue.
-#[allow(clippy::too_many_arguments)]
 fn apply_issue(
-    store: &TicketStore,
-    cfg: &GithubConfig,
-    repo: &GithubRepo,
+    ctx: &SyncCtx<'_>,
     issue: &GithubIssue,
     blocked_by: Vec<BlockerLink>,
-    opts: &SyncOptions,
-    now: DateTime<Utc>,
     report: &mut Report,
 ) -> anyhow::Result<()> {
+    let read = read_issue(ctx, issue, blocked_by);
+    if !ctx.store.contains(&read.key) {
+        return create_mirror(ctx, issue, read, report);
+    }
+    if ctx.store.detail_purged(&read.key)? {
+        report.unchanged += 1;
+        return Ok(());
+    }
+    update_mirror(ctx, issue, &read, report)
+}
+
+/// The key, route, gates, state label and GitHub coordinates of `issue`.
+fn read_issue(ctx: &SyncCtx<'_>, issue: &GithubIssue, blocked_by: Vec<BlockerLink>) -> IssueRead {
+    let SyncCtx {
+        store,
+        cfg,
+        repo,
+        now,
+        ..
+    } = *ctx;
     let key = repo.key_of(issue.number);
     let issue_type = issue_type_of(&issue.labels);
     let facts = RouteFacts {
@@ -640,130 +717,194 @@ fn apply_issue(
     };
     let fresh_body = build_body(&key, issue);
 
-    if !store.contains(&key) {
-        let (status, reason) = decide(None, true, &intent, gates, cfg);
-        let mut ticket = Ticket {
-            key: key.clone(),
-            source: Source::Github,
-            r#type: issue_type,
-            summary: issue.title.clone(),
-            status,
-            priority: priority_of(&issue.labels),
-            priority_rank: 0,
-            service: repo.service(),
-            template: routed.as_ref().and_then(|r| r.template.clone()),
-            track: routed.as_ref().and_then(|r| r.track),
-            route: routed.as_ref().map(|r| r.route.clone()),
-            flow: routed.as_ref().and_then(|r| r.flow.clone()),
-            labels: issue.labels.clone(),
-            components: Vec::new(),
-            epic: None,
-            assignee: None,
-            milestone: issue.milestone.clone(),
-            created: issue.created_at.unwrap_or(now),
-            updated: issue.updated_at.unwrap_or(now),
-            github: Some(meta),
-            autopilot: Autopilot {
-                blocked_reason: reason.clone(),
-                ..Autopilot::default()
-            },
-            tags: Vec::new(),
-        };
-        report.created += 1;
-        if !gates.routed {
-            report.unrouted += 1;
+    IssueRead {
+        key,
+        issue_type,
+        routed,
+        gates,
+        label,
+        intent,
+        meta,
+        fresh_body,
+    }
+}
+
+/// Saves the mirror of an issue seen for the first time.
+fn create_mirror(
+    ctx: &SyncCtx<'_>,
+    issue: &GithubIssue,
+    read: IssueRead,
+    report: &mut Report,
+) -> anyhow::Result<()> {
+    let SyncCtx {
+        store,
+        cfg,
+        repo,
+        opts,
+        now,
+        ..
+    } = *ctx;
+    let IssueRead {
+        key,
+        issue_type,
+        routed,
+        gates,
+        label,
+        intent,
+        meta,
+        fresh_body,
+    } = read;
+    let (status, reason) = decide(None, true, &intent, gates, cfg);
+    let mut ticket = Ticket {
+        r#type: issue_type,
+        status,
+        priority: priority_of(&issue.labels),
+        template: routed.as_ref().and_then(|r| r.template.clone()),
+        track: routed.as_ref().and_then(|r| r.track),
+        route: routed.as_ref().map(|r| r.route.clone()),
+        flow: routed.as_ref().and_then(|r| r.flow.clone()),
+        labels: issue.labels.clone(),
+        milestone: issue.milestone.clone(),
+        created: issue.created_at.unwrap_or(now),
+        updated: issue.updated_at.unwrap_or(now),
+        github: Some(meta),
+        autopilot: Autopilot {
+            blocked_reason: reason.clone(),
+            ..Autopilot::default()
+        },
+        ..Ticket::new(
+            key.clone(),
+            Source::Github,
+            issue.title.clone(),
+            repo.service(),
+            now,
+        )
+    };
+    apply_phase_of_label(&mut ticket, label.as_deref(), cfg, now);
+    report.created += 1;
+    if !gates.routed {
+        report.unrouted += 1;
+    }
+    if BlockedReason::NeedsRefine.is(reason.as_deref()) {
+        report.triaged += 1;
+    }
+    if opts.dry_run {
+        return Ok(());
+    }
+    store.save(&mut ticket, &fresh_body, &serde_yaml::Mapping::new())?;
+    let why = journal_reason(false, label.as_deref(), reason.as_deref());
+    journal(store, event(&key, None, ticket.status, Some(why), now));
+    Ok(())
+}
+
+/// Brings a mirror up to date with its issue; the events to journal, none when nothing changed.
+fn refresh_mirror(
+    ctx: &SyncCtx<'_>,
+    issue: &GithubIssue,
+    read: &IssueRead,
+    current: &mut Ticket,
+    current_body: &mut String,
+    report: &mut Report,
+) -> anyhow::Result<Vec<Event>> {
+    let SyncCtx { cfg, now, .. } = *ctx;
+    let IssueRead {
+        issue_type,
+        routed,
+        gates,
+        label,
+        intent,
+        fresh_body,
+        ..
+    } = read;
+    let (issue_type, gates) = (*issue_type, *gates);
+    let old = current.clone();
+    let old_body = current_body.clone();
+    let mut ticket = old.clone();
+    let previous_label = state_labels::current(&old.labels, cfg);
+    let label_changed = previous_label.as_deref().map(str::to_ascii_lowercase)
+        != label.as_deref().map(str::to_ascii_lowercase);
+    let mut body = old_body.clone();
+    let mut events = Vec::new();
+
+    ticket.summary = issue.title.clone();
+    ticket.priority = priority_of(&issue.labels);
+    ticket.labels = issue.labels.clone();
+    ticket.milestone = issue.milestone.clone();
+    ticket.github = Some(read.meta.clone());
+    if is_editable(&old) {
+        let by_hand = old.autopilot.routed_by_hand;
+        ticket.r#type = issue_type;
+        if routed.is_some() || !by_hand {
+            ticket.route = routed.as_ref().map(|r| r.route.clone());
         }
-        if reason.as_deref() == Some(NEEDS_REFINE_REASON) {
+        if let Some(r) = &routed {
+            ticket.template = r.template.clone();
+            ticket.track = r.track;
+            ticket.flow = r.flow.clone();
+        }
+        body = merged_body(fresh_body, &old_body);
+        let reopened = old.status == Status::Cancelled
+            && old
+                .github
+                .as_ref()
+                .is_some_and(|seen| seen.state == IssueState::Closed);
+        let (status, reason) = decide(
+            Some((old.status, old.autopilot.blocked_reason.as_deref())),
+            label_changed || reopened,
+            intent,
+            Gates {
+                routed: gates.routed || by_hand,
+                ..gates
+            },
+            cfg,
+        );
+        let why = journal_reason(label_changed, label.as_deref(), reason.as_deref());
+        let triage_now = BlockedReason::NeedsRefine.is(reason.as_deref())
+            && !BlockedReason::NeedsRefine.is(old.autopilot.blocked_reason.as_deref());
+        events = transition(&mut ticket, status, reason, &why, now)?;
+        if triage_now {
             report.triaged += 1;
         }
-        if opts.dry_run {
-            return Ok(());
+    }
+    if label_changed {
+        let held_by_label = is_editable(&old)
+            || (old.status == Status::InProgress && old.autopilot.session_id.is_none());
+        if held_by_label {
+            apply_phase_of_label(&mut ticket, label.as_deref(), cfg, now);
         }
-        store.save(&mut ticket, &fresh_body, &serde_yaml::Mapping::new())?;
-        let why = journal_reason(false, label.as_deref(), reason.as_deref());
-        journal(store, event(&key, None, ticket.status, Some(why), now));
-        return Ok(());
     }
 
-    if store.detail_purged(&key) {
+    let mut compared = ticket.clone();
+    if let (Some(fresh), Some(previous)) = (compared.github.as_mut(), old.github.as_ref()) {
+        fresh.synced_at = previous.synced_at;
+    }
+    if compared == old && body == old_body {
         report.unchanged += 1;
+        return Ok(Vec::new());
+    }
+    report.updated += 1;
+    *current = ticket;
+    *current_body = body;
+    Ok(events)
+}
+
+/// [`refresh_mirror`] on the stored ticket, then journals it; a dry run only counts.
+fn update_mirror(
+    ctx: &SyncCtx<'_>,
+    issue: &GithubIssue,
+    read: &IssueRead,
+    report: &mut Report,
+) -> anyhow::Result<()> {
+    if ctx.opts.dry_run {
+        let (mut current, mut current_body, _) = ctx.store.get(&read.key)?;
+        refresh_mirror(ctx, issue, read, &mut current, &mut current_body, report)?;
         return Ok(());
     }
-    let apply = |current: &mut Ticket, current_body: &mut String| -> anyhow::Result<Vec<Event>> {
-        let old = current.clone();
-        let old_body = current_body.clone();
-        let mut ticket = old.clone();
-        let previous_label = state_labels::current(&old.labels, cfg);
-        let label_changed = previous_label.as_deref().map(str::to_ascii_lowercase)
-            != label.as_deref().map(str::to_ascii_lowercase);
-        let mut body = old_body.clone();
-        let mut events = Vec::new();
-
-        ticket.summary = issue.title.clone();
-        ticket.priority = priority_of(&issue.labels);
-        ticket.labels = issue.labels.clone();
-        ticket.milestone = issue.milestone.clone();
-        ticket.github = Some(meta);
-        if is_editable(&old) {
-            ticket.r#type = issue_type;
-            ticket.route = routed.as_ref().map(|r| r.route.clone());
-            if let Some(r) = &routed {
-                ticket.template = r.template.clone();
-                ticket.track = r.track;
-                ticket.flow = r.flow.clone();
-            }
-            body = merged_body(&fresh_body, &old_body);
-            let (status, reason) = decide(
-                Some((old.status, old.autopilot.blocked_reason.as_deref())),
-                label_changed,
-                &intent,
-                gates,
-                cfg,
-            );
-            let why = journal_reason(label_changed, label.as_deref(), reason.as_deref());
-            let triage_now = reason.as_deref() == Some(NEEDS_REFINE_REASON)
-                && old.autopilot.blocked_reason.as_deref() != Some(NEEDS_REFINE_REASON);
-            events = transition(&mut ticket, status, reason, &why, now)?;
-            if triage_now {
-                report.triaged += 1;
-            }
-        }
-        if label_changed {
-            let held_by_label = is_editable(&old)
-                || (old.status == Status::InProgress && old.autopilot.session_id.is_none());
-            if held_by_label {
-                if intent == LabelIntent::ToTest {
-                    ticket.autopilot.set_phase(Phase::ToTest, now);
-                } else if ticket.autopilot.phase() == Phase::ToTest {
-                    ticket.autopilot.phase = None;
-                    ticket.autopilot.phase_at = None;
-                }
-            }
-        }
-
-        let mut compared = ticket.clone();
-        if let (Some(fresh), Some(previous)) = (compared.github.as_mut(), old.github.as_ref()) {
-            fresh.synced_at = previous.synced_at;
-        }
-        if compared == old && body == old_body {
-            report.unchanged += 1;
-            return Ok(Vec::new());
-        }
-        report.updated += 1;
-        *current = ticket;
-        *current_body = body;
-        Ok(events)
-    };
-    if opts.dry_run {
-        let (mut current, mut current_body, _) = store.get(&key)?;
-        apply(&mut current, &mut current_body)?;
-        return Ok(());
-    }
-    let events = store.update(&key, |current, current_body, _| {
-        apply(current, current_body)
+    let events = ctx.store.update(&read.key, |current, current_body, _| {
+        refresh_mirror(ctx, issue, read, current, current_body, report)
     })?;
     for e in events {
-        journal(store, e);
+        journal(ctx.store, e);
     }
     Ok(())
 }
@@ -773,22 +914,28 @@ fn issue_type_name(issue_type: IssueType) -> &'static str {
 }
 
 /// Settles the mirrors of `repo` that the open listing no longer holds.
-#[allow(clippy::too_many_arguments)]
 fn settle_absent(
-    store: &TicketStore,
-    port: &dyn GithubPort,
-    cfg: &GithubConfig,
-    repo: &GithubRepo,
+    ctx: &SyncCtx<'_>,
     open: &HashSet<u64>,
     children: &HashMap<u64, Vec<u64>>,
-    opts: &SyncOptions,
-    now: DateTime<Utc>,
     report: &mut Report,
 ) {
-    let mirrors = store.list(&ListFilter {
-        source: Some(Source::Github),
-        ..ListFilter::default()
-    });
+    let SyncCtx {
+        store,
+        port,
+        cfg,
+        repo,
+        ..
+    } = *ctx;
+    let mirrors = match github_mirrors(store, None) {
+        Ok(mirrors) => mirrors,
+        Err(error) => {
+            report
+                .errors
+                .push(format!("{:#}", anyhow::Error::new(error)));
+            return;
+        }
+    };
     for ticket in mirrors {
         let Some(meta) = ticket.github.as_ref() else {
             continue;
@@ -796,14 +943,13 @@ fn settle_absent(
         if !meta.repo.eq_ignore_ascii_case(&repo.repo) || open.contains(&meta.number) {
             continue;
         }
-        if matches!(ticket.status, Status::Done | Status::Cancelled)
-            && meta.state == IssueState::Closed
-        {
+        if ticket.status.is_finished() && meta.state == IssueState::Closed {
             continue;
         }
         let number = meta.number;
         match port.view(&repo.repo, number) {
             Ok(Some(issue)) if issue.state == IssueState::Open => {
+                let unread = RefCell::new(Vec::new());
                 let lookup = BlockerLookup {
                     port,
                     cfg,
@@ -812,15 +958,30 @@ fn settle_absent(
                     complete: false,
                     children,
                     views: &RefCell::new(HashMap::new()),
+                    unread: &unread,
                 };
-                let blocked_by = lookup.resolve(&issue, None);
-                if let Err(e) = apply_issue(store, cfg, repo, &issue, blocked_by, opts, now, report)
-                {
+                let blocked_by = if cfg.native_dependencies {
+                    match port.blocked_by(&repo.repo, number) {
+                        Ok(native) => lookup.resolve(&issue, Some(&native)),
+                        Err(e) => {
+                            report
+                                .errors
+                                .push(format!("{}: dependencies: {e:#}", ticket.key));
+                            let mut links = lookup.resolve(&issue, None);
+                            keep_known(&mut links, &meta.blocked_by);
+                            links
+                        }
+                    }
+                } else {
+                    lookup.resolve(&issue, None)
+                };
+                report.errors.append(&mut unread.borrow_mut());
+                if let Err(e) = apply_issue(ctx, &issue, blocked_by, report) {
                     report.errors.push(format!("{}: {e:#}", ticket.key));
                 }
             }
             Ok(_) => {
-                if let Err(e) = apply_closed(store, &ticket.key, opts, now, report) {
+                if let Err(e) = apply_closed(ctx, &ticket.key, report) {
                     report.errors.push(format!("{}: {e:#}", ticket.key));
                 }
             }
@@ -831,13 +992,10 @@ fn settle_absent(
 
 /// The issue of `key` is closed (or gone): a mirror not started is cancelled, one waiting on
 /// its merge is done, a running one only records the closed state.
-fn apply_closed(
-    store: &TicketStore,
-    key: &str,
-    opts: &SyncOptions,
-    now: DateTime<Utc>,
-    report: &mut Report,
-) -> anyhow::Result<()> {
+fn apply_closed(ctx: &SyncCtx<'_>, key: &str, report: &mut Report) -> anyhow::Result<()> {
+    let SyncCtx {
+        store, opts, now, ..
+    } = *ctx;
     let apply = |current: &mut Ticket| -> anyhow::Result<(Vec<Event>, bool)> {
         let old = current.clone();
         let mut ticket = old.clone();
@@ -899,11 +1057,10 @@ pub fn push_labels_since(
     let cfg = &store.config().github;
     let mut pushed = 0;
     let mut errors = Vec::new();
-    let mirrors = store.list(&ListFilter {
-        source: Some(Source::Github),
-        updated_since_ms: since_ms,
-        ..ListFilter::default()
-    });
+    let mirrors = match github_mirrors(store, since_ms) {
+        Ok(mirrors) => mirrors,
+        Err(error) => return (0, vec![format!("{:#}", anyhow::Error::new(error))]),
+    };
     for ticket in mirrors {
         let Some(meta) = ticket.github.as_ref() else {
             continue;
@@ -958,33 +1115,24 @@ fn write_labels(
     })
 }
 
-/// The GitHub coordinates of a mirror, refused for a local ticket.
-pub(crate) fn github_of(store: &TicketStore, key: &str) -> anyhow::Result<(Ticket, GithubMeta)> {
-    let (ticket, _, _) = store.get(key)?;
-    let meta = ticket.github.clone().ok_or_else(|| {
-        aidp_core::DomainError::Conflict(format!(
-            "`{key}` is not a GitHub mirror (source: {})",
-            ticket.source
-        ))
-    })?;
-    Ok((ticket, meta))
-}
-
 /// The label `to-test` puts the ticket in the `to-test` phase, `testing` in `testing`; any other
-/// label leaves the phase alone. True when the ticket changed.
-fn set_phase_of_label(ticket: &mut Ticket, label: &str, cfg: &GithubConfig) -> bool {
-    let phase = if label.eq_ignore_ascii_case(&StateLabel::ToTest.label(&cfg.label_prefix)) {
-        Phase::ToTest
-    } else if label.eq_ignore_ascii_case(&StateLabel::Testing.label(&cfg.label_prefix)) {
-        Phase::Testing
-    } else {
-        return false;
+/// label, or none, only takes it out of `to-test`.
+fn apply_phase_of_label(
+    ticket: &mut Ticket,
+    label: Option<&str>,
+    cfg: &GithubConfig,
+    now: DateTime<Utc>,
+) {
+    let is = |state: StateLabel| {
+        label.is_some_and(|label| label.eq_ignore_ascii_case(&state.label(&cfg.label_prefix)))
     };
-    if ticket.autopilot.phase() == phase && ticket.autopilot.phase.is_some() {
-        return false;
+    if is(StateLabel::ToTest) {
+        ticket.autopilot.set_phase(Phase::ToTest, now);
+    } else if is(StateLabel::Testing) {
+        ticket.autopilot.set_phase(Phase::Testing, now);
+    } else {
+        leave_to_test(ticket);
     }
-    ticket.autopilot.set_phase(phase, Utc::now());
-    true
 }
 
 /// Sets the single state label `state` (a suffix such as `review`, or a full label) on the
@@ -997,7 +1145,7 @@ pub fn label_ticket(
 ) -> anyhow::Result<LabelOutcome> {
     let cfg = &store.config().github;
     let label = cfg.state_label(state).ok_or_else(|| {
-        aidp_core::DomainError::Config(format!(
+        aidp_core::domain_error::DomainError::Config(format!(
             "unknown state label `{state}`: expected one of {}",
             cfg.known_state_labels().join(", ")
         ))
@@ -1010,7 +1158,7 @@ pub fn label_ticket(
     let change = state_labels::edit(&current, &WantedLabel::Exactly(label.clone()), cfg);
     let Some(change) = change else {
         store.update(key, |fresh, _, _| {
-            set_phase_of_label(fresh, &label, cfg);
+            apply_phase_of_label(fresh, Some(&label), cfg, Utc::now());
             Ok(())
         })?;
         return Ok(LabelOutcome {
@@ -1023,7 +1171,7 @@ pub fn label_ticket(
     port.edit_labels(&meta.repo, meta.number, &change.add, &change.remove)?;
     store.update(key, |fresh, _, _| {
         fresh.labels = state_labels::apply(&current, &change);
-        set_phase_of_label(fresh, &label, cfg);
+        apply_phase_of_label(fresh, Some(&label), cfg, Utc::now());
         Ok(())
     })?;
     Ok(LabelOutcome {

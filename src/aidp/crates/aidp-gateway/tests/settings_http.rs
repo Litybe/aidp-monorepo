@@ -1,7 +1,9 @@
 //! `GET` and `PUT` of `/api/settings/routing|budget|models` on a really-started daemon.
 
+use crate::common::config;
+use crate::common::daemon::reply;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -47,33 +49,20 @@ impl Daemon {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
-    fn call(&self, result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-        match result {
-            Ok(response) => (
-                response.status(),
-                response.into_json().unwrap_or(Value::Null),
-            ),
-            Err(ureq::Error::Status(code, response)) => {
-                (code, response.into_json().unwrap_or(Value::Null))
-            }
-            Err(error) => panic!("request failed: {error}"),
-        }
-    }
-
     fn get(&self, path: &str) -> (u16, Value) {
-        self.call(ureq::get(&self.url(path)).call())
+        reply(ureq::get(&self.url(path)).call())
     }
 
     fn post(&self, path: &str) -> (u16, Value) {
-        self.call(ureq::post(&self.url(path)).send_json(json!({})))
+        reply(ureq::post(&self.url(path)).send_json(json!({})))
     }
 
     fn post_body(&self, path: &str, body: Value) -> (u16, Value) {
-        self.call(ureq::post(&self.url(path)).send_json(body))
+        reply(ureq::post(&self.url(path)).send_json(body))
     }
 
     fn put(&self, path: &str, body: Value) -> (u16, Value) {
-        self.call(ureq::put(&self.url(path)).send_json(body))
+        reply(ureq::put(&self.url(path)).send_json(body))
     }
 
     fn text(&self, name: &str) -> String {
@@ -116,12 +105,10 @@ fn boot_with_automations(tag: &str, read_only: bool, automations: Option<&str>) 
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: vault_root.clone(),
             hook_token: String::new(),
             ui_token: String::new(),
             read_only,
-            allowed_origins: Vec::new(),
+            ..config::config(state.path().to_path_buf(), vault_root.clone())
         },
     )
     .unwrap();

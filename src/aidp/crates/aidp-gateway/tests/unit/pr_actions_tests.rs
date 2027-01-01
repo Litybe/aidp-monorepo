@@ -1,23 +1,22 @@
 //! Handler behaviour against a fake `gh`, and the read-only gate on the five action routes.
 
 use super::*;
-use crate::bus::Bus;
 use crate::http::{serve_on, HttpConfig};
-use crate::prs::PrStatusCache;
 use aidp_core::clock::SystemClock;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_integrations::gh::{install_runner, GhRunnerGuard};
-use aidp_testkit::TempWorkspace;
+use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_flows::prs::PrStatusCache;
+use aidp_integrations::pr::{build_status, BranchRules};
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use aidp_tickets::model::{Autopilot, IssueType, Pr, Priority, Source};
 use serde_json::json;
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
-const GRAPHQL_OPEN: &str = include_str!(
-    "../../../aidp-integrations/src/tests/units/fixtures/pr/graphql_open_pending.json"
-);
+const GRAPHQL_OPEN: &str =
+    include_str!("../../../aidp-integrations/tests/unit/fixtures/pr/graphql_open_pending.json");
 const REPO: &str = "acme/widgets";
 const SERVICE: &str = "widgets";
 const PR_NUMBER: u64 = 42;
@@ -44,48 +43,10 @@ const ACTION_ROUTES: [&str; 5] = [
     "/api/prs/threads/resolve",
 ];
 
-struct FakeGh {
-    stdout: Mutex<String>,
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl FakeGh {
-    fn new(stdout: &str) -> Self {
-        Self {
-            stdout: Mutex::new(stdout.to_string()),
-            calls: Mutex::new(Vec::new()),
-        }
-    }
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
-    }
-}
-
-impl ProcessRunner for FakeGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
-        Ok(std::process::Output {
-            status,
-            stdout: self.stdout.lock().unwrap().as_bytes().to_vec(),
-            stderr: Vec::new(),
-        })
-    }
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "fake gh does not spawn",
-        ))
-    }
-}
-
 struct Fixture {
     _vault: TempWorkspace,
     _gh_guard: GhRunnerGuard,
-    shim: Arc<FakeGh>,
+    shim: ScriptedRunner,
     cache: PrStatusCache,
     bus: Bus,
     vault_root: PathBuf,
@@ -94,8 +55,8 @@ struct Fixture {
 impl Fixture {
     fn new(gh_stdout: &str, write_back: bool) -> Self {
         let vault = TempWorkspace::new("gw-pr-actions-vault");
-        let shim = Arc::new(FakeGh::new(gh_stdout));
-        let gh_guard = install_runner(shim.clone());
+        let shim = ScriptedRunner::new().with_default_stdout(gh_stdout);
+        let gh_guard = install_runner(shim.runner());
         let vault_root = vault.path().to_path_buf();
         if write_back {
             aidp_tickets::testing::write_config(&vault_root, WRITE_BACK_CONFIG);
@@ -114,7 +75,7 @@ impl Fixture {
         PrActionContext {
             cache: &self.cache,
             bus: &self.bus,
-            vault_root: &self.vault_root,
+            vault_root: Some(&self.vault_root),
         }
     }
 
@@ -159,8 +120,10 @@ impl Fixture {
     }
 
     fn prime_cache(&self) {
+        let data = json!({ "repository": { "pullRequest": { "number": PR_NUMBER } } });
+        let status = build_status(REPO, &data, None, BranchRules::default(), String::new());
         self.cache
-            .get(REPO, PR_NUMBER, false, || Ok(json!({})))
+            .get(REPO, PR_NUMBER, false, || Ok(status.unwrap()))
             .unwrap();
     }
 
@@ -174,7 +137,7 @@ impl Fixture {
 
     fn gh_called_with(&self, needle: &str) -> bool {
         self.shim
-            .calls()
+            .argvs()
             .iter()
             .any(|call| call.iter().any(|arg| arg == needle))
     }
@@ -216,7 +179,7 @@ fn merge_moves_the_in_review_ticket_to_done() {
     assert!(
         fixture.gh_called_with(PR_MERGE_ARG),
         "{:?}",
-        fixture.shim.calls()
+        fixture.shim.argvs()
     );
     let store = TicketStore::open(&fixture.vault_root).unwrap();
     let (ticket, _, _) = store.get(TICKET_KEY).unwrap();
@@ -307,12 +270,8 @@ fn boot_read_only_server() -> (crate::http::ServeHandle, u16, TempWorkspace) {
     let listener = TcpListener::bind((LOOPBACK_HOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: workspace.path().to_path_buf(),
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only: true,
-        allowed_origins: vec![],
+        ..crate::test_config::config(workspace.path().to_path_buf(), PathBuf::new())
     };
     (serve_on(listener, config).unwrap(), port, workspace)
 }

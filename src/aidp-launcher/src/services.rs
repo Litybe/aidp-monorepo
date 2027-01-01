@@ -1,10 +1,15 @@
 use crate::config::{data_dir, Config};
 use crate::graceful::{self, Outcome};
 use crate::jobs::{log, Msg, OpGuard, Tx};
+use crate::kind::Kind;
+use crate::last_error::append_last_error;
+use crate::launch_error::LaunchError;
 use crate::pidfile::{self, Attach, PidEntry};
 use crate::process_handle::{self, ProcHandle, TerminateResult, TreeJob, WaitResult};
+use crate::send_error::SendError;
 use crate::spec::{self, Spec};
 use crate::startup;
+use crate::sync::lock;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
@@ -13,49 +18,6 @@ use std::time::{Duration, Instant};
 
 /// How long a stopped process gets to disappear after `TerminateProcess`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Managed services.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Daemon,
-    Web,
-    Desk,
-}
-
-impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Daemon, Kind::Web, Kind::Desk];
-
-    /// Display name.
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::Daemon => "Daemon",
-            Kind::Web => "Web",
-            Kind::Desk => "Desk",
-        }
-    }
-
-    /// Index in status arrays.
-    pub fn idx(self) -> usize {
-        self as usize
-    }
-
-    /// Name of the job object holding the tree of this service (`Spec::job`).
-    fn job_name(self) -> Option<&'static str> {
-        match self {
-            Kind::Daemon => Some(spec::DAEMON_JOB),
-            Kind::Web => Some(spec::WEB_JOB),
-            Kind::Desk => None,
-        }
-    }
-
-    fn tag(self) -> &'static str {
-        match self {
-            Kind::Daemon => "daemon",
-            Kind::Web => "web",
-            Kind::Desk => "desk",
-        }
-    }
-}
 
 /// Live state of one service: present handle == running and managed.
 #[derive(Default)]
@@ -67,7 +29,7 @@ struct Slot {
     unmanaged: Option<u32>,
 }
 
-type Slots = Arc<[Mutex<Slot>; 3]>;
+type Slots = Arc<[Mutex<Slot>; Kind::COUNT]>;
 
 /// Tracks the processes the launcher started (this session or a previous one).
 #[derive(Default)]
@@ -75,13 +37,9 @@ pub struct Services {
     slots: Slots,
 }
 
-fn lock(m: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn snapshot(slots: &Slots) -> [bool; 3] {
-    [0, 1, 2].map(|i| {
-        let s = lock(&slots[i]);
+fn snapshot(slots: &Slots) -> [bool; Kind::COUNT] {
+    Kind::ALL.map(|kind| {
+        let s = lock(&slots[kind.idx()]);
         s.handle.is_some() || s.unmanaged.is_some()
     })
 }
@@ -101,8 +59,8 @@ pub fn pid_path(kind: Kind, cfg: &Config) -> PathBuf {
 pub fn log_files(kind: Kind, cfg: &Config) -> [(PathBuf, String); 2] {
     let (out, err) = match kind {
         Kind::Daemon => {
-            let d = std::path::Path::new(&cfg.gateway_dir);
-            (d.join("daemon.out.log"), d.join("daemon.err.log"))
+            let [out, err] = spec::daemon_logs(cfg);
+            (out, err)
         }
         Kind::Web => (spec::data_log("web", false), spec::data_log("web", true)),
         Kind::Desk => (spec::data_log("desk", false), spec::data_log("desk", true)),
@@ -125,18 +83,20 @@ type Launched = (Child, ProcHandle, Option<TreeJob>);
 
 /// Spawns the process and opens our own handle on it. A process we cannot open is killed
 /// rather than left running untracked.
-fn launch(spec: &Spec, suspended: bool) -> Result<(Child, ProcHandle), String> {
+fn launch(spec: &Spec, suspended: bool) -> Result<(Child, ProcHandle), LaunchError> {
     let mut child = spec
-        .command(suspended)
-        .map_err(|e| e.to_string())?
+        .command(suspended)?
         .spawn()
-        .map_err(|e| format!("{}: {e}", spec.program))?;
+        .map_err(|source| LaunchError::Spawn {
+            program: spec.program.clone(),
+            source,
+        })?;
     // The Child is still alive here, so the PID cannot have been reused.
     match ProcHandle::open_spawned(child.id()) {
         Ok(h) => Ok((child, h)),
         Err(e) => {
             discard(&mut child);
-            Err(format!("open handle: {e}"))
+            Err(LaunchError::OpenHandle(e))
         }
     }
 }
@@ -174,22 +134,22 @@ fn launch_in_job(
     pid: &Path,
     kind: Kind,
     tx: &Tx,
-) -> Result<Launched, String> {
+) -> Result<Launched, LaunchError> {
     let (mut child, handle) = launch(spec, true)?;
     write_pid(pid, &handle, kind, tx);
-    let fail = |child: &mut Child, msg: String| {
+    let fail = |child: &mut Child, error: LaunchError| {
         discard(child);
         pidfile::remove(pid);
-        Err(msg)
+        Err(error)
     };
     let Some(job) = TreeJob::open_or_create(name) else {
-        return fail(&mut child, "job object unavailable".into());
+        return fail(&mut child, LaunchError::JobUnavailable);
     };
     if !job.assign(&handle) {
-        return fail(&mut child, "AssignProcessToJobObject failed".into());
+        return fail(&mut child, LaunchError::Assign);
     }
     if let Err(e) = process_handle::resume_main_thread(handle.pid()) {
-        return fail(&mut child, format!("resume failed: {e}"));
+        return fail(&mut child, LaunchError::Resume(e));
     }
     Ok((child, handle, Some(job)))
 }
@@ -202,7 +162,7 @@ impl Services {
     }
 
     /// Statuses of all services, in `Kind::ALL` order.
-    pub fn all_status(&self) -> [bool; 3] {
+    pub fn all_status(&self) -> [bool; Kind::COUNT] {
         snapshot(&self.slots)
     }
 
@@ -265,7 +225,7 @@ impl Services {
                 WaitResult::Exited => {
                     if clear(&slots, kind, &h, &pid) {
                         log(&tx, format!("[{}] exited", kind.tag()));
-                        let _ = tx.send(Msg::SelfExit(kind.idx()));
+                        let _ = tx.send(Msg::SelfExit(kind));
                     }
                 }
                 other => {
@@ -297,7 +257,7 @@ impl Services {
     pub fn start(&self, kind: Kind, cfg: &Config, tx: &Tx) {
         // The guard ends the operation on every path, panics included: it is dropped here, or
         // moved into the readiness thread (which drops it when that thread ends or dies).
-        let op = OpGuard::begin(tx, kind.idx());
+        let op = OpGuard::begin(tx, kind);
         let handle = self
             .start_inner(kind, cfg, tx)
             .then(|| lock(&self.slots[kind.idx()]).handle.clone())
@@ -354,13 +314,17 @@ impl Services {
         ok
     }
 
-    fn build_spec(&self, kind: Kind, cfg: &Config, tx: &Tx) -> Result<Spec, String> {
+    fn build_spec(&self, kind: Kind, cfg: &Config, tx: &Tx) -> Result<Spec, LaunchError> {
         match kind {
             Kind::Daemon => {
                 let token = if cfg.lan_access {
                     Some(
-                        spec::ensure_token(std::path::Path::new(&cfg.ui_token_file))
-                            .map_err(|e| format!("token file {}: {e}", cfg.ui_token_file))?,
+                        spec::ensure_token(std::path::Path::new(&cfg.ui_token_file)).map_err(
+                            |source| LaunchError::Token {
+                                path: cfg.ui_token_file.clone(),
+                                source,
+                            },
+                        )?,
                     )
                 } else {
                     None
@@ -372,16 +336,16 @@ impl Services {
                         cfg.ui_dir
                     );
                     log(tx, format!("[daemon] {note}"));
-                    crate::update_watch::append_last_error(cfg, &note);
+                    append_last_error(cfg, &note);
                 }
                 Ok(spec::daemon_spec(cfg, token.as_deref()))
             }
-            Kind::Web => spec::web_spec(cfg).ok_or_else(|| "web_cmd is empty".to_string()),
+            Kind::Web => spec::web_spec(cfg).ok_or(LaunchError::EmptyWebCmd),
             Kind::Desk => Ok(spec::desk_spec(cfg)),
         }
     }
 
-    fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), String> {
+    fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), LaunchError> {
         let path = pid_path(kind, cfg);
         // Previous run's logs aside first (once, before any spawn attempt). A log that cannot
         // be rotated (held by an orphan) never refuses the start: this run gets a fresh,
@@ -436,7 +400,7 @@ impl Services {
         }
         // The log files are fresh (rotated, or fallback names): tail the files actually used,
         // from offset 0.
-        let _ = tx.send(Msg::TailTo(kind.idx(), spec.log_paths()));
+        let _ = tx.send(Msg::TailTo(kind, spec.log_paths()));
         log(
             tx,
             format!("[{}] started (PID {})", kind.tag(), handle.pid()),
@@ -449,7 +413,7 @@ impl Services {
     /// waited on through the handle; `TerminateProcess` only follows a failure or a timeout.
     /// Web stops its whole job object / process group, desk is terminated.
     pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
-        let _op = OpGuard::begin(tx, kind.idx()); // ends on return and on panic
+        let _op = OpGuard::begin(tx, kind); // ends on return and on panic
         self.stop_inner(kind, cfg, tx);
     }
 
@@ -497,7 +461,7 @@ impl Services {
                 keep(job);
                 return;
             }
-            if r == TerminateResult::Failed(259) {
+            if r == TerminateResult::Survivors {
                 log(
                     tx,
                     format!(
@@ -674,7 +638,7 @@ fn stop_daemon_gracefully(
         },
         || match &request {
             Some(r) => graceful::send(r),
-            None => Err(format!("daemon_url illisible: {}", cfg.daemon_url)),
+            None => Err(SendError::BadUrl(cfg.daemon_url.clone())),
         },
         &|| start.elapsed(),
     );
@@ -868,3 +832,7 @@ mod tests {
         assert!(o.ends_with("web.out.log"));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/launch_error_tests.rs"]
+mod launch_error_tests;

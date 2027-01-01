@@ -1,26 +1,33 @@
 //! The `/api/flows` handlers driven in-process against a real engine with
 //! fake sessions.
 
-use super::{handle, FlowReply};
-use crate::bus::Bus;
+use super::handle;
 use crate::flows::agent_sessions_fake::{self, AgentSessions};
-use crate::flows::executor::Ports;
-use crate::flows::lock::LocalLock;
-use crate::flows::registry::{
-    ActionContext, BudgetGuard, FlowAction, PipelineLaunch, ProjectRef, Registry, SessionPort,
-    SessionStart, SessionState,
+use crate::flows::FlowEngine;
+use crate::models::Ports;
+use crate::{
+    flows::registry::{FlowAction, Registry, SessionPort},
+    models::{enums::SessionStart, PipelineLaunch},
 };
-use crate::flows::{FlowEngine, FlowEngineConfig};
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::ActionOutcome;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::flow_reply::FlowReply;
+use aidp_gateway_base::models::local_lock::LocalLock;
+use aidp_gateway_base::models::{
+    action_context::ActionContext, budget_guard::BudgetGuard, enums::session_state::SessionState,
+    project_ref::ProjectRef,
+};
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::wait::wait_until;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tiny_http::Method;
 
 const MANUAL_PIPELINE: &str = "pr-comments";
@@ -36,7 +43,6 @@ const STEP_FINISH: &str = "finish";
 const ENCODED_STEP_APPROVE: &str = "%61pprove";
 const ACTOR: &str = "alice";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
-const WAIT_POLL: Duration = Duration::from_millis(10);
 const LOCK_WAIT: Duration = Duration::from_millis(60);
 const FLOWS_PATH: &str = "/api/flows";
 const STATUS_OK: u16 = 200;
@@ -191,11 +197,9 @@ impl Api {
     }
 
     fn wait_for_run_status(&self, key: &str, wanted: &str) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        while self.get(&run_path(key)).body["status"] != wanted {
-            assert!(Instant::now() < deadline, "timed out waiting for {wanted}");
-            std::thread::sleep(WAIT_POLL);
-        }
+        wait_until(wanted, WAIT_LIMIT, || {
+            self.get(&run_path(key)).body["status"] == wanted
+        });
     }
 }
 
@@ -322,7 +326,10 @@ fn it_unknown_run_unknown_flow_and_bad_bodies_map_to_typed_errors() {
     assert_eq!(unknown_flow.status, STATUS_NOT_FOUND);
     let unnamed = api.post(FLOWS_PATH, json!({ "ticket": { "key": "LOC-6" } }));
     assert_eq!(unnamed.status, STATUS_BAD_REQUEST);
-    assert_eq!(unnamed.body["error"], crate::flows::FLOW_NOT_NAMED);
+    assert_eq!(
+        unnamed.body["error"],
+        aidp_gateway_base::models::constants::ticket_flow::FLOW_NOT_NAMED
+    );
 }
 
 #[test]
@@ -455,10 +462,9 @@ fn manual_request_parses_optional_publish_boolean() {
 /// Invalid publishing values are rejected as typed HTTP 400 responses before dispatch.
 #[test]
 fn manual_request_rejects_non_boolean_publish() {
-    use super::{
-        manual_request, BODY_CODE, BODY_ERROR, BODY_PIPELINE, BODY_PUBLISH, INVALID_PUBLISH,
-    };
-    use crate::models::enums::ApiStatus;
+    use super::{manual_request, BODY_PIPELINE, BODY_PUBLISH, INVALID_PUBLISH};
+    use aidp_gateway_base::models::api_error::ApiError;
+    use aidp_gateway_base::models::enums::api_status::ApiStatus;
     for publish in [
         Value::Null,
         json!(INVALID_PUBLISH_TEXT),
@@ -469,8 +475,10 @@ fn manual_request_rejects_non_boolean_publish() {
         let reply = manual_request(&json!({BODY_PIPELINE: MANUAL_PIPELINE, BODY_PUBLISH: publish}))
             .unwrap_err();
         assert_eq!(reply.status, ApiStatus::BadRequest.status());
-        assert_eq!(reply.body[BODY_CODE], ApiStatus::BadRequest.code());
-        assert_eq!(reply.body[BODY_ERROR], INVALID_PUBLISH);
+        assert_eq!(
+            reply.body,
+            ApiError::new(ApiStatus::BadRequest, INVALID_PUBLISH).body()
+        );
     }
 }
 

@@ -1,11 +1,12 @@
+use crate::models::enums::file_change_status::FileChangeStatus;
 use serde::{Deserialize, Serialize};
 
 /// A test-infrastructure file a branch changed against `origin/main`, with its sizes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoctorInfraFile {
     pub path: String,
-    /// `M`odified, `A`dded or `D`eleted by the branch.
-    pub status: String,
+    /// What the branch did to the file.
+    pub status: FileChangeStatus,
     /// Bytes at the merge base with `origin/main`; `None` for an added file.
     pub before_bytes: Option<u64>,
     /// Bytes on the branch; `None` for a deleted file.

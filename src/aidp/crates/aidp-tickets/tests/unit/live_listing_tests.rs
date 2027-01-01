@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::model::Source;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]
@@ -45,7 +45,7 @@ fn seeded(tag: &str) -> (TempWorkspace, TicketStore) {
 fn the_live_listing_leaves_out_done_cancelled_and_done_labelled_tickets() {
     let (_workspace, store) = seeded("live_listing_default");
 
-    let live = store.list_live(&ListFilter::default());
+    let live = store.list_live(&ListFilter::default()).unwrap();
 
     assert_eq!(keys(&live), vec![LIVE_KEY, BLOCKED_KEY]);
 }
@@ -54,7 +54,7 @@ fn the_live_listing_leaves_out_done_cancelled_and_done_labelled_tickets() {
 fn the_plain_listing_still_returns_every_ticket() {
     let (_workspace, store) = seeded("live_listing_plain");
 
-    let every = store.list(&ListFilter::default());
+    let every = store.list(&ListFilter::default()).unwrap();
 
     assert_eq!(every.len(), 5);
 }
@@ -63,10 +63,12 @@ fn the_plain_listing_still_returns_every_ticket() {
 fn the_live_listing_still_honours_the_other_filters() {
     let (_workspace, store) = seeded("live_listing_filters");
 
-    let blocked = store.list_live(&ListFilter {
-        status: vec![Status::Blocked],
-        ..ListFilter::default()
-    });
+    let blocked = store
+        .list_live(&ListFilter {
+            status: vec![Status::Blocked],
+            ..ListFilter::default()
+        })
+        .unwrap();
 
     assert_eq!(keys(&blocked), vec![BLOCKED_KEY]);
 }
@@ -75,7 +77,7 @@ fn the_live_listing_still_honours_the_other_filters() {
 fn listing_never_looks_for_a_ticket_folder() {
     let (workspace, store) = seeded("live_listing_no_todo");
 
-    assert_eq!(store.list_live(&ListFilter::default()).len(), 2);
+    assert_eq!(store.list_live(&ListFilter::default()).unwrap().len(), 2);
     assert!(!workspace.path().join("TODO").exists());
 }
 

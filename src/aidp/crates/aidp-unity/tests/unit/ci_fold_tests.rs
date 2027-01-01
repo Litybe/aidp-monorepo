@@ -1,6 +1,6 @@
 use super::fold_progress;
 use crate::models::constants::ci_tests::STALE_MILLIS;
-use crate::models::enums::{CiTestStatus, TestPlatform};
+use crate::{models::enums::CiTestStatus, TestPlatform};
 
 const FIRST_RUN: &str = include_str!("../fixtures/ci_tests/first_run.jsonl");
 const RERUN: &str = include_str!("../fixtures/ci_tests/rerun.jsonl");

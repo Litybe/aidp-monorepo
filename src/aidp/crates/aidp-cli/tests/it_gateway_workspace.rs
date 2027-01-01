@@ -1,7 +1,7 @@
 //! `aidp gateway start --workspace` is validated by clap before any daemon call.
 
 use crate::common;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use common::{aidp, workspace};
 
 const UNREACHABLE_DAEMON: &str = "http://127.0.0.1:1";
@@ -22,9 +22,9 @@ fn start_with(spec: &str) -> Option<i32> {
 #[test]
 fn valid_specs_pass_parsing() {
     for spec in VALID_SPECS {
-        assert_ne!(
+        assert_eq!(
             start_with(spec),
-            Some(ExitStatus::Usage.code() as i32),
+            Some(ExitStatus::Internal.code() as i32),
             "{spec}"
         );
     }

@@ -1,4 +1,4 @@
-use crate::models::enums::StepStatus;
+use crate::{models::enums::StepReason, StepStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 pub struct StepState {
     pub status: StepStatus,
     #[serde(default)]
-    pub reason: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub reason: Option<StepReason>,
     #[serde(default)]
     pub detail: Option<String>,
     #[serde(default)]
@@ -25,4 +26,16 @@ pub struct StepState {
     pub finished_at: Option<String>,
     #[serde(default)]
     pub phase: Option<String>,
+}
+
+impl StepState {
+    /// True when the stored reason is exactly this one.
+    pub fn has_reason(&self, reason: StepReason) -> bool {
+        self.reason.as_ref() == Some(&reason)
+    }
+
+    /// True when the stored reason names a busy shared resource.
+    pub fn waits_for_resource(&self) -> bool {
+        matches!(self.reason, Some(StepReason::Resource(_)))
+    }
 }

@@ -1,11 +1,11 @@
 //! Live Unity test progress of the CI: the flow route and the watcher that announces writes.
 
-use crate::bus::Bus;
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::ci_tests_changed_event::CiTestsChangedEvent;
 use crate::models::constants::ci_tests::*;
-use crate::models::constants::http_status::STATUS_OK;
-use crate::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::constants::http_api::FLOWS_SEGMENT;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_unity::ci_runs::{default_root, latest_report, progress_sizes, read_info};
 use serde_json::Value;
@@ -18,12 +18,10 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
     if *method != Method::Get {
         return None;
     }
-    let segments = crate::path_segments::split(
-        path.trim_start_matches(API_PREFIX)
-            .trim_matches(PATH_SEPARATOR),
-    );
+    let segments =
+        aidp_gateway_base::path_segments::split(aidp_gateway_base::path_segments::route_path(path));
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-    let [FLOWS_SEGMENT, key, CI_TESTS_SEGMENT] = segments.as_slice() else {
+    let [FLOWS_SEGMENT, key, "ci-tests"] = segments.as_slice() else {
         return None;
     };
     let engine = app.flows.as_ref()?;
@@ -35,13 +33,13 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
             |branch| {
                 ticket_key_from_branch(branch).is_some_and(|found| found.eq_ignore_ascii_case(key))
             },
-            crate::time::now_ms(),
+            aidp_gateway_base::time::now_ms(),
         )
     });
     Some((STATUS_OK, serde_json::to_value(report).unwrap_or_default()))
 }
 
-/// Emits [`CI_TESTS_CHANGED_EVENT`] for each run whose progress files grew.
+/// Emits `ci.tests_changed` for each run whose progress files grew.
 pub fn spawn_watcher(bus: Arc<Bus>) {
     let Some(root) = default_root() else {
         return;
@@ -66,7 +64,7 @@ pub fn spawn_watcher(bus: Arc<Bus>) {
                         branch: info.branch,
                     };
                     if let Ok(payload) = serde_json::to_value(event) {
-                        bus.emit(CI_TESTS_CHANGED_EVENT, payload);
+                        bus.emit("ci.tests_changed", payload);
                     }
                 }
                 known = sizes;

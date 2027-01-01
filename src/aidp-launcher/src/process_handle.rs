@@ -3,6 +3,8 @@
 //! Windows builds use Win32 (`windows-sys`); other platforms use a pid based
 //! fallback so the crate still builds and its tests run on Linux.
 
+use crate::proc_util::norm;
+use crate::sync::lock;
 use std::time::Duration;
 
 /// Result of waiting on a process handle.
@@ -19,11 +21,14 @@ pub enum WaitResult {
     Failed(u32),
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+const WAIT_OBJECT_0: u32 = 0;
+#[cfg_attr(not(windows), allow(dead_code))]
+const WAIT_TIMEOUT: u32 = 258;
+
 /// Maps a `WaitForSingleObject` return value (`last_error` is read only on failure).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn classify_wait(ret: u32, last_error: impl FnOnce() -> u32) -> WaitResult {
-    const WAIT_OBJECT_0: u32 = 0;
-    const WAIT_TIMEOUT: u32 = 258;
     match ret {
         WAIT_OBJECT_0 => WaitResult::Exited,
         WAIT_TIMEOUT => WaitResult::TimedOut,
@@ -79,8 +84,22 @@ pub enum TerminateResult {
     /// image path unreadable or different from the one seen at attach): nothing was killed, a
     /// recycled pid must never be hit.
     Unverified,
+    /// The root is dead but a descendant outlived `TREE_GONE_BOUND`.
+    Survivors,
     /// Any other OS error (code).
     Failed(u32),
+}
+
+/// Windows also answers "access denied" for a process that has already exited: that one is gone.
+pub fn classify_refused_kill(
+    result: TerminateResult,
+    exited: impl FnOnce() -> bool,
+) -> TerminateResult {
+    if result == TerminateResult::Denied && exited() {
+        TerminateResult::Gone
+    } else {
+        result
+    }
 }
 
 /// Whether a lazily re-opened process is still the one the handle was created for.
@@ -112,7 +131,7 @@ pub fn check_identity(
         }
         (Some(_), None, _, _) => Identity::Unknown,
         (None, _, Some(a), Some(b)) => {
-            if crate::pidfile::norm(a) == crate::pidfile::norm(b) {
+            if norm(a) == norm(b) {
                 Identity::Same
             } else {
                 Identity::Different
@@ -136,16 +155,25 @@ pub fn classify_terminate_open(code: Option<i32>, denied: i32, gone: i32) -> Ter
 /// How long a killed tree gets to disappear entirely (every descendant gone).
 const TREE_GONE_BOUND: Duration = Duration::from_secs(10);
 
-/// Pids below `root` in a `(pid, parent pid)` table, deepest included. Pure; cycle safe.
-pub fn tree_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+/// Pids below `root` in a `(pid, parent pid)` table; a "child" created before its parent is dropped,
+/// its parent pid being a recycled one. Pure; cycle safe.
+pub fn tree_of(root: u32, pairs: &[(u32, u32)], created: impl Fn(u32) -> Option<u64>) -> Vec<u32> {
     let mut found: Vec<u32> = Vec::new();
-    let mut frontier = vec![root];
-    while let Some(parent) = frontier.pop() {
+    let mut frontier = vec![(root, created(root))];
+    while let Some((parent, parent_born)) = frontier.pop() {
         for &(pid, ppid) in pairs {
-            if ppid == parent && pid != root && !found.contains(&pid) {
-                found.push(pid);
-                frontier.push(pid);
+            if ppid != parent || pid == root || found.contains(&pid) {
+                continue;
             }
+            let born = created(pid);
+            if born
+                .zip(parent_born)
+                .is_some_and(|(child, parent)| child < parent)
+            {
+                continue;
+            }
+            found.push(pid);
+            frontier.push((pid, born.or(parent_born)));
         }
     }
     found
@@ -153,7 +181,11 @@ pub fn tree_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
 
 /// Descendants (children, grandchildren, ...) of a live process.
 pub fn descendants(pid: u32) -> Vec<u32> {
-    tree_of(pid, &sys::process_pairs())
+    tree_of(pid, &sys::process_pairs(), |pid| {
+        sys::open(pid, false)
+            .ok()
+            .and_then(|handle| sys::creation_time(&handle, pid))
+    })
 }
 
 /// True when no process has this pid any more.
@@ -264,7 +296,7 @@ impl ProcHandle {
         if self.can_terminate {
             return Self::kill_tree(&self.inner, self.pid);
         }
-        let mut k = self.killer.lock().unwrap_or_else(|e| e.into_inner());
+        let mut k = lock(&self.killer);
         if k.is_none() {
             let h = match sys::open_terminate(self.pid) {
                 Ok(h) => h,
@@ -292,7 +324,7 @@ impl ProcHandle {
             .map_or(TerminateResult::Failed(0), |h| Self::kill_tree(h, self.pid))
     }
 
-    /// Kills the root and every descendant seen before the kill. `Failed(259)` when a
+    /// Kills the root and every descendant seen before the kill. `Survivors` when a
     /// descendant is still alive after `TREE_GONE_BOUND` (the root itself is then dead).
     fn kill_tree(h: &sys::Inner, pid: u32) -> TerminateResult {
         let kids = descendants(pid);
@@ -305,7 +337,7 @@ impl ProcHandle {
         let start = std::time::Instant::now();
         while !kids.iter().all(|&k| pid_gone(k)) {
             if start.elapsed() >= TREE_GONE_BOUND {
-                return TerminateResult::Failed(259);
+                return TerminateResult::Survivors;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -315,20 +347,15 @@ impl ProcHandle {
     fn kill(h: &sys::Inner, pid: u32) -> TerminateResult {
         match sys::terminate(h, pid, true) {
             Ok(()) => TerminateResult::Done,
-            Err(code) => {
-                classify_terminate_open(Some(code as i32), sys::ACCESS_DENIED, sys::NO_SUCH_PROCESS)
-            }
+            Err(code) => classify_refused_kill(
+                classify_terminate_open(
+                    Some(code as i32),
+                    sys::ACCESS_DENIED,
+                    sys::NO_SUCH_PROCESS,
+                ),
+                || sys::wait(h, pid, Some(Duration::ZERO)) == WaitResult::Exited,
+            ),
         }
-    }
-}
-
-impl crate::graceful::Stoppable for ProcHandle {
-    fn wait_exit(&self, timeout: Duration) -> bool {
-        self.wait_timeout(Some(timeout))
-    }
-
-    fn terminate(&self) -> TerminateResult {
-        self.terminate_group()
     }
 }
 
@@ -381,7 +408,7 @@ pub fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
 #[cfg(windows)]
 mod sys {
     use super::Duration;
-    use super::{classify_wait, IdleResult, WaitResult};
+    use super::{classify_wait, IdleResult, WaitResult, WAIT_TIMEOUT};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
@@ -507,8 +534,8 @@ mod sys {
         // SAFETY: valid handle with SYNCHRONIZE | PROCESS_QUERY_INFORMATION access.
         match unsafe { WaitForInputIdle(h.0, ms) } {
             0 => IdleResult::Idle,
-            258 => IdleResult::TimedOut, // WAIT_TIMEOUT
-            _ => IdleResult::Unknown,    // WAIT_FAILED (no queue, ...)
+            WAIT_TIMEOUT => IdleResult::TimedOut,
+            _ => IdleResult::Unknown, // WAIT_FAILED (no queue, ...)
         }
     }
 
@@ -780,6 +807,10 @@ mod sys {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/process_handle_tests.rs"]
+mod refused_kill_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -893,9 +924,27 @@ mod tests {
     #[test]
     fn tree_of_lists_all_descendants_once() {
         let pairs = [(2, 1), (3, 2), (4, 3), (5, 9), (1, 4)];
-        let mut t = tree_of(1, &pairs);
+        let mut t = tree_of(1, &pairs, |_| None);
         t.sort();
         assert_eq!(t, [2, 3, 4]);
+    }
+
+    /// Pid 100 was reused at time 50: 200, born at 10, belongs to the dead process.
+    #[test]
+    fn tree_of_skips_the_orphans_of_a_recycled_parent_pid() {
+        let pairs = [(200, 100), (201, 200), (300, 100), (301, 300), (302, 300)];
+        let born = |pid| match pid {
+            100 => Some(50),
+            200 => Some(10),
+            201 => Some(60),
+            300 => Some(50),
+            301 => Some(70),
+            302 => Some(20),
+            _ => None,
+        };
+        let mut tree = tree_of(100, &pairs, born);
+        tree.sort();
+        assert_eq!(tree, [300, 301]);
     }
 
     /// A process that has a child and a grandchild (`cmd /c cmd /c ping`, `sh -c "sh -c ..."`).
@@ -923,7 +972,7 @@ mod tests {
         let mut c = spawn_tree();
         let kids = wait_for_tree(c.id());
         let h = ProcHandle::open_spawned(c.id()).unwrap();
-        assert_ne!(h.terminate_group(), TerminateResult::Failed(259));
+        assert_ne!(h.terminate_group(), TerminateResult::Survivors);
         let _ = c.wait();
         assert!(kids.iter().all(|&k| pid_gone(k)), "survivors in {kids:?}");
     }
@@ -945,7 +994,7 @@ mod tests {
         let crate::pidfile::Attach::Attached(h) = crate::pidfile::attach(&path, None) else {
             panic!("not re-attached");
         };
-        assert_ne!(h.terminate_group(), TerminateResult::Failed(259));
+        assert_ne!(h.terminate_group(), TerminateResult::Survivors);
         let _ = c.wait();
         assert!(kids.iter().all(|&k| pid_gone(k)), "survivors in {kids:?}");
         let _ = std::fs::remove_dir_all(&dir);

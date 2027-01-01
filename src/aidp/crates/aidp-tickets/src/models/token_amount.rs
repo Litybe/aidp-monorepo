@@ -1,8 +1,7 @@
+use aidp_util::text::{MILLION, THOUSAND};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-const THOUSAND: f64 = 1_000.0;
-const MILLION: f64 = 1_000_000.0;
 const BILLION: f64 = 1_000_000_000.0;
 
 /// A count of tokens written as a number (`3000000`) or with a suffix (`3M`, `1.5M`, `500k`).
@@ -18,8 +17,8 @@ impl TokenAmount {
             .collect::<String>()
             .to_ascii_lowercase();
         let (digits, factor) = match cleaned.chars().last()? {
-            'k' => (&cleaned[..cleaned.len() - 1], THOUSAND),
-            'm' => (&cleaned[..cleaned.len() - 1], MILLION),
+            'k' => (&cleaned[..cleaned.len() - 1], THOUSAND as f64),
+            'm' => (&cleaned[..cleaned.len() - 1], MILLION as f64),
             'g' => (&cleaned[..cleaned.len() - 1], BILLION),
             _ => (cleaned.as_str(), 1.0),
         };

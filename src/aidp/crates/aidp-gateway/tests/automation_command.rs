@@ -1,16 +1,20 @@
 //! A command automation runs through the process runner port: exit codes, output, env, no templating.
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_gateway::automation_command::install_runner;
+use aidp_core::host_runner::install as install_runner;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 use aidp_gateway::automations::AutomationEngine;
-use aidp_gateway::bus::Bus;
 use aidp_gateway::models::constants::automation_command::{
     exit_code_error, timeout_error, OUTPUT_TAIL_CHARS,
 };
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
-use aidp_gateway::shutdown::Shutdown;
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::wait::holds_within;
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::io::{Cursor, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +30,6 @@ const EXIT_CODE: i32 = 3;
 const EVENT_TYPE: &str = "custom.ping";
 const STATUS_SKIPPED_EVENT: &str = "automation.skipped";
 const LAST_LINE: &str = "line500";
-const WAIT_STEP: Duration = Duration::from_millis(50);
 const WAIT_BOUND: Duration = Duration::from_secs(20);
 const SLEEP_BOUND: Duration = Duration::from_secs(4);
 
@@ -126,17 +129,6 @@ fn engine_with_bus(workspace: &TempWorkspace) -> (Arc<AutomationEngine>, Arc<Bus
 
 fn engine(workspace: &TempWorkspace) -> Arc<AutomationEngine> {
     engine_with_bus(workspace).0
-}
-
-fn wait_until(condition: impl Fn() -> bool) -> bool {
-    let started = Instant::now();
-    while started.elapsed() < WAIT_BOUND {
-        if condition() {
-            return true;
-        }
-        std::thread::sleep(WAIT_STEP);
-    }
-    false
 }
 
 fn command_automation(args: &[&str]) -> Value {
@@ -321,14 +313,14 @@ fn an_event_command_does_not_block_the_bus_and_skips_a_second_run_in_flight() {
     bus.emit(EVENT_TYPE, json!({}));
     bus.emit(EVENT_TYPE, json!({}));
     let started = Instant::now();
-    let skipped = wait_until(|| {
+    let skipped = holds_within(WAIT_BOUND, || {
         bus.recent(1_000, 0)
             .iter()
             .any(|event| event["type"] == STATUS_SKIPPED_EVENT)
     });
     assert!(skipped);
     assert!(started.elapsed() < SLEEP_BOUND, "{:?}", started.elapsed());
-    assert!(wait_until(|| {
+    assert!(holds_within(WAIT_BOUND, || {
         engine
             .list_runs(Some(&automation.id), 10)
             .iter()

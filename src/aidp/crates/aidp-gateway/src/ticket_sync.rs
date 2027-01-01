@@ -4,24 +4,24 @@
 //!
 //! Every `gh` call runs on a background thread, never inside the dispatcher's tick lock.
 
+use crate::models::enums::sync_outcome::SyncOutcome;
+use crate::models::enums::ticket_sync_error::TicketSyncError;
+use crate::models::pass_guard::PassGuard;
+use crate::models::ticket_view::TicketView;
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
-use aidp_tickets::model::Source;
+use aidp_tickets::links;
+use aidp_tickets::model::{Source, Ticket};
+use aidp_tickets::models::constants::github::SOURCE_GITHUB;
 use aidp_tickets::models::github_port::GithubPort;
-use aidp_tickets::store::TicketStore;
-use serde_json::{json, Value};
+use aidp_tickets::store::{or_warn, TicketStore};
+use aidp_util::sync::lock;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-/// The only ticket source that exists.
-pub const SOURCE_GITHUB: &str = "github";
-
-const REFUSED_SOURCE: &str = "unknown ticket source (only `github`)";
-const NO_REPOS: &str =
-    "no GitHub repository configured: set `github.repos` in config.yaml of the state directory";
 
 /// One background pass at a time.
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -45,9 +45,7 @@ const PUSH_BACKOFF_CAP: Duration = Duration::from_secs(3600);
 
 fn watermark_of(store: &TicketStore) -> Option<i64> {
     let vault_root = store.vault_root();
-    let known = PUSH_WATERMARKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    let known = lock(&PUSH_WATERMARKS)
         .as_ref()
         .and_then(|marks| marks.get(vault_root).copied());
     if known.is_some() {
@@ -55,12 +53,7 @@ fn watermark_of(store: &TicketStore) -> Option<i64> {
     }
     let stored = store
         .database()
-        .read(|connection| {
-            Ok(aidp_tickets::state_access::meta_get(
-                connection,
-                META_PUSH_WATERMARK,
-            )?)
-        })
+        .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_PUSH_WATERMARK)?))
         .ok()
         .flatten()
         .and_then(|text| text.parse::<i64>().ok());
@@ -71,9 +64,7 @@ fn watermark_of(store: &TicketStore) -> Option<i64> {
 }
 
 fn remember_watermark(vault_root: &Path, at_ms: i64) {
-    PUSH_WATERMARKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(&PUSH_WATERMARKS)
         .get_or_insert_with(HashMap::new)
         .insert(vault_root.to_path_buf(), at_ms);
 }
@@ -81,7 +72,7 @@ fn remember_watermark(vault_root: &Path, at_ms: i64) {
 fn set_watermark(store: &TicketStore, at_ms: i64) {
     remember_watermark(store.vault_root(), at_ms);
     let stored = store.database().write(|transaction| {
-        Ok(aidp_tickets::state_access::meta_set(
+        Ok(aidp_state::meta::meta_set(
             transaction,
             META_PUSH_WATERMARK,
             &at_ms.to_string(),
@@ -100,7 +91,7 @@ fn backoff_after(failures: u32) -> Duration {
 }
 
 fn record_push_result(vault_root: &Path, succeeded: bool, now: Instant) {
-    let mut backoffs = PUSH_BACKOFFS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut backoffs = lock(&PUSH_BACKOFFS);
     let map = backoffs.get_or_insert_with(HashMap::new);
     if succeeded {
         map.remove(vault_root);
@@ -114,9 +105,7 @@ fn record_push_result(vault_root: &Path, succeeded: bool, now: Instant) {
 }
 
 fn backing_off(vault_root: &Path, now: Instant) -> bool {
-    PUSH_BACKOFFS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(&PUSH_BACKOFFS)
         .as_ref()
         .and_then(|map| map.get(vault_root))
         .is_some_and(|(_, retry_at)| *retry_at > now)
@@ -129,7 +118,7 @@ fn push_wanted(store: &TicketStore, now: Instant) -> bool {
     }
     match watermark_of(store) {
         None => true,
-        Some(mark) => store.latest_update_since(Source::Github, mark).is_some(),
+        Some(mark) => or_warn(store.latest_update_since(Source::Github, mark)).is_some(),
     }
 }
 
@@ -165,13 +154,13 @@ pub fn run(
         .as_deref()
         .is_some_and(|source| !source.eq_ignore_ascii_case(SOURCE_GITHUB))
     {
-        return Err(SyncRefused(REFUSED_SOURCE.to_string()).into());
+        return Err(SyncRefused("unknown ticket source (only `github`)".to_string()).into());
     }
     if aidp_core::offline::is_offline() {
         return Err(SyncRefused(aidp_core::models::constants::offline::REFUSAL.to_string()).into());
     }
     if request.repo.is_none() && store.config().github.repos.is_empty() {
-        return Err(SyncRefused(NO_REPOS.to_string()).into());
+        return Err(SyncRefused("no GitHub repository configured: set `github.repos` in config.yaml of the state directory".to_string()).into());
     }
     let report = github_sync::sync(
         store,
@@ -190,30 +179,25 @@ pub fn handle(store: &TicketStore, request: &SyncRequest) -> anyhow::Result<Valu
     run(store, &GhIssuePort::new(), request)
 }
 
-/// A ticket as the API shows it: its frontmatter, plus `githubNumber` and `url` for a mirror
-/// (`labels`, `milestone`, `route` and `flow` are frontmatter fields already).
-pub fn ticket_view(ticket: &aidp_tickets::model::Ticket) -> Value {
-    let mut value = serde_json::to_value(ticket).unwrap_or(Value::Null);
-    if let Some(object) = value.as_object_mut() {
-        let meta = ticket.github.as_ref();
-        object.insert(
-            "githubNumber".to_string(),
-            meta.map_or(Value::Null, |m| json!(m.number)),
-        );
-        object.insert(
-            "url".to_string(),
-            meta.map_or(Value::Null, |m| json!(m.url)),
-        );
-        object.insert(
-            "phase".to_string(),
-            json!(ticket.autopilot.phase().as_str()),
-        );
-        object.insert("branch".to_string(), json!(ticket.autopilot.branch));
-        object.insert("route".to_string(), json!(ticket.route));
-        object.insert("milestone".to_string(), json!(ticket.milestone));
-        object.insert("labels".to_string(), json!(ticket.labels));
+/// The view of `ticket` from its own fields; [`crate::ticket_links`] and
+/// [`crate::ticket_flow_summary`] add what other tickets and flows say of it.
+pub fn ticket_view(ticket: &Ticket) -> TicketView<'_> {
+    let meta = ticket.github.as_ref();
+    TicketView {
+        ticket,
+        github_number: meta.map(|m| m.number),
+        url: meta.map(|m| m.url.as_str()),
+        phase: ticket.autopilot.phase().as_str(),
+        branch: ticket.autopilot.branch.as_deref(),
+        route_when_none: ticket.route.as_deref(),
+        milestone_when_none: ticket.milestone.as_ref(),
+        parent: links::parent_of(ticket),
+        blocked_by: Vec::new(),
+        links: &ticket.autopilot.links,
+        children: None,
+        detail_purged: false,
+        flow_summary: None,
     }
-    value
 }
 
 /// Called by every dispatcher tick: starts, on a background thread, the periodic pull when it is
@@ -228,48 +212,54 @@ pub fn after_tick(store: &TicketStore) {
         return;
     }
     let pull_due = cfg.sync_minutes > 0 && {
-        let last = LAST_PULL.lock().unwrap_or_else(|e| e.into_inner());
+        let last = lock(&LAST_PULL);
         last.is_none_or(|at| at.elapsed() >= Duration::from_secs(u64::from(cfg.sync_minutes) * 60))
     };
     let push_due = push_wanted(store, Instant::now());
     if !pull_due && !push_due {
         return;
     }
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    let Some(guard) = PassGuard::claim(&RUNNING) else {
         return;
-    }
+    };
     let vault = PathBuf::from(store.vault_root());
     std::thread::spawn(move || {
-        let port = Arc::new(GhIssuePort::new());
-        background_pass(&vault, port.as_ref(), pull_due);
-        RUNNING.store(false, Ordering::SeqCst);
+        let _guard = guard;
+        match background_pass(&vault, &GhIssuePort::new(), pull_due) {
+            Err(error) => tracing::warn!(%error, "ticket sync pass failed"),
+            Ok(SyncOutcome::Pushed { errors, .. }) if !errors.is_empty() => {
+                tracing::warn!(?errors, "ticket labels not written back to GitHub");
+            }
+            Ok(_) => {}
+        }
     });
 }
 
 /// The body of the background thread: the pull when due, then the write-back.
-pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> Value {
+pub fn background_pass(
+    vault_root: &Path,
+    port: &dyn GithubPort,
+    pull: bool,
+) -> Result<SyncOutcome, TicketSyncError> {
     if aidp_core::offline::is_offline() {
-        return json!({ "offline": true });
+        return Ok(SyncOutcome::Offline);
     }
-    let Ok(store) = TicketStore::open(vault_root) else {
-        return json!({ "error": "cannot open the ticket store" });
-    };
+    let store = TicketStore::open(vault_root).map_err(TicketSyncError::Open)?;
     if pull {
         let result = github_sync::sync(&store, port, &SyncOptions::default());
-        *LAST_PULL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        return match result {
-            Ok(report) => json!({ "sync": report }),
-            Err(e) => json!({ "error": format!("{e:#}") }),
-        };
+        *lock(&LAST_PULL) = Some(Instant::now());
+        return result
+            .map(SyncOutcome::Synced)
+            .map_err(TicketSyncError::Sync);
     }
     let since = watermark_of(&store);
-    let latest = store.latest_update_since(Source::Github, since.unwrap_or(-1));
+    let latest = or_warn(store.latest_update_since(Source::Github, since.unwrap_or(-1)));
     let (pushed, errors) = github_sync::push_configured_labels_since(&store, port, since);
     record_push_result(vault_root, errors.is_empty(), Instant::now());
     if errors.is_empty() {
         set_watermark(&store, latest.or(since).unwrap_or_default());
     }
-    json!({ "labelsPushed": pushed, "errors": errors })
+    Ok(SyncOutcome::Pushed { pushed, errors })
 }
 
 #[cfg(test)]

@@ -1,10 +1,9 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::fs;
 
 const CONFIG: &str = include_str!("../fixtures/settings/config.yaml");
 const ROUTING: &str = include_str!("../fixtures/settings/routing.yaml");
-const TEMP_FILE: &str = "config.yaml.settings-tmp";
 
 fn vault_with(config: Option<&str>, routing: Option<&str>) -> TempWorkspace {
     let vault = TempWorkspace::new("settings-vault");
@@ -18,7 +17,7 @@ fn vault_with(config: Option<&str>, routing: Option<&str>) -> TempWorkspace {
 }
 
 fn text_of(vault: &TempWorkspace, name: &str) -> String {
-    fs::read_to_string(todo_file(vault.path(), name)).unwrap()
+    fs::read_to_string(todo_file(vault.path(), name).unwrap()).unwrap()
 }
 
 fn paths_of(outcome: Outcome) -> Vec<String> {
@@ -43,7 +42,7 @@ fn assert_reported(paths: &[String], expected: &[&str]) {
 fn reading_the_budget_of_a_missing_file_gives_the_defaults() {
     let vault = vault_with(None, None);
 
-    let body = read(vault.path(), SettingsSection::Budget).unwrap();
+    let body = read(Some(vault.path()), SettingsSection::Budget).unwrap();
 
     assert_eq!(body["budget"]["per_ticket"]["code"], 3_000_000);
     assert_eq!(body["budget"]["pixellab"]["per_ticket"], 10);
@@ -62,7 +61,7 @@ fn a_budget_put_changes_only_the_given_keys_and_keeps_the_comments() {
         "dispatcher": { "slots": 2, "test_slots": 2, "bug_slots": 2, "stop_at_7d_percent": 85, "night": { "enabled": true } },
     });
 
-    let (reply, changed) = write(vault.path(), SettingsSection::Budget, &body).unwrap();
+    let (reply, changed) = write(Some(vault.path()), SettingsSection::Budget, &body).unwrap();
 
     assert!(changed);
     assert_eq!(reply["reloadRequired"], false);
@@ -79,7 +78,14 @@ fn a_budget_put_changes_only_the_given_keys_and_keeps_the_comments() {
     assert!(text.contains("# tickets in-progress at once"));
     assert!(text.contains("dispatcher_extra_note: kept"));
     assert!(text.contains("    code: 4M"));
-    assert!(!todo_file(vault.path(), TEMP_FILE).exists());
+    let config = todo_file(vault.path(), CONFIG_FILE).unwrap();
+    assert!(fs::read_dir(config.parent().unwrap())
+        .unwrap()
+        .all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
 }
 
 #[test]
@@ -90,7 +96,7 @@ fn a_null_stop_threshold_removes_the_key() {
     );
 
     let (reply, changed) = write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Budget,
         &json!({ "dispatcher": { "stop_at_7d_percent": null } }),
     )
@@ -106,7 +112,7 @@ fn a_put_that_changes_nothing_writes_nothing() {
     let vault = vault_with(Some(CONFIG), None);
 
     let (_, changed) = write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Budget,
         &json!({ "dispatcher": { "slots": 5 }, "budget": { "learn": true, "max_utilization_5h": 0.8 } }),
     )
@@ -121,7 +127,7 @@ fn a_budget_put_without_a_file_starts_from_the_commented_defaults() {
     let vault = vault_with(None, None);
 
     write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Budget,
         &json!({ "dispatcher": { "slots": 1 } }),
     )
@@ -149,7 +155,7 @@ fn every_refused_budget_value_is_reported_with_its_path() {
         "other": 1,
     });
 
-    let paths = paths_of(write(vault.path(), SettingsSection::Budget, &body));
+    let paths = paths_of(write(Some(vault.path()), SettingsSection::Budget, &body));
 
     assert_reported(
         &paths,
@@ -176,7 +182,7 @@ fn a_config_file_that_is_not_yaml_is_a_conflict_not_an_overwrite() {
     let vault = vault_with(Some("dispatcher: [unclosed\n"), None);
 
     let outcome = write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Budget,
         &json!({ "dispatcher": { "slots": 2 } }),
     );
@@ -193,7 +199,7 @@ fn a_flow_style_section_is_rewritten_from_the_parsed_document() {
     let vault = vault_with(Some("budget: { learn: true }\n"), None);
 
     write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Budget,
         &json!({ "budget": { "pixellab": { "min_reserve": 3 } } }),
     )
@@ -207,7 +213,7 @@ fn a_flow_style_section_is_rewritten_from_the_parsed_document() {
 #[test]
 fn routing_round_trips_and_a_put_of_the_same_content_leaves_the_file_alone() {
     let vault = vault_with(None, Some(ROUTING));
-    let current = read(vault.path(), SettingsSection::Routing).unwrap();
+    let current = read(Some(vault.path()), SettingsSection::Routing).unwrap();
 
     assert_eq!(current["rules"].as_array().unwrap().len(), 10);
     assert_eq!(current["rules"][0]["match"]["labels"][0], "pixelart");
@@ -216,10 +222,23 @@ fn routing_round_trips_and_a_put_of_the_same_content_leaves_the_file_alone() {
     assert_eq!(current["repos"]["pixelhood-art"]["flow"], "game-art");
     assert_eq!(current["defaults"]["track"], "standard");
 
-    let (_, changed) = write(vault.path(), SettingsSection::Routing, &current).unwrap();
+    let (_, changed) = write(Some(vault.path()), SettingsSection::Routing, &current).unwrap();
 
     assert!(!changed);
     assert_eq!(text_of(&vault, ROUTING_FILE), ROUTING);
+}
+
+#[test]
+fn a_repo_entry_with_every_field_can_be_read_and_put_back() {
+    let text = "repos:\n  svc: { template: dev, track: bug, flow: game-map, route: map, test_flow: map-test }\n";
+    let vault = vault_with(None, Some(text));
+    let current = read(Some(vault.path()), SettingsSection::Routing).unwrap();
+    assert_eq!(current["repos"]["svc"]["test_flow"], "map-test");
+
+    let (_, changed) = write(Some(vault.path()), SettingsSection::Routing, &current).unwrap();
+
+    assert!(!changed);
+    assert_eq!(text_of(&vault, ROUTING_FILE), text);
 }
 
 #[test]
@@ -230,7 +249,7 @@ fn a_routing_put_replaces_the_given_sections_only() {
         "rules": [ { "match": { "label": "bug" }, "route": "pixelhood-code" } ],
     });
 
-    let (reply, changed) = write(vault.path(), SettingsSection::Routing, &body).unwrap();
+    let (reply, changed) = write(Some(vault.path()), SettingsSection::Routing, &body).unwrap();
 
     assert!(changed);
     assert_eq!(reply["repos"].as_object().unwrap().len(), 1);
@@ -264,7 +283,7 @@ fn every_refused_routing_value_is_reported_with_its_path() {
         "extra": 1,
     });
 
-    let paths = paths_of(write(vault.path(), SettingsSection::Routing, &body));
+    let paths = paths_of(write(Some(vault.path()), SettingsSection::Routing, &body));
 
     assert_reported(
         &paths,
@@ -290,11 +309,31 @@ fn every_refused_routing_value_is_reported_with_its_path() {
 }
 
 #[test]
+fn a_routing_file_with_an_entry_that_does_not_load_is_neither_read_nor_rewritten() {
+    let text = "repos:\n  good: { template: dev }\n  bad: { track: 12 }\n";
+    let vault = vault_with(None, Some(text));
+    let body = json!({ "repos": { "new": { "template": "dev" } } });
+
+    let outcomes = [
+        read(Some(vault.path()), SettingsSection::Routing).map(|_| ()),
+        write(Some(vault.path()), SettingsSection::Routing, &body).map(|_| ()),
+    ];
+
+    for outcome in outcomes {
+        assert!(
+            matches!(&outcome, Err(SettingsFailure::Api(ApiStatus::Conflict, _))),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(text_of(&vault, ROUTING_FILE), text);
+}
+
+#[test]
 fn a_routing_put_creates_the_missing_file() {
     let vault = vault_with(None, None);
 
     write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Routing,
         &json!({ "repos": { "svc": { "template": "dev" } }, "rules": [] }),
     )
@@ -309,7 +348,7 @@ fn a_routing_put_creates_the_missing_file() {
 #[test]
 fn the_model_policy_is_read_replaced_and_dropped() {
     let vault = vault_with(Some(CONFIG), None);
-    let read_back = read(vault.path(), SettingsSection::Models).unwrap();
+    let read_back = read(Some(vault.path()), SettingsSection::Models).unwrap();
     assert_eq!(read_back["models"], json!({}));
     assert_eq!(
         read_back["routes"],
@@ -325,21 +364,24 @@ fn the_model_policy_is_read_replaced_and_dropped() {
         .contains(&json!("verdict")));
 
     let body = json!({ "models": { "code": { "report": "haiku", "review": "sonnet" }, "art": { "review": "opus" } } });
-    let (reply, changed) = write(vault.path(), SettingsSection::Models, &body).unwrap();
+    let (reply, changed) = write(Some(vault.path()), SettingsSection::Models, &body).unwrap();
 
     assert!(changed);
     assert_eq!(reply["models"]["code"]["report"], "low");
-    assert_eq!(load_policy(&todo_file(vault.path(), CONFIG_FILE)).len(), 2);
+    assert_eq!(
+        load_policy(&todo_file(vault.path(), CONFIG_FILE).unwrap()).len(),
+        2
+    );
     let text = text_of(&vault, CONFIG_FILE);
     assert!(text.contains("# aidp ticket dispatcher configuration"));
     assert!(text.contains("dispatcher_extra_note: kept"));
     assert_eq!(config::load(vault.path()).dispatcher.slots, 5);
 
-    let (_, changed_again) = write(vault.path(), SettingsSection::Models, &body).unwrap();
+    let (_, changed_again) = write(Some(vault.path()), SettingsSection::Models, &body).unwrap();
     assert!(!changed_again);
 
     let (cleared, _) = write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::Models,
         &json!({ "models": {} }),
     )
@@ -353,7 +395,7 @@ fn every_refused_model_value_is_reported_with_its_path() {
     let vault = vault_with(Some(CONFIG), None);
     let body = json!({ "models": { "code": { "report": "gpt", "bad stage": "haiku" }, "sound": { "x": "haiku" }, "doc": 3 } });
 
-    let paths = paths_of(write(vault.path(), SettingsSection::Models, &body));
+    let paths = paths_of(write(Some(vault.path()), SettingsSection::Models, &body));
 
     assert_reported(
         &paths,
@@ -365,14 +407,18 @@ fn every_refused_model_value_is_reported_with_its_path() {
         ],
     );
     assert_eq!(
-        paths_of(write(vault.path(), SettingsSection::Models, &json!({}))),
+        paths_of(write(
+            Some(vault.path()),
+            SettingsSection::Models,
+            &json!({})
+        )),
         ["models"]
     );
 }
 
 #[test]
 fn a_missing_vault_is_a_configuration_error() {
-    let outcome = write(Path::new(""), SettingsSection::Budget, &json!({}));
+    let outcome = write(None, SettingsSection::Budget, &json!({}));
 
     assert!(matches!(
         outcome,
@@ -405,7 +451,7 @@ fn only_the_four_sections_are_routed() {
 fn a_system_get_on_a_fresh_vault_gives_the_defaults_twice() {
     let vault = vault_with(None, None);
 
-    let body = read(vault.path(), SettingsSection::System).unwrap();
+    let body = read(Some(vault.path()), SettingsSection::System).unwrap();
 
     let defaults = serde_json::to_value(SystemSettings::default()).unwrap();
     assert_eq!(body["system"], defaults);
@@ -415,13 +461,13 @@ fn a_system_get_on_a_fresh_vault_gives_the_defaults_twice() {
 #[test]
 fn a_system_put_merges_two_sections_and_keeps_the_rest_of_the_file() {
     let vault = vault_with(Some(CONFIG), None);
-    let budget_before = read(vault.path(), SettingsSection::Budget).unwrap();
+    let budget_before = read(Some(vault.path()), SettingsSection::Budget).unwrap();
     let body = json!({ "system": {
         "network": { "connect_timeout_seconds": 7 },
         "memory": { "source_weights": { "code": 0.25 } },
     }});
 
-    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+    let (reply, changed) = write(Some(vault.path()), SettingsSection::System, &body).unwrap();
 
     assert!(changed);
     assert_eq!(reply["system"]["network"]["connect_timeout_seconds"], 7);
@@ -434,11 +480,11 @@ fn a_system_put_merges_two_sections_and_keeps_the_rest_of_the_file() {
         defaults["memory"]["source_weights"]["doc"]
     );
     assert_eq!(
-        read(vault.path(), SettingsSection::System).unwrap()["system"],
+        read(Some(vault.path()), SettingsSection::System).unwrap()["system"],
         reply["system"]
     );
     assert_eq!(
-        read(vault.path(), SettingsSection::Budget).unwrap(),
+        read(Some(vault.path()), SettingsSection::Budget).unwrap(),
         budget_before
     );
     assert_eq!(
@@ -455,7 +501,7 @@ fn a_system_put_with_an_unknown_field_is_refused_and_writes_nothing() {
     let before = text_of(&vault, CONFIG_FILE);
     let body = json!({ "system": { "network": { "nope": 1 }, "bogus": {} } });
 
-    let paths = paths_of(write(vault.path(), SettingsSection::System, &body));
+    let paths = paths_of(write(Some(vault.path()), SettingsSection::System, &body));
 
     assert_reported(&paths, &["network.nope", "bogus"]);
     assert_eq!(text_of(&vault, CONFIG_FILE), before);
@@ -467,7 +513,7 @@ fn a_system_put_with_a_wrong_type_is_refused() {
     let body = json!({ "system": { "network": { "connect_timeout_seconds": "slow" } } });
 
     assert_eq!(
-        paths_of(write(vault.path(), SettingsSection::System, &body)),
+        paths_of(write(Some(vault.path()), SettingsSection::System, &body)),
         ["system"]
     );
 }
@@ -476,7 +522,7 @@ fn refused_system_put(system: Value, expected: &[(&str, &str)]) {
     let vault = vault_with(Some(CONFIG), None);
     let before = text_of(&vault, CONFIG_FILE);
     let outcome = write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::System,
         &json!({ "system": system }),
     );
@@ -509,13 +555,13 @@ fn a_changed_programs_value_is_read_only() {
 #[test]
 fn an_unchanged_programs_object_is_accepted() {
     let vault = vault_with(Some(CONFIG), None);
-    let current = read(vault.path(), SettingsSection::System).unwrap();
+    let current = read(Some(vault.path()), SettingsSection::System).unwrap();
     let body = json!({ "system": {
         "programs": current["system"]["programs"],
         "network": { "connect_timeout_seconds": 5 },
     }});
 
-    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+    let (reply, changed) = write(Some(vault.path()), SettingsSection::System, &body).unwrap();
 
     assert!(changed);
     assert_eq!(reply["system"]["programs"], current["system"]["programs"]);
@@ -613,7 +659,7 @@ fn a_value_below_its_minimum_is_refused() {
 fn the_retention_days_accept_zero_and_refuse_the_excess() {
     let vault = vault_with(Some(CONFIG), None);
     let (body, _) = write(
-        vault.path(),
+        Some(vault.path()),
         SettingsSection::System,
         &json!({ "system": { "gateway": { "detail_retention_days": 0 } } }),
     )
@@ -656,14 +702,14 @@ fn a_system_get_reports_the_effective_values_and_the_unknown_keys() {
         None,
     );
 
-    let body = read(vault.path(), SettingsSection::System).unwrap();
+    let body = read(Some(vault.path()), SettingsSection::System).unwrap();
 
     assert_eq!(body["system"]["gateway"]["max_live_sessions"], 1);
     assert_eq!(body["system"]["memory"]["max_file_bytes"], 65536);
     assert_eq!(body["unknown"], json!(["gateway.max_live_sesions"]));
     let clean = vault_with(None, None);
     assert_eq!(
-        read(clean.path(), SettingsSection::System).unwrap()["unknown"],
+        read(Some(clean.path()), SettingsSection::System).unwrap()["unknown"],
         json!([])
     );
 }
@@ -673,7 +719,7 @@ fn a_system_get_reports_the_effective_values_and_the_unknown_keys() {
 fn the_limits_object_matches_the_accessor_bounds() {
     let vault = vault_with(Some(CONFIG), None);
 
-    let body = read(vault.path(), SettingsSection::System).unwrap();
+    let body = read(Some(vault.path()), SettingsSection::System).unwrap();
 
     assert_eq!(
         body["limits"]["gateway"]["action_timeout_seconds"],
@@ -710,11 +756,29 @@ fn an_embedding_model_change_requires_a_reload() {
     let vault = vault_with(Some(CONFIG), None);
     let body = json!({ "system": { "agents": { "embedding_model": "other-model" } } });
 
-    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+    let (reply, changed) = write(Some(vault.path()), SettingsSection::System, &body).unwrap();
 
     assert!(changed);
     assert_eq!(reply["reloadRequired"], true);
     let body = json!({ "system": { "agents": { "distill_model": "opus" } } });
-    let (reply, _) = write(vault.path(), SettingsSection::System, &body).unwrap();
+    let (reply, _) = write(Some(vault.path()), SettingsSection::System, &body).unwrap();
     assert_eq!(reply["reloadRequired"], false);
+}
+
+#[test]
+fn a_state_database_without_a_directory_fails_instead_of_reading_the_working_directory() {
+    let vault = TempWorkspace::new("settings-no-directory");
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
+    aidp_state::vault_binding::bind_vault(vault.path(), std::sync::Arc::new(database));
+
+    let outcome = read(Some(vault.path()), SettingsSection::Budget);
+
+    aidp_state::vault_binding::unbind_vault(vault.path());
+    match outcome {
+        Err(SettingsFailure::Api(ApiStatus::Internal, message)) => assert_eq!(
+            message,
+            "this state database has no directory for config files"
+        ),
+        other => panic!("expected an internal failure, got {other:?}"),
+    }
 }

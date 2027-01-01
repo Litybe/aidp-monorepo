@@ -15,10 +15,11 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 serde.workspace = true
-ts-rs = { version = "12", optional = true }
+serde_json.workspace = true
+sha2.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde_json.workspace = true
 aidp-testkit.workspace = true
 aidp-api-types = { path = ".", features = ["ts"] }
 

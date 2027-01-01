@@ -47,14 +47,15 @@ fn run_plan(candidates: &[Ticket]) -> DispatchPlan {
         slots: SLOTS,
         ..Default::default()
     };
-    plan_with_blockers(
+    plan(&PlanInputs {
         candidates,
-        &[],
-        &Verdict::unconstrained(),
-        &catalog(),
-        &cfg,
-        &HashMap::new(),
-    )
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: None,
+        lanes: None,
+    })
 }
 
 /// An open blocker skips the ticket, which stays to-do.
@@ -71,7 +72,7 @@ fn open_blocker_skips_with_waiting_on_and_ticket_stays_todo() {
         result.skipped,
         vec![(
             BLOCKED_KEY.to_string(),
-            SkipReason::WaitingOn(vec![BLOCKER_KEY.to_string()])
+            PlanSkipReason::WaitingOn(vec![BLOCKER_KEY.to_string()])
         )]
     );
     assert_eq!(result.skipped[0].1.as_str(), "waiting-on:GH-1");
@@ -150,18 +151,19 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
         launch: DispatcherLaunch::Flow,
         ..Default::default()
     };
-    let result = plan_with_blockers(
-        &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
-        &[],
-        &Verdict::unconstrained(),
-        &catalog(),
-        &cfg,
-        &HashMap::new(),
-    );
+    let result = plan(&PlanInputs {
+        candidates: &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: None,
+        lanes: None,
+    });
     assert!(result.launches.is_empty());
     assert_eq!(
         result.skipped,
-        vec![(BLOCKED_KEY.to_string(), SkipReason::NoFlow)]
+        vec![(BLOCKED_KEY.to_string(), PlanSkipReason::NoFlow)]
     );
     assert_eq!(result.skipped[0].1.as_str(), SKIP_NO_FLOW);
 }
@@ -169,7 +171,7 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
 /// The waiting-on wire form joins the blocker keys with commas.
 #[test]
 fn waiting_on_wire_form_joins_keys_with_commas() {
-    let reason = SkipReason::WaitingOn(vec!["A".to_string(), "B".to_string()]);
+    let reason = PlanSkipReason::WaitingOn(vec!["A".to_string(), "B".to_string()]);
     assert_eq!(reason.as_str(), "waiting-on:A,B");
 }
 
@@ -197,21 +199,21 @@ fn run_local(blockers: &[&str], statuses: &[(&str, Status)]) -> DispatchPlan {
         slots: SLOTS,
         ..Default::default()
     };
-    plan_with_lanes(
-        &[local_ticket(blockers)],
-        &[],
-        &Verdict::unconstrained(),
-        &catalog(),
-        &cfg,
-        &HashMap::new(),
-        &LaneLoad {
+    plan(&PlanInputs {
+        candidates: &[local_ticket(blockers)],
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             statuses: statuses
                 .iter()
                 .map(|(key, status)| (key.to_string(), *status))
                 .collect(),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 /// A local blocker that is not done holds the ticket back.
@@ -235,4 +237,41 @@ fn local_blocker_done_or_cancelled_launches() {
 #[test]
 fn unknown_local_blocker_is_ignored() {
     assert_eq!(run_local(&[LOCAL_BLOCKER], &[]).launches.len(), 1);
+}
+
+/// Launches of the same pass count against the worktree cap.
+#[test]
+fn launches_of_one_pass_fill_the_worktree_cap() {
+    let cfg = DispatcherConfig {
+        slots: SLOTS,
+        max_worktrees_per_project: 3,
+        ..Default::default()
+    };
+    let candidates: Vec<Ticket> = ["GH-1", "GH-2", "GH-3"]
+        .iter()
+        .map(|key| {
+            let mut routed = blocked_ticket(key, Vec::new(), false);
+            routed.flow = Some("game-code".to_string());
+            routed
+        })
+        .collect();
+    let service = candidates[0].service.clone();
+    let holders = HashMap::from([(service, vec!["GH-8".to_string(), "GH-9".to_string()])]);
+    let result = plan(&PlanInputs {
+        candidates: &candidates,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &catalog(),
+        cfg: &cfg,
+        worktree_holders: Some(&holders),
+        lanes: None,
+    });
+    assert_eq!(result.launches.len(), 1);
+    let full = PlanSkipReason::WorktreeCap(vec![
+        "GH-8".to_string(),
+        "GH-9".to_string(),
+        result.launches[0].key.clone(),
+    ]);
+    assert_eq!(result.skipped.len(), 2);
+    assert!(result.skipped.iter().all(|(_, reason)| *reason == full));
 }

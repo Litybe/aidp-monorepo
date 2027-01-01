@@ -5,28 +5,18 @@ use crate::client::{
     delete, dispatcher_tick, get, post, put, render_view, resolve_project, start_body,
     with_template_engine, StartBodyArgs,
 };
-use crate::models::enums::engine::Engine;
-use crate::models::WorkspaceRequest;
-use crate::routes::{
+use crate::models::gateway_http_error::GatewayHttpError;
+use crate::models::text_view::TextView;
+use aidp_gateway_base::models::constants::http_status::STATUS_NOT_FOUND;
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::workspace_request::WorkspaceRequest;
+use aidp_gateway_base::routes::{
     AUTOMATIONS, AUTOMATION_RUNS, DISPATCHER, DISPATCHER_PAUSE, DISPATCHER_RESUME, EVENTS_RECENT,
     GATEWAY_SHUTDOWN, GATEWAY_STATUS, PRESETS, PROJECTS, PROJECTS_IMPORT, QUEUE, SESSIONS,
 };
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-/// Which human-readable rendering applies to a reply's JSON value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextView {
-    Status,
-    Sessions,
-    Automations,
-    Presets,
-    Queue,
-    Dispatcher,
-    StartedSession,
-    Raw,
-}
 
 /// A daemon answer plus the view its `text` format uses.
 #[derive(Debug)]
@@ -57,7 +47,7 @@ pub struct StartParams {
     pub template: Option<String>,
     pub engine: Option<Engine>,
     pub target: Option<String>,
-    pub inputs: Vec<String>,
+    pub inputs: serde_json::Map<String, Value>,
     pub prompt: Option<String>,
     pub permission_mode: Option<String>,
     pub model: Option<String>,
@@ -96,20 +86,6 @@ pub fn sessions(url: &Option<String>, status: Option<&str>, limit: usize) -> Res
     Ok(Reply::new(get(url, &path)?, TextView::Sessions))
 }
 
-/// Parses repeated `key=value` pipeline inputs, trimming both sides.
-fn parse_inputs(inputs: Vec<String>) -> Result<serde_json::Map<String, Value>> {
-    let mut map = serde_json::Map::new();
-    for pair in inputs {
-        match pair.split_once('=') {
-            Some((key, value)) => {
-                map.insert(key.trim().to_string(), json!(value.trim()));
-            }
-            None => bail!("--input expects key=value, got {pair:?}"),
-        }
-    }
-    Ok(map)
-}
-
 pub fn start(url: &Option<String>, params: StartParams) -> Result<Reply> {
     if params.template.is_none() && params.prompt.is_none() {
         bail!("give --template <id> (pipeline) or --prompt <text>");
@@ -120,7 +96,7 @@ pub fn start(url: &Option<String>, params: StartParams) -> Result<Reply> {
         pid,
         template: params.template,
         target: params.target,
-        inputs_map: parse_inputs(params.inputs)?,
+        inputs_map: params.inputs,
         prompt: params.prompt,
         permission_mode: params.permission_mode,
         model: params.model,
@@ -167,8 +143,16 @@ pub fn automations_list(url: &Option<String>) -> Result<Reply> {
 pub fn automations_add(url: &Option<String>, file: &Path) -> Result<Reply> {
     let body = read_json_file(file)?;
     let reply = match body["id"].as_str().filter(|id| !id.is_empty()) {
-        Some(id) => put(url, &format!("{AUTOMATIONS}/{id}"), body.clone())
-            .or_else(|_| post(url, AUTOMATIONS, body.clone()))?,
+        Some(id) => match put(url, &format!("{AUTOMATIONS}/{id}"), body.clone()) {
+            Err(error)
+                if error
+                    .downcast_ref::<GatewayHttpError>()
+                    .is_some_and(|http| http.status == STATUS_NOT_FOUND) =>
+            {
+                post(url, AUTOMATIONS, body.clone())?
+            }
+            updated => updated?,
+        },
         None => post(url, AUTOMATIONS, body)?,
     };
     Ok(Reply::raw(reply))
@@ -276,10 +260,12 @@ pub fn dispatcher_status(url: &Option<String>) -> Result<Reply> {
 }
 
 pub fn dispatcher_pause(url: &Option<String>) -> Result<Reply> {
-    let body = serde_json::to_value(crate::models::DispatcherPauseRequest {
-        paused: true,
-        actor: None,
-    })?;
+    let body = serde_json::to_value(
+        crate::models::dispatcher_pause_request::DispatcherPauseRequest {
+            paused: true,
+            actor: None,
+        },
+    )?;
     Ok(Reply::raw(post(url, DISPATCHER_PAUSE, body)?))
 }
 

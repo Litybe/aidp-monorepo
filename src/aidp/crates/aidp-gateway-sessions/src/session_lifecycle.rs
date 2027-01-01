@@ -1,6 +1,7 @@
 //! The lifecycle side of the session manager: persistence, state transitions, finish and end hooks.
 
 use super::*;
+use crate::models::session_summary::SessionSummary;
 
 struct IdLockGuard<'a> {
     id_locks: &'a Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -24,29 +25,18 @@ impl SessionManager {
         }
     }
 
-    pub(super) fn save_unless_unchanged(
-        &self,
-        rec: &SessionRecord,
-        before: Option<String>,
-    ) -> bool {
-        let changed = before.is_none() || serde_json::to_string(rec).ok() != before;
-        if changed {
-            self.save(rec);
-        }
-        changed
-    }
-
     /// Mutate a record, then persist it unless the closure left it unchanged, serialized per session id.
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut SessionRecord) -> R) -> Option<R> {
         self.with_id_lock(id, || {
             let orig = lock(&self.index).get(id).cloned();
-            let mut rec = match &orig {
-                Some(orig) => SessionRecord::clone(orig),
-                None => crate::session_db::get(&self.database, id)?,
+            let stored = match &orig {
+                Some(orig) => Arc::clone(orig),
+                None => Arc::new(crate::session_db::get(&self.database, id)?),
             };
-            let before = serde_json::to_string(&rec).ok();
+            let mut rec = SessionRecord::clone(&stored);
             let result = f(&mut rec);
-            if self.save_unless_unchanged(&rec, before) {
+            if rec != *stored {
+                self.save(&rec);
                 if let Some(orig) = &orig {
                     self.store_cached(id, rec, orig);
                 }
@@ -210,6 +200,7 @@ impl SessionManager {
             _ => {}
         }
         let rec = self.snapshot(id);
+        let relaunching = self.is_relaunching(id);
         self.release_live(id);
         if let Some(rec) = rec {
             self.record_outcome(&rec, quota_error);
@@ -219,6 +210,9 @@ impl SessionManager {
             d["turns"] = json!(rec.turns);
             d["lastText"] = json!(rec.last_text);
             d["usage"] = json!(rec.usage);
+            if relaunching {
+                d[SESSION_RELAUNCHING_KEY] = json!(true);
+            }
             self.bus.emit(EVENT_SESSION_ENDED, d);
             self.run_end_hook(&rec);
             self.dequeue_next(&workspace_key_of(&rec), &rec.project_id);
@@ -259,28 +253,25 @@ impl SessionManager {
     }
 
     pub(super) fn summary(rec: &SessionRecord) -> Value {
-        let mut summary = json!({
-            "sessionId": rec.id,
-            "projectId": rec.project_id,
-            "projectName": rec.project_name,
-            "engine": rec.engine,
-            "templateId": rec.template_id,
-            "target": rec.target,
-            "status": rec.status,
-            "origin": rec.origin,
-            "automationId": rec.automation_id,
-            "automationRunId": rec.automation_run_id,
-            "title": rec.title,
-            "kind": rec.kind(),
-            "pinned": rec.pinned,
-            "archived": rec.archived,
-            "unread": rec.unread,
-            "context": rec.context,
-            "tasks": rec.tasks,
-        });
-        if rec.resumed {
-            summary[FIELD_RESUMED] = json!(true);
-        }
-        summary
+        json!(SessionSummary {
+            archived: rec.archived,
+            automation_id: rec.automation_id.as_deref(),
+            automation_run_id: rec.automation_run_id.as_deref(),
+            context: rec.context.as_ref(),
+            engine: &rec.engine,
+            kind: rec.kind(),
+            origin: &rec.origin,
+            pinned: rec.pinned,
+            project_id: &rec.project_id,
+            project_name: &rec.project_name,
+            resumed: rec.resumed,
+            session_id: &rec.id,
+            status: rec.status,
+            target: rec.target.as_deref(),
+            tasks: &rec.tasks,
+            template_id: rec.template_id.as_deref(),
+            title: rec.title.as_deref(),
+            unread: rec.unread,
+        })
     }
 }

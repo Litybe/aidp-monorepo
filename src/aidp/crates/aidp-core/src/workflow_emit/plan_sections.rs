@@ -1,5 +1,6 @@
 use super::js_str;
-use crate::pipeline::Pipeline;
+use crate::models::constants::skills::SKILL_CALL_PREFIX;
+use crate::models::pipeline::Pipeline;
 use crate::plan;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +13,7 @@ pub(super) fn claimed_kinds(pipe: &Pipeline) -> Option<BTreeSet<String>> {
         if pt.kinds.is_empty() {
             return None;
         }
-        set.extend(pt.kinds.iter().cloned());
+        set.extend(pt.kinds.iter().map(ToString::to_string));
     }
     Some(set)
 }
@@ -44,7 +45,7 @@ pub(super) fn restrict_skills_for_kind<'a>(
 /// entry or a mandatory `- Skill("name")` call.
 pub(super) fn extract_skill_name(line: &str) -> Option<&str> {
     let t = line.trim_start();
-    if let Some(rest) = t.strip_prefix("- Skill(\"") {
+    if let Some(rest) = t.strip_prefix(SKILL_CALL_PREFIX) {
         let end = rest.find('"')?;
         return Some(&rest[..end]);
     }
@@ -67,7 +68,7 @@ pub(super) fn filtered_base(base: &str, keep: &BTreeSet<&str>, all: &BTreeSet<&s
 pub(super) fn task_label(stage: &str, t: &plan::Task) -> String {
     let mut title = t.title.trim().to_string();
     if title.chars().count() > 48 {
-        title = title.chars().take(45).collect::<String>() + "…";
+        title = aidp_util::text::ellipsize(&title, 45, "…");
     }
     js_str(&format!("{stage} · {} {title}", t.id))
 }

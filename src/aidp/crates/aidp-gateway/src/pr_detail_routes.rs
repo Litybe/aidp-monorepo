@@ -1,19 +1,16 @@
 //! Pull-request page routes: reads, comment and review writes, drafts and viewed marks.
 //! Every write re-reads the PR state, writes through `pr_writes`, then refreshes caches and the bus.
 
-use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
-use crate::models::constants::pr_detail_events::{
-    PR_COMMENT_CREATED, PR_COMMENT_DELETED, PR_COMMENT_UPDATED, PR_REVIEW_SUBMITTED,
-};
-use crate::models::enums::pr_refusal_reason::PrRefusalReason;
-use crate::models::enums::ApiStatus;
+use crate::models::constants::pr_detail_events::PR_COMMENT_CREATED;
 use crate::models::file_blob::FileBlob;
+use crate::models::line_target::LineTarget;
 use crate::models::pr_comment_event::PrCommentEvent;
 use crate::models::pr_comment_request::PrCommentRequest;
 use crate::models::pr_detail_context::PrDetailContext;
 use crate::models::pr_detail_query::PrDetailQuery;
 use crate::models::pr_drafts_request::PrDraftsRequest;
 use crate::models::pr_file_diff_response::PrFileDiffResponse;
+use crate::models::pr_file_index::PrFileIndex;
 use crate::models::pr_file_view::PrFileView;
 use crate::models::pr_files_response::PrFilesResponse;
 use crate::models::pr_review_comment_request::PrReviewCommentRequest;
@@ -22,62 +19,44 @@ use crate::models::pr_review_submitted_event::PrReviewSubmittedEvent;
 use crate::models::pr_viewed_request::PrViewedRequest;
 use crate::models::pr_write_state::PrWriteState;
 use crate::models::viewed_file_state::ViewedFileState;
-use crate::models::ApiError;
-use crate::prs::{handle_status, PrRouteError};
 use aidp_api_types::{DiffFile, StructuredDiff};
-use aidp_core::models::enums::diff_side::DiffSide;
+use aidp_gateway_base::models::constants::http_api::PATH_REQUIRED_MESSAGE;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::enums::pr_refusal_reason::PrRefusalReason;
+use aidp_gateway_flows::prs::{handle_status, PrRouteError};
+use aidp_gateway_sessions::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
+use aidp_integrations::models::constants::review_post::{
+    FILES_PER_PAGE, FIRST_PAGE, MAX_FILE_PAGES,
+};
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::pr_file::PrFile;
 use aidp_integrations::models::review_draft::ReviewDraft;
+use aidp_integrations::pr::wire_name;
 use aidp_integrations::pr_detail::{line_in_diff, pr_detail, pr_file_diff, pr_files};
-use aidp_integrations::{pr_writes, IntegrationError};
+use aidp_integrations::pr_writes;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::HashSet;
 
-const FIRST_PAGE: u32 = 1;
-const FILES_PER_PAGE: u32 = 100;
-const MAX_FILE_PAGES: u32 = 30;
 const MAX_FILE_DIFF_FALLBACKS: usize = 10;
-const NO_HEAD_MESSAGE: &str = "pull request status carries no head sha";
-const NOT_YOUR_COMMENT_MESSAGE: &str = "only the author of a comment can change it";
-const OWN_PR_MESSAGE: &str = "cannot approve or request changes on your own pull request";
-const LINE_OUTSIDE_DIFF_MESSAGE: &str = "the line is outside the diff of the file";
-const FILE_NOT_IN_DIFF_MESSAGE: &str = "the file is not part of the pull request diff";
-const EMPTY_BODY_MESSAGE: &str = "the comment body is empty";
-const EMPTY_REVIEW_MESSAGE: &str = "a comment review needs a summary or at least one draft";
-const NO_BLOB_MESSAGE: &str = "the file has no blob sha to mark";
 const BAD_COMMENT_ID_MESSAGE: &str = "comment id must be numeric";
-const PATH_REQUIRED_MESSAGE: &str = "path is required";
-
-fn refuse(status: ApiStatus, message: &str, reason: Option<PrRefusalReason>) -> PrRouteError {
-    PrRouteError {
-        error: ApiError {
-            status,
-            message: message.to_string(),
-        },
-        reason,
-    }
-}
-
-fn integration(error: IntegrationError) -> PrRouteError {
-    PrRouteError::from(error)
-}
 
 fn to_value(payload: impl Serialize) -> Result<Value, PrRouteError> {
-    serde_json::to_value(payload)
-        .map_err(|error| integration(IntegrationError::upstream(error.to_string())))
+    serde_json::to_value(payload).map_err(PrRouteError::from)
 }
 
 /// Parses a comment id from a route segment; anything but digits is a 400.
 pub fn parse_comment_id(raw: &str) -> Result<u64, PrRouteError> {
     if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(refuse(ApiStatus::BadRequest, BAD_COMMENT_ID_MESSAGE, None));
+        return Err(PrRouteError::refused(
+            ApiStatus::BadRequest,
+            BAD_COMMENT_ID_MESSAGE,
+        ));
     }
     raw.parse()
-        .map_err(|_| refuse(ApiStatus::BadRequest, BAD_COMMENT_ID_MESSAGE, None))
+        .map_err(|_| PrRouteError::refused(ApiStatus::BadRequest, BAD_COMMENT_ID_MESSAGE))
 }
 
 fn read_state(
@@ -86,8 +65,12 @@ fn read_state(
     number: u64,
 ) -> Result<PrWriteState, PrRouteError> {
     let status = handle_status(ctx.cache, repo, number, true)?;
-    PrWriteState::from_status(&status)
-        .ok_or_else(|| refuse(ApiStatus::Upstream, NO_HEAD_MESSAGE, None))
+    PrWriteState::from_status(&status).ok_or_else(|| {
+        PrRouteError::refused(
+            ApiStatus::Upstream,
+            "pull request status carries no head sha",
+        )
+    })
 }
 
 fn finish(
@@ -104,54 +87,57 @@ fn finish(
     to_value(response)
 }
 
-fn find_file(
+fn find_file<'i>(
     ctx: &PrDetailContext<'_>,
     repo: &str,
     number: u64,
     path: &str,
-) -> Result<PrFile, PrRouteError> {
-    for page in FIRST_PAGE..=MAX_FILE_PAGES {
+    index: &'i mut PrFileIndex,
+) -> Result<&'i PrFile, PrRouteError> {
+    while !index.files.contains_key(path)
+        && !index.complete
+        && FIRST_PAGE + index.pages_read <= MAX_FILE_PAGES
+    {
+        let page = FIRST_PAGE + index.pages_read;
         let listed =
-            pr_files(ctx.runner, repo, number, page, FILES_PER_PAGE).map_err(integration)?;
-        if let Some(file) = listed.files.into_iter().find(|file| file.filename == path) {
-            return Ok(file);
-        }
-        if !listed.has_more {
-            break;
+            pr_files(ctx.runner, repo, number, page, FILES_PER_PAGE).map_err(PrRouteError::from)?;
+        index.pages_read += 1;
+        index.complete = !listed.has_more;
+        for file in listed.files {
+            index.files.entry(file.filename.clone()).or_insert(file);
         }
     }
-    Err(refuse(
-        ApiStatus::BadRequest,
-        FILE_NOT_IN_DIFF_MESSAGE,
-        None,
-    ))
+    index.files.get(path).ok_or_else(|| {
+        PrRouteError::refused(
+            ApiStatus::BadRequest,
+            "the file is not part of the pull request diff",
+        )
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_in_diff(
     ctx: &PrDetailContext<'_>,
     repo: &str,
     number: u64,
-    path: &str,
-    line: u32,
-    side: DiffSide,
-    start_line: Option<u32>,
-    found: &mut HashMap<String, PrFile>,
+    target: &LineTarget<'_>,
+    index: &mut PrFileIndex,
 ) -> Result<(), PrRouteError> {
-    if !found.contains_key(path) {
-        found.insert(path.to_string(), find_file(ctx, repo, number, path)?);
-    }
-    let patch = match found[path].patch.clone() {
+    let LineTarget {
+        path,
+        line,
+        side,
+        start_line,
+    } = *target;
+    let patch = match find_file(ctx, repo, number, path, index)?.patch.clone() {
         Some(patch) => patch,
-        None => pr_file_diff(ctx.runner, repo, number, path).map_err(integration)?,
+        None => pr_file_diff(ctx.runner, repo, number, path).map_err(PrRouteError::from)?,
     };
     if line_in_diff(&patch, u64::from(line), side, start_line.map(u64::from)) {
         Ok(())
     } else {
-        Err(refuse(
+        Err(PrRouteError::refused(
             ApiStatus::BadRequest,
-            LINE_OUTSIDE_DIFF_MESSAGE,
-            None,
+            "the line is outside the diff of the file",
         ))
     }
 }
@@ -161,10 +147,15 @@ fn ensure_draft_in_diff(
     repo: &str,
     number: u64,
     draft: &ReviewDraft,
-    found: &mut HashMap<String, PrFile>,
+    index: &mut PrFileIndex,
 ) -> Result<(), PrRouteError> {
-    let (path, line, side) = (&draft.path, draft.line, draft.side);
-    ensure_in_diff(ctx, repo, number, path, line, side, draft.start_line, found)
+    let target = LineTarget {
+        path: &draft.path,
+        line: draft.line,
+        side: draft.side,
+        start_line: draft.start_line,
+    };
+    ensure_in_diff(ctx, repo, number, &target, index)
 }
 
 fn ensure_own_comment(
@@ -174,16 +165,23 @@ fn ensure_own_comment(
     kind: CommentKind,
     id: u64,
 ) -> Result<(), PrRouteError> {
-    let author = pr_writes::comment_author(ctx.runner, repo, kind, id).map_err(integration)?;
+    let author =
+        pr_writes::comment_author(ctx.runner, repo, kind, id).map_err(PrRouteError::from)?;
     match &state.viewer {
         Some(viewer) if viewer.eq_ignore_ascii_case(&author) => Ok(()),
-        _ => Err(refuse(ApiStatus::Forbidden, NOT_YOUR_COMMENT_MESSAGE, None)),
+        _ => Err(PrRouteError::refused(
+            ApiStatus::Forbidden,
+            "only the author of a comment can change it",
+        )),
     }
 }
 
 fn ensure_body(body: &str) -> Result<(), PrRouteError> {
     if body.trim().is_empty() {
-        return Err(refuse(ApiStatus::BadRequest, EMPTY_BODY_MESSAGE, None));
+        return Err(PrRouteError::refused(
+            ApiStatus::BadRequest,
+            "the comment body is empty",
+        ));
     }
     Ok(())
 }
@@ -193,8 +191,34 @@ pub fn handle_detail(
     ctx: &PrDetailContext<'_>,
     query: &PrDetailQuery,
 ) -> Result<Value, PrRouteError> {
-    let detail = pr_detail(ctx.runner, &query.repo, query.number).map_err(integration)?;
+    let detail = pr_detail(ctx.runner, &query.repo, query.number, ctx.bot_authors)
+        .map_err(PrRouteError::from)?;
     to_value(detail)
+}
+
+/// The paths of `files` marked viewed at their current blob, and those changed since the last review.
+fn files_with_viewed_state(
+    ctx: &PrDetailContext<'_>,
+    repo: &str,
+    number: u64,
+    files: &[PrFile],
+) -> (HashSet<String>, Vec<String>) {
+    let now: Vec<FileBlob> = files
+        .iter()
+        .filter_map(|file| {
+            file.sha.as_ref().map(|sha| FileBlob {
+                path: file.filename.clone(),
+                sha: sha.clone(),
+            })
+        })
+        .collect();
+    let (states, since_last_review) = ctx.viewed.state_and_changes(repo, number, &now);
+    let viewed = states
+        .into_iter()
+        .filter(|state| state.viewed)
+        .map(|state| state.path)
+        .collect();
+    (viewed, since_last_review)
 }
 
 /// Reads one page of the PR's files.
@@ -204,27 +228,14 @@ pub fn handle_files(
 ) -> Result<Value, PrRouteError> {
     let page = query.page.unwrap_or(FIRST_PAGE);
     let listed = pr_files(ctx.runner, &query.repo, query.number, page, FILES_PER_PAGE)
-        .map_err(integration)?;
-    let now: Vec<FileBlob> = listed
-        .files
-        .iter()
-        .filter_map(|file| {
-            file.sha.as_ref().map(|sha| FileBlob {
-                path: file.filename.clone(),
-                sha: sha.clone(),
-            })
-        })
-        .collect();
-    let (states, since_last_review) = ctx
-        .viewed
-        .state_and_changes(&query.repo, query.number, &now);
+        .map_err(PrRouteError::from)?;
+    let (viewed_paths, since_last_review) =
+        files_with_viewed_state(ctx, &query.repo, query.number, &listed.files);
     let files = listed
         .files
         .into_iter()
         .map(|file| {
-            let viewed = states
-                .iter()
-                .any(|state| state.viewed && state.path == file.filename);
+            let viewed = viewed_paths.contains(&file.filename);
             PrFileView { file, viewed }
         })
         .collect();
@@ -245,8 +256,9 @@ pub fn handle_file_diff(
     let path = query
         .path
         .as_deref()
-        .ok_or_else(|| refuse(ApiStatus::BadRequest, PATH_REQUIRED_MESSAGE, None))?;
-    let diff = pr_file_diff(ctx.runner, &query.repo, query.number, path).map_err(integration)?;
+        .ok_or_else(|| PrRouteError::refused(ApiStatus::BadRequest, PATH_REQUIRED_MESSAGE))?;
+    let diff =
+        pr_file_diff(ctx.runner, &query.repo, query.number, path).map_err(PrRouteError::from)?;
     to_value(PrFileDiffResponse {
         path: path.to_string(),
         diff,
@@ -261,20 +273,8 @@ pub fn handle_diff(
     let status = handle_status(ctx.cache, &query.repo, query.number, false).ok();
     let page = query.page.unwrap_or(FIRST_PAGE);
     let listed = pr_files(ctx.runner, &query.repo, query.number, page, FILES_PER_PAGE)
-        .map_err(integration)?;
-    let now: Vec<FileBlob> = listed
-        .files
-        .iter()
-        .filter_map(|file| {
-            file.sha.as_ref().map(|sha| FileBlob {
-                path: file.filename.clone(),
-                sha: sha.clone(),
-            })
-        })
-        .collect();
-    let (states, _) = ctx
-        .viewed
-        .state_and_changes(&query.repo, query.number, &now);
+        .map_err(PrRouteError::from)?;
+    let (viewed_paths, _) = files_with_viewed_state(ctx, &query.repo, query.number, &listed.files);
     let mut total_insertions = 0u32;
     let mut total_deletions = 0u32;
     let mut fallbacks = 0usize;
@@ -287,9 +287,7 @@ pub fn handle_diff(
             total_insertions = total_insertions.saturating_add(additions);
             total_deletions = total_deletions.saturating_add(deletions);
             let path_binary = is_binary_path(&file.filename);
-            let viewed = states
-                .iter()
-                .any(|state| state.viewed && state.path == file.filename);
+            let viewed = viewed_paths.contains(&file.filename);
             let patch = if path_binary || file.too_large {
                 None
             } else if file.patch.is_some() {
@@ -319,22 +317,15 @@ pub fn handle_diff(
             }
         })
         .collect();
-    let pointer = |p: &str| {
-        status
-            .as_ref()
-            .and_then(|v| v.pointer(p))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
     let alerts = unity_diff_alerts(&files, !listed.has_more);
     to_value(StructuredDiff {
-        title: pointer("/title"),
-        branch: pointer("/head/ref"),
-        base_branch: pointer("/base/ref"),
+        title: status.as_ref().and_then(|found| found.title.clone()),
+        branch: status.as_ref().map(|found| found.head.name.clone()),
+        base_branch: status.as_ref().map(|found| found.base.name.clone()),
         repo: Some(query.repo.clone()),
         number: u32::try_from(query.number).ok(),
-        head_sha: pointer("/head/sha"),
-        state: pointer("/state"),
+        head_sha: status.as_ref().and_then(|found| found.head.sha.clone()),
+        state: status.as_ref().map(|found| wire_name(found.state)),
         commit_sha: None,
         commit_message: None,
         insertions: total_insertions,
@@ -353,7 +344,7 @@ pub fn handle_comment_create(
     ensure_body(&request.body)?;
     let outcome =
         pr_writes::comment_create(ctx.runner, &request.repo, request.number, &request.body)
-            .map_err(integration)?;
+            .map_err(PrRouteError::from)?;
     let event = PrCommentEvent {
         repo: request.repo.clone(),
         number: request.number,
@@ -391,7 +382,7 @@ fn comment_edit_with_state(
 ) -> Result<Value, PrRouteError> {
     ensure_own_comment(ctx, state, &request.repo, kind, id)?;
     let outcome = pr_writes::comment_edit(ctx.runner, &request.repo, kind, id, &request.body)
-        .map_err(integration)?;
+        .map_err(PrRouteError::from)?;
     let event = PrCommentEvent {
         repo: request.repo.clone(),
         number: request.number,
@@ -400,7 +391,7 @@ fn comment_edit_with_state(
     };
     finish(
         ctx,
-        PR_COMMENT_UPDATED,
+        "pr.comment_updated",
         &request.repo,
         request.number,
         event,
@@ -427,7 +418,7 @@ fn comment_delete_with_state(
     query: &PrDetailQuery,
 ) -> Result<Value, PrRouteError> {
     ensure_own_comment(ctx, state, &query.repo, kind, id)?;
-    pr_writes::comment_delete(ctx.runner, &query.repo, kind, id).map_err(integration)?;
+    pr_writes::comment_delete(ctx.runner, &query.repo, kind, id).map_err(PrRouteError::from)?;
     let event = PrCommentEvent {
         repo: query.repo.clone(),
         number: query.number,
@@ -436,7 +427,7 @@ fn comment_delete_with_state(
     };
     finish(
         ctx,
-        PR_COMMENT_DELETED,
+        "pr.comment_deleted",
         &query.repo,
         query.number,
         &event,
@@ -459,16 +450,18 @@ fn review_comment_create_with_state(
     state: &PrWriteState,
     request: PrReviewCommentRequest,
 ) -> Result<Value, PrRouteError> {
-    let (repo, number, path) = (&request.repo, request.number, &request.path);
+    let target = LineTarget {
+        path: &request.path,
+        line: request.line,
+        side: request.side,
+        start_line: request.start_line,
+    };
     ensure_in_diff(
         ctx,
-        repo,
-        number,
-        path,
-        request.line,
-        request.side,
-        request.start_line,
-        &mut HashMap::new(),
+        &request.repo,
+        request.number,
+        &target,
+        &mut PrFileIndex::default(),
     )?;
     let draft = ReviewDraft {
         id: format!("{}:{}", request.path, request.line),
@@ -486,7 +479,7 @@ fn review_comment_create_with_state(
         &state.head_sha,
         &draft,
     )
-    .map_err(integration)?;
+    .map_err(PrRouteError::from)?;
     let event = PrCommentEvent {
         repo: request.repo.clone(),
         number: request.number,
@@ -518,7 +511,7 @@ pub fn handle_drafts_put(
 ) -> Result<Value, PrRouteError> {
     ctx.drafts
         .put(&request.repo, request.number, request.drafts.clone())
-        .map_err(|error| integration(IntegrationError::upstream(error.to_string())))?;
+        .map_err(PrRouteError::store)?;
     to_value(request.drafts)
 }
 
@@ -532,14 +525,17 @@ fn ensure_review_allowed(
         ReviewEvent::Approve | ReviewEvent::RequestChanges
     );
     if judges && state.is_own_pr() {
-        return Err(refuse(
+        return Err(PrRouteError::refused(
             ApiStatus::Conflict,
-            OWN_PR_MESSAGE,
-            Some(PrRefusalReason::OwnPr),
-        ));
+            "cannot approve or request changes on your own pull request",
+        )
+        .because(PrRefusalReason::OwnPr));
     }
     if request.event == ReviewEvent::Comment && request.body.trim().is_empty() && draft_count == 0 {
-        return Err(refuse(ApiStatus::BadRequest, EMPTY_REVIEW_MESSAGE, None));
+        return Err(PrRouteError::refused(
+            ApiStatus::BadRequest,
+            "a comment review needs a summary or at least one draft",
+        ));
     }
     Ok(())
 }
@@ -560,9 +556,9 @@ fn review_submit_with_state(
 ) -> Result<Value, PrRouteError> {
     let drafts = ctx.drafts.get(&request.repo, request.number);
     ensure_review_allowed(state, &request, drafts.len())?;
-    let mut found = HashMap::new();
+    let mut index = PrFileIndex::default();
     for draft in &drafts {
-        ensure_draft_in_diff(ctx, &request.repo, request.number, draft, &mut found)?;
+        ensure_draft_in_diff(ctx, &request.repo, request.number, draft, &mut index)?;
     }
     let outcome = pr_writes::review_submit(
         ctx.runner,
@@ -573,7 +569,7 @@ fn review_submit_with_state(
         &request.body,
         &drafts,
     )
-    .map_err(integration)?;
+    .map_err(PrRouteError::from)?;
     if let Err(error) = ctx.drafts.clear(&request.repo, request.number) {
         tracing::warn!(error = %error, "review submitted but its drafts could not be cleared");
     }
@@ -586,7 +582,7 @@ fn review_submit_with_state(
     };
     finish(
         ctx,
-        PR_REVIEW_SUBMITTED,
+        "pr.review_submitted",
         &request.repo,
         request.number,
         event,
@@ -599,20 +595,25 @@ pub fn handle_viewed(
     ctx: &PrDetailContext<'_>,
     request: PrViewedRequest,
 ) -> Result<Value, PrRouteError> {
-    let store_error =
-        |error: anyhow::Error| integration(IntegrationError::upstream(error.to_string()));
     if request.viewed {
-        let file = find_file(ctx, &request.repo, request.number, &request.path)?;
-        let sha = file
-            .sha
-            .ok_or_else(|| refuse(ApiStatus::BadRequest, NO_BLOB_MESSAGE, None))?;
+        let mut index = PrFileIndex::default();
+        let file = find_file(
+            ctx,
+            &request.repo,
+            request.number,
+            &request.path,
+            &mut index,
+        )?;
+        let sha = file.sha.clone().ok_or_else(|| {
+            PrRouteError::refused(ApiStatus::BadRequest, "the file has no blob sha to mark")
+        })?;
         ctx.viewed
             .mark(&request.repo, request.number, &request.path, &sha)
-            .map_err(store_error)?;
+            .map_err(PrRouteError::store)?;
     } else {
         ctx.viewed
             .unmark(&request.repo, request.number, &request.path)
-            .map_err(store_error)?;
+            .map_err(PrRouteError::store)?;
     }
     to_value(ViewedFileState {
         path: request.path,
@@ -621,5 +622,5 @@ pub fn handle_viewed(
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_detail_routes_tests.rs"]
+#[path = "../tests/unit/pr_detail_routes_tests.rs"]
 mod pr_detail_routes_tests;

@@ -1,15 +1,20 @@
+use crate::branch::Branch;
 use crate::builder::{self, Targets};
 use crate::config::{Config, Theme};
 use crate::exit_plan::{self, Decision, Phase};
-use crate::git::{self, Branch, GitInfo};
+use crate::git;
+use crate::git_info::GitInfo;
 use crate::jobs::{log, step, Msg, Tx};
+use crate::kind::Kind;
+use crate::log_line::LogLine;
 use crate::logtail::Tail;
 use crate::logview;
-use crate::services::{self, Kind, Services};
+use crate::services::{self, Services};
+use crate::sync::lock;
 use crate::tail_gate::Gate;
 use crate::theme::{self, Palette};
 use eframe::egui;
-use egui::{Button, FontFamily, Margin, RichText, Stroke};
+use egui::{Button, Margin, RichText, Stroke};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -49,13 +54,13 @@ pub struct App {
     services: Arc<Services>,
     tx: Tx,
     rx: Receiver<Msg>,
-    status: [bool; 3],
+    status: [bool; Kind::COUNT],
     git: GitInfo,
     branches: Vec<Branch>,
     selected: String,
     busy: Option<String>,
-    svc_busy: [bool; 3],
-    lines: Vec<String>,
+    svc_busy: [bool; Kind::COUNT],
+    lines: Vec<LogLine>,
     stop_on_exit: bool,
     show_settings: bool,
     tails: Vec<Tailed>,
@@ -74,7 +79,10 @@ pub struct App {
 impl App {
     /// Builds the app, starts the status poller and autostarts services.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let cfg = Config::load();
+        let (cfg, config_error) = match Config::load() {
+            Ok(cfg) => (cfg, None),
+            Err(error) => (Config::default(), Some(error)),
+        };
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, cfg.theme);
         let logo = cc.egui_ctx.load_texture(
@@ -88,6 +96,12 @@ impl App {
         let (tx, rx) = channel();
         let tx = Tx::new(tx);
         tx.set_ctx(cc.egui_ctx.clone());
+        if let Some(error) = config_error {
+            log(
+                &tx,
+                format!("[launcher] {error} ; fichier conservé, réglages par défaut utilisés"),
+            );
+        }
         let services = Arc::new(Services::default());
         let shared = Arc::new(Mutex::new(cfg.clone()));
         let mut app = App {
@@ -101,12 +115,12 @@ impl App {
             services,
             tx,
             rx,
-            status: [false; 3],
+            status: [false; Kind::COUNT],
             git: GitInfo::default(),
             branches: Vec::new(),
             selected: String::new(),
             busy: None,
-            svc_busy: [false; 3],
+            svc_busy: [false; Kind::COUNT],
             lines: Vec::new(),
             stop_on_exit: false,
             show_settings: false,
@@ -145,7 +159,7 @@ impl App {
     }
 
     fn config(&self) -> Config {
-        self.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        lock(&self.cfg).clone()
     }
 
     fn job<F>(&mut self, name: &str, f: F)
@@ -175,7 +189,7 @@ impl App {
         let (cfg, svc, tx) = (self.config(), self.services.clone(), self.tx.clone());
         thread::spawn(move || {
             f(&cfg, &svc, &tx);
-            let _ = tx.send(Msg::ServiceDone(k.idx()));
+            let _ = tx.send(Msg::ServiceDone(k));
         });
     }
 
@@ -188,7 +202,7 @@ impl App {
     }
 
     fn push_line(&mut self, l: String) {
-        self.lines.push(l);
+        self.lines.push(LogLine::new(l));
         if self.lines.len() > MAX_LOG {
             self.lines.drain(..MAX_LOG / 5);
         }
@@ -198,7 +212,7 @@ impl App {
     /// decided by the gate. Idle: no read, no wake-up. Offsets are kept between reads.
     /// Returns when to come back, if ever.
     fn poll_tails(&mut self) -> Option<Duration> {
-        let mut due = [false; 3];
+        let mut due = [false; Kind::COUNT];
         let wake = self.gate.tick(Instant::now(), &mut |k| due[k] = true);
         let mut new = Vec::new();
         for t in self.tails.iter_mut().filter(|t| due[t.kind.idx()]) {
@@ -242,23 +256,23 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Log(l) => self.push_line(l),
-                Msg::TailTo(i, paths) => {
+                Msg::TailTo(kind, paths) => {
                     // Tails of a service are its stdout then its stderr, as `Spec::log_paths`.
-                    let mine = self.tails.iter_mut().filter(|t| t.kind.idx() == i);
+                    let mine = self.tails.iter_mut().filter(|t| t.kind == kind);
                     for (t, p) in mine.zip(&paths) {
                         t.tail.retarget(p);
                     }
                 }
-                Msg::OpBegin(i, id) => self.gate.begin(i, id, Instant::now()),
-                Msg::OpEnd(i, id) => self.gate.end(i, id),
-                Msg::SelfExit(i) => self.gate.self_exit(i),
+                Msg::OpBegin(k, id) => self.gate.begin(k.idx(), id, Instant::now()),
+                Msg::OpEnd(k, id) => self.gate.end(k.idx(), id),
+                Msg::SelfExit(k) => self.gate.self_exit(k.idx()),
                 Msg::ExitReady => self.exit_phase = Phase::Done,
                 Msg::Step(s) => self.busy = Some(s),
                 Msg::Done => {
                     self.busy = None;
                     self.refresh_git();
                 }
-                Msg::ServiceDone(i) => self.svc_busy[i] = false,
+                Msg::ServiceDone(k) => self.svc_busy[k.idx()] = false,
                 Msg::Status(s) => self.status = s,
                 Msg::Git(g) => self.git = g,
                 Msg::Branches(b) => {
@@ -275,9 +289,11 @@ impl App {
     fn set_theme(&mut self, ctx: &egui::Context, t: Theme) {
         self.theme = t;
         self.draft.theme = t;
-        let mut c = self.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = lock(&self.cfg);
         c.theme = t;
-        let _ = c.save();
+        if let Err(e) = c.save() {
+            log(&self.tx, format!("[launcher] thème non enregistré : {e}"));
+        }
         drop(c);
         theme::apply(ctx, t);
         self.titlebar_done = false;
@@ -534,11 +550,12 @@ impl App {
             }
             ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
             if compact(ui, "Copier").clicked() {
+                let needle = self.filter.to_lowercase();
                 let text = self
                     .lines
                     .iter()
-                    .filter(|l| logview::matches(l, &self.filter))
-                    .cloned()
+                    .filter(|l| l.matches(&needle))
+                    .map(|l| l.text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
                 ui.ctx().copy_text(text);
@@ -555,18 +572,16 @@ impl App {
             .show(ui, |ui| {
                 let font = egui::TextStyle::Monospace.resolve(ui.style());
                 let row_h = ui.fonts(|f| f.row_height(&font));
-                let shown: Vec<&String> = self
-                    .lines
-                    .iter()
-                    .filter(|l| logview::matches(l, &self.filter))
-                    .collect();
+                let needle = self.filter.to_lowercase();
+                let shown: Vec<&LogLine> =
+                    self.lines.iter().filter(|l| l.matches(&needle)).collect();
                 egui::ScrollArea::both()
                     .auto_shrink([false; 2])
                     .stick_to_bottom(self.auto_scroll)
                     .show_rows(ui, row_h, shown.len(), |ui, range| {
                         for l in &shown[range] {
                             ui.add(
-                                egui::Label::new(logview::layout(l, &font))
+                                egui::Label::new(logview::layout(&l.text, &font))
                                     .wrap_mode(egui::TextWrapMode::Extend),
                             );
                         }
@@ -627,7 +642,7 @@ impl App {
                     format!("[launcher] échec de l'enregistrement : {e}"),
                 ),
             }
-            *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = self.draft.clone();
+            *lock(&self.cfg) = self.draft.clone();
             self.tails = build_tails(&self.draft);
             self.refresh_git();
         }
@@ -678,7 +693,7 @@ fn card(ui: &mut egui::Ui, p: Palette, add: impl FnOnce(&mut egui::Ui)) {
 fn title(ui: &mut egui::Ui, text: &str, p: Palette) {
     ui.label(
         RichText::new(text)
-            .family(FontFamily::Name("serif".into()))
+            .family(theme::serif())
             .size(15.0)
             .color(p.ink),
     );

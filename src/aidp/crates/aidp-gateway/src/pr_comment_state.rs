@@ -2,28 +2,25 @@
 
 use crate::models::enums::PointState;
 use crate::models::pr_comment_state_file::PrCommentStateFile;
-use crate::store::write_json;
-use crate::sync::lock;
 use aidp_core::safe_name;
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_util::repo_slug::REPO_SEPARATOR;
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const STATE_SUBDIR: &str = "prs";
 
 const FILE_SEPARATOR: &str = "__";
-const FILE_EXTENSION: &str = "json";
-const REPO_SEPARATOR: char = '/';
-const OWNER_FIELD: &str = "repo owner";
-const NAME_FIELD: &str = "repo name";
 
 /// State file of one PR; owner and name must be safe path components.
 pub fn state_file(state_dir: &Path, repo: &str, number: u64) -> anyhow::Result<PathBuf> {
     let (owner, name) = repo
         .split_once(REPO_SEPARATOR)
         .ok_or_else(|| anyhow::anyhow!("repo `{repo}` must be owner/name"))?;
-    safe_name::check(OWNER_FIELD, owner)?;
-    safe_name::check(NAME_FIELD, name)?;
-    let file = format!("{owner}{FILE_SEPARATOR}{name}{FILE_SEPARATOR}{number}.{FILE_EXTENSION}");
+    safe_name::check("repo owner", owner)?;
+    safe_name::check("repo name", name)?;
+    let file = format!("{owner}{FILE_SEPARATOR}{name}{FILE_SEPARATOR}{number}.json");
     Ok(state_dir.join(STATE_SUBDIR).join(file))
 }
 
@@ -101,10 +98,10 @@ impl PrCommentState {
     ) -> anyhow::Result<PrCommentStateFile> {
         let path = state_file(&self.state_dir, repo, number)?;
         let _guard = lock(&self.writer);
-        let mut file = load(&self.state_dir, repo, number);
-        change(&mut file);
-        write_json(&path, &file)?;
-        Ok(file)
+        JsonStore::<PrCommentStateFile>::new(path).update(|file| {
+            change(file);
+            file.clone()
+        })
     }
 }
 

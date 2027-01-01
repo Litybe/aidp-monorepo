@@ -1,23 +1,21 @@
 //! Budgeted packing of hits and their Markdown rendering with citations.
 
-use crate::models::enums::Source;
+use crate::models::constants::limits::CHARS_PER_TOKEN;
+use crate::models::enums::source::Source;
 use crate::models::hit::Hit;
 use crate::models::packed::Packed;
 use crate::text::estimate_tokens;
+use aidp_util::text::{CODE_FENCE, LONG_CODE_FENCE};
 
-const FENCE: &str = "```";
-const LONG_FENCE: &str = "````";
 const CODE_LANGUAGE: &str = "cs";
-const ELLIPSIS: &str = "\n...";
 const HEADER_OVERHEAD_CHARS: usize = 32;
-const CHARS_PER_TOKEN: usize = crate::models::constants::limits::CHARS_PER_TOKEN;
 
 /// Renders one hit as a Markdown excerpt with its citation.
 pub fn render_hit(hit: &Hit) -> String {
-    let fence = if hit.text.contains(FENCE) {
-        LONG_FENCE
+    let fence = if hit.text.contains(CODE_FENCE) {
+        LONG_CODE_FENCE
     } else {
-        FENCE
+        CODE_FENCE
     };
     let language = if hit.source == Source::Code {
         CODE_LANGUAGE
@@ -51,7 +49,7 @@ pub fn pack(hits: Vec<Hit>, budget_tokens: usize) -> Packed {
                 hit.citation().chars().count() + hit.title.chars().count() + HEADER_OVERHEAD_CHARS,
             );
             let mut cut = hit.clone();
-            cut.text = format!("{}{ELLIPSIS}", aidp_util::text::head(&hit.text, room));
+            cut.text = format!("{}\n...", aidp_util::text::head(&hit.text, room));
             packed.used_tokens += estimate_tokens(&render_hit(&cut));
             packed.hits.push(cut);
         } else {

@@ -1,4 +1,5 @@
-use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::carried_error::CarriedError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use serde_json::Value;
 
 /// Failures of the engine that map to a precise HTTP answer.
@@ -18,6 +19,20 @@ pub enum FlowEngineError {
     Refused { code: &'static str, message: String },
     #[error("{0}")]
     Config(String),
+}
+
+impl FlowEngineError {
+    /// This failure as an `anyhow` error that keeps its [`ErrorKind`] for every answer.
+    pub fn carried(self) -> anyhow::Error {
+        anyhow::Error::new(CarriedError::new(self))
+    }
+
+    /// The engine failure `error` carries, if any.
+    pub fn of(error: &anyhow::Error) -> Option<&Self> {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<CarriedError>()?.downcast_ref::<Self>())
+    }
 }
 
 impl HasErrorKind for FlowEngineError {

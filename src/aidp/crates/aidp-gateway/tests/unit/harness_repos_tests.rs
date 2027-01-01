@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::{FakeGit, TempWorkspace};
+use aidp_testkit::{fake_git::FakeGit, temp_workspace::TempWorkspace};
 
 fn clone_with_origin(git: &FakeGit, ws: &TempWorkspace, name: &str, origin: &str) -> PathBuf {
     let dir = ws.child(name);
@@ -140,7 +140,16 @@ fn remote_urls_of_every_form_parse() {
     ] {
         assert_eq!(remote_repo(url), Some("litybe/aidp".to_string()), "{url}");
     }
-    assert_eq!(remote_repo("https://gitlab.com/Litybe/aidp"), None);
+    for url in [
+        "https://gitlab.com/Litybe/aidp",
+        "https://notgithub.com/Litybe/aidp",
+        "https://example.test/github.com/Litybe/aidp",
+        "git@notgithub.com:Litybe/aidp.git",
+        "https://github.com.example.test/Litybe/aidp",
+        "https://example.test?@github.com/Litybe/aidp",
+    ] {
+        assert_eq!(remote_repo(url), None, "{url}");
+    }
 }
 
 #[test]

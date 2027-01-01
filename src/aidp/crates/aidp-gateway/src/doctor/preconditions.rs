@@ -1,21 +1,25 @@
 //! Preconditions of the doctor's actions that read data only. Pure: the daemon checks them again
 //! right before an action runs, and the tests need no daemon.
 
-use crate::models::constants::doctor::{
-    GIT_UNMERGED_BOTH_ADDED, GIT_UNMERGED_MARKERS, META_EXTENSION, PR_KEY_MERGEABLE, PR_MERGEABLE,
-    UNITY_KEY_EDITOR, UNITY_KEY_HEARTBEAT, UNITY_KEY_HEARTBEAT_AT, UNITY_KEY_RUNNING,
-    UNITY_KEY_STALE_AFTER, VERDICT_STEP_FRAGMENTS,
+use crate::lenient_body::lenient_body;
+use crate::models::heartbeat_reading::HeartbeatReading;
+use aidp_api_types::models::unity_status::UnityStatus;
+use aidp_flows::models::constants::merge::MERGE_ACTION as ACTION_GH_MERGE;
+use aidp_flows::models::enums::StepReason;
+use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepState, StepStatus};
+use aidp_gateway_base::models::constants::doctor::{
+    GIT_UNMERGED_BOTH_ADDED, GIT_UNMERGED_MARKERS, VERDICT_STEP_FRAGMENTS,
 };
-use crate::models::constants::flow_actions::{ACTION_GH_MERGE, ACTION_UNITY_REFRESH};
-use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepReason, StepState, StepStatus};
+use aidp_gateway_base::models::constants::flow_actions::ACTION_UNITY_REFRESH;
+use aidp_integrations::pr::{Mergeable, PrStatus};
+use aidp_unity::models::constants::diff::META_SUFFIX as META_EXTENSION;
+use aidp_util::time::{MILLIS_PER_HOUR, SECONDS_PER_MINUTE};
+use serde::Deserialize;
 use serde_json::Value;
-
-const MILLIS_PER_SECOND: i64 = 1000;
-const SECONDS_PER_MINUTE: i64 = 60;
 
 /// The definition and the state of `step`, when it is the current step of the flow.
 fn current<'a>(state: &'a FlowState, step: &str) -> Result<(Step, &'a StepState), String> {
-    let definition = crate::flows::executor::step_at_cursor(state);
+    let definition = aidp_flows::machine::step_at_cursor(state);
     let row = state.steps.get(step);
     match (state.current.as_deref() == Some(step), definition, row) {
         (true, Some(definition), Some(row)) => Ok((definition, row)),
@@ -26,7 +30,7 @@ fn current<'a>(state: &'a FlowState, step: &str) -> Result<(Step, &'a StepState)
     }
 }
 
-fn refuse_human_and_merge(definition: &Step, step: &str) -> Result<(), String> {
+pub(super) fn refuse_human_and_merge(definition: &Step, step: &str) -> Result<(), String> {
     if definition.kind == StepKind::Human {
         return Err(format!(
             "`{step}` is a human step: the doctor never decides one"
@@ -40,12 +44,8 @@ fn refuse_human_and_merge(definition: &Step, step: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn failed(row: &StepState) -> bool {
-    matches!(row.status, StepStatus::Failed | StepStatus::Escalated)
-}
-
 fn rejected_by_a_human(row: &StepState) -> bool {
-    row.reason.as_deref() == Some(StepReason::Rejected.as_str())
+    row.has_reason(StepReason::Rejected)
 }
 
 /// True when the step produces the verdict or the report of a stage.
@@ -71,7 +71,7 @@ pub fn mark_passed(
 ) -> Result<(), String> {
     let (definition, row) = current(state, step)?;
     refuse_human_and_merge(&definition, step)?;
-    if !failed(row) || rejected_by_a_human(row) {
+    if !row.status.is_failed() || rejected_by_a_human(row) {
         return Err(format!("`{step}` did not fail on its own"));
     }
     if !is_verdict_step(&definition) {
@@ -94,7 +94,7 @@ pub fn skip_optional(state: &FlowState, step: &str) -> Result<(), String> {
         return Err(format!("`{step}` is not marked `optional` in the template"));
     }
     let waiting = row.status == StepStatus::WaitingExternal;
-    if !(failed(row) || waiting) || rejected_by_a_human(row) {
+    if !(row.status.is_failed() || waiting) || rejected_by_a_human(row) {
         return Err(format!("`{step}` is neither failed nor waiting"));
     }
     Ok(())
@@ -106,11 +106,8 @@ pub fn holds_approval(state: &FlowState) -> bool {
 }
 
 /// True when the live PR status says the pull request merges.
-pub fn pr_mergeable(status: Option<&Value>) -> bool {
-    status
-        .and_then(|status| status.get(PR_KEY_MERGEABLE))
-        .and_then(Value::as_str)
-        .is_some_and(|text| text.eq_ignore_ascii_case(PR_MERGEABLE))
+pub fn pr_mergeable(status: Option<&PrStatus>) -> bool {
+    status.is_some_and(|status| status.mergeable == Mergeable::Mergeable)
 }
 
 /// `retry_merge_step`: the current `gh.merge` step, a flow that holds its approval, a PR that merges.
@@ -120,7 +117,7 @@ pub fn retry_merge(state: &FlowState, step: &str, mergeable: bool) -> Result<(),
         return Err(format!("`{step}` is not a `{ACTION_GH_MERGE}` step"));
     }
     let waiting = row.status == StepStatus::WaitingExternal;
-    if !(failed(row) || waiting) {
+    if !(row.status.is_failed() || waiting) {
         return Err(format!("`{step}` is neither failed nor waiting"));
     }
     if !holds_approval(state) {
@@ -146,10 +143,9 @@ pub fn reconcile(state: &FlowState, step: &str) -> Result<(), String> {
 /// the ceiling of its ticket (a raise is needed).
 pub fn nudge_budget(state: &FlowState, step: &str) -> Result<bool, String> {
     let (_, row) = current(state, step)?;
-    let reason = row.reason.as_deref();
     match row.status {
-        StepStatus::WaitingExternal if reason == Some(StepReason::Budget.as_str()) => Ok(false),
-        StepStatus::WaitingHuman if reason == Some(StepReason::TicketBudget.as_str()) => Ok(true),
+        StepStatus::WaitingExternal if row.has_reason(StepReason::Budget) => Ok(false),
+        StepStatus::WaitingHuman if row.has_reason(StepReason::TicketBudget) => Ok(true),
         _ => Err(format!("`{step}` does not wait for budget")),
     }
 }
@@ -160,7 +156,7 @@ pub fn extend_wait(state: &FlowState, step: &str) -> Result<(), String> {
     if definition.use_.as_deref() != Some(ACTION_UNITY_REFRESH) {
         return Err(format!("`{step}` is not a `{ACTION_UNITY_REFRESH}` step"));
     }
-    if failed(row) || row.status == StepStatus::WaitingExternal {
+    if row.status.is_failed() || row.status == StepStatus::WaitingExternal {
         Ok(())
     } else {
         Err(format!("`{step}` is neither failed nor waiting"))
@@ -176,39 +172,35 @@ pub fn fallback_model(configured: Option<&str>) -> Result<String, String> {
         .ok_or_else(|| "no `doctor.fallback_model` is set".to_string())
 }
 
+fn editor_of(status: &Value) -> (bool, HeartbeatReading) {
+    let editor = UnityStatus::deserialize(status).unwrap_or_default().editor;
+    (editor.running, lenient_body(&editor.heartbeat))
+}
+
+fn silence_of(heartbeat: &HeartbeatReading, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    let at = chrono::DateTime::parse_from_rfc3339(heartbeat.at.as_deref()?).ok()?;
+    Some(now.signed_duration_since(at).num_seconds())
+}
+
 /// Seconds since the editor heartbeat of a Unity status document, `None` when there is none.
 pub fn heartbeat_silence(status: &Value, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
-    let at = status
-        .get(UNITY_KEY_EDITOR)?
-        .get(UNITY_KEY_HEARTBEAT)?
-        .get(UNITY_KEY_HEARTBEAT_AT)?
-        .as_str()?;
-    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
-    Some(now.signed_duration_since(at).num_seconds())
+    silence_of(&editor_of(status).1, now)
 }
 
 /// `dismiss_unity_modal`: the editor of the project runs and its heartbeat is silent past its limit.
 pub fn editor_blocked(status: &Value, now: chrono::DateTime<chrono::Utc>) -> Result<(), String> {
-    let editor = status.get(UNITY_KEY_EDITOR);
-    let running = editor
-        .and_then(|editor| editor.get(UNITY_KEY_RUNNING))
-        .and_then(Value::as_bool)
-        == Some(true);
+    let (running, heartbeat) = editor_of(status);
     if !running {
         return Err(
             "no Unity editor is open on the project: the doctor never opens one".to_string(),
         );
     }
-    let limit = editor
-        .and_then(|editor| editor.get(UNITY_KEY_HEARTBEAT))
-        .and_then(|heartbeat| heartbeat.get(UNITY_KEY_STALE_AFTER))
-        .and_then(Value::as_i64)
-        .unwrap_or(
-            aidp_core::settings::current()
-                .doctor_tuning
-                .unity_heartbeat_stale_seconds(),
-        );
-    match heartbeat_silence(status, now) {
+    let limit = heartbeat.stale_after_seconds.unwrap_or(
+        aidp_core::settings::current()
+            .doctor_tuning
+            .unity_heartbeat_stale_seconds(),
+    );
+    match silence_of(&heartbeat, now) {
         Some(silence) if silence > limit => Ok(()),
         Some(_) => Err("the editor heartbeat is alive: no modal window blocks it".to_string()),
         None => Err("the editor gives no heartbeat: a blocked editor cannot be told".to_string()),
@@ -227,7 +219,7 @@ pub fn lock_release(
     if holder_over {
         return Ok(());
     }
-    let limit = i64::from(stuck_minutes) * SECONDS_PER_MINUTE;
+    let limit = i64::from(stuck_minutes) * SECONDS_PER_MINUTE.cast_signed();
     match silence_seconds {
         Some(silence) if silence > limit => Ok(()),
         _ => Err(format!(
@@ -275,7 +267,7 @@ pub fn worktree_prunable(
     status.is_terminal()
         && !active
         && ended_ms.is_some()
-        && age_ms > i64::from(hours) * SECONDS_PER_MINUTE * SECONDS_PER_MINUTE * MILLIS_PER_SECOND
+        && age_ms > i64::from(hours) * MILLIS_PER_HOUR
 }
 
 #[cfg(test)]

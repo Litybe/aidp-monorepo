@@ -1,26 +1,28 @@
 //! `aidp memory ingest-knowledge` and `aidp memory inbox`: knowledge proposals and their review.
 
 use super::memory::{extra_roots, global_knowledge_root, open, wants_json, Opened};
-use super::CommandOutput;
 use crate::args::memory::{MemoryInboxOp, ProjectArg};
 use crate::ctx::Ctx;
-use aidp_core::ExitStatus;
+use crate::models::command_output::CommandOutput;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, MANUAL_SOURCE,
 };
 use aidp_memory::{
-    remote_embedder, IndexOptions, KnowledgeInbox, KnowledgeIngestor, MemoryError, Source,
+    error::MemoryError,
+    knowledge_inbox::KnowledgeInbox,
+    knowledge_ingest::KnowledgeIngestor,
+    models::{enums::source::Source, index_options::IndexOptions},
+    remote_embedder::remote_embedder,
 };
 use std::path::{Path, PathBuf};
 
-const NO_VAULT: &str =
-    "no vault resolved; pass --vault <path> or set AIDP_VAULT (knowledge notes live in the vault)";
 const NO_NOTE: &str = "Aucune note en attente.";
 
 fn vault_root(ctx: &Ctx) -> anyhow::Result<PathBuf> {
-    ctx.vault_override()
+    ctx.require_vault()
         .map(|vault| vault.root)
-        .ok_or_else(|| MemoryError::NotFound(NO_VAULT.to_string()).into())
+        .map_err(|error| MemoryError::NotFound(error.to_string()).into())
 }
 
 fn repo_of(opened: &Opened) -> String {
@@ -29,7 +31,7 @@ fn repo_of(opened: &Opened) -> String {
 
 fn reindex_knowledge(ctx: &Ctx, opened: &Opened) {
     let embedder = remote_embedder();
-    let mut indexer = aidp_memory::Indexer::new(&opened.store);
+    let mut indexer = aidp_memory::indexer::Indexer::new(&opened.store);
     if let Some(model) = embedder.as_deref() {
         indexer = indexer.with_embedder(model);
     }

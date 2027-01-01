@@ -1,5 +1,5 @@
 use super::*;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
@@ -139,4 +139,14 @@ fn missing_inherited_path_yields_only_the_binary_dir() {
     let env = resolve_child_env(None, Ok(exe), None).unwrap();
 
     assert_eq!(path_entries(&env), vec![workspace.path().to_path_buf()]);
+}
+
+#[test]
+fn one_rule_resolves_the_override_and_a_blank_one_counts_as_unset() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = fake_binary(dir.path(), "aidp");
+    let relative = resolve_aidp_binary(Some(OsString::from("aidp")), Ok(exe.clone()));
+    assert!(relative.is_err());
+    let blank = resolve_aidp_binary(Some(OsString::from("  ")), Ok(exe.clone()));
+    assert_eq!(blank.unwrap(), exe);
 }

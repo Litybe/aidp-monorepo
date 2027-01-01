@@ -2,37 +2,33 @@
 
 use super::agent_job_builder::prompt_of;
 use super::agent_verdict::judge;
+use super::dispatch::with_resume_note;
 use super::{conflict, not_found};
 use crate::agent_job_machine::AgentJobMachine;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_job::AgentJob;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_listing::AgentJobListing;
 use crate::models::agent_job_record::AgentJobRecord;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::constants::agent_jobs::{
-    AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ERROR_ALREADY_CLAIMED, ERROR_DIFFERENT_RESULT,
-    ERROR_LEASE_LOST, ERROR_MALFORMED_ID, ERROR_NOT_PENDING, ERROR_UNKNOWN_JOB, ERROR_WRONG_TOKEN,
-    ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS, MILLIS_PER_MINUTE,
-    MILLIS_PER_SECOND, NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REASON_RUN_CANCELLED,
-    REASON_UNKNOWN_OUTCOME, REPAIR_HEADING, RESUME_HEADING, RESUME_INSTRUCTION, RETRY_AFTER_NOTE,
-    RETRY_AFTER_UNIT, SESSION_GRACE_MS,
-};
-use crate::models::enums::agent_job_kind::AgentJobKind;
-use crate::models::enums::agent_job_state::AgentJobState;
 use crate::models::enums::agent_outcome::AgentOutcome;
 use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::{AgentJobEffect, AgentJobEvent, AgentJobPhase, AgentJobReject};
 use crate::models::AgentJobMachineState;
-use crate::store::write_text;
-use crate::sync::lock;
-use aidp_core::models::enums::agent_role::AgentRole;
-use aidp_core::DomainError;
+use aidp_core::domain_error::DomainError;
 use aidp_fsm::Machine;
-use sha2::{Digest, Sha256};
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_job::AgentJob;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_listing::AgentJobListing;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS,
+    NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REPAIR_HEADING, RETRY_AFTER_UNIT, SESSION_GRACE_MS,
+};
+use aidp_gateway_base::models::enums::agent_job_kind::AgentJobKind;
+use aidp_gateway_base::store::write_text;
+use aidp_util::hash::sha256_hex;
+use aidp_util::sync::lock;
+use aidp_util::time::{MILLIS_PER_MINUTE, MILLIS_PER_SECOND};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -53,6 +49,8 @@ struct BoardState {
     run_dir: Option<PathBuf>,
     records: BTreeMap<u32, AgentJobRecord>,
     written: BTreeMap<u32, String>,
+    /// Highest job number a file name holds, unreadable files included.
+    last_file_seq: u32,
 }
 
 /// The agent jobs of a run, shared by its executor threads and the HTTP handlers.
@@ -75,7 +73,7 @@ pub fn parse_job_id(job_id: &str) -> Option<(&str, u32)> {
 
 fn iso_of(millis: i64) -> String {
     chrono::DateTime::from_timestamp_millis(millis)
-        .map(|moment| moment.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .map(aidp_util::time::iso_millis)
         .unwrap_or_default()
 }
 
@@ -89,10 +87,7 @@ fn digest_of(result: &AgentJobResult) -> String {
         session.and_then(|report| report.usage.as_ref()),
     ))
     .unwrap_or_default();
-    Sha256::digest(body.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sha256_hex(body)
 }
 
 fn with_note(mut job: AgentJob, heading: &str, note: &str) -> AgentJob {
@@ -138,10 +133,19 @@ fn persist(state: &mut BoardState, seq: u32) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
+/// The readable records of `directory` and the highest job number of its file names.
+fn load(directory: &Path) -> std::io::Result<(BTreeMap<u32, AgentJobRecord>, u32)> {
     let mut records = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return records;
+    let mut last_file_seq = 0;
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((records, last_file_seq))
+        }
+        Err(error) => {
+            let message = format!("{}: {error}", directory.display());
+            return Err(std::io::Error::new(error.kind(), message));
+        }
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -155,7 +159,8 @@ fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
         let (true, Some(seq)) = (is_job, seq) else {
             continue;
         };
-        let parsed = aidp_core::text::read_text_lenient(&path)
+        last_file_seq = last_file_seq.max(seq);
+        let parsed = aidp_util::text::read_text_file(&path)
             .map_err(anyhow::Error::from)
             .and_then(|text| Ok(serde_json::from_str::<AgentJobRecord>(&text)?));
         match parsed {
@@ -165,13 +170,13 @@ fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
             Err(error) => warn!(file = %path.display(), %error, "agent job record skipped"),
         }
     }
-    records
+    Ok((records, last_file_seq))
 }
 
 fn new_record(job: AgentJob, now: i64) -> AgentJobRecord {
     AgentJobRecord {
         job,
-        state: AgentJobState::Pending,
+        phase: AgentJobPhase::Pending,
         claim_token: None,
         lease_expires_ms: None,
         claims: 0,
@@ -183,22 +188,12 @@ fn new_record(job: AgentJob, now: i64) -> AgentJobRecord {
         report: None,
         verdict: None,
         repair_job_id: None,
-        consumed: false,
     }
 }
 
 fn next_seq(state: &BoardState) -> u32 {
-    state.records.keys().next_back().map_or(1, |last| last + 1)
-}
-
-fn phase_of(record: &AgentJobRecord) -> AgentJobPhase {
-    match (record.state, record.consumed) {
-        (AgentJobState::Pending, _) => AgentJobPhase::Pending,
-        (AgentJobState::Claimed, _) => AgentJobPhase::Claimed,
-        (AgentJobState::Done, false) => AgentJobPhase::Done,
-        (AgentJobState::Done, true) => AgentJobPhase::Consumed,
-        (AgentJobState::Cancelled, _) => AgentJobPhase::Cancelled,
-    }
+    let last = state.records.keys().next_back().copied().unwrap_or(0);
+    last.max(state.last_file_seq) + 1
 }
 
 fn apply(
@@ -207,18 +202,12 @@ fn apply(
     now: i64,
 ) -> Result<(), AgentJobReject> {
     let current = AgentJobMachineState {
-        phase: phase_of(record),
+        phase: record.phase,
         claims: record.claims,
         resumed: record.resumed,
     };
     let (next, effects) = AgentJobMachine::advance(current, event)?;
-    record.state = match next.phase {
-        AgentJobPhase::Pending => AgentJobState::Pending,
-        AgentJobPhase::Claimed => AgentJobState::Claimed,
-        AgentJobPhase::Done | AgentJobPhase::Consumed => AgentJobState::Done,
-        AgentJobPhase::Cancelled => AgentJobState::Cancelled,
-    };
-    record.consumed = next.phase == AgentJobPhase::Consumed;
+    record.phase = next.phase;
     record.claims = next.claims;
     record.resumed = next.resumed;
     if next.phase != AgentJobPhase::Claimed {
@@ -242,8 +231,8 @@ fn session_timed_out(record: &AgentJobRecord, now: i64) -> bool {
 }
 
 fn due_event(record: &AgentJobRecord, now: i64) -> Option<AgentJobEvent> {
-    match record.state {
-        AgentJobState::Claimed => {
+    match record.phase {
+        AgentJobPhase::Claimed => {
             let lease_over = record.lease_expires_ms.is_some_and(|end| end <= now);
             let timed_out = session_timed_out(record, now);
             if lease_over {
@@ -252,7 +241,7 @@ fn due_event(record: &AgentJobRecord, now: i64) -> Option<AgentJobEvent> {
                 timed_out.then_some(AgentJobEvent::HostTimedOut)
             }
         }
-        AgentJobState::Pending if now - record.pending_since_ms > CLAIM_TIMEOUT_MS => {
+        AgentJobPhase::Pending if now - record.pending_since_ms > CLAIM_TIMEOUT_MS => {
             Some(AgentJobEvent::NoHost)
         }
         _ => None,
@@ -280,14 +269,15 @@ fn refused(reject: AgentJobReject) -> anyhow::Error {
 }
 
 fn unknown_job(job_id: &str) -> anyhow::Error {
-    not_found(format!("{ERROR_UNKNOWN_JOB} `{job_id}`"))
+    not_found(format!("no agent job `{job_id}`"))
 }
 
 fn record_mut<'a>(
     state: &'a mut BoardState,
     job_id: &str,
 ) -> anyhow::Result<(u32, &'a mut AgentJobRecord)> {
-    let (_, seq) = parse_job_id(job_id).ok_or_else(|| conflict(ERROR_MALFORMED_ID.to_string()))?;
+    let (_, seq) =
+        parse_job_id(job_id).ok_or_else(|| conflict("malformed agent job id".to_string()))?;
     state
         .records
         .get_mut(&seq)
@@ -310,7 +300,7 @@ fn publish_repair(
         **seq > parent_seq
             && record.job.label == parent.label
             && record.job.job_kind == AgentJobKind::Repair
-            && record.state.is_open()
+            && record.phase.is_open()
     });
     if let Some((_, record)) = existing {
         return Ok(record.job.id.clone());
@@ -358,11 +348,11 @@ impl AgentBoard {
         if state.run_dir.as_deref() == Some(run_dir) {
             return Ok(());
         }
-        state.records = load(&run_dir.join(AGENT_JOBS_DIR));
+        (state.records, state.last_file_seq) = load(&run_dir.join(AGENT_JOBS_DIR))?;
         for record in state
             .records
             .values_mut()
-            .filter(|record| record.state == AgentJobState::Claimed)
+            .filter(|record| record.phase == AgentJobPhase::Claimed)
         {
             record.lease_expires_ms = Some(if session_timed_out(record, now) {
                 now
@@ -391,7 +381,7 @@ impl AgentBoard {
             .find(|record| record.job.label == label);
         if let Some(record) = last {
             let reusable = matches!(
-                phase_of(record),
+                record.phase,
                 AgentJobPhase::Pending | AgentJobPhase::Claimed | AgentJobPhase::Done
             );
             if reusable {
@@ -425,7 +415,7 @@ impl AgentBoard {
         Ok(state
             .records
             .values()
-            .filter(|record| record.state == AgentJobState::Pending)
+            .filter(|record| record.phase == AgentJobPhase::Pending)
             .map(summary_of)
             .collect())
     }
@@ -440,11 +430,13 @@ impl AgentBoard {
         let mut state = lock(&self.inner);
         sweep_all(&mut state, now)?;
         let (seq, record) = record_mut(&mut state, job_id)?;
-        match record.state {
-            AgentJobState::Pending => {}
-            AgentJobState::Claimed => return Err(conflict(ERROR_ALREADY_CLAIMED.to_string())),
-            AgentJobState::Done | AgentJobState::Cancelled => {
-                return Err(conflict(ERROR_NOT_PENDING.to_string()))
+        match record.phase {
+            AgentJobPhase::Pending => {}
+            AgentJobPhase::Claimed => {
+                return Err(conflict("the agent job is already claimed".to_string()))
+            }
+            AgentJobPhase::Done | AgentJobPhase::Consumed | AgentJobPhase::Cancelled => {
+                return Err(conflict("the agent job is not pending".to_string()))
             }
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
@@ -454,11 +446,10 @@ impl AgentBoard {
         record.lease_expires_ms = Some(lease_ends);
         record.claimed_ms = Some(now);
         let resumed = record.resumed;
-        let job = if resumed && !record.job.prompt.text.ends_with(RESUME_INSTRUCTION) {
-            with_note(record.job.clone(), RESUME_HEADING, RESUME_INSTRUCTION)
-        } else {
-            record.job.clone()
-        };
+        let mut job = record.job.clone();
+        if resumed {
+            job.prompt = prompt_of(&with_resume_note(&job.prompt.text));
+        }
         tracing::info!(job = job_id, actor = ?request.actor, host = ?request.host_id, "agent job claimed");
         persist(&mut state, seq)?;
         Ok(AgentClaim {
@@ -481,8 +472,8 @@ impl AgentBoard {
         sweep_all(&mut state, now)?;
         let (_, record) = record_mut(&mut state, job_id)?;
         let owned = record.claim_token.as_deref() == Some(claim_token);
-        match (record.state, owned) {
-            (AgentJobState::Claimed, true) => {
+        match (record.phase, owned) {
+            (AgentJobPhase::Claimed, true) => {
                 let lease_ends = lease_end(now);
                 record.lease_expires_ms = Some(lease_ends);
                 Ok(AgentHeartbeat {
@@ -490,11 +481,11 @@ impl AgentBoard {
                     cancel_requested: false,
                 })
             }
-            (AgentJobState::Cancelled, true) => Ok(AgentHeartbeat {
+            (AgentJobPhase::Cancelled, true) => Ok(AgentHeartbeat {
                 lease_expires_at: iso_of(now),
                 cancel_requested: true,
             }),
-            _ => Err(conflict(ERROR_LEASE_LOST.to_string())),
+            _ => Err(conflict("the lease on the agent job is lost".to_string())),
         }
     }
 
@@ -515,16 +506,18 @@ impl AgentBoard {
         sweep_all(&mut state, now)?;
         let (seq, record) = record_mut(&mut state, job_id)?;
         if record.claim_token.as_deref() != Some(token) {
-            return Err(conflict(ERROR_WRONG_TOKEN.to_string()));
+            return Err(conflict("wrong claim token for the agent job".to_string()));
         }
-        if record.state == AgentJobState::Cancelled {
+        if record.phase == AgentJobPhase::Cancelled {
             let mut ignored = ack(job_id, false, false, NEXT_IGNORED);
-            ignored.reason = Some(REASON_RUN_CANCELLED.to_string());
+            ignored.reason = Some("the run was cancelled".to_string());
             return Ok(ignored);
         }
-        if record.state == AgentJobState::Done {
+        if matches!(record.phase, AgentJobPhase::Done | AgentJobPhase::Consumed) {
             if record.result_digest.as_deref() != Some(digest.as_str()) {
-                return Err(conflict(ERROR_DIFFERENT_RESULT.to_string()));
+                return Err(conflict(
+                    "a different result was already posted for the agent job".to_string(),
+                ));
             }
             let next = if record.repair_job_id.is_some() {
                 NEXT_REPAIR
@@ -535,16 +528,15 @@ impl AgentBoard {
             duplicate.repair_job_id.clone_from(&record.repair_job_id);
             return Ok(duplicate);
         }
-        let outcome = AgentOutcome::parse(&result.outcome).ok_or_else(|| {
-            DomainError::Config(format!("{REASON_UNKNOWN_OUTCOME} `{}`", result.outcome))
-        })?;
+        let outcome = AgentOutcome::parse(&result.outcome)
+            .ok_or_else(|| DomainError::Config(format!("unknown outcome `{}`", result.outcome)))?;
         let retry_after = result
             .agent
             .as_ref()
             .and_then(|report| report.retry_after_seconds);
         let reason = match (outcome, retry_after) {
             (AgentOutcome::RateLimited, Some(seconds)) => Some(format!(
-                "{} ({RETRY_AFTER_NOTE} {seconds}{RETRY_AFTER_UNIT})",
+                "{} (retry after {seconds}{RETRY_AFTER_UNIT})",
                 result.reason.as_deref().unwrap_or_default()
             )),
             _ => result.reason.clone(),
@@ -553,7 +545,7 @@ impl AgentBoard {
             outcome,
             reason.as_deref(),
             &record.job.io.stage_dir,
-            AgentRole::parse(&record.job.agent.role),
+            aidp_core::models::enums::AgentRole::parse(&record.job.agent.role),
             &record.job.io.declared_outputs,
             record.job.attempt,
         );
@@ -594,7 +586,7 @@ impl AgentBoard {
         let open: Vec<u32> = state
             .records
             .iter_mut()
-            .filter(|(_, record)| record.state.is_open())
+            .filter(|(_, record)| record.phase.is_open())
             .filter_map(|(seq, record)| {
                 apply(record, AgentJobEvent::CancelRequested, 0)
                     .is_ok()
@@ -633,7 +625,7 @@ impl AgentBoard {
         lock(&self.inner)
             .records
             .values()
-            .any(|record| record.state == AgentJobState::Claimed)
+            .any(|record| record.phase == AgentJobPhase::Claimed)
     }
 }
 

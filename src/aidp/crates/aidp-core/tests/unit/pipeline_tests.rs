@@ -180,3 +180,36 @@ stages:
     assert!(err.to_string().contains("input 'kind' default ''"), "{err}");
     parse(&yaml("[\"\", music, sfx]")).expect("a default listed in the values must load");
 }
+
+#[test]
+fn a_mapping_output_loses_its_extension_like_a_string_one() {
+    let pipeline = parse(
+        "version: 5\nid: demo\nstages:\n  - name: s\n    agent: executor\n    outputs:\n      - name: report.json\n      - plan.md\n",
+    )
+    .unwrap();
+    assert_eq!(pipeline.stages[0].output_names(), ["report", "plan"]);
+}
+
+#[test]
+fn an_unparsable_pipeline_left_out_of_discovery_is_warned() {
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("discover-unparsable");
+    std::fs::write(workspace.path().join("broken.yaml"), "id: [unclosed").unwrap();
+
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(discover(&[workspace.path()]).unwrap().is_empty());
+    });
+
+    assert!(logs.contains("broken.yaml"), "{logs}");
+}
+
+#[test]
+fn an_unreadable_pipeline_is_a_typed_read_error() {
+    let error = load(Path::new("/nonexistent/pipeline.yaml")).unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<PipelineError>(),
+        Some(PipelineError::Read { .. })
+    ));
+    assert!(error
+        .chain()
+        .any(|cause| cause.downcast_ref::<std::io::Error>().is_some()));
+}

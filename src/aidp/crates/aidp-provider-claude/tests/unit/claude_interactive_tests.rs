@@ -8,13 +8,23 @@ use aidp_agents::{
 use aidp_core::process_runner::ScriptedProcessRunner;
 
 use super::{alias_sessions, alias_summaries};
-use crate::claude_provider::ClaudeCodeProvider;
+use crate::models::ClaudeCodeProvider;
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
 const OPUS: &str = "opus";
 const HAIKU: &str = "haiku";
 const HIGH: &str = "high";
 const UNKNOWN_EFFORT: &str = "turbo";
+
+/// Claude on a program that exists, whatever the machine has installed.
+fn claude() -> ClaudeCodeProvider {
+    let program = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()))
+        .with_entry(Some(program), Vec::new())
+}
 
 fn request(session_id: Option<&str>, resume: bool) -> InteractiveRequest {
     InteractiveRequest {
@@ -37,7 +47,7 @@ fn owned(id: &str, cwd: &str) -> OwnedSession {
 
 #[test]
 fn new_session_passes_the_given_id() {
-    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    let provider = claude();
     let command = provider
         .interactive_command(&request(Some(ID), false))
         .unwrap();
@@ -47,7 +57,7 @@ fn new_session_passes_the_given_id() {
 
 #[test]
 fn resume_passes_resume_and_a_bad_id_is_refused() {
-    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    let provider = claude();
     let command = provider
         .interactive_command(&request(Some(ID), true))
         .unwrap();
@@ -63,16 +73,39 @@ fn alias_command_carries_the_entry_environment() {
         env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),
         ..ProviderEntry::default()
     };
-    let provider =
-        ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).with_alias("free", &entry);
+    let provider = claude().with_alias("free", &entry);
     let command = provider.interactive_command(&request(None, false)).unwrap();
     assert_eq!(command.args.last().map(String::as_str), Some("--x"));
     assert_eq!(command.env["ANTHROPIC_BASE_URL"], "http://x");
 }
 
 #[test]
+fn an_alias_on_its_own_endpoint_removes_the_inherited_keys_and_host_login() {
+    let entry = ProviderEntry {
+        env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),
+        ..ProviderEntry::default()
+    };
+    let provider = claude().with_alias("free", &entry);
+    let command = provider.interactive_command(&request(None, false)).unwrap();
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        assert!(
+            command.env_remove.iter().any(|removed| removed == name),
+            "{name}"
+        );
+    }
+    assert!(!command
+        .env_remove
+        .iter()
+        .any(|removed| removed == "ANTHROPIC_BASE_URL"));
+}
+
+#[test]
 fn a_new_session_without_an_id_gets_a_generated_one_it_passes_and_returns() {
-    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    let provider = claude();
     let command = provider.interactive_command(&request(None, false)).unwrap();
     let id = command.session_id.expect("a generated id");
     assert_eq!(command.args, ["--session-id", id.as_str(), "--x"]);
@@ -109,7 +142,7 @@ fn an_alias_lists_the_sessions_it_owns_enriched_by_the_scan() {
 
 #[test]
 fn a_chosen_model_and_effort_reach_the_command() {
-    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    let provider = claude();
     let mut chosen = request(Some(ID), false);
     chosen.model = Some(OPUS.to_string());
     chosen.effort = Some(HIGH.to_string());
@@ -122,7 +155,7 @@ fn a_chosen_model_and_effort_reach_the_command() {
 
 #[test]
 fn an_effort_the_model_does_not_take_is_dropped() {
-    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    let provider = claude();
     for (model, effort) in [(HAIKU, HIGH), (OPUS, UNKNOWN_EFFORT)] {
         let mut chosen = request(Some(ID), false);
         chosen.model = Some(model.to_string());
@@ -134,7 +167,7 @@ fn an_effort_the_model_does_not_take_is_dropped() {
 
 #[test]
 fn the_login_offers_the_built_in_models_and_an_own_endpoint_only_its_entry() {
-    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
+    let provider = claude();
     let ids: Vec<String> = provider
         .models()
         .into_iter()
@@ -146,8 +179,7 @@ fn the_login_offers_the_built_in_models_and_an_own_endpoint_only_its_entry() {
         models: [("medium".to_string(), "auto:smart".to_string())].into(),
         ..ProviderEntry::default()
     };
-    let alias =
-        ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).with_alias("free", &entry);
+    let alias = claude().with_alias("free", &entry);
     let ids: Vec<String> = alias.models().into_iter().map(|choice| choice.id).collect();
     assert_eq!(ids, ["auto:smart"]);
 }

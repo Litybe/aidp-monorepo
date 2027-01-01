@@ -7,6 +7,7 @@
 //! second line is optional when reading: a one-line file written by the old script is
 //! validated by image path instead.
 
+use crate::proc_util::norm;
 use crate::process_handle::{open_failure, OpenFailure, ProcHandle};
 use std::path::Path;
 
@@ -38,10 +39,6 @@ pub fn format(e: &PidEntry) -> String {
         Some(c) => format!("{}\n{}\n", e.pid, c),
         None => format!("{}\n", e.pid),
     }
-}
-
-pub(crate) fn norm(p: &str) -> String {
-    p.replace('/', "\\").to_lowercase()
 }
 
 /// Decides whether the live process is the one the pid file talks about.

@@ -1,11 +1,12 @@
 //! The single seam deciding whether a launch is a native run or a legacy session.
 
-use crate::models::enums::engine::Engine;
-use crate::models::launched_run::LaunchedRun;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::NativeRunManager;
-use crate::sessions::{SessionManager, StartRequest};
+use aidp_gateway_base::models::enums::engine::Engine;
+use aidp_gateway_base::models::enums::launched_run::LaunchedRun;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::start_request::StartRequest;
+use aidp_gateway_sessions::sessions::SessionManager;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -56,11 +57,7 @@ fn native_request(
     Ok(StartNativeRun {
         client_request_id: None,
         inputs: merged_inputs(&request)?,
-        strict_mcp_config: request.strict_mcp_config,
-        mcp_config_id: request.mcp_config_id.clone(),
-        mcp_servers: request.mcp_servers.clone(),
-        denied_shell_commands: request.denied_shell_commands.clone(),
-        denied_mcp_tools: request.denied_mcp_tools.clone(),
+        limits: request.limits.clone(),
         project_id: request.project_id,
         template_id,
         target: request.target,
@@ -77,6 +74,8 @@ fn native_request(
         model: request.model,
         permission_mode: request.permission_mode,
         effort: request.effort,
+        max_budget_usd: request.max_budget_usd,
+        context_from: request.context_from,
         ticket,
         agent_executor: request.agent_executor,
         workflow_mcp: request.workflow_mcp,

@@ -1,5 +1,5 @@
-use super::*;
-use aidp_integrations::ErrorKind;
+use crate::models::enums::api_status::ApiStatus;
+use aidp_util::error_kind::ErrorKind;
 
 /// Every [`ApiStatus`] variant's `status()`/`code()` pair, checked against
 /// the wire values this crate has always answered with.
@@ -69,6 +69,8 @@ fn error_kind_converts_to_the_matching_api_status() {
         (ErrorKind::Upstream, ApiStatus::Upstream),
         (ErrorKind::Io, ApiStatus::Io),
         (ErrorKind::ShuttingDown, ApiStatus::ShuttingDown),
+        (ErrorKind::Invalid, ApiStatus::BadRequest),
+        (ErrorKind::Internal, ApiStatus::Internal),
     ];
     for (kind, expected) in cases {
         assert_eq!(ApiStatus::from(kind), expected);

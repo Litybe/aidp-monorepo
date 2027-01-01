@@ -209,3 +209,38 @@ fn a_cause_is_new_unless_an_earlier_bug_touched_the_file_for_the_same_reason() {
 fn a_cause_with_no_word_cannot_be_proven_different() {
     assert!(!differs_from_previous(SCENE, "ok", &[]));
 }
+
+#[test]
+fn ten_errors_is_an_error_line_and_zero_errors_is_not() {
+    assert_eq!(super::signatures("Build finished with 10 errors").len(), 1);
+    assert!(super::signatures("Build finished with 0 errors").is_empty());
+}
+
+#[test]
+fn an_infra_file_keeps_its_status_letter() {
+    let file = DoctorInfraFile {
+        path: "Packages/manifest.json".to_string(),
+        status: FileChangeStatus::Modified,
+        before_bytes: Some(2),
+        after_bytes: None,
+        suspect: false,
+    };
+    assert_eq!(
+        serde_json::to_string(&file).unwrap(),
+        r#"{"path":"Packages/manifest.json","status":"M","before_bytes":2,"after_bytes":null,"suspect":false}"#
+    );
+}
+
+#[test]
+fn an_action_is_refused_when_its_branch_cannot_be_fetched() {
+    let runner = aidp_testkit::scripted_runner::ScriptedRunner::new()
+        .fail("fetch", "fatal: unable to access the remote")
+        .rule("rev-parse", 0, "abc");
+    let git = Git {
+        runner: &runner,
+        cwd: std::path::Path::new("."),
+    };
+    let tips = crate::doctor::actions_git::fetched_tips(&git, &parent_branch(PARENT));
+    let refusal = tips.unwrap_err();
+    assert!(refusal.contains("was not fetched"), "{refusal}");
+}

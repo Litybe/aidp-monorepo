@@ -294,7 +294,7 @@ fn when_false_skips_the_step_with_a_reason() {
     let publish = step_state(&stepped, "publish");
     assert_eq!(publish.status, StepStatus::Skipped);
     assert_eq!(
-        publish.reason.as_deref(),
+        publish.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::WhenFalse.as_str())
     );
     assert!(publish.detail.as_deref().unwrap().contains("is false"));
@@ -317,7 +317,10 @@ fn skip_on_local_skips_only_local_tickets() {
         StepStatus::Skipped
     );
     assert_eq!(
-        step_state(&local, "tracker-only").reason.as_deref(),
+        step_state(&local, "tracker-only")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::SkipOn.as_str())
     );
     assert_eq!(local.0.status, FlowStatus::Done);
@@ -361,7 +364,10 @@ fn technical_error_fails_and_business_error_escalates() {
 
     assert_eq!(technical.0.status, FlowStatus::Failed);
     assert_eq!(
-        step_state(&technical, "a").reason.as_deref(),
+        step_state(&technical, "a")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::TechnicalError.as_str())
     );
     assert_eq!(business.0.status, FlowStatus::Escalated);
@@ -388,7 +394,7 @@ fn skipped_outcome_marks_the_step_skipped_and_continues() {
     let state = step_state(&stepped, "a");
     assert_eq!(state.status, StepStatus::Skipped);
     assert_eq!(
-        state.reason.as_deref(),
+        state.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::ActionSkipped.as_str())
     );
     assert_eq!(state.detail.as_deref(), Some("local_ticket"));
@@ -416,7 +422,7 @@ fn waiting_outcome_parks_the_step_and_the_flow() {
     let state = step_state(&stepped, "a");
     assert_eq!(state.status, StepStatus::WaitingExternal);
     assert_eq!(
-        state.reason.as_deref(),
+        state.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::ActionWaiting.as_str())
     );
     assert_eq!(state.detail.as_deref(), Some("worktree_cap"));
@@ -472,7 +478,10 @@ fn skip_moves_past_a_failed_step() {
     );
 
     assert_eq!(
-        step_state(&stepped, "a").reason.as_deref(),
+        step_state(&stepped, "a")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::ManualSkip.as_str())
     );
     assert!(has_effect(&stepped, "b:0:run_action"));
@@ -500,6 +509,69 @@ fn mark_passed_moves_past_a_failed_step_and_keeps_the_flow_going() {
     assert_eq!(passed.status, StepStatus::Done);
     assert_eq!(passed.outputs.get("marked_passed"), Some(&json!(true)));
     assert!(has_effect(&stepped, "b:0:run_action"));
+}
+
+#[test]
+fn a_step_marked_passed_shows_no_old_failure() {
+    let def = def_with(vec![action("a", FAIL)]);
+    let failed = send(
+        &def,
+        start(&def),
+        fail_with("a", 0, ActionOutcome::TechnicalError("boom".into())),
+    );
+
+    let stepped = send(
+        &def,
+        failed,
+        Event::MarkPassed {
+            step: "a".to_string(),
+            at: AT.to_string(),
+        },
+    );
+
+    assert_eq!(step_state(&stepped, "a").reason, None);
+    assert_eq!(step_state(&stepped, "a").detail, None);
+}
+
+#[test]
+fn an_unmerged_conflict_marked_passed_ends_the_run() {
+    let def = def_with(vec![pipeline("merge")]);
+    let conflicted = send(
+        &def,
+        start(&def),
+        finish_with("merge", 0, &[("conflict", json!(true))]),
+    );
+    assert_eq!(
+        step_state(&conflicted, "merge").status,
+        StepStatus::Escalated
+    );
+
+    let stepped = send(
+        &def,
+        conflicted,
+        Event::MarkPassed {
+            step: "merge".to_string(),
+            at: AT.to_string(),
+        },
+    );
+
+    assert_eq!(stepped.0.status, FlowStatus::Done);
+}
+
+#[test]
+fn abort_fails_the_step_that_owns_the_running_one() {
+    let mut loop_step = Step::new("retry_loop", StepKind::Loop);
+    loop_step.max = Some(2);
+    loop_step.until = Some("steps.build.outputs.ok == true".to_string());
+    loop_step.body = vec![pipeline("build")];
+    let def = def_with(vec![loop_step]);
+
+    let stepped = send(&def, start(&def), Event::Abort { at: AT.to_string() });
+
+    assert_eq!(
+        step_state(&stepped, "retry_loop").status,
+        StepStatus::Failed
+    );
 }
 
 #[test]
@@ -626,7 +698,7 @@ fn loop_repeats_then_escalates_when_max_is_reached() {
     assert_eq!(loop_state.status, StepStatus::Escalated);
     assert_eq!(loop_state.iteration, 2);
     assert_eq!(
-        loop_state.reason.as_deref(),
+        loop_state.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::MaxIterations.as_str())
     );
     assert_eq!(stepped.0.status, FlowStatus::Escalated);
@@ -731,6 +803,26 @@ fn pause_lets_the_running_step_finish_then_stops() {
 }
 
 #[test]
+fn a_paused_run_refuses_to_approve_the_ticket_ceiling() {
+    let def = def_with(vec![pipeline("build")]);
+    let mut stepped = start(&def);
+    stepped = send(
+        &def,
+        stepped,
+        Event::TicketBudgetExceeded {
+            step: "build".to_string(),
+            detail: "Plafond atteint".to_string(),
+            at: AT.to_string(),
+        },
+    );
+    stepped = send(&def, stepped, Event::Pause { at: AT.to_string() });
+
+    let reason = rejection(&def, stepped.0, decide("build", "approve"));
+
+    assert_eq!(reason, RejectReason::WrongState);
+}
+
+#[test]
 fn resume_without_pause_is_rejected() {
     let def = def_with(vec![action("a", NOOP)]);
     let stepped = start(&def);
@@ -750,7 +842,10 @@ fn abort_cancels_the_running_pipeline_session() {
     assert!(has_effect(&stepped, "build:0:cancel_session"));
     assert_eq!(stepped.0.status, FlowStatus::Aborted);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Aborted.as_str())
     );
     let again = rejection(&def, stepped.0, Event::Abort { at: AT.to_string() });
@@ -783,7 +878,10 @@ fn insufficient_budget_waits_externally_until_retry() {
 
     assert_eq!(stepped.0.status, FlowStatus::WaitingExternal);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Budget.as_str())
     );
     stepped = send(
@@ -813,7 +911,10 @@ fn orphaned_pipeline_fails_the_step_with_reason_orphaned() {
     );
 
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Orphaned.as_str())
     );
     assert_eq!(stepped.0.status, FlowStatus::Failed);
@@ -980,16 +1081,15 @@ fn human_decisions_have_stable_wire_strings_and_positive_set() {
     for (decision, text, positive) in expected {
         assert_eq!(decision.as_str(), text);
         assert_wire(decision, text);
-        assert_eq!(HumanDecision::parse(text), Some(decision));
+        assert_eq!(HumanDecision::from_label(text), Some(decision));
         assert_eq!(decision.is_ok(), positive);
     }
-    assert_eq!(HumanDecision::parse("custom"), None);
+    assert_eq!(HumanDecision::from_label("custom"), None);
 }
 
 #[test]
-fn flow_label_and_manual_prefix_keep_their_values() {
+fn flow_label_keeps_its_value() {
     assert_eq!(FLOW_LABEL, "flow");
-    assert_eq!(MANUAL_PREFIX, "manual-");
 }
 
 /// The ids of the run-action and start-pipeline effects, in emission order.
@@ -1225,6 +1325,25 @@ fn manual_completions_remain_valid_in_terminal_flows() {
     }
 }
 
+/// The effect id is written out as a stored flow file holds it, never built from the code.
+#[test]
+fn a_stored_manual_effect_id_is_still_recognised_once_the_flow_is_closed() {
+    let definition = def_with(Vec::new());
+    let mut stored = start(&definition);
+    stored.0.status = FlowStatus::Done;
+    let finished = advance(
+        &definition,
+        stored.0,
+        Event::ActionFinished {
+            effect_id: "manual-0:0:run_action".to_string(),
+            outcome: ActionOutcome::Ok(BTreeMap::new()),
+            at: LATER.to_string(),
+        },
+    )
+    .expect("a manual effect outlives its flow");
+    assert!(finished.1.iter().any(|effect| matches!(&effect.kind, EffectKind::Journal {line, ..} if line == "manual effect manual-0:0:run_action finished")));
+}
+
 /// A manual action failure retains the refusal reason in the journal.
 #[test]
 fn manual_action_errors_are_visible_without_failing_the_flow() {
@@ -1259,7 +1378,10 @@ fn rejected_human_gate_never_launches_deployment_or_allows_skip() {
         assert_eq!(denied.0.current.as_deref(), Some(gate));
         let state = &denied.0.steps[gate];
         assert_eq!(state.status, StepStatus::Escalated);
-        assert_eq!(state.reason.as_deref(), Some(StepReason::Rejected.as_str()));
+        assert_eq!(
+            state.reason.as_ref().map(StepReason::as_str),
+            Some(StepReason::Rejected.as_str())
+        );
         assert_eq!(
             state.detail.as_deref(),
             Some(format!("{REJECTED_DETAIL} {REJECT_ACTOR}").as_str())
@@ -1487,7 +1609,10 @@ fn busy_resource_waits_externally_until_retry() {
 
     assert_eq!(stepped.0.status, FlowStatus::WaitingExternal);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some("resource:unity-editor")
     );
     stepped = send(
@@ -1541,7 +1666,7 @@ fn ticket_ceiling_makes_the_pipeline_step_wait_for_a_human() {
     let held = step_state(&stepped, "build");
     assert_eq!(held.status, StepStatus::WaitingHuman);
     assert_eq!(
-        held.reason.as_deref(),
+        held.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::TicketBudget.as_str())
     );
     assert_eq!(held.detail.as_deref(), Some("Plafond atteint"));
@@ -1568,7 +1693,10 @@ fn rejecting_the_ticket_ceiling_escalates_the_run_with_reason_ticket_budget() {
 
     assert_eq!(stepped.0.status, FlowStatus::Escalated);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::TicketBudget.as_str())
     );
 }
@@ -1611,7 +1739,10 @@ fn entry_start_runs_kept_steps_then_lands_with_assumed_outputs() {
     let stepped = send(&def, stepped, finish(STEP_CHECKOUT, 0));
     let skipped = step_state(&stepped, STEP_TEST_LOOP);
     assert_eq!(skipped.status, StepStatus::Skipped);
-    assert_eq!(skipped.reason.as_deref(), Some(StepReason::Forced.as_str()));
+    assert_eq!(
+        skipped.reason.as_ref().map(StepReason::as_str),
+        Some(StepReason::Forced.as_str())
+    );
     assert_eq!(
         step_state(&stepped, STEP_TEST).outputs[OUTPUT_PASSED],
         json!(true)
@@ -1805,6 +1936,28 @@ fn pipeline_retry_effort_is_set_on_manual_retry_after_failure() {
 }
 
 #[test]
+fn a_start_held_by_the_ticket_ceiling_is_not_a_retry() {
+    let mut step = pipeline(STEP_BUILD);
+    step.retry_effort = Some(RETRY_EFFORT_HIGH.to_string());
+    let def = def_with(vec![step]);
+
+    let held = send(
+        &def,
+        start(&def),
+        Event::TicketBudgetExceeded {
+            step: STEP_BUILD.to_string(),
+            detail: "ceiling reached".to_string(),
+            at: AT.to_string(),
+        },
+    );
+    let approved = send(&def, held, decide(STEP_BUILD, "approve"));
+    let second_id = effect_id(STEP_BUILD, 1, EffectName::StartPipeline.as_str());
+
+    assert!(has_effect(&approved, &second_id));
+    assert_eq!(start_pipeline_effort(&approved, &second_id), None);
+}
+
+#[test]
 fn pipeline_without_retry_effort_keeps_effort_absent_and_omitted_from_json() {
     let step = pipeline(STEP_BUILD);
     let step_json = serde_json::to_value(&step).unwrap();
@@ -1850,7 +2003,10 @@ fn approve_only_gate_accepts_reject_and_keeps_report_while_ok_ko_stays_strict() 
     assert_eq!(denied.0.status, FlowStatus::Escalated);
     assert_eq!(denied.0.steps["gate"].status, StepStatus::Escalated);
     assert_eq!(
-        denied.0.steps["gate"].reason.as_deref(),
+        denied.0.steps["gate"]
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Rejected.as_str())
     );
     assert_eq!(denied.0.steps["gate"].outputs[OUTPUT_REPORT], reason);

@@ -105,6 +105,17 @@ With `on_error: warn` a failed or escalated action records a warning and the run
 An action failure without structured output records a configuration and host-log hint instead of an empty error.
 Child stderr remains in the host logs; the journal does not copy potentially sensitive diagnostics.
 
+## Daemon refusals of the token
+
+A daemon reply 401 or 403 exits 4 in every command that calls it for `flow`, `cost ticket`, `gh pr-fix`,
+`memory model` and `run exec`. Before, `flow` and `cost ticket` exited 1 on 403, `gh pr-fix` and
+`memory model` exited 1 on 401, and `run exec` exited 5 on both.
+
+`aidp ticket start|adopt|dispatch|budget` follow the same daemon statuses as `flow`: 401, 403 and 409 exit 4,
+404 exits 3, 400 exits 7, an unreachable daemon exits 5, and any other reply exits 1. Before, all of them exited 1.
+`aidp gateway worktrees` still exits 1 on every daemon failure: the flow actions that run it report `failed` on 1
+and would report `escalated` on 3 or 4.
+
 ## Flow action verbs
 
 `aidp flow git-branch|git-push|pr-create` exit:
@@ -115,3 +126,14 @@ Child stderr remains in the host logs; the journal does not copy potentially sen
 - 7 on a usage fault, including `flow pr-create` without a body.
 - `flow git-push` exits 3 when the repository has no `origin`, 4 when it refuses the push (a foreign author's commits on the remote branch), 5 on an upstream failure, and 6 when a new branch has nothing to publish.
 - `flow pr-create` reuses an open PR for the branch instead of creating a second one, and exits 7 when it must create one and gets no body.
+
+## Agent-provider and Unity errors
+
+A command that fails on one of these now exits by its kind instead of 1:
+
+- 7 on a refused value (`aidp unity` with an unknown option value or an invalid asset path), an unreadable providers config, or
+  a control the provider does not support.
+- 3 on an unknown provider, session or Unity result file.
+- 4 on a busy agent or a refused copy-on-write operation.
+- 5 on a provider that cannot be started, or a failed Unity editor, `git` or copy command.
+- 1 on an I/O or internal fault, as before.

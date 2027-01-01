@@ -1,7 +1,7 @@
 //! End-to-end tests for the local verbs of `aidp flow`.
 
 use crate::common;
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use common::*;
 use std::path::PathBuf;
 

@@ -1,4 +1,7 @@
-use aidp_core::run::{render_progress, render_summary, RunState, StageState, StageStatus};
+use aidp_core::{
+    models::run_state::{RunState, StageState, StageStatus},
+    run::{render_progress, render_summary},
+};
 use std::path::PathBuf;
 
 const RUN_ID: &str = "20260101-000000-abcd";

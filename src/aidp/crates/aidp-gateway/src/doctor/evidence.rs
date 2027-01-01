@@ -1,12 +1,14 @@
 //! The evidence bundle of an incident: copies of what broke, gathered by the daemon so the
 //! investigation reads files instead of reaching into the daemon.
 
-use crate::flows::store::FlowExport;
-use crate::models::constants::doctor::{
+use crate::doctor::run_files::{is_small_file, stage_files};
+use crate::models::bundle_files::BundleFiles;
+use crate::models::DoctorCandidate;
+use aidp_gateway_base::models::constants::doctor::{
     DAEMON_ERR_LOG, EVIDENCE_DIR, EVIDENCE_INDEX_FILE, LOG_LEVELS, LOG_TAIL_BYTES, LOG_TAIL_LINES,
 };
-use crate::models::native_run_view::NativeRunView;
-use crate::models::DoctorCandidate;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_flows::flows::store::FlowExport;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -24,7 +26,7 @@ const LOG_FILE: &str = "daemon.err.log.tail";
 const PR_FILE: &str = "pr-status.json";
 const UNITY_FILE: &str = "unity-status.json";
 const FILES_KEY: &str = "files";
-const INCIDENT_KEY: &str = "incident";
+const MISSING_KEY: &str = "missing";
 
 /// What the bundle is built from.
 pub struct EvidenceSource<'a> {
@@ -39,11 +41,12 @@ pub struct EvidenceSource<'a> {
     pub convergence: Vec<(&'static str, Value)>,
 }
 
-/// Writes the bundle under `bundle/evidence/` and returns the list of files written.
+/// Writes the bundle under `bundle/evidence/` and returns the list of files written; the index names
+/// the ones that could not be.
 pub fn write_bundle(bundle: &Path, source: &EvidenceSource<'_>) -> anyhow::Result<Vec<String>> {
     let evidence = bundle.join(EVIDENCE_DIR);
     std::fs::create_dir_all(&evidence)?;
-    let mut files = Vec::new();
+    let mut files = BundleFiles::default();
     if let Some(flow) = &source.flow {
         write_text(&evidence.join(FLOW_STATE_EXPORT), &flow.state, &mut files);
         write_text(
@@ -75,18 +78,21 @@ pub fn write_bundle(bundle: &Path, source: &EvidenceSource<'_>) -> anyhow::Resul
         let text = serde_json::to_string_pretty(value)?;
         write_text(&evidence.join(name), &text, &mut files);
     }
-    let index = json!({ INCIDENT_KEY: source.candidate, FILES_KEY: files });
+    let mut index = json!({ "incident": source.candidate, FILES_KEY: files.written });
+    if !files.missing.is_empty() {
+        index[MISSING_KEY] = Value::from(files.missing.clone());
+    }
     write_text(
         &evidence.join(EVIDENCE_INDEX_FILE),
         &serde_json::to_string_pretty(&index)?,
         &mut files,
     );
-    Ok(files)
+    Ok(files.written)
 }
 
 /// Writes the stored state and daemon view of the run into the bundle, from the database.
-fn export_run(run_id: &str, run_dir: &Path, evidence: &Path, files: &mut Vec<String>) {
-    let Ok((database, _)) = aidp_state::resolve_for_vault(run_dir) else {
+fn export_run(run_id: &str, run_dir: &Path, evidence: &Path, files: &mut BundleFiles) {
+    let Ok((database, _)) = aidp_state::vault_binding::resolve_for_vault(run_dir) else {
         return;
     };
     let Ok(Some(record)) = aidp_core::run::find(&database, run_id) else {
@@ -117,51 +123,30 @@ fn needles(candidate: &DoctorCandidate) -> Vec<String> {
     .collect()
 }
 
-fn copy_into(from: &Path, to: &Path, files: &mut Vec<String>) {
-    if std::fs::copy(from, to).is_ok() {
-        files.push(to.to_string_lossy().to_string());
-    }
-}
-
-fn write_text(to: &Path, text: &str, files: &mut Vec<String>) {
-    if std::fs::write(to, text).is_ok() {
-        files.push(to.to_string_lossy().to_string());
-    }
+fn write_text(to: &Path, text: &str, files: &mut BundleFiles) {
+    files.record(to, std::fs::write(to, text));
 }
 
 /// The small `.json` and `.md` files of each stage directory of the run: replies and results.
-fn copy_stage_files(run_dir: &Path, to: &Path, files: &mut Vec<String>) {
-    let Ok(stages) = std::fs::read_dir(run_dir) else {
-        return;
-    };
-    for stage in stages
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-    {
-        let Some(name) = stage.file_name() else {
-            continue;
-        };
-        let target = to.join(name);
-        let Ok(entries) = std::fs::read_dir(&stage) else {
-            continue;
-        };
-        for file in entries.flatten() {
-            let path = file.path();
-            let small = file
-                .metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.len() <= STAGE_FILE_MAX_BYTES);
-            let wanted = path
+fn copy_stage_files(run_dir: &Path, to: &Path, files: &mut BundleFiles) {
+    let results = stage_files(run_dir, |entry| {
+        is_small_file(entry, STAGE_FILE_MAX_BYTES)
+            && entry
+                .path()
                 .extension()
                 .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| STAGE_FILE_EXTENSIONS.contains(&extension));
-            if !(small && wanted) || std::fs::create_dir_all(&target).is_err() {
-                continue;
-            }
-            if let Some(file_name) = path.file_name() {
-                copy_into(&path, &target.join(file_name), files);
-            }
-        }
+                .is_some_and(|extension| STAGE_FILE_EXTENSIONS.contains(&extension))
+    });
+    for path in results {
+        let (Some(stage), Some(file_name)) =
+            (path.parent().and_then(Path::file_name), path.file_name())
+        else {
+            continue;
+        };
+        let target = to.join(stage);
+        let copy = target.join(file_name);
+        let copied = std::fs::create_dir_all(&target).and_then(|()| std::fs::copy(&path, &copy));
+        files.record(&copy, copied);
     }
 }
 

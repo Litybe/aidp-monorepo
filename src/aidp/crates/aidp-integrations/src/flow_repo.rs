@@ -1,32 +1,17 @@
 //! Loads the flow configuration: `.aidp/flow.json` of the workspace over the `flow` key of the user config.
 
 use crate::models::constants::flow_repo::{
-    AIDP_DIR, FLOW_CONFIG_FILE, NOT_AN_OBJECT, PARSE_ERROR_PREFIX, READ_ERROR_PREFIX, USER_FLOW_KEY,
+    FLOW_CONFIG_FILE, NOT_AN_OBJECT, PARSE_ERROR_PREFIX, READ_ERROR_PREFIX, USER_FLOW_KEY,
 };
 use crate::models::flow_repo_config::FlowRepoConfig;
+use aidp_util::json_merge::merge_json;
+use aidp_util::names::AIDP_DIR;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// `<workspace>/.aidp/flow.json`.
 pub fn config_path(workspace_root: &Path) -> PathBuf {
     workspace_root.join(AIDP_DIR).join(FLOW_CONFIG_FILE)
-}
-
-/// Overlays `over` on `base`: objects merge key by key, any other value replaces.
-pub fn merge(base: Value, over: Value) -> Value {
-    match (base, over) {
-        (Value::Object(mut base_map), Value::Object(over_map)) => {
-            for (key, over_value) in over_map {
-                let merged = match base_map.remove(&key) {
-                    Some(base_value) => merge(base_value, over_value),
-                    None => over_value,
-                };
-                base_map.insert(key, merged);
-            }
-            Value::Object(base_map)
-        }
-        (_, over_value) => over_value,
-    }
 }
 
 fn parse_object(text: &str, origin: &str) -> anyhow::Result<Value> {
@@ -45,18 +30,18 @@ pub fn parse(user_text: Option<&str>, repo_text: Option<&str>) -> anyhow::Result
     if let Some(text) = user_text {
         let user = parse_object(text, USER_FLOW_KEY)?;
         if let Some(defaults) = user.get(USER_FLOW_KEY) {
-            merged = merge(merged, defaults.clone());
+            merge_json(&mut merged, defaults);
         }
     }
     if let Some(text) = repo_text {
-        merged = merge(merged, parse_object(text, FLOW_CONFIG_FILE)?);
+        merge_json(&mut merged, &parse_object(text, FLOW_CONFIG_FILE)?);
     }
     serde_json::from_value(merged)
         .map_err(|error| anyhow::anyhow!("{PARSE_ERROR_PREFIX} {FLOW_CONFIG_FILE}: {error}"))
 }
 
 fn read_optional(path: &Path) -> anyhow::Result<Option<String>> {
-    match aidp_core::text::read_text_file(path) {
+    match aidp_util::text::read_text_file(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => anyhow::bail!("{READ_ERROR_PREFIX} {}: {error}", path.display()),
@@ -74,5 +59,5 @@ pub fn load(workspace_root: &Path) -> anyhow::Result<FlowRepoConfig> {
 }
 
 #[cfg(test)]
-#[path = "tests/units/flow_repo_tests.rs"]
+#[path = "../tests/unit/flow_repo_tests.rs"]
 mod flow_repo_tests;

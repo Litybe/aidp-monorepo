@@ -1,5 +1,5 @@
 use super::*;
-use aidp_core::run::{StageState, StageStatus};
+use aidp_core::models::run_state::{StageState, StageStatus};
 
 fn state_with(stages: &[(&str, StageStatus, Option<u64>)]) -> RunState {
     let mut run_state: RunState = serde_json::from_value(serde_json::json!({

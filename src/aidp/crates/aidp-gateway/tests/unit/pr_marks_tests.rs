@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const CORRUPT_DOCUMENT: &str = "{ \"o/r#1\": broken";
 const MARK_KEY: &str = "o/r#1";

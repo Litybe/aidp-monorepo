@@ -2,8 +2,9 @@
 //! These tests verify the HTTP API behavior by starting a ServeHandle on port 0,
 //! seeding fixtures, and making actual HTTP requests through ureq.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
@@ -194,14 +195,7 @@ fn boot_server_with_vault(vault_root: PathBuf) -> (PathBuf, ServeHandle, u16) {
     let port = listener.local_addr().expect("no local_addr").port();
     assert_ne!(port, 0, "port must be non-zero");
 
-    let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root,
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir.clone(), vault_root);
 
     let handle = serve_on(listener, config).expect("serve_on failed");
     assert_eq!(handle.port(), port, "returned port must match bound port");
@@ -264,12 +258,8 @@ fn scenario_2_read_only_mode() {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: true, // ← read-only mode
-        allowed_origins: vec![],
+        read_only: true,
+        ..config::config(state_dir, PathBuf::new())
     };
 
     let handle = serve_on(listener, config).expect("serve_on failed");
@@ -290,8 +280,7 @@ fn scenario_2_read_only_mode() {
         .set("X-Aidp-Token", "hook-secret")
         .send_json(json!({}))
         .unwrap_or_else(|e| e.into_response().unwrap());
-    // The /hooks route may return 404 (automation not found) or 200, but NOT 403.
-    assert_ne!(resp.status(), 403);
+    assert_eq!(resp.status(), 400);
 
     handle.stop();
 }
@@ -453,14 +442,7 @@ fn scenario_6_usage_aggregation() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -531,14 +513,7 @@ fn scenario_7_dispatcher_plan_no_vault() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(), // ← empty vault root = no-vault mode
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -588,14 +563,7 @@ fn scenario_8_export() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -673,14 +641,7 @@ fn scenario_9_cleanup() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir.clone(), PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -704,10 +665,10 @@ fn scenario_9_cleanup() {
         .collect();
     assert_eq!(purged_strs, vec!["s-a", "s-b", "s-c"]);
 
-    let database = aidp_state::StateDb::open_in(&state_dir).expect("open the state database");
+    let database = aidp_state::db::StateDb::open_in(&state_dir).expect("open the state database");
     for purged_id in ["s-a", "s-b", "s-c"] {
         assert!(
-            !aidp_gateway::session_db::exists(&database, purged_id),
+            !aidp_gateway_sessions::session_db::exists(&database, purged_id).unwrap(),
             "{purged_id} should be deleted from the database"
         );
         assert!(
@@ -716,7 +677,7 @@ fn scenario_9_cleanup() {
         );
     }
     assert!(
-        aidp_gateway::session_db::exists(&database, "s-done"),
+        aidp_gateway_sessions::session_db::exists(&database, "s-done").unwrap(),
         "s-done should still exist"
     );
 
@@ -736,6 +697,18 @@ fn scenario_10_start_session_unknown_project_is_not_found() {
     assert_eq!(resp.status(), 404);
     let body: Value = resp.into_json().expect("invalid JSON response");
     assert!(body.get("error").is_some(), "body must carry an error key");
+
+    handle.stop();
+}
+
+#[test]
+fn an_upload_for_an_unknown_session_is_a_bad_request() {
+    let (_, handle, port) = boot_server();
+
+    let resp = ureq::post(&format!("{}/files", session_url(port, UNKNOWN_SESSION_ID)))
+        .send_json(json!({ "filename": "a.txt", "dataBase64": "YQ==" }))
+        .unwrap_or_else(|e| e.into_response().unwrap());
+    assert_eq!(resp.status(), 400);
 
     handle.stop();
 }
@@ -880,14 +853,7 @@ fn worktree_prune_does_not_purge_orphaned_sessions() {
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: vault.path().to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, vault.path().to_path_buf());
     let handle = serve_on(listener, config).expect("serve_on failed");
 
     let resp = ureq::post(&worktrees_prune_url(port))

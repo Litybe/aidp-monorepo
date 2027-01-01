@@ -1,7 +1,5 @@
 //! Every named constant this crate shares, one file per concept.
 
-pub use aidp_gateway_flows::models::constants::*;
-
 pub mod agent_tools;
 pub mod automation_command;
 pub mod automation_runs;
@@ -15,13 +13,13 @@ pub mod gateway_stop;
 pub mod legacy_archive;
 pub mod local_view;
 pub mod pr_detail_events;
-pub mod pr_fix_keys;
 pub mod pr_fix_limits;
 pub mod pr_fix_messages;
 pub mod pr_fix_permissions;
 pub mod pr_fix_recipe;
 pub mod purge_loop;
 pub mod remote_sessions;
+pub mod routes;
 pub mod runtime_api;
 pub mod slash_commands;
 pub mod slow_request;

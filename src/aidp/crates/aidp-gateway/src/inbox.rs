@@ -16,31 +16,19 @@
 use std::collections::HashMap;
 
 use crate::automations::AutomationRun;
-use crate::models::enums::{InboxAction, InboxKind, SessionStatus};
-pub use crate::models::inbox_entry::InboxEntry;
+use crate::models::enums::automation_run_status::AutomationRunStatus;
 use crate::models::pr_attention_record::PrAttentionRecord;
-use crate::sessions::SessionRecord;
-
-/// Urgency of a pull request attention entry, between gates and failures.
-const ATTENTION_URGENCY: u8 = 1;
+use aidp_gateway_base::models::constants::inbox_urgency::{
+    ATTENTION_URGENCY, FAILURE_URGENCY, PROPOSAL_URGENCY, RUNNING_URGENCY, WAITING_URGENCY,
+};
+use aidp_gateway_base::models::enums::{
+    inbox_action::InboxAction, inbox_kind::InboxKind, session_status::SessionStatus,
+};
+use aidp_gateway_base::models::inbox_entry::InboxEntry;
+use aidp_gateway_base::models::session_record::SessionRecord;
 
 fn session_title(s: &SessionRecord) -> String {
-    if let Some(t) = &s.title {
-        if !t.is_empty() {
-            return t.clone();
-        }
-    }
-    if let Some(t) = &s.target {
-        if !t.is_empty() {
-            return t.clone();
-        }
-    }
-    if let Some(t) = &s.template_id {
-        if !t.is_empty() {
-            return t.clone();
-        }
-    }
-    s.id.clone()
+    s.display_title(None).unwrap_or(&s.id).to_string()
 }
 
 /// Subtract 24h from `now` (RFC-3339) and format back to RFC-3339. Returns
@@ -58,8 +46,8 @@ fn attention_entries(attention: &[PrAttentionRecord]) -> Vec<InboxEntry> {
         .iter()
         .filter(|record| record.notified && !record.read)
         .map(|record| InboxEntry {
-            kind: InboxKind::Attention.as_str().to_string(),
-            action: InboxAction::Open.as_str().to_string(),
+            kind: InboxKind::Attention,
+            action: InboxAction::Open,
             title: format!("{}#{}", record.repo, record.number),
             detail: Some(record.signal.as_str().to_string()),
             session_id: None,
@@ -85,8 +73,8 @@ pub fn build_inbox(
     for s in sessions {
         if s.status == SessionStatus::WaitingUser && s.pending_question.is_some() {
             entries.push(InboxEntry {
-                kind: "gate".to_string(),
-                action: "reply".to_string(),
+                kind: InboxKind::Gate,
+                action: InboxAction::Reply,
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -95,7 +83,7 @@ pub fn build_inbox(
                 project_id: Some(s.project_id.clone()),
                 project_name: Some(s.project_name.clone()),
                 at: s.started_at.clone(),
-                urgency: 0,
+                urgency: WAITING_URGENCY,
             });
         }
     }
@@ -115,8 +103,8 @@ pub fn build_inbox(
         };
         if in_window {
             entries.push(InboxEntry {
-                kind: "failure".to_string(),
-                action: "open".to_string(),
+                kind: InboxKind::Failure,
+                action: InboxAction::Open,
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -125,7 +113,7 @@ pub fn build_inbox(
                 project_id: Some(s.project_id.clone()),
                 project_name: Some(s.project_name.clone()),
                 at,
-                urgency: 2,
+                urgency: FAILURE_URGENCY,
             });
         }
     }
@@ -145,7 +133,7 @@ pub fn build_inbox(
             Some(r) => *r,
             None => continue,
         };
-        if latest.status != "skipped" {
+        if latest.status != AutomationRunStatus::Skipped.as_str() {
             continue;
         }
         // Anchor is the automation's latest run's `started_at`, not `now`.
@@ -153,7 +141,7 @@ pub fn build_inbox(
         let skipped_in_window = group
             .iter()
             .filter(|r| {
-                r.status == "skipped"
+                r.status == AutomationRunStatus::Skipped.as_str()
                     && match &window_start {
                         Some(c) => r.started_at.as_str() >= c.as_str(),
                         None => true,
@@ -164,8 +152,8 @@ pub fn build_inbox(
             continue;
         }
         entries.push(InboxEntry {
-            kind: "skippedAutomation".to_string(),
-            action: "dismiss".to_string(),
+            kind: InboxKind::SkippedAutomation,
+            action: InboxAction::Dismiss,
             title: latest.automation_name.clone(),
             detail: latest.note.clone(),
             session_id: None,
@@ -174,7 +162,7 @@ pub fn build_inbox(
             project_id: None,
             project_name: None,
             at: latest.started_at.clone(),
-            urgency: 3,
+            urgency: PROPOSAL_URGENCY,
         });
     }
 
@@ -182,8 +170,8 @@ pub fn build_inbox(
     for s in sessions {
         if s.status == SessionStatus::Running && s.pending_question.is_none() {
             entries.push(InboxEntry {
-                kind: "runningSession".to_string(),
-                action: "open".to_string(),
+                kind: InboxKind::RunningSession,
+                action: InboxAction::Open,
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -192,7 +180,7 @@ pub fn build_inbox(
                 project_id: Some(s.project_id.clone()),
                 project_name: Some(s.project_name.clone()),
                 at: s.started_at.clone(),
-                urgency: 4,
+                urgency: RUNNING_URGENCY,
             });
         }
     }

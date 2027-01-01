@@ -1,17 +1,34 @@
 //! Which live sessions a clean daemon stop leaves queued, so the next start relaunches them.
 
-use crate::models::enums::SessionStatus;
+use crate::models::constants::session_resume::{RESUME_MISSING, RESUME_UNSUPPORTED};
 use crate::projects::Projects;
-use crate::queue::QueuedLaunch;
-use crate::sessions::{workspace_key_of, SessionRecord, StartRequest};
-use crate::time::now_iso;
+use crate::sessions::workspace_key_of;
 use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::AgentProvider;
-use aidp_state::StateDb;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::{session_record::SessionRecord, start_request::StartRequest};
+use aidp_gateway_base::time::now_iso;
+use aidp_state::db::StateDb;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// The provider session id a resumed `record` continues, once `provider` agrees it can.
+pub fn resumable_session_id(
+    record: &SessionRecord,
+    provider: &Arc<dyn AgentProvider>,
+) -> anyhow::Result<String> {
+    if !provider.capabilities().resume {
+        anyhow::bail!(RESUME_UNSUPPORTED);
+    }
+    let session_id = record
+        .session_id_for_resume()
+        .ok_or_else(|| anyhow::anyhow!(RESUME_MISSING))?;
+    provider.validate_session_id(&session_id)?;
+    Ok(session_id)
+}
 
 /// The stored start request of `record` when a restart may relaunch it, else `None`.
 ///
@@ -36,10 +53,7 @@ pub fn relaunch_request(
         return None;
     }
     let provider = providers.get(record.provider.as_deref().unwrap_or(LEGACY_PROVIDER))?;
-    let session_id = record.session_id_for_resume()?;
-    if !provider.capabilities().resume || provider.validate_session_id(&session_id).is_err() {
-        return None;
-    }
+    resumable_session_id(record, provider).ok()?;
     projects.get(&record.project_id)?;
     let workspace = record
         .workspace

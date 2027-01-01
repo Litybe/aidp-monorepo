@@ -12,26 +12,8 @@ pub const DEFAULT_SYNC_MINUTES: u32 = 10;
 /// Default cap on the open issues read per repository and sync.
 pub const DEFAULT_LIMIT: u32 = 200;
 
-/// Separator between the owner and the name of a repository.
-pub const REPO_SEPARATOR: char = '/';
-
 /// Separator between a status and a blocked reason in a `status_labels` key.
 pub const STATUS_REASON_SEPARATOR: char = ':';
-
-/// Blocked reason of an issue with no `CA-n` acceptance criterion.
-pub const NEEDS_REFINE_REASON: &str = "needs-refine";
-
-/// Blocked reason of an issue no routing rule matched.
-pub const NEEDS_ROUTING_REASON: &str = "needs-routing";
-
-/// Blocked reason of an issue labelled skip: never dispatched.
-pub const SKIP_REASON: &str = "skip";
-
-/// Blocked reason of a complete issue still waiting for its ready label.
-pub const NOT_READY_REASON: &str = "not-ready";
-
-/// Prefix of the blocked reason that hands the ticket to the state label it carried on GitHub.
-pub const LABEL_REASON_PREFIX: &str = "label:";
 
 /// Pattern of an acceptance criterion id in an issue body.
 pub const ACCEPTANCE_CRITERION_PATTERN: &str = r"\bCA-\d+\b";
@@ -43,8 +25,8 @@ pub const BLOCKER_SENTENCE_PATTERN: &str =
 /// Pattern of one issue reference: `#12` or `owner/name#12`.
 pub const ISSUE_REFERENCE_PATTERN: &str = r"(?:([\w.-]+/[\w.-]+))?#(\d+)\b";
 
-/// Pattern of a closing keyword for issue `{n}` in a pull request body.
-pub const CLOSING_KEYWORD_PATTERN: &str = r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#{n}\b";
+/// Pattern of a closing keyword up to the `#` of the issue number it closes in a pull request body.
+pub const CLOSING_KEYWORD_PREFIX: &str = r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#";
 
 /// Closing line appended to a pull request body that does not close its issue yet.
 pub const CLOSES_PREFIX: &str = "Closes #";
@@ -105,3 +87,9 @@ pub const BUG_REARM_WINDOW_HOURS: i64 = 24;
 
 /// Key of the parent's note frontmatter holding the [`crate::models::bug_rearm::BugRearm`].
 pub const BUG_REARM_KEY: &str = "bug_rearm";
+
+/// The `source` of a ticket mirrored from GitHub.
+pub const SOURCE_GITHUB: &str = "github";
+
+/// `GH-`, the start of a mirror key under the default prefix.
+pub const DEFAULT_MIRROR_KEY_START: &str = "GH-";

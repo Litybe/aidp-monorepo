@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::enums::{DoctorAction, DoctorCategory, DoctorTrigger};
 use crate::models::DoctorActionOutcome;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const ID: &str = "GH-5/implement@1";
 const CAUSE: &str = "the report stage answered needs_review while the PR exists";
@@ -40,6 +40,7 @@ fn incident() -> DoctorIncident {
             ok: true,
             detail: "retried `implement`".to_string(),
             at: AT.to_string(),
+            budget_raised: false,
         }),
         actions: Vec::new(),
         next_attempt_ms: None,
@@ -120,4 +121,15 @@ fn repo_slug_shape_is_enforced() {
     assert!(!is_repo_slug("acme"));
     assert!(!is_repo_slug("a/b/c"));
     assert!(!is_repo_slug("acme/re po"));
+}
+
+#[test]
+fn an_action_of_the_current_investigation_is_not_replayed() {
+    let mut incident = incident();
+    let at = aidp_util::time::millis_of(AT).unwrap();
+    incident.actions = incident.outcome.clone().into_iter().collect();
+    incident.investigated_ms = Some(at - 1);
+    assert!(acted_since_investigation(&incident));
+    incident.investigated_ms = Some(at + 1);
+    assert!(!acted_since_investigation(&incident));
 }

@@ -50,7 +50,7 @@ fn the_session_id_stays_one_url_segment() {
 
     assert_eq!(
         session.url(),
-        format!("{BASE_URL}{SESSIONS_PATH}/a%2Fb%3Fc%23d{SESSION_MCP_PATH}")
+        format!("{BASE_URL}{SESSIONS}/a%2Fb%3Fc%23d{SESSION_MCP_PATH}")
     );
 }
 

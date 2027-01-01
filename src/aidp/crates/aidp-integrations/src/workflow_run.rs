@@ -1,13 +1,20 @@
 //! Dispatches a GitHub Actions workflow, waits for its run and fetches its artifact, through `gh`.
 
 use crate::gh::gh;
+use crate::models::constants::gh_args::{
+    API_COMMAND, BRANCH_FLAG, JQ_FLAG, JSON_FLAG, REF_FLAG, REPOS_SEGMENT, STRING_FIELD_FLAG,
+    VIEW_COMMAND, WORKFLOW_FLAG,
+};
 use crate::models::constants::workflow_run::*;
+use crate::models::enums::workflow_conclusion::WorkflowConclusion;
+use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::workflow_run_candidate::WorkflowRunCandidate;
 use crate::models::workflow_run_listing::WorkflowRunListing;
 use crate::models::workflow_run_report::WorkflowRunReport;
 use crate::models::workflow_run_request::WorkflowRunRequest;
 use crate::models::workflow_run_view::WorkflowRunView;
 use crate::IntegrationError;
+use aidp_util::paths::file_stem_string;
 use chrono::{DateTime, Duration as SkewDuration, SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -16,10 +23,6 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 #[path = "../tests/unit/workflow_run_tests.rs"]
 mod tests;
-
-fn upstream(error: anyhow::Error) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
 
 /// `KEY=VALUE` inputs of a request, each checked to carry a key.
 pub fn validate_inputs(inputs: &[String]) -> Result<(), IntegrationError> {
@@ -41,11 +44,11 @@ pub fn dispatch_args(request: &WorkflowRunRequest) -> Vec<String> {
         COMMAND_WORKFLOW.to_string(),
         COMMAND_RUN.to_string(),
         request.workflow.clone(),
-        FLAG_REF.to_string(),
+        REF_FLAG.to_string(),
         git_ref.to_string(),
     ];
     for input in &request.inputs {
-        args.push(FLAG_FIELD.to_string());
+        args.push(STRING_FIELD_FLAG.to_string());
         args.push(input.clone());
     }
     args
@@ -57,15 +60,15 @@ pub fn list_args(request: &WorkflowRunRequest) -> Vec<String> {
     [
         COMMAND_RUN,
         COMMAND_LIST,
-        FLAG_WORKFLOW,
+        WORKFLOW_FLAG,
         request.workflow.as_str(),
-        FLAG_BRANCH,
+        BRANCH_FLAG,
         git_ref,
         FLAG_EVENT,
         EVENT_DISPATCH,
         FLAG_LIMIT,
         LIST_LIMIT,
-        FLAG_JSON,
+        JSON_FLAG,
         LIST_FIELDS,
     ]
     .map(str::to_string)
@@ -97,7 +100,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
             path.is_file()
                 && path
                     .extension()
-                    .is_some_and(|extension| extension == JSON_EXTENSION)
+                    .is_some_and(|extension| extension == "json")
         })
         .collect();
     files.sort();
@@ -113,10 +116,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
         match value {
             Value::Object(object) => merged.extend(object),
             other => {
-                let stem = file
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let stem = file_stem_string(&file);
                 merged.insert(stem, other);
             }
         }
@@ -126,7 +126,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
 
 fn gh_strings(args: &[String], repo: Option<&str>) -> Result<String, IntegrationError> {
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    gh(&borrowed, repo).map_err(upstream)
+    gh(&borrowed, repo).map_err(IntegrationError::upstream_from)
 }
 
 /// The sleep between two `gh run list` calls, capped at `FIND_POLL_SECONDS`.
@@ -135,6 +135,10 @@ pub fn find_poll_interval(poll_interval: Duration) -> Duration {
 }
 
 /// The not-found detail: workflow, ref, cutoff and what the last listing showed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a GitHub search bound and its message, in whole seconds"
+)]
 pub fn run_not_found_message(
     request: &WorkflowRunRequest,
     since: DateTime<Utc>,
@@ -192,9 +196,9 @@ fn await_run(
     let id = run_id.to_string();
     let args = [
         COMMAND_RUN,
-        COMMAND_VIEW,
+        VIEW_COMMAND,
         id.as_str(),
-        FLAG_JSON,
+        JSON_FLAG,
         VIEW_FIELDS,
     ]
     .map(str::to_string);
@@ -202,7 +206,7 @@ fn await_run(
         let text = gh_strings(&args, request.repo.as_deref())?;
         let view: WorkflowRunView = serde_json::from_str(&text)
             .map_err(|error| IntegrationError::upstream(error.to_string()))?;
-        if view.status == STATUS_COMPLETED {
+        if view.status == WorkflowStatus::Completed {
             return Ok(view);
         }
         if Instant::now() >= deadline {
@@ -226,9 +230,9 @@ pub fn sha_args(request: &WorkflowRunRequest) -> Vec<String> {
     let git_ref = request.git_ref.as_deref().unwrap_or(DEFAULT_REF);
     let repo = request.repo.as_deref().unwrap_or(CURRENT_REPO);
     [
-        COMMAND_API.to_string(),
-        format!("{API_REPOS}/{repo}/{API_COMMITS}/{git_ref}"),
-        FLAG_JQ.to_string(),
+        API_COMMAND.to_string(),
+        format!("{REPOS_SEGMENT}/{repo}/{API_COMMITS}/{git_ref}"),
+        JQ_FLAG.to_string(),
         SHA_QUERY.to_string(),
     ]
     .to_vec()
@@ -243,7 +247,7 @@ pub fn commit_list_args(sha: &str) -> Vec<String> {
         sha,
         FLAG_LIMIT,
         LIST_LIMIT,
-        FLAG_JSON,
+        JSON_FLAG,
         COMMIT_LIST_FIELDS,
     ]
     .map(str::to_string)
@@ -254,9 +258,9 @@ pub fn commit_list_args(sha: &str) -> Vec<String> {
 pub fn artifact_names_args(request: &WorkflowRunRequest, run_id: u64) -> Vec<String> {
     let repo = request.repo.as_deref().unwrap_or(CURRENT_REPO);
     [
-        COMMAND_API.to_string(),
-        format!("{API_REPOS}/{repo}/{API_RUNS}/{run_id}/{API_ARTIFACTS}"),
-        FLAG_JQ.to_string(),
+        API_COMMAND.to_string(),
+        format!("{REPOS_SEGMENT}/{repo}/{API_RUNS}/{run_id}/{API_ARTIFACTS}"),
+        JQ_FLAG.to_string(),
         ARTIFACT_NAMES_QUERY.to_string(),
     ]
     .to_vec()
@@ -271,7 +275,9 @@ pub fn reuse_allowed(request: &WorkflowRunRequest) -> bool {
 pub fn reusable_candidates(runs: &[WorkflowRunCandidate]) -> Vec<&WorkflowRunCandidate> {
     let mut ordered: Vec<&WorkflowRunCandidate> = runs
         .iter()
-        .filter(|run| run.status == STATUS_COMPLETED && run.conclusion == CONCLUSION_SUCCESS)
+        .filter(|run| {
+            run.status == WorkflowStatus::Completed && run.conclusion == WorkflowConclusion::Success
+        })
         .collect();
     ordered.sort_by_key(|run| std::cmp::Reverse(run.database_id));
     ordered
@@ -280,7 +286,16 @@ pub fn reusable_candidates(runs: &[WorkflowRunCandidate]) -> Vec<&WorkflowRunCan
 /// The newest run still queued or running.
 pub fn active_candidate(runs: &[WorkflowRunCandidate]) -> Option<&WorkflowRunCandidate> {
     runs.iter()
-        .filter(|run| ACTIVE_STATUSES.contains(&run.status.as_str()))
+        .filter(|run| {
+            matches!(
+                run.status,
+                WorkflowStatus::Queued
+                    | WorkflowStatus::InProgress
+                    | WorkflowStatus::Waiting
+                    | WorkflowStatus::Pending
+                    | WorkflowStatus::Requested
+            )
+        })
         .max_by_key(|run| run.database_id)
 }
 
@@ -307,14 +322,20 @@ fn reuse_completed(
     let found = reusable_candidates(runs)
         .into_iter()
         .find(|run| has_artifact(request, run.database_id, name))?;
-    fetch_report(
+    reusable(fetch_report(
         request,
         found.database_id,
         found.url.clone(),
         found.conclusion.clone(),
         found.head_sha.clone(),
-    )
-    .ok()
+    ))
+}
+
+/// The report of a run to reuse; a failed read is logged, and the caller dispatches.
+fn reusable(report: Result<WorkflowRunReport, IntegrationError>) -> Option<WorkflowRunReport> {
+    report
+        .inspect_err(|error| tracing::warn!(%error, "workflow run not reused"))
+        .ok()
 }
 
 /// A report built from a run of the same commit that already holds the artifact, if any: a
@@ -336,15 +357,15 @@ fn reused_report(request: &WorkflowRunRequest) -> Option<WorkflowRunReport> {
     )
     .ok()?;
     let conclusion = view.conclusion.unwrap_or_default();
-    if conclusion == CONCLUSION_SUCCESS && has_artifact(request, active.database_id, name) {
-        return fetch_report(
+    if conclusion == WorkflowConclusion::Success && has_artifact(request, active.database_id, name)
+    {
+        return reusable(fetch_report(
             request,
             active.database_id,
             view.url,
             conclusion,
             view.head_sha,
-        )
-        .ok();
+        ));
     }
     let runs = commit_runs(request)?;
     reuse_completed(request, &runs, name)
@@ -354,14 +375,14 @@ fn fetch_report(
     request: &WorkflowRunRequest,
     run_id: u64,
     url: String,
-    conclusion: String,
+    conclusion: WorkflowConclusion,
     head_sha: String,
 ) -> Result<WorkflowRunReport, IntegrationError> {
     let mut report = WorkflowRunReport {
         run_id,
         url,
-        passed: conclusion == CONCLUSION_SUCCESS,
-        conclusion,
+        passed: conclusion == WorkflowConclusion::Success,
+        conclusion: conclusion.to_string(),
         head_sha,
         artifact_dir: None,
         artifact: None,
@@ -381,7 +402,14 @@ fn fetch_report(
             dir_text.as_str(),
         ]
         .map(str::to_string);
-        gh_strings(&args, request.repo.as_deref())?;
+        if let Err(error) = gh_strings(&args, request.repo.as_deref()) {
+            if std::fs::read_dir(&dir)?.next().is_none() {
+                return Err(error);
+            }
+            std::fs::remove_dir_all(&dir)?;
+            std::fs::create_dir_all(&dir)?;
+            gh_strings(&args, request.repo.as_deref())?;
+        }
         report.artifact = merge_json_files(&dir)?;
         report.artifact_dir = Some(dir_text);
     }

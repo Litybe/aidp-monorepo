@@ -6,6 +6,8 @@ use crate::models::constants::pixellab::{
     BALANCE_KEYS, BALANCE_MAX_DEPTH, GENERATIONS_REMAINING_LABEL, MAX_RUNS_PER_TICKET,
     MAX_STAGE_DEPTH, META_PIXELLAB_BACKFILLED, USAGE_FILE,
 };
+use crate::vault_database::database_of_vault;
+use aidp_state::meta::{meta_get, meta_set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -127,7 +129,7 @@ pub fn balance_amount(raw: &Value) -> Option<f64> {
 
 /// Reads one usage file; `None` when it is missing or not the expected JSON.
 pub fn read_usage_file(path: &Path) -> Option<PixellabUsageFile> {
-    serde_json::from_str(&aidp_core::text::read_text_lenient(path).ok()?).ok()
+    serde_json::from_str(&aidp_util::text::read_text_file(path).ok()?).ok()
 }
 
 fn collect_files(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
@@ -161,30 +163,22 @@ pub struct RunUsageSummary {
 
 /// The newest balance (`balanceAfter`, else `balanceBefore`) of `files`, the first of equal dates.
 fn newest_balance(run_id: &str, files: &[PixellabUsageFile]) -> Option<BalanceSnapshot> {
-    let mut best: Option<BalanceSnapshot> = None;
-    for file in files {
-        let Some(raw) = file
+    newest_of(files.iter().filter_map(|file| {
+        let raw = file
             .balance_after
             .clone()
-            .or_else(|| file.balance_before.clone())
-        else {
-            continue;
-        };
-        let recorded_at = file.recorded_at.clone().unwrap_or_default();
-        if best.as_ref().is_some_and(|b| b.recorded_at >= recorded_at) {
-            continue;
-        }
-        best = Some(BalanceSnapshot {
+            .or_else(|| file.balance_before.clone())?;
+        Some(BalanceSnapshot {
             amount: balance_amount(&raw),
             raw,
-            recorded_at,
+            recorded_at: file.recorded_at.clone().unwrap_or_default(),
             run_id: run_id.to_string(),
-        });
-    }
-    best
+        })
+    }))
 }
 
-/// The usage and the newest balance of one run, from a single read of its usage files.
+/// The usage and the newest balance of one run, from a single read of its usage files: generations
+/// summed over its stages, balance from the first `balanceBefore` to the last `balanceAfter`.
 pub fn summarize_run(run_id: &str, run_dir: &Path) -> RunUsageSummary {
     let mut files: Vec<PixellabUsageFile> = usage_files(run_dir)
         .iter()
@@ -212,12 +206,6 @@ pub fn summarize_run(run_id: &str, run_dir: &Path) -> RunUsageSummary {
     RunUsageSummary { usage, balance }
 }
 
-/// The usage of one run: generations summed over its stages, balance from the first
-/// `balanceBefore` to the last `balanceAfter`.
-pub fn aggregate_run(run_id: &str, run_dir: &Path) -> RunPixellabUsage {
-    summarize_run(run_id, run_dir).usage
-}
-
 /// The usage of a ticket from the usage of its runs, newest run first.
 pub fn ticket_usage_of(
     key: &str,
@@ -235,9 +223,19 @@ pub fn ticket_usage_of(
     }
 }
 
-/// The usage of ticket `key` as recorded on its runs in the state database.
-pub fn aggregate_ticket(vault: &Path, key: &str) -> TicketPixellabUsage {
-    crate::run_costs::RunCosts::open(vault).pixellab_of(key)
+/// Writes the usage and the newest balance of `summary` on the row of run `run_id`.
+fn store_summary(
+    database: &aidp_state::db::StateDb,
+    run_id: &str,
+    summary: &RunUsageSummary,
+) -> anyhow::Result<()> {
+    let usage = serde_json::to_string(&summary.usage)?;
+    let balance = summary
+        .balance
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    aidp_core::run::record_pixellab(database, run_id, Some(&usage), balance.as_deref())
 }
 
 /// Records the Pixellab usage found in the stage directories of `state` on its run row, so no
@@ -248,38 +246,19 @@ pub fn record_run(state: &aidp_core::models::run_state::RunState) {
         return;
     }
     let anchor = &state.run_dir;
-    let Ok((database, _)) = aidp_state::resolve_for_vault(anchor) else {
+    let Some(database) = database_of_vault(anchor) else {
         return;
     };
-    let usage = serde_json::to_string(&summary.usage).ok();
-    let balance = summary
-        .balance
-        .as_ref()
-        .and_then(|snapshot| serde_json::to_string(snapshot).ok());
-    if let Err(error) = aidp_core::run::record_pixellab(
-        &database,
-        &state.run_id,
-        usage.as_deref(),
-        balance.as_deref(),
-    ) {
+    if let Err(error) = store_summary(&database, &state.run_id, &summary) {
         tracing::warn!(%error, run = %state.run_id, "pixellab usage not recorded");
     }
 }
 
 /// Reads the usage files of every run that has no recorded Pixellab usage, once per database
 /// (marker in `meta`), and stores what they hold. Returns how many runs received a summary.
-pub fn backfill_runs(database: &aidp_state::StateDb) -> anyhow::Result<usize> {
-    use rusqlite::OptionalExtension;
-    let done = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_PIXELLAB_BACKFILLED],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .is_some())
-    })?;
+pub fn backfill_runs(database: &aidp_state::db::StateDb) -> anyhow::Result<usize> {
+    let done = database
+        .read(|connection| Ok(meta_get(connection, META_PIXELLAB_BACKFILLED)?.is_some()))?;
     if done {
         return Ok(0);
     }
@@ -289,18 +268,14 @@ pub fn backfill_runs(database: &aidp_state::StateDb) -> anyhow::Result<usize> {
         if summary.usage.stages == 0 && summary.balance.is_none() {
             continue;
         }
-        let usage = serde_json::to_string(&summary.usage).ok();
-        let balance = summary
-            .balance
-            .as_ref()
-            .and_then(|snapshot| serde_json::to_string(snapshot).ok());
-        aidp_core::run::record_pixellab(database, &run_id, usage.as_deref(), balance.as_deref())?;
+        store_summary(database, &run_id, &summary)?;
         filled += 1;
     }
     database.write(|transaction| {
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [META_PIXELLAB_BACKFILLED, &chrono::Utc::now().to_rfc3339()],
+        meta_set(
+            transaction,
+            META_PIXELLAB_BACKFILLED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
         )?;
         Ok(())
     })?;
@@ -320,45 +295,6 @@ pub fn newest_of(candidates: impl Iterator<Item = BalanceSnapshot>) -> Option<Ba
         best = Some(candidate);
     }
     best
-}
-
-/// The newest balance any run recorded.
-pub fn latest_balance(vault: &Path) -> Option<BalanceSnapshot> {
-    crate::run_costs::RunCosts::open(vault).latest_balance()
-}
-
-/// `GET /api/pixellab/balance`: the last known balance, its date and the configured reserve.
-/// `balance` is `null` until an art stage has recorded one; the daemon never asks Pixellab itself.
-pub fn balance_report(vault: &Path) -> Value {
-    let reserve = if vault.as_os_str().is_empty() {
-        0.0
-    } else {
-        aidp_tickets::config::load(vault)
-            .budget
-            .pixellab
-            .min_reserve
-    };
-    let snapshot = (!vault.as_os_str().is_empty())
-        .then(|| latest_balance(vault))
-        .flatten();
-    match snapshot {
-        Some(found) => serde_json::json!({
-            "balance": found.amount,
-            "raw": found.raw,
-            "recordedAt": found.recorded_at,
-            "runId": found.run_id,
-            "minReserve": reserve,
-            "belowReserve": found.amount.is_some_and(|amount| reserve > 0.0 && amount < reserve),
-        }),
-        None => serde_json::json!({
-            "balance": null,
-            "raw": null,
-            "recordedAt": null,
-            "runId": null,
-            "minReserve": reserve,
-            "belowReserve": false,
-        }),
-    }
 }
 
 #[cfg(test)]

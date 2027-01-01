@@ -1,4 +1,5 @@
 use super::*;
+use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 
 const BUG_TYPE: &str = "Bug";
 const STORY_TYPE: &str = "Story";
@@ -74,4 +75,24 @@ fn flow_composite_missing_pr_body_is_a_usage_error() {
     let error = read_pr_body(Path::new("does-not-exist-body.md")).unwrap_err();
     let exit = error.downcast_ref::<TypedExit>().unwrap();
     assert_eq!(exit.status, ExitStatus::Usage);
+}
+
+/// One read serves the branch and the title: the snapshot's key and type, the note absent.
+#[test]
+fn flow_composite_a_ticket_read_once_names_branch_and_heading() {
+    use aidp_gateway_base::models::constants::{flow_execution, flow_inputs};
+    let ticket = TicketContext {
+        key: STORY_KEY.to_string(),
+        local: None,
+        snapshot: json!({
+            flow_execution::TICKET_KEY: BUG_KEY,
+            flow_execution::TICKET_TYPE: BUG_TYPE,
+            flow_inputs::TICKET_SUMMARY: SUMMARY,
+        }),
+    };
+    assert_eq!(context_branch(&ticket), "fix/PIXEL-1299");
+    assert_eq!(
+        pr_title(&ticket_heading(&ticket)),
+        "fix(PIXEL-1299): Retry the payment"
+    );
 }

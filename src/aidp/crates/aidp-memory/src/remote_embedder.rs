@@ -3,26 +3,16 @@
 use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
 use crate::models::constants::remote::{
-    BEARER_PREFIX, CONNECT_TIMEOUT_MS, DEFAULT_GATEWAY_URL, EMBED_MAX_TEXTS, EMBED_PATH,
-    EMBED_READ_TIMEOUT_SECS, ENV_GATEWAY_URL, ENV_UI_TOKEN, MODEL_PATH, PROBE_TIMEOUT_MS,
+    CONNECT_TIMEOUT_MS, EMBED_MAX_TEXTS, EMBED_PATH, EMBED_READ_TIMEOUT_SECS, MODEL_PATH,
+    PROBE_TIMEOUT_MS,
 };
 use crate::models::embed_request::EmbedRequest;
 use crate::models::embed_response::EmbedResponse;
 use crate::models::enums::model_state::ModelState;
 use crate::models::model_status_body::ModelStatusBody;
+use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
+use aidp_util::env::ui_token;
 use std::time::Duration;
-
-const AUTHORIZATION: &str = "Authorization";
-
-/// Base URL of the daemon: `AIDP_GATEWAY_URL` or the local default.
-pub fn gateway_url() -> String {
-    std::env::var(ENV_GATEWAY_URL)
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string())
-        .trim_end_matches('/')
-        .to_string()
-}
 
 /// Embeds through `POST /api/embed` of the daemon; created only when the model is running there.
 pub struct RemoteEmbedder {
@@ -40,10 +30,7 @@ impl RemoteEmbedder {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
             .build();
-        let token = std::env::var(ENV_UI_TOKEN)
-            .ok()
-            .map(|token| token.trim().to_string())
-            .filter(|token| !token.is_empty());
+        let token = ui_token();
         let base_url = base_url.trim_end_matches('/').to_string();
         let status = probe(&agent, &base_url, token.as_deref())?;
         if status.state != ModelState::Running {
@@ -67,7 +54,10 @@ impl RemoteEmbedder {
 
     /// [`RemoteEmbedder::connect`] on the daemon named by the environment, with the batch read timeout.
     pub fn connect_default() -> Result<Self> {
-        Self::connect(&gateway_url(), Duration::from_secs(EMBED_READ_TIMEOUT_SECS))
+        Self::connect(
+            &gateway_url(None),
+            Duration::from_secs(EMBED_READ_TIMEOUT_SECS),
+        )
     }
 
     fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
@@ -78,14 +68,20 @@ impl RemoteEmbedder {
             .agent
             .post(&format!("{}{EMBED_PATH}", self.base_url))
             .timeout(self.embed_timeout);
-        if let Some(token) = &self.token {
-            request = request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}"));
+        if let Some(value) = self.token.as_deref().and_then(bearer) {
+            request = request.set(AUTHORIZATION, &value);
         }
         let response: EmbedResponse = request
             .send_json(&body)
-            .map_err(|error| MemoryError::Embedding(format!("daemon embed failed: {error}")))?
+            .map_err(|error| MemoryError::EmbeddingFailed {
+                context: "daemon embed failed".to_string(),
+                cause: Box::new(error),
+            })?
             .into_json()
-            .map_err(|error| MemoryError::Embedding(format!("daemon embed reply: {error}")))?;
+            .map_err(|error| MemoryError::EmbeddingFailed {
+                context: "daemon embed reply".to_string(),
+                cause: Box::new(error),
+            })?;
         if response.model != self.model_id || response.dim != self.dim {
             return Err(MemoryError::Embedding(format!(
                 "the daemon now serves {} ({} values), expected {} ({})",
@@ -100,14 +96,20 @@ fn probe(agent: &ureq::Agent, base_url: &str, token: Option<&str>) -> Result<Mod
     let mut request = agent
         .get(&format!("{base_url}{MODEL_PATH}"))
         .timeout(Duration::from_millis(PROBE_TIMEOUT_MS));
-    if let Some(token) = token {
-        request = request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}"));
+    if let Some(value) = token.and_then(bearer) {
+        request = request.set(AUTHORIZATION, &value);
     }
     request
         .call()
-        .map_err(|error| MemoryError::Embedding(format!("daemon not reachable: {error}")))?
+        .map_err(|error| MemoryError::EmbeddingFailed {
+            context: "daemon not reachable".to_string(),
+            cause: Box::new(error),
+        })?
         .into_json()
-        .map_err(|error| MemoryError::Embedding(format!("daemon model status: {error}")))
+        .map_err(|error| MemoryError::EmbeddingFailed {
+            context: "daemon model status".to_string(),
+            cause: Box::new(error),
+        })
 }
 
 impl Embedder for RemoteEmbedder {
@@ -149,7 +151,7 @@ pub fn remote_embedder() -> Option<Box<dyn Embedder>> {
 
 /// Like [`remote_embedder`] without a warning, with a short timeout: for hooks that must never wait.
 pub fn quiet_remote_embedder(embed_timeout: Duration) -> Option<Box<dyn Embedder>> {
-    RemoteEmbedder::connect(&gateway_url(), embed_timeout)
+    RemoteEmbedder::connect(&gateway_url(None), embed_timeout)
         .ok()
         .map(|embedder| Box::new(embedder) as Box<dyn Embedder>)
 }

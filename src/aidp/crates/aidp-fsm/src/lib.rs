@@ -1,5 +1,7 @@
 //! The pure state machine contract every aidp machine implements.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 /// The result of one `advance`: the new state and its effects, or a rejection.
 pub type Transition<M> =
     Result<(<M as Machine>::State, Vec<<M as Machine>::Effect>), <M as Machine>::Reject>;

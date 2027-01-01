@@ -1,10 +1,11 @@
 use super::PrTestFailure;
+use crate::TestPlatform;
 use serde::Serialize;
 
 /// The results of one test platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PrPlatformReport {
-    pub platform: String,
+    pub platform: TestPlatform,
     pub ok: bool,
     pub total: u64,
     pub passed: u64,

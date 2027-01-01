@@ -1,7 +1,7 @@
 //! The failure a command or a route can classify, carried inside an `anyhow::Result` and recovered
 //! with `downcast_ref::<DomainError>()`. Its [`ErrorKind`] gives the HTTP status and the exit code.
 
-use crate::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 
 /// Message of [`DomainError::ShuttingDown`].
 pub const SHUTTING_DOWN_ERROR: &str = "gateway is shutting down";

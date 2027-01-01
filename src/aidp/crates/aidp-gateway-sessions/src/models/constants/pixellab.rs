@@ -1,7 +1,5 @@
 //! Names and limits of the Pixellab usage aggregation.
 
-pub use aidp_util::names::PIPELINES_DIR;
-
 /// `meta` row set once the Pixellab usage of the runs imported earlier was read from their files.
 pub const META_PIXELLAB_BACKFILLED: &str = "pixellab_backfilled";
 /// File an art stage writes in its stage directory.

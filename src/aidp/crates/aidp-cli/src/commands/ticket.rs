@@ -1,11 +1,13 @@
-use super::CommandOutput;
-use crate::args::tickets::Op;
-use crate::args::TicketLoc;
-use crate::ctx::Ctx;
+use crate::args::common::DaemonUrl;
+use crate::args::tickets::{Op, TicketLoc};
+use crate::ctx::{require_vault_at, Ctx};
+use crate::exit::daemon_failure;
+use crate::models::command_output::CommandOutput;
 use aidp_core::Format;
 use aidp_tickets::cli as tickets;
+use aidp_tickets::cli::{BodySource, ListQuery, NewTicket, TicketEdit};
+use aidp_tickets::models::enums::verdict_kind::VerdictKind;
 use aidp_tickets::store::TicketStore;
-use aidp_tickets::{BodySource, ListQuery, NewTicket, TicketEdit};
 use std::path::PathBuf;
 
 const NO_VERDICT_LABEL: &str = "-";
@@ -21,7 +23,7 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
             service,
             template,
             track,
-            url,
+            url: DaemonUrl { url },
         } => {
             let response = aidp_gateway::client::ticket_start(
                 &url,
@@ -30,27 +32,39 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
                 service.as_deref(),
                 template.as_deref(),
                 track.map(|track| track.as_str()),
-            )?;
+            )
+            .map_err(daemon_failure)?;
             Ok(CommandOutput::text(serde_json::to_string_pretty(
                 &response,
             )?))
         }
-        Op::Adopt { key, pr, url } => {
-            let response = aidp_gateway::client::adopt_ticket(&url, &key, &pr)?;
+        Op::Adopt {
+            key,
+            pr,
+            url: DaemonUrl { url },
+        } => {
+            let response =
+                aidp_gateway::client::adopt_ticket(&url, &key, &pr).map_err(daemon_failure)?;
             let rendered = match fmt(ctx) {
                 Format::JsonCompact | Format::Ndjson => response.to_string(),
                 Format::JsonPretty | Format::Text => serde_json::to_string_pretty(&response)?,
             };
             Ok(CommandOutput::text(rendered))
         }
-        Op::Dispatch { dry_run, url } => {
-            let response = aidp_gateway::client::dispatcher_tick(&url, dry_run)?;
+        Op::Dispatch {
+            dry_run,
+            url: DaemonUrl { url },
+        } => {
+            let response =
+                aidp_gateway::client::dispatcher_tick(&url, dry_run).map_err(daemon_failure)?;
             Ok(CommandOutput::text(serde_json::to_string_pretty(
                 &response,
             )?))
         }
-        Op::Budget { url } => {
-            let budget = aidp_gateway::client::dispatcher_budget(&url)?;
+        Op::Budget {
+            url: DaemonUrl { url },
+        } => {
+            let budget = aidp_gateway::client::dispatcher_budget(&url).map_err(daemon_failure)?;
             let rendered = match fmt(ctx) {
                 Format::JsonPretty => serde_json::to_string_pretty(&budget)?,
                 Format::JsonCompact | Format::Ndjson => budget.to_string(),
@@ -268,43 +282,23 @@ fn check_vault_directory(vault: &std::path::Path, op: &Op) -> anyhow::Result<Opt
 /// Resolve the vault root for `aidp ticket …`.
 fn ticket_vault_root_for(ctx: &Ctx, loc: &TicketLoc) -> anyhow::Result<PathBuf> {
     let workspace = ctx.cwd_or(loc.workspace_root.clone());
-    match aidp_core::vault::resolve(loc.vault.as_deref(), &workspace) {
-        Some(vault) => Ok(vault.root),
-        None => anyhow::bail!(
-            "no vault resolved for `aidp ticket`: pass --vault <path>, set AIDP_VAULT, or run `aidp vault init` — local tickets are never written into .aidp/"
-        ),
-    }
+    Ok(require_vault_at(loc.vault.as_deref(), &workspace)?.root)
 }
 
-/// Budget guard states reported by the dispatcher, serialized in lowercase.
-#[derive(serde::Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum VerdictState {
-    Allow,
-    Conservative,
-    Wait,
-    Paused,
-    #[serde(other)]
-    Unrecognized,
-}
-
-impl VerdictState {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Conservative => "conservative",
-            Self::Wait => "wait",
-            Self::Paused => "paused",
-            Self::Unrecognized => NO_VERDICT_LABEL,
-        }
-    }
+/// A verdict this version does not know reads as none.
+fn known_verdict<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<VerdictKind>, D::Error> {
+    let label: Option<String> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(label.as_deref().and_then(VerdictKind::from_label))
 }
 
 /// The flat verdict object of `GET /api/dispatcher/budget`.
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct BudgetVerdict {
-    verdict: Option<VerdictState>,
+    #[serde(deserialize_with = "known_verdict")]
+    verdict: Option<VerdictKind>,
     max_launches: u64,
     why: String,
     utilization_5h: f64,
@@ -353,7 +347,7 @@ fn text_budget(budget: &serde_json::Value) -> String {
         percent(verdict.utilization_7d),
         percent(verdict.limit_7d),
         reserve_label(verdict.reserve_7d),
-        verdict.verdict.map_or(NO_VERDICT_LABEL, VerdictState::label),
+        verdict.verdict.map_or(NO_VERDICT_LABEL, VerdictKind::as_str),
         verdict.max_launches,
         verdict.unreflected,
     );

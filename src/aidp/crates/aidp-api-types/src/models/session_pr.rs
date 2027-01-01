@@ -1,12 +1,13 @@
+use crate::models::enums::ci_verdict::CiVerdict;
+use crate::models::enums::session_pr_state::SessionPrState;
 use serde::{Deserialize, Serialize};
 
-/// Checks of a session branch's PR: the verdict and what holds it back.
+/// Checks of a session branch's PR or head commit: the verdict and what holds it back.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPrChecks {
-    /// `none`, `pending`, `passed` or `failed`.
-    pub verdict: String,
+    pub verdict: CiVerdict,
     /// Names of the failing checks.
     pub failed: Vec<String>,
     /// Number of checks still running.
@@ -22,8 +23,7 @@ pub struct SessionPr {
     pub number: u32,
     pub url: Option<String>,
     pub title: Option<String>,
-    /// `open`, `merged`, `closed` or `unknown`.
-    pub state: String,
+    pub state: SessionPrState,
     pub is_draft: bool,
     pub checks: SessionPrChecks,
     pub mergeable: String,

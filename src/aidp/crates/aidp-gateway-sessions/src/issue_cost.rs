@@ -5,12 +5,14 @@
 
 use crate::models::constants::pixellab::MAX_RUNS_PER_TICKET;
 use crate::pixellab_usage::RunPixellabUsage;
-use crate::sessions::SessionRecord;
-use crate::ticket_cost::{session_tokens, ticket_of, TokenTotals};
+use crate::ticket_cost::{session_tokens, ticket_of};
+use crate::vault_database::database_of_vault;
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::{RunState, StageUsage};
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_gateway_base::models::token_totals::TokenTotals;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -41,10 +43,7 @@ impl CostAmount {
     }
 
     fn add(&mut self, other: &CostAmount) {
-        self.tokens.input += other.tokens.input;
-        self.tokens.output += other.tokens.output;
-        self.tokens.cache_read += other.tokens.cache_read;
-        self.tokens.cache_create += other.tokens.cache_create;
+        self.tokens.add(&other.tokens);
         self.total_tokens = self.tokens.total();
         self.cost_usd += other.cost_usd;
     }
@@ -110,12 +109,7 @@ pub struct IssueCost {
 }
 
 fn usage_tokens(usage: &StageUsage) -> TokenTotals {
-    TokenTotals {
-        input: usage.input,
-        output: usage.output,
-        cache_read: usage.cache_read,
-        cache_create: usage.cache_creation,
-    }
+    usage.counts().into()
 }
 
 /// The recorded dollars of a stage, else its counters priced at the model's tier.
@@ -236,26 +230,23 @@ pub fn aggregate(key: &str, runs: Vec<RunCost>, records: &[SessionRecord]) -> Is
 }
 
 /// Reads every run of `key` from the state database and aggregates them with the sessions.
-pub fn issue_cost_report(vault: &Path, key: &str, records: &[SessionRecord]) -> IssueCost {
+pub fn issue_cost_report(vault: Option<&Path>, key: &str, records: &[SessionRecord]) -> IssueCost {
     let table = PriceTable::from_env_or_embedded();
-    let found = if vault.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        aidp_state::resolve_for_vault(vault)
+    let found = vault
+        .and_then(database_of_vault)
+        .and_then(|database| {
+            aidp_core::run::list(
+                &database,
+                &RunFilter {
+                    feature: Some(key.to_string()),
+                    limit: Some(MAX_RUNS_PER_TICKET),
+                    ..RunFilter::default()
+                },
+            )
+            .map_err(|error| tracing::warn!(key, %error, "runs not read, cost left without them"))
             .ok()
-            .and_then(|(database, _)| {
-                aidp_core::run::list(
-                    &database,
-                    &RunFilter {
-                        feature: Some(key.to_string()),
-                        limit: Some(MAX_RUNS_PER_TICKET),
-                        ..RunFilter::default()
-                    },
-                )
-                .ok()
-            })
-            .unwrap_or_default()
-    };
+        })
+        .unwrap_or_default();
     let runs = found
         .iter()
         .map(|record| {

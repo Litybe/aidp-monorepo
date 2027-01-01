@@ -1,15 +1,19 @@
 //! Records the command line a launched session hands its process runner.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crate::bus::Bus;
 use crate::projects::Projects;
-use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use crate::sessions::SessionManager;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use serde::{Deserialize, Serialize};
 
 pub(super) const UPDATE_ENV: &str = "UPDATE_GOLDEN";
@@ -37,31 +41,6 @@ pub(super) struct RecordedLaunch {
     pub(super) envs: BTreeMap<String, String>,
 }
 
-struct EmptyChild {
-    stdout: Vec<u8>,
-}
-
-impl SpawnedChild for EmptyChild {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(Cursor::new(std::mem::take(&mut self.stdout))))
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        Some(Box::new(std::io::sink()))
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[derive(Default)]
 pub(super) struct RecordingRunner {
     pub(super) specs: Mutex<Vec<ProcessSpec>>,
@@ -75,8 +54,9 @@ impl ProcessRunner for RecordingRunner {
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         self.specs.lock().unwrap().push(spec.clone());
         let stdout = self.first_stdout.lock().unwrap().take().unwrap_or_default();
-        Ok(Box::new(EmptyChild {
+        Ok(Box::new(ScriptedChild {
             stdout: stdout.into_bytes(),
+            ..ScriptedChild::default()
         }))
     }
 }

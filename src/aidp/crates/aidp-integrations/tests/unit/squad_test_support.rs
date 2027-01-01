@@ -1,7 +1,8 @@
+use crate::gh_runner::GhRunner;
 use crate::models::squad_pr::SquadPr;
 use crate::models::squad_review::SquadReview;
 use crate::pr::{Mergeable, ReviewDecision, ReviewState, StatusContextState};
-use crate::squad::fetch::GhRunner;
+use crate::IntegrationError;
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 
@@ -53,9 +54,9 @@ impl FakeRunner {
 }
 
 impl GhRunner for FakeRunner {
-    fn run(&self, args: &[String]) -> Result<String, String> {
+    fn run(&self, args: &[String]) -> Result<String, IntegrationError> {
         self.calls.lock().unwrap().push(args.to_vec());
-        (self.responder)(args)
+        (self.responder)(args).map_err(IntegrationError::upstream)
     }
 }
 

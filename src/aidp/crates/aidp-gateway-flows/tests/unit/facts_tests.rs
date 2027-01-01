@@ -1,11 +1,12 @@
 use super::{collect, parse_artifact, pull_request};
-use crate::models::constants::flow_facts::{
+use crate::pr_status_fixture::pr_status;
+use aidp_flows::{machine::OUTPUT_REPORT, FlowDef, FlowState, StepState, StepStatus};
+use aidp_gateway_base::models::constants::flow_facts::{
     FACT_BODY, FACT_BRANCH, FACT_PR, FACT_PR_BODY, FACT_REPO, FACT_SHA, FACT_URL, OUTPUT_BRANCH,
     OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, STEP_BRANCH,
 };
-use crate::models::constants::pr_status_keys::{KEY_HEAD, KEY_NUMBER, KEY_REPO, KEY_SHA, KEY_URL};
-use aidp_flows::{FlowDef, FlowState, StepState, StepStatus, OUTPUT_REPORT};
-use aidp_testkit::TempWorkspace;
+use aidp_integrations::pr::PrStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -89,8 +90,10 @@ fn wanted(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
-fn live_status(number: u64) -> Value {
-    json!({ KEY_NUMBER: number, KEY_URL: NEWER_URL, KEY_REPO: REPO, KEY_HEAD: { KEY_SHA: LIVE_SHA } })
+fn live_status(number: u64) -> PrStatus {
+    pr_status(
+        json!({ "number": number, "url": NEWER_URL, "repo": REPO, "head": { "sha": LIVE_SHA } }),
+    )
 }
 
 #[test]

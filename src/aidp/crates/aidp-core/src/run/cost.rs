@@ -1,73 +1,11 @@
 //! Per-stage usage and run-level cost rollup.
 
-use super::{RunState, StageState};
-use crate::cost::PriceTable;
 use crate::models::constants::cost::UNKNOWN_LABEL;
+use crate::models::enums::complexity_bucket::ComplexityBucket;
+use crate::models::enums::usage_source::UsageSource;
 use crate::models::run_state::{RunCost, RunPorts, StageUsage};
-use serde::{Deserialize, Serialize};
+use crate::models::run_state::{RunState, StageState};
 use std::collections::BTreeMap;
-
-/// The pricing-grid version for a [`PriceTable`], `None` when it failed to load.
-fn table_pricing_version(prices: &PriceTable) -> Option<String> {
-    match prices.load_error() {
-        Some(_) => None,
-        None => Some(prices.pricing_version().to_string()),
-    }
-}
-
-/// Where a stage's usage counters came from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageSource {
-    Jsonl,
-    Budget,
-    #[default]
-    Unavailable,
-}
-
-impl std::fmt::Display for UsageSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl UsageSource {
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Jsonl => "jsonl",
-            Self::Budget => "budget",
-            Self::Unavailable => "unavailable",
-        }
-    }
-}
-
-/// Deterministic complexity bucket of a stage.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ComplexityBucket {
-    Small,
-    #[default]
-    Medium,
-    Large,
-}
-
-impl std::fmt::Display for ComplexityBucket {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl ComplexityBucket {
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Small => "small",
-            Self::Medium => "medium",
-            Self::Large => "large",
-        }
-    }
-}
 
 /// Attach per-stage [`StageUsage`] and a run-level [`RunCost`] rollup from the transcript
 /// ledger (`UsageReader` / `crate::cost`).
@@ -124,10 +62,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
         let mut last_ts: Option<String> = None;
 
         for a in &matches {
-            u.input += a.usage.input_tokens;
-            u.output += a.usage.output_tokens;
-            u.cache_creation += a.usage.cache_creation_input_tokens;
-            u.cache_read += a.usage.cache_read_input_tokens;
+            u.add_transcript(&a.usage);
             if u.model.is_none() {
                 u.model = a.model.clone();
             }
@@ -163,20 +98,17 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
                     model: Some(model_key.clone()),
                     model_pinned: Some(model_key.clone()),
                     agent_type: a.agent_type.clone(),
-                    pricing_version: table_pricing_version(ports.prices),
+                    pricing_version: ports.prices.loaded_version().map(str::to_string),
                     cost_usd: Some(0.0),
                     ..Default::default()
                 });
-            entry.input += a.usage.input_tokens;
-            entry.output += a.usage.output_tokens;
-            entry.cache_creation += a.usage.cache_creation_input_tokens;
-            entry.cache_read += a.usage.cache_read_input_tokens;
+            entry.add_transcript(&a.usage);
             entry.cost_usd = Some(entry.cost_usd.unwrap_or(0.0) + cost_here);
         }
 
         u.model_pinned = u.model.clone();
         u.cost_usd = Some(stage_cost);
-        u.pricing_version = table_pricing_version(ports.prices);
+        u.pricing_version = ports.prices.loaded_version().map(str::to_string);
 
         if let (Some(f), Some(l)) = (&first_ts, &last_ts) {
             if let (Ok(fd), Ok(ld)) = (
@@ -192,14 +124,14 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
 
         total_usd += stage_cost;
         any_cost = true;
-        tokens_billable += u.input + u.output + u.cache_creation + u.cache_read;
+        tokens_billable += u.billable();
         stage.usage = Some(u);
     }
 
     state.cost = Some(RunCost {
         total_usd: any_cost.then_some(total_usd),
         tokens_billable,
-        pricing_version: table_pricing_version(ports.prices),
+        pricing_version: ports.prices.loaded_version().map(str::to_string),
         captured_at: now,
         by_model,
     });

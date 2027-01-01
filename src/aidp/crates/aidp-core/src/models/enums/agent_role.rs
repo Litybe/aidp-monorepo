@@ -1,44 +1,28 @@
 use super::model_tier::ModelTier;
 use serde::{Deserialize, Serialize};
 
-/// Sub-agent role, as a stage's `agent:` names it. `Custom` is any other name, whose registry
-/// name lives in the stage's `agent_type`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AgentRole {
-    /// Reads code, docs and tickets, and synthesises; writes only its stage dir.
-    Analyzer,
-    /// Turns analysis and requirements into a plan; writes only its stage dir.
-    Planner,
-    /// Produces the actual artefact, and the role a stage without `agent:` runs as.
-    Executor,
-    /// Audits an artefact and emits structured findings.
-    Reviewer,
-    #[serde(other)]
-    Custom,
+aidp_util::string_enum! {
+    /// Sub-agent role, as a stage's `agent:` names it. `Custom` is any other name, whose registry
+    /// name lives in the stage's `agent_type`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum AgentRole {
+        /// Reads code, docs and tickets, and synthesises; writes only its stage dir.
+        Analyzer = "analyzer",
+        /// Turns analysis and requirements into a plan; writes only its stage dir.
+        Planner = "planner",
+        /// Produces the actual artefact, and the role a stage without `agent:` runs as.
+        Executor = "executor",
+        /// Audits an artefact and emits structured findings.
+        Reviewer = "reviewer",
+        #[serde(other)]
+        Custom = "custom",
+    }
 }
 
 impl AgentRole {
     /// Parses a stage's `agent:` value, mapping any unrecognised name to `Custom`.
     pub fn parse(raw: &str) -> Self {
-        match raw {
-            "analyzer" => Self::Analyzer,
-            "planner" => Self::Planner,
-            "executor" => Self::Executor,
-            "reviewer" => Self::Reviewer,
-            _ => Self::Custom,
-        }
-    }
-
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Analyzer => "analyzer",
-            Self::Planner => "planner",
-            Self::Executor => "executor",
-            Self::Reviewer => "reviewer",
-            Self::Custom => "custom",
-        }
+        Self::from_label(raw).unwrap_or(Self::Custom)
     }
 
     /// Model of the role's Claude Code agent file: planners get the strongest one.
@@ -47,11 +31,5 @@ impl AgentRole {
             Self::Planner => ModelTier::High,
             _ => ModelTier::Medium,
         }
-    }
-}
-
-impl std::fmt::Display for AgentRole {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
     }
 }

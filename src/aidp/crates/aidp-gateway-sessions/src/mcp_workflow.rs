@@ -4,6 +4,7 @@ use crate::mcp_hub_store::McpHubStore;
 use crate::models::constants::mcp_hub::*;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
 use aidp_gateway_base::models::workflow_mcp::WorkflowMcp;
+use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -34,20 +35,26 @@ pub fn declared_by_pipeline(
     template: &str,
 ) -> BTreeSet<String> {
     let directories: Vec<_> = [
-        skill_root.map(|root| root.join(PIPELINE_TEMPLATES_DIR)),
-        cwd.map(|cwd| cwd.join(PROJECT_PIPELINES_DIR)),
+        skill_root.map(|root| root.join(TEMPLATES_DIR)),
+        cwd.map(|cwd| cwd.join(PROJECT_FLOW_DIR)),
     ]
     .into_iter()
     .flatten()
     .collect();
     let roots: Vec<&Path> = directories.iter().map(|path| path.as_path()).collect();
-    let declared = aidp_core::compose::resolve_ref(template, &roots)
-        .and_then(|path| aidp_core::pipeline::load(&path))
+    let path = match aidp_core::compose::resolve_ref(template, &roots) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::debug!("`mcp:` of pipeline `{template}` not read: {error:#}");
+            return BTreeSet::new();
+        }
+    };
+    let declared = aidp_core::pipeline::load(&path)
         .and_then(|pipeline| aidp_core::compose::expand(&pipeline, &roots));
     match declared {
         Ok(pipeline) => pipeline.mcp.into_iter().collect(),
         Err(error) => {
-            tracing::debug!("`mcp:` of pipeline `{template}` not read: {error:#}");
+            tracing::warn!("`mcp:` of pipeline `{template}` not read: {error:#}");
             BTreeSet::new()
         }
     }

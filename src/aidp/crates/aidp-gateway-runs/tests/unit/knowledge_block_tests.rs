@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::enums::RunMachineEvent;
-use crate::models::native_run_start::StartNativeRun;
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
 use std::collections::BTreeMap;
 
 const ENABLED: &str = "version: 5
@@ -37,7 +37,7 @@ fn state_for(root: &Path, pipeline_text: &str) -> RunState {
 
 #[test]
 fn an_enabled_pipeline_freezes_a_block_per_agent_stage_in_the_given_gateway_only() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let gateway = root.path().join("gateway");
     std::fs::create_dir_all(root.path().join("workspace")).unwrap();
     let mut state = state_for(root.path(), ENABLED);
@@ -66,7 +66,7 @@ fn store_for(root: &Path, pipeline_text: &str, frozen: &[(&str, &str)]) -> RunSt
 
 #[test]
 fn freeze_store_fills_the_stages_the_store_state_reads_and_persists_them() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_for(root.path(), ENABLED, &[]);
 
     freeze_store(&root.path().join("gateway"), None, None, &store);
@@ -80,7 +80,7 @@ fn freeze_store_fills_the_stages_the_store_state_reads_and_persists_them() {
 
 #[test]
 fn freeze_store_keeps_a_stage_already_frozen() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_for(root.path(), ENABLED, &[("plan", FROZEN_BLOCK)]);
 
     freeze_store(&root.path().join("gateway"), None, None, &store);
@@ -92,7 +92,7 @@ fn freeze_store_keeps_a_stage_already_frozen() {
 
 #[test]
 fn merging_blocks_never_overwrites_a_frozen_stage_nor_the_run_status() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let store = store_for(root.path(), ENABLED, &[("plan", FROZEN_BLOCK)]);
     store.transition(RunMachineEvent::Cancelled, None).unwrap();
 
@@ -111,7 +111,7 @@ fn merging_blocks_never_overwrites_a_frozen_stage_nor_the_run_status() {
 
 #[test]
 fn a_pipeline_without_the_setting_freezes_nothing() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let gateway = root.path().join("gateway");
     let mut state = state_for(root.path(), DISABLED);
 
@@ -123,7 +123,7 @@ fn a_pipeline_without_the_setting_freezes_nothing() {
 
 #[test]
 fn an_unreadable_pipeline_is_skipped() {
-    let root = aidp_testkit::bound_tempdir();
+    let root = aidp_testkit::temp_workspace::bound_tempdir();
     let mut state = state_for(root.path(), ENABLED);
     state.pipeline_path = root.path().join("missing.yaml");
 

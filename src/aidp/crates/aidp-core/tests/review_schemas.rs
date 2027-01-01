@@ -2,7 +2,7 @@
 
 use aidp_core::findings::{self, MergeInput};
 use aidp_core::models::enums::diff_side::DiffSide;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use jsonschema::{Draft, JSONSchema};
 use serde_json::Value;
 

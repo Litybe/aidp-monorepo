@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
 use serde_json::json;
 
 const VIEW_FIXTURE: &str = include_str!("../fixtures/flows/native_run_view.json");

@@ -2,7 +2,7 @@
 //! while the daemon shuts down (up to ~35 s): the close request is cancelled, the services
 //! are stopped in parallel on a worker, and the window closes when all of them are done.
 
-use crate::services::Kind;
+use crate::kind::Kind;
 
 /// Where the close sequence stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +27,11 @@ pub enum Decision {
 }
 
 /// Decides on a close request. Only running services are stopped.
-pub fn on_close_request(phase: Phase, stop_on_exit: bool, running: [bool; 3]) -> Decision {
+pub fn on_close_request(
+    phase: Phase,
+    stop_on_exit: bool,
+    running: [bool; Kind::COUNT],
+) -> Decision {
     match phase {
         Phase::Done => Decision::Close,
         Phase::Stopping => Decision::Wait,

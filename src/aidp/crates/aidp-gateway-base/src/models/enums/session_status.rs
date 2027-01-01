@@ -1,49 +1,33 @@
 use serde::{Deserialize, Serialize};
 
-/// The lifecycle state of a session, serialized as its lowercase name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SessionStatus {
-    /// The session is waiting in the launch queue.
-    Queued,
-    /// The process is being spawned.
-    Starting,
-    /// The `claude` process is alive.
-    Running,
-    /// The agent asked a question and waits for the user.
-    #[serde(rename = "waiting_user")]
-    WaitingUser,
-    /// A cancel was requested; the agent process has not exited yet.
-    Cancelling,
-    /// The process ended with a zero exit code.
-    Done,
-    /// The process ended with an error.
-    Failed,
-    /// A user cancelled the session.
-    Cancelled,
-    /// The daemon restarted while the session was running.
-    Orphaned,
-    /// The agent finished its turn; the process is alive and waits for a message.
-    Idle,
+aidp_util::string_enum! {
+    /// The lifecycle state of a session, serialized as its lowercase name.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum SessionStatus {
+        /// The session is waiting in the launch queue.
+        Queued = "queued",
+        /// The process is being spawned.
+        Starting = "starting",
+        /// The `claude` process is alive.
+        Running = "running",
+        /// The agent asked a question and waits for the user.
+        WaitingUser = "waiting_user",
+        /// A cancel was requested; the agent process has not exited yet.
+        Cancelling = "cancelling",
+        /// The process ended with a zero exit code.
+        Done = "done",
+        /// The process ended with an error.
+        Failed = "failed",
+        /// A user cancelled the session.
+        Cancelled = "cancelled",
+        /// The daemon restarted while the session was running.
+        Orphaned = "orphaned",
+        /// The agent finished its turn; the process is alive and waits for a message.
+        Idle = "idle",
+    }
 }
 
 impl SessionStatus {
-    /// The wire value serde writes for this variant.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            SessionStatus::Queued => "queued",
-            SessionStatus::Starting => "starting",
-            SessionStatus::Running => "running",
-            SessionStatus::WaitingUser => "waiting_user",
-            SessionStatus::Cancelling => "cancelling",
-            SessionStatus::Done => "done",
-            SessionStatus::Failed => "failed",
-            SessionStatus::Cancelled => "cancelled",
-            SessionStatus::Orphaned => "orphaned",
-            SessionStatus::Idle => "idle",
-        }
-    }
-
     /// True when no live process or queue entry is waiting on the session.
     pub const fn is_final(self) -> bool {
         matches!(
@@ -98,23 +82,5 @@ impl SessionStatus {
             10 => Some(SessionStatus::Idle),
             _ => None,
         }
-    }
-
-    /// The variant whose wire value is `text`, if any.
-    pub fn parse(text: &str) -> Option<Self> {
-        [
-            SessionStatus::Queued,
-            SessionStatus::Starting,
-            SessionStatus::Running,
-            SessionStatus::WaitingUser,
-            SessionStatus::Cancelling,
-            SessionStatus::Done,
-            SessionStatus::Failed,
-            SessionStatus::Cancelled,
-            SessionStatus::Orphaned,
-            SessionStatus::Idle,
-        ]
-        .into_iter()
-        .find(|status| status.as_str() == text)
     }
 }

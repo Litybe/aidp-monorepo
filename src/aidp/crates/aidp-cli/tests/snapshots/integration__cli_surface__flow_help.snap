@@ -1,0 +1,63 @@
+---
+source: crates/aidp-cli/tests/cli_surface.rs
+expression: normalized
+---
+Ticket flows: validate a definition, start and drive a run through the daemon
+
+Usage: <BIN> flow [OPTIONS] <COMMAND>
+
+Commands:
+  validate       Validate a flow definition file against the pipeline templates and the built-in registry
+  show           Print a flow definition file as parsed
+  git-branch     Create the working branch of a ticket (`fix/` for a bug, `feat/` otherwise) when it is absent
+  git-checkout   Put the main checkout of the project on the ticket branch (created from the base branch when absent). Reports `blocked` when the checkout is dirty
+  git-restore    Give the main checkout back to the base branch when it is clean; otherwise leave it and comment on the issue
+  unity-refresh  Run one compile gate of the Unity editor open on the workspace (after `git-checkout`), through the playtest package's file bridge. Skipped without a Unity project or an open editor; `blocked` when the editor never answers
+  unity-ready    Put the project checkout on the ticket branch and make the Unity editor ready (open and idle, compile green) before a test stage. Skipped without a Unity project; `blocked` in the JSON when the editor cannot be made ready
+  unity-sync     Sync the project checkout on a ref (the ticket branch by default): discard the Editor noise, check out, refresh the open editor. Always exits 0; `passed` in the JSON tells
+  unity-restore  Give the project checkout back to the base branch, with the same cleanup as `unity-sync`. Always exits 0; `passed` in the JSON tells
+  unity-focus    Bring the Unity editor open on the workspace to the foreground and answer its reload or save dialogs, so that a PlayMode run starts with the keyboard focus. Prints `focused`; run it before every PlayMode run
+  git-push       Publish the worktree's branch as one commit GitHub signs, through its API: never `git push`
+  bug-create     Raise the bug issue of a failed test under the ticket `KEY`: label `bug`, sub-issue of the ticket, branch base `feat/<KEY>`. Reports `capped: true` (and creates nothing) when the ticket already holds 3 bugs
+  bug-rearm      Re-arm the bug cap of the ticket `KEY`: its closed bugs stop counting. Once per 24 h per ticket; reports `rearmed: false` inside that window
+  pr-create      Open the pull request of a ticket branch, or reuse the open one, and write its `pr.json`
+  list           List the flow runs known to the daemon
+  start          Start a flow for a ticket
+  status         Show one flow run
+  approve        Approve a human step, or reject it with `--reject`
+  verdict        Report the verdict of a step that waits on one
+  retry          Retry a failed or escalated step
+  skip           Skip a step
+  pause          Pause a run once its current step ends
+  resume         Resume a paused run
+  abort          Abort a run. The worktree and the PR are kept
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+      --workspace-root <PATH>
+          Workspace to act on instead of the current directory
+
+      --vault <PATH>
+          Obsidian vault to use instead of `AIDP_VAULT`, `~/.aidp/config.json` or auto-detection
+
+      --no-vault
+          Ignore any vault and keep artefacts in the repo (`.aidp/pipelines/`)
+
+      --no-knowledge
+          Leave the compile-time `## Knowledge` block out of the stage prompts
+
+      --format <FORMAT>
+          Output format. Each command keeps its own default when omitted
+
+          Possible values:
+          - json-compact: One compact JSON document on a single line
+          - json-pretty:  One indented JSON document
+          - ndjson:       One compact JSON value per line
+          - text:         Human-readable text
+          - footer:       The one-line cost footer of a report, for `<BIN> cost ticket`; text elsewhere
+
+  -v, --verbose...
+          More diagnostics on stderr; repeat for more (`-vv`)
+
+  -h, --help
+          Print help (see a summary with '-h')

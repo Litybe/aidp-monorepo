@@ -1,8 +1,8 @@
-use super::CommandOutput;
-use crate::args::FindingsOp;
+use crate::args::findings::FindingsOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::{ChecksSummary, FindingsMergeEnvelope};
-use aidp_core::ExitStatus;
+use aidp_core::models::enums::exit_status::ExitStatus;
 use std::path::PathBuf;
 
 const DEFAULT_AXIS_LABEL: &str = "axis";

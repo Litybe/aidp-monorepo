@@ -59,10 +59,15 @@
 //!      away; that would hide the lie instead of surfacing it.
 
 use crate::clock::{Clock, SystemClock};
+use crate::json_schema::CompiledSchema;
+use crate::models::enums::findings_error::FindingsError;
+use crate::models::enums::schema_compile_error::SchemaCompileError;
 use crate::models::finding_location::FindingLocation;
+use crate::models::findings_merge::FindingsMerge;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 const SCHEMA: &str = include_str!("../../../schema/findings.schema.json");
 
@@ -70,25 +75,15 @@ const SCHEMA: &str = include_str!("../../../schema/findings.schema.json");
 // Structs mirroring findings.schema.json
 // ---------------------------------------------------------------------------
 
-/// How serious a [`Finding`] is. Declared low-to-high so `Ord`/`max` picks the
-/// worst one, matching rule 4 (dedup keeps the maximal severity).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Severity {
-    Info,
-    Minor,
-    Major,
-    Blocking,
-}
-
-impl Severity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Severity::Info => "info",
-            Severity::Minor => "minor",
-            Severity::Major => "major",
-            Severity::Blocking => "blocking",
-        }
+aidp_util::string_enum! {
+    /// How serious a [`Finding`] is. Declared low-to-high so `Ord`/`max` picks the
+    /// worst one, matching rule 4 (dedup keeps the maximal severity).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+    pub enum Severity {
+        Info = "info",
+        Minor = "minor",
+        Major = "major",
+        Blocking = "blocking",
     }
 }
 
@@ -198,19 +193,18 @@ fn default_schema_version() -> i64 {
 // ---------------------------------------------------------------------------
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
-    let schema: serde_json::Value = serde_json::from_str(SCHEMA)?;
-    let compiled = jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
-        .map_err(|e| anyhow::anyhow!("findings schema compile: {e}"))?;
-    if let Err(errors) = compiled.validate(instance) {
-        let msgs: Vec<String> = errors
-            .map(|e| format!("{}: {}", e.instance_path, e))
-            .collect();
-        anyhow::bail!(
+    static COMPILED: LazyLock<Result<CompiledSchema, SchemaCompileError>> =
+        LazyLock::new(|| CompiledSchema::draft7(SCHEMA));
+    let compiled = COMPILED.as_ref().map_err(|e| {
+        anyhow::anyhow!(FindingsError::Invalid(format!(
+            "findings schema compile: {e}"
+        )))
+    })?;
+    if let Err(msgs) = compiled.violations(instance) {
+        anyhow::bail!(FindingsError::Invalid(format!(
             "findings violate schema/findings.schema.json:\n  {}",
             msgs.join("\n  ")
-        );
+        )));
     }
     Ok(())
 }
@@ -239,12 +233,10 @@ fn tally(findings: &[Finding]) -> SeverityCounts {
 fn validate_counts(f: &Findings) -> anyhow::Result<()> {
     let computed = tally(&f.findings);
     if computed != f.severity_counts {
-        anyhow::bail!(
+        anyhow::bail!(FindingsError::Invalid(format!(
             "severity_counts {{blocking:{}, major:{}, minor:{}, info:{}}} does not match the {} finding(s) actually listed (recomputed: {{blocking:{}, major:{}, minor:{}, info:{}}}) — this axis misreported its own count",
-            f.severity_counts.blocking, f.severity_counts.major, f.severity_counts.minor, f.severity_counts.info,
-            f.findings.len(),
-            computed.blocking, computed.major, computed.minor, computed.info,
-        );
+            f.severity_counts.blocking, f.severity_counts.major, f.severity_counts.minor, f.severity_counts.info, f.findings.len(), computed.blocking, computed.major, computed.minor, computed.info
+        )));
     }
     Ok(())
 }
@@ -311,7 +303,7 @@ pub fn parse(text: &str) -> Result<Findings, LoadError> {
 
 /// Read and validate `path`. Mirrors `plan::load`'s shape.
 pub fn load(path: &Path) -> Result<Findings, LoadError> {
-    let text = crate::text::read_text_lenient(path)
+    let text = aidp_util::text::read_text_file(path)
         .map_err(|e| LoadError::Unreadable(format!("read findings {}: {e}", path.display())))?;
     parse(&text).map_err(|e| e.with_path_prefix(path))
 }
@@ -390,18 +382,11 @@ pub fn merge(inputs: &[MergeInput]) -> anyhow::Result<MergeOutcome> {
 /// reading the wall clock directly.
 pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<MergeOutcome> {
     if inputs.is_empty() {
-        anyhow::bail!("findings merge needs at least one input");
+        anyhow::bail!(FindingsError::Invalid(
+            "findings merge needs at least one input".to_string()
+        ));
     }
-    let mut merge_log: Vec<String> = Vec::new();
-    let mut findings_out: Vec<Finding> = Vec::new();
-    // Conservative dedup key: (file, line, normalized title). A finding
-    // without a concrete file+line never enters this index — see rule 4.
-    let mut dedup_index: BTreeMap<(String, i64, String), usize> = BTreeMap::new();
-    // check id -> every (axis, check) that reported on it, in input order.
-    let mut checks_by_id: BTreeMap<String, Vec<(String, Check)>> = BTreeMap::new();
-    let mut run_id: Option<String> = None;
-    let mut iter: Option<u32> = None;
-    let mut degraded_axes: Vec<String> = Vec::new();
+    let mut merge = FindingsMerge::default();
 
     for input in inputs {
         let axis = sanitize_axis(&input.label);
@@ -411,99 +396,129 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
             // but lied about its own tally — never launder that into
             // "nothing to report" by degrading it away like the branch below.
             Err(LoadError::CountMismatch(msg)) => {
-                anyhow::bail!(
+                anyhow::bail!(FindingsError::Invalid(format!(
                     "findings entry `{}` ({}): {msg}",
                     input.label,
                     input.path.display()
-                );
+                )));
             }
             // Rule 5, degrade branch: this axis never produced anything
             // coherent (missing/unreadable/invalid/schema-violating) — fold
             // it into a synthetic harness-gap check instead of stranding the
             // other N-1 axes that DID produce a real verdict.
             Err(LoadError::Unreadable(msg)) => {
-                let detail = format!(
-                    "findings entry `{}` ({}): {msg}",
-                    input.label,
-                    input.path.display()
-                );
-                merge_log.push(format!(
-                    "harness gap: axis `{}` degraded (findings.json unreadable) — {detail}",
-                    input.label
-                ));
-                degraded_axes.push(input.label.clone());
-                let check_id = format!("C-{axis}-harness-gap");
-                checks_by_id.entry(check_id.clone()).or_default().push((
-                    input.label.clone(),
-                    Check {
-                        id: check_id,
-                        name: format!("{} findings.json readable", input.label),
-                        status: CheckStatus::Skip,
-                        harness_gap: Some(detail),
-                        evidence: None,
-                        finding_ids: Vec::new(),
-                    },
-                ));
+                merge.degrade(input, &axis, &msg);
                 continue;
             }
         };
 
-        match &run_id {
-            None => run_id = Some(entry.run_id.clone()),
-            Some(r) if *r != entry.run_id => merge_log.push(format!(
+        merge.note_header(input, &entry);
+        for finding in entry.findings {
+            merge.add_finding(&axis, finding);
+        }
+        merge.add_checks(input, &axis, entry.checks);
+    }
+
+    Ok(merge.finish(clock))
+}
+
+impl FindingsMerge {
+    /// Rule 5, degrade branch: records an unreadable axis as a skipped harness-gap check.
+    fn degrade(&mut self, input: &MergeInput, axis: &str, msg: &str) {
+        let detail = format!(
+            "findings entry `{}` ({}): {msg}",
+            input.label,
+            input.path.display()
+        );
+        self.merge_log.push(format!(
+            "harness gap: axis `{}` degraded (findings.json unreadable) — {detail}",
+            input.label
+        ));
+        self.degraded_axes.push(input.label.clone());
+        let check_id = format!("C-{axis}-harness-gap");
+        self.checks_by_id
+            .entry(check_id.clone())
+            .or_default()
+            .push((
+                input.label.clone(),
+                Check {
+                    id: check_id,
+                    name: format!("{} findings.json readable", input.label),
+                    status: CheckStatus::Skip,
+                    harness_gap: Some(detail),
+                    evidence: None,
+                    finding_ids: Vec::new(),
+                },
+            ));
+    }
+
+    /// Keeps the first `run_id` and `iter` seen, logging an axis that differs.
+    fn note_header(&mut self, input: &MergeInput, entry: &Findings) {
+        match &self.run_id {
+            None => self.run_id = Some(entry.run_id.clone()),
+            Some(r) if *r != entry.run_id => self.merge_log.push(format!(
                 "note: axis `{}` carries run_id `{}`, differing from `{}` — kept the first seen",
                 input.label, entry.run_id, r
             )),
             _ => {}
         }
-        match iter {
-            None => iter = Some(entry.iter),
-            Some(i) if i != entry.iter => merge_log.push(format!(
+        match self.iter {
+            None => self.iter = Some(entry.iter),
+            Some(i) if i != entry.iter => self.merge_log.push(format!(
                 "note: axis `{}` carries iter {}, differing from {} — kept the first seen",
                 input.label, entry.iter, i
             )),
             _ => {}
         }
+    }
 
-        for finding in entry.findings {
-            let out_id = format!("F-{axis}-{}", strip_f_prefix(&finding.id));
-            let mut remapped = finding;
-            remapped.id = out_id.clone();
-
-            let key = match (&remapped.file, remapped.line) {
-                (Some(file), Some(line)) => {
-                    Some((file.clone(), line, normalize_title(&remapped.title)))
-                }
-                _ => None,
-            };
-
-            let Some(key) = key else {
-                findings_out.push(remapped);
-                continue;
-            };
-            if let Some(&idx) = dedup_index.get(&key) {
-                let existing = &findings_out[idx];
-                if remapped.severity > existing.severity {
-                    merge_log.push(format!(
-                        "dedup: `{}` supersedes `{}` at {}:{} (\"{}\") — kept the higher severity ({} > {})",
-                        out_id, existing.id, key.0, key.1, existing.title,
-                        remapped.severity.as_str(), existing.severity.as_str(),
-                    ));
-                    findings_out[idx] = remapped;
-                } else {
-                    merge_log.push(format!(
-                        "dedup: `{}` dropped as a duplicate of `{}` at {}:{} (\"{}\") — severity {} <= {}",
-                        out_id, existing.id, key.0, key.1, existing.title,
-                        remapped.severity.as_str(), existing.severity.as_str(),
-                    ));
-                }
-                continue;
-            }
-            dedup_index.insert(key, findings_out.len());
-            findings_out.push(remapped);
+    /// Adds one finding under its axis id, deduplicated on `(file, line, title)`.
+    fn add_finding(&mut self, axis: &str, finding: Finding) {
+        let out_id = format!("F-{axis}-{}", strip_f_prefix(&finding.id));
+        let mut remapped = finding;
+        remapped.id = out_id.clone();
+        for related in &mut remapped.related_ids {
+            *related = format!("F-{axis}-{}", strip_f_prefix(related));
         }
 
-        for check in entry.checks {
+        let key = match (&remapped.file, remapped.line) {
+            (Some(file), Some(line)) => {
+                Some((file.clone(), line, normalize_title(&remapped.title)))
+            }
+            _ => None,
+        };
+
+        let Some(key) = key else {
+            self.findings.push(remapped);
+            return;
+        };
+        if let Some(&idx) = self.dedup_index.get(&key) {
+            let existing = &self.findings[idx];
+            if remapped.severity > existing.severity {
+                self.merge_log.push(format!(
+                    "dedup: `{}` supersedes `{}` at {}:{} (\"{}\") — kept the higher severity ({} > {})",
+                    out_id, existing.id, key.0, key.1, existing.title,
+                    remapped.severity.as_str(), existing.severity.as_str(),
+                ));
+                self.merged_ids.insert(existing.id.clone(), out_id.clone());
+                self.findings[idx] = remapped;
+            } else {
+                self.merged_ids.insert(out_id.clone(), existing.id.clone());
+                self.merge_log.push(format!(
+                    "dedup: `{}` dropped as a duplicate of `{}` at {}:{} (\"{}\") — severity {} <= {}",
+                    out_id, existing.id, key.0, key.1, existing.title,
+                    remapped.severity.as_str(), existing.severity.as_str(),
+                ));
+            }
+            return;
+        }
+        self.dedup_index.insert(key, self.findings.len());
+        self.findings.push(remapped);
+    }
+
+    /// Groups this axis's checks by id.
+    fn add_checks(&mut self, input: &MergeInput, axis: &str, checks: Vec<Check>) {
+        for check in checks {
             // Remap this axis's own (unprefixed) finding_ids through the same
             // rule-1 prefixing so they still point at real ids post-merge.
             let mut c = check;
@@ -512,35 +527,61 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
                 .iter()
                 .map(|fid| format!("F-{axis}-{}", strip_f_prefix(fid)))
                 .collect();
-            checks_by_id
+            self.checks_by_id
                 .entry(c.id.clone())
                 .or_default()
                 .push((input.label.clone(), c));
         }
     }
 
-    let merged_checks = merge_checks(checks_by_id);
-    let counts = recompute_counts(&findings_out);
-    let has_blocking_findings = counts.blocking > 0;
+    /// Merges the checks, rewrites the deduplicated ids and recomputes the counts.
+    fn finish(mut self, clock: &dyn Clock) -> MergeOutcome {
+        let mut merged_checks = merge_checks(self.checks_by_id);
+        for check in &mut merged_checks {
+            follow_merged(&mut check.finding_ids, &self.merged_ids);
+        }
+        for finding in &mut self.findings {
+            follow_merged(&mut finding.related_ids, &self.merged_ids);
+            finding.related_ids.retain(|id| *id != finding.id);
+        }
+        let counts = recompute_counts(&self.findings);
+        let has_blocking_findings = counts.blocking > 0;
 
-    let out = Findings {
-        schema_version: 1,
-        run_id: run_id.unwrap_or_default(),
-        iter: iter.unwrap_or(0),
-        generated_at: clock.now_rfc3339(),
-        severity_counts: counts,
-        has_blocking_findings,
-        findings: findings_out,
-        checks: merged_checks,
-        // The five rules don't cover `scores` merging — left empty rather than
-        // guessing a policy nobody asked for.
-        scores: BTreeMap::new(),
-    };
-    Ok(MergeOutcome {
-        findings: out,
-        merge_log,
-        degraded_axes,
-    })
+        let out = Findings {
+            schema_version: 1,
+            run_id: self.run_id.unwrap_or_default(),
+            iter: self.iter.unwrap_or(0),
+            generated_at: clock.now_rfc3339(),
+            severity_counts: counts,
+            has_blocking_findings,
+            findings: self.findings,
+            checks: merged_checks,
+            // The five rules don't cover `scores` merging — left empty rather than
+            // guessing a policy nobody asked for.
+            scores: BTreeMap::new(),
+        };
+        MergeOutcome {
+            findings: out,
+            merge_log: self.merge_log,
+            degraded_axes: self.degraded_axes,
+        }
+    }
+}
+
+/// Points each id at the finding that survived the dedup, without repeats. The walk is bounded:
+/// an axis file repeating an id could otherwise loop.
+fn follow_merged(ids: &mut Vec<String>, merged_ids: &BTreeMap<String, String>) {
+    let mut followed: Vec<String> = Vec::new();
+    for id in ids.drain(..) {
+        let mut kept = &id;
+        for _ in 0..merged_ids.len() {
+            kept = merged_ids.get(kept).unwrap_or(kept);
+        }
+        if !followed.contains(kept) {
+            followed.push(kept.clone());
+        }
+    }
+    *ids = followed;
 }
 
 /// F-9: a pure alias for [`tally`] — kept as its own function because it has
@@ -601,298 +642,5 @@ fn merge_checks(by_id: BTreeMap<String, Vec<(String, Check)>>) -> Vec<Check> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use aidp_testkit::TempWorkspace;
-
-    fn fixture(name: &str) -> PathBuf {
-        PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/findings"
-        ))
-        .join(name)
-    }
-
-    fn input(label: &str, name: &str) -> MergeInput {
-        MergeInput {
-            label: label.to_string(),
-            path: fixture(name),
-        }
-    }
-
-    fn finding_of(id: &str, severity: Severity) -> Finding {
-        Finding {
-            id: id.to_string(),
-            severity,
-            category: "correctness".to_string(),
-            file: None,
-            line: None,
-            title: "t".to_string(),
-            description: None,
-            suggestion: None,
-            related_ids: Vec::new(),
-            location: None,
-            kind: None,
-            criterion: None,
-            closes_when: None,
-        }
-    }
-
-    // F-9: `validate_counts` and `recompute_counts` both delegate to `tally` —
-    // one finding of each severity, all four counters must land right.
-    #[test]
-    fn tally_counts_every_severity_arm() {
-        let findings = vec![
-            finding_of("F-1", Severity::Blocking),
-            finding_of("F-2", Severity::Major),
-            finding_of("F-3", Severity::Minor),
-            finding_of("F-4", Severity::Info),
-        ];
-        let counts = tally(&findings);
-        assert_eq!(
-            counts,
-            SeverityCounts {
-                blocking: 1,
-                major: 1,
-                minor: 1,
-                info: 1,
-            }
-        );
-    }
-
-    #[test]
-    fn it_merge_four_axes_one_blocking_sets_has_blocking_findings() {
-        // 4 axes: correctness (1 blocking), security (0, all skip), perf (1
-        // blocking — a duplicate collapsed by the dedup test below), and a
-        // valid stand-in maintainability axis with self-consistent counts.
-        // `maintainability-bad-counts.json` is deliberately invalid and is
-        // exercised by its own error test, not this success path.
-        let dir = std::env::temp_dir().join(format!("aidp-findings-4ax-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let maint_ok = dir.join("maintainability-ok.json");
-        std::fs::write(
-            &maint_ok,
-            serde_json::json!({
-                "schema_version": 1,
-                "run_id": "run-c6-fixture",
-                "iter": 0,
-                "generated_at": "2026-09-09T10:00:00Z",
-                "severity_counts": { "blocking": 0, "major": 0, "minor": 1, "info": 0 },
-                "has_blocking_findings": false,
-                "findings": [
-                    { "id": "F-1", "severity": "minor", "category": "maintainability", "file": "src/bar.rs", "line": 5, "title": "Unclear name" }
-                ],
-                "checks": []
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let outcome = merge(&[
-            input("correctness", "correctness.json"),
-            input("security", "security.json"),
-            input("perf", "perf.json"),
-            MergeInput {
-                label: "maintainability".into(),
-                path: maint_ok,
-            },
-        ])
-        .unwrap();
-        assert!(outcome.findings.has_blocking_findings);
-        assert!(outcome.findings.severity_counts.blocking >= 1);
-        // 4 distinct axes contributed — sanity check the merge actually ran
-        // over all of them rather than short-circuiting.
-        assert!(outcome
-            .findings
-            .findings
-            .iter()
-            .any(|f| f.id.starts_with("F-maintainability-")));
-    }
-
-    /// LOC-42: a single input is ALSO the whole merge, so this is the
-    /// smallest possible reproduction of "one degraded axis must not strand
-    /// the call" — see `loc18_missing_axis_degrades_instead_of_stranding_the_whole_merge`
-    /// below for the exact 4-axis incident shape.
-    #[test]
-    fn it_missing_file_degrades_the_axis_instead_of_failing() {
-        let outcome = merge(&[input("security", "does-not-exist.json")])
-            .expect("a missing axis must degrade, never fail the whole merge");
-        assert_eq!(outcome.degraded_axes, vec!["security".to_string()]);
-        assert!(
-            outcome
-                .merge_log
-                .iter()
-                .any(|l| l.contains("security") && l.contains("does-not-exist.json")),
-            "merge_log must name the axis and the path: {:?}",
-            outcome.merge_log
-        );
-        let check = outcome
-            .findings
-            .checks
-            .iter()
-            .find(|c| c.id == "C-security-harness-gap")
-            .expect("a synthetic harness-gap check must stand in for the degraded axis");
-        assert_eq!(check.status, CheckStatus::Skip);
-        assert!(check
-            .harness_gap
-            .as_deref()
-            .is_some_and(|g| g.contains("does-not-exist.json")));
-    }
-
-    #[test]
-    fn it_bad_json_degrades_the_axis_instead_of_failing() {
-        let ws = TempWorkspace::new("badjson");
-        let dir = ws.path().to_path_buf();
-        let bad = dir.join("bad.json");
-        std::fs::write(&bad, "{ not json").unwrap();
-        let outcome = merge(&[MergeInput {
-            label: "perf".into(),
-            path: bad,
-        }])
-        .expect("invalid JSON must degrade the axis, never fail the whole merge");
-        assert_eq!(outcome.degraded_axes, vec!["perf".to_string()]);
-        let check = outcome
-            .findings
-            .checks
-            .iter()
-            .find(|c| c.id == "C-perf-harness-gap")
-            .expect("a synthetic harness-gap check must stand in for the degraded axis");
-        assert_eq!(check.status, CheckStatus::Skip);
-        assert!(check.harness_gap.is_some());
-    }
-
-    // Reproduces the exact LOC-18 incident: a `--label perf=<path>` whose
-    // file was never written (the review_perf axis replied `completed` with
-    // `outputs: {}` and `signals.has_harness_gap: true`, and no findings.json
-    // ever existed at the path the synthesis stage was told to merge).
-    // Before this fix, `merge` propagated `load`'s error for ANY input with
-    // `?`, which stranded the entire synthesis stage even though
-    // correctness/security/maintainability each produced a real, readable
-    // verdict. After the fix: Ok, a schema-valid findings.json, and `perf`
-    // named as the one degraded axis — never a crash.
-    #[test]
-    fn it_loc18_missing_axis_degrades_instead_of_stranding_the_whole_merge() {
-        let outcome = merge(&[
-            input("correctness", "correctness.json"),
-            input("security", "security.json"),
-            MergeInput {
-                label: "perf".into(),
-                path: fixture("does-not-exist.json"),
-            },
-            // Any schema-valid file works as the fourth "valid" axis for
-            // this test's purpose — reusing security.json's content under a
-            // different label rather than adding a redundant fixture file.
-            input("maintainability", "security.json"),
-        ])
-        .expect("a missing axis must degrade, never strand the other three");
-
-        assert_eq!(
-            outcome.degraded_axes,
-            vec!["perf".to_string()],
-            "exactly the missing axis must be named as degraded"
-        );
-        assert!(
-            outcome
-                .merge_log
-                .iter()
-                .any(|l| l.contains("perf") && l.contains("does-not-exist.json")),
-            "merge_log must name the degraded axis and the read error, not just that one exists: {:?}",
-            outcome.merge_log
-        );
-
-        let harness_check = outcome
-            .findings
-            .checks
-            .iter()
-            .find(|c| c.id == "C-perf-harness-gap")
-            .expect("a synthetic harness-gap check must stand in for the degraded axis");
-        assert_eq!(harness_check.status, CheckStatus::Skip);
-        assert!(
-            harness_check
-                .harness_gap
-                .as_deref()
-                .is_some_and(|g| g.contains("does-not-exist.json")),
-            "harness_gap must cite the real read error: {:?}",
-            harness_check.harness_gap
-        );
-
-        // The other three axes are untouched: their findings still made it through.
-        assert!(outcome
-            .findings
-            .findings
-            .iter()
-            .any(|f| f.id.starts_with("F-correctness-")));
-
-        // The produced document is itself schema-valid — never a malformed
-        // "recovery" artifact that would just fail one step later.
-        let text = serde_json::to_string(&outcome.findings).unwrap();
-        parse(&text).expect("the merged output must itself validate against findings.schema.json");
-    }
-
-    #[test]
-    fn it_mismatched_severity_counts_errors_naming_the_entry() {
-        let err = merge(&[input("maintainability", "maintainability-bad-counts.json")])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            err.contains("maintainability"),
-            "error must name the axis: {err}"
-        );
-        assert!(
-            err.contains("misreported"),
-            "error must explain the count mismatch: {err}"
-        );
-    }
-
-    #[test]
-    fn it_duplicate_finding_across_axes_collapses_to_one_with_max_severity_and_is_logged() {
-        // perf.json's one finding is a same-(file,line,title) duplicate of one
-        // of correctness.json's two findings (see fixtures).
-        let outcome = merge(&[
-            input("correctness", "correctness.json"),
-            input("perf", "perf.json"),
-        ])
-        .unwrap();
-        let dup_titles: Vec<&str> = outcome
-            .findings
-            .findings
-            .iter()
-            .map(|f| f.title.as_str())
-            .collect();
-        // Only ONE surviving finding for the duplicated (file, line, title).
-        let dup_count = dup_titles
-            .iter()
-            .filter(|t| t.eq_ignore_ascii_case("n+1 query in the hot loop"))
-            .count();
-        assert_eq!(
-            dup_count, 1,
-            "duplicate must collapse to a single finding: {dup_titles:?}"
-        );
-        assert!(
-            outcome.merge_log.iter().any(|l| l.contains("dedup:")),
-            "the fold must be logged, never silent: {:?}",
-            outcome.merge_log
-        );
-    }
-
-    #[test]
-    fn check_missing_harness_gap_on_skip_is_rejected_by_schema() {
-        let bad = serde_json::json!({
-            "schema_version": 1,
-            "run_id": "r1",
-            "iter": 0,
-            "generated_at": "2026-01-01T00:00:00Z",
-            "severity_counts": { "blocking": 0, "major": 0, "minor": 0, "info": 0 },
-            "has_blocking_findings": false,
-            "findings": [],
-            "checks": [
-                { "id": "C-diff-read", "name": "Read the diff", "status": "skip" }
-            ]
-        });
-        let err = parse(&bad.to_string()).unwrap_err().to_string();
-        assert!(
-            err.contains("harness_gap") || err.contains("schema"),
-            "a skip without harness_gap must be rejected by the schema: {err}"
-        );
-    }
-}
+#[path = "../tests/unit/findings_tests.rs"]
+mod tests;

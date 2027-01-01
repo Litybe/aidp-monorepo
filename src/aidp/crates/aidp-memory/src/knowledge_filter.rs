@@ -4,9 +4,10 @@ use crate::agent_roles::agent_name;
 use crate::error::Result;
 use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::knowledge::IMPORTANCE_BOOST;
-use crate::models::enums::{Domain, Source};
+use crate::models::enums::{domain::Domain, source::Source};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
+use crate::retriever::sort_hits;
 use crate::store::MemoryStore;
 use std::collections::HashMap;
 
@@ -52,7 +53,11 @@ fn knowledge_meta(store: &MemoryStore, hits: &[Hit]) -> Result<HashMap<String, C
         let mut found = HashMap::new();
         for row in rows {
             let (id, raw) = row?;
-            found.insert(id, serde_json::from_str(&raw).unwrap_or_default());
+            let meta = serde_json::from_str(&raw).unwrap_or_else(|error| {
+                tracing::warn!(chunk = %id, %error, "unreadable chunk metadata");
+                Default::default()
+            });
+            found.insert(id, meta);
         }
         Ok(found)
     })
@@ -91,12 +96,7 @@ pub(crate) fn boost_importance(store: &MemoryStore, hits: &mut [Hit]) -> Result<
             hit.score *= importance_factor(meta.importance);
         }
     }
-    hits.sort_by(|left, right| {
-        right
-            .score
-            .total_cmp(&left.score)
-            .then_with(|| left.id.cmp(&right.id))
-    });
+    sort_hits(hits);
     Ok(())
 }
 

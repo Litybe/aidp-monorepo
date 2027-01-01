@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use rusqlite::Connection;
 
 fn fixture(rows: &[(&str, &str, &str, &str, &str)]) -> TempWorkspace {
@@ -41,12 +41,12 @@ fn lists_every_conversation_newest_first_with_title_else_preview() {
     assert_eq!(all[0].first_prompt, "the preview");
     assert_eq!(all[0].cwd, "/work/b");
     assert_eq!(all[1].first_prompt, "Old title");
-    assert_eq!(all[1].modified, "2026-01-01T10:00:00+00:00");
+    assert_eq!(all[1].modified, "2026-01-01T10:00:00.000Z");
 }
 
 #[test]
 fn modified_is_rfc3339_utc_whatever_the_stored_form() {
-    let expected = "2026-01-01T10:00:00+00:00";
+    let expected = "2026-01-01T10:00:00.000Z";
     assert_eq!(rfc3339_utc("2026-01-01 10:00:00"), expected);
     assert_eq!(rfc3339_utc("2026-01-01T10:00:00Z"), expected);
     assert_eq!(rfc3339_utc("2026-01-01T12:00:00+02:00"), expected);

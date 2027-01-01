@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use aidp_agents::AgentTask;
 
-use crate::claude_provider::QuestionCell;
+use crate::models::question_cell::QuestionCell;
 
 /// What the stream-json normalizer remembers between lines: launched `Workflow` tool uses, the task list and the questions awaiting an answer.
 #[derive(Debug, Default)]

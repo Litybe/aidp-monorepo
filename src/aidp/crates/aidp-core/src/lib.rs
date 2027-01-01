@@ -6,6 +6,8 @@
 //! `aidp-discover-pipelines` is ported here as library functions and exposed
 //! through `aidp-cli` sub-commands.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod aidp_binary;
 pub mod bounded_process;
 pub mod clock;
@@ -14,17 +16,22 @@ pub mod config;
 pub mod context_provider;
 pub mod cost;
 pub mod domain_error;
-pub mod errors;
 pub mod exec_plan;
 pub mod exit_status;
 pub mod expr;
+pub(crate) mod feature_key;
 pub mod findings;
 pub mod git;
+pub mod git_retry;
 pub mod gitlog;
+pub(crate) mod globs;
+pub(crate) mod graph;
 pub mod guard;
 pub mod hooks;
 pub mod host_runner;
+pub mod hunk_header;
 pub mod id;
+pub mod json_schema;
 pub mod kg;
 pub mod knowledge;
 pub mod knowledge_gc;
@@ -47,75 +54,53 @@ pub mod skill_compat;
 pub mod skill_rules;
 pub mod skills;
 pub mod stack;
-pub mod sync;
 pub mod text;
 pub mod tokens;
 pub mod tool_client;
 pub mod toolset;
 pub mod usage_reader;
+pub mod user_settings;
 pub mod vault;
 pub mod vault_leak;
 pub mod verify;
 pub mod workflow_emit;
 
-pub use domain_error::DomainError;
-pub use errors::Error;
-pub use exit_status::{ExitStatus, TypedExit};
-pub use render::render_value;
+pub use crate::models::typed_exit::TypedExit;
 
-/// Output format shared by every command of the binary.
-/// `Text` is the human rendering; a command with none falls back to pretty JSON.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Format {
-    #[default]
-    JsonCompact,
-    JsonPretty,
-    Ndjson,
-    Text,
-}
-
-impl Format {
-    const JSON_COMPACT: &'static str = "json-compact";
-    const JSON_PRETTY: &'static str = "json-pretty";
-    const NDJSON: &'static str = "ndjson";
-    const TEXT: &'static str = "text";
-
-    /// The command-line spelling of the format.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::JsonCompact => Self::JSON_COMPACT,
-            Self::JsonPretty => Self::JSON_PRETTY,
-            Self::Ndjson => Self::NDJSON,
-            Self::Text => Self::TEXT,
-        }
-    }
-}
-
-impl std::fmt::Display for Format {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
+aidp_util::string_enum! {
+    /// Output format shared by every command of the binary.
+    /// `Text` is the human rendering; a command with none falls back to pretty JSON.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+    pub enum Format {
+        #[default]
+        JsonCompact = "json-compact",
+        JsonPretty = "json-pretty",
+        Ndjson = "ndjson",
+        Text = "text",
     }
 }
 
 impl std::str::FromStr for Format {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            Self::JSON_COMPACT => Ok(Self::JsonCompact),
-            Self::JSON_PRETTY => Ok(Self::JsonPretty),
-            Self::NDJSON => Ok(Self::Ndjson),
-            Self::TEXT => Ok(Self::Text),
-            other => Err(format!(
-                "invalid format: {other}; expected json-compact, json-pretty, ndjson, or text"
-            )),
-        }
+        Self::from_label(s).ok_or_else(|| {
+            format!("invalid format: {s}; expected json-compact, json-pretty, ndjson, or text")
+        })
     }
+}
+
+/// The daemon's state directory; `None` when unresolved, or inherited by a guarded process.
+pub fn gateway_state_dir() -> Option<std::path::PathBuf> {
+    aidp_state::paths::state_dir().ok()
 }
 
 #[cfg(test)]
 #[path = "../tests/unit/support/fake_ports.rs"]
 pub(crate) mod fake_ports;
+
+#[cfg(test)]
+#[path = "../tests/unit/support/captured_logs.rs"]
+pub(crate) mod captured_logs;
 
 #[cfg(test)]
 #[path = "../tests/unit/format_tests.rs"]
@@ -124,3 +109,7 @@ mod format_tests;
 #[cfg(test)]
 #[path = "../tests/unit/pr_comments_template_tests.rs"]
 mod pr_comments_template_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

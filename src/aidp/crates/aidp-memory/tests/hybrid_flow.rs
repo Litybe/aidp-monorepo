@@ -1,7 +1,16 @@
 use aidp_memory::{
-    Embedder, HybridRetriever, IndexOptions, Indexer, MemoryStore, ProjectRef, Result, Retriever,
-    SearchQuery, Source,
+    embedder::Embedder,
+    error::Result,
+    hybrid::HybridRetriever,
+    indexer::Indexer,
+    models::{
+        enums::source::Source, index_options::IndexOptions, project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    retriever::Retriever,
+    store::MemoryStore,
 };
+use aidp_testkit::copy_tree::copy_tree;
 use std::path::Path;
 
 const PROJECT: &str = "mini";
@@ -52,18 +61,6 @@ impl Embedder for HashEmbedder {
     }
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
 fn project(workspace: &Path) -> ProjectRef {
     copy_tree(Path::new(FIXTURE), workspace);
     ProjectRef {
@@ -97,7 +94,7 @@ fn hybrid_search_finds_by_meaning_what_bm25_misses() {
         .unwrap();
     assert_eq!(report.embedded, report.chunks);
     let query = SearchQuery::new(PROJECT, "bondir");
-    assert!(aidp_memory::Bm25Retriever::new(&store, None)
+    assert!(aidp_memory::retriever::Bm25Retriever::new(&store, None)
         .search(&query)
         .unwrap()
         .is_empty());

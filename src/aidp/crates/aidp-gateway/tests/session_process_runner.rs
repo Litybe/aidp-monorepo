@@ -6,11 +6,13 @@
 use std::sync::Arc;
 
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_testkit::wait::{holds_within, wait_until};
 
 const FIXTURE: &str = include_str!("fixtures/claude_session.jsonl");
 
@@ -50,7 +52,7 @@ fn start_request(project_id: String) -> StartRequest {
 
 #[test]
 fn start_replays_a_scripted_claude_session_with_path_emptied() {
-    let path_guard = aidp_testkit::EnvGuard::set("PATH", "");
+    let path_guard = aidp_testkit::env_guard::EnvGuard::set("PATH", "");
     let ws = TempWorkspace::new("session_process_runner");
     let state_dir = ws.child("state");
     std::fs::create_dir_all(&state_dir).unwrap();
@@ -73,35 +75,29 @@ fn start_replays_a_scripted_claude_session_with_path_emptied() {
         Launch::Queued(_) => panic!("expected an immediate launch, got a queued one"),
     };
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        if let Some(rec) = manager.get(&session_id) {
-            if rec.status != SessionStatus::Running {
-                assert_eq!(rec.status, SessionStatus::Done);
-                break;
-            }
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "session never left the running state"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    wait_until(
+        "session never left the running state",
+        std::time::Duration::from_secs(5),
+        || {
+            manager
+                .get(&session_id)
+                .is_some_and(|rec| rec.status != SessionStatus::Running)
+        },
+    );
+    assert_eq!(
+        manager.get(&session_id).map(|rec| rec.status),
+        Some(SessionStatus::Done)
+    );
 
-    let events_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let types: Vec<String> = loop {
-        let events = bus.recent(1000, 0);
-        let types: Vec<String> = events
+    let mut types: Vec<String> = Vec::new();
+    holds_within(std::time::Duration::from_secs(5), || {
+        types = bus
+            .recent(1000, 0)
             .iter()
             .filter_map(|e| e["type"].as_str().map(str::to_string))
             .collect();
-        if types.iter().any(|t| t == "session.ended")
-            || std::time::Instant::now() >= events_deadline
-        {
-            break types;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
+        types.iter().any(|t| t == "session.ended")
+    });
     assert!(
         types.iter().any(|t| t == "session.started"),
         "missing session.started in {types:?}"

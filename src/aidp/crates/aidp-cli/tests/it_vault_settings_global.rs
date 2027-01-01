@@ -3,11 +3,11 @@
 use crate::common::*;
 use serde_json::Value;
 
-fn gateway_dir(ws: &aidp_testkit::TempWorkspace) -> std::path::PathBuf {
+fn gateway_dir(ws: &aidp_testkit::temp_workspace::TempWorkspace) -> std::path::PathBuf {
     ws.child("home").join(".aidp").join("gateway")
 }
 
-fn write_config(ws: &aidp_testkit::TempWorkspace, config: &str) {
+fn write_config(ws: &aidp_testkit::temp_workspace::TempWorkspace, config: &str) {
     let dir = gateway_dir(ws);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.yaml"), config).unwrap();

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::enums::WorkspaceKind;
+use crate::models::enums::workspace_kind::WorkspaceKind;
 use crate::paths::normalize_path;
 
 /// Where a session runs.

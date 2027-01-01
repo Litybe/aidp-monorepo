@@ -1,8 +1,5 @@
-use crate::models::constants::provider_settings::{
-    CODE_EXECUTION_FROM_REMOTE, CODE_INVALID_SETTINGS, CODE_SECRET_FROM_REMOTE,
-    MESSAGE_EXECUTION_FROM_REMOTE, MESSAGE_INVALID_SETTINGS, MESSAGE_SECRET_FROM_REMOTE,
-};
-use crate::models::enums::{ApiStatus, SettingsFailure};
+use crate::models::constants::general_settings::CODE_INVALID;
+use crate::models::enums::{api_status::ApiStatus, settings_failure::SettingsFailure};
 use crate::models::provider_settings_error_body::ProviderSettingsErrorBody;
 use crate::models::setting_issue::SettingIssue;
 use serde_json::Value;
@@ -36,24 +33,24 @@ impl ProviderSettingsFailure {
             Self::Invalid(errors) => (
                 ApiStatus::BadRequest.status(),
                 ProviderSettingsErrorBody {
-                    error: MESSAGE_INVALID_SETTINGS.to_string(),
-                    code: CODE_INVALID_SETTINGS,
+                    error: "invalid provider settings".to_string(),
+                    code: CODE_INVALID,
                     errors: Some(errors),
                 },
             ),
             Self::SecretFromRemote => (
                 ApiStatus::Forbidden.status(),
                 ProviderSettingsErrorBody {
-                    error: MESSAGE_SECRET_FROM_REMOTE.to_string(),
-                    code: CODE_SECRET_FROM_REMOTE,
+                    error: "secret values are accepted from a loopback peer only; send keep: true to keep the stored one".to_string(),
+                    code: "secret_from_remote",
                     errors: None,
                 },
             ),
             Self::ExecutionFromRemote(path) => (
                 ApiStatus::Forbidden.status(),
                 ProviderSettingsErrorBody {
-                    error: format!("{MESSAGE_EXECUTION_FROM_REMOTE}: {path}"),
-                    code: CODE_EXECUTION_FROM_REMOTE,
+                    error: format!("what a provider runs and with which environment is changed from the daemon PC only: {path}"),
+                    code: "execution_from_remote",
                     errors: None,
                 },
             ),

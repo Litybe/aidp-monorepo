@@ -2,9 +2,11 @@
 
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::split_frontmatter;
-use crate::models::constants::knowledge::{BLOCK_FENCE, GLOSSARY_BLOCK_OPEN, GLOSSARY_FILE};
+use crate::models::constants::knowledge::{GLOSSARY_BLOCK_OPEN, GLOSSARY_FILE};
 use crate::models::glossary::Glossary;
-use crate::text::{fold, is_stopword, singular};
+use crate::text::{fold, is_stopword, match_expression_with, singular};
+use aidp_util::sync::{read, write};
+use aidp_util::text::CODE_FENCE;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -21,19 +23,19 @@ fn cache() -> &'static RwLock<Cache> {
 
 /// The glossary of the last installed folder, reloaded when its file changed.
 pub fn current() -> Option<Arc<Glossary>> {
-    let path = ACTIVE
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()?;
+    let path = read(&ACTIVE).clone()?;
     cached(&path)
+}
+
+/// [`match_expression_with`] the installed glossary.
+pub fn match_expression(query: &str) -> Option<String> {
+    match_expression_with(query, current().as_deref())
 }
 
 /// Makes `<knowledge_dir>/_glossary.md` the glossary of this process; the last call wins.
 pub fn install_from_dir(knowledge_dir: &Path) {
     let path = knowledge_dir.join(GLOSSARY_FILE);
-    *ACTIVE
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(path);
+    *write(&ACTIVE) = Some(path);
 }
 
 /// The glossary at `path`, parsed again only when its modification time changed.
@@ -41,19 +43,13 @@ pub fn cached(path: &Path) -> Option<Arc<Glossary>> {
     let modified = std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()?;
-    if let Some((stamp, glossary)) = cache()
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(path)
-    {
+    if let Some((stamp, glossary)) = read(cache()).get(path) {
         if *stamp == modified {
             return Some(Arc::clone(glossary));
         }
     }
     let loaded = Glossary::load(path).map(Arc::new);
-    let mut entries = cache()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut entries = write(cache());
     match &loaded {
         Some(glossary) => {
             entries.insert(path.to_path_buf(), (modified, Arc::clone(glossary)));
@@ -74,11 +70,11 @@ impl Glossary {
             .by_ref()
             .find(|line| line.trim() == GLOSSARY_BLOCK_OPEN)
             .ok_or_else(|| MemoryError::Invalid("the glossary has no yaml block".to_string()))?;
-        let block: Vec<&str> = lines
-            .take_while(|line| line.trim() != BLOCK_FENCE)
-            .collect();
-        serde_yaml::from_str(&block.join("\n"))
-            .map_err(|error| MemoryError::Invalid(format!("invalid glossary: {error}")))
+        let block: Vec<&str> = lines.take_while(|line| line.trim() != CODE_FENCE).collect();
+        serde_yaml::from_str(&block.join("\n")).map_err(|error| MemoryError::Malformed {
+            context: "invalid glossary".to_string(),
+            cause: Box::new(error),
+        })
     }
 
     /// The glossary at `path`, or `None` when absent or unreadable.

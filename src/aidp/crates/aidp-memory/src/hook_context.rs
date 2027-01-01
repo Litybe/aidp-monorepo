@@ -10,7 +10,9 @@ use crate::models::constants::sessions::{
     DIGEST_RECENCY_WEIGHT, DIGEST_USES_CAP, DIGEST_USES_WEIGHT, PROMPT_MIN_COSINE,
     PROMPT_MIN_SHARED_WORDS, PROMPT_RECALL_BUDGET, PROMPT_RECALL_MAX, SESSION_DIGEST_BUDGET,
 };
-use crate::models::enums::{MemoryKind, MemoryStatus, Source};
+use crate::models::enums::{
+    memory_kind::MemoryKind, memory_status::MemoryStatus, source::Source, via::Via,
+};
 use crate::models::hit::Hit;
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;
@@ -29,7 +31,7 @@ const KIND_ORDER: [MemoryKind; 7] = [
 ];
 
 impl MemoryManager<'_> {
-    fn active_with_global(&self, project: &str) -> Result<Vec<Memory>> {
+    pub(crate) fn active_with_global(&self, project: &str) -> Result<Vec<Memory>> {
         let filter = MemoryFilter {
             status: Some(MemoryStatus::Active),
             ..Default::default()
@@ -92,8 +94,14 @@ impl MemoryManager<'_> {
             .collect();
         nearest.sort_by(|left, right| vector[&right.id].total_cmp(&vector[&left.id]));
         let fused = rrf_fuse(
-            lexical.iter().copied().map(recall_hit).collect(),
-            nearest.iter().copied().map(recall_hit).collect(),
+            lexical
+                .iter()
+                .map(|memory| recall_hit(memory, Via::Bm25))
+                .collect(),
+            nearest
+                .iter()
+                .map(|memory| recall_hit(memory, Via::Vector))
+                .collect(),
         );
         let kept: Vec<Memory> = fused
             .iter()
@@ -117,11 +125,11 @@ impl MemoryManager<'_> {
         embedder: &dyn Embedder,
         prompt: &str,
     ) -> Result<HashMap<String, f64>> {
-        let Some(query) = embedder
-            .embed(&[prompt])
-            .ok()
-            .and_then(|vectors| vectors.into_iter().next())
-        else {
+        let vectors = embedder.embed(&[prompt]).unwrap_or_else(|error| {
+            tracing::warn!(project, %error, "prompt not compared by vector");
+            Vec::new()
+        });
+        let Some(query) = vectors.into_iter().next() else {
             return Ok(HashMap::new());
         };
         Ok(self
@@ -132,7 +140,7 @@ impl MemoryManager<'_> {
     }
 }
 
-fn recall_hit(memory: &Memory) -> Hit {
+fn recall_hit(memory: &Memory, via: Via) -> Hit {
     Hit {
         id: memory.id.clone(),
         source: Source::Memory,
@@ -142,7 +150,7 @@ fn recall_hit(memory: &Memory) -> Hit {
         title: memory.title.clone(),
         score: 0.0,
         text: memory.text.clone(),
-        via: String::new(),
+        via,
     }
 }
 
@@ -192,8 +200,13 @@ fn title_line(memory: &Memory) -> String {
 }
 
 fn full_line(memory: &Memory) -> String {
+    memory_line(memory, "")
+}
+
+/// A memory with its text; `mark` surrounds the id.
+pub(crate) fn memory_line(memory: &Memory, mark: &str) -> String {
     format!(
-        "- {} ({}) {}: {}\n",
+        "- {mark}{}{mark} ({}) {}: {}\n",
         memory.id, memory.kind, memory.title, memory.text
     )
 }

@@ -1,6 +1,15 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use crate::run_costs::{balance_report, RunCosts};
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
+
+fn aggregate_ticket(vault: Option<&Path>, key: &str) -> TicketPixellabUsage {
+    RunCosts::open(vault).pixellab_of(key)
+}
+
+fn latest_balance(vault: Option<&Path>) -> Option<BalanceSnapshot> {
+    RunCosts::open(vault).latest_balance()
+}
 
 fn write_usage(run_dir: &Path, stage: &str, body: Value) {
     let dir = run_dir.join(stage);
@@ -78,7 +87,7 @@ fn a_run_sums_its_stages_and_spans_the_balance() {
         "animate",
         usage(8.0, 5.5, 3, "2026-11-06T11:00:00Z"),
     );
-    let run = aggregate_run("run-1", &run_dir);
+    let run = summarize_run("run-1", &run_dir).usage;
     assert_eq!(run.generations, 7);
     assert_eq!(run.jobs, 4);
     assert_eq!(run.stages, 2);
@@ -91,7 +100,7 @@ fn a_run_sums_its_stages_and_spans_the_balance() {
 #[test]
 fn a_run_without_usage_files_is_empty() {
     let vault = TempWorkspace::new("pixellab-empty");
-    let run = aggregate_run("run-0", vault.path());
+    let run = summarize_run("run-0", vault.path()).usage;
     assert_eq!(run.stages, 0);
     assert_eq!(run.generations, 0);
 }
@@ -120,7 +129,7 @@ fn a_ticket_sums_its_runs() {
         "generate",
         usage(6.0, 1.0, 9, "2026-11-06T13:00:00Z"),
     );
-    let ticket = aggregate_ticket(vault.path(), "GH-3");
+    let ticket = aggregate_ticket(Some(vault.path()), "GH-3");
     assert_eq!(ticket.generations, 9);
     assert_eq!(ticket.runs.len(), 2);
     assert_eq!(ticket.runs[0].run_id, "run-b");
@@ -143,17 +152,20 @@ fn the_latest_balance_is_the_newest_after_balance_of_the_vault() {
         "generate",
         usage(9.0, 6.5, 1, "2026-11-06T12:00:00Z"),
     );
-    let balance = latest_balance(vault.path()).expect("a balance");
+    let balance = latest_balance(Some(vault.path())).expect("a balance");
     assert_eq!(balance.amount, Some(6.5));
     assert_eq!(balance.recorded_at, "2026-11-06T12:00:00Z");
     assert_eq!(balance.run_id, "run-b");
-    assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(6.5));
+    assert_eq!(
+        latest_balance(Some(vault.path())).unwrap().amount,
+        Some(6.5)
+    );
 }
 
 #[test]
 fn no_usage_files_mean_no_balance() {
     let vault = TempWorkspace::new("pixellab-none");
-    assert_eq!(latest_balance(vault.path()), None);
+    assert_eq!(latest_balance(Some(vault.path())), None);
 }
 
 #[test]
@@ -171,14 +183,17 @@ fn a_usage_file_with_only_a_before_balance_still_counts() {
         "generate",
         json!({ "balanceBefore": { "credits": 4 }, "generations": 0, "recordedAt": "2026-11-06T10:00:00Z" }),
     );
-    assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(4.0));
+    assert_eq!(
+        latest_balance(Some(vault.path())).unwrap().amount,
+        Some(4.0)
+    );
 }
 
 #[test]
 fn the_balance_report_has_nulls_before_any_stage_recorded_one() {
     let vault = TempWorkspace::new("p5");
 
-    let report = balance_report(vault.path());
+    let report = balance_report(Some(vault.path()));
 
     assert!(report["balance"].is_null());
     assert_eq!(report["belowReserve"], false);
@@ -198,7 +213,7 @@ fn the_balance_report_compares_the_balance_with_the_reserve() {
         usage(15.0, 6.0, 4, "2026-11-06T10:00:00Z"),
     );
 
-    let report = balance_report(vault.path());
+    let report = balance_report(Some(vault.path()));
 
     assert_eq!(report["balance"], 6.0);
     assert_eq!(report["minReserve"], 10.0);
@@ -236,7 +251,7 @@ fn a_stage_file_with_job_objects_and_fractional_generations_is_read() {
             "recordedAt": "2026-11-10T14:40:00Z",
         }),
     );
-    let run = aggregate_run("run-1", &run_dir);
+    let run = summarize_run("run-1", &run_dir).usage;
     assert_eq!(run.stages, 1);
     assert_eq!(run.generations, 10);
     assert_eq!(run.jobs, 2);
@@ -261,7 +276,7 @@ fn the_backfill_reads_the_usage_files_of_unrecorded_runs_once() {
         "repo": "game", "feature": "GH-7", "vault_root": vault, "stages": [],
     });
     aidp_core::run::testing::seed_state_in(vault, &state.to_string()).unwrap();
-    let (database, _) = aidp_state::resolve_for_vault(vault).unwrap();
+    let (database, _) = aidp_state::vault_binding::resolve_for_vault(vault).unwrap();
 
     assert_eq!(backfill_runs(&database).unwrap(), 1);
     let stored = aidp_core::run::find(&database, "20261106-100000-aaaa")

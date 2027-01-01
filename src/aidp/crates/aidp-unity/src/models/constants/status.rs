@@ -1,6 +1,5 @@
 //! Names the editor process listing and the project status read.
 
-pub use aidp_util::programs::CREATE_NO_WINDOW;
 use std::time::Duration;
 
 /// How long a process listing is reused.
@@ -15,5 +14,6 @@ pub const PS_PROGRAM: &str = "ps";
 pub const PS_ARGS: [&str; 2] = ["-eo", "pid=,args="];
 pub const CIM_SCRIPT: &str = "Get-CimInstance Win32_Process -Filter \"Name='Unity.exe'\" | \
      Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress";
-pub const POWERSHELL_CIM_ARGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-Command"];
+/// How long the process listing may run.
+pub const LISTING_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 pub const LISTING_FAILED: &str = "unity process listing failed";

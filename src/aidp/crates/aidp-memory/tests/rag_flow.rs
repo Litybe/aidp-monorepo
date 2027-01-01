@@ -1,25 +1,27 @@
+use aidp_memory::models::enums::via::Via;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::{
-    pack, render_markdown, Bm25Retriever, ContextRequest, IndexOptions, Indexer, MemoryKind,
-    MemoryManager, MemoryStatus, MemoryStore, NewMemory, ProjectRef, Retriever, Route, SearchQuery,
-    Source,
+    indexer::Indexer,
+    manager::MemoryManager,
+    models::{
+        context_request::ContextRequest,
+        enums::{
+            memory_kind::MemoryKind, memory_status::MemoryStatus, route::Route, source::Source,
+        },
+        index_options::IndexOptions,
+        new_memory::NewMemory,
+        project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    pack::{pack, render_markdown},
+    retriever::{Bm25Retriever, Retriever},
+    store::MemoryStore,
 };
+use aidp_testkit::copy_tree::copy_tree;
 use std::path::Path;
 
 const PROJECT: &str = "mini";
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mini");
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
 
 fn indexed(gateway: &Path, workspace: &Path) -> (MemoryStore, ProjectRef) {
     copy_tree(Path::new(FIXTURE), workspace);
@@ -69,7 +71,7 @@ fn code_question_returns_the_method_and_its_graph_neighbour() {
         .iter()
         .find(|hit| hit.title == "Health.ApplyDamage")
         .unwrap();
-    assert_eq!(neighbour.via, "graph");
+    assert_eq!(neighbour.via, Via::Graph);
     assert_eq!(neighbour.path, "Assets/Scripts/Health.cs");
 }
 

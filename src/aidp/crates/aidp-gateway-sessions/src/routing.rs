@@ -4,26 +4,26 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use aidp_agents::models::constants::routing::MILLIS_PER_MINUTE;
 use aidp_agents::routing::seconds_to_millis;
 use aidp_agents::{
     ProviderSignals, ProvidersConfig, RateWindowSignal, RouteRequest, RoutingDecision,
 };
+use aidp_tickets::budget::WindowKind;
+use aidp_util::time::MILLIS_PER_MINUTE;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::models::constants::routing::{
-    COOLDOWNS_FILE, DECISIONS_FILE, MAX_DECISIONS_BYTES, WINDOW_FIVE_HOUR, WINDOW_SEVEN_DAY,
-};
+use crate::models::constants::routing::{COOLDOWNS_FILE, DECISIONS_FILE, MAX_DECISIONS_BYTES};
 use crate::models::enums::routing_event::RoutingEvent;
-use crate::models::enums::session_status::SessionStatus;
 use crate::models::provider_cooldowns::ProviderCooldowns;
 use crate::models::routing_decision_record::RoutingDecisionRecord;
 use crate::models::routing_outcome_record::RoutingOutcomeRecord;
-use crate::sessions::{RateLimitInfo, RateLimitWindow};
-use crate::store::{append_jsonl, read_json, write_json, write_text};
-use crate::sync::lock;
-use crate::time::now_iso;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
+use aidp_gateway_base::store::{append_jsonl, read_json, write_json, write_text};
+use aidp_gateway_base::time::now_iso;
+use aidp_util::sync::lock;
 
 const AT_KEY: &str = "at";
 
@@ -76,8 +76,8 @@ fn window_signal(name: &str, window: &RateLimitWindow) -> RateWindowSignal {
 
 fn window_signals(info: &RateLimitInfo) -> Vec<RateWindowSignal> {
     [
-        (WINDOW_FIVE_HOUR, &info.five_hour),
-        (WINDOW_SEVEN_DAY, &info.seven_day),
+        (WindowKind::FiveHour.wire_name(), &info.five_hour),
+        (WindowKind::SevenDay.wire_name(), &info.seven_day),
     ]
     .into_iter()
     .filter_map(|(name, window)| window.as_ref().map(|window| window_signal(name, window)))
@@ -286,18 +286,16 @@ pub fn preview_screened(
     refuses: &dyn Fn(&str) -> Option<String>,
 ) -> RoutingDecision {
     let signals = match state_dir {
-        Some(directory) => signals_from_state_dir(
-            directory,
-            &crate::builtin_providers::subscription_providers(config),
-            &crate::builtin_providers::isolated_subscription_providers(config),
-            now_ms,
-        ),
+        Some(directory) => {
+            let (subscription, isolated) = crate::builtin_providers::subscription_providers(config);
+            signals_from_state_dir(directory, &subscription, &isolated, now_ms)
+        }
         None => ProviderSignals {
             now_ms,
             ..ProviderSignals::default()
         },
     };
-    aidp_agents::route_screened(request, config, &signals, refuses)
+    aidp_agents::routing::route_screened(request, config, &signals, refuses)
 }
 
 /// [`preview`] of the persisted state of `state_dir`, with the decision appended to its log.

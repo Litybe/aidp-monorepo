@@ -12,8 +12,10 @@ pub mod facts;
 pub mod http_routes;
 pub mod import;
 pub mod lock;
+mod merge_policy;
 pub mod ownership;
 pub mod pipeline_inputs;
+mod placeholders;
 pub mod probes;
 pub mod process_runner;
 pub mod recovery;
@@ -32,72 +34,51 @@ pub(crate) mod agent_sessions_fake;
 #[path = "../../tests/unit/lane_slot_tests.rs"]
 mod lane_slot_tests;
 
-use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
-use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-use crate::models::constants::ticket_flow::{FLOW_ROUTE_MISSING, REPLY_CODE_KEY, REPLY_ERROR_KEY};
-use crate::models::enums::ApiStatus;
-pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
-use crate::models::inbox_entry::InboxEntry;
-pub use crate::models::FlowEngineConfig;
-use crate::models::{ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest};
-use crate::routes::FLOWS;
-use crate::sync::lock as mutex_lock;
+use crate::models::ticket_snapshot::TicketSnapshot;
+use crate::models::Ports;
+use crate::models::{ExternalJob, ExternalReply, ExternalResult};
+use crate::models::{IndexEntry, JournalLine};
 use aidp_flows::{
-    validate, Event, FlowDef, FlowError, FlowState, HumanDecision, ManualRequest, RejectReason,
-    FLOW_LABEL,
+    machine::FLOW_LABEL, validate::validate, Event, FlowDef, FlowError, FlowState, HumanDecision,
+    ManualRequest, RejectReason,
 };
-use executor::{Executor, Ports};
+use aidp_gateway_base::models::constants::flow_execution::TICKET_KEY;
+use aidp_gateway_base::models::constants::inbox_urgency::WAITING_URGENCY;
+use aidp_gateway_base::models::constants::session_sql::SESSION_PURGE_BATCH;
+use aidp_gateway_base::models::enums::{
+    flow_engine_error::FlowEngineError, inbox_action::InboxAction, inbox_kind::InboxKind,
+};
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::inbox_entry::InboxEntry;
+use aidp_gateway_base::models::{flow_reply::FlowReply, ticket_flow_request::TicketFlowRequest};
+use aidp_util::sync::lock as mutex_lock;
+use executor::Executor;
 use registry::Registry;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use store::{is_active, FlowStore, IndexEntry, JournalLine};
-use tiny_http::Method;
+use store::{is_active, FlowStore};
 
-pub use crate::models::constants::ticket_flow::FLOW_NOT_NAMED;
+use aidp_gateway_base::models::constants::ticket_flow::FLOW_NOT_NAMED;
 /// Folder of the skill root holding the flow definitions.
 pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.
 pub const FLOW_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-const FLOW_EXTENSION: &str = "yaml";
-const TICKET_KEY: &str = "key";
-const VIEW_REPO: &str = "repo";
-const VIEW_DETAIL_PURGED: &str = "detailPurged";
-const VIEW_INBOX: &str = "inbox";
-const INBOX_URGENCY: u8 = 0;
-const SETTINGS_NOT_OBJECT: &str = "settings must be a JSON object";
-const KEY_MISSING: &str = "ticket.key is required";
-
-/// Reply of a flow route lookup that found no handler.
-fn route_missing_reply() -> FlowReply {
-    let status = ApiStatus::Internal;
-    FlowReply {
-        status: status.status(),
-        body: json!({ REPLY_ERROR_KEY: FLOW_ROUTE_MISSING, REPLY_CODE_KEY: status.code() }),
-    }
-}
-
-/// Starts the delivery flow of `ticket` through the route of `POST /api/flows`.
-/// A lookup that finds no handler answers an internal error.
+/// Starts the delivery flow of `ticket`, answering as `POST /api/flows` does.
 pub fn start_ticket_flow(
     engine: &Arc<FlowEngine>,
     ticket: Value,
     mut request: TicketFlowRequest,
 ) -> FlowReply {
     request.ticket = ticket;
-    let body = serde_json::to_value(&request).unwrap_or_default();
-    http_routes::handle(engine, &Method::Post, FLOWS, &HashMap::new(), &body)
-        .unwrap_or_else(route_missing_reply)
+    http_routes::start_reply(engine, request)
 }
 
-/// Reads the run of `key` through the route of `GET /api/flows/:key`.
-/// A lookup that finds no handler answers an internal error.
+/// Reads the run of `key`, answering as `GET /api/flows/:key` does.
 pub fn read_ticket_flow(engine: &Arc<FlowEngine>, key: &str) -> FlowReply {
-    let path = format!("{FLOWS}/{key}");
-    http_routes::handle(engine, &Method::Get, &path, &HashMap::new(), &Value::Null)
-        .unwrap_or_else(route_missing_reply)
+    http_routes::read_run(engine, key)
 }
 
 /// Maps a machine refusal: unknown step 404, invalid choice 400, else 409.
@@ -106,7 +87,7 @@ pub(crate) fn map_flow_error(error: FlowError) -> anyhow::Error {
         FlowError::Rejected {
             reason: RejectReason::UnknownStep,
             detail,
-        } => FlowEngineError::NotFound(detail).into(),
+        } => FlowEngineError::NotFound(detail).carried(),
         FlowError::Rejected {
             reason: RejectReason::InvalidChoice,
             detail,
@@ -121,12 +102,12 @@ pub(crate) fn map_flow_error(error: FlowError) -> anyhow::Error {
             code: reason.code(),
             message: detail,
         }
-        .into(),
+        .carried(),
         FlowError::Rejected { detail, .. } => FlowEngineError::Conflict {
             message: detail,
             existing: None,
         }
-        .into(),
+        .carried(),
         other => anyhow::anyhow!(other.to_string()),
     }
 }
@@ -165,7 +146,7 @@ impl FlowEngine {
 
     /// Drops, in one batch, the definition, journal and reports of the flows that ended over `gateway.detail_retention_days` ago (`0`: none); their rows stay. Returns how many.
     pub fn purge_old_details(&self) -> usize {
-        let Some(cutoff) = crate::retention::detail_cutoff() else {
+        let Some(cutoff) = aidp_gateway_base::retention::detail_cutoff() else {
             return 0;
         };
         let cutoff = aidp_util::time::iso_millis(cutoff.to_utc());
@@ -190,13 +171,13 @@ impl FlowEngine {
     fn load_definition(&self, name: &str) -> anyhow::Result<FlowDef> {
         aidp_core::safe_name::check(FLOW_LABEL, name)?;
         for dir in &self.config.flow_dirs {
-            let file = dir.join(format!("{name}.{FLOW_EXTENSION}"));
+            let file = dir.join(format!("{name}.yaml"));
             if file.is_file() {
                 let text = std::fs::read_to_string(&file)?;
                 return Ok(FlowDef::from_yaml(&text)?);
             }
         }
-        Err(FlowEngineError::NotFound(format!("unknown flow `{name}`")).into())
+        Err(FlowEngineError::NotFound(format!("unknown flow `{name}`")).carried())
     }
 
     /// Starts the run of `ticket` on the named flow; no name is an error.
@@ -238,11 +219,14 @@ impl FlowEngine {
         let Some(key) = request.execution_key.as_deref() else {
             return Ok(None);
         };
-        aidp_core::safe_name::check(crate::models::constants::flow_execution::EXECUTION_KEY, key)?;
-        let Some(existing) = self.executor.store.index_get(key) else {
+        aidp_core::safe_name::check(
+            aidp_gateway_base::models::constants::flow_execution::EXECUTION_KEY,
+            key,
+        )?;
+        let Some(existing) = self.executor.store.read_index_entry(key)? else {
             return Ok(None);
         };
-        let runtime = self.executor.store.load_runtime(&existing.repo, key);
+        let runtime = self.executor.store.read_runtime(&existing.repo, key)?;
         if runtime.start_request.as_ref() == Some(request) {
             self.executor.refuse_purged(key)?;
             let state = self.get(key)?;
@@ -263,7 +247,7 @@ impl FlowEngine {
             message: format!("execution `{key}` already has different parameters"),
             existing: self.view(key).ok(),
         }
-        .into())
+        .carried())
     }
 
     /// Starts a run from an in-memory definition, validated like a file one.
@@ -304,29 +288,28 @@ impl FlowEngine {
         request: TicketFlowRequest,
         def: FlowDef,
     ) -> anyhow::Result<FlowState> {
-        crate::models::flow_execution_policy::validate_external_agents(request.policy.as_ref())?;
-        crate::models::flow_execution_policy::validate_mcp_configuration(
+        aidp_gateway_base::models::flow_execution_policy::validate_external_agents(
+            request.policy.as_ref(),
+        )?;
+        aidp_gateway_base::models::flow_execution_policy::validate_mcp_configuration(
             request
                 .policy
                 .as_ref()
-                .and_then(|policy| policy.mcp_servers.as_deref()),
+                .and_then(|policy| policy.limits.mcp_servers.as_deref()),
         )?;
         self.executor.ports.sessions.validate_mcp_reference(
             request
                 .policy
                 .as_ref()
-                .and_then(|policy| policy.mcp_config_id.as_deref()),
+                .and_then(|policy| policy.limits.mcp_config_id.as_deref()),
         )?;
-        let ticket_key = request
-            .ticket
-            .get(TICKET_KEY)
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!(KEY_MISSING))?
-            .to_string();
+        let ticket_key = TicketSnapshot::of(&request.ticket)
+            .key
+            .ok_or_else(|| anyhow::anyhow!("ticket.key is required"))?;
         aidp_core::safe_name::check(TICKET_KEY, &ticket_key)?;
         let key = request.execution_key.clone().unwrap_or(ticket_key);
         aidp_core::safe_name::check(
-            crate::models::constants::flow_execution::EXECUTION_KEY,
+            aidp_gateway_base::models::constants::flow_execution::EXECUTION_KEY,
             &key,
         )?;
         let catalog = self
@@ -343,15 +326,17 @@ impl FlowEngine {
             .ports
             .sessions
             .project_for(&request.ticket)
-            .ok_or_else(|| FlowEngineError::Config(format!("no project for ticket `{key}`")))?;
-        if let Some(existing) = self.executor.store.index_get(&key) {
+            .ok_or_else(|| {
+                FlowEngineError::Config(format!("no project for ticket `{key}`")).carried()
+            })?;
+        if let Some(existing) = self.executor.store.read_index_entry(&key)? {
             if is_active(existing.status) {
                 let view = self.view(&key).ok();
                 return Err(FlowEngineError::Conflict {
                     message: format!("ticket `{key}` already has an active flow run"),
                     existing: view,
                 }
-                .into());
+                .carried());
             }
         }
         if let Some(entry) = request.entry.as_deref() {
@@ -360,17 +345,20 @@ impl FlowEngine {
                     "flow `{}` has no entry `{entry}`",
                     def.id
                 ))
-                .into());
+                .carried());
             }
         }
         let mut state = FlowState::new(key, def);
         if let Some(settings) = request.settings.clone() {
             let Value::Object(map) = settings else {
-                anyhow::bail!(SETTINGS_NOT_OBJECT);
+                anyhow::bail!("settings must be a JSON object");
             };
             state.settings.extend(map);
         }
-        let mut runtime = self.executor.store.load_runtime(&project.repo, &state.key);
+        let mut runtime = self
+            .executor
+            .store
+            .read_runtime(&project.repo, &state.key)?;
         runtime.start_request = Some(request.clone());
         self.executor
             .store
@@ -401,12 +389,12 @@ impl FlowEngine {
             .filter(|item| item.resolved_at.is_none())
             .collect();
         let mut view = serde_json::to_value(&state)?;
-        view[VIEW_REPO] = json!(repo);
-        view[VIEW_INBOX] = json!(open);
-        view[VIEW_SESSIONS] = json!(runtime.sessions);
-        view[VIEW_PR] = json!(facts::pull_request(&state));
-        if self.executor.store.detail_purged(key) {
-            view[VIEW_DETAIL_PURGED] = json!(true);
+        view["repo"] = json!(repo);
+        view["inbox"] = json!(open);
+        view["sessions"] = json!(runtime.sessions);
+        view["pr"] = json!(facts::pull_request(&state));
+        if self.executor.store.detail_purged(key)? {
+            view["detailPurged"] = json!(true);
         }
         Ok(view)
     }
@@ -436,6 +424,11 @@ impl FlowEngine {
             self.executor.store.index_active().into_values().collect();
         entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         entries
+    }
+
+    /// [`Self::list_active`] narrowed in the database to the runs that may serve `ticket`.
+    pub fn list_active_naming(&self, ticket: &str) -> Vec<IndexEntry> {
+        self.executor.store.index_active_naming(ticket)
     }
 
     /// True while a run still owns `key`: starting a new one would be refused.
@@ -505,7 +498,7 @@ impl FlowEngine {
 
     pub fn journal(&self, key: &str) -> anyhow::Result<Vec<JournalLine>> {
         let (repo, _) = self.executor.load(key)?;
-        Ok(self.executor.store.read_journal(&repo, key))
+        Ok(self.executor.store.read_journal(&repo, key)?)
     }
 
     fn control(
@@ -737,16 +730,12 @@ impl FlowEngine {
                         InboxKind::Gate
                     } else {
                         InboxKind::Human
-                    }
-                    .as_str()
-                    .to_string(),
+                    },
                     action: if asking {
                         InboxAction::Reply
                     } else {
                         InboxAction::Decide
-                    }
-                    .as_str()
-                    .to_string(),
+                    },
                     title: item.prompt.clone().unwrap_or_else(|| item.step.clone()),
                     detail: Some(format!("{} / {}", entry.key, item.step)),
                     session_id: item.session_id.clone(),
@@ -755,7 +744,7 @@ impl FlowEngine {
                     project_id: None,
                     project_name: Some(entry.repo.clone()),
                     at: item.created_at,
-                    urgency: INBOX_URGENCY,
+                    urgency: WAITING_URGENCY,
                 });
             }
         }

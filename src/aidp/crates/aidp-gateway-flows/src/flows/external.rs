@@ -3,26 +3,27 @@
 
 use super::executor::Executor;
 use super::lock::workspace_key;
-use super::store::{Runtime, WaitRecord};
-use super::FlowEngineError;
-use crate::models::action_job::ID_SEPARATOR;
-use crate::models::constants::flow_actions::LOCAL_KEY_SEPARATOR;
+use crate::flows::merge_policy::merge_authority;
 use crate::models::constants::flow_external::{
-    DEFAULT_ERROR_REASON, DEFAULT_WAITING_REASON, FLOW_NOT_ACTIVE, KIND_MISMATCH,
-    MAX_RESULT_DIGESTS, NOT_EXTERNAL, NOT_PENDING, OUTPUTS_NOT_OBJECT, SKIPPED_NEEDS_REASON,
-    UNKNOWN_JOB, UNKNOWN_OUTCOME,
+    DEFAULT_ERROR_REASON, FLOW_NOT_ACTIVE, KIND_MISMATCH, MAX_RESULT_DIGESTS, UNKNOWN_JOB,
 };
-use crate::models::enums::{
-    BuiltinAction, BuiltinProbe, ExternalJobKind, ExternalOutcome, FlowExecutorMode,
+use crate::models::enums::merge_authority::MergeAuthority;
+use crate::models::enums::{BuiltinAction, BuiltinProbe, ExternalJobKind, ExternalOutcome};
+use crate::models::{
+    ActionJob, ExternalApply, ExternalDigest, ExternalJob, ExternalManualEntry, ExternalResult,
 };
-use crate::models::{ActionJob, ExternalDigest, ExternalJob, ExternalManualEntry, ExternalResult};
-use crate::sync::lock;
+use crate::models::{Runtime, WaitRecord};
+use aidp_flows::models::EffectId;
 use aidp_flows::{
-    effect_id, step_at_cursor, ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind,
-    StepReason, StepStatus, MANUAL_PREFIX,
+    machine::{effect_id, step_at_cursor, MANUAL_PREFIX},
+    models::enums::StepReason,
+    ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind, StepStatus,
 };
+use aidp_gateway_base::models::enums::flow_engine_error::FlowEngineError;
+use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
+use aidp_util::hash::sha256_hex;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -66,8 +67,7 @@ pub(super) fn accepts_work(state: &FlowState) -> bool {
 
 /// True when `id` names an effect of a step the run has, or of a manual request it issued.
 fn is_known_id(state: &FlowState, id: &str) -> bool {
-    let mut parts = id.rsplitn(3, ID_SEPARATOR);
-    let (_kind, _iteration, Some(step)) = (parts.next(), parts.next(), parts.next()) else {
+    let Some(EffectId { step, .. }) = EffectId::parse(id) else {
         return false;
     };
     state.steps.contains_key(step)
@@ -92,10 +92,7 @@ fn digest_of(result: &ExternalResult) -> String {
         "state": result.state,
     })
     .to_string();
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sha256_hex(text)
 }
 
 fn conflict(message: String) -> anyhow::Error {
@@ -103,26 +100,36 @@ fn conflict(message: String) -> anyhow::Error {
         message,
         existing: None,
     }
-    .into()
+    .carried()
 }
 
 fn outputs_of(result: &ExternalResult) -> anyhow::Result<BTreeMap<String, Value>> {
     match &result.outputs {
         None | Some(Value::Null) => Ok(BTreeMap::new()),
         Some(Value::Object(map)) => Ok(map.clone().into_iter().collect()),
-        Some(_) => anyhow::bail!(OUTPUTS_NOT_OBJECT),
+        Some(_) => anyhow::bail!("outputs must be a JSON object"),
     }
 }
 
 impl Executor {
     /// True when the run's caller, not the gateway, runs action `name`.
     pub(super) fn external_action(&self, repo: &str, key: &str, name: &str) -> bool {
-        !is_internal_action(name) && is_external(&self.store.load_runtime(repo, key))
+        !is_internal_action(name)
+            && self
+                .store
+                .read_runtime(repo, key)
+                .ok()
+                .is_none_or(|runtime| is_external(&runtime))
     }
 
     /// True when the run's caller, not the gateway, polls probe `name`.
     pub(super) fn external_probe(&self, repo: &str, key: &str, name: &str) -> bool {
-        !is_internal_probe(name) && is_external(&self.store.load_runtime(repo, key))
+        !is_internal_probe(name)
+            && self
+                .store
+                .read_runtime(repo, key)
+                .ok()
+                .is_none_or(|runtime| is_external(&runtime))
     }
 
     /// Keeps a manual action for the caller, under the effect id the machine gave it.
@@ -133,7 +140,7 @@ impl Executor {
         effect: &str,
         entry: ExternalManualEntry,
     ) -> anyhow::Result<()> {
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         runtime.external_manual.insert(effect.to_string(), entry);
         self.store.save_runtime(repo, key, &runtime)
     }
@@ -146,7 +153,7 @@ impl Executor {
                 let created_at = step_state.started_at.clone().unwrap_or_else(|| self.now());
                 let name = step.use_.clone().unwrap_or_default();
                 let waiting_for_caller = step_state.status == StepStatus::WaitingExternal
-                    && step_state.reason.as_deref() == Some(StepReason::ActionWaiting.as_str());
+                    && step_state.has_reason(StepReason::ActionWaiting);
                 match (step.kind, step_state.status) {
                     (StepKind::Action, StepStatus::Running | StepStatus::WaitingExternal)
                         if (step_state.status == StepStatus::Running || waiting_for_caller)
@@ -199,17 +206,17 @@ impl Executor {
     /// no writer manual action while a host holds an agent job.
     pub(super) fn external_jobs(&self, key: &str) -> anyhow::Result<Vec<ExternalJob>> {
         let (repo, state) = self.load(key)?;
-        let runtime = self.store.load_runtime(&repo, key);
+        let runtime = self.store.read_runtime(&repo, key)?;
         if !is_external(&runtime) || !accepts_work(&state) {
             return Ok(Vec::new());
         }
         let targets = self.pending_targets(&state, &runtime);
         let vault = self.store.vault_root();
         let busy = self.ports.lock.is_busy(&workspace_key(vault, &repo, key));
-        let workspace = crate::worktrees::worktree_path(vault, &repo, key);
+        let workspace = aidp_gateway_sessions::worktrees::worktree_path(vault, &repo, key);
         let repo_config = repo_config_of(&workspace);
         let config = aidp_tickets::config::load(vault);
-        let local_marker = format!("{}{LOCAL_KEY_SEPARATOR}", config.local.key_prefix);
+        let local_marker = format!("{}-", config.local.key_prefix);
         let now_ms = self.ports.clock.now_ms();
         let mut jobs = self.agent_items(&repo, key, key.starts_with(&local_marker), &runtime);
         let agent_claimed =
@@ -271,22 +278,24 @@ impl Executor {
         actor: &str,
     ) -> anyhow::Result<bool> {
         let outcome = ExternalOutcome::parse(&result.outcome)
-            .ok_or_else(|| anyhow::anyhow!("{UNKNOWN_OUTCOME} `{}`", result.outcome))?;
+            .ok_or_else(|| anyhow::anyhow!("unknown outcome `{}`", result.outcome))?;
         let outputs = outputs_of(result)?;
         let reason = result
             .reason
             .clone()
             .filter(|reason| !reason.trim().is_empty());
         if outcome == ExternalOutcome::Skipped && reason.is_none() {
-            anyhow::bail!(SKIPPED_NEEDS_REASON);
+            anyhow::bail!("outcome `skipped` needs a reason");
         }
         let _transition = self.transition()?;
         let guard = self.key_lock(key);
         let _held = lock(&guard);
         let (repo, state) = self.load(key)?;
-        let runtime = self.store.load_runtime(&repo, key);
+        let runtime = self.store.read_runtime(&repo, key)?;
         if !is_external(&runtime) {
-            return Err(conflict(NOT_EXTERNAL.to_string()));
+            return Err(conflict(
+                "the run does not use the external executor".to_string(),
+            ));
         }
         let digest = digest_of(result);
         let recorded = runtime
@@ -305,9 +314,11 @@ impl Executor {
                     "job `{job_id}` already has another result"
                 ))),
                 None if is_known_id(&state, job_id) => {
-                    Err(conflict(format!("job `{job_id}` {NOT_PENDING}")))
+                    Err(conflict(format!("job `{job_id}` is not pending")))
                 }
-                None => Err(FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")).into()),
+                None => {
+                    Err(FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")).carried())
+                }
             };
         };
         if !accepts_work(&state) {
@@ -317,32 +328,34 @@ impl Executor {
             return Err(conflict(KIND_MISMATCH.to_string()));
         }
         let unapproved_merge = target.kind == ExternalJobKind::Action
-            && !target.manual
-            && target.name == crate::models::constants::flow_actions::ACTION_GH_MERGE
-            && !aidp_flows::approval::merge_is_authorized(&state)
+            && target.name == aidp_flows::models::constants::merge::MERGE_ACTION
+            && merge_authority(Some(&state), target.manual) == MergeAuthority::Refused
             && !self.pr_already_merged(key);
         if unapproved_merge {
             return Err(conflict(
-                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+                aidp_gateway_base::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+                    .to_string(),
             ));
         }
         let at = self.now();
+        let apply = ExternalApply {
+            key,
+            outcome,
+            outputs,
+            at: &at,
+        };
         let replay = match target.kind {
             ExternalJobKind::Action => {
                 let repeat = recorded.as_deref() == Some(digest.as_str());
-                self.finish_external_action(
-                    key, &target, outcome, outputs, reason, &state, &at, repeat,
-                )?
+                self.finish_external_action(apply, &target, reason, &state, repeat)?
             }
-            ExternalJobKind::Probe => {
-                self.finish_external_probe(&repo, key, &target, outcome, outputs, result, &at)?
-            }
+            ExternalJobKind::Probe => self.finish_external_probe(&repo, apply, &target, result)?,
             ExternalJobKind::Agent => return Err(conflict(KIND_MISMATCH.to_string())),
         };
         if replay {
             return Ok(true);
         }
-        let mut fresh = self.store.load_runtime(&repo, key);
+        let mut fresh = self.store.read_runtime(&repo, key)?;
         if target.manual && outcome != ExternalOutcome::WaitingExternal {
             fresh.external_manual.remove(job_id);
         }
@@ -373,30 +386,32 @@ impl Executor {
     }
 
     /// Delivers the action outcome; true when the step already holds exactly that waiting state.
-    #[allow(clippy::too_many_arguments)]
     fn finish_external_action(
         self: &Arc<Self>,
-        key: &str,
+        apply: ExternalApply<'_>,
         target: &Target,
-        outcome: ExternalOutcome,
-        outputs: BTreeMap<String, Value>,
         reason: Option<String>,
         state: &FlowState,
-        at: &str,
         repeat: bool,
     ) -> anyhow::Result<bool> {
+        let ExternalApply {
+            key,
+            outcome,
+            outputs,
+            at,
+        } = apply;
         let action_outcome = match outcome {
             ExternalOutcome::Ok => ActionOutcome::Ok(outputs),
             ExternalOutcome::Skipped => ActionOutcome::Skipped {
                 reason: reason.unwrap_or_default(),
             },
             ExternalOutcome::WaitingExternal => {
-                let reason = reason.unwrap_or_else(|| DEFAULT_WAITING_REASON.to_string());
+                let reason = reason.unwrap_or_else(|| "waiting for an external fact".to_string());
                 let held = (target.manual && repeat)
                     || state.steps.get(&target.step).is_some_and(|step| {
                         !target.manual
                             && step.status == StepStatus::WaitingExternal
-                            && step.reason.as_deref() == Some(StepReason::ActionWaiting.as_str())
+                            && step.has_reason(StepReason::ActionWaiting)
                             && step.detail.as_deref() == Some(reason.as_str())
                             && step.outputs == outputs
                     });
@@ -427,18 +442,20 @@ impl Executor {
     }
 
     /// Delivers the probe outcome; true when the wait record already holds that state.
-    #[allow(clippy::too_many_arguments)]
     fn finish_external_probe(
         self: &Arc<Self>,
         repo: &str,
-        key: &str,
+        apply: ExternalApply<'_>,
         target: &Target,
-        outcome: ExternalOutcome,
-        outputs: BTreeMap<String, Value>,
         result: &ExternalResult,
-        at: &str,
     ) -> anyhow::Result<bool> {
-        let mut runtime = self.store.load_runtime(repo, key);
+        let ExternalApply {
+            key,
+            outcome,
+            outputs,
+            at,
+        } = apply;
+        let mut runtime = self.store.read_runtime(repo, key)?;
         if outcome == ExternalOutcome::Pending {
             let same = runtime
                 .waits

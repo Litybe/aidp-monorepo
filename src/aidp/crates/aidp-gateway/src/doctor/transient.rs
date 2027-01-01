@@ -1,9 +1,12 @@
 //! Deterministic recognition of passing faults: the doctor repairs them without a model.
 //! Text matching on the failure reasons of a run, never on the prose of an accepted-format reply.
 
+use aidp_agents::models::constants::routing::GENERIC_QUOTA_MARKERS;
+use aidp_agents::routing::has_quota_marker;
+
 use crate::models::enums::DoctorCategory;
-use crate::models::native_run_view::NativeRunView;
-use crate::native_runs::reply::{holds_envelope, REPLY_FILE};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_runs::native_runs::reply::{holds_envelope, REPLY_FILE};
 
 /// A passing fault the doctor resumes without investigating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,13 +58,14 @@ const SESSION_LOST: [&str; 5] = [
     "session not found",
     "no conversation found",
 ];
+/// On top of [`GENERIC_QUOTA_MARKERS`]: a passing fault is read more loosely than a spent quota.
 const API_OVERLOAD: [&str; 6] = [
     "overloaded",
     "rate limit",
     "rate_limit",
-    "too many requests",
     "usage limit",
-    "status 429",
+    "hit your limit",
+    "status 529",
 ];
 
 /// An output-contract rejection of a stage reply: never a hung test, whatever else the run text holds.
@@ -100,9 +104,7 @@ pub fn classify(text: &str) -> Option<Transient> {
         return Some(Transient::SessionLost);
     }
     if API_OVERLOAD.iter().any(|needle| lower.contains(needle))
-        || lower.contains("http 429")
-        || lower.contains("error 429")
-        || lower.contains("status 529")
+        || has_quota_marker(&lower, &GENERIC_QUOTA_MARKERS)
     {
         return Some(Transient::ApiOverload);
     }
@@ -133,7 +135,7 @@ pub fn failure_text(view: &NativeRunView, max_bytes: u64) -> String {
         if !small {
             continue;
         }
-        if let Ok(body) = aidp_core::text::read_text_lenient(&reply) {
+        if let Ok(body) = aidp_util::text::read_text_file(&reply) {
             if !holds_envelope(&body) {
                 text.push('\n');
                 text.push_str(&body);
@@ -143,23 +145,9 @@ pub fn failure_text(view: &NativeRunView, max_bytes: u64) -> String {
     text
 }
 
-/// The passing fault behind an incident of detail `detail` on run `view`.
-pub fn classify_failure(
-    detail: &str,
-    view: Option<&NativeRunView>,
-    max_bytes: u64,
-) -> Option<Transient> {
-    let mut text = detail.to_string();
-    if let Some(view) = view {
-        text.push('\n');
-        text.push_str(&failure_text(view, max_bytes));
-    }
-    classify(&text)
-}
-
 /// True when a run of template `template` is the art pipeline's.
 pub fn is_art_template(template: &str) -> bool {
-    crate::models::constants::doctor::ART_TEMPLATE_PREFIXES
+    aidp_gateway_base::models::constants::doctor::ART_TEMPLATE_PREFIXES
         .iter()
         .any(|prefix| template.starts_with(prefix))
 }

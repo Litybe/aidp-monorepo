@@ -5,9 +5,9 @@ use crate::editor_bridge::run_editor;
 use crate::error::UnityError;
 use crate::known_failures::read_known_failures;
 use crate::models::constants::report::NO_TEST_RAN;
-use crate::models::enums::{TestMode, TestPlatform};
-use crate::models::{PlatformReport, TestRunRequest, TestRunSummary};
 use crate::report_file::write_report;
+use crate::{PlatformReport, TestRunRequest, TestRunSummary};
+use crate::{TestMode, TestPlatform};
 use std::collections::HashSet;
 use std::time::Instant;
 

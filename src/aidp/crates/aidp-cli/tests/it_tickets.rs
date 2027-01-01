@@ -15,7 +15,7 @@ use common::*;
 use std::fs;
 
 /// The stored ticket, its text and the journal length: everything a refused command must leave alone.
-fn ticket_state(ws: &aidp_testkit::TempWorkspace) -> String {
+fn ticket_state(ws: &aidp_testkit::temp_workspace::TempWorkspace) -> String {
     let store = ticket_store(ws);
     let (ticket, body, _) = store.get("LOC-1").expect("LOC-1 exists");
     let journal = aidp_tickets::ledger::read(&ws.child("vault"), None, 1000);
@@ -210,7 +210,7 @@ fn an_unknown_status_is_refused_by_the_parser_not_the_matrix() {
     let output = cmd.output().expect("Failed to run ticket status");
     assert_eq!(
         output.status.code(),
-        Some(aidp_core::ExitStatus::Usage.code() as i32),
+        Some(aidp_core::models::enums::exit_status::ExitStatus::Usage.code() as i32),
         "unknown status should be refused by clap with the usage exit code"
     );
 
@@ -631,7 +631,7 @@ fn a_command_that_wrote_checkpoints_the_state_database() {
         .output()
         .expect("run ticket new");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    aidp_state::checkpoint_written_databases(std::time::Duration::from_millis(250)).unwrap();
+    aidp_state::db::checkpoint_written_databases(std::time::Duration::from_millis(250)).unwrap();
     let wal = gateway_dir(&ws).join("state.db-wal");
     let length = fs::metadata(&wal).map_or(0, |metadata| metadata.len());
     assert_eq!(length, 0, "{} is not empty", wal.display());

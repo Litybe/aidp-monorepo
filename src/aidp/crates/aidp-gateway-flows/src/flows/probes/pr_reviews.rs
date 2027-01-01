@@ -1,7 +1,7 @@
 use crate::flows::registry::WaitProbe;
 use crate::models::constants::flow_probes::*;
 use crate::models::{ActivityState, ProbeContext, ProbeOutcome};
-use aidp_integrations::pr::ReviewDecision;
+use aidp_integrations::pr::{PrStatus, ReviewDecision};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -16,11 +16,7 @@ impl WaitProbe for PrReviewsProbe {
         let Some(unresolved) = super::pr_threads::actionable_count(&status) else {
             return ProbeOutcome::pending(context.last_state.clone());
         };
-        let ids = status
-            .get(KEY_THREADS)
-            .and_then(|threads| threads.get(KEY_ACTIONABLE_IDS))
-            .and_then(|ids| serde_json::from_value::<Vec<String>>(ids.clone()).ok())
-            .unwrap_or_default();
+        let ids = status.threads.actionable_ids.clone().unwrap_or_default();
         let mut state = ActivityState::from_last(context.last_state.as_ref());
         if unresolved != state.seen || ids != state.thread_ids {
             state.last_event_ms = context.now_ms;
@@ -39,23 +35,8 @@ impl WaitProbe for PrReviewsProbe {
     }
 }
 
-fn approved_and_green(status: &Value) -> bool {
-    let approved = status
-        .get(KEY_REVIEW)
-        .and_then(|review| {
-            review
-                .get(KEY_DECISION)
-                .and_then(|decision| {
-                    serde_json::from_value::<ReviewDecision>(decision.clone()).ok()
-                })
-                .map(|decision| decision == ReviewDecision::Approved)
-        })
-        .unwrap_or(false);
-    let green = status
-        .get(crate::models::constants::pr_status_keys::KEY_GATE)
-        .and_then(|gate| gate.get(KEY_OK).and_then(Value::as_bool))
-        .unwrap_or(false);
-    approved && green
+fn approved_and_green(status: &PrStatus) -> bool {
+    status.review.decision == ReviewDecision::Approved && status.gate.ok
 }
 
 fn outputs(new_threads: u64, approved: bool) -> BTreeMap<String, Value> {

@@ -42,3 +42,11 @@ pub const REVIEW_EVENT: Choices<ReviewEvent> = Choices::exact(&[
         ReviewEvent::Comment,
     ),
 ]);
+
+const _: () = assert!(BOTS.listed.len() == BotsFilter::ALL.len());
+const _: () = assert!(DIFF_SIDE.listed.len() == DiffSide::ALL.len());
+const _: () = assert!(REVIEW_EVENT.listed.len() == ReviewEvent::ALL.len());
+
+#[cfg(test)]
+#[path = "../../tests/unit/gh_args_tests.rs"]
+mod tests;

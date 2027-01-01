@@ -2,19 +2,66 @@
 
 use crate::migrations::{migrate, schema_version};
 use crate::models::constants::pragmas::*;
+use crate::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use crate::paths::db_path;
 use crate::plain_migration::migrate_plain_paths;
-use crate::plain_path::plain_path;
 use crate::session_paths_migration::migrate_session_paths;
-use anyhow::Context;
+use crate::state_error::StateError;
+use crate::wal::enable_wal;
+use aidp_util::paths::plain_path;
+use aidp_util::sync::{lock, recover};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::new();
+
+type Bindings = Vec<(PathBuf, Arc<StateDb>)>;
+
+static BINDINGS: OnceLock<Mutex<Bindings>> = OnceLock::new();
+
+pub(crate) fn bindings() -> std::sync::MutexGuard<'static, Bindings> {
+    lock(BINDINGS.get_or_init(|| Mutex::new(Vec::new())))
+}
+
+/// The databases currently bound to a vault.
+pub fn bound_databases() -> Vec<Arc<StateDb>> {
+    bindings()
+        .iter()
+        .map(|(_, database)| database.clone())
+        .collect()
+}
+
+/// Adds the SQL functions of the daemon to `connection`.
+fn register_functions(connection: &Connection) -> rusqlite::Result<()> {
+    connection.create_scalar_function(
+        SQL_UNICODE_LOWER,
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text: Option<String> = context.get(0)?;
+            Ok(text.map(|text| text.to_lowercase()))
+        },
+    )
+}
+
+/// The settings every connection gets; a throwaway database never waits for the disk.
+fn apply_pragmas(connection: &Connection, throwaway: bool) -> rusqlite::Result<()> {
+    let sync_level = if throwaway {
+        SYNCHRONOUS_OFF
+    } else {
+        SYNCHRONOUS_NORMAL
+    };
+    connection.pragma_update(None, PRAGMA_SYNCHRONOUS, sync_level)?;
+    connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
+    connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
+    connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
+    connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)
+}
 
 /// Handle on the state database; file-backed reads use pooled read-only connections under WAL.
 pub struct StateDb {
@@ -31,11 +78,15 @@ impl StateDb {
     /// Opens (creating folder, file and schema) the database file at `path`.
     pub fn open(path: &Path) -> anyhow::Result<StateDb> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|source| StateError::CreateDir {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
-        let connection = Connection::open(path)
-            .with_context(|| format!("opening the state database {}", path.display()))?;
+        let connection = Connection::open(path).map_err(|source| StateError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
         Self::prepare(connection, Some(plain_path(path)), false)
     }
 
@@ -66,14 +117,14 @@ impl StateDb {
         open: impl FnOnce(&Path) -> anyhow::Result<StateDb>,
     ) -> anyhow::Result<Arc<StateDb>> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|source| StateError::CreateDir {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
         let key = canonical_key(path)?;
         let registry = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut handles = registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut handles = lock(registry);
         handles.retain(|_, handle| handle.strong_count() > 0);
         if let Some(existing) = handles.get(&key).and_then(Weak::upgrade) {
             return Ok(existing);
@@ -92,14 +143,9 @@ impl StateDb {
         if throwaway {
             connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_OFF)?;
         }
-        Self::enable_wal(&connection)?;
-        if !throwaway {
-            connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_NORMAL)?;
-        }
-        connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
-        connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
-        connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
-        connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
+        enable_wal(&connection, Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        apply_pragmas(&connection, throwaway)?;
+        register_functions(&connection)?;
         migrate(&mut connection)?;
         migrate_plain_paths(&mut connection)?;
         migrate_session_paths(&mut connection)?;
@@ -116,27 +162,8 @@ impl StateDb {
         })
     }
 
-    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
-    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
-    fn enable_wal(connection: &Connection) -> anyhow::Result<()> {
-        let deadline = Instant::now() + Duration::from_millis(BUSY_TIMEOUT_MS);
-        loop {
-            match connection.pragma_update(None, PRAGMA_JOURNAL_MODE, JOURNAL_MODE_WAL) {
-                Err(rusqlite::Error::SqliteFailure(error, _))
-                    if error.code == rusqlite::ErrorCode::DatabaseBusy
-                        && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(WAL_RETRY_SLEEP_MS));
-                }
-                other => return Ok(other?),
-            }
-        }
-    }
-
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.connection)
     }
 
     /// Path of the database file; `None` for an in-memory database.
@@ -146,18 +173,12 @@ impl StateDb {
 
     /// True once `mark_ready` recorded `key` on this handle: a check already done for it.
     pub fn is_ready(&self, key: &str) -> bool {
-        self.ready_keys
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(key)
+        lock(&self.ready_keys).contains(key)
     }
 
     /// Records that the check named `key` succeeded on this handle, so callers skip it next time.
     pub fn mark_ready(&self, key: &str) {
-        self.ready_keys
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key.to_string());
+        lock(&self.ready_keys).insert(key.to_string());
     }
 
     /// Schema version stored in the database.
@@ -210,20 +231,15 @@ impl StateDb {
 
     fn open_reader(&self, path: &Path) -> anyhow::Result<Connection> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = Connection::open_with_flags(path, flags)
-            .with_context(|| format!("opening a read connection on {}", path.display()))?;
+        let connection =
+            Connection::open_with_flags(path, flags).map_err(|source| StateError::OpenReader {
+                path: path.to_path_buf(),
+                source,
+            })?;
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        let sync_level = if self.throwaway {
-            SYNCHRONOUS_OFF
-        } else {
-            SYNCHRONOUS_NORMAL
-        };
-        connection.pragma_update(None, PRAGMA_SYNCHRONOUS, sync_level)?;
-        connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
-        connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
-        connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
-        connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
+        apply_pragmas(&connection, self.throwaway)?;
         connection.pragma_update(None, PRAGMA_QUERY_ONLY, true)?;
+        register_functions(&connection)?;
         #[cfg(feature = "statement-trace")]
         let mut connection = connection;
         #[cfg(feature = "statement-trace")]
@@ -232,11 +248,7 @@ impl StateDb {
     }
 
     fn take_reader(&self, path: &Path) -> anyhow::Result<Connection> {
-        let pooled = self
-            .readers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pop();
+        let pooled = lock(&self.readers).pop();
         match pooled {
             Some(connection) => Ok(connection),
             None => self.open_reader(path),
@@ -244,20 +256,14 @@ impl StateDb {
     }
 
     fn return_reader(&self, connection: Connection) {
-        let mut pool = self
-            .readers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pool = lock(&self.readers);
         if pool.len() < READER_POOL_MAX {
             pool.push(connection);
         }
     }
 
     fn clear_readers(&self) {
-        self.readers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+        lock(&self.readers).clear();
     }
 
     /// Runs a read on a pooled read-only connection (or the shared connection in memory).
@@ -313,16 +319,9 @@ pub fn checkpoint_written_databases(wait: Duration) -> anyhow::Result<()> {
 fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<()> {
     let mut handles: Vec<Arc<StateDb>> = REGISTRY
         .get()
-        .map(|registry| {
-            registry
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .values()
-                .filter_map(Weak::upgrade)
-                .collect()
-        })
+        .map(|registry| lock(registry).values().filter_map(Weak::upgrade).collect())
         .unwrap_or_default();
-    handles.extend(crate::vault_binding::bound_databases());
+    handles.extend(bound_databases());
     let mut first_error = None;
     for handle in handles {
         let outcome = match only_written_within {
@@ -342,17 +341,11 @@ fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<(
 /// removes the log when the last connection closes.
 impl Drop for StateDb {
     fn drop(&mut self) {
-        self.readers
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+        recover(self.readers.get_mut()).clear();
         if self.path.is_none() || !self.has_written() {
             return;
         }
-        let connection = self
-            .connection
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let connection = recover(self.connection.get_mut());
         let _ = connection.execute_batch(PRAGMA_OPTIMIZE);
         if connection
             .busy_timeout(Duration::from_millis(DROP_CHECKPOINT_WAIT_MS))
@@ -368,9 +361,9 @@ fn canonical_key(path: &Path) -> anyhow::Result<PathBuf> {
         return Ok(plain_path(&canonical));
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .with_context(|| format!("{} has no file name", path.display()))?;
+    let name = path.file_name().ok_or_else(|| StateError::NoFileName {
+        path: path.to_path_buf(),
+    })?;
     Ok(plain_path(&parent.canonicalize()?).join(name))
 }
 

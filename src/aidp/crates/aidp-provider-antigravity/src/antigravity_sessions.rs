@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use aidp_agents::path_key::same_path;
 use aidp_agents::{ExternalSession, ExternalSessionSummary};
+use aidp_util::paths::same_path;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Row};
 
@@ -20,14 +20,17 @@ pub fn database_path(home: &Path) -> PathBuf {
 
 /// Every conversation, newest first; a missing or unreadable file gives an empty list.
 pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
-    read(&database_path(home)).unwrap_or_default()
+    read(&database_path(home)).unwrap_or_else(|error| {
+        tracing::warn!(%error, "cannot read the Antigravity conversations");
+        Vec::new()
+    })
 }
 
 /// The conversations of `project_path`, newest first.
 pub fn list(home: &Path, project_path: &str) -> Vec<ExternalSession> {
     list_all(home)
         .into_iter()
-        .filter(|session| same_path(&session.cwd, project_path))
+        .filter(|session| same_path(session.cwd.trim(), project_path.trim()))
         .map(|session| ExternalSession {
             id: session.id,
             first_prompt: session.first_prompt,
@@ -95,7 +98,7 @@ fn rfc3339_utc(value: &str) -> String {
             .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
             .map(|naive| naive.and_utc())
     };
-    instant.map_or_else(|| value.to_string(), |instant| instant.to_rfc3339())
+    instant.map_or_else(|| value.to_string(), aidp_util::time::iso_millis)
 }
 
 /// The first workspace of `uris`: a plain path or a `file://` URI, or the first of a JSON array or of lines.

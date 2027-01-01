@@ -1,5 +1,5 @@
 use super::*;
-use crate::process_runner::{ScriptedOutput, ScriptedProcessRunner};
+use crate::{models::process::ScriptedOutput, process_runner::ScriptedProcessRunner};
 
 fn runner(code: i32, stdout: &str, stderr: &str) -> ScriptedProcessRunner {
     ScriptedProcessRunner::new().with_output(ScriptedOutput {

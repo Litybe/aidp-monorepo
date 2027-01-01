@@ -39,5 +39,3 @@ pub trait AgentControl: Send + Sync {
         Err(AgentError::UnsupportedControl)
     }
 }
-
-pub use crate::models::agent_handle::AgentHandle;

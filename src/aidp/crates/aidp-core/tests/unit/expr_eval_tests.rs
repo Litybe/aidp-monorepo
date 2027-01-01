@@ -1,5 +1,5 @@
 use super::*;
-use crate::run::RunState;
+use crate::models::run_state::RunState;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -321,5 +321,51 @@ fn research_output_resolves_to_ticket_root() {
     assert!(
         !rendered.contains("run-x"),
         "research artifact must not resolve under the run dir: {rendered}"
+    );
+}
+
+#[test]
+fn operators_inside_quoted_literals_are_not_split() {
+    let pipe = pipe_from(PIPE);
+    let st = state_with(
+        tmp("quoted"),
+        serde_json::json!({"title": "bug or feature", "other": "a == b and c | d in e"}),
+    );
+    assert_eq!(
+        cond("{{ inputs.title == 'bug or feature' }}", &st, &pipe),
+        Some(true)
+    );
+    assert_eq!(
+        cond(
+            "{{ inputs.other == \"a == b and c | d in e\" }}",
+            &st,
+            &pipe
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        cond("{{ 'x, y' in ['x, y', 'z'] }}", &st, &pipe),
+        Some(true)
+    );
+    assert_eq!(
+        cond(
+            "{{ inputs.missing | default('a | b') == 'a | b' }}",
+            &st,
+            &pipe
+        ),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_typed_setting_is_readable_at_run_time() {
+    let pipe = pipe_from(&PIPE.replace(
+        "max_correction_iterations: 3",
+        "max_correction_iterations: 3, max_total_stages: 7",
+    ));
+    let st = state_with(tmp("typed-setting"), serde_json::json!({}));
+    assert_eq!(
+        cond("{{ settings.max_total_stages == 7 }}", &st, &pipe),
+        Some(true)
     );
 }

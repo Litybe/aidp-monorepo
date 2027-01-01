@@ -267,7 +267,7 @@
     },
     "scope_violations": {
       "type": "array",
-      "description": "C7: the result of `scope::verify_run` at the end of `run reconcile`, when settings.verify_scope (default true) is enabled. Never changes reconcile's exit code by itself — see `aidp scope verify` for the command that fails loudly on what this collects.",
+      "description": "C7: the result of `scope::verify_run_with` at the end of `run reconcile`, when settings.verify_scope (default true) is enabled. Never changes reconcile's exit code by itself — see `aidp scope verify` for the command that fails loudly on what this collects.",
       "items": {
         "type": "object",
         "required": ["path", "reason"],
@@ -461,6 +461,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "Current iteration, 1-based; 0/absent = not started."
+        },
+        "refresh_pending": {
+          "type": "boolean",
+          "description": "The iteration has not copied its producer's signals onto the source yet."
         }
       }
     },
@@ -532,7 +536,7 @@
       }
     },
     "stageUsage": {
-      "description": "Per-stage usage attributed from the transcript ledger (crate::tokens::scan_run_agents), not the self-reported/self-averaged metrics.tokens_used.",
+      "description": "Per-stage usage attributed from the transcript ledger (scan_run_agents_since), not the self-reported/self-averaged metrics.tokens_used.",
       "type": "object",
       "required": ["input", "output", "cache_creation", "cache_read", "bucket", "source"],
       "additionalProperties": false,

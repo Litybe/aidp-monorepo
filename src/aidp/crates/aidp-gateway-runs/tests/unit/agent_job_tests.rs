@@ -1,18 +1,19 @@
 use super::*;
-use crate::models::constants::agent_jobs::{
-    ENV_ALLOWLIST, ENV_DISABLE_ADVISOR, JOB_TIMEOUT_MINUTES, REPAIR_HEADING,
-};
-use crate::models::constants::session_profile::AUTONOMOUS_ENV;
 use crate::models::enums::native_reply_error::NativeReplyError;
-use crate::models::native_run_start::StartNativeRun;
 use crate::native_runs::agent_board::AgentBoard;
 use crate::native_runs::agent_job_builder::fixture::{sample_job, PROMPT, RUN_ID};
 use crate::native_runs::reply::repair_instruction;
-use aidp_core::exec_plan::StageSpec;
+use aidp_core::models::constants::gateway::DEFAULT_AGENT_JOB_TIMEOUT_MINUTES as JOB_TIMEOUT_MINUTES;
 use aidp_core::models::enums::reply_schema_kind::ReplySchemaKind;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::enums::{EffortLevel, ModelTier};
-use aidp_core::run::StageState;
+use aidp_core::models::run_state::StageState;
+use aidp_core::models::stage_spec::StageSpec;
+use aidp_gateway_base::models::constants::agent_jobs::{
+    ENV_ALLOWLIST, ENV_DISABLE_ADVISOR, REPAIR_HEADING,
+};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_util::env::AUTONOMOUS_ENV;
 use serde_json::json;
 
 const PROVIDER: &str = "claude";
@@ -237,7 +238,7 @@ fn the_environment_holds_only_the_allowed_variables() {
     assert!(job.permissions.autonomous && job.permissions.headless);
     assert_eq!(
         job.permissions.guidance.as_deref(),
-        Some(crate::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE)
+        Some(aidp_agents::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE)
     );
     assert_eq!(
         job.workspace.add_dirs,
@@ -331,13 +332,15 @@ fn upstream_lists_the_declared_outputs_of_the_needed_stages() {
 #[test]
 fn the_tool_limits_name_denied_tools_without_any_server_definition() {
     let request = StartNativeRun {
-        strict_mcp_config: Some(true),
-        mcp_config_id: Some("ada".to_string()),
-        denied_shell_commands: vec!["curl".to_string()],
-        denied_mcp_tools: [("atlassian".to_string(), vec!["createJiraIssue".to_string()])]
-            .into_iter()
-            .collect(),
-        mcp_servers: Some(vec![json!({"name": "secret", "token": "t"})]),
+        limits: aidp_gateway_base::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: Some(true),
+            mcp_config_id: Some("ada".to_string()),
+            denied_shell_commands: vec!["curl".to_string()],
+            denied_mcp_tools: [("atlassian".to_string(), vec!["createJiraIssue".to_string()])]
+                .into_iter()
+                .collect(),
+            mcp_servers: Some(vec![json!({"name": "secret", "token": "t"})]),
+        },
         ..StartNativeRun::default()
     };
     let job = build(
@@ -381,7 +384,7 @@ fn the_repair_prompt_is_the_initial_prompt_then_the_heading_and_the_instruction(
     let dir = tempfile::tempdir().unwrap();
     let board = AgentBoard::default();
     board
-        .ensure_open(dir.path(), crate::time::now_ms())
+        .ensure_open(dir.path(), aidp_gateway_base::time::now_ms())
         .unwrap();
     let published = board
         .publish_or_attach(
@@ -394,12 +397,14 @@ fn the_repair_prompt_is_the_initial_prompt_then_the_heading_and_the_instruction(
     let claimed = board
         .claim(&published.job_id, &Default::default(), NOW)
         .unwrap();
-    let result = crate::models::agent_job_result::AgentJobResult {
+    let result = aidp_gateway_base::models::agent_job_result::AgentJobResult {
         outcome: "completed".to_string(),
-        agent: Some(crate::models::agent_session_report::AgentSessionReport {
-            claim_token: claimed.claim_token,
-            ..Default::default()
-        }),
+        agent: Some(
+            aidp_gateway_base::models::agent_session_report::AgentSessionReport {
+                claim_token: claimed.claim_token,
+                ..Default::default()
+            },
+        ),
         ..Default::default()
     };
     let ack = board.deliver(&published.job_id, &result, NOW).unwrap();

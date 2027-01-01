@@ -1,59 +1,70 @@
 //! The stream-json messages `claude` writes, turned into provider-neutral [`AgentEvent`]s.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::{
-    output_text, AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, TokenUsage,
+    models::{
+        enums::permission_mode::PermissionMode, rate_limit_window::RateLimitWindow,
+        token_usage::TokenUsage,
+    },
+    output_text::output_text,
+    AgentEvent, AgentTask, AgentTaskStatus,
 };
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
-use crate::claude_provider::QuestionCell;
-pub use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
+use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::constants::claude_stream::{
-    DEFAULT_NOTICE_SUBTYPE, FIELD_AGENTS, FIELD_CONTENT, FIELD_DURATION_MS, FIELD_ID, FIELD_INPUT,
-    FIELD_IS_ERROR, FIELD_IS_USING_OVERAGE, FIELD_MCP_SERVERS, FIELD_MESSAGE, FIELD_MODEL,
-    FIELD_NAME, FIELD_PARENT_TOOL_USE_ID, FIELD_PERMISSION_MODE, FIELD_QUESTIONS,
-    FIELD_RATE_LIMIT_INFO, FIELD_REQUEST, FIELD_REQUEST_ID, FIELD_RESETS_AT, FIELD_RESULT,
-    FIELD_SESSION_ID, FIELD_SKILLS, FIELD_SLASH_COMMANDS, FIELD_STATUS, FIELD_SUBJECT,
-    FIELD_SUBTYPE, FIELD_TASK_ID, FIELD_TEXT, FIELD_THINKING, FIELD_TODOS, FIELD_TOOLS,
-    FIELD_TOOL_NAME, FIELD_TOOL_USE_ID, FIELD_TOTAL_COST_USD, FIELD_TYPE, FIELD_UNIFIED_WINDOWS,
-    FIELD_USAGE, FIELD_UTILIZATION, FIVE_HOUR_WINDOW, INIT_SUBTYPE, MAX_AGENT_TASKS,
-    SEVEN_DAY_WINDOW, STATUS_DELETED, SUBTYPE_COMPACT_BOUNDARY, TASK_ID_MARKER, TOOL_TASK_CREATE,
-    TOOL_TASK_UPDATE, TOOL_TODO_WRITE, UNKNOWN_RATE_LIMIT_STATUS, USAGE_CACHE_CREATION,
-    USAGE_CACHE_READ, USAGE_INPUT, USAGE_OUTPUT, WORKFLOW_TOOL,
+    DEFAULT_NOTICE_SUBTYPE, MAX_AGENT_TASKS, STATUS_DELETED, SUBTYPE_COMPACT_BOUNDARY,
+    TASK_ID_MARKER, TOOL_TASK_CREATE, TOOL_TASK_UPDATE, TOOL_TODO_WRITE, UNKNOWN_RATE_LIMIT_STATUS,
+    WORKFLOW_TOOL,
 };
 use crate::models::enums::{ContentBlockType, ControlSubtype, StreamMessageType};
+use crate::models::question_cell::QuestionCell;
+use crate::models::stream_block::StreamBlock;
+use crate::models::stream_control_request::StreamControlRequest;
+use crate::models::stream_line::StreamLine;
+use crate::models::stream_message_body::StreamMessageBody;
+use crate::models::stream_rate_limit::StreamRateLimit;
+use crate::models::stream_rate_window::StreamRateWindow;
+use crate::models::stream_rate_windows::StreamRateWindows;
+use crate::models::stream_tool_input::StreamToolInput;
+use crate::models::usage_block::UsageBlock;
 use crate::models::ClaudeQuestionState;
 
-fn content_blocks(message: &Value) -> Vec<&Value> {
-    message
-        .get(FIELD_MESSAGE)
-        .and_then(|inner| inner.get(FIELD_CONTENT))
-        .and_then(Value::as_array)
-        .map(|blocks| blocks.iter().collect())
+/// A field of an unexpected type reads as absent, so it never costs the rest of its object.
+pub(crate) fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// Keeps an explicit `null` apart from an absent key.
+pub(crate) fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+/// The keys of `value` that `T` names; all of `T`'s defaults when it is not an object.
+pub(crate) fn read<T: DeserializeOwned + Default>(value: &Value) -> T {
+    if !value.is_object() {
+        return T::default();
+    }
+    T::deserialize(value).unwrap_or_default()
+}
+
+fn content_blocks(line: &StreamLine) -> Vec<StreamBlock> {
+    read::<StreamMessageBody>(&line.message)
+        .content
+        .as_array()
+        .map(|blocks| blocks.iter().map(read).collect())
         .unwrap_or_default()
-}
-
-/// Reads `field` of `value` as the enum `T`, or `None` when absent or not a variant of `T`.
-fn field_as<T: DeserializeOwned>(value: &Value, field: &str) -> Option<T> {
-    serde_json::from_value(value.get(field)?.clone()).ok()
-}
-
-fn text_of(block: &Value, field: &str) -> String {
-    block
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn optional_text(block: &Value, field: &str) -> Option<String> {
-    block.get(field).and_then(Value::as_str).map(str::to_string)
-}
-
-fn token_count(usage: &Value, field: &str) -> u64 {
-    usage.get(field).and_then(Value::as_u64).unwrap_or(0)
 }
 
 fn scalar_text(value: &Value) -> String {
@@ -77,18 +88,22 @@ pub fn apply_task_tool_use(
     tool_use_id: &str,
     input: &Value,
 ) -> bool {
+    let fields: StreamToolInput = read(input);
     match tool {
         TOOL_TODO_WRITE => {
-            let Some(todos) = input[FIELD_TODOS].as_array() else {
+            let Some(todos) = fields.todos else {
                 return false;
             };
             *tasks = todos
                 .iter()
                 .enumerate()
-                .map(|(index, todo)| AgentTask {
-                    id: (index + 1).to_string(),
-                    subject: scalar_text(&todo["content"]),
-                    status: serde_json::from_value(todo[FIELD_STATUS].clone()).unwrap_or_default(),
+                .map(|(index, todo)| {
+                    let todo: StreamToolInput = read(todo);
+                    AgentTask {
+                        id: (index + 1).to_string(),
+                        subject: scalar_text(&todo.content),
+                        status: serde_json::from_value(todo.status).unwrap_or_default(),
+                    }
                 })
                 .collect();
             bound(tasks);
@@ -97,18 +112,18 @@ pub fn apply_task_tool_use(
         TOOL_TASK_CREATE => {
             tasks.push(AgentTask {
                 id: tool_use_id.to_string(),
-                subject: scalar_text(&input[FIELD_SUBJECT]),
+                subject: scalar_text(&fields.subject),
                 status: AgentTaskStatus::Pending,
             });
             bound(tasks);
             true
         }
         TOOL_TASK_UPDATE => {
-            let task_id = scalar_text(&input[FIELD_TASK_ID]);
+            let task_id = scalar_text(&fields.task_id);
             let Some(position) = tasks.iter().position(|task| task.id == task_id) else {
                 return false;
             };
-            let status = input[FIELD_STATUS].as_str();
+            let status = fields.status.as_str();
             if status == Some(STATUS_DELETED) {
                 tasks.remove(position);
                 return true;
@@ -119,7 +134,7 @@ pub fn apply_task_tool_use(
             }) {
                 task.status = parsed;
             }
-            if let Some(subject) = input[FIELD_SUBJECT].as_str() {
+            if let Some(subject) = fields.subject.as_str() {
                 task.subject = subject.to_string();
             }
             true
@@ -144,48 +159,49 @@ pub fn apply_task_result(tasks: &mut [AgentTask], tool_use_id: &str, content: &s
     true
 }
 
-fn system_events(message: &Value) -> Vec<AgentEvent> {
-    let subtype = message.get(FIELD_SUBTYPE).and_then(Value::as_str);
-    let provider_session_id = optional_text(message, FIELD_SESSION_ID);
-    let model = optional_text(message, FIELD_MODEL);
-    let permission_mode = optional_text(message, FIELD_PERMISSION_MODE)
-        .map(crate::claude_provider::neutral_mode_name);
-    let tools = message.get(FIELD_TOOLS).cloned().unwrap_or(Value::Null);
-    if subtype == Some(INIT_SUBTYPE) {
-        let listed = |field: &str| message.get(field).cloned().unwrap_or_else(|| json!([]));
+/// The neutral spelling of a mode Claude Code reported, or the raw text when it is unknown.
+pub(crate) fn neutral_mode_name(reported: String) -> String {
+    PermissionMode::parse(&reported).map_or(reported, |mode| mode.as_wire_str().to_string())
+}
+
+fn system_events(line: StreamLine) -> Vec<AgentEvent> {
+    let subtype = line.subtype.as_deref();
+    let permission_mode = line.permission_mode.map(neutral_mode_name);
+    if subtype == Some(TurnSubtype::Init.as_str()) {
         let offered = [
-            FIELD_SLASH_COMMANDS,
-            FIELD_SKILLS,
-            FIELD_MCP_SERVERS,
-            FIELD_AGENTS,
+            &line.slash_commands,
+            &line.skills,
+            &line.mcp_servers,
+            &line.agents,
         ]
         .iter()
-        .any(|field| message.get(*field).is_some());
+        .any(|listed| listed.is_some());
         let started = AgentEvent::SessionStarted {
-            provider_session_id,
-            model,
+            provider_session_id: line.session_id,
+            model: line.model,
             permission_mode,
-            tools,
+            tools: line.tools,
         };
         if !offered {
             return vec![started];
         }
+        let listed = |value: Option<Value>| value.unwrap_or_else(|| json!([]));
         return vec![
             AgentEvent::Capabilities {
-                slash_commands: listed(FIELD_SLASH_COMMANDS),
-                skills: listed(FIELD_SKILLS),
-                mcp_servers: listed(FIELD_MCP_SERVERS),
-                agents: listed(FIELD_AGENTS),
+                slash_commands: listed(line.slash_commands),
+                skills: listed(line.skills),
+                mcp_servers: listed(line.mcp_servers),
+                agents: listed(line.agents),
             },
             started,
         ];
     }
     let mut events = vec![AgentEvent::Notice {
         subtype: subtype.unwrap_or(DEFAULT_NOTICE_SUBTYPE).to_string(),
-        provider_session_id,
-        model,
+        provider_session_id: line.session_id,
+        model: line.model,
         permission_mode,
-        tools,
+        tools: line.tools,
     }];
     if subtype == Some(SUBTYPE_COMPACT_BOUNDARY) {
         events.push(AgentEvent::Compacted);
@@ -194,8 +210,8 @@ fn system_events(message: &Value) -> Vec<AgentEvent> {
 }
 
 /// Wraps the conversation events of a sub-agent message (`parent_tool_use_id` set) under its parent tool use.
-fn nest_sub_agent(message: &Value, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
-    let Some(parent) = optional_text(message, FIELD_PARENT_TOOL_USE_ID) else {
+fn nest_sub_agent(line: &StreamLine, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    let Some(parent) = line.parent_tool_use_id.as_str() else {
         return events;
     };
     events
@@ -206,7 +222,7 @@ fn nest_sub_agent(message: &Value, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
             | AgentEvent::ToolUse { .. }
             | AgentEvent::ToolResult { .. }
             | AgentEvent::Question { .. } => AgentEvent::Nested {
-                parent_tool_use_id: parent.clone(),
+                parent_tool_use_id: parent.to_string(),
                 event: Box::new(event),
             },
             other => other,
@@ -214,62 +230,60 @@ fn nest_sub_agent(message: &Value, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
         .collect()
 }
 
-fn context_event(message: &Value) -> Option<AgentEvent> {
-    if message
-        .get(FIELD_PARENT_TOOL_USE_ID)
-        .is_some_and(|parent| !parent.is_null())
-    {
+fn context_event(line: &StreamLine) -> Option<AgentEvent> {
+    if !line.parent_tool_use_id.is_null() {
         return None;
     }
-    let inner = message.get(FIELD_MESSAGE)?;
-    let usage = inner.get(FIELD_USAGE)?;
+    let body: StreamMessageBody = read(&line.message);
+    let usage: UsageBlock = read(&body.usage?);
     Some(AgentEvent::ContextUsage {
-        tokens: token_count(usage, USAGE_INPUT)
-            + token_count(usage, USAGE_CACHE_READ)
-            + token_count(usage, USAGE_CACHE_CREATION),
-        model: optional_text(inner, FIELD_MODEL),
+        tokens: usage.input_tokens
+            + usage.cache_read_input_tokens
+            + usage.cache_creation_input_tokens,
+        model: body.model,
         window: None,
     })
 }
 
-fn result_event(message: &Value) -> AgentEvent {
+fn result_event(line: StreamLine) -> AgentEvent {
     AgentEvent::TurnEnded {
-        is_error: message
-            .get(FIELD_IS_ERROR)
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        subtype: optional_text(message, FIELD_SUBTYPE),
-        result: text_of(message, FIELD_RESULT),
-        cost_usd: message.get(FIELD_TOTAL_COST_USD).and_then(Value::as_f64),
-        usage: message.get(FIELD_USAGE).map(|usage| TokenUsage {
-            input: token_count(usage, USAGE_INPUT),
-            output: token_count(usage, USAGE_OUTPUT),
-            cache_creation: token_count(usage, USAGE_CACHE_CREATION),
-            cache_read: token_count(usage, USAGE_CACHE_READ),
+        is_error: line.is_error,
+        subtype: line.subtype,
+        result: line.result,
+        cost_usd: line.total_cost_usd,
+        usage: line.usage.map(|usage| {
+            let usage: UsageBlock = read(&usage);
+            TokenUsage {
+                input: usage.input_tokens,
+                output: usage.output_tokens,
+                cache_creation: usage.cache_creation_input_tokens,
+                cache_read: usage.cache_read_input_tokens,
+            }
         }),
-        duration_ms: message.get(FIELD_DURATION_MS).and_then(Value::as_u64),
+        duration_ms: line.duration_ms,
     }
 }
 
-fn rate_limit_events(message: &Value) -> Vec<AgentEvent> {
-    let Some(info) = message.get(FIELD_RATE_LIMIT_INFO) else {
+fn rate_limit_events(line: StreamLine) -> Vec<AgentEvent> {
+    let Some(info) = line.rate_limit_info else {
         return Vec::new();
     };
-    let window = |name: &str| -> Option<RateLimitWindow> {
-        let window = info.get(FIELD_UNIFIED_WINDOWS)?.get(name)?;
+    let info: StreamRateLimit = read(&info);
+    let windows: StreamRateWindows = read(&info.unified_windows);
+    let window = |value: Option<Value>| -> Option<RateLimitWindow> {
+        let window: StreamRateWindow = read(&value?);
         Some(RateLimitWindow {
-            utilization: window[FIELD_UTILIZATION].as_f64().unwrap_or(0.0),
-            resets_at: window[FIELD_RESETS_AT].as_i64().unwrap_or(0),
+            utilization: window.utilization,
+            resets_at: window.resets_at,
         })
     };
     vec![AgentEvent::RateLimit {
-        status: info[FIELD_STATUS]
-            .as_str()
-            .unwrap_or(UNKNOWN_RATE_LIMIT_STATUS)
-            .to_string(),
-        is_using_overage: info[FIELD_IS_USING_OVERAGE].as_bool().unwrap_or(false),
-        five_hour: window(FIVE_HOUR_WINDOW),
-        seven_day: window(SEVEN_DAY_WINDOW),
+        status: info
+            .status
+            .unwrap_or_else(|| UNKNOWN_RATE_LIMIT_STATUS.to_string()),
+        is_using_overage: info.is_using_overage,
+        five_hour: window(windows.five_hour),
+        seven_day: window(windows.seven_day),
     }]
 }
 
@@ -282,22 +296,21 @@ impl ClaudeStreamNormalizer {
         }
     }
 
-    fn control_request_events(&mut self, message: &Value) -> Vec<AgentEvent> {
-        let mut events = vec![AgentEvent::Raw(message.clone())];
-        let request = message.get(FIELD_REQUEST).unwrap_or(&Value::Null);
-        if field_as(request, FIELD_SUBTYPE) != Some(ControlSubtype::CanUseTool) {
+    fn control_request_events(&mut self, raw: &Value, line: StreamLine) -> Vec<AgentEvent> {
+        let mut events = vec![AgentEvent::Raw(raw.clone())];
+        let request: StreamControlRequest = read(&line.request);
+        if request.subtype != Some(ControlSubtype::CanUseTool) {
             return events;
         }
-        let id = text_of(message, FIELD_REQUEST_ID);
-        let tool = text_of(request, FIELD_TOOL_NAME);
-        let input = request.get(FIELD_INPUT).cloned().unwrap_or(Value::Null);
+        let id = line.request_id;
+        let tool = request.tool_name;
+        let input = request.input;
         if tool != ASK_USER_QUESTION_TOOL {
             events.push(AgentEvent::PermissionRequest { id, tool, input });
             return events;
         }
-        let questions = input
-            .get(FIELD_QUESTIONS)
-            .cloned()
+        let questions = read::<StreamToolInput>(&input)
+            .questions
             .unwrap_or_else(|| json!([]));
         lock(&self.questions).push(ClaudeQuestionState {
             id: id.clone(),
@@ -311,52 +324,50 @@ impl ClaudeStreamNormalizer {
     /// Events of one stdout line; a line that is not JSON becomes a log line.
     pub fn events_for_line(&mut self, line: &str) -> Vec<AgentEvent> {
         match serde_json::from_str::<Value>(line) {
-            Ok(message) => self.events_for_message(&message),
+            Ok(message) => self.events_for_value(&message),
             Err(_) => vec![AgentEvent::Log {
                 line: line.to_string(),
             }],
         }
     }
 
-    fn events_for_message(&mut self, message: &Value) -> Vec<AgentEvent> {
+    /// Events of one already parsed message.
+    pub fn events_for_value(&mut self, message: &Value) -> Vec<AgentEvent> {
         if let Value::String(line) = message {
             return vec![AgentEvent::Log { line: line.clone() }];
         }
-        match field_as(message, FIELD_TYPE) {
-            Some(StreamMessageType::System) => system_events(message),
+        let line: StreamLine = read(message);
+        match line.kind {
+            Some(StreamMessageType::System) => system_events(line),
             Some(StreamMessageType::Assistant) => {
-                let events = self.assistant_events(message);
-                nest_sub_agent(message, events)
+                let events = self.assistant_events(&line);
+                nest_sub_agent(&line, events)
             }
             Some(StreamMessageType::User) => {
-                let events = self.user_events(message);
-                nest_sub_agent(message, events)
+                let events = self.user_events(&line);
+                nest_sub_agent(&line, events)
             }
             Some(StreamMessageType::Result) => {
                 lock(&self.questions).clear();
-                vec![result_event(message)]
+                vec![result_event(line)]
             }
-            Some(StreamMessageType::RateLimitEvent) => rate_limit_events(message),
-            Some(StreamMessageType::ControlRequest) => self.control_request_events(message),
+            Some(StreamMessageType::RateLimitEvent) => rate_limit_events(line),
+            Some(StreamMessageType::ControlRequest) => self.control_request_events(message, line),
             _ => vec![AgentEvent::Raw(message.clone())],
         }
     }
 
-    fn assistant_events(&mut self, message: &Value) -> Vec<AgentEvent> {
-        let mut events: Vec<AgentEvent> = context_event(message).into_iter().collect();
-        for block in content_blocks(message) {
-            match field_as::<ContentBlockType>(block, FIELD_TYPE) {
-                Some(ContentBlockType::Text) => {
-                    let text = text_of(block, FIELD_TEXT);
-                    if !text.is_empty() {
-                        events.push(AgentEvent::Text { text });
-                    }
+    fn assistant_events(&mut self, line: &StreamLine) -> Vec<AgentEvent> {
+        let mut events: Vec<AgentEvent> = context_event(line).into_iter().collect();
+        for block in content_blocks(line) {
+            match block.kind {
+                Some(ContentBlockType::Text) if !block.text.is_empty() => {
+                    events.push(AgentEvent::Text { text: block.text });
                 }
-                Some(ContentBlockType::Thinking) => {
-                    let text = text_of(block, FIELD_THINKING);
-                    if !text.is_empty() {
-                        events.push(AgentEvent::Thinking { text });
-                    }
+                Some(ContentBlockType::Thinking) if !block.thinking.is_empty() => {
+                    events.push(AgentEvent::Thinking {
+                        text: block.thinking,
+                    });
                 }
                 Some(ContentBlockType::ToolUse) => self.tool_use_events(block, &mut events),
                 _ => {}
@@ -365,14 +376,13 @@ impl ClaudeStreamNormalizer {
         events
     }
 
-    fn tool_use_events(&mut self, block: &Value, events: &mut Vec<AgentEvent>) {
-        let id = text_of(block, FIELD_ID);
-        let name = text_of(block, FIELD_NAME);
-        let input = block.get(FIELD_INPUT).cloned().unwrap_or(Value::Null);
+    fn tool_use_events(&mut self, block: StreamBlock, events: &mut Vec<AgentEvent>) {
+        let StreamBlock {
+            id, name, input, ..
+        } = block;
         if name == ASK_USER_QUESTION_TOOL {
-            let questions = input
-                .get(FIELD_QUESTIONS)
-                .cloned()
+            let questions = read::<StreamToolInput>(&input)
+                .questions
                 .unwrap_or_else(|| json!([]));
             lock(&self.questions).push(ClaudeQuestionState {
                 id: id.clone(),
@@ -393,22 +403,19 @@ impl ClaudeStreamNormalizer {
         events.push(AgentEvent::ToolUse { id, name, input });
     }
 
-    fn user_events(&mut self, message: &Value) -> Vec<AgentEvent> {
+    fn user_events(&mut self, line: &StreamLine) -> Vec<AgentEvent> {
         let mut events = Vec::new();
-        for block in content_blocks(message) {
-            if field_as(block, FIELD_TYPE) != Some(ContentBlockType::ToolResult) {
+        for block in content_blocks(line) {
+            if block.kind != Some(ContentBlockType::ToolResult) {
                 continue;
             }
-            let id = text_of(block, FIELD_TOOL_USE_ID);
-            let output = block.get(FIELD_CONTENT).cloned().unwrap_or(Value::Null);
+            let id = block.tool_use_id;
+            let output = block.content;
             let content = output_text(&output);
             events.push(AgentEvent::ToolResult {
                 id: id.clone(),
                 output,
-                is_error: block
-                    .get(FIELD_IS_ERROR)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                is_error: block.is_error,
             });
             if apply_task_result(&mut self.tasks, &id, &content) {
                 events.push(AgentEvent::TasksChanged {

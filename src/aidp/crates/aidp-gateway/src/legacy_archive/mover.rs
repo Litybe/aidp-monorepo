@@ -180,7 +180,10 @@ fn remove_link(path: &Path, ops: &FileOps) -> anyhow::Result<()> {
 }
 
 /// Clears the read-only attribute of a source file whose verified copy exists, so it can be removed.
-#[allow(clippy::permissions_set_readonly_false)]
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "the file is removed right after, its wider mode never outlives it"
+)]
 fn release_read_only(path: &Path) {
     let Ok(metadata) = fs::metadata(path) else {
         return;

@@ -4,8 +4,8 @@ use aidp_tickets::config::BudgetConfig;
 
 use super::{budget_holds, evaluate_multi_budget, to_budget_state};
 use crate::models::provider_budget_input::ProviderBudgetInput;
-use crate::models::RateLimitInfo;
-use aidp_agents::RateLimitWindow;
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
+use aidp_gateway_base::models::rate_limit_info::RateLimitInfo;
 
 const NOW_MS: i64 = 1_798_190_000_000;
 const NOW_SECS: i64 = NOW_MS / 1000;
@@ -53,7 +53,10 @@ fn allows_fallback_when_primary_is_saturated_and_secondary_has_room() {
     assert!(eval.providers[1].available);
 
     let state = to_budget_state(&eval, &cfg);
-    assert_eq!(state.verdict, "allow");
+    assert_eq!(
+        state.verdict,
+        Some(aidp_tickets::models::enums::verdict_kind::VerdictKind::Allow)
+    );
     assert_eq!(state.active_provider.as_deref(), Some("hermes-agy"));
     assert_eq!(state.fallback_from.as_deref(), Some("hermes-claude"));
     assert!(state.why.contains("hermes-agy"));

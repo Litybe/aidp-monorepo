@@ -4,10 +4,13 @@ use aidp_core::clock::SystemClock;
 use aidp_core::cost::PriceTable;
 use aidp_core::git::GitRunner;
 use aidp_core::id::SystemIdGen;
-use aidp_core::run::{init_with, reconcile_with, RunPorts, RunState};
-use aidp_core::usage_reader::NoUsage;
-use aidp_core::vault::Vault;
-use aidp_testkit::FakeGit;
+use aidp_core::models::no_usage::NoUsage;
+use aidp_core::models::vault::Vault;
+use aidp_core::{
+    models::run_state::{RunPorts, RunState},
+    run::{init_with, reconcile_with},
+};
+use aidp_testkit::fake_git::FakeGit;
 use std::path::Path;
 
 /// The production ports, with `fake` standing for `git` and refusing every other program.

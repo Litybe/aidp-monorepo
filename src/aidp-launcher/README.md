@@ -12,7 +12,8 @@ copy target\release\aidp-launcher.exe D:\AIDP\bin\
 
 ## Configuration
 
-`aidp-launcher.json` est créé à côté de l'exe au premier lancement (modifiable aussi dans le panneau Settings) :
+`aidp-launcher.json` est créé à côté de l'exe au premier lancement (modifiable aussi dans le panneau Settings). Un fichier illisible ou invalide n'est jamais remplacé : le journal affiche l'erreur et les valeurs par défaut servent jusqu'à sa correction.
+Champs :
 `repo_root`, `daemon_pid_file`, `bin_dir`, `daemon_url`, `web_cmd`, `web_url`, `desk_args`, `autostart {daemon, web, desk}`, et pour le daemon (valeurs par défaut = celles de `start-daemon.ps1`) :
 
 | champ | défaut | rôle |

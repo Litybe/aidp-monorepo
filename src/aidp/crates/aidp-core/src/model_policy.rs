@@ -2,9 +2,10 @@
 //! frozen into the run at init so every re-emit compiles the same models.
 //! Precedence per stage: CLI override, then the policy, then the template's `model:`.
 
+use crate::models::constants::run_inputs::INPUT_ROUTE;
 use crate::models::enums::ModelTier;
-use crate::pipeline::{Pipeline, Stage};
-use crate::run::RunState;
+use crate::models::pipeline::{Pipeline, Stage};
+use crate::models::run_state::RunState;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,23 +14,33 @@ pub type ModelPolicy = BTreeMap<String, BTreeMap<String, ModelTier>>;
 
 /// Top-level key of the policy in the config file.
 pub const MODELS_KEY: &str = "models";
-/// Run input that names the ticket route (`code`, `art`, `map`, `doc`).
-pub const INPUT_ROUTE: &str = "route";
 const CLI_SEPARATOR: char = '=';
 
-/// The policy of the config file `config_file`; a missing or invalid file yields an empty policy.
+/// The policy of the config file `config_file`; a missing file yields an empty policy, an
+/// unreadable or invalid one too, with a warning.
 pub fn load_policy(config_file: &Path) -> ModelPolicy {
-    let Ok(text) = aidp_state::read_text_file(config_file) else {
-        return ModelPolicy::new();
+    let path = config_file.display();
+    let text = match aidp_util::text::read_text_file(config_file) {
+        Ok(text) => text,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%error, %path, "unreadable config file, `models` policy ignored");
+            }
+            return ModelPolicy::new();
+        }
     };
-    let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return ModelPolicy::new();
+    let document = match serde_yaml::from_str::<serde_yaml::Value>(&text) {
+        Ok(document) => document,
+        Err(error) => {
+            tracing::warn!(%error, %path, "invalid config file, `models` policy ignored");
+            return ModelPolicy::new();
+        }
     };
     let Some(models) = document.get(MODELS_KEY).cloned() else {
         return ModelPolicy::new();
     };
     serde_yaml::from_value(models).unwrap_or_else(|error| {
-        tracing::warn!(%error, "invalid `models` policy ignored");
+        tracing::warn!(%error, %path, "invalid `models` policy ignored");
         ModelPolicy::new()
     })
 }
@@ -102,11 +113,11 @@ pub fn effective_tiers(
         .collect()
 }
 
-/// True when at least one top-level stage of `pipe` runs on opus.
+/// True when at least one top-level stage of `pipe` runs on opus or above.
 pub fn is_heavy(pipe: &Pipeline, overrides: &BTreeMap<String, ModelTier>) -> bool {
     effective_tiers(pipe, overrides)
         .iter()
-        .any(|(_, tier)| *tier == ModelTier::High)
+        .any(|(_, tier)| tier.is_heavy())
 }
 
 #[cfg(test)]

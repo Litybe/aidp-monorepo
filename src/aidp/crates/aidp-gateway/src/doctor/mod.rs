@@ -15,42 +15,52 @@ pub mod http_routes;
 pub mod policy;
 pub mod ports;
 pub mod preconditions;
+pub mod run_files;
 pub mod run_text_cache;
 pub mod store;
 pub mod transient;
 
-use crate::flows::executor::Executor;
-use crate::flows::facts;
-use crate::flows::registry::SessionState;
-use crate::flows::registry::{FlowAction, SubprocessAction};
-use crate::flows::store::FlowExport;
-use crate::flows::FlowEngine;
-use crate::models::constants::doctor::{
-    AIDP_COMMENT, AIDP_TICKET, ATTEMPT_WINDOW_MS, BODY_FILE_FLAG, BUG_HISTORY_FILE, COMMENT_FILE,
-    DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR, DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
-    EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT,
-    INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PARAM_PATTERN,
-    PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, SLICE, START_PIPELINE_SUFFIX,
-    TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
-};
-use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use crate::doctor::run_files::{is_small_file, stage_dirs, stage_files};
 use crate::models::enums::{
     DoctorAction, DoctorActionResult, DoctorCategory, DoctorIncidentStatus, DoctorLiveRun,
-    DoctorTrigger, FlowExecutorMode,
+    DoctorTrigger,
 };
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
 use crate::models::{
-    ActionContext, DoctorCandidate, DoctorDiagnosis, DoctorFlowSnapshot, DoctorIncident,
-    DoctorPrLag, DoctorSharedPattern,
+    DoctorCandidate, DoctorDiagnosis, DoctorFlowSnapshot, DoctorIncident, DoctorPrLag,
+    DoctorSharedPattern,
 };
-use crate::shutdown::Shutdown;
+use aidp_core::models::constants::run_inputs::INPUT_FEATURE;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::doctor::{
+    ATTEMPT_WINDOW_MS, BUG_HISTORY_FILE, COMMENT_FILE, DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR,
+    DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT, EVIDENCE_DIR, FRESH_RUN_MS,
+    INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PR_LAG_FILE,
+    REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, START_PIPELINE_SUFFIX, TEST_INFRA_FILE,
+    TEST_TEMPLATE_FRAGMENT,
+};
+use aidp_gateway_base::models::constants::flow_actions::{
+    FLAG_BODY_FILE, PLACEHOLDER_KEY_ARG, VERB_TICKET, VERB_TICKET_COMMENT,
+};
+use aidp_gateway_base::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use aidp_gateway_base::models::enums::flow_executor_mode::FlowExecutorMode;
+use aidp_gateway_base::models::enums::session_state::SessionState;
+use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::shutdown::Shutdown;
+use aidp_gateway_flows::flows::executor::Executor;
+use aidp_gateway_flows::flows::facts;
+use aidp_gateway_flows::flows::registry::{FlowAction, SubprocessAction};
+use aidp_gateway_flows::flows::store::FlowExport;
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_integrations::pr::PrStatus;
 use aidp_tickets::config::DoctorConfig;
-use aidp_tickets::models::constants::github::DEFAULT_KEY_PREFIX;
 use aidp_tickets::store::TicketStore;
+use aidp_util::file_names::file_safe;
 use aidp_util::names::PIPELINES_DIR;
+use aidp_util::sync::{lock, recover, try_lock};
 use converge::{Git, ReportText};
 use detect::DetectInput;
 use policy::Decision;
@@ -63,13 +73,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use store::IncidentStore;
 
-const KEY_PLACEHOLDER: &str = "{key}";
-const BODY_FILE_PLACEHOLDER: &str = "{body_file}";
-const BODY_FILE_INPUT: &str = "body_file";
 const ALL_GATES: &str = "*";
 const FEATURE_PREFIX: &str = "doctor-";
 const NONE_TEXT: &str = "-";
 const INVESTIGATION_RETRY_NOTE: &str = "the first investigation failed: a second one starts";
+const PAUSED_AGAIN_NOTE: &str = "the run paused again after it was resumed";
 /// Largest stage file read to look for a passing fault.
 const REPLY_MAX_BYTES: u64 = 64 * 1024;
 
@@ -149,18 +157,11 @@ impl Doctor {
     pub fn spawn(self: &Arc<Self>, shutdown: Arc<Shutdown>) -> JoinHandle<()> {
         let doctor = self.clone();
         std::thread::spawn(move || {
-            let _loop = crate::threads::enter_loop(DOCTOR_LOOP);
+            let _loop = aidp_gateway_base::threads::enter_loop(DOCTOR_LOOP);
             let mut wait = doctor.deps.first_delay;
-            let mut elapsed = Duration::ZERO;
-            while !shutdown.is_set() {
-                std::thread::sleep(SLICE);
-                elapsed += SLICE;
-                if elapsed < wait {
-                    continue;
-                }
-                elapsed = Duration::ZERO;
+            while !shutdown.is_set() && shutdown.sleep(wait) {
                 wait = aidp_core::settings::current().doctor_tuning.tick_interval();
-                crate::threads::guarded(DOCTOR_LOOP, || doctor.tick());
+                aidp_gateway_base::threads::guarded(DOCTOR_LOOP, || doctor.tick());
             }
         })
     }
@@ -168,7 +169,7 @@ impl Doctor {
     /// One pass: detect, follow the running investigation or start the next one.
     /// A pass already running makes this one return at once.
     pub fn tick(&self) {
-        let Ok(_pass) = self.pass.try_lock() else {
+        let Some(_pass) = try_lock(&self.pass) else {
             return;
         };
         let settings = self.settings();
@@ -189,6 +190,7 @@ impl Doctor {
             }
         }
         self.reopen_failed_investigations(&candidates);
+        self.reopen_paused_again_runs(&candidates);
         if let Some(open) = self.store.investigating() {
             self.follow(&open);
         }
@@ -225,6 +227,36 @@ impl Doctor {
             });
             if let Some(updated) = updated {
                 self.announce(&updated, INVESTIGATION_RETRY_NOTE);
+            }
+        }
+    }
+
+    /// A run outside any flow keeps its incident id when it pauses again, so an incident closed as
+    /// fixed by a resumption is opened again.
+    fn reopen_paused_again_runs(&self, candidates: &[DoctorCandidate]) {
+        for candidate in candidates
+            .iter()
+            .filter(|candidate| candidate.step.is_none())
+        {
+            let resumed = self.store.get(&candidate.id).is_some_and(|incident| {
+                incident.status == DoctorIncidentStatus::Fixed
+                    && candidate.trigger == DoctorTrigger::RunPaused
+                    && incident
+                        .actions
+                        .last()
+                        .is_some_and(|done| done.action == DoctorAction::RetryStep)
+            });
+            if !resumed {
+                continue;
+            }
+            let updated = self.store.update(&candidate.id, &self.now(), |row| {
+                row.status = DoctorIncidentStatus::Detected;
+                row.investigation_run_id = None;
+                row.next_attempt_ms = None;
+                row.note = Some(PAUSED_AGAIN_NOTE.to_string());
+            });
+            if let Some(updated) = updated {
+                self.announce(&updated, PAUSED_AGAIN_NOTE);
             }
         }
     }
@@ -266,8 +298,8 @@ impl Doctor {
         let now_ms = self.now_ms();
         let touched = Mutex::new(BTreeMap::new());
         let first_seen = |id: &str| {
-            let at = *crate::sync::lock(&self.seen).get(id).unwrap_or(&now_ms);
-            crate::sync::lock(&touched).insert(id.to_string(), at);
+            let at = *lock(&self.seen).get(id).unwrap_or(&now_ms);
+            lock(&touched).insert(id.to_string(), at);
             at
         };
         let run_text = |view: &NativeRunView| self.run_text(view);
@@ -281,7 +313,7 @@ impl Doctor {
             run_text: &run_text,
         });
         // Only the conditions seen in this pass are remembered.
-        *crate::sync::lock(&self.seen) = touched.into_inner().unwrap_or_default();
+        *lock(&self.seen) = recover(touched.into_inner());
         found
     }
 
@@ -290,7 +322,7 @@ impl Doctor {
     fn runs_for_detection(&self, flows: &[DoctorFlowSnapshot]) -> Vec<NativeRunView> {
         let listing = self.deps.runs.list_unsettled();
         let now_ms = self.now_ms();
-        let mut recent = crate::sync::lock(&self.recent_final);
+        let mut recent = lock(&self.recent_final);
         for view in listing.newly_settled {
             recent.insert(view.run_id.clone(), trimmed(view));
         }
@@ -341,27 +373,17 @@ impl Doctor {
 
     fn read_run_text(&self, view: &NativeRunView) -> String {
         let mut text = transient::failure_reasons(view);
-        if let Ok(stages) = std::fs::read_dir(&view.run_dir) {
-            for stage in stages
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
-            {
-                for file in std::fs::read_dir(stage).into_iter().flatten().flatten() {
-                    let path = file.path();
-                    let small = file
-                        .metadata()
-                        .is_ok_and(|meta| meta.is_file() && meta.len() <= REPLY_MAX_BYTES);
-                    // Replies and results only: never the stage's own prompt (`_<stage>.md`).
-                    let named = path.extension().is_some_and(|ext| ext == "json")
-                        || path.file_name().is_some_and(|name| name == "reply.md");
-                    if small && named {
-                        if let Ok(body) = aidp_core::text::read_text_lenient(&path) {
-                            text.push('\n');
-                            text.push_str(&body);
-                        }
-                    }
-                }
+        // Replies and results only: never the stage's own prompt (`_<stage>.md`).
+        let replies = stage_files(&view.run_dir, |entry| {
+            let path = entry.path();
+            is_small_file(entry, REPLY_MAX_BYTES)
+                && (path.extension().is_some_and(|ext| ext == "json")
+                    || path.file_name().is_some_and(|name| name == "reply.md"))
+        });
+        for path in replies {
+            if let Ok(body) = aidp_util::text::read_text_file(&path) {
+                text.push('\n');
+                text.push_str(&body);
             }
         }
         text
@@ -391,8 +413,17 @@ impl Doctor {
         }
     }
 
-    /// True while the step of the incident is neither done nor skipped: the retry has not succeeded.
+    /// True while the step of the incident is neither done nor skipped, or its run outside any flow
+    /// is still going: the retry has not succeeded yet.
     fn step_unfinished(&self, candidate: &DoctorCandidate) -> bool {
+        if let (None, Some(run_id)) = (&candidate.step, candidate.run_id.as_deref()) {
+            return self.deps.runs.get(run_id).is_some_and(|view| {
+                matches!(
+                    view.status,
+                    RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate
+                )
+            });
+        }
         let Ok((_, state)) = self.executor().load(&candidate.key) else {
             return false;
         };
@@ -403,6 +434,32 @@ impl Doctor {
                 aidp_flows::StepStatus::Done | aidp_flows::StepStatus::Skipped
             )
         })
+    }
+
+    /// True when the flow was aborted or ended without the step, and no action of the doctor
+    /// is what stopped it: nothing will finish that step any more.
+    fn ended_unrecovered(&self, incident: &DoctorIncident) -> bool {
+        let ended_by_the_doctor = incident.actions.iter().any(|action| {
+            action.ok
+                && matches!(
+                    action.action,
+                    DoctorAction::AbortDeadFlowAndRequeue
+                        | DoctorAction::RequeueDev
+                        | DoctorAction::RequeueToTest
+                )
+        });
+        !ended_by_the_doctor
+            && incident.candidate.step.is_some()
+            && self
+                .executor()
+                .load(&incident.candidate.key)
+                .is_ok_and(|(_, state)| {
+                    matches!(
+                        state.status,
+                        aidp_flows::FlowStatus::Aborted | aidp_flows::FlowStatus::Done
+                    )
+                })
+            && self.step_unfinished(&incident.candidate)
     }
 
     /// True when the step of the incident belongs to the test lane: a project-checkout flow, or a
@@ -422,7 +479,7 @@ impl Doctor {
             .find(|definition| definition.id == step)
             .and_then(|definition| definition.use_.clone())
             .unwrap_or_default();
-        step.contains("test") || template.contains("test")
+        step.contains(TEST_TEMPLATE_FRAGMENT) || template.contains(TEST_TEMPLATE_FRAGMENT)
     }
 
     /// Closes the obsolete incidents, repairs the passing faults without a model, then starts
@@ -436,6 +493,15 @@ impl Doctor {
                 continue;
             }
             if incident.actions.iter().any(|action| action.ok) {
+                if self.ended_unrecovered(incident) {
+                    self.close(
+                        &id,
+                        DoctorIncidentStatus::NoAction,
+                        OBSOLETE_NOTE.to_string(),
+                        false,
+                    );
+                    continue;
+                }
                 if self.step_unfinished(&incident.candidate) {
                     continue;
                 }
@@ -588,14 +654,16 @@ impl Doctor {
         self.store.update(&id, &self.now(), |row| {
             row.diagnosis = Some(diagnosis.clone())
         });
-        let Some(result) = self.attempt(&id, &diagnosis, action) else {
-            self.close(
-                &id,
-                DoctorIncidentStatus::NeedsHuman,
-                "the incident used its actions".to_string(),
-                true,
-            );
-            return;
+        let result = match self.attempt(&id, &diagnosis, action) {
+            Ok(Some(result)) => result,
+            unclaimed => {
+                let note = match unclaimed {
+                    Err(error) => unsaved_claim_note(action, &error),
+                    Ok(_) => "the incident used its actions".to_string(),
+                };
+                self.close(&id, DoctorIncidentStatus::NeedsHuman, note, true);
+                return;
+            }
         };
         let retries = self.store.get(&id).map_or(0, |row| {
             row.actions
@@ -618,16 +686,20 @@ impl Doctor {
         }
     }
 
-    /// Claims the next action of incident `id`, executes it and records its result; `None` when
-    /// the incident has no action left. The key `<id>:action:<n>` is written before the action runs.
+    /// Claims the next action of incident `id`, executes it and records its result; `Ok(None)` when
+    /// no action is left. The key `<id>:action:<n>` is saved before the action runs, or it does not.
     fn attempt(
         &self,
         id: &str,
         diagnosis: &DoctorDiagnosis,
         action: DoctorAction,
-    ) -> Option<DoctorActionResult> {
-        let key = self.store.claim_action(id, action, &self.now())?;
-        let incident = self.store.get(id)?;
+    ) -> Result<Option<DoctorActionResult>, StoreError> {
+        let Some(key) = self.store.claim_action(id, action, &self.now())? else {
+            return Ok(None);
+        };
+        let Some(incident) = self.store.get(id) else {
+            return Ok(None);
+        };
         let settings = self.settings();
         let now_ms = self.now_ms();
         let target = actions::ActionTarget {
@@ -648,12 +720,12 @@ impl Doctor {
         };
         let mut result = actions::execute(&target, action);
         let pr_url = match &result {
-            DoctorActionResult::Done(done) if action == DoctorAction::OpenHarnessPr => {
-                done.rsplit(' ').next().map(str::to_string)
-            }
+            DoctorActionResult::Opened { url, .. } => Some(url.clone()),
             _ => None,
         };
-        if let DoctorActionResult::Done(done) = &result {
+        if let DoctorActionResult::Done(done) | DoctorActionResult::Opened { detail: done, .. } =
+            &result
+        {
             if actions::cures_infrastructure(action, diagnosis.category) {
                 let follow = actions::follow_up(&target, action);
                 if follow.rearmed {
@@ -663,14 +735,21 @@ impl Doctor {
                 result = DoctorActionResult::Done(format!("{done}; {}", follow.note));
             }
         }
-        let ok = matches!(result, DoctorActionResult::Done(_));
+        let ok = matches!(
+            result,
+            DoctorActionResult::Done(_)
+                | DoctorActionResult::BudgetRaised(_)
+                | DoctorActionResult::Opened { .. }
+        );
         let detail = result_detail(&result);
-        self.store.finish_action(id, &key, ok, &detail, &self.now());
-        if let Some(url) = pr_url.filter(|_| ok) {
+        let raised = matches!(result, DoctorActionResult::BudgetRaised(_));
+        self.store
+            .finish_action(id, &key, ok, &detail, raised, &self.now());
+        if let Some(url) = pr_url {
             self.store
                 .update(id, &self.now(), |row| row.pr_url = Some(url.clone()));
         }
-        Some(result)
+        Ok(Some(result))
     }
 
     /// Starts the investigation run; offline, it is skipped and logged once.
@@ -708,7 +787,7 @@ impl Doctor {
             flow,
             run,
             state_dir: &self.deps.state_dir,
-            pr_status,
+            pr_status: pr_status.and_then(|status| serde_json::to_value(status).ok()),
             unity_status: unity,
             convergence,
         };
@@ -725,8 +804,8 @@ impl Doctor {
             project_id,
             template_id: DOCTOR_TEMPLATE.to_string(),
             inputs: BTreeMap::from([
-                (INPUT_INCIDENT.to_string(), json!(id)),
-                (INPUT_BUNDLE.to_string(), json!(bundle.to_string_lossy())),
+                ("incident".to_string(), json!(id)),
+                ("bundle".to_string(), json!(bundle.to_string_lossy())),
                 (
                     INPUT_FEATURE.to_string(),
                     json!(format!(
@@ -779,7 +858,7 @@ impl Doctor {
     fn convergence(
         &self,
         candidate: &DoctorCandidate,
-        pr_status: Option<&Value>,
+        pr_status: Option<&PrStatus>,
     ) -> Vec<(&'static str, Value)> {
         let runner = self.executor().ports().runner.clone();
         let gathered = match actions::checkout_for(&self.deps.engine, &candidate.key) {
@@ -831,11 +910,7 @@ impl Doctor {
                         .is_some_and(|at| now_ms - at < ATTEMPT_WINDOW_MS)
             })
             .filter_map(|view| {
-                let ticket = view
-                    .request
-                    .ticket
-                    .clone()
-                    .or_else(|| view.request.target.clone())?;
+                let ticket = view.subject()?.to_string();
                 Some(ReportText {
                     ticket,
                     run_id: view.run_id.clone(),
@@ -889,7 +964,7 @@ impl Doctor {
             .unwrap_or_default();
         let named = diagnosis
             .params
-            .get(PARAM_PATTERN)
+            .get("pattern")
             .and_then(Value::as_str)
             .and_then(|key| patterns.iter().find(|pattern| pattern.key == key));
         let Some(pattern) = named.or_else(|| patterns.first()) else {
@@ -965,7 +1040,7 @@ impl Doctor {
     fn flow_context(
         &self,
         candidate: &DoctorCandidate,
-    ) -> (Option<String>, Option<FlowExport>, Option<Value>) {
+    ) -> (Option<String>, Option<FlowExport>, Option<PrStatus>) {
         let executor = self.executor();
         let Ok((repo, state)) = executor.load(&candidate.key) else {
             return (None, None, None);
@@ -1051,6 +1126,11 @@ impl Doctor {
                 DoctorIncidentStatus::NoAction,
                 format!("no action: {}", diagnosis.cause.trim()),
             ),
+            Decision::Execute(_) if acted_since_investigation(incident) => (
+                DoctorIncidentStatus::NeedsHuman,
+                "the daemon stopped during the actions of this investigation: none is replayed"
+                    .to_string(),
+            ),
             Decision::Execute(action) => self.execute_with_escalation(&id, &diagnosis, action),
         };
         self.close_with_report(&id, status, note, report);
@@ -1068,16 +1148,27 @@ impl Doctor {
         let mut action = proposed;
         let mut tried = 0usize;
         loop {
-            let Some(result) = self.attempt(id, diagnosis, action) else {
-                return (
-                    DoctorIncidentStatus::Refused,
-                    format!("incident `{id}` used its {MAX_ACTIONS_PER_INCIDENT} actions"),
-                );
+            let result = match self.attempt(id, diagnosis, action) {
+                Ok(Some(result)) => result,
+                Ok(None) => {
+                    return (
+                        DoctorIncidentStatus::Refused,
+                        format!("incident `{id}` used its {MAX_ACTIONS_PER_INCIDENT} actions"),
+                    )
+                }
+                Err(error) => {
+                    return (
+                        DoctorIncidentStatus::NeedsHuman,
+                        unsaved_claim_note(action, &error),
+                    )
+                }
             };
             tried += 1;
             let line = format!("{} : {}", action.as_str(), result_detail(&result));
             let (status, detail) = match result {
-                DoctorActionResult::Done(_) => return (DoctorIncidentStatus::Fixed, line),
+                DoctorActionResult::Done(_)
+                | DoctorActionResult::BudgetRaised(_)
+                | DoctorActionResult::Opened { .. } => return (DoctorIncidentStatus::Fixed, line),
                 DoctorActionResult::Failed(_) => (DoctorIncidentStatus::ActionFailed, line),
                 DoctorActionResult::Refused(_) if action == DoctorAction::OpenHarnessPr => {
                     // A patch that does not apply is noted, then a human takes over.
@@ -1191,14 +1282,14 @@ impl Doctor {
             return false;
         }
         let action = SubprocessAction::new([
-            AIDP_TICKET,
-            AIDP_COMMENT,
-            KEY_PLACEHOLDER,
-            BODY_FILE_FLAG,
-            BODY_FILE_PLACEHOLDER,
+            VERB_TICKET,
+            VERB_TICKET_COMMENT,
+            PLACEHOLDER_KEY_ARG,
+            FLAG_BODY_FILE,
+            "{body_file}",
         ]);
         let runner = self.executor().ports().runner.clone();
-        let with = BTreeMap::from([(BODY_FILE_INPUT.to_string(), json!(file.to_string_lossy()))]);
+        let with = BTreeMap::from([("body_file".to_string(), json!(file.to_string_lossy()))]);
         let mut tickets = vec![incident.candidate.ticket.as_str()];
         tickets.extend(
             incident
@@ -1246,9 +1337,18 @@ impl Doctor {
     }
 }
 
+fn unsaved_claim_note(action: DoctorAction, error: &StoreError) -> String {
+    format!(
+        "{} not run, its claim was not saved: {error}",
+        action.as_str()
+    )
+}
+
 fn result_detail(result: &DoctorActionResult) -> String {
     match result {
         DoctorActionResult::Done(detail)
+        | DoctorActionResult::BudgetRaised(detail)
+        | DoctorActionResult::Opened { detail, .. }
         | DoctorActionResult::Failed(detail)
         | DoctorActionResult::Refused(detail) => detail.clone(),
     }
@@ -1264,31 +1364,20 @@ fn report_text(view: &NativeRunView) -> String {
             text.push_str(reason);
         }
     }
-    let Ok(stages) = std::fs::read_dir(&view.run_dir) else {
-        return text;
-    };
-    for stage in stages
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-    {
-        for file in std::fs::read_dir(stage).into_iter().flatten().flatten() {
-            let path = file.path();
-            let small = file
-                .metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.len() <= REPORT_MAX_BYTES);
-            let readable = path
+    let reports = stage_files(&view.run_dir, |entry| {
+        let path = entry.path();
+        is_small_file(entry, REPORT_MAX_BYTES)
+            && path
                 .extension()
                 .is_some_and(|ext| ext == "md" || ext == "json")
-                && !path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with('_'));
-            if small && readable {
-                if let Ok(body) = aidp_core::text::read_text_lenient(&path) {
-                    text.push('\n');
-                    text.push_str(&body);
-                }
-            }
+            && !path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('_'))
+    });
+    for path in reports {
+        if let Ok(body) = aidp_util::text::read_text_file(&path) {
+            text.push('\n');
+            text.push_str(&body);
         }
     }
     text
@@ -1299,10 +1388,7 @@ fn parent_key_of(store: &TicketStore, key: &str) -> Option<String> {
     let (ticket, _, _) = store.get(key).ok()?;
     let meta = ticket.github?;
     let parent = meta.parent?;
-    Some(match store.config().github.repo(&meta.repo) {
-        Some(repo) => repo.key_of(parent),
-        None => format!("{DEFAULT_KEY_PREFIX}-{parent}"),
-    })
+    Some(store.config().github.mirror_key(&meta.repo, parent))
 }
 
 fn live_of_view(view: &NativeRunView) -> DoctorLiveRun {
@@ -1314,12 +1400,7 @@ fn live_of_view(view: &NativeRunView) -> DoctorLiveRun {
 
 /// The first file named `name` in a stage directory of `run_dir`.
 fn find_file(run_dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut stages: Vec<PathBuf> = std::fs::read_dir(run_dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
+    let mut stages: Vec<PathBuf> = stage_dirs(run_dir).collect();
     stages.sort();
     stages
         .into_iter()
@@ -1331,7 +1412,7 @@ fn find_file(run_dir: &Path, name: &str) -> Option<PathBuf> {
 pub fn read_diagnosis(run_dir: &Path) -> anyhow::Result<DoctorDiagnosis> {
     let file = find_file(run_dir, DIAGNOSIS_FILE)
         .ok_or_else(|| anyhow::anyhow!("{DIAGNOSIS_FILE} not found"))?;
-    Ok(serde_json::from_str(&aidp_core::text::read_text_lenient(
+    Ok(serde_json::from_str(&aidp_util::text::read_text_file(
         file,
     )?)?)
 }
@@ -1365,15 +1446,7 @@ pub fn comment_body(incident: &DoctorIncident, report: Option<&str>) -> String {
 
 /// A file-safe folder name for incident `id`.
 pub fn bundle_name(id: &str) -> String {
-    id.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    file_safe(id, "")
 }
 
 /// A run view without its stages, plan and journals: what `replaced` reads.
@@ -1383,6 +1456,16 @@ fn trimmed(mut view: NativeRunView) -> NativeRunView {
     view.assumptions.clear();
     view.escalations.clear();
     view
+}
+
+/// True when an action was already claimed since the current investigation started.
+fn acted_since_investigation(incident: &DoctorIncident) -> bool {
+    incident.investigated_ms.is_some_and(|since| {
+        incident
+            .actions
+            .iter()
+            .any(|action| aidp_util::time::millis_of(&action.at).is_some_and(|at| at >= since))
+    })
 }
 
 #[cfg(test)]

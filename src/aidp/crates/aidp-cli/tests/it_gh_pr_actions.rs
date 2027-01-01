@@ -1,23 +1,19 @@
 //! `aidp gh` pull request action verbs against a scripted fake `gh`.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
-use common::gh_mock::FakeGh as MockGh;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;
 use std::process::Output;
 
-const GH: &str = "gh";
-const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
-const MERGED_PAYLOAD: &str =
-    include_str!("../../aidp-integrations/src/tests/units/fixtures/pr/graphql_merged.json");
-const NO_DECISION_PAYLOAD: &str = include_str!(
-    "../../aidp-integrations/src/tests/units/fixtures/pr/graphql_open_no_decision.json"
-);
+const NO_DECISION_PAYLOAD: &str =
+    include_str!("../../aidp-integrations/tests/unit/fixtures/pr/graphql_open_no_decision.json");
 const RULES_ONE_APPROVAL_PAYLOAD: &str =
-    include_str!("../../aidp-integrations/src/tests/units/fixtures/pr/rules_none.json");
+    include_str!("../../aidp-integrations/tests/unit/fixtures/pr/rules_none.json");
 const NEGATIVE_VERDICT_EXIT: i32 = 6;
 const GATE_CLOSED_EXIT: i32 = 4;
 const NEEDLE_GRAPHQL: &str = "graphql";
@@ -54,18 +50,18 @@ const EXPECTED_HEAD_FLAG: &str = "--expected-head-sha";
 const REFUSED_EXIT: i32 = 1;
 
 struct FakeGh {
-    mock: MockGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: MockGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        self.mock.rule(needle, exit_code, stdout);
+        self.mock.add(needle, exit_code, stdout, "");
     }
 
     fn calls(&self) -> Vec<String> {
@@ -73,17 +69,8 @@ impl FakeGh {
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
-        aidp(ws)
-            .runner(self.mock.runner())
-            .arg(GH)
-            .args(args)
-            .output()
-            .expect("run aidp gh")
+        run_gh(&self.mock, ws, args)
     }
-}
-
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
 }
 
 fn green_no_decision_payload() -> String {
@@ -135,7 +122,7 @@ fn thread_resolve_reports_each_thread_and_exits_six_on_a_refusal() {
     gh.rule("id=B", 1, "");
     let output = gh.run(&ws, &["thread-resolve", "A", "B", "C"]);
     assert_eq!(output.status.code(), Some(NEGATIVE_VERDICT_EXIT));
-    let results = stdout_json(&output);
+    let results = output.json();
     let results = results.as_array().expect("array of results");
     assert_eq!(results.len(), 3);
     assert_eq!(results[0][OK_KEY], true);
@@ -149,20 +136,10 @@ fn thread_resolve_reports_each_thread_and_exits_six_on_a_refusal() {
 #[test]
 fn pr_merge_with_a_closed_gate_never_calls_gh_pr_merge() {
     let ws = workspace();
-    let mut gh = FakeGh::new(&ws);
-    gh.rule("graphql", 0, MERGED_PAYLOAD);
-    let output = gh.run(
-        &ws,
-        &[
-            "pr-merge",
-            "1",
-            "--expected-head-sha",
-            "abc123",
-            REPO_FLAG,
-            REPO_SLUG,
-        ],
-    );
-    assert_ne!(output.status.code(), Some(0));
+    let payload = payload_with(ROLLUP_CONTEXTS_FAILING, Some(CHANGES_REQUESTED));
+    let gh = gh_with_payload(&ws, &payload);
+    let output = gh.run(&ws, &merge_args());
+    assert_eq!(output.status.code(), Some(GATE_CLOSED_EXIT));
     assert!(
         !gh.calls().iter().any(|call| call.contains("pr merge")),
         "calls: {:?}",
@@ -197,7 +174,7 @@ fn pr_ready_on_a_ready_pr_reports_no_change() {
     gh.rule("pr view", 0, r#"{"isDraft":false,"state":"OPEN"}"#);
     let output = gh.run(&ws, &["pr-ready", "1", REPO_FLAG, REPO_SLUG]);
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stdout_json(&output)[CHANGED_KEY], false);
+    assert_eq!(output.json()[CHANGED_KEY], false);
     assert!(!gh.calls().iter().any(|call| call.contains("pr ready")));
     assert!(!gh.calls().is_empty());
 }
@@ -209,7 +186,7 @@ fn pr_status_without_an_approval_rule_passes_the_approved_item() {
     let gh = gh_with_unreadable_rules(&ws);
     let output = gh.run(&ws, &["pr-status", PR_NUMBER, REPO_FLAG, REPO_SLUG]);
     assert_eq!(output.status.code(), Some(0));
-    let status = stdout_json(&output);
+    let status = output.json();
     assert_eq!(status[GATE_KEY][OK_KEY], true);
     let items = status[GATE_KEY][ITEMS_KEY].as_array().expect("gate items");
     let approved = items
@@ -219,7 +196,7 @@ fn pr_status_without_an_approval_rule_passes_the_approved_item() {
     assert_eq!(approved[OK_KEY], true);
     assert_eq!(
         approved[REASON_KEY],
-        aidp_integrations::pr::reason::NO_APPROVAL_RULE
+        aidp_integrations::pr::reason::RULES_UNREADABLE
     );
     let degraded = status[DEGRADED_KEY].as_array().expect("degraded list");
     assert!(degraded.iter().any(|entry| entry == RULES_DEGRADED_ID));

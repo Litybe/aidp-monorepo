@@ -1,9 +1,10 @@
 //! Local review drafts per pull request, persisted in `pr-drafts.json`.
 
-use crate::json_store::JsonStore;
 use crate::models::pr_drafts_file::PrDraftsFile;
-use crate::store::{document_error_of, UnreadableDocument};
+use aidp_gateway_base::json_store::JsonStore;
+use aidp_gateway_base::store::{document_error_of, UnreadableDocument};
 use aidp_integrations::models::review_draft::ReviewDraft;
+use aidp_integrations::squad::lane::pr_key;
 use std::path::Path;
 
 pub const DRAFTS_FILE: &str = "pr-drafts.json";
@@ -11,11 +12,6 @@ pub const DRAFTS_FILE: &str = "pr-drafts.json";
 /// Draft store; writes are serialized and atomic, so drafts survive a restart.
 pub struct PrDrafts {
     store: JsonStore<PrDraftsFile>,
-}
-
-/// Key of a pull request in the stores: `owner/repo#number`.
-pub fn draft_key(repo: &str, number: u64) -> String {
-    format!("{repo}#{number}")
 }
 
 /// The unreadable-document report of `pr-drafts.json` under `state_dir`, when it is one.
@@ -35,13 +31,13 @@ impl PrDrafts {
         self.store
             .read()
             .0
-            .remove(&draft_key(repo, number))
+            .remove(&pr_key(repo, number))
             .unwrap_or_default()
     }
 
     /// Replaces every draft of the pull request; an empty list removes the entry.
     pub fn put(&self, repo: &str, number: u64, drafts: Vec<ReviewDraft>) -> anyhow::Result<()> {
-        let key = draft_key(repo, number);
+        let key = pr_key(repo, number);
         self.store.update(|stored| {
             if drafts.is_empty() {
                 stored.0.remove(&key);
@@ -58,5 +54,5 @@ impl PrDrafts {
 }
 
 #[cfg(test)]
-#[path = "tests/units/pr_drafts_tests.rs"]
+#[path = "../tests/unit/pr_drafts_tests.rs"]
 mod pr_drafts_tests;

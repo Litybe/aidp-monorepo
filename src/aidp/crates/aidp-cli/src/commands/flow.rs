@@ -1,23 +1,34 @@
-use super::CommandOutput;
+use crate::args::common::DaemonUrl;
 use crate::args::flow::Op;
 use crate::ctx::Ctx;
+use crate::exit::daemon_failure;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::flow_git::*;
 use crate::models::constants::flow_pr::*;
 use crate::models::enums::{BranchKind, ValidationStatus};
+use crate::models::ticket_context::TicketContext;
 use crate::models::ticket_heading::TicketHeading;
 use crate::models::validation_report_body::ValidationReportBody;
+use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
 use aidp_core::tool_client::ToolClient;
-use aidp_core::{ExitStatus, Format, TypedExit};
-use aidp_flows::{validate, Catalog, FlowDef, Report};
-use aidp_gateway::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
-use aidp_gateway::flows::http_routes::FlowVerb;
-use aidp_gateway::flows::registry::{BuiltinAction, BuiltinProbe};
+use aidp_core::{models::enums::exit_status::ExitStatus, Format, TypedExit};
+use aidp_flows::{validate::validate, Catalog, FlowDef, Report};
+use aidp_gateway_base::models::enums::flow_verb::FlowVerb;
+use aidp_gateway_flows::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
+use aidp_gateway_flows::models::enums::{BuiltinAction, BuiltinProbe};
 use aidp_integrations::models::flow_branch_report::FlowBranchReport;
 use aidp_integrations::models::flow_pr_file::FlowPrFile;
 use aidp_integrations::models::flow_pr_report::FlowPrReport;
+use aidp_integrations::models::resolved_pr::ResolvedPr;
+use aidp_integrations::pr::PrState;
 use aidp_integrations::{branch_publish, gh};
+use aidp_memory::models::constants::knowledge_proposals::{WIKILINK_CLOSE, WIKILINK_OPEN};
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_util::names::PR_FILE;
+use aidp_util::text::split_frontmatter;
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -31,14 +42,8 @@ mod unity_refresh;
 mod unity_restore;
 mod unity_sync;
 
-const HTTP_CONFLICT_PREFIX: &str = "HTTP 409";
-const HTTP_NOT_FOUND_PREFIX: &str = "HTTP 404";
-const HTTP_BAD_REQUEST_PREFIX: &str = "HTTP 400";
-const HTTP_UNAUTHORIZED_PREFIX: &str = "HTTP 401";
-const UNREACHABLE_PREFIX: &str = "gateway unreachable";
 const SETTING_SEPARATOR: char = '=';
 const NO_VALUE_LABEL: &str = "-";
-const LINE_SEPARATOR: &str = "\n";
 const GIT_FAILED_MESSAGE: &str = "git failed";
 
 /// Dispatches `aidp flow`: `validate` and `show` read a file, every other verb calls the daemon.
@@ -88,12 +93,14 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             body_file,
             draft,
         } => pr_create(ctx, &key, branch.as_deref(), &body_file, draft),
-        Op::List { url } => daemon(ctx, aidp_gateway::client::list_flows(&url)),
+        Op::List {
+            url: DaemonUrl { url },
+        } => daemon(ctx, aidp_gateway::client::list_flows(&url)),
         Op::Start {
             ticket,
             flow,
             settings,
-            url,
+            url: DaemonUrl { url },
         } => {
             let settings = parse_settings(&settings)?;
             daemon(
@@ -101,12 +108,15 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
                 aidp_gateway::client::start_flow(&url, &ticket, flow.as_deref(), settings),
             )
         }
-        Op::Status { key, url } => daemon(ctx, aidp_gateway::client::get_flow(&url, &key)),
+        Op::Status {
+            key,
+            url: DaemonUrl { url },
+        } => daemon(ctx, aidp_gateway::client::get_flow(&url, &key)),
         Op::Approve {
             key,
             step,
             reject,
-            url,
+            url: DaemonUrl { url },
         } => {
             let verb = if reject {
                 FlowVerb::Reject
@@ -120,16 +130,33 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             step,
             ok,
             report,
-            url,
+            url: DaemonUrl { url },
         } => daemon(
             ctx,
             aidp_gateway::client::verdict(&url, &key, &step, ok, report.as_deref()),
         ),
-        Op::Retry { key, step, url } => step_verb(ctx, &url, &key, &step, FlowVerb::Retry),
-        Op::Skip { key, step, url } => step_verb(ctx, &url, &key, &step, FlowVerb::Skip),
-        Op::Pause { key, url } => flow_verb(ctx, &url, &key, FlowVerb::Pause),
-        Op::Resume { key, url } => flow_verb(ctx, &url, &key, FlowVerb::Resume),
-        Op::Abort { key, url } => flow_verb(ctx, &url, &key, FlowVerb::Abort),
+        Op::Retry {
+            key,
+            step,
+            url: DaemonUrl { url },
+        } => step_verb(ctx, &url, &key, &step, FlowVerb::Retry),
+        Op::Skip {
+            key,
+            step,
+            url: DaemonUrl { url },
+        } => step_verb(ctx, &url, &key, &step, FlowVerb::Skip),
+        Op::Pause {
+            key,
+            url: DaemonUrl { url },
+        } => flow_verb(ctx, &url, &key, FlowVerb::Pause),
+        Op::Resume {
+            key,
+            url: DaemonUrl { url },
+        } => flow_verb(ctx, &url, &key, FlowVerb::Resume),
+        Op::Abort {
+            key,
+            url: DaemonUrl { url },
+        } => flow_verb(ctx, &url, &key, FlowVerb::Abort),
     }
 }
 
@@ -164,25 +191,6 @@ fn daemon(ctx: &Ctx, answer: anyhow::Result<Value>) -> anyhow::Result<CommandOut
     }
 }
 
-/// Maps the client's error text to an exit status; the message is kept as is.
-pub(super) fn daemon_failure(error: anyhow::Error) -> anyhow::Error {
-    let message = format!("{error}");
-    let status = if message.starts_with(HTTP_CONFLICT_PREFIX)
-        || message.starts_with(HTTP_UNAUTHORIZED_PREFIX)
-    {
-        ExitStatus::PolicyRefusal
-    } else if message.starts_with(HTTP_NOT_FOUND_PREFIX) {
-        ExitStatus::NotFound
-    } else if message.starts_with(HTTP_BAD_REQUEST_PREFIX) {
-        ExitStatus::Usage
-    } else if message.starts_with(UNREACHABLE_PREFIX) {
-        ExitStatus::UpstreamFailure
-    } else {
-        ExitStatus::Internal
-    };
-    TypedExit { status, message }.into()
-}
-
 fn render(format: Format, value: &Value) -> anyhow::Result<CommandOutput> {
     let rendered = match format {
         Format::Text => text_view(value),
@@ -194,11 +202,7 @@ fn render(format: Format, value: &Value) -> anyhow::Result<CommandOutput> {
 /// One line per run for a list, a key/status line for one run, pretty JSON otherwise.
 fn text_view(value: &Value) -> String {
     match value {
-        Value::Array(runs) => runs
-            .iter()
-            .map(run_line)
-            .collect::<Vec<_>>()
-            .join(LINE_SEPARATOR),
+        Value::Array(runs) => runs.iter().map(run_line).collect::<Vec<_>>().join("\n"),
         Value::Object(map) if map.contains_key(FIELD_KEY) && map.contains_key(FIELD_STATUS) => {
             run_line(value)
         }
@@ -344,7 +348,7 @@ fn text_report(path: &Path, report: &Report) -> String {
             .iter()
             .map(|issue| format!("warning: {}", issue.message)),
     );
-    lines.join(LINE_SEPARATOR)
+    lines.join("\n")
 }
 
 fn typed(status: ExitStatus, message: impl Into<String>) -> anyhow::Error {
@@ -409,36 +413,63 @@ pub(crate) fn foreign_authors(lines: &str, own_email: &str) -> Vec<String> {
 /// The ticket `key` of the vault (local or a GitHub mirror); `None` for an unknown key.
 fn local_ticket(ctx: &Ctx, key: &str) -> Option<Ticket> {
     let vault = aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace())?;
-    let store = TicketStore::open(&vault.root).ok()?;
+    let store = match TicketStore::open(&vault.root) {
+        Ok(store) => store,
+        Err(error) => {
+            tracing::warn!(%error, vault = %vault.root.display(), "ticket store not opened");
+            return None;
+        }
+    };
     let (ticket, _, _) = store.get(key).ok()?;
     Some(ticket)
 }
 
-/// The issue type of ticket `key`: the local ticket's, else Jira's, `Story` when unparsable.
-fn issue_type_of(ctx: &Ctx, key: &str) -> anyhow::Result<IssueType> {
-    if let Some(ticket) = local_ticket(ctx, key) {
-        return Ok(ticket.r#type);
-    }
-    let flow_ticket = flow_ticket(ctx, key);
-    if let Some(kind) = flow_ticket
-        .as_ref()
-        .and_then(|ticket| ticket.get(aidp_gateway::models::constants::flow_execution::TICKET_TYPE))
-        .and_then(Value::as_str)
-    {
-        return Ok(parse_issue_type(kind));
-    }
-    Ok(IssueType::Task)
-}
-
 fn flow_ticket(ctx: &Ctx, key: &str) -> Option<Value> {
     let vault = aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace())?;
-    let state_dir = aidp_gateway::paths::state_dir().ok()?;
-    if !aidp_state::db_path(&state_dir).is_file() {
+    let state_dir = aidp_gateway_base::paths::state_dir().ok()?;
+    if !aidp_state::paths::db_path(&state_dir).is_file() {
         return None;
     }
-    let store = aidp_gateway::flows::store::FlowStore::new(vault.root, state_dir);
+    let store = aidp_gateway_flows::flows::store::FlowStore::new(vault.root, state_dir);
     let entry = store.index_get(key)?;
     store.load_state(&entry.repo, key).map(|state| state.ticket)
+}
+
+fn ticket_context(ctx: &Ctx, key: &str) -> TicketContext {
+    TicketContext {
+        key: key.to_string(),
+        local: local_ticket(ctx, key),
+        snapshot: flow_ticket(ctx, key).unwrap_or(Value::Null),
+    }
+}
+
+/// The trimmed, non-empty string `field` of the flow's ticket snapshot.
+fn snapshot_text<'a>(ticket: &'a TicketContext, field: &str) -> Option<&'a str> {
+    ticket
+        .snapshot
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+/// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key. The
+/// issue type is the local ticket's, else the snapshot's, else a task.
+fn context_branch(ticket: &TicketContext) -> String {
+    let field = aidp_gateway_base::models::constants::flow_execution::TICKET_KEY;
+    let key = ticket
+        .snapshot
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or(&ticket.key);
+    let kind = ticket.local.as_ref().map(|local| local.r#type).or_else(|| {
+        ticket
+            .snapshot
+            .get(aidp_gateway_base::models::constants::flow_execution::TICKET_TYPE)
+            .and_then(Value::as_str)
+            .map(parse_issue_type)
+    });
+    branch_of(key, kind.unwrap_or(IssueType::Task))
 }
 
 fn git_output(ctx: &Ctx, workspace: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
@@ -470,13 +501,8 @@ fn verify_args(reference: &str) -> Vec<&str> {
 
 pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
-    let ticket_key = flow_ticket(ctx, key)
-        .as_ref()
-        .and_then(|ticket| ticket.get(aidp_gateway::models::constants::flow_execution::TICKET_KEY))
-        .and_then(Value::as_str)
-        .unwrap_or(key)
-        .to_string();
-    let branch = branch_of(&ticket_key, issue_type_of(ctx, key)?);
+    let ticket = ticket_context(ctx, key);
+    let branch = context_branch(&ticket);
     let local_ref = format!("{LOCAL_REF_PREFIX}{branch}");
     if git_succeeds(ctx, &workspace, &verify_args(&local_ref))? {
         return report_output(&FlowBranchReport {
@@ -487,9 +513,9 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
     let listed = git_stdout(
         ctx,
         &workspace,
-        &[GIT_LS_REMOTE, GIT_HEADS_FLAG, ORIGIN_REMOTE, &branch],
+        &[git::LS_REMOTE, GIT_HEADS_FLAG, ORIGIN_REMOTE, &branch],
     )?;
-    let ticket_base = base_branch_of(ctx, key);
+    let ticket_base = own_base(ticket.local.as_ref());
     if listed.trim().is_empty() {
         refresh_start_refs(ctx, &workspace, ticket_base.as_deref())?;
         match ticket_base.as_deref() {
@@ -499,11 +525,11 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
                 git_stdout(
                     ctx,
                     &workspace,
-                    &[GIT_SWITCH, GIT_CREATE_FLAG, &branch, &start],
+                    &[git::SWITCH, GIT_CREATE_FLAG, &branch, &start],
                 )?;
             }
             None => {
-                git_stdout(ctx, &workspace, &[GIT_SWITCH, GIT_CREATE_FLAG, &branch])?;
+                git_stdout(ctx, &workspace, &[git::SWITCH, GIT_CREATE_FLAG, &branch])?;
             }
         }
         return report_output(&FlowBranchReport {
@@ -511,35 +537,23 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
             created: true,
         });
     }
-    git_stdout(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE, &branch])?;
-    let has_origin_head = git_succeeds(ctx, &workspace, &verify_args(ORIGIN_HEAD_REF))?;
-    let own_base = ticket_base.map(|own| format!("{ORIGIN_REMOTE}/{own}"));
-    let base = match own_base.as_deref() {
-        Some(own) => own,
-        None if has_origin_head => ORIGIN_HEAD_REF,
-        None => ORIGIN_DEFAULT_REF,
+    git_stdout(ctx, &workspace, &[git::FETCH, ORIGIN_REMOTE, &branch])?;
+    let base_ref = match ticket_base {
+        Some(own) => format!("{ORIGIN_REMOTE}/{own}"),
+        None if git_succeeds(ctx, &workspace, &verify_args(git::ORIGIN_HEAD_REF))? => {
+            git::ORIGIN_HEAD_REF.to_string()
+        }
+        None if git_succeeds(ctx, &workspace, &verify_args(ORIGIN_DEFAULT_REF))? => {
+            ORIGIN_DEFAULT_REF.to_string()
+        }
+        None => format!(
+            "{ORIGIN_REMOTE}/{}",
+            checkout::base_branch(ctx, &workspace)?
+        ),
     };
     let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
-    let excluded_base = format!("{EXCLUDE_MARK}{base}");
-    let emails = git_stdout(
-        ctx,
-        &workspace,
-        &[
-            GIT_LOG,
-            &remote_ref,
-            &excluded_base,
-            GIT_AUTHOR_EMAIL_FORMAT,
-        ],
-    )?;
-    let own_email = git_stdout(ctx, &workspace, &[GIT_CONFIG, GIT_USER_EMAIL])?;
-    let foreign = foreign_authors(&emails, &own_email);
-    if !foreign.is_empty() {
-        return Err(typed(
-            ExitStatus::NegativeVerdict,
-            format!("{remote_ref} carries commits from {}", foreign.join(", ")),
-        ));
-    }
-    git_stdout(ctx, &workspace, &[GIT_SWITCH, &branch])?;
+    checkout::refuse_foreign_commits(ctx, &workspace, &remote_ref, &base_ref)?;
+    git_stdout(ctx, &workspace, &[git::SWITCH, &branch])?;
     report_output(&FlowBranchReport {
         branch,
         created: false,
@@ -550,12 +564,12 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
 /// fetched and is not known locally either) and the default branch (best effort).
 fn refresh_start_refs(ctx: &Ctx, workspace: &Path, own_base: Option<&str>) -> anyhow::Result<()> {
     if let Ok(default) = checkout::base_branch(ctx, workspace) {
-        let _ = git_output(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, &default]);
+        let _ = git_output(ctx, workspace, &[git::FETCH, ORIGIN_REMOTE, &default]);
     }
     let Some(own) = own_base else {
         return Ok(());
     };
-    let fetched = git_output(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, own])?;
+    let fetched = git_output(ctx, workspace, &[git::FETCH, ORIGIN_REMOTE, own])?;
     let remote_ref = format!("{ORIGIN_REMOTE}/{own}");
     if fetched.status.success() || git_succeeds(ctx, workspace, &verify_args(&remote_ref))? {
         return Ok(());
@@ -572,9 +586,15 @@ fn refresh_start_refs(ctx: &Ctx, workspace: &Path, own_base: Option<&str>) -> an
 /// The branch ticket `key` starts from and its pull request targets, when it is not the default one
 /// (a bug ticket: its parent's branch).
 pub(crate) fn base_branch_of(ctx: &Ctx, key: &str) -> Option<String> {
-    local_ticket(ctx, key)?
+    own_base(local_ticket(ctx, key).as_ref())
+}
+
+/// [`base_branch_of`] on a ticket already read.
+fn own_base(local: Option<&Ticket>) -> Option<String> {
+    local?
         .github
-        .and_then(|github| github.base_branch)
+        .as_ref()
+        .and_then(|github| github.base_branch.clone())
         .filter(|base| !base.trim().is_empty())
 }
 
@@ -616,24 +636,19 @@ fn pr_create(
         let pull = match open {
             Some(pull) => pull,
             None => {
-                let body = closing_body(ctx, key, github_body(&read_pr_body(body_file)?));
-                let title = pr_title(&ticket_heading(ctx, key)?);
-                let base = base_branch_of(ctx, key);
+                let text = github_body(&read_pr_body(body_file)?);
+                let ticket = ticket_context(ctx, key);
+                let body = closing_body(ticket.local.as_ref(), text);
+                let title = pr_title(&ticket_heading(&ticket));
+                let base = own_base(ticket.local.as_ref());
                 gh::pr_create_for_head(&title, &body, &branch, base.as_deref(), draft)
                     .map_err(|error| typed(ExitStatus::UpstreamFailure, error.to_string()))?;
                 open_pr_of(&branch)?
                     .ok_or_else(|| typed(ExitStatus::UpstreamFailure, NO_OPENED_PR_MESSAGE))?
             }
         };
-        let text = |field: &str| pull[field].as_str().unwrap_or_default().to_string();
-        let file = FlowPrFile {
-            pr_number: pull[PR_NUMBER_FIELD].as_u64().unwrap_or_default(),
-            pr_url: text(PR_URL_FIELD),
-            repository: text(PR_REPO_FIELD),
-            branch: branch.clone(),
-            commit_sha: pull[PR_HEAD_SHA_FIELD].as_str().map(str::to_string),
-        };
-        let pr_path = body_file.with_file_name(PR_FILE_NAME);
+        let file = pr_file(pull, &branch)?;
+        let pr_path = body_file.with_file_name(PR_FILE);
         std::fs::write(&pr_path, serde_json::to_string_pretty(&file)?)?;
         report_output(&FlowPrReport {
             pr: pr_path.display().to_string(),
@@ -645,10 +660,31 @@ fn pr_create(
     })
 }
 
-/// `body` ending with `Closes #<n>` when ticket `key` mirrors GitHub issue `<n>`: merging the pull
+/// The `pr.json` of `pull`; a reply without its URL or repository is an upstream failure.
+fn pr_file(pull: ResolvedPr, branch: &str) -> anyhow::Result<FlowPrFile> {
+    let filled = |value: Option<String>| value.filter(|text| !text.is_empty());
+    let (Some(pr_url), Some(repository)) = (filled(pull.url), filled(pull.repo)) else {
+        return Err(typed(
+            ExitStatus::UpstreamFailure,
+            format!(
+                "GitHub gave no URL or repository for pull request #{}",
+                pull.number
+            ),
+        ));
+    };
+    Ok(FlowPrFile {
+        pr_number: pull.number,
+        pr_url,
+        repository,
+        branch: branch.to_string(),
+        commit_sha: pull.head_sha,
+    })
+}
+
+/// `body` ending with `Closes #<n>` when the ticket mirrors GitHub issue `<n>`: merging the pull
 /// request then closes the issue.
-fn closing_body(ctx: &Ctx, key: &str, body: String) -> String {
-    match local_ticket(ctx, key).and_then(|ticket| ticket.github) {
+fn closing_body(local: Option<&Ticket>, body: String) -> String {
+    match local.and_then(|ticket| ticket.github.as_ref()) {
         Some(meta) => aidp_tickets::github_sync::with_closing_line(&body, meta.number),
         None => body,
     }
@@ -669,19 +705,8 @@ fn read_pr_body(body_file: &Path) -> anyhow::Result<String> {
 
 /// The body as GitHub shows it: no leading YAML front matter, wikilinks turned into plain text.
 pub(crate) fn github_body(markdown: &str) -> String {
-    let mut lines = markdown.split_inclusive('\n');
-    let body = match lines.next() {
-        Some(first) if first.trim_end() == FRONT_MATTER_FENCE => {
-            let mut rest = lines.clone();
-            if rest.any(|line| line.trim_end() == FRONT_MATTER_FENCE) {
-                rest.collect()
-            } else {
-                markdown.to_string()
-            }
-        }
-        _ => markdown.to_string(),
-    };
-    unlink_wikilinks(&body)
+    let body = split_frontmatter(markdown).map_or(markdown, |(_, body)| body);
+    unlink_wikilinks(body)
 }
 
 /// `[[target|label]]` becomes `label`; `[[target]]` becomes the last segment of `target`, extension dropped.
@@ -715,52 +740,54 @@ fn unlink_wikilinks(text: &str) -> String {
 }
 
 /// The open pull request whose head is `branch`; a closed or merged one does not count.
-fn open_pr_of(branch: &str) -> anyhow::Result<Option<Value>> {
+fn open_pr_of(branch: &str) -> anyhow::Result<Option<ResolvedPr>> {
     let pull = gh::pr_resolve_checked(Some(branch), None)
         .map_err(|error| typed(ExitStatus::UpstreamFailure, error.to_string()))?;
-    Ok(pull.filter(|pull| pull[PR_STATE_FIELD].as_str() == Some(OPEN_PR_STATE)))
+    Ok(pull.filter(|pull| {
+        pull.state.as_deref().is_some_and(|state| {
+            PrState::deserialize(StrDeserializer::<ValueError>::new(state))
+                .is_ok_and(|state| state == PrState::Open)
+        })
+    }))
 }
 
 /// `<type>(<KEY>): <summary>`, the type being `fix` for a bug and `feat` otherwise.
 pub(crate) fn pr_title(heading: &TicketHeading) -> String {
     format!(
-        "{}({}){TITLE_SEPARATOR}{}",
+        "{}({}): {}",
         BranchKind::from(heading.issue_type).commit_type(),
         heading.key,
         heading.summary
     )
 }
 
-/// The type, business key and summary of ticket `key`: its local note, else the flow's ticket
-/// snapshot, completed from Jira when the snapshot lacks the type or the summary.
-fn ticket_heading(ctx: &Ctx, key: &str) -> anyhow::Result<TicketHeading> {
-    if let Some(ticket) = local_ticket(ctx, key) {
-        return Ok(TicketHeading {
-            issue_type: ticket.r#type,
-            key: ticket.key,
-            summary: ticket.summary,
-        });
+/// The type, business key and summary of the ticket: its local note, else the flow's ticket snapshot.
+fn ticket_heading(ticket: &TicketContext) -> TicketHeading {
+    if let Some(local) = &ticket.local {
+        return TicketHeading {
+            issue_type: local.r#type,
+            key: local.key.clone(),
+            summary: local.summary.clone(),
+        };
     }
-    let snapshot = flow_ticket(ctx, key).unwrap_or(Value::Null);
-    let text = |field: &str| {
-        snapshot
-            .get(field)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string)
-    };
-    let ticket_key = text(aidp_gateway::models::constants::flow_execution::TICKET_KEY)
-        .unwrap_or_else(|| key.to_string());
-    let issue_type = text(aidp_gateway::models::constants::flow_execution::TICKET_TYPE);
-    let summary = text(aidp_gateway::models::constants::flow_inputs::TICKET_SUMMARY);
-    let issue_type = issue_type.unwrap_or_default();
-    let summary = summary.unwrap_or_else(|| ticket_key.clone());
-    Ok(TicketHeading {
-        issue_type: parse_issue_type(&issue_type),
-        key: ticket_key,
-        summary,
-    })
+    let key = snapshot_text(
+        ticket,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_KEY,
+    )
+    .unwrap_or(&ticket.key);
+    let issue_type = snapshot_text(
+        ticket,
+        aidp_gateway_base::models::constants::flow_execution::TICKET_TYPE,
+    );
+    let summary = snapshot_text(
+        ticket,
+        aidp_gateway_base::models::constants::flow_inputs::TICKET_SUMMARY,
+    );
+    TicketHeading {
+        issue_type: parse_issue_type(issue_type.unwrap_or_default()),
+        key: key.to_string(),
+        summary: summary.unwrap_or(key).to_string(),
+    }
 }
 
 #[cfg(test)]

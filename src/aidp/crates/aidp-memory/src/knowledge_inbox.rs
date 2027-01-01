@@ -3,16 +3,22 @@
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::{parse_knowledge, split_frontmatter};
 use crate::models::constants::knowledge_proposals::{
-    APPLIED_DIR, DATE_FORMAT, FOLDER_SEPARATOR, INBOX_KEYS, KEY_STATUS, KEY_UPDATED,
-    NOTE_EXTENSION, REJECTED_DIR, WIKILINK_CLOSE, WIKILINK_OPEN,
+    APPLIED_DIR, DATE_FORMAT, INBOX_KEYS, KEY_STATUS, KEY_UPDATED, REJECTED_DIR, WIKILINK_CLOSE,
+    WIKILINK_OPEN,
 };
-use crate::models::enums::{Domain, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope};
+use crate::models::constants::paths::{MARKDOWN_EXT, SEPARATOR};
+use crate::models::enums::open_label::OpenLabel;
+use crate::models::enums::{
+    domain::Domain, note_status::NoteStatus, proposal_action::ProposalAction,
+    proposal_outcome::ProposalOutcome, proposal_scope::ProposalScope,
+};
 use crate::models::inbox_decision::InboxDecision;
 use crate::models::inbox_entry::InboxEntry;
 use crate::models::inbox_frontmatter::InboxFrontmatter;
 use crate::note_paths::{ensure_note_target, knowledge_rel_path, note_rel_path, vault_relative};
 use crate::note_text::{body_of, remove_fields, set_field, without_evidence};
 use crate::note_vault::NoteVault;
+use aidp_util::paths::{file_stem_string, to_forward_slashes};
 use std::path::{Path, PathBuf};
 
 const QUOTE: char = '"';
@@ -40,8 +46,15 @@ impl KnowledgeInbox {
     /// The notes waiting for review, by file name.
     pub fn list(&self) -> Result<Vec<InboxEntry>> {
         let dir = self.vault.inbox_dir();
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            return Ok(Vec::new());
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(cause) => {
+                return Err(MemoryError::Unreadable {
+                    context: format!("cannot read {}", dir.display()),
+                    cause,
+                })
+            }
         };
         let mut files: Vec<PathBuf> = entries
             .flatten()
@@ -57,16 +70,22 @@ impl KnowledgeInbox {
 
     fn entry_of(&self, path: &Path) -> Result<InboxEntry> {
         let content = std::fs::read_to_string(path)?;
-        let stem = stem_of(path);
-        let front = front_of(&content);
+        let stem = file_stem_string(path);
+        let front = front_of(&content).unwrap_or_else(|error| {
+            tracing::warn!(path = %path.display(), %error, "inbox note listed without its frontmatter");
+            InboxFrontmatter::default()
+        });
+        let domain = front.domain.clone().unwrap_or_default();
+        let action = match &front.action {
+            Some(raw) => ProposalAction::from_label(raw)
+                .map_or_else(|| OpenLabel::Other(raw.clone()), OpenLabel::Known),
+            None => OpenLabel::Known(ProposalAction::Add),
+        };
         Ok(InboxEntry {
             path: vault_relative(&self.vault.root, path),
             title: parse_knowledge(&content, &stem).title,
-            domain: front.domain.clone().unwrap_or_default(),
-            action: front
-                .action
-                .clone()
-                .unwrap_or_else(|| ProposalAction::Add.to_string()),
+            domain: Domain::from_label(&domain).map_or(OpenLabel::Other(domain), OpenLabel::Known),
+            action,
             target: front.target.as_deref().map(unlink),
             candidate_of: front.candidate_of.as_deref().map(unlink),
             source: front.source,
@@ -77,7 +96,7 @@ impl KnowledgeInbox {
     pub fn approve(&self, name: &str) -> Result<InboxDecision> {
         let file = self.resolve(name)?;
         let content = std::fs::read_to_string(&file)?;
-        let front = front_of(&content);
+        let front = front_of(&content)?;
         let action = front
             .action
             .as_deref()
@@ -106,7 +125,7 @@ impl KnowledgeInbox {
             .map(ProposalScope::parse)
             .transpose()?
             .unwrap_or(ProposalScope::Project);
-        let destination = note_rel_path(scope, &self.vault.repo, domain, &stem_of(file));
+        let destination = note_rel_path(scope, &self.vault.repo, domain, &file_stem_string(file));
         if self.vault.exists(&destination) {
             return Err(MemoryError::Conflict(format!(
                 "a note already exists at {destination}"
@@ -156,7 +175,7 @@ impl KnowledgeInbox {
                 MemoryError::Invalid("an inbox update needs a target".to_string())
             })?))?;
         ensure_note_target(&target, &self.vault.repo)?;
-        let title = parse_knowledge(content, &stem_of(file)).title;
+        let title = parse_knowledge(content, &file_stem_string(file)).title;
         let source = front.source.clone().unwrap_or_default();
         let entry = format!("{} {source} (approved)", self.vault.today);
         let body = without_evidence(&body_of(content));
@@ -183,15 +202,15 @@ impl KnowledgeInbox {
     }
 
     fn resolve(&self, name: &str) -> Result<PathBuf> {
-        let unified = name.replace('\\', &FOLDER_SEPARATOR.to_string());
-        let file_name = unified.rsplit(FOLDER_SEPARATOR).next().unwrap_or_default();
+        let unified = to_forward_slashes(name);
+        let file_name = unified.rsplit(SEPARATOR).next().unwrap_or_default();
         if file_name.is_empty() || file_name == ".." {
             return Err(MemoryError::Invalid(format!("invalid inbox note `{name}`")));
         }
-        let with_extension = if file_name.ends_with(&format!(".{NOTE_EXTENSION}")) {
+        let with_extension = if file_name.ends_with(&format!(".{MARKDOWN_EXT}")) {
             file_name.to_string()
         } else {
-            format!("{file_name}.{NOTE_EXTENSION}")
+            format!("{file_name}.{MARKDOWN_EXT}")
         };
         let path = self.vault.inbox_dir().join(with_extension);
         if !path.is_file() {
@@ -207,19 +226,20 @@ fn is_note(path: &Path) -> bool {
     path.is_file()
         && path
             .extension()
-            .is_some_and(|extension| extension == NOTE_EXTENSION)
+            .is_some_and(|extension| extension == MARKDOWN_EXT)
 }
 
-fn stem_of(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_default()
-}
-
-fn front_of(content: &str) -> InboxFrontmatter {
-    split_frontmatter(content)
-        .and_then(|(yaml, _)| serde_yaml::from_str(&yaml).ok())
-        .unwrap_or_default()
+/// The frontmatter of an inbox note; a note without one reads as empty.
+fn front_of(content: &str) -> Result<InboxFrontmatter> {
+    match split_frontmatter(content) {
+        Some((yaml, _)) if !yaml.trim().is_empty() => {
+            serde_yaml::from_str(&yaml).map_err(|error| MemoryError::Malformed {
+                context: "invalid inbox note frontmatter".to_string(),
+                cause: Box::new(error),
+            })
+        }
+        _ => Ok(InboxFrontmatter::default()),
+    }
 }
 
 /// `[[Knowledge/a/b]]` becomes `Knowledge/a/b.md`; other values are returned trimmed.
@@ -229,8 +249,8 @@ fn unlink(value: &str) -> String {
         .strip_prefix(WIKILINK_OPEN)
         .and_then(|rest| rest.strip_suffix(WIKILINK_CLOSE))
     {
-        Some(stem) if !stem.ends_with(&format!(".{NOTE_EXTENSION}")) => {
-            format!("{stem}.{NOTE_EXTENSION}")
+        Some(stem) if !stem.ends_with(&format!(".{MARKDOWN_EXT}")) => {
+            format!("{stem}.{MARKDOWN_EXT}")
         }
         Some(stem) => stem.to_string(),
         None => trimmed.to_string(),

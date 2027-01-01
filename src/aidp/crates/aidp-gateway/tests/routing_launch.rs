@@ -4,20 +4,23 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use aidp_agents::ProvidersConfig;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::routing::{cooldowns_file, decisions_file, load_cooldowns};
-use aidp_gateway::sessions::{
-    Launch, RateLimitInfo, RateLimitWindow, SessionManager, SessionRecord, StartRequest,
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{
+    launch::Launch, rate_limit_info::RateLimitInfo, session_record::SessionRecord,
+    start_request::StartRequest,
 };
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::routing::{cooldowns_file, decisions_file, load_cooldowns};
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::wait::{holds_within, wait_for};
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 use serde_json::Value;
-
-use crate::common_scripted::scripted_runner::ScriptedRunner;
 
 const CONFIG: &str = include_str!("fixtures/routing/config.json");
 const GEMINI_COMPLETED: &str =
@@ -83,7 +86,7 @@ fn load_manager(
 }
 
 fn stack(tag: &str, stdout: &str, before_load: impl FnOnce(&Path)) -> Stack {
-    stack_with(tag, ScriptedRunner::new(stdout), before_load)
+    stack_with(tag, ScriptedRunner::spawn_only(stdout), before_load)
 }
 
 fn stack_with(tag: &str, runner: ScriptedRunner, before_load: impl FnOnce(&Path)) -> Stack {
@@ -134,38 +137,29 @@ fn run_to_end(manager: &Arc<SessionManager>, project_id: &str, provider: &str) -
     let Launch::Started(record) = manager.start(request(project_id, provider)).unwrap() else {
         panic!("session must start");
     };
-    let deadline = Instant::now() + WAIT;
-    loop {
+    wait_for("the end", WAIT, || {
         let session = manager.get(&record.id).expect("session is stored");
-        if session.status != SessionStatus::Running && session.ended_at.is_some() {
-            return session;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for the end");
-        std::thread::sleep(POLL);
-    }
+        (session.status != SessionStatus::Running && session.ended_at.is_some()).then_some(session)
+    })
 }
 
 fn wait_for_lines(state_directory: &Path, count: usize) -> Vec<Value> {
-    let deadline = Instant::now() + WAIT;
-    loop {
+    let mut lines: Vec<Value> = Vec::new();
+    let complete = holds_within(WAIT, || {
         let text = std::fs::read_to_string(decisions_file(state_directory)).unwrap_or_default();
-        let lines: Vec<Value> = text
+        lines = text
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        if lines.len() >= count {
-            return lines;
-        }
-        assert!(Instant::now() < deadline, "decision log has {lines:?}");
-        std::thread::sleep(POLL);
-    }
+        lines.len() >= count
+    });
+    assert!(complete, "decision log has {lines:?}");
+    lines
 }
 
 fn programs(runner: &ScriptedRunner) -> Vec<String> {
     runner
-        .specs
-        .lock()
-        .unwrap()
+        .specs()
         .iter()
         .map(|spec| {
             let name = Path::new(&spec.program).file_name().unwrap();
@@ -242,7 +236,7 @@ fn an_exhausted_subscription_window_skips_claude_but_not_an_alias() {
             seven_day: None,
             observed_at: now_ms(),
         };
-        aidp_gateway::usage::append_rate_limit(state_directory, &info);
+        aidp_gateway_sessions::usage::append_rate_limit(state_directory, &info);
     });
     let mut asked = request(&stack.project_id, AUTO);
     asked.template_id = None;
@@ -455,7 +449,10 @@ fn claude_chosen(tag: &str, runner: ScriptedRunner) -> Stack {
 #[test]
 fn assistant_text_about_rate_limits_with_an_unrelated_failure_starts_no_cooldown() {
     let stdout = format!("{CLAUDE_ASSISTANT_ABOUT_LIMITS}{CLAUDE_UNRELATED_FAILURE}");
-    let stack = claude_chosen("routing_assistant_text", ScriptedRunner::new(&stdout));
+    let stack = claude_chosen(
+        "routing_assistant_text",
+        ScriptedRunner::spawn_only(&stdout),
+    );
     let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
     assert_eq!(session.provider.as_deref(), Some(CLAUDE));
     assert_eq!(session.status, SessionStatus::Failed);
@@ -470,7 +467,10 @@ fn assistant_text_about_rate_limits_with_an_unrelated_failure_starts_no_cooldown
 #[test]
 fn a_failed_turn_with_a_precise_provider_error_starts_a_cooldown() {
     let stdout = format!("{CLAUDE_ASSISTANT_ABOUT_LIMITS}{CLAUDE_PROVIDER_QUOTA}");
-    let stack = claude_chosen("routing_provider_error", ScriptedRunner::new(&stdout));
+    let stack = claude_chosen(
+        "routing_provider_error",
+        ScriptedRunner::spawn_only(&stdout),
+    );
     let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
     assert_eq!(session.provider.as_deref(), Some(CLAUDE));
     assert!(load_cooldowns(&stack.state_directory, now_ms()).contains_key(CLAUDE));
@@ -484,7 +484,7 @@ fn a_failed_turn_with_a_precise_provider_error_starts_a_cooldown() {
 fn a_non_zero_exit_without_a_failed_turn_starts_no_cooldown() {
     let stack = claude_chosen(
         "routing_exit_only",
-        ScriptedRunner::new(CLAUDE_ASSISTANT_ABOUT_LIMITS).failing(1),
+        ScriptedRunner::spawn_only(CLAUDE_ASSISTANT_ABOUT_LIMITS).exiting(1),
     );
     let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
     assert_eq!(session.provider.as_deref(), Some(CLAUDE));
@@ -519,7 +519,7 @@ fn a_providers_config_the_daemon_cannot_read_refuses_auto_and_alias_launches_lou
         &state_directory,
         Arc::new(Bus::new()),
         projects,
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::fake_git::FakeGit::new()),
     )
     .unwrap();
     assert!(manager.providers_error().unwrap().contains("unknown_key"));

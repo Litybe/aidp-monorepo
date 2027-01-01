@@ -1,5 +1,6 @@
 //! The `aidp unity` subcommand tree.
 
+use crate::args::common::{PatchArgs, ProjectDir};
 use aidp_unity::models::constants::cli_values::{MODE_BATCH, PLATFORM_ALL};
 use aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS;
 use aidp_unity::models::constants::report::{DEFAULT_MAX_FLAKY_RERUNS, DEFAULT_TIMEOUT_SECONDS};
@@ -18,9 +19,8 @@ pub enum UnityOp {
         /// `EditMode`, `PlayMode` or `all`.
         #[arg(long, value_parser = clap::value_parser!(TestPlatform), default_value = PLATFORM_ALL)]
         platform: TestPlatform,
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Unity executable (batch mode); the installed editor when omitted.
         #[arg(long, value_name = "PATH")]
         editor: Option<PathBuf>,
@@ -42,9 +42,8 @@ pub enum UnityOp {
     },
     /// Make the editor ready: sync the branch, open the editor when closed, refresh the compile. Prints the JSON report; exit 1 when blocked.
     Ready {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Branch the checkout must sit on, fast-forwarded to `origin/<branch>`.
         #[arg(long, value_name = "REF")]
         branch: Option<String>,
@@ -60,150 +59,113 @@ pub enum UnityOp {
     },
     /// Static health report of the project's `Assets/`: missing scripts, broken GUIDs, import settings, unused assets. Prints JSON.
     Health {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// GUID dependencies of one asset: what it references and what references it. Prints JSON.
     Deps {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Asset path relative to the project, for example `Assets/Art/hero.png`.
         #[arg(long, value_name = "ASSET")]
         path: String,
     },
     /// Sprites and textures with their import settings and normal map link. Prints JSON.
     Sprites {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// Audio clips with their import settings, references and warnings. Prints JSON.
     Audio {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// Prefabs with counts, variant and missing script flags. Prints JSON.
     Prefabs {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// One prefab: hierarchy, components, overrides and 2D gizmos. Prints JSON.
     Prefab {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Prefab path under the project, for example Assets/Prefab/Player.prefab.
         #[arg(long, value_name = "ASSET")]
         path: String,
     },
     /// Edit prefab fields as a surgical text patch. Prints JSON with the diff.
+    #[command(mut_arg("property", |arg| arg.help("Field, for example m_Name or m_LocalPosition.x")))]
     PrefabPatch {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Prefab path under the project.
         #[arg(long, value_name = "ASSET")]
         path: String,
-        /// fileID of the block to edit (with --property and --value).
-        #[arg(long, value_name = "ID", requires_all = ["property", "value"])]
-        file_id: Option<String>,
-        /// Field, for example m_Name or m_LocalPosition.x.
-        #[arg(long, value_name = "FIELD")]
-        property: Option<String>,
-        /// New value.
-        #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
-        value: Option<String>,
-        /// JSON array of {file_id, property_path, value}, instead of the three flags above.
-        #[arg(long, value_name = "JSON", conflicts_with = "file_id")]
-        patches_json: Option<String>,
-        /// Print the diff without writing the file.
-        #[arg(long)]
-        dry_run: bool,
+        #[command(flatten)]
+        patch: PatchArgs,
     },
     /// Animation clips with frame, event and collider curve counts. Prints JSON.
     Anims {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// One animation clip: frames resolved to sprite rects, events, collider curves. Prints JSON.
     Anim {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Clip path under the project, for example Assets/Animations/Run.anim.
         #[arg(long, value_name = "ASSET")]
         path: String,
     },
     /// Animator controllers with state, parameter, orphan and missing motion counts. Prints JSON.
     Animators {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// One animator controller: parameters, layers, states, transitions, issues. Prints JSON.
     Animator {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Controller path under the project, for example Assets/Animations/Player.controller.
         #[arg(long, value_name = "ASSET")]
         path: String,
     },
     /// ScriptableObject types (`.asset` MonoBehaviours grouped by script) with counts and anomalies. Prints JSON.
     Scriptables {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// The data table of one ScriptableObject type: columns, rows, anomalies. Prints JSON.
     ScriptableTable {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Script GUID or script name (case-insensitive).
         #[arg(long, value_name = "GUID_OR_NAME")]
         script: String,
     },
     /// Edit `.asset` fields as a surgical text patch. Prints JSON with the diff.
+    #[command(
+        mut_arg("file_id", |arg| arg.help("fileID of the MonoBehaviour block (with --property and --value)")),
+        mut_arg("property", |arg| arg.help("Field name, for example reward"))
+    )]
     ScriptablePatch {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Asset path under the project, for example Assets/Data/Quest.asset.
         #[arg(long, value_name = "ASSET")]
         path: String,
-        /// fileID of the MonoBehaviour block (with --property and --value).
-        #[arg(long, value_name = "ID", requires_all = ["property", "value"])]
-        file_id: Option<String>,
-        /// Field name, for example reward.
-        #[arg(long, value_name = "FIELD")]
-        property: Option<String>,
-        /// New value.
-        #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
-        value: Option<String>,
-        /// JSON array of {file_id, property_path, value}, instead of the three flags above.
-        #[arg(long, value_name = "JSON", conflicts_with = "file_id")]
-        patches_json: Option<String>,
-        /// Print the diff without writing the file.
-        #[arg(long)]
-        dry_run: bool,
+        #[command(flatten)]
+        patch: PatchArgs,
     },
     /// Sorting layers, `.unity` scenes (renderers, Light2D, missing scripts) and `.ldtk` maps. Prints JSON.
     Scenes {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// Palette and pixel-art guard: partial alpha pixels, off-palette pixels, dominant colors. Prints JSON.
     Palette {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Canonical colors, `#rrggbb` separated by commas.
         #[arg(long, value_name = "COLORS", allow_hyphen_values = true)]
         palette: Option<String>,
@@ -216,15 +178,13 @@ pub enum UnityOp {
     },
     /// Asset footprint of `Assets/`, build scenes, Unity version and `LastBuild.buildreport` status. Prints JSON.
     Build {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
     },
     /// Sync the Editor checkout on a ref: discard the Editor noise, check out and pull, refresh the open editor. Prints the JSON report; exit 1 when not passed.
     Sync {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Branch, tag or commit to put the checkout on.
         #[arg(long = "ref", value_name = "REF")]
         target_ref: String,
@@ -237,9 +197,8 @@ pub enum UnityOp {
     },
     /// Give the Editor checkout back to the base branch, same cleanup as `sync`. Prints the JSON report; exit 1 when not passed.
     Restore {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Base branch to return to.
         #[arg(long, value_name = "BRANCH", default_value = DEFAULT_BASE_BRANCH)]
         base: String,
@@ -258,18 +217,16 @@ pub enum UnityOp {
 pub enum UnityCowOp {
     /// Check copy-on-write readiness, editor lock state and golden cache metadata.
     Doctor {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Override the cache root directory instead of `<git-common-dir>`.
         #[arg(long = "cache-root", value_name = "PATH")]
         cache_root: Option<PathBuf>,
     },
     /// Seed the shared golden `Library/` cache from a Unity project.
     Seed {
-        /// Unity project root.
-        #[arg(long, value_name = "PATH")]
-        project: PathBuf,
+        #[command(flatten)]
+        project: ProjectDir,
         /// Override the cache root directory instead of `<git-common-dir>`.
         #[arg(long = "cache-root", value_name = "PATH")]
         cache_root: Option<PathBuf>,

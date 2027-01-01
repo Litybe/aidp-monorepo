@@ -87,7 +87,7 @@ fn several_origins_are_listed_together() {
 /// record only reads its own worktree, because a shared checkout has moved on.
 #[test]
 fn rows_carry_the_branch_of_the_session() {
-    let workspace = aidp_testkit::TempWorkspace::new("unified-branch");
+    let workspace = aidp_testkit::temp_workspace::TempWorkspace::new("unified-branch");
     let checkout = workspace.child("checkout");
     let worktree = workspace.child("worktree");
     let admin = checkout.join(".git/worktrees/one");
@@ -103,7 +103,7 @@ fn rows_carry_the_branch_of_the_session() {
     let branch = |cwd: &Path, live: bool, recorded: Option<&str>| {
         let mut row = record("d1", "run", None, cwd.to_str().unwrap(), "2026-01-03");
         if live {
-            row.status = crate::models::enums::SessionStatus::Running;
+            row.status = aidp_gateway_base::models::enums::session_status::SessionStatus::Running;
         }
         row.workspace =
             serde_json::from_value(json!({ "kind": "path", "path": cwd, "branch": recorded }))
@@ -142,7 +142,7 @@ fn ended_chats_follow_the_archives_of_their_cli() {
     let mut pinned = chat("pinned", old);
     pinned.pinned = true;
     let mut live = chat("live", old);
-    live.status = crate::models::enums::SessionStatus::Idle;
+    live.status = aidp_gateway_base::models::enums::session_status::SessionStatus::Idle;
     let mut records = vec![
         chat("archived", recent),
         chat("kept", old),

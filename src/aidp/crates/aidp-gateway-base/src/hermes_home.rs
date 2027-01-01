@@ -1,6 +1,12 @@
 //! Locates files and folders inside the Hermes home directory across supported layouts.
 
 use crate::models::constants::hermes_home::*;
+use aidp_util::env::HERMES_HOME_ENV;
+use aidp_util::env::HOME_ENV;
+use aidp_util::env::LOCAL_APP_DATA_ENV;
+use aidp_util::env::USER_PROFILE_ENV;
+use aidp_util::names::HERMES_APP_DIR as HERMES_DIR;
+use aidp_util::paths::HERMES_HOME_DIR;
 use std::path::{Path, PathBuf};
 
 /// First existing `relative` file or folder in `explicit`, `local_app_data/hermes`, or `home/.hermes`.

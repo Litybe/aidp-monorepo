@@ -35,3 +35,16 @@ fn file_layer_creates_log_directory() {
     assert!(built.is_ok());
     assert!(dir.path().join(LOG_DIR_NAME).is_dir());
 }
+
+#[test]
+fn loggable_path_masks_the_local_view_token() {
+    assert_eq!(
+        loggable_path("/api/local-view/s3cret/img/a.svg?token=t"),
+        "/api/local-view/***/img/a.svg"
+    );
+    assert_eq!(
+        loggable_path("/api/local-view/s3cret"),
+        "/api/local-view/***"
+    );
+    assert_eq!(loggable_path("/api/local-view"), "/api/local-view");
+}

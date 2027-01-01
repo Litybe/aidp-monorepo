@@ -3,16 +3,19 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aidp_agents::ProvidersConfig;
-use aidp_gateway::bus::Bus;
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::{Launch, SessionManager, SessionRecord, StartRequest};
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
-
-use crate::common_scripted::scripted_runner::ScriptedRunner;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{
+    launch::Launch, session_record::SessionRecord, start_request::StartRequest,
+};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::wait::wait_for;
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 
 const PROVIDERS: &str = include_str!("fixtures/provider_alias/providers.json");
 const CLAUDE_COMPLETED: &str = include_str!("fixtures/claude_session.jsonl");
@@ -47,7 +50,6 @@ const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
 const VAULT_DISABLED: &str = "off";
 const HOME_ENVS: [&str; 2] = ["HOME", "USERPROFILE"];
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
 
 struct Stack {
     manager: Arc<SessionManager>,
@@ -79,7 +81,7 @@ fn stack(tag: &str, source: Option<&str>) -> Stack {
     ]);
     let projects = Arc::new(Projects::load(&state_directory));
     let project = projects.add(project_directory.to_str().unwrap());
-    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let runner = Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED));
     let bus = Arc::new(Bus::new());
     let config: ProvidersConfig =
         ProvidersConfig::from_config_json(&serde_json::json!({ "providers": serde_json::from_str::<serde_json::Value>(PROVIDERS).unwrap() })).unwrap();
@@ -116,18 +118,10 @@ fn run_to_done(stack: &Stack, provider: &str) -> SessionRecord {
     else {
         panic!("session must start");
     };
-    let deadline = Instant::now() + WAIT;
-    loop {
+    wait_for("completion", WAIT, || {
         let current = stack.manager.get(&record.id).unwrap();
-        if current.status == SessionStatus::Done {
-            return current;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for completion"
-        );
-        std::thread::sleep(POLL);
-    }
+        (current.status == SessionStatus::Done).then_some(current)
+    })
 }
 
 fn files_under(root: &Path, found: &mut Vec<std::path::PathBuf>) {
@@ -147,7 +141,7 @@ fn alias_launches_with_its_environment_model_and_credentials() {
     let stack = stack("provider_alias_launch", Some(SECRET));
     let record = run_to_done(&stack, ALIAS_PROVIDER);
     assert_eq!(record.provider.as_deref(), Some(ALIAS_PROVIDER));
-    let processes = stack.runner.specs.lock().unwrap();
+    let processes = stack.runner.specs();
     assert_eq!(processes.len(), 1);
     let launched = &processes[0];
     assert_eq!(
@@ -177,7 +171,7 @@ fn alias_launches_with_its_environment_model_and_credentials() {
 fn literal_env_credential_reaches_the_child() {
     let stack = stack("provider_alias_literal", None);
     run_to_done(&stack, LITERAL_PROVIDER);
-    let processes = stack.runner.specs.lock().unwrap();
+    let processes = stack.runner.specs();
     assert_eq!(
         processes[0].envs.get(TOKEN_KEY).map(String::as_str),
         Some(LITERAL_SECRET)
@@ -191,7 +185,7 @@ fn literal_env_credential_reaches_the_child() {
 fn alias_without_an_endpoint_behaves_as_the_builtin() {
     let stack = stack("provider_alias_models_only", None);
     run_to_done(&stack, MODELS_ONLY_PROVIDER);
-    let processes = stack.runner.specs.lock().unwrap();
+    let processes = stack.runner.specs();
     assert_eq!(
         processes[0].env_remove,
         vec![API_KEY_KEY.to_string(), TOKEN_KEY.to_string()]
@@ -210,7 +204,7 @@ fn builtin_claude_keeps_the_login() {
     let stack = stack("provider_alias_builtin", Some(SECRET));
     let record = run_to_done(&stack, BUILTIN_PROVIDER);
     assert_eq!(record.provider.as_deref(), Some(BUILTIN_PROVIDER));
-    let processes = stack.runner.specs.lock().unwrap();
+    let processes = stack.runner.specs();
     assert!(!processes[0].envs.contains_key(BASE_URL_KEY));
     assert!(!processes[0].envs.contains_key(TOKEN_KEY));
     assert_eq!(
@@ -230,7 +224,7 @@ fn missing_env_from_source_refuses_the_launch() {
         .expect("a missing source must refuse the launch");
     let message = error.to_string();
     assert!(message.contains(SOURCE_KEY), "{message}");
-    assert!(stack.runner.specs.lock().unwrap().is_empty());
+    assert!(stack.runner.specs().is_empty());
 }
 
 /// An entry with no runner is still refused at launch.
@@ -243,7 +237,7 @@ fn entry_without_a_runner_is_refused_at_launch() {
         .err()
         .expect("an unimplemented provider must be refused");
     assert!(error.to_string().contains(UNIMPLEMENTED_PROVIDER));
-    assert!(stack.runner.specs.lock().unwrap().is_empty());
+    assert!(stack.runner.specs().is_empty());
 }
 
 /// The secret is in no file of the state directory (record, stored request, journal, events) and no bus event.

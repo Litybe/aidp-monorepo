@@ -1,13 +1,13 @@
 //! The GitHub verbs of `aidp ticket`: `sync`, `label` and `comment`. Reads and writes go through
 //! the `gh` CLI ([`GhIssuePort`]); the ticket logic lives in `aidp_tickets::github_sync`.
 
-use super::CommandOutput;
+use crate::args_io::read_arg_or_stdin;
+use crate::models::command_output::CommandOutput;
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::TicketStore;
 
-const STDIN_MARKER: &str = "-";
 const NO_BODY: &str = "`aidp ticket comment` needs --body-file or --body";
 const NO_REPOS: &str =
     "no GitHub repository configured: set `github.repos` in the state directory's config.yaml or pass --repo";
@@ -80,8 +80,7 @@ pub fn comment_with(
     cost_footer: bool,
 ) -> anyhow::Result<CommandOutput> {
     let mut text = match (body_file, body) {
-        (Some(STDIN_MARKER), _) => crate::read_stdin_to_string()?,
-        (Some(path), _) => std::fs::read_to_string(path)?,
+        (Some(path), _) => read_arg_or_stdin(path)?,
         (None, Some(text)) => text.to_string(),
         (None, None) => anyhow::bail!(NO_BODY),
     };

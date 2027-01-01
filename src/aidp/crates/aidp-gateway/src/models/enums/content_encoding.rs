@@ -1,4 +1,6 @@
-use crate::models::constants::static_ui::{BROTLI_SUFFIX, BROTLI_TOKEN, GZIP_SUFFIX, GZIP_TOKEN};
+use aidp_gateway_base::models::constants::static_ui::{
+    BROTLI_SUFFIX, BROTLI_TOKEN, GZIP_SUFFIX, GZIP_TOKEN,
+};
 
 /// A precompressed variant of a UI file, written next to it by the build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

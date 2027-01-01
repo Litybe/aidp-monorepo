@@ -3,16 +3,15 @@
 use super::cost::attach_cost;
 use super::db::update_state;
 use super::fold::{fold_workflow_result, plan_accounting_anomalies};
-use super::RunState;
-use crate::clock::SystemClock;
-use crate::cost::PriceTable;
+use super::system_ports::SystemPorts;
 use crate::git::GitCli;
-use crate::id::SystemIdGen;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::RunPorts;
+use crate::models::run_state::RunState;
 use crate::pipeline;
 use crate::plan::TaskStatus;
-use crate::usage_reader::{NoUsage, UsageReader};
+use crate::{models::no_usage::NoUsage, usage_reader::UsageReader};
+use anyhow::Context;
 
 /// Adds the plan schedules resolved by `aidp workflow emit` to `state`, keeping the task
 /// outcomes already recorded; nothing is persisted.
@@ -66,19 +65,25 @@ pub fn reconcile_reading(
     result: &serde_json::Value,
     usage: &dyn UsageReader,
 ) -> anyhow::Result<Vec<String>> {
-    let clock = SystemClock;
-    let ids = SystemIdGen;
-    let git = GitCli;
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = RunPorts {
-        clock: &clock,
-        ids: &ids,
-        git: &git,
-        prices: &prices,
-        usage,
-        runner: &*crate::host_runner::current(),
-    };
+    let system = SystemPorts::default();
+    let runner = crate::host_runner::current();
+    let ports = system.ports(&GitCli, usage, &*runner);
     reconcile_with(state, result, &ports)
+}
+
+/// The run's pipeline, `None` when its file is gone; one that is there but does not load is an
+/// error, since folding without it would mark finished loops skipped.
+fn run_pipeline(state: &RunState) -> anyhow::Result<Option<crate::models::pipeline::Pipeline>> {
+    match pipeline::load(&state.pipeline_path) {
+        Ok(pipe) => Ok(Some(pipe)),
+        Err(_) if matches!(state.pipeline_path.try_exists(), Ok(false)) => Ok(None),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "cannot reconcile without the run's pipeline {}",
+                state.pipeline_path.display()
+            )
+        }),
+    }
 }
 
 /// [`reconcile`] with its clock/git/pricing ports injected — see [`RunPorts`]. The slow work (disk,
@@ -90,7 +95,7 @@ pub fn reconcile_with(
     ports: &RunPorts,
 ) -> anyhow::Result<Vec<String>> {
     let finished = WorkflowStatus::from_result(result) == Some(WorkflowStatus::Done);
-    let pipe = pipeline::load(&original.pipeline_path).ok();
+    let pipe = run_pipeline(original)?;
 
     let loop_containers: Vec<String> = pipe
         .as_ref()
@@ -116,9 +121,14 @@ pub fn reconcile_with(
             .collect();
     }
 
+    let mut unverifiable = Vec::new();
     if let Some(base_sha) = &state.base_sha {
-        let paths = ports.git.changed(&state.workspace_root, base_sha);
-        state.vault_leaks = crate::vault_leak::detect(&paths, state.vault_root.is_some());
+        match ports.git.changed(&state.workspace_root, base_sha) {
+            Ok(paths) => {
+                state.vault_leaks = crate::vault_leak::detect(&paths, state.vault_root.is_some());
+            }
+            Err(error) => unverifiable.push(format!("vault leaks not verifiable: {error}")),
+        }
     }
 
     if finished {
@@ -138,8 +148,9 @@ pub fn reconcile_with(
             .map(|p| p.settings.verify_scope)
             .unwrap_or(true);
         if verify_scope {
-            if let Ok(violations) = crate::scope::verify_run_with(state, ports.git) {
-                state.scope_violations = violations;
+            match crate::scope::verify_run_with(state, ports.git) {
+                Ok(violations) => state.scope_violations = violations,
+                Err(error) => unverifiable.push(format!("scope not verifiable: {error}")),
             }
         }
     }
@@ -170,5 +181,7 @@ pub fn reconcile_with(
     if finished {
         crate::obsidian::refresh_knowledge_of_run(original);
     }
-    Ok(plan_accounting_anomalies(original))
+    let mut anomalies = plan_accounting_anomalies(original);
+    anomalies.extend(unverifiable);
+    Ok(anomalies)
 }

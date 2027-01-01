@@ -1,20 +1,23 @@
 //! The MCP servers an agent session gets: `aidp mcp hub` bound to it, or its active servers direct.
 
 use crate::mcp_hub_store::{server_denied, server_restricted};
-use crate::models::constants::flow_execution::{AIDP_BIN_ENV, GATEWAY_URL_ENV, UI_TOKEN_ENV};
 use crate::models::constants::mcp_hub::*;
 use crate::models::mcp_session_choice::McpSessionChoice;
-use crate::rag_mcp::variable;
-use crate::sessions::StartRequest;
-use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport, PermissionMode};
+use crate::rag_mcp::aidp_stdio_server;
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
+use aidp_agents::{
+    models::{enums::permission_mode::PermissionMode, mcp_configuration::McpConfiguration},
+    McpServerConfig,
+};
+use aidp_gateway_base::models::start_request::StartRequest;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// False when the launch turns MCP off or imposes its own servers.
 pub(crate) fn wanted(request: &StartRequest) -> bool {
-    request.mcp_config_id.is_none()
-        && request.mcp_servers.is_none()
-        && request.strict_mcp_config != Some(true)
+    request.limits.mcp_config_id.is_none()
+        && request.limits.mcp_servers.is_none()
+        && request.limits.strict_mcp_config != Some(true)
 }
 
 /// The hub tools an unattended session runs without asking; a plan-mode one only searches.
@@ -88,29 +91,10 @@ pub(crate) fn configuration(
     session: &str,
     cwd: &Path,
 ) -> Option<McpConfiguration> {
-    let binary = variable(environment, AIDP_BIN_ENV)?;
     let mut args: Vec<String> = SUBCOMMAND_ARGS.iter().map(|arg| arg.to_string()).collect();
     args.extend([SESSION_FLAG.to_string(), session.to_string()]);
     args.extend([CWD_FLAG.to_string(), cwd.to_string_lossy().into_owned()]);
-    if let Some(url) = variable(environment, GATEWAY_URL_ENV) {
-        args.extend([DAEMON_URL_FLAG.to_string(), url.to_string()]);
-    }
-    let env: BTreeMap<String, String> = variable(environment, UI_TOKEN_ENV)
-        .map(|token| (UI_TOKEN_ENV.to_string(), token.to_string()))
-        .into_iter()
-        .collect();
-    Some(McpConfiguration {
-        servers: vec![McpServerConfig {
-            name: SERVER_NAME.to_string(),
-            transport: McpTransport::Stdio,
-            url: None,
-            headers: BTreeMap::new(),
-            command: Some(binary.to_string()),
-            args,
-            env,
-        }],
-        environment: BTreeMap::new(),
-    })
+    aidp_stdio_server(SERVER_NAME, args, environment)
 }
 
 #[cfg(test)]

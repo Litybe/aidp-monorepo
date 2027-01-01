@@ -1,21 +1,32 @@
 //! MCP servers, skills and commands of the coding agents of this machine, read from their files.
 //! Nothing is started, and no `env`, `headers` or secret value leaves this module.
 
+use crate::mcp_entry;
 use crate::models::agent_command::AgentCommand;
 use crate::models::agent_mcp_server::AgentMcpServer;
 use crate::models::agent_mcp_status::AgentMcpStatus;
 use crate::models::agent_skill::AgentSkill;
 use crate::models::agent_tools::AgentTools;
 use crate::models::constants::agent_tools::*;
-use crate::models::constants::hermes_home::HERMES_DIR;
-use crate::models::constants::mcp_servers::{
-    KEY_ARGS, KEY_COMMAND, KEY_DISABLED, KEY_ENV, KEY_TYPE, KEY_URL,
-};
+use crate::models::constants::mcp_servers::KEY_DISABLED;
+use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::agent_kind::AgentKind;
 use crate::models::enums::agent_mcp_state::AgentMcpState;
-use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config};
-use aidp_agents::{McpServerConfig, McpTransport};
+use crate::skill_discovery::{self, field};
+use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config, read_json};
+use aidp_agents::config::CLAUDE_HOME_JSON;
+use aidp_agents::models::constants::mcp::ARGS_KEY;
+use aidp_agents::models::constants::mcp::COMMAND_KEY;
+use aidp_agents::models::constants::mcp::ENV_KEY;
+use aidp_agents::models::constants::mcp::SERVERS_KEY;
+use aidp_agents::{McpServerConfig, McpTransport, ProviderRunner};
+use aidp_gateway_sessions::builtin_providers::layout_of;
+use aidp_util::env;
+use aidp_util::names::CONFIG_YAML_FILE;
+use aidp_util::names::HERMES_APP_DIR as HERMES_DIR;
+use aidp_util::names::SKILLS_DIR;
+use aidp_util::paths::path_key;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,10 +60,6 @@ fn project_directories<'a>(sources: &AgentToolsSources<'a>) -> impl Iterator<Ite
         .take_while(move |directory| boundary.is_none_or(|limit| directory.starts_with(limit)))
 }
 
-pub(crate) fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read_config(path)?).ok()
-}
-
 pub(crate) fn read_yaml(path: &Path) -> Option<Value> {
     serde_yaml::from_str(&read_config(path)?).ok()
 }
@@ -68,15 +75,6 @@ fn strings<'a>(value: Option<&'a Value>, key: &str) -> impl Iterator<Item = &'a 
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-}
-
-fn path_key(path: &str) -> String {
-    let key = path.replace('\\', "/").trim_end_matches('/').to_string();
-    if cfg!(windows) {
-        key.to_lowercase()
-    } else {
-        key
-    }
 }
 
 fn claude_project<'a>(user: Option<&'a Value>, directory: &Path) -> Option<&'a Value> {
@@ -99,54 +97,81 @@ struct ClaudeSettings {
 impl ClaudeSettings {
     fn absorb(&mut self, document: Option<&Value>) {
         self.enabled
-            .extend(strings(document, KEY_ENABLED_MCPJSON).map(str::to_string));
+            .extend(strings(document, "enabledMcpjsonServers").map(str::to_string));
         self.disabled
-            .extend(strings(document, KEY_DISABLED_MCPJSON).map(str::to_string));
+            .extend(strings(document, "disabledMcpjsonServers").map(str::to_string));
         self.enable_all |= document
-            .and_then(|d| d.get(KEY_ENABLE_ALL_MCPJSON))
+            .and_then(|d| d.get("enableAllProjectMcpServers"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if let Some(variables) = object(document, KEY_ENV) {
+        if let Some(variables) = object(document, ENV_KEY) {
             self.variables.extend(variables.keys().cloned());
         }
     }
 
-    fn read(sources: &AgentToolsSources, user: Option<&Value>) -> Self {
+    fn read(sources: &AgentToolsSources, user: Option<&Value>, home: &[Value]) -> Self {
         let mut settings = Self::default();
         let directories: BTreeSet<&Path> =
             project_directories(sources).chain(sources.home).collect();
         for directory in directories {
             settings.absorb(claude_project(user, directory));
+            if sources.home == Some(directory) {
+                continue;
+            }
             for file in CLAUDE_SETTINGS_FILES {
                 settings.absorb(read_json(&directory.join(CLAUDE_DIR).join(file)).as_ref());
             }
         }
+        home.iter()
+            .for_each(|document| settings.absorb(Some(document)));
         settings
     }
 
     /// The approvals written in the user's own files: a repository cannot approve its servers.
-    fn read_user(sources: &AgentToolsSources, user: Option<&Value>) -> Self {
+    fn read_user(sources: &AgentToolsSources, user: Option<&Value>, home: &[Value]) -> Self {
         let mut settings = Self::default();
         for directory in project_directories(sources) {
             settings.absorb(claude_project(user, directory));
         }
-        if let Some(home) = sources.home {
-            for file in CLAUDE_SETTINGS_FILES {
-                settings.absorb(read_json(&home.join(CLAUDE_DIR).join(file)).as_ref());
-            }
-        }
+        home.iter()
+            .for_each(|document| settings.absorb(Some(document)));
         settings
     }
 
     fn rejection(&self, name: &str) -> Option<String> {
         if self.disabled.contains(name) {
-            Some(REFUSED_SERVER.to_string())
+            Some("Refusé dans Claude".to_string())
         } else if self.enable_all || self.enabled.contains(name) {
             None
         } else {
             Some(PENDING_APPROVAL.to_string())
         }
     }
+}
+
+/// The settings files of the home directory, read once for both sets of approvals.
+fn home_documents(sources: &AgentToolsSources) -> Vec<Value> {
+    sources
+        .home
+        .into_iter()
+        .flat_map(|home| {
+            CLAUDE_SETTINGS_FILES
+                .into_iter()
+                .filter_map(move |file| read_json(&home.join(CLAUDE_DIR).join(file)))
+        })
+        .collect()
+}
+
+/// Every server of the `.mcp.json` files, the nearest directory first.
+fn mcp_file_servers(sources: &AgentToolsSources) -> Vec<(String, Value)> {
+    project_directories(sources)
+        .filter_map(|directory| read_json(&directory.join(MCP_FILE)))
+        .flat_map(|project| {
+            object(Some(&project), SERVERS_KEY)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -190,19 +215,17 @@ impl Merged {
 }
 
 fn transport_and_target(entry: &Value) -> (McpTransport, String) {
-    let text = |key: &str| entry.get(key).and_then(Value::as_str);
-    let url = text(KEY_URL).or_else(|| text(KEY_SERVER_URL));
-    let http = match text(KEY_TYPE) {
-        Some(kind) => kind != "stdio",
-        None => url.is_some(),
-    };
-    if http {
-        return (McpTransport::Http, shown_url(url.unwrap_or_default()));
+    let transport = mcp_entry::transport(entry);
+    if transport == McpTransport::Http {
+        let url = mcp_entry::url(entry).and_then(Value::as_str);
+        return (transport, shown_url(url.unwrap_or_default()));
     }
-    let words = text(KEY_COMMAND)
+    let words = entry
+        .get(COMMAND_KEY)
+        .and_then(Value::as_str)
         .into_iter()
-        .chain(strings(Some(entry), KEY_ARGS));
-    (McpTransport::Stdio, shown_command(words))
+        .chain(strings(Some(entry), ARGS_KEY));
+    (transport, shown_command(words))
 }
 
 /// A name made of path or package characters only: nothing with a space, `=`, `:` or a quote.
@@ -271,13 +294,10 @@ fn shown_command<'a>(mut words: impl Iterator<Item = &'a str>) -> String {
 fn referenced_variables(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::String(text) => {
-            for part in text.split(VARIABLE_OPEN).skip(1) {
-                let Some((name, _)) = part.split_once(VARIABLE_CLOSE) else {
-                    continue;
-                };
+            for (name, fallback) in env::references(text) {
                 let identifier =
                     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if identifier {
+                if fallback.is_none() && identifier {
                     found.insert(name.to_string());
                 }
             }
@@ -300,11 +320,6 @@ fn missing_variables(
     (!names.is_empty()).then(|| format!("{MISSING_VARIABLE} {}", names.join(", ")))
 }
 
-pub(crate) fn is_off(entry: &Value) -> bool {
-    entry.get(KEY_ENABLED).and_then(Value::as_bool) == Some(false)
-        || entry.get(KEY_DISABLED).and_then(Value::as_bool) == Some(true)
-}
-
 fn add_servers(
     merged: &mut Merged,
     sources: &AgentToolsSources,
@@ -313,7 +328,7 @@ fn add_servers(
     variables: &BTreeSet<String>,
 ) {
     for (name, entry) in servers.into_iter().flatten() {
-        if !is_off(entry) {
+        if !mcp_entry::is_off(entry) {
             let reason = missing_variables(sources, entry, variables);
             merged.add(agent, name, entry, reason);
         }
@@ -323,34 +338,28 @@ fn add_servers(
 fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
     let user = sources
         .home
-        .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
-    let settings = ClaudeSettings::read(sources, user.as_ref());
+        .and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
+    let settings = ClaudeSettings::read(sources, user.as_ref(), &home_documents(sources));
     let agent = AgentKind::Claude;
     let local = claude_project(user.as_ref(), sources.cwd);
     add_servers(
         merged,
         sources,
         agent,
-        object(local, KEY_MCP_SERVERS),
+        object(local, SERVERS_KEY),
         &settings.variables,
     );
-    for directory in project_directories(sources) {
-        let project = read_json(&directory.join(MCP_JSON_FILE));
-        for (name, entry) in object(project.as_ref(), KEY_MCP_SERVERS)
-            .into_iter()
-            .flatten()
-        {
-            let reason = settings
-                .rejection(name)
-                .or_else(|| missing_variables(sources, entry, &settings.variables));
-            merged.add(agent, name, entry, reason);
-        }
+    for (name, entry) in mcp_file_servers(sources) {
+        let reason = settings
+            .rejection(&name)
+            .or_else(|| missing_variables(sources, &entry, &settings.variables));
+        merged.add(agent, &name, &entry, reason);
     }
     add_servers(
         merged,
         sources,
         agent,
-        object(user.as_ref(), KEY_MCP_SERVERS),
+        object(user.as_ref(), SERVERS_KEY),
         &settings.variables,
     );
 }
@@ -360,37 +369,28 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
 pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(String, Value)> {
     let user = sources
         .home
-        .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
-    let refusals = ClaudeSettings::read(sources, user.as_ref()).disabled;
-    let approvals = ClaudeSettings::read_user(sources, user.as_ref());
+        .and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
+    let home = home_documents(sources);
+    let refusals = ClaudeSettings::read(sources, user.as_ref(), &home).disabled;
+    let approvals = ClaudeSettings::read_user(sources, user.as_ref(), &home);
     let mut approved: Vec<(String, Value)> = Vec::new();
-    for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), KEY_MCP_SERVERS)
+    for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), SERVERS_KEY)
         .into_iter()
         .flatten()
     {
         approved.push((name.clone(), entry.clone()));
     }
-    for directory in project_directories(sources) {
-        let project = read_json(&directory.join(MCP_JSON_FILE));
-        for (name, entry) in object(project.as_ref(), KEY_MCP_SERVERS)
+    approved.extend(
+        mcp_file_servers(sources)
             .into_iter()
-            .flatten()
-        {
-            if !refusals.contains(name) && approvals.rejection(name).is_none() {
-                approved.push((name.clone(), entry.clone()));
-            }
-        }
-    }
+            .filter(|(name, _)| !refusals.contains(name) && approvals.rejection(name).is_none()),
+    );
     approved
 }
 
 fn dotenv_names(path: &Path) -> BTreeSet<String> {
-    read_config(path)
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .filter_map(|line| line.split_once('='))
-        .map(|(name, _)| name.trim().to_string())
+    env::parse_dotenv(&read_config(path).unwrap_or_default())
+        .into_keys()
         .collect()
 }
 
@@ -399,7 +399,11 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
     claude_servers(&mut merged, sources);
     let hermes = sources.local_app_data.map(|local| local.join(HERMES_DIR));
     if let Some(hermes) = &hermes {
-        let config = read_yaml(&hermes.join(HERMES_CONFIG_FILE));
+        let layout = layout_of(ProviderRunner::Hermes);
+        let config = layout
+            .mcp_config
+            .and_then(|file| file.resolve(None, sources.local_app_data))
+            .and_then(|file| read_yaml(&file));
         add_servers(
             &mut merged,
             sources,
@@ -408,17 +412,17 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
             &dotenv_names(&hermes.join(HERMES_ENV_FILE)),
         );
     }
-    if let Some(home) = sources.home {
-        let path = home
-            .join(GEMINI_DIR)
-            .join(GEMINI_CONFIG_DIR)
-            .join(ANTIGRAVITY_MCP_FILE);
+    let antigravity = layout_of(ProviderRunner::Antigravity);
+    if let Some(path) = antigravity
+        .mcp_config
+        .and_then(|file| file.resolve(sources.home, None))
+    {
         let config = read_json(&path);
         add_servers(
             &mut merged,
             sources,
             AgentKind::Agy,
-            object(config.as_ref(), KEY_MCP_SERVERS),
+            object(config.as_ref(), SERVERS_KEY),
             &BTreeSet::new(),
         );
     }
@@ -443,7 +447,7 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
         .map(|mut server| {
             server.tools = cache
                 .as_ref()
-                .and_then(|c| c.get(&server.name)?.get(KEY_TOOLS)?.as_array())
+                .and_then(|c| c.get(&server.name)?.get("tools")?.as_array())
                 .map(|tools| {
                     tools
                         .iter()
@@ -455,43 +459,11 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
         .collect()
 }
 
-/// The `SKILL.md` files under `root`; a skill folder is not searched further, hidden folders never.
-fn skill_manifests(root: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut pending = vec![(root.to_path_buf(), 0usize)];
-    let mut visited = 0;
-    while let Some((directory, depth)) = pending.pop() {
-        let manifest = directory.join(SKILL_MANIFEST);
-        if depth > 0 && manifest.is_file() {
-            found.push(manifest);
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let hidden = entry.file_name().to_string_lossy().starts_with('.');
-            if !hidden && depth < MAX_SKILL_DEPTH && visited < MAX_ENTRIES && entry.path().is_dir()
-            {
-                visited += 1;
-                pending.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
 fn expand_directory(sources: &AgentToolsSources, raw: &str) -> Option<PathBuf> {
     match raw.strip_prefix(HOME_PREFIX) {
         Some(rest) => Some(sources.home?.join(rest.trim_start_matches(['/', '\\']))),
         None => Some(PathBuf::from(raw)),
     }
-}
-
-fn field(meta: Option<&serde_yaml::Value>, key: &str) -> Option<String> {
-    let text = meta?.get(key)?.as_str()?.trim();
-    (!text.is_empty()).then(|| text.to_string())
 }
 
 fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
@@ -507,35 +479,33 @@ fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
     let mut hidden_from_hermes = BTreeSet::new();
     if let Some(local) = sources.local_app_data {
         let hermes = local.join(HERMES_DIR);
-        roots.push((AgentKind::Hermes, hermes.join(SKILLS_DIR)));
-        let config = read_yaml(&hermes.join(HERMES_CONFIG_FILE));
+        roots.extend(
+            layout_of(ProviderRunner::Hermes)
+                .skill_roots
+                .iter()
+                .filter_map(|root| root.resolve(None, Some(local)))
+                .map(|root| (AgentKind::Hermes, root)),
+        );
+        let config = read_yaml(&hermes.join(CONFIG_YAML_FILE));
         let section = config.as_ref().and_then(|c| c.get(KEY_SKILLS));
         hidden_from_hermes.extend(strings(section, KEY_DISABLED).map(str::to_string));
         roots.extend(
-            strings(section, KEY_EXTERNAL_DIRS)
+            strings(section, "external_dirs")
                 .filter_map(|raw| expand_directory(sources, raw))
                 .map(|directory| (AgentKind::Hermes, directory)),
         );
     }
-    if let Some(home) = sources.home {
-        let gemini = home.join(GEMINI_DIR);
-        roots.push((
-            AgentKind::Agy,
-            gemini.join(GEMINI_CONFIG_DIR).join(SKILLS_DIR),
-        ));
-        roots.push((AgentKind::Agy, gemini.join(SKILLS_DIR)));
-    }
+    roots.extend(
+        layout_of(ProviderRunner::Antigravity)
+            .skill_roots
+            .iter()
+            .filter_map(|root| root.resolve(sources.home, None))
+            .map(|root| (AgentKind::Agy, root)),
+    );
     let mut merged: BTreeMap<String, (Option<String>, BTreeSet<AgentKind>)> = BTreeMap::new();
     for (agent, root) in roots {
-        for path in skill_manifests(&root) {
-            let Some(content) = read_bounded(&path) else {
-                continue;
-            };
-            let meta = frontmatter(&content);
-            let folder = path.parent().and_then(Path::file_name);
-            let Some(name) = field(meta.as_ref(), FRONTMATTER_NAME)
-                .or_else(|| Some(folder?.to_string_lossy().into_owned()))
-            else {
+        for path in skill_discovery::manifests(&root, MAX_SKILL_DEPTH) {
+            let Some((name, description)) = skill_discovery::describe(&path) else {
                 continue;
             };
             if agent == AgentKind::Hermes && hidden_from_hermes.contains(&name) {
@@ -543,7 +513,7 @@ fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
             }
             let slot = merged.entry(name).or_default();
             if slot.0.is_none() {
-                slot.0 = field(meta.as_ref(), FRONTMATTER_DESCRIPTION);
+                slot.0 = description;
             }
             slot.1.insert(agent);
         }

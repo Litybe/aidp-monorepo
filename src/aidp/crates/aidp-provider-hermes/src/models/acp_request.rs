@@ -1,6 +1,5 @@
+use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
 use serde::Serialize;
-
-use crate::models::constants::hermes_acp::JSON_RPC_VERSION;
 
 /// A JSON-RPC request the client sends to `hermes acp`.
 #[derive(Debug, Serialize)]

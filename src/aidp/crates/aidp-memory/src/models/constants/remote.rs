@@ -1,11 +1,5 @@
 //! How a process other than the daemon reaches the single embedding model.
 
-pub use aidp_util::env::ENV_UI_TOKEN;
-
-/// Environment variable holding the daemon base URL.
-pub const ENV_GATEWAY_URL: &str = "AIDP_GATEWAY_URL";
-/// Daemon address when the environment names none.
-pub const DEFAULT_GATEWAY_URL: &str = "http://127.0.0.1:3001";
 /// Route of the model status.
 pub const MODEL_PATH: &str = "/api/memory/model";
 /// Route that embeds texts with the running model.
@@ -20,5 +14,3 @@ pub const EMBED_READ_TIMEOUT_SECS: u64 = 10;
 pub const HOOK_EMBED_TIMEOUT_MS: u64 = 500;
 /// Texts one call of `POST /api/embed` accepts.
 pub const EMBED_MAX_TEXTS: usize = 256;
-/// Authorization scheme of the UI token.
-pub const BEARER_PREFIX: &str = "Bearer ";

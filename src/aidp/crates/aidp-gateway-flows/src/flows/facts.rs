@@ -1,17 +1,17 @@
 //! What a flow run knows about its ticket workspace and pull request: the values
 //! its actions' placeholders take when a step's `with` leaves them out.
 
-use crate::models::constants::flow_facts::{
-    FACT_BODY, FACT_BRANCH, FACT_PR, FACT_PR_BODY, FACT_REPO, FACT_SHA, FACT_URL, GITHUB_URL_HOST,
-    OUTPUT_BRANCH, OUTPUT_PR_ACTION_FILE, OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, PR_FACTS,
-    PR_FILE_BRANCH_KEYS, PR_FILE_NESTED_KEY, PR_FILE_NUMBER_KEYS, PR_FILE_REPO_KEYS,
-    PR_FILE_SHA_KEYS, PR_FILE_URL_KEYS, PULL_URL_MARKER, REPO_SEPARATOR, STEP_BRANCH,
-};
-use crate::models::constants::pr_status_keys::{KEY_HEAD, KEY_NUMBER, KEY_REPO, KEY_SHA, KEY_URL};
 use crate::models::flow_pull_request::FlowPullRequest;
 use crate::models::pr_artifact::PrArtifact;
 use crate::models::pr_status_source::PrStatusSource;
-use aidp_flows::{FlowState, StepState, OUTPUT_REPORT};
+use aidp_flows::{machine::OUTPUT_REPORT, FlowState, StepState};
+use aidp_gateway_base::models::constants::flow_facts::{
+    FACT_BODY, FACT_BRANCH, FACT_PR, FACT_PR_BODY, FACT_REPO, FACT_SHA, FACT_URL, OUTPUT_BRANCH,
+    OUTPUT_PR_ACTION_FILE, OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, PR_FACTS, PR_FILE_BRANCH_KEYS,
+    PR_FILE_NUMBER_KEYS, PR_FILE_REPO_KEYS, PR_FILE_SHA_KEYS, PR_FILE_URL_KEYS, STEP_BRANCH,
+};
+use aidp_integrations::pr::PrStatus;
+use aidp_util::pr_reference::pr_reference;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -50,29 +50,16 @@ fn first_number(value: &Value, keys: &[&str]) -> Option<u64> {
     })
 }
 
-/// The number and `owner/name` a GitHub pull request URL names.
-fn from_pull_url(url: &str) -> (Option<u64>, Option<String>) {
-    let Some((head, tail)) = url.split_once(PULL_URL_MARKER) else {
-        return (None, None);
-    };
-    let number = tail
-        .split(|character: char| !character.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse().ok());
-    let repository = head
-        .split_once(GITHUB_URL_HOST)
-        .map(|(_, repository)| repository.trim_matches(REPO_SEPARATOR).to_string())
-        .filter(|repository| repository.contains(REPO_SEPARATOR));
-    (number, repository)
-}
-
 /// A `pr.json` read leniently: no schema governs it, so names, nesting and number types vary.
 pub fn parse_artifact(value: &Value) -> PrArtifact {
-    let nested = value.get(PR_FILE_NESTED_KEY).filter(|pr| pr.is_object());
+    let nested = value.get("pr").filter(|pr| pr.is_object());
     let layers: Vec<&Value> = std::iter::once(value).chain(nested).collect();
     let text = |keys: &[&str]| layers.iter().find_map(|layer| first_text(layer, keys));
     let url = text(PR_FILE_URL_KEYS);
-    let (url_number, url_repository) = url.as_deref().map(from_pull_url).unwrap_or_default();
+    let (url_repository, url_number) = match url.as_deref().and_then(pr_reference) {
+        Some((repository, number)) => (repository.map(|slug| slug.to_string()), Some(number)),
+        None => (None, None),
+    };
     PrArtifact {
         number: layers
             .iter()
@@ -86,8 +73,7 @@ pub fn parse_artifact(value: &Value) -> PrArtifact {
 }
 
 fn read_artifact(path: &Path) -> Option<PrArtifact> {
-    let value: Value =
-        serde_json::from_str(&aidp_core::text::read_text_lenient(path).ok()?).ok()?;
+    let value: Value = serde_json::from_str(&aidp_util::text::read_text_file(path).ok()?).ok()?;
     Some(parse_artifact(&value))
 }
 
@@ -118,13 +104,9 @@ pub fn status_within(
     source: Arc<dyn PrStatusSource>,
     key: &str,
     timeout: Duration,
-) -> Option<Value> {
-    let (sender, receiver) = mpsc::channel();
+) -> Option<PrStatus> {
     let key = key.to_string();
-    std::thread::spawn(move || {
-        let _ = sender.send(source.status(&key));
-    });
-    receiver.recv_timeout(timeout).ok().flatten()
+    within(move || source.status(&key), timeout)
 }
 
 /// A fresh read of the live status of the ticket's pull request, `None` past `timeout`.
@@ -132,11 +114,18 @@ pub fn refresh_within(
     source: Arc<dyn PrStatusSource>,
     key: &str,
     timeout: Duration,
-) -> Option<Value> {
-    let (sender, receiver) = mpsc::channel();
+) -> Option<PrStatus> {
     let key = key.to_string();
+    within(move || source.refresh(&key), timeout)
+}
+
+fn within(
+    read: impl FnOnce() -> Option<PrStatus> + Send + 'static,
+    timeout: Duration,
+) -> Option<PrStatus> {
+    let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(source.refresh(&key));
+        let _ = sender.send(read());
     });
     receiver.recv_timeout(timeout).ok().flatten()
 }
@@ -152,7 +141,7 @@ fn insert_present(facts: &mut BTreeMap<String, Value>, name: &str, value: Option
 pub fn collect(
     state: &FlowState,
     wanted: &[String],
-    live: impl FnOnce() -> Option<Value>,
+    live: impl FnOnce() -> Option<PrStatus>,
 ) -> BTreeMap<String, Value> {
     let wants = |name: &str| wanted.iter().any(|candidate| candidate == name);
     let mut facts = BTreeMap::new();
@@ -193,13 +182,11 @@ pub fn collect(
                 .any(|name| wants(name) && !facts.contains_key(*name));
         if needs_live {
             if let Some(status) = live() {
-                let live_number = status.get(KEY_NUMBER).and_then(Value::as_u64);
-                if artifact.number.is_none() || artifact.number == live_number {
-                    insert_present(&mut facts, FACT_PR, status.get(KEY_NUMBER).cloned());
-                    insert_present(&mut facts, FACT_URL, status.get(KEY_URL).cloned());
-                    insert_present(&mut facts, FACT_REPO, status.get(KEY_REPO).cloned());
-                    let head_sha = status.get(KEY_HEAD).and_then(|head| head.get(KEY_SHA));
-                    insert_present(&mut facts, FACT_SHA, head_sha.cloned());
+                if artifact.number.is_none() || artifact.number == Some(status.number) {
+                    insert_present(&mut facts, FACT_PR, Some(json!(status.number)));
+                    insert_present(&mut facts, FACT_URL, status.url.map(Value::String));
+                    insert_present(&mut facts, FACT_REPO, Some(Value::String(status.repo)));
+                    insert_present(&mut facts, FACT_SHA, status.head.sha.map(Value::String));
                 }
             }
         }

@@ -1,10 +1,10 @@
 use super::*;
 use crate::embedder::Embedder;
 use crate::indexer::Indexer;
-use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::index_options::IndexOptions;
 use crate::models::index_root::IndexRoot;
 use crate::models::project_ref::ProjectRef;
+use aidp_core::models::constants::settings_memory::DEFAULT_MAX_FILE_BYTES as MAX_FILE_BYTES;
 use serde_json::{json, Value};
 
 const REPO: &str = "Mini";
@@ -243,6 +243,29 @@ fn a_model_without_stored_vectors_falls_back_to_word_overlap() {
         .ingest_bytes("f.json", body.to_string().as_bytes(), RUN)
         .unwrap();
     assert_eq!(report.merged, 1);
+}
+
+#[test]
+fn a_note_written_by_the_file_is_compared_with_its_next_proposals() {
+    let origin = NOTE.replace("# Coyote time", "# Coyote time zz-origin");
+    let indexed: [(&str, &str); 1] = [(EXISTING, &origin)];
+    let empty: [(&str, &str); 0] = [];
+    for notes in [&indexed[..], &empty[..]] {
+        let fixture = Fixture::new(notes);
+        if !notes.is_empty() {
+            fixture.index(Some(&ScriptedEmbedder));
+        }
+        let ingestor = fixture.ingestor().with_embedder(&ScriptedEmbedder);
+        let body = json!({ "proposals": [
+            proposal(json!({ "slug": "first", "body": "Regle de rendu." })),
+            proposal(json!({ "slug": "second", "body": "Regle de rendu, redite." })),
+        ] });
+        let report = ingestor
+            .ingest_bytes("f.json", body.to_string().as_bytes(), RUN)
+            .unwrap();
+        assert_eq!((report.added, report.merged), (1, 1));
+        assert!(!fixture.exists("Knowledge/Mini/notes/unity/second.md"));
+    }
 }
 
 #[test]

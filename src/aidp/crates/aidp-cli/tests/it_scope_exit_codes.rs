@@ -13,12 +13,15 @@ use serde_json::json;
 use std::fs;
 
 /// Helper to seed a run using the t05-minimal.yaml fixture and return the run_id.
-fn seeded_run(ws: &aidp_testkit::TempWorkspace) -> String {
-    seeded_run_with(ws, &aidp_testkit::FakeGit::new())
+fn seeded_run(ws: &aidp_testkit::temp_workspace::TempWorkspace) -> String {
+    seeded_run_with(ws, &aidp_testkit::fake_git::FakeGit::new())
 }
 
 /// [`seeded_run`] reading its base commit from `fake_git`.
-fn seeded_run_with(ws: &aidp_testkit::TempWorkspace, fake_git: &aidp_testkit::FakeGit) -> String {
+fn seeded_run_with(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    fake_git: &aidp_testkit::fake_git::FakeGit,
+) -> String {
     let fixture_path = ws.child("t05-minimal.yaml");
     let fixture_src = crate_dir().join("tests/fixtures/t05-minimal.yaml");
     fs::copy(&fixture_src, &fixture_path).expect("Failed to copy fixture");
@@ -45,7 +48,10 @@ fn seeded_run_with(ws: &aidp_testkit::TempWorkspace, fake_git: &aidp_testkit::Fa
 /// Resolves `<run_dir>` for a seeded run by asking `scope resolve` for the `only`
 /// stage's `stage_dir` and taking its parent — avoids parsing the `run_dir:`
 /// line `aidp run init` prints on stderr (the harness contract is stdout-only).
-fn run_dir_of(ws: &aidp_testkit::TempWorkspace, run_id: &str) -> std::path::PathBuf {
+fn run_dir_of(
+    ws: &aidp_testkit::temp_workspace::TempWorkspace,
+    run_id: &str,
+) -> std::path::PathBuf {
     let mut cmd = aidp(ws);
     cmd.arg("scope")
         .arg("resolve")
@@ -75,12 +81,6 @@ fn patch_run_state(run_dir: &std::path::Path, patch: impl FnOnce(&mut serde_json
     patch(&mut value);
     aidp_core::run::testing::seed_state_in(run_dir, &value.to_string())
         .expect("store the patched state");
-}
-
-/// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
-fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
-    fake.run(dir, args)
-        .unwrap_or_else(|err| panic!("fake git {:?} failed in {:?}: {err}", args, dir));
 }
 
 /// Data-driven test cases covering the 7 reachable exit code sites.
@@ -710,7 +710,7 @@ fn scope_verify_with_base_sha_detects_violations() {
 
     // Make the workspace root a git repo BEFORE `run init`, so `base_sha`
     // (via Ctx's git port once wired from aidp-core) is Some(...).
-    let fake_git = aidp_testkit::FakeGit::new();
+    let fake_git = aidp_testkit::fake_git::FakeGit::new();
     fake_git.seed(ws.path(), None, "main", &[("seed.txt", "seed")]);
 
     let run_id = seeded_run_with(&ws, &fake_git);

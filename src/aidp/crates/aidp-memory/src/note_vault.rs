@@ -2,18 +2,18 @@
 
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
-use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::knowledge_proposals::{
     HISTORY_DIR, HISTORY_NAME_SEPARATOR, KEY_SOURCE, KEY_STATUS, KEY_SUPERSEDED_BY, KEY_UPDATED,
-    NOTE_EXTENSION,
 };
-use crate::models::constants::paths::INBOX_DIR;
-use crate::models::enums::NoteStatus;
+use crate::models::constants::paths::{INBOX_DIR, MARKDOWN_EXT, SEPARATOR};
+use crate::models::enums::note_status::NoteStatus;
 use crate::note_paths::{absolute, free_path, knowledge_rel_path, wikilink};
 use crate::note_text::{
     append_evidence, body_of, evidence_has_source, evidence_of, render_body, replace_body,
     set_field, without_evidence,
 };
+use aidp_util::names::KNOWLEDGE_DIR;
+use aidp_util::paths::file_stem_string;
 use std::path::{Path, PathBuf};
 
 const NO_DATE: &str = "undated";
@@ -50,8 +50,16 @@ impl NoteVault {
 
     /// Reads a note; a missing one is a `NotFound`.
     pub fn read(&self, rel: &str) -> Result<String> {
-        std::fs::read_to_string(self.path(rel))
-            .map_err(|_| MemoryError::NotFound(format!("note not found: {rel}")))
+        std::fs::read_to_string(self.path(rel)).map_err(|cause| {
+            if cause.kind() == std::io::ErrorKind::NotFound {
+                MemoryError::NotFound(format!("note not found: {rel}"))
+            } else {
+                MemoryError::Unreadable {
+                    context: format!("note unreadable: {rel}"),
+                    cause,
+                }
+            }
+        })
     }
 
     /// Writes a note, creating its folders.
@@ -109,10 +117,10 @@ impl NoteVault {
 
     fn archive_version(&self, rel: &str, content: &str) -> Result<()> {
         let flattened = rel
-            .strip_prefix(&format!("{KNOWLEDGE_DIR}/"))
+            .strip_prefix(&format!("{KNOWLEDGE_DIR}{SEPARATOR}"))
             .unwrap_or(rel)
-            .trim_end_matches(&format!(".{NOTE_EXTENSION}"))
-            .replace('/', HISTORY_NAME_SEPARATOR);
+            .trim_end_matches(&format!(".{MARKDOWN_EXT}"))
+            .replace(SEPARATOR, HISTORY_NAME_SEPARATOR);
         let parsed = parse_knowledge(content, NO_DATE);
         let stamp: String = parsed
             .front
@@ -140,10 +148,7 @@ impl NoteVault {
 
     /// Moves a file into `dir` under a free name; returns its new path.
     pub fn move_to(&self, file: &Path, dir: &Path) -> Result<PathBuf> {
-        let stem = file
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let stem = file_stem_string(file);
         std::fs::create_dir_all(dir)?;
         let target = free_path(dir, &stem);
         std::fs::rename(file, &target)?;

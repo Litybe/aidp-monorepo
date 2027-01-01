@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::enums::SessionEventKind;
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 
 /// The session event recorded when a free user message is sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

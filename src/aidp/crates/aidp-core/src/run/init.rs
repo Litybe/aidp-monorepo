@@ -2,27 +2,23 @@
 
 use super::db::{create, update_state};
 use super::layout::ticket_segment;
-use super::{RunState, StageState, StageStatus};
+use super::stage_dir_of;
+use super::system_ports::SystemPorts;
 use crate::clock::SystemClock;
-use crate::cost::PriceTable;
 use crate::git::GitCli;
 use crate::id::{IdGen, SystemIdGen};
-use crate::knowledge::LEGACY_KNOWLEDGE_DIR;
 use crate::models::constants::messages::UNKNOWN_REFUSAL;
 use crate::models::constants::stack as stack_const;
+use crate::models::enums::run_mode::RunMode;
 use crate::models::enums::Stack;
+use crate::models::no_usage::NoUsage;
+use crate::models::pipeline::Stage;
 use crate::models::run_state::RunPorts;
+use crate::models::run_state::{RunState, StageState, StageStatus};
 use crate::pipeline;
-use crate::pipeline::Stage;
 use crate::stack;
-use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-const SCALAR_INPUT_KEY: &str = "value";
-
-/// `RunState::mode` value for a run driven by the daemon instead of the Workflow tool.
-pub const NATIVE_RUN_MODE: &str = "native";
 
 pub fn new_run_id() -> String {
     SystemIdGen.new_run_id(&SystemClock)
@@ -31,7 +27,7 @@ pub fn new_run_id() -> String {
 /// A declared [`stack_const::INPUT`] left at [`stack_const::AUTO`] becomes the stack
 /// [`stack::detect`] finds in the workspace, before `skills_by` reads it.
 fn resolve_auto_stack(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     inputs: &mut BTreeMap<String, serde_json::Value>,
     workspace_root: &Path,
 ) -> anyhow::Result<()> {
@@ -58,7 +54,7 @@ fn resolve_auto_stack(
 /// A declared [`stack_const::INPUT`] that has no default and was left out becomes the
 /// stack [`stack::detect_project`] finds in the workspace, when the pipeline allows it.
 fn fill_missing_stack(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     inputs: &mut BTreeMap<String, serde_json::Value>,
     workspace_root: &Path,
 ) {
@@ -84,7 +80,7 @@ fn fill_missing_stack(
 
 /// Refuses a declared [`stack_const::INPUT`] whose resolved value is [`stack_const::UNKNOWN`].
 fn refuse_unknown_stack(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     inputs: &BTreeMap<String, serde_json::Value>,
 ) -> anyhow::Result<()> {
     let is_unknown = pipe.inputs.contains_key(stack_const::INPUT)
@@ -114,20 +110,11 @@ pub fn init(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
 ) -> anyhow::Result<RunState> {
-    let clock = SystemClock;
-    let ids = SystemIdGen;
-    let git = GitCli;
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = RunPorts {
-        clock: &clock,
-        ids: &ids,
-        git: &git,
-        prices: &prices,
-        usage: &NoUsage,
-        runner: &*crate::host_runner::current(),
-    };
+    let system = SystemPorts::default();
+    let runner = crate::host_runner::current();
+    let ports = system.ports(&GitCli, &NoUsage, &*runner);
     init_with(pipeline_path, workspace_root, inputs, vault, &ports)
 }
 
@@ -136,20 +123,20 @@ pub fn init_with(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     ports: &RunPorts,
 ) -> anyhow::Result<RunState> {
     init_with_mode(pipeline_path, workspace_root, inputs, vault, ports, None)
 }
 
-/// [`init_with`] recording `mode` on the run; `Some(NATIVE_RUN_MODE)` marks a daemon-driven run.
+/// [`init_with`] recording `mode` on the run; `Some(RunMode::Native)` marks a daemon-driven run.
 pub fn init_with_mode(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
-    vault: Option<&crate::vault::Vault>,
+    vault: Option<&crate::models::vault::Vault>,
     ports: &RunPorts,
-    mode: Option<&str>,
+    mode: Option<RunMode>,
 ) -> anyhow::Result<RunState> {
     let pipe = pipeline::load(pipeline_path)?;
     let run_id = ports.ids.new_run_id(ports.clock);
@@ -159,7 +146,7 @@ pub fn init_with_mode(
         serde_json::Value::Null => BTreeMap::new(),
         other => {
             let mut m = BTreeMap::new();
-            m.insert(SCALAR_INPUT_KEY.into(), other);
+            m.insert("value".into(), other);
             m
         }
     };
@@ -180,15 +167,14 @@ pub fn init_with_mode(
     let pipelines_root = match (vault, &repo) {
         (Some(v), Some(r)) => {
             v.ensure_skeleton()?;
-            let _ = crate::vault::ensure_repo_ignores_vault_paths(workspace_root);
+            if let Err(error) = crate::vault::ensure_repo_ignores_vault_paths(workspace_root) {
+                tracing::warn!(%error, workspace = %workspace_root.display(), "run artifacts are not excluded from git");
+            }
             v.repo_dir(r)
         }
-        _ => workspace_root.join(".aidp/pipelines"),
+        _ => workspace_root.join(aidp_util::names::LEGACY_PIPELINES_DIR),
     };
-    let knowledge_root = match (vault, &repo) {
-        (Some(v), Some(r)) => v.knowledge_dir(r),
-        _ => workspace_root.join(LEGACY_KNOWLEDGE_DIR),
-    };
+    let knowledge_root = crate::knowledge::dir_for(vault, workspace_root);
     let ticket_root = pipelines_root.join(&ticket);
     let run_dir = ticket_root.join(&run_id);
     std::fs::create_dir_all(&run_dir)?;
@@ -206,14 +192,13 @@ pub fn init_with_mode(
             finished_at: None,
             duration_ms: None,
             tokens_used: None,
-            stage_dir: match s.placement() {
-                pipeline::Placement::Knowledge => knowledge_root.clone(),
-                pipeline::Placement::KnowledgeFeature => {
-                    crate::knowledge::features_dir(&knowledge_root)
-                }
-                pipeline::Placement::Ticket => ticket_root.join(&s.name),
-                pipeline::Placement::Run => run_dir.join(&s.name),
-            },
+            stage_dir: stage_dir_of(
+                &s.name,
+                s.placement(),
+                &knowledge_root,
+                &ticket_root,
+                &run_dir,
+            ),
             outputs: Default::default(),
             summary: None,
             follow_ups: Vec::new(),
@@ -230,8 +215,8 @@ pub fn init_with_mode(
         run_id,
         pipeline_path: eff_path,
         pipeline_id: pipe.id.clone(),
-        workspace_root: aidp_state::plain_path(workspace_root),
-        run_dir: aidp_state::plain_path(&run_dir),
+        workspace_root: aidp_util::paths::plain_path(workspace_root),
+        run_dir: aidp_util::paths::plain_path(&run_dir),
         started_at: ports.clock.now_rfc3339(),
         inputs: inputs_map,
         plan: vec![],
@@ -244,7 +229,7 @@ pub fn init_with_mode(
         crossed_boundaries: Vec::new(),
         last_workflow_status: None,
         plan_schedules: Default::default(),
-        vault_root: vault.map(|v| aidp_state::plain_path(&v.root)),
+        vault_root: vault.map(|v| aidp_util::paths::plain_path(&v.root)),
         knowledge_root: Some(knowledge_root),
         repo,
         feature: Some(ticket),
@@ -258,7 +243,7 @@ pub fn init_with_mode(
         guard_findings: Vec::new(),
         knowledge_snapshot: None,
         init_warnings,
-        mode: mode.map(str::to_string),
+        mode,
         autonomous: false,
         assumptions: Vec::new(),
         escalations: Vec::new(),
@@ -297,18 +282,17 @@ pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     let pipe = pipeline::load(&state.pipeline_path)?;
     let max_bytes = crate::prompt::knowledge_max_note_bytes(&pipe);
     let mut snap = crate::knowledge::snapshot(&state.knowledge_dir(), max_bytes);
-    let has_feature_writer = pipe
-        .stages
-        .iter()
-        .flat_map(|s| std::iter::once(s).chain(s.body.iter()))
-        .any(|s| {
-            matches!(
-                s.knowledge_layer(),
-                Some(pipeline::KnowledgeLayer::Feature | pipeline::KnowledgeLayer::All)
+    let has_feature_writer = pipeline::flat_stages(&pipe).into_iter().any(|s| {
+        matches!(
+            s.knowledge_layer(),
+            Some(
+                crate::models::pipeline::KnowledgeLayer::Feature
+                    | crate::models::pipeline::KnowledgeLayer::All
             )
-        });
+        )
+    });
     if has_feature_writer {
-        snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state));
+        snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state, max_bytes));
     }
     update_state(state, |fresh| {
         if fresh.knowledge_snapshot.is_none() {

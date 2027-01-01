@@ -1,7 +1,7 @@
 //! `aidp state vacuum`: compacts the database, keeps every link to a cold row, and refuses while a daemon holds it.
 
 use crate::common;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const SEED_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, data, created_at_ms, updated_at_ms) VALUES (?1, 's', 'todo', 'local', 'Task', 2, 'sum', '{}', 1, 1)";
 const SEED_TICKET_COLD: &str =
@@ -33,7 +33,7 @@ fn run(ws: &TempWorkspace) -> std::process::Output {
 #[test]
 fn it_compacts_the_file_and_keeps_every_cold_row_linked() {
     let ws = TempWorkspace::new("state-vacuum-cli");
-    let database = aidp_state::StateDb::open_in(&ws.child("state")).unwrap();
+    let database = aidp_state::db::StateDb::open_in(&ws.child("state")).unwrap();
     database
         .write(|transaction| {
             let bulk = "x".repeat(BULK_BYTES);
@@ -63,7 +63,7 @@ fn it_compacts_the_file_and_keeps_every_cold_row_linked() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(report["bytes_after"].as_u64() < report["bytes_before"].as_u64());
 
-    let database = aidp_state::StateDb::open_in(&ws.child("state")).unwrap();
+    let database = aidp_state::db::StateDb::open_in(&ws.child("state")).unwrap();
     database
         .read(|connection| {
             for key in ["c", "d"] {
@@ -86,7 +86,7 @@ fn it_compacts_the_file_and_keeps_every_cold_row_linked() {
 #[test]
 fn it_refuses_while_a_daemon_holds_the_state_directory() {
     let ws = TempWorkspace::new("state-vacuum-locked");
-    drop(aidp_state::StateDb::open_in(&ws.child("state")).unwrap());
+    drop(aidp_state::db::StateDb::open_in(&ws.child("state")).unwrap());
     let _daemon = aidp_gateway::daemon_lock::DaemonLock::acquire(&ws.child("state")).unwrap();
     let output = run(&ws);
     assert!(!output.status.success());

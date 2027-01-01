@@ -1,11 +1,14 @@
-use super::CommandOutput;
+use crate::args::common::DaemonUrl;
 use crate::args::gateway::{AutoOp, DispatcherOp, Op, PresetOp, ProjOp, QueueOp, WorktreesOp};
+use crate::args_io::apply_key_value_inputs;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::enums::engine_arg::EngineArg;
 use crate::output;
 use aidp_core::Format;
-use aidp_gateway::cli_api::{self, Reply, StartParams, TextView};
+use aidp_gateway::cli_api::{self, Reply, StartParams};
 use aidp_gateway::client;
+use aidp_gateway::models::text_view::TextView;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -22,7 +25,7 @@ fn render(ctx: &Ctx, reply: Reply) -> anyhow::Result<CommandOutput> {
 /// The `AIDP_VAULT` value `gateway serve` exports for `--no-vault` or `--vault`, `None` without them.
 fn serve_vault(no_vault: bool, vault: Option<PathBuf>) -> Option<OsString> {
     if no_vault {
-        return Some("off".into());
+        return Some(aidp_core::vault::VAULT_DISABLED.into());
     }
     vault.map(PathBuf::into_os_string)
 }
@@ -38,18 +41,24 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             // The daemon and the sessions it starts read the vault from `AIDP_VAULT`.
             let vault = ctx.vault_flag().map(|vault| ctx.absolute(vault));
             if let Some(vault) = serve_vault(ctx.globals.no_vault, vault) {
-                std::env::set_var(aidp_core::vault::VAULT_ENV_VAR, vault);
+                std::env::set_var(aidp_util::env::VAULT_ENV, vault);
             }
             cli_api::serve(bind, port, state_dir, ui_dir)?;
             Ok(CommandOutput::empty())
         }
-        Op::Status { url } => render(ctx, cli_api::status(&url)?),
-        Op::Stop { url } => render(ctx, cli_api::stop(&url)?),
-        Op::Sessions { url, status, limit } => {
-            render(ctx, cli_api::sessions(&url, status.as_deref(), limit)?)
-        }
+        Op::Status {
+            url: DaemonUrl { url },
+        } => render(ctx, cli_api::status(&url)?),
+        Op::Stop {
+            url: DaemonUrl { url },
+        } => render(ctx, cli_api::stop(&url)?),
+        Op::Sessions {
+            url: DaemonUrl { url },
+            status,
+            limit,
+        } => render(ctx, cli_api::sessions(&url, status.as_deref(), limit)?),
         Op::Start {
-            url,
+            url: DaemonUrl { url },
             project,
             template,
             engine,
@@ -65,12 +74,14 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             keep_open,
             workspace,
         } => {
+            let mut inputs_map = serde_json::Map::new();
+            apply_key_value_inputs(&mut inputs_map, &inputs);
             let params = StartParams {
                 project,
                 template,
                 engine: engine.map(EngineArg::into_engine),
                 target,
-                inputs,
+                inputs: inputs_map,
                 prompt,
                 permission_mode,
                 model,
@@ -83,15 +94,43 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             };
             render(ctx, cli_api::start(&url, params)?)
         }
-        Op::Reply { url, id, text } => render(ctx, cli_api::reply(&url, &id, &text)?),
-        Op::Cancel { url, id } => render(ctx, cli_api::cancel(&url, &id)?),
-        Op::Automations { url, op } => automations(ctx, &url, op),
-        Op::Projects { url, op } => projects(ctx, &url, op),
-        Op::Presets { url, op } => presets(ctx, &url, op),
-        Op::Queue { url, op } => queue(ctx, &url, op),
-        Op::Worktrees { url, op } => worktrees(ctx, &url, op),
-        Op::Dispatcher { url, op } => dispatcher(ctx, &url, op),
-        Op::Events { url, limit } => render(ctx, cli_api::events(&url, limit)?),
+        Op::Reply {
+            url: DaemonUrl { url },
+            id,
+            text,
+        } => render(ctx, cli_api::reply(&url, &id, &text)?),
+        Op::Cancel {
+            url: DaemonUrl { url },
+            id,
+        } => render(ctx, cli_api::cancel(&url, &id)?),
+        Op::Automations {
+            url: DaemonUrl { url },
+            op,
+        } => automations(ctx, &url, op),
+        Op::Projects {
+            url: DaemonUrl { url },
+            op,
+        } => projects(ctx, &url, op),
+        Op::Presets {
+            url: DaemonUrl { url },
+            op,
+        } => presets(ctx, &url, op),
+        Op::Queue {
+            url: DaemonUrl { url },
+            op,
+        } => queue(ctx, &url, op),
+        Op::Worktrees {
+            url: DaemonUrl { url },
+            op,
+        } => worktrees(ctx, &url, op),
+        Op::Dispatcher {
+            url: DaemonUrl { url },
+            op,
+        } => dispatcher(ctx, &url, op),
+        Op::Events {
+            url: DaemonUrl { url },
+            limit,
+        } => render(ctx, cli_api::events(&url, limit)?),
     }
 }
 

@@ -1,12 +1,8 @@
 use std::path::{Path, PathBuf};
 
-const BACKSLASH: char = '\\';
-const SLASH_STR: &str = "/";
-const SLASH: char = '/';
-
 /// Where the daemon persists everything; resolved by `aidp_state` so CLI and daemon agree.
 pub fn state_dir() -> anyhow::Result<PathBuf> {
-    aidp_state::state_dir()
+    aidp_state::paths::state_dir()
 }
 
 /// The warning for a daemon serving `served` while a CLI process resolves `resolved`; `None` when
@@ -29,26 +25,17 @@ pub fn state_dir_mismatch_warning(
     ))
 }
 
-pub use aidp_core::skills::skill_root;
-
-/// "v7" for `.../ai-dev-pipeline-v7` — names the `/run-pipeline-<gen>` slash command.
-pub fn skill_generation() -> String {
-    skill_root()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-        .map(|n| n.trim_start_matches("ai-dev-pipeline-").to_string())
-        .filter(|g| !g.is_empty())
-        .unwrap_or_else(|| "v7".to_string())
-}
-
-/// Resolves the bundled command even when the skill directory is named by its content hash.
+/// "v7" for `.../ai-dev-pipeline-v7`, naming `/run-pipeline-<gen>`; a content-hash directory
+/// resolves to the installed command.
 pub fn configured_skill_generation(root: &std::path::Path) -> String {
     use crate::models::constants::skill_paths::*;
+    use aidp_core::models::constants::skills::{
+        INSTALLED_SKILL_DIRECTORY_PREFIX, INSTALLED_SKILL_GENERATIONS,
+    };
     if let Some(commands) = aidp_core::toolset::commands_dir() {
-        for generation in GENERATIONS {
+        for generation in INSTALLED_SKILL_GENERATIONS {
             if commands
-                .join(format!(
-                    "{RUN_COMMAND_PREFIX}{generation}{COMMAND_EXTENSION}"
-                ))
+                .join(format!("{RUN_COMMAND_PREFIX}{generation}.md"))
                 .is_file()
             {
                 return generation.to_string();
@@ -57,23 +44,16 @@ pub fn configured_skill_generation(root: &std::path::Path) -> String {
     }
     root.file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix(SKILL_DIRECTORY_PREFIX))
-        .filter(|generation| GENERATIONS.contains(generation))
+        .and_then(|name| name.strip_prefix(INSTALLED_SKILL_DIRECTORY_PREFIX))
+        .filter(|generation| INSTALLED_SKILL_GENERATIONS.contains(generation))
         .unwrap_or(crate::models::constants::engine::ENGINE_V7_ALIAS)
         .to_string()
 }
 
-/// Canonical form when the path exists, separators unified, lowercased on Windows.
+/// [`aidp_util::paths::path_key`] of the canonical form, when the path exists.
 pub fn normalize_path(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let unified =
-        aidp_state::plain_path_str(&resolved.to_string_lossy()).replace(BACKSLASH, SLASH_STR);
-    let trimmed = unified.trim_end_matches(SLASH).to_string();
-    if cfg!(windows) {
-        trimmed.to_lowercase()
-    } else {
-        trimmed
-    }
+    aidp_util::paths::path_key(&resolved.to_string_lossy())
 }
 
 #[cfg(test)]

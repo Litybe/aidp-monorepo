@@ -2,16 +2,20 @@
 //!
 //! Errors use the flat `{ "error", "code" }` shape with the codes `model_missing` and `model_stopped`.
 
-use crate::http::App;
-use crate::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
-use crate::models::constants::model_service::{
-    CODE_BATCH_TOO_LARGE, CODE_MODEL_MISSING, CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED,
-    SEGMENT_EMBED_PENDING, SEGMENT_MODEL, SEGMENT_START, SEGMENT_STOP,
-};
-use crate::models::enums::ApiStatus;
+use crate::app_state::App;
+use crate::models::constants::routes::MEMORY_SEGMENT;
 use crate::models::model_error_body::ModelErrorBody;
 use crate::models::model_patch_body::ModelPatchBody;
 use crate::models::model_queued::ModelQueued;
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::api_error::Reply;
+use aidp_gateway_base::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
+use aidp_gateway_base::models::constants::model_service::{
+    CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED, SEGMENT_EMBED_PENDING, SEGMENT_MODEL,
+};
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_gateway_base::request_body::parse_body;
 use aidp_memory::models::constants::remote::EMBED_MAX_TEXTS;
 use aidp_memory::models::embed_request::EmbedRequest;
 use aidp_memory::models::embed_response::EmbedResponse;
@@ -19,10 +23,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use tiny_http::Method;
-
-const MEMORY_SEGMENT: &str = "memory";
-
-type Reply = (u16, Value);
 
 fn json_reply(status: u16, body: &impl Serialize) -> Reply {
     (status, serde_json::to_value(body).unwrap_or(Value::Null))
@@ -38,20 +38,11 @@ fn failure(status: ApiStatus, code: &str, message: impl ToString) -> Reply {
     )
 }
 
-fn plain_failure(status: ApiStatus, message: impl ToString) -> Reply {
-    failure(status, status.code(), message)
-}
-
-fn parse<T: for<'de> serde::Deserialize<'de>>(body: &Value) -> Result<T, Reply> {
-    serde_json::from_value(body.clone())
-        .map_err(|error| plain_failure(ApiStatus::BadRequest, format!("invalid body: {error}")))
-}
-
 fn start(app: &App) -> Reply {
     if !app.memory.model().start() {
         return failure(
             ApiStatus::Conflict,
-            CODE_MODEL_MISSING,
+            "model_missing",
             "the embedding model is not installed",
         );
     }
@@ -64,13 +55,13 @@ fn stop(app: &App) -> Reply {
 }
 
 fn patch(app: &App, body: &Value) -> Reply {
-    let patch: ModelPatchBody = match parse(body) {
+    let patch: ModelPatchBody = match parse_body(body.clone()) {
         Ok(patch) => patch,
-        Err(reply) => return reply,
+        Err(error) => return error.reply(),
     };
     match app.memory.model().set_autostart(patch.autostart) {
         Ok(()) => json_reply(STATUS_OK, &app.memory.model().status()),
-        Err(error) => plain_failure(ApiStatus::Io, error),
+        Err(error) => ApiError::new(ApiStatus::Io, error).reply(),
     }
 }
 
@@ -87,14 +78,14 @@ fn embed_pending(app: &App) -> Reply {
 }
 
 fn embed(app: &App, body: &Value) -> Reply {
-    let request: EmbedRequest = match parse(body) {
+    let request: EmbedRequest = match parse_body(body.clone()) {
         Ok(request) => request,
-        Err(reply) => return reply,
+        Err(error) => return error.reply(),
     };
     if request.texts.len() > EMBED_MAX_TEXTS {
         return failure(
             ApiStatus::BadRequest,
-            CODE_BATCH_TOO_LARGE,
+            "batch_too_large",
             format!("at most {EMBED_MAX_TEXTS} texts per call"),
         );
     }
@@ -119,7 +110,7 @@ fn embed(app: &App, body: &Value) -> Reply {
                 vectors,
             },
         ),
-        Err(error) => plain_failure(ApiStatus::Internal, error),
+        Err(error) => ApiError::new(ApiStatus::Internal, error).reply(),
     }
 }
 
@@ -131,11 +122,8 @@ pub fn handle(
     _query: &HashMap<String, String>,
     body: &Value,
 ) -> Option<Reply> {
-    let segments: Vec<&str> = path
-        .trim_start_matches("/api")
-        .trim_matches('/')
-        .split('/')
-        .collect();
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     match (method, segments.as_slice()) {
         (Method::Post, [SEGMENT_EMBED]) => Some(embed(app, body)),
         (Method::Get, [MEMORY_SEGMENT, SEGMENT_MODEL]) => {
@@ -143,8 +131,8 @@ pub fn handle(
         }
         (Method::Patch, [MEMORY_SEGMENT, SEGMENT_MODEL]) => Some(patch(app, body)),
         (Method::Post, [MEMORY_SEGMENT, SEGMENT_MODEL, action]) => match *action {
-            SEGMENT_START => Some(start(app)),
-            SEGMENT_STOP => Some(stop(app)),
+            "start" => Some(start(app)),
+            "stop" => Some(stop(app)),
             SEGMENT_EMBED_PENDING => Some(embed_pending(app)),
             _ => None,
         },

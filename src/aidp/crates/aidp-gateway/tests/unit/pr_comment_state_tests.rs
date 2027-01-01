@@ -1,5 +1,5 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const REPO: &str = "acme/widgets";
 const NUMBER: u64 = 7;
@@ -56,4 +56,18 @@ fn handed_ids_are_deduplicated() {
 fn missing_file_loads_empty() {
     let ws = TempWorkspace::new("pr-comment-state-missing");
     assert_eq!(load(ws.path(), REPO, NUMBER), PrCommentStateFile::default());
+}
+
+#[test]
+fn a_corrupt_file_is_never_written_over() {
+    let ws = TempWorkspace::new("pr-comment-state-corrupt");
+    let store = PrCommentState::new(ws.path());
+    let path = state_file(ws.path(), REPO, NUMBER).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, BOGUS_STATE).unwrap();
+    assert!(store
+        .set_point(REPO, NUMBER, POINT, PointState::Ignored)
+        .is_err());
+    assert!(store.add_handed(REPO, NUMBER, &ids(&["a"])).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), BOGUS_STATE);
 }

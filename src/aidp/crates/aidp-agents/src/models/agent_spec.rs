@@ -52,6 +52,11 @@ pub struct AgentSpec {
     pub allowed_push_branch: Option<String>,
 }
 
+/// Whether a deny entry forbids the whole MCP server: no tool named, or `*`.
+pub fn denies_whole_server(tools: &[String]) -> bool {
+    tools.is_empty() || tools.iter().any(|tool| tool == DENY_ALL_TOOLS)
+}
+
 fn is_plain_rule(value: &str) -> bool {
     !value.trim().is_empty()
         && value.chars().all(|character| {
@@ -67,7 +72,9 @@ impl AgentSpec {
             .as_ref()
             .is_some_and(|servers| !servers.is_empty())
         {
-            return Err(AgentError::Config(UNSUPPORTED_MCP_DEFINITIONS.to_string()));
+            return Err(AgentError::InvalidReply(
+                UNSUPPORTED_MCP_DEFINITIONS.to_string(),
+            ));
         }
         let denied_mcp_tool = |server: &String, tools: &Vec<String>| {
             !is_plain_rule(server)
@@ -84,8 +91,12 @@ impl AgentSpec {
                 .iter()
                 .any(|(server, tools)| denied_mcp_tool(server, tools))
         {
-            return Err(AgentError::Config(INVALID_DENY_RULE.to_string()));
+            return Err(AgentError::InvalidReply(INVALID_DENY_RULE.to_string()));
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/agent_spec_tests.rs"]
+mod tests;

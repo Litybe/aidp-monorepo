@@ -49,3 +49,15 @@ fn plain_text_is_one_point() {
 fn h1_and_h5_are_not_split_headings() {
     assert_eq!(split_points("# t\n\n##### deep\n\ntext").len(), 1);
 }
+
+#[test]
+fn a_tilde_fenced_block_is_never_cut() {
+    let points = split_points("intro\n~~~\n## not a title\n- not an item\n~~~\n");
+    assert_eq!(points.len(), 1);
+}
+
+#[test]
+fn the_other_fence_marker_does_not_close_a_block() {
+    let points = split_points("intro\n```\n~~~\n## x\n- y\n```");
+    assert_eq!(points.len(), 1);
+}

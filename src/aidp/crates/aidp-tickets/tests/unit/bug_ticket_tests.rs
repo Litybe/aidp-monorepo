@@ -7,7 +7,7 @@ use crate::model::{Status, Ticket};
 use crate::models::constants::github::EXTRA_BUGS_AFTER_CAP;
 use crate::models::created_issue::{CreatedIssue, SubIssue};
 use crate::models::github_issue::IssueDependency;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::sync::Mutex;
 
 const REPO: &str = "Litybe/PixelHood";
@@ -35,6 +35,7 @@ struct FakeGithub {
     created: Mutex<Vec<(String, String, Vec<String>)>>,
     comments: Mutex<Vec<(u64, String)>>,
     fail_link: Mutex<bool>,
+    fail_listing: Mutex<bool>,
 }
 
 impl FakeGithub {
@@ -160,6 +161,9 @@ impl GithubPort for FakeGithub {
     }
 
     fn sub_issues(&self, _repo: &str, parent: u64) -> anyhow::Result<Vec<SubIssue>> {
+        if *self.fail_listing.lock().unwrap() {
+            anyhow::bail!("gh is down");
+        }
         Ok(self
             .sub_issues
             .lock()
@@ -192,12 +196,12 @@ fn issue(number: u64, title: &str, body: &str, labels: &[&str]) -> GithubIssue {
 fn vault_with_parent(name: &str, fake: &FakeGithub) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
     std::fs::write(
-        crate::config::config_file(workspace.path()).unwrap(),
+        crate::state_access::config_file(workspace.path()).unwrap(),
         CONFIG,
     )
     .unwrap();
     std::fs::write(
-        crate::config::routing_file(workspace.path()).unwrap(),
+        crate::state_access::routing_file(workspace.path()).unwrap(),
         ROUTING,
     )
     .unwrap();
@@ -241,11 +245,13 @@ fn raise(workspace: &TempWorkspace, fake: &FakeGithub) -> BugOutcome {
     create(
         &store,
         fake,
-        PARENT_KEY,
-        PARENT_BRANCH,
-        "le héros ne s'affiche pas",
-        "",
-        "## Test\n- CA-1 ko : sprite absent",
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: PARENT_BRANCH,
+            summary: "le héros ne s'affiche pas",
+            written: "",
+            report: "## Test\n- CA-1 ko : sprite absent",
+        },
     )
     .unwrap()
 }
@@ -329,6 +335,30 @@ fn a_link_that_fails_still_leaves_the_bug_and_its_blocker() {
     assert!(outcome.changed && !outcome.linked);
     assert_eq!(outcome.bug, "GH-301");
     assert_eq!(blockers_of(&mirror(&workspace, PARENT_KEY)).len(), 1);
+}
+
+#[test]
+fn an_unreadable_sub_issue_list_raises_no_bug() {
+    let fake = FakeGithub::default();
+    let workspace = vault_with_parent("bug-listing-fails", &fake);
+    *fake.fail_listing.lock().unwrap() = true;
+    let store = TicketStore::open(workspace.path()).unwrap();
+
+    let raised = create_allowing(
+        &store,
+        &fake,
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: "feat/x",
+            summary: "s",
+            written: "w",
+            report: "r",
+        },
+        0,
+    );
+
+    assert!(raised.is_err());
+    assert!(fake.created.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -431,11 +461,13 @@ fn raise_allowing(workspace: &TempWorkspace, fake: &FakeGithub, extra: usize) ->
     create_allowing(
         &store,
         fake,
-        PARENT_KEY,
-        PARENT_BRANCH,
-        "le spawner n'instancie pas le héros",
-        "",
-        "## Test\n- CA-2 ko",
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: PARENT_BRANCH,
+            summary: "le spawner n'instancie pas le héros",
+            written: "",
+            report: "## Test\n- CA-2 ko",
+        },
         extra,
     )
     .unwrap()
@@ -612,11 +644,13 @@ fn raising_a_bug_with_a_written_body_creates_the_issue_with_it() {
     create(
         &store,
         &fake,
-        PARENT_KEY,
-        PARENT_BRANCH,
-        "le héros ne s'affiche pas",
-        WRITTEN,
-        "## Test\n- CA-1 ko",
+        &NewBug {
+            parent_key: PARENT_KEY,
+            base: PARENT_BRANCH,
+            summary: "le héros ne s'affiche pas",
+            written: WRITTEN,
+            report: "## Test\n- CA-1 ko",
+        },
     )
     .unwrap();
     let created = fake.created.lock().unwrap();

@@ -1,5 +1,7 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_util::names::HERMES_APP_DIR as HERMES_DIR;
+use aidp_util::paths::HERMES_HOME_DIR;
 use std::fs;
 
 fn write_rel(base: &Path, relative: &Path) {

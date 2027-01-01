@@ -1,13 +1,11 @@
 //! `PUT /api/tickets/<key>/links` validates the links, and the ticket views carry them.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use crate::common::daemon::TestDaemon;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};
-use std::fs;
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const VAULT_ENV: &str = "AIDP_VAULT";
 const SERVICE: &str = "svc";
@@ -58,38 +56,8 @@ fn seed_vault(vault: &Path) {
     }
 }
 
-fn boot_server(vault: &Path) -> (ServeHandle, u16) {
-    let state_dir: PathBuf = aidp_tickets::state_access::state_dir(vault).unwrap();
-    fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: vault.to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
-    (serve_on(listener, config).unwrap(), port)
-}
-
-fn put_links(port: u16, key: &str, body: Value) -> (u16, Value) {
-    let response = ureq::put(&format!("http://127.0.0.1:{port}/api/tickets/{key}/links"))
-        .send_json(body)
-        .unwrap_or_else(|e| e.into_response().unwrap());
-    (
-        response.status(),
-        response.into_json().unwrap_or(Value::Null),
-    )
-}
-
-fn get_ticket(port: u16, key: &str) -> Value {
-    ureq::get(&format!("http://127.0.0.1:{port}/api/tickets/{key}"))
-        .call()
-        .unwrap()
-        .into_json()
-        .unwrap()
+fn put_links(daemon: &TestDaemon, key: &str, body: Value) -> (u16, Value) {
+    daemon.put(&format!("/api/tickets/{key}/links"), body)
 }
 
 #[test]
@@ -97,10 +65,10 @@ fn links_are_stored_shown_and_validated() {
     let vault = TempWorkspace::new("gw-links-vault");
     let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
     seed_vault(vault.path());
-    let (handle, port) = boot_server(vault.path());
+    let daemon = TestDaemon::boot(vault.path());
 
     let (status, reply) = put_links(
-        port,
+        &daemon,
         SECOND,
         json!({ "parent": FIRST, "blockedBy": [FIRST, FIRST] }),
     );
@@ -111,27 +79,26 @@ fn links_are_stored_shown_and_validated() {
         json!([{ "key": FIRST, "state": OPEN_STATE }])
     );
 
-    let parent = get_ticket(port, FIRST);
+    let (_, parent) = daemon.get(&format!("/api/tickets/{FIRST}"));
     assert_eq!(parent["ticket"]["children"][0]["key"], SECOND);
 
     assert_eq!(
-        put_links(port, SECOND, json!({ "blockedBy": [SECOND] })).0,
+        put_links(&daemon, SECOND, json!({ "blockedBy": [SECOND] })).0,
         STATUS_BAD_REQUEST
     );
     assert_eq!(
-        put_links(port, SECOND, json!({ "blockedBy": [UNKNOWN] })).0,
+        put_links(&daemon, SECOND, json!({ "blockedBy": [UNKNOWN] })).0,
         STATUS_BAD_REQUEST
     );
     assert_eq!(
-        put_links(port, FIRST, json!({ "blockedBy": [SECOND] })).0,
+        put_links(&daemon, FIRST, json!({ "blockedBy": [SECOND] })).0,
         STATUS_CONFLICT
     );
-    assert_eq!(put_links(port, UNKNOWN, json!({})).0, STATUS_NOT_FOUND);
+    assert_eq!(put_links(&daemon, UNKNOWN, json!({})).0, STATUS_NOT_FOUND);
 
-    let (status, cleared) = put_links(port, SECOND, json!({}));
+    let (status, cleared) = put_links(&daemon, SECOND, json!({}));
     assert_eq!(status, STATUS_OK);
     assert_eq!(cleared["ticket"]["blockedBy"], json!([]));
-    handle.stop();
 }
 
 #[test]
@@ -146,10 +113,29 @@ fn a_done_blocker_shows_closed() {
             Ok(())
         })
         .unwrap();
-    let (handle, port) = boot_server(vault.path());
+    let daemon = TestDaemon::boot(vault.path());
 
-    let (_, reply) = put_links(port, SECOND, json!({ "blockedBy": [FIRST] }));
+    let (_, reply) = put_links(&daemon, SECOND, json!({ "blockedBy": [FIRST] }));
 
     assert_eq!(reply["ticket"]["blockedBy"][0]["state"], CLOSED_STATE);
-    handle.stop();
+}
+
+#[test]
+fn include_done_takes_every_switch_value() {
+    let vault = TempWorkspace::new("gw-include-done-vault");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    seed_vault(vault.path());
+    let store = TicketStore::open(vault.path()).unwrap();
+    store
+        .update(FIRST, |ticket, _, _| {
+            ticket.status = Status::Done;
+            Ok(())
+        })
+        .unwrap();
+    let daemon = TestDaemon::boot(vault.path());
+
+    let (_, list) = daemon.get("/api/tickets?include_done=1");
+
+    let rows = list.as_array().unwrap();
+    assert!(rows.iter().any(|row| row["key"] == FIRST));
 }

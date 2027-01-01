@@ -1,6 +1,6 @@
 use super::*;
 use crate::fake_ports::init;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::{Path, PathBuf};
 
 const VAULT_PIPE: &str = include_str!("../fixtures/vault-worktree/pipeline.yaml");
@@ -99,7 +99,7 @@ fn worktree_dir_runs_are_not_imported_and_receive_no_notes() {
     let worktree = populate_worktree_dir(&feature_dir(&vault.root));
     crate::run::save(&state).unwrap();
 
-    let fresh = aidp_state::StateDb::open_in_memory().unwrap();
+    let fresh = aidp_state::db::StateDb::open_in_memory().unwrap();
     let report = crate::run::import_tree(&fresh, &vault.root.join(PIPELINES_DIR))
         .unwrap()
         .expect("a fresh database imports");

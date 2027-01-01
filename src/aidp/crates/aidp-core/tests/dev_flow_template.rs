@@ -2,17 +2,20 @@
 
 use aidp_core::clock::FixedClock;
 use aidp_core::cost::PriceTable;
-use aidp_core::git::RecordingGit;
 use aidp_core::id::FixedIdGen;
 use aidp_core::models::constants::messages::UNKNOWN_REFUSAL;
 use aidp_core::models::enums::pr_mode::PrMode;
-use aidp_core::models::enums::stack::Stack;
+use aidp_core::models::enums::Stack;
+use aidp_core::models::git::RecordingGit;
+use aidp_core::models::no_usage::NoUsage;
 use aidp_core::pipeline;
 use aidp_core::plan::{self, Plan};
-use aidp_core::run::{init_with, record_resume_with, RunPorts};
-use aidp_core::usage_reader::NoUsage;
-use aidp_core::workflow_emit::{compile_with_source, PlanSource};
-use aidp_testkit::FakeGit;
+use aidp_core::{models::port::PlanSource, workflow_emit::compile_with_source};
+use aidp_core::{
+    models::run_state::RunPorts,
+    run::{init_with, record_resume_with},
+};
+use aidp_testkit::fake_git::FakeGit;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -75,7 +78,7 @@ fn template_path(relative: &str) -> PathBuf {
 
 /// Compiles template `id` of the frozen skill over `inputs` in a scratch workspace and returns the emitted script.
 fn compile_script(id: &str, inputs: Value) -> anyhow::Result<String> {
-    let workspace = aidp_testkit::bound_tempdir();
+    let workspace = aidp_testkit::temp_workspace::bound_tempdir();
     let clock = FixedClock::from_rfc3339(FIXED_TIME);
     let ids = FixedIdGen(FIXED_RUN_ID.to_string());
     let git = RecordingGit::new();
@@ -159,50 +162,58 @@ fn stack_markers(script: &str) -> [bool; 4] {
 
 #[test]
 fn dev_flow_template_keeps_only_the_csharp_test_stages() {
-    let script = dev_flow(Stack::Csharp, &[]).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::Csharp, &[]).unwrap();
     assert_eq!(stack_markers(&script), [true, false, false, false]);
 }
 
 #[test]
 fn dev_flow_template_keeps_only_the_lambda_ts_test_stages() {
-    let script = dev_flow(Stack::LambdaTs, &[]).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::LambdaTs, &[]).unwrap();
     assert_eq!(stack_markers(&script), [false, true, false, false]);
 }
 
 #[test]
 fn dev_flow_template_keeps_only_the_rust_test_stages() {
-    let script = dev_flow(Stack::Rust, &[]).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::Rust, &[]).unwrap();
     assert_eq!(stack_markers(&script), [false, false, false, true]);
 }
 
 #[test]
 fn dev_flow_template_keeps_only_the_ts_node_test_stages() {
-    let script = dev_flow(Stack::TsNode, &[]).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::TsNode, &[]).unwrap();
     assert_eq!(stack_markers(&script), [false, false, true, false]);
 }
 
 #[test]
 fn dev_flow_template_routes_angular_to_the_vitest_stages() {
-    let script = dev_flow(Stack::Angular, &[]).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::Angular, &[]).unwrap();
     assert_eq!(stack_markers(&script), [false, false, true, false]);
 }
 
 #[test]
 fn dev_flow_template_skips_branch_setup_when_the_branch_is_ready() {
-    let script = dev_flow(Stack::Rust, &[(BRANCH_READY_INPUT, json!(true))]).unwrap();
+    let script = dev_flow(
+        aidp_core::models::enums::Stack::Rust,
+        &[(BRANCH_READY_INPUT, json!(true))],
+    )
+    .unwrap();
     assert!(!runs_stage(&script, PREPARE_BRANCH_STAGE));
 }
 
 #[test]
 fn dev_flow_template_runs_branch_setup_when_the_branch_is_not_ready() {
-    let script = dev_flow(Stack::Rust, &[(BRANCH_READY_INPUT, json!(false))]).unwrap();
+    let script = dev_flow(
+        aidp_core::models::enums::Stack::Rust,
+        &[(BRANCH_READY_INPUT, json!(false))],
+    )
+    .unwrap();
     assert!(runs_stage(&script, PREPARE_BRANCH_STAGE));
 }
 
 #[test]
 fn dev_flow_template_opens_a_draft_pr_with_an_assumptions_section() {
     let script = dev_flow(
-        Stack::Rust,
+        aidp_core::models::enums::Stack::Rust,
         &[(PR_INPUT, serde_json::to_value(PrMode::Draft).unwrap())],
     )
     .unwrap();
@@ -215,7 +226,7 @@ fn dev_flow_template_opens_a_draft_pr_with_an_assumptions_section() {
 #[test]
 fn dev_flow_template_drops_push_pr_when_pr_is_none() {
     let script = dev_flow(
-        Stack::Rust,
+        aidp_core::models::enums::Stack::Rust,
         &[(PR_INPUT, serde_json::to_value(PrMode::None).unwrap())],
     )
     .unwrap();
@@ -224,13 +235,13 @@ fn dev_flow_template_drops_push_pr_when_pr_is_none() {
 
 #[test]
 fn dev_flow_template_refuses_the_unknown_stack() {
-    let error = dev_flow(Stack::Unknown, &[]).unwrap_err();
+    let error = dev_flow(aidp_core::models::enums::Stack::Unknown, &[]).unwrap_err();
     assert!(format!("{error:#}").contains(UNKNOWN_REFUSAL));
 }
 
 #[test]
 fn dev_flow_template_prompt_demand_keeps_the_requirements_note() {
-    let script = dev_flow(Stack::Rust, &[]).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::Rust, &[]).unwrap();
     assert!(runs_stage(&script, DISCOVER_PROMPT_STAGE));
     assert!(runs_stage(&script, DISCOVER_SYNTHESIS_STAGE));
     assert!(script.contains(REQUIREMENTS_NOTE));
@@ -242,7 +253,7 @@ fn dev_flow_template_jira_demand_keeps_the_requirements_note() {
         (JIRA_KEYS_INPUT, json!([JIRA_KEY])),
         (PROMPT_INPUT, json!("")),
     ];
-    let script = dev_flow(Stack::Rust, &overrides).unwrap();
+    let script = dev_flow(aidp_core::models::enums::Stack::Rust, &overrides).unwrap();
     assert!(runs_stage(&script, DISCOVER_JIRA_STAGE));
     assert!(script.contains(REQUIREMENTS_NOTE));
 }
@@ -250,7 +261,7 @@ fn dev_flow_template_jira_demand_keeps_the_requirements_note() {
 /// Compiles template `id` with `publish` set; the correction template also gets its stack and report.
 fn publishing_script(id: &str, publish: &str) -> String {
     let mut inputs = if id == CORRECTION_ID {
-        flow_inputs(Stack::Rust)
+        flow_inputs(aidp_core::models::enums::Stack::Rust)
     } else {
         serde_json::Map::new()
     };
@@ -276,7 +287,7 @@ fn agent_publishing_templates_keep_the_git_push_skill() {
 
 #[test]
 fn correction_template_comments_the_pr_and_never_creates_one() {
-    let mut inputs = flow_inputs(Stack::Rust);
+    let mut inputs = flow_inputs(aidp_core::models::enums::Stack::Rust);
     inputs.remove(FEATURE_INPUT);
     let script = compile_script(CORRECTION_ID, Value::Object(inputs)).unwrap();
     assert!(!script.contains(PR_CREATE_MARKER));

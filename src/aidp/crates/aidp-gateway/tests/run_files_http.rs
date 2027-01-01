@@ -1,11 +1,12 @@
 //! `/api/runs/:id/files` and the ticket `flowSummary` on a real daemon: fixture run directory,
 //! listing, PNG type, traversal refusal, unknown run, and a ticket without a flow.
 
+use crate::common::config;
 use aidp_core::models::run_state::RunState;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::native_runs::state::RunStore;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_runs::native_runs::state::RunStore;
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::Value;
@@ -86,12 +87,10 @@ fn boot() -> Fixture {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir,
-        vault_root: vault.path().to_path_buf(),
         hook_token: String::new(),
         ui_token: String::new(),
-        read_only: false,
         allowed_origins: vec![ANDROID_ORIGIN.to_string()],
+        ..config::config(state_dir, vault.path().to_path_buf())
     };
     let handle = serve_on(listener, config).unwrap();
     Fixture {

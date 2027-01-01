@@ -4,8 +4,6 @@
 pub const EVENT_DISPATCHER_TICK: &str = "dispatcher.tick";
 /// `meta` row marking the one-time queueing of every existing ticket text.
 pub const META_TICKET_TEXT_SEEDED: &str = "ticket_text_seeded";
-/// Trigger of the job that indexes the pending ticket texts.
-pub const TRIGGER_TICKET_TEXT: &str = "ticket-text";
 /// Pending ticket texts read and indexed per round.
 pub const TICKET_TEXT_BATCH: usize = 100;
 /// Rounds one job may run before it leaves the rest to the next one.
@@ -20,7 +18,3 @@ pub const CLEAR_PENDING: &str =
 /// Queues every existing ticket once.
 pub const SEED_PENDING: &str =
     "INSERT OR IGNORE INTO ticket_text_dirty (key, queued_at_ms) SELECT key, 0 FROM tickets";
-/// Reads one `meta` row.
-pub const SELECT_META: &str = "SELECT value FROM meta WHERE key = ?1";
-/// Writes one `meta` row.
-pub const UPSERT_META: &str = "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)";

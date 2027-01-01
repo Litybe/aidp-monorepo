@@ -2,22 +2,21 @@
 //! never runs inside the reconcile path and never blocks it.
 
 use crate::doctor::transient::{classify, is_art_template};
-use crate::flows::executor::step_at_cursor;
-use crate::flows::pipeline_inputs::ticket_key;
-use crate::models::constants::doctor::{
-    BUG_CAPPED_STEP, CAP_INCIDENT_SEPARATOR, DOCTOR_TEMPLATE, EFFECT_SEPARATOR, FRESH_RUN_HOURS,
-    INCIDENT_SEPARATOR, RUN_CAUSE_PREFIX, RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
-};
 use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
-use crate::models::native_run_view::NativeRunView;
 use crate::models::{DoctorCandidate, DoctorFlowSnapshot};
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_flows::{effect_id, FlowStatus, StepKind, StepReason, StepState, StepStatus};
-use aidp_util::time::millis_of;
+use aidp_flows::machine::step_at_cursor;
+use aidp_flows::models::enums::StepReason;
+use aidp_flows::models::EffectId;
+use aidp_flows::{machine::effect_id, FlowStatus, StepKind, StepState, StepStatus};
+use aidp_gateway_base::models::constants::doctor::{
+    BUG_CAPPED_STEP, DOCTOR_TEMPLATE, FRESH_RUN_HOURS, INCIDENT_SEPARATOR, RUN_CAUSE_PREFIX,
+    RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
+};
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_flows::flows::pipeline_inputs::ticket_key;
+use aidp_util::time::{millis_of, MILLIS_PER_HOUR, MILLIS_PER_MINUTE};
 use std::collections::BTreeSet;
-
-const MILLIS_PER_MINUTE: i64 = 60_000;
-const MILLIS_PER_HOUR: i64 = 60 * MILLIS_PER_MINUTE;
 
 /// Escalation reasons a human or the product chose: not a pipeline failure.
 const HUMAN_OR_PRODUCT_REASONS: [StepReason; 5] = [
@@ -104,7 +103,7 @@ fn flow_candidate(
     let detail = format!(
         "{step} {} ({}): {}",
         state.status.as_wire(),
-        row.reason.as_deref().unwrap_or("-"),
+        row.reason.as_ref().map_or("-", StepReason::as_str),
         row.detail.as_deref().unwrap_or("-")
     );
     if step == BUG_CAPPED_STEP {
@@ -137,7 +136,7 @@ fn bug_cap_candidate(
         .as_deref()
         .and_then(millis_of)
         .unwrap_or(0);
-    found.id = format!("{}{CAP_INCIDENT_SEPARATOR}{started}", found.id);
+    found.id = format!("{}.{started}", found.id);
     found
 }
 
@@ -168,7 +167,7 @@ fn art_findings(
     }
     let mut text = format!(
         "{} {}",
-        row.reason.as_deref().unwrap_or_default(),
+        row.reason.as_ref().map_or("", StepReason::as_str),
         row.detail.as_deref().unwrap_or_default()
     );
     if let Some(run) = run {
@@ -180,7 +179,7 @@ fn art_findings(
 
 /// The current step when it failed or escalated, else the last one that did.
 fn failing_step(state: &aidp_flows::FlowState) -> Option<(&str, &StepState)> {
-    let failed = |row: &StepState| matches!(row.status, StepStatus::Failed | StepStatus::Escalated);
+    let failed = |row: &StepState| row.status.is_failed();
     if let Some(current) = state.current.as_deref() {
         if let Some(row) = state.steps.get(current).filter(|row| failed(row)) {
             return Some((current, row));
@@ -198,7 +197,7 @@ fn chosen_by_human_or_product(row: &StepState) -> bool {
     row.status == StepStatus::Escalated
         && HUMAN_OR_PRODUCT_REASONS
             .iter()
-            .any(|reason| row.reason.as_deref() == Some(reason.as_str()))
+            .any(|reason| row.reason.as_ref() == Some(reason))
 }
 
 /// Milliseconds the doctor itself has seen step `step` stuck.
@@ -289,7 +288,7 @@ fn live_step_candidate(
                     row,
                     format!(
                         "{step} waiting_external ({}) for over {waiting_minutes} min",
-                        row.reason.as_deref().unwrap_or("-")
+                        row.reason.as_ref().map_or("-", StepReason::as_str)
                     ),
                 )
             })
@@ -317,7 +316,7 @@ fn candidate(
         run_id: snapshot.sessions.get(&effect).cloned(),
         project_id: None,
         detail,
-        live: is_going(state.status),
+        live: state.status.is_going(),
         activity_ms: [
             row.finished_at.as_deref(),
             row.started_at.as_deref(),
@@ -328,13 +327,6 @@ fn candidate(
         .find_map(millis_of)
         .unwrap_or(0),
     }
-}
-
-fn is_going(status: FlowStatus) -> bool {
-    matches!(
-        status,
-        FlowStatus::Running | FlowStatus::WaitingExternal | FlowStatus::WaitingHuman
-    )
 }
 
 /// A paused run that is still live, filed under the flow step that launched it when there is
@@ -371,7 +363,7 @@ fn run_candidate(input: &DetectInput<'_>, run: &NativeRunView) -> Option<DoctorC
         let state = &snapshot.state;
         let is_current = state.current.as_deref() == Some(step.as_str())
             && state.steps.get(&step).map(|row| row.iteration) == Some(iteration);
-        if !is_going(state.status) || !is_current {
+        if !state.status.is_going() || !is_current {
             continue;
         }
         return Some(DoctorCandidate {
@@ -391,12 +383,7 @@ fn run_candidate(input: &DetectInput<'_>, run: &NativeRunView) -> Option<DoctorC
     if owned || input.now_ms - at > FRESH_RUN_HOURS * MILLIS_PER_HOUR || replaced(input, run) {
         return None;
     }
-    let key = run
-        .request
-        .ticket
-        .clone()
-        .or_else(|| run.request.target.clone())
-        .unwrap_or_else(|| run.run_id.clone());
+    let key = run.subject().unwrap_or(&run.run_id).to_string();
     Some(DoctorCandidate {
         id: run_incident_id(&key, &run.run_id),
         ticket: key.clone(),
@@ -414,29 +401,19 @@ fn run_candidate(input: &DetectInput<'_>, run: &NativeRunView) -> Option<DoctorC
 
 /// True when a newer run of the same ticket (or target) and template exists.
 fn replaced(input: &DetectInput<'_>, run: &NativeRunView) -> bool {
-    let subject = |other: &NativeRunView| {
-        other
-            .request
-            .ticket
-            .clone()
-            .or_else(|| other.request.target.clone())
-    };
     let started = millis_of(&run.started_at).unwrap_or(0);
     input.runs.iter().any(|other| {
         other.run_id != run.run_id
             && other.template_id == run.template_id
-            && subject(other) == subject(run)
+            && other.subject() == run.subject()
             && millis_of(&other.started_at).unwrap_or(0) > started
     })
 }
 
 /// `(step, iteration)` of a `<step>:<iteration>:start_pipeline` effect id.
 pub fn step_of_effect(effect: &str) -> Option<(String, u32)> {
-    let mut parts = effect.rsplitn(3, EFFECT_SEPARATOR);
-    let kind = parts.next()?;
-    let iteration = parts.next()?.parse().ok()?;
-    let step = parts.next()?;
-    (kind == START_PIPELINE_SUFFIX).then(|| (step.to_string(), iteration))
+    let effect = EffectId::parse(effect)?;
+    (effect.kind == START_PIPELINE_SUFFIX).then(|| (effect.step.to_string(), effect.iteration))
 }
 
 #[cfg(test)]

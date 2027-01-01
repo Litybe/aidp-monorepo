@@ -1,4 +1,4 @@
-use crate::models::enums::Route;
+use crate::models::enums::route::Route;
 use serde::{Deserialize, Serialize};
 
 /// Where a memory applies.

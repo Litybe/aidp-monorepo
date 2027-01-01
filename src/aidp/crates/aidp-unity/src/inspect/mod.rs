@@ -3,17 +3,30 @@
 
 mod animators;
 mod anims;
+mod asset_kind;
+mod asset_reading;
 mod audio;
 mod build;
 mod health;
 mod index_cache;
 mod kinds;
+mod ldtk;
+mod models;
 mod palette;
+mod palette_colors;
+mod palette_scan;
+mod prefab_gizmos;
+mod prefab_nodes;
 mod prefab_patch;
 mod prefabs;
+mod scene_scan;
 mod scenes;
+mod scriptable_analysis;
+mod scriptable_load;
 mod scriptables;
 mod sprites;
+mod tag_manager;
+mod texture_type;
 mod units;
 
 pub use animators::{
@@ -40,38 +53,53 @@ pub use kinds::{
     AnimatorIssueKind, AnimatorMode, AnimatorParamKind, PaletteMode, PrefabFieldKind,
     PrefabGizmoKind, ScriptableColumnKind,
 };
-pub use palette::{
-    inspect_palette, inspect_palette_with_index, parse_palette_colors, PaletteColor,
-    PaletteOptions, PaletteReport, PaletteSource, PaletteSummary, SpritePalette,
-};
+pub use models::ldtk_entity_def::LdtkEntityDef;
+pub use models::ldtk_layer_def::LdtkLayerDef;
+pub use models::ldtk_level_summary::LdtkLevelSummary;
+pub use models::ldtk_map::LdtkMap;
+pub use models::palette_color::PaletteColor;
+pub use models::palette_options::PaletteOptions;
+pub use models::palette_report::PaletteReport;
+pub use models::palette_source::PaletteSource;
+pub use models::palette_summary::PaletteSummary;
+pub use models::prefab_component::PrefabComponent;
+pub use models::prefab_detail::PrefabDetail;
+pub use models::prefab_field::PrefabField;
+pub use models::prefab_gizmo_2d::PrefabGizmo2D;
+pub use models::prefab_node::PrefabNode;
+pub use models::prefab_override::PrefabOverride;
+pub use models::prefab_summary::PrefabSummary;
+pub use models::scene_summary::SceneSummary;
+pub use models::scenes_report::ScenesReport;
+pub use models::scriptable_column::ScriptableColumn;
+pub use models::scriptable_row::ScriptableRow;
+pub use models::scriptable_table::ScriptableTable;
+pub use models::scriptable_type_summary::ScriptableTypeSummary;
+pub use models::sorting_layer::SortingLayer;
+pub use models::sprite_palette::SpritePalette;
+pub use models::tag_manager::TagManager;
+pub use palette::{inspect_palette, inspect_palette_with_index};
+pub use palette_colors::parse_palette_colors;
 pub use prefab_patch::{patch_prefab, PrefabFieldPatch, PrefabPatchResult};
-pub use prefabs::{
-    inspect_prefab, list_prefabs, PrefabComponent, PrefabDetail, PrefabField, PrefabGizmo2D,
-    PrefabNode, PrefabOverride, PrefabSummary,
-};
-pub use scenes::{
-    inspect_scenes, inspect_scenes_with_index, LdtkEntityDef, LdtkLayerDef, LdtkLevelSummary,
-    LdtkMap, SceneSummary, ScenesReport, SortingLayer, TagManager,
-};
+pub use prefabs::{inspect_prefab, list_prefabs};
+pub use scenes::{inspect_scenes, inspect_scenes_with_index};
 pub use scriptables::{
     inspect_scriptable_table_with_index, list_scriptable_types_with_index, patch_scriptable,
-    ScriptableColumn, ScriptableRow, ScriptableTable, ScriptableTypeSummary,
 };
 pub use sprites::{
     inspect_sprites, inspect_sprites_with_index, read_sprite_sheet, Rect, SpriteInfo, SpriteRef,
     SpriteResolver, SpriteSheet, SpriteSlice,
 };
 
-use crate::UnityError;
+use crate::assets::ASSETS_DIR;
+use crate::error::UnityError;
+use aidp_util::paths::to_forward_slashes;
+use asset_reading::{is_meta, read_guid, read_meta, read_text_refs, Meta, TextRefs};
 use index_cache::{Entry, Listing, Parsed};
-use regex::Regex;
-use serde_yaml::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-const ASSETS_DIR: &str = "Assets";
-const META_EXT: &str = ".meta";
 /// Folders whose `.meta` only declare GUIDs a project may reference.
 const EXTERNAL_DIRS: [&str; 2] = ["Packages", "Library/PackageCache"];
 const TEXT_EXTS: [&str; 10] = [
@@ -86,20 +114,13 @@ const TEXT_EXTS: [&str; 10] = [
     "spriteatlas",
     "mixer",
 ];
-/// Scenes and prefabs: where a missing script matters.
-const SCRIPT_HOLDER_EXTS: [&str; 2] = ["prefab", "unity"];
-const YAML_HEADER: &[u8] = b"%YAML";
+pub(super) const YAML_HEADER: &[u8] = b"%YAML";
 const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
 const BUILTIN_GUIDS: [&str; 3] = [
     "0000000000000000e000000000000000",
     "0000000000000000f000000000000000",
     "00000000000000000000000000000000",
 ];
-const MISSING_SCRIPT: &str = "m_Script: {fileID: 0}";
-
-static GUID_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"guid: ([0-9a-f]{32})").unwrap_or_else(|_| unreachable!("static pattern"))
-});
 
 /// Import settings of a texture `.meta`.
 #[derive(Debug, Clone, Default)]
@@ -118,19 +139,6 @@ pub struct AudioMeta {
     pub load_type: Option<i64>,
     pub force_to_mono: Option<bool>,
     pub compression_format: Option<i64>,
-}
-
-/// What one asset `.meta` declares.
-struct Meta {
-    guid: String,
-    texture: Option<TextureMeta>,
-    audio: Option<AudioMeta>,
-}
-
-/// The GUIDs one Unity YAML file points to.
-struct TextRefs {
-    guids: Vec<String>,
-    missing_script: bool,
 }
 
 /// What was read from disk, by file.
@@ -171,61 +179,18 @@ pub(crate) fn extension(path: &str) -> String {
 pub struct ProjectIndex {
     pub assets: Vec<Asset>,
     by_guid: HashMap<String, usize>,
+    by_path: HashMap<String, usize>,
     external: HashSet<String>,
     /// `references[i]`: indexes of the assets `assets[i]` points to.
     pub references: Vec<BTreeSet<usize>>,
     pub referenced_by: Vec<BTreeSet<usize>>,
-    /// `(asset, guid)` pairs whose guid is nowhere.
+    /// `(asset, guid)` pairs whose guid is nowhere, in asset order.
     pub broken: Vec<(usize, String)>,
     pub missing_scripts: Vec<usize>,
 }
 
 fn skipped(name: &str) -> bool {
     name.starts_with('.') || name.ends_with('~')
-}
-
-fn int(map: &Value, key: &str) -> Option<i64> {
-    let sections = [None, Some("defaultSettings"), Some("textureSettings")];
-    sections.iter().find_map(|section| {
-        let holder = match section {
-            Some(name) => map.get(name)?,
-            None => map,
-        };
-        let value = holder.get(key)?;
-        value.as_i64().or_else(|| value.as_bool().map(i64::from))
-    })
-}
-
-fn texture_meta(importer: &Value) -> TextureMeta {
-    let secondary = importer
-        .get("secondarySpriteTextures")
-        .and_then(Value::as_sequence)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let guid = item.get("texture")?.get("guid")?.as_str()?.to_string();
-                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-                    Some((name.to_string(), guid))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    TextureMeta {
-        texture_type: int(importer, "textureType"),
-        ppu: importer.get("spritePixelsToUnits").and_then(Value::as_f64),
-        filter_mode: int(importer, "filterMode"),
-        compression: int(importer, "textureCompression"),
-        secondary,
-    }
-}
-
-fn audio_meta(importer: &Value) -> AudioMeta {
-    AudioMeta {
-        load_type: int(importer, "loadType"),
-        force_to_mono: int(importer, "forceToMono").map(|v| v != 0),
-        compression_format: int(importer, "compressionFormat"),
-    }
 }
 
 impl ProjectIndex {
@@ -261,12 +226,13 @@ impl ProjectIndex {
             let Some(meta) = meta else {
                 continue;
             };
-            let rel = source
-                .path
-                .strip_prefix(project_root)
-                .unwrap_or(&source.path)
-                .to_string_lossy()
-                .replace('\\', "/");
+            let rel = to_forward_slashes(
+                &source
+                    .path
+                    .strip_prefix(project_root)
+                    .unwrap_or(&source.path)
+                    .to_string_lossy(),
+            );
             let ext = extension(&rel);
             if !source.is_dir
                 && source.stamp.0 <= MAX_TEXT_BYTES
@@ -295,6 +261,11 @@ impl ProjectIndex {
             .enumerate()
             .map(|(i, a)| (a.guid.clone(), i))
             .collect();
+        let by_path: HashMap<String, usize> = assets
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.path.clone(), i))
+            .collect();
         let mut index = Self {
             references: vec![BTreeSet::new(); assets.len()],
             referenced_by: vec![BTreeSet::new(); assets.len()],
@@ -306,6 +277,7 @@ impl ProjectIndex {
                 .collect(),
             assets,
             by_guid,
+            by_path,
             broken: Vec::new(),
             missing_scripts: Vec::new(),
         };
@@ -346,54 +318,19 @@ impl ProjectIndex {
     }
 
     pub fn find_path(&self, path: &str) -> Option<usize> {
-        let wanted = path.replace('\\', "/");
-        self.assets.iter().position(|a| a.path == wanted)
+        self.by_path.get(&to_forward_slashes(path)).copied()
+    }
+
+    /// The part of `broken` that belongs to `assets[at]`.
+    pub(super) fn broken_of(&self, at: usize) -> &[(usize, String)] {
+        let start = self.broken.partition_point(|(from, _)| *from < at);
+        let end = self.broken.partition_point(|(from, _)| *from <= at);
+        &self.broken[start..end]
     }
 
     pub fn find_guid(&self, guid: &str) -> Option<usize> {
         self.by_guid.get(guid).copied()
     }
-}
-
-fn is_meta(path: &Path) -> bool {
-    path.to_string_lossy().ends_with(META_EXT)
-}
-
-fn guid_in(text: &str) -> Option<String> {
-    GUID_RE.captures(text).map(|c| c[1].to_string())
-}
-
-fn read_guid(path: &Path) -> Option<String> {
-    guid_in(&std::fs::read_to_string(path).ok()?)
-}
-
-fn read_meta(path: &Path) -> Option<Arc<Meta>> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let guid = guid_in(&text)?;
-    let quoted = GUID_RE.replace_all(&text, r#"guid: "$1""#);
-    let doc: Value = serde_yaml::from_str(&quoted).unwrap_or(Value::Null);
-    Some(Arc::new(Meta {
-        guid,
-        texture: doc.get("TextureImporter").map(texture_meta),
-        audio: doc.get("AudioImporter").map(audio_meta),
-    }))
-}
-
-fn read_text_refs(file: &Path) -> Option<Arc<TextRefs>> {
-    let bytes = std::fs::read(file).ok()?;
-    if !bytes.starts_with(YAML_HEADER) {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let ext = extension(&file.to_string_lossy());
-    let guids: BTreeSet<&str> = GUID_RE
-        .captures_iter(&text)
-        .filter_map(|c| c.get(1).map(|m| m.as_str()))
-        .collect();
-    Some(Arc::new(TextRefs {
-        guids: guids.into_iter().map(str::to_string).collect(),
-        missing_script: SCRIPT_HOLDER_EXTS.contains(&ext.as_str()) && text.contains(MISSING_SCRIPT),
-    }))
 }
 
 #[cfg(test)]

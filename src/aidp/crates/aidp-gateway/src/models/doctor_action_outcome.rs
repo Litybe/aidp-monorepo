@@ -13,4 +13,8 @@ pub struct DoctorActionOutcome {
     pub ok: bool,
     pub detail: String,
     pub at: String,
+    /// This action lifted a ticket ceiling. Incidents saved without it say so in `detail` only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub budget_raised: bool,
 }

@@ -1,4 +1,5 @@
-use crate::models::constants::mcp_rag::{DEFAULT_BUDGET, DEFAULT_K};
+use crate::models::constants::mcp_rag::DEFAULT_K;
+use aidp_memory::models::constants::limits::DEFAULT_SEARCH_BUDGET;
 use serde::Deserialize;
 
 fn default_k() -> usize {
@@ -6,7 +7,7 @@ fn default_k() -> usize {
 }
 
 fn default_budget() -> usize {
-    DEFAULT_BUDGET
+    DEFAULT_SEARCH_BUDGET
 }
 
 /// The arguments of the `rag_search` tool.

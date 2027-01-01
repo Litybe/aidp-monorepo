@@ -1,28 +1,22 @@
 //! Run status verdict, resume anchors and gate approval.
 
 use super::db::update_state;
-use super::{RunState, StageState, StageStatus};
+use super::system_ports::SystemPorts;
 use crate::clock::{Clock, SystemClock};
-use crate::cost::PriceTable;
 use crate::git::GitCli;
-use crate::id::SystemIdGen;
+use crate::models::enums::gate_decision_kind::GateDecisionKind;
+use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
+use crate::models::no_usage::NoUsage;
 use crate::models::run_state::{GateDecision, RunPorts};
-use crate::usage_reader::NoUsage;
-use serde::{Deserialize, Serialize};
+use crate::models::run_state::{RunState, StageState, StageStatus};
 use std::path::Path;
 
 /// One-word verdict for the whole run, shared by `aidp status`, the summary
 /// renderer and the generated Obsidian notes so all three agree.
 pub fn overall_status(state: &RunState) -> RunStatus {
-    let terminal = |s: &StageState| {
-        matches!(
-            s.status,
-            StageStatus::Success | StageStatus::Cancel | StageStatus::Skipped
-        )
-    };
-    let all_done = state.stages.iter().all(terminal);
+    let all_done = state.stages.iter().all(|s| s.status.is_terminal());
     if state.stages.iter().any(|s| s.status == StageStatus::Cancel) && all_done {
         RunStatus::Failed
     } else if all_done {
@@ -51,7 +45,7 @@ fn stage_named<'a>(state: &'a mut RunState, name: &str) -> anyhow::Result<&'a mu
         .stages
         .iter_mut()
         .find(|s| s.name == name)
-        .ok_or_else(|| anyhow::anyhow!("stage not found: {name}"))
+        .ok_or_else(|| PipelineError::UnknownStage(format!("stage not found: {name}")).into())
 }
 
 /// Marks a stage `Skipped` (its `when:` evaluated false) in `state` only; terminal, non-failing.
@@ -89,18 +83,9 @@ pub fn record_resume(
     pending_gate: Option<String>,
     crossed_boundary: Option<String>,
 ) -> anyhow::Result<()> {
-    let clock = SystemClock;
-    let ids = SystemIdGen;
-    let git = GitCli;
-    let prices = PriceTable::from_env_or_embedded();
-    let ports = RunPorts {
-        clock: &clock,
-        ids: &ids,
-        git: &git,
-        prices: &prices,
-        usage: &NoUsage,
-        runner: &*crate::host_runner::current(),
-    };
+    let system = SystemPorts::default();
+    let runner = crate::host_runner::current();
+    let ports = system.ports(&GitCli, &NoUsage, &*runner);
     record_resume_with(
         state,
         workflow_run_id,
@@ -203,34 +188,6 @@ pub fn approved_gates(state: &RunState) -> Vec<String> {
         .collect()
 }
 
-/// Outcome of a gate: `approve`, `revise` and `abort` are persisted, `pending` is only echoed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GateDecisionKind {
-    Approve,
-    Revise,
-    Abort,
-    Pending,
-}
-
-impl std::fmt::Display for GateDecisionKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl GateDecisionKind {
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Approve => "approve",
-            Self::Revise => "revise",
-            Self::Abort => "abort",
-            Self::Pending => "pending",
-        }
-    }
-}
-
 pub const WORKFLOW_RESULT_FILE: &str = "workflow-result.json";
 
 /// Resume anchor recovered from a Workflow result file.
@@ -290,7 +247,7 @@ pub fn parse_resume_anchor(raw: &str) -> anyhow::Result<ResumeAnchor> {
 pub fn read_resume_anchor(run_dir: &Path) -> anyhow::Result<Option<ResumeAnchor>> {
     use anyhow::Context;
     let path = run_dir.join(WORKFLOW_RESULT_FILE);
-    let raw = match crate::text::read_text_lenient(&path) {
+    let raw = match aidp_util::text::read_text_file(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -315,25 +272,15 @@ pub fn anchor_not_persisted(state: &RunState) -> bool {
     )
 }
 
-/// A stage DECLARES a gate when `gate:` is present and neither `false` nor `null`.
-fn declares_gate(stage: &crate::pipeline::Stage) -> bool {
-    match &stage.gate {
-        None => false,
-        Some(serde_yaml::Value::Bool(b)) => *b,
-        Some(serde_yaml::Value::Null) => false,
-        Some(_) => true,
-    }
-}
-
 /// Resolve `--approve-gate` values (repeatable, `*` accepted) against the pipeline's DECLARED
 /// gates — a stage whose `gate:` key is present and neither `false` nor `null`.
 pub fn resolve_approve_gates(
-    pipe: &crate::pipeline::Pipeline,
+    pipe: &crate::models::pipeline::Pipeline,
     requested: &[String],
 ) -> (Vec<String>, Vec<String>) {
     let declared: Vec<String> = crate::pipeline::flat_stages(pipe)
         .into_iter()
-        .filter(|s| declares_gate(s))
+        .filter(|s| s.declares_gate())
         .map(|s| s.name.clone())
         .collect();
 
@@ -360,9 +307,7 @@ pub fn resolve_approve_gates(
 /// Parse the comma-joined gate list the ticket dispatcher writes into
 /// `AIDP_AUTO_APPROVE_GATES` (including the single value `"*"`).
 pub fn parse_auto_approve_gates(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+    aidp_util::text::comma_list(raw)
+        .map(str::to_string)
         .collect()
 }

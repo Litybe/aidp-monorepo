@@ -5,6 +5,7 @@ use crate::models::constants::limits::{
 };
 use crate::models::constants::words::STOPWORDS;
 use crate::models::glossary::Glossary;
+use aidp_util::text::fold_accent;
 use std::collections::{HashMap, HashSet};
 
 const TERM_JOINER: &str = " OR ";
@@ -18,28 +19,16 @@ pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(CHARS_PER_TOKEN)
 }
 
-/// Lowercases a character and drops the common French and Latin diacritics.
-pub fn fold_char(character: char) -> char {
-    match character {
-        'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => 'a',
-        'ç' => 'c',
-        'è' | 'é' | 'ê' | 'ë' => 'e',
-        'ì' | 'í' | 'î' | 'ï' => 'i',
-        'ñ' => 'n',
-        'ò' | 'ó' | 'ô' | 'ö' | 'õ' => 'o',
-        'ù' | 'ú' | 'û' | 'ü' => 'u',
-        'ý' | 'ÿ' => 'y',
-        'œ' => 'o',
-        other => other,
-    }
-}
-
 /// Lowercases and strips diacritics.
 pub fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(fold_char)
-        .collect()
+    let mut folded = String::with_capacity(text.len());
+    for character in text.chars().flat_map(char::to_lowercase) {
+        match fold_accent(character) {
+            Some(plain) => folded.push_str(plain),
+            None => folded.push(character),
+        }
+    }
+    folded
 }
 
 /// Whether a folded word is a stopword.
@@ -181,12 +170,7 @@ pub fn singular(term: &str) -> String {
     }
 }
 
-/// An FTS5 match expression: every term as a prefix, joined with `OR`, widened by the installed glossary.
-pub fn match_expression(query: &str) -> Option<String> {
-    match_expression_with(query, crate::glossary::current().as_deref())
-}
-
-/// [`match_expression`] with an explicit glossary.
+/// An FTS5 match expression: every term as a prefix, joined with `OR`, widened by `glossary`.
 ///
 /// Synonyms fill what is left of the term cap after the original terms; a multi-word synonym is an `AND` of its words.
 pub fn match_expression_with(query: &str, glossary: Option<&Glossary>) -> Option<String> {
@@ -211,11 +195,21 @@ pub fn match_expression_with(query: &str, glossary: Option<&Glossary>) -> Option
     Some(clauses.join(TERM_JOINER))
 }
 
+/// The index does not fold ligatures, so a term holding `oe` or `ae` is also searched as written.
 fn term_clause(term: &str) -> String {
-    if term.chars().count() >= PREFIX_MIN_CHARS {
-        format!("\"{term}\"*")
+    let prefixed = term.chars().count() >= PREFIX_MIN_CHARS;
+    let quote = |word: &str| {
+        if prefixed {
+            format!("\"{word}\"*")
+        } else {
+            format!("\"{word}\"")
+        }
+    };
+    let ligated = term.replace("oe", "œ").replace("ae", "æ");
+    if ligated == term {
+        quote(term)
     } else {
-        format!("\"{term}\"")
+        format!("({}{TERM_JOINER}{})", quote(term), quote(&ligated))
     }
 }
 
@@ -238,13 +232,11 @@ pub fn word_set(text: &str) -> HashSet<String> {
 
 /// Jaccard similarity of two word sets; zero when both are empty.
 pub fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
-    if left.is_empty() || right.is_empty() {
-        return 0.0;
-    }
-    let shared = left.intersection(right).count() as f64;
-    let total = (left.len() + right.len()) as f64 - shared;
-    shared / total
+    let shared = left.intersection(right).count();
+    aidp_util::jaccard::jaccard(shared, left.len(), right.len())
 }
+
+const SHORT_HASH_CHARS: usize = 16;
 
 /// Hex SHA-256 of a text, truncated to sixteen characters.
 pub fn short_hash(text: &str) -> String {
@@ -253,13 +245,7 @@ pub fn short_hash(text: &str) -> String {
 
 /// [`short_hash`] of raw bytes.
 pub fn short_hash_bytes(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(bytes);
-    digest
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    aidp_util::text::head(&aidp_util::hash::sha256_hex(bytes), SHORT_HASH_CHARS).to_string()
 }
 
 #[cfg(test)]

@@ -1,11 +1,13 @@
 //! Automations, webhooks and launch presets.
 
 use super::*;
+use crate::presets::NOT_FOUND_MESSAGE;
+use aidp_util::carried_error::CarriedError;
+
+const DEFAULT_RUNS_LIMIT: usize = 50;
 
 pub(super) const HMAC_PREFIX: &str = "sha256=";
 pub(super) const AUTOMATION_NOT_FOUND: &str = "automation not found";
-pub(super) const PRESET_NOT_FOUND: &str = "preset not found";
-pub(super) const WEBHOOKS_DISABLED_MESSAGE: &str = "webhooks disabled: set AIDP_HOOK_TOKEN";
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -26,6 +28,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Put, ["automations", id]) => match app.automations.get(id) {
             None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(cur) => {
+                if !(body.is_object() || body.is_null()) {
+                    return Ok(api_err(invalid_body("expected a JSON object")));
+                }
                 let mut merged = serde_json::to_value(&cur)?;
                 if let (Some(m), Some(b)) = (merged.as_object_mut(), body.as_object()) {
                     for (k, v) in b {
@@ -39,20 +44,19 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 }
             }
         },
-        (Method::Delete, ["automations", id]) => {
-            if app.automations.delete(id) {
-                ok()
-            } else {
-                err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND)
-            }
-        }
+        (Method::Delete, ["automations", id]) => match app.automations.delete(id) {
+            Ok(true) => ok(),
+            Ok(false) => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
+            Err(e) => api_err(anyhow::Error::new(CarriedError::new(e))),
+        },
         (Method::Post, ["automations", id, "run"]) => match app.automations.get(id) {
             None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(_) => {
-                match app
-                    .automations
-                    .run_automation(id, ORIGIN_UI, json!({ "payload": body }))
-                {
+                match app.automations.run_now(
+                    id,
+                    OriginKind::Ui.as_str(),
+                    json!({ "payload": body }),
+                ) {
                     Ok(r) => Reply::Json(STATUS_OK, json!(r)),
                     Err(e) => api_err(e),
                 }
@@ -69,12 +73,17 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Get, ["automation-runs"]) => Reply::Json(
             STATUS_OK,
-            json!(app.automations.list_runs(None, qn(QUERY_LIMIT, 50))),
+            json!(app
+                .automations
+                .list_runs(None, qn(QUERY_LIMIT, DEFAULT_RUNS_LIMIT))),
         ),
 
         (Method::Post, ["hooks", id]) => {
             if app.hook_token.is_empty() {
-                return Ok(err(SERVICE_UNAVAILABLE, WEBHOOKS_DISABLED_MESSAGE));
+                return Ok(err(
+                    STATUS_UNAVAILABLE,
+                    "webhooks disabled: set AIDP_HOOK_TOKEN",
+                ));
             }
             let authed = if creds.hub_sig.is_empty() {
                 ct_eq(&creds.bearer(), &app.hook_token)
@@ -89,9 +98,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 return Ok(err(STATUS_UNAUTHORIZED, UNAUTHORIZED_MESSAGE));
             }
             if let Some(engine) = app.flows.as_ref() {
-                crate::flows::recovery::wake_from_webhook(engine, &body);
+                aidp_gateway_flows::flows::recovery::wake_from_webhook(engine, &body);
             }
-            for (repo, number) in crate::prs::pr_targets_from_webhook(creds.github_event, &body) {
+            for (repo, number) in
+                aidp_gateway_flows::prs::pr_targets_from_webhook(creds.github_event, &body)
+            {
                 app.pr_status.invalidate(&app.bus, &repo, number);
             }
             if crate::squad_prs::is_inbox_event(creds.github_event) {
@@ -99,7 +110,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 spawn_attention_pass(app);
             }
             if let Some((repo, sha)) =
-                crate::prs::status_target_from_webhook(creds.github_event, &body)
+                aidp_gateway_flows::prs::status_target_from_webhook(creds.github_event, &body)
             {
                 app.pr_status.invalidate_by_sha(&app.bus, &repo, &sha);
             }
@@ -120,13 +131,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Ok(p) => Reply::Json(STATUS_OK, json!(p)),
             Err(e) => api_err(e),
         },
-        (Method::Delete, ["presets", id]) => {
-            if app.presets.remove(id) {
-                ok()
-            } else {
-                err(STATUS_NOT_FOUND, PRESET_NOT_FOUND)
-            }
-        }
+        (Method::Delete, ["presets", id]) => match app.presets.remove(id) {
+            Ok(true) => ok(),
+            Ok(false) => err(STATUS_NOT_FOUND, NOT_FOUND_MESSAGE),
+            Err(error) => api_err(anyhow::Error::new(
+                aidp_util::carried_error::CarriedError::new(error),
+            )),
+        },
         (Method::Post, ["presets", id, "start"]) => match app.presets.start(&app.launcher, id) {
             Ok(launched) => launched_reply(launched),
             Err(e) => api_err(e),
@@ -138,11 +149,21 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 
 /// Records attention events from the squad cache.
 pub(super) fn attention_pass(app: &App) {
-    crate::squad_prs::refresh_attention(&app.squad_prs, &app.pr_marks, &app.pr_attention, &app.bus);
+    crate::squad_prs::refresh_attention(
+        &app.squad_prs,
+        &app.pr_marks,
+        &app.pr_attention,
+        &app.bus,
+        &app.pr_status,
+    );
 }
 
-/// Runs an attention pass on its own thread; the cache fetch may take seconds.
+/// Runs an attention pass on its own thread; the cache fetch may take seconds. A burst of webhooks
+/// gets one running pass and one more after it.
 pub(super) fn spawn_attention_pass(app: &Arc<App>) {
+    if !app.pr_attention.passes.request() {
+        return;
+    }
     let app = Arc::clone(app);
-    thread::spawn(move || attention_pass(&app));
+    thread::spawn(move || app.pr_attention.passes.run(|| attention_pass(&app)));
 }

@@ -1,8 +1,8 @@
 use super::*;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_stage_view::NativeStageView;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_stage_view::NativeStageView;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use std::path::Path;
 
 const REPLY_MAX_BYTES: u64 = 64 * 1024;
@@ -43,6 +43,19 @@ fn run_with_reply(workspace: &TempWorkspace, reason: &str, reply: &str) -> Nativ
     std::fs::create_dir_all(run_dir.join(REPORT)).unwrap();
     std::fs::write(run_dir.join(REPORT).join(REPLY_FILE), reply).unwrap();
     paused_run(&run_dir, reason)
+}
+
+fn classify_failure(
+    detail: &str,
+    view: Option<&NativeRunView>,
+    max_bytes: u64,
+) -> Option<Transient> {
+    let mut text = detail.to_string();
+    if let Some(view) = view {
+        text.push('\n');
+        text.push_str(&failure_text(view, max_bytes));
+    }
+    classify(&text)
 }
 
 #[test]
@@ -131,6 +144,18 @@ fn an_overloaded_or_rate_limited_api_is_recognised() {
         "rate_limit_error: slow down",
         "You have hit your usage limit",
         "HTTP 429 Too Many Requests",
+    ] {
+        assert_eq!(classify(text), Some(Transient::ApiOverload), "{text}");
+    }
+}
+
+#[test]
+fn a_spent_quota_is_an_overload_too() {
+    for text in [
+        "You've hit your limit",
+        "quota exceeded",
+        "RESOURCE_EXHAUSTED",
+        "error 429",
     ] {
         assert_eq!(classify(text), Some(Transient::ApiOverload), "{text}");
     }

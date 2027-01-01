@@ -3,18 +3,27 @@
 //! The key of a ticket is the `origin.ref` of its flow sessions.
 
 use crate::models::constants::ticket_cost::{
-    ANOMALY_INSUFFICIENT, ANOMALY_MIN_POINTS, ANOMALY_OK, FIVE_HOUR_SECONDS, FOOTER_PREFIX,
-    FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, GROUP_MODEL, GROUP_ROUTE,
-    GROUP_STAGE, GROUP_TICKET, MILLION, PIPELINES_DIR, SEVEN_DAY_SECONDS, THOUSAND, TOTAL_KEY,
+    FOOTER_PREFIX, FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, TOTAL_KEY,
     UNKNOWN_KEY,
 };
+use crate::models::enums::anomaly_status::AnomalyStatus;
+use crate::models::enums::cost_group::CostGroup;
+use crate::models::ticket_budget_block::TicketBudgetBlock;
 use crate::models::ticket_cost_brief::TicketCostBrief;
-pub use crate::models::TokenTotals;
-use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord};
-use crate::usage::{in_range, UsageBucket, UsageReport};
+use crate::models::ticket_pixellab_block::TicketPixellabBlock;
+use crate::usage::{by_total, in_range, UsageBucket, UsageReport};
+use aidp_agents::models::rate_limit_window::RateLimitWindow;
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
+use aidp_core::models::constants::cost::ANOMALY_MIN_POINTS;
+use aidp_gateway_base::models::token_totals::TokenTotals;
+use aidp_gateway_base::models::{
+    enums::origin_kind::OriginKind, rate_limit_info::RateLimitInfo, session_record::SessionRecord,
+};
+use aidp_tickets::budget::WindowKind;
+use aidp_util::names::PIPELINES_DIR;
+use aidp_util::text::{MILLION, THOUSAND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -84,10 +93,10 @@ pub struct TicketCost {
     pub cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
-    pub budget: Option<serde_json::Value>,
+    pub budget: Option<TicketBudgetBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
-    pub pixellab: Option<serde_json::Value>,
+    pub pixellab: Option<TicketPixellabBlock>,
 }
 
 fn started_ms(record: &SessionRecord) -> Option<i64> {
@@ -137,11 +146,7 @@ pub fn session_tokens(record: &SessionRecord) -> TokenTotals {
 
 fn sorted_lines(lines: BTreeMap<String, CostLine>) -> Vec<CostLine> {
     let mut lines: Vec<CostLine> = lines.into_values().collect();
-    lines.sort_by(|a, b| {
-        b.total_tokens
-            .cmp(&a.total_tokens)
-            .then_with(|| a.key.cmp(&b.key))
-    });
+    lines.sort_by(|a, b| by_total((a.total_tokens, &a.key), (b.total_tokens, &b.key)));
     lines
 }
 
@@ -187,11 +192,11 @@ pub fn window_share(
         five_hour: info
             .five_hour
             .as_ref()
-            .map(|window| window_fraction(all, key, window, FIVE_HOUR_SECONDS)),
+            .map(|window| window_fraction(all, key, window, WindowKind::FiveHour.seconds())),
         seven_day: info
             .seven_day
             .as_ref()
-            .map(|window| window_fraction(all, key, window, SEVEN_DAY_SECONDS)),
+            .map(|window| window_fraction(all, key, window, WindowKind::SevenDay.seconds())),
     }
 }
 
@@ -323,25 +328,7 @@ pub struct CostContext {
 
 /// Whether `groupBy` is served by [`aggregate_contextual`].
 pub fn is_contextual_group(group_by: &str) -> bool {
-    matches!(
-        group_by,
-        GROUP_STAGE | GROUP_ROUTE | GROUP_TICKET | GROUP_MODEL
-    )
-}
-
-fn add_tokens(bucket: &mut UsageBucket, tokens: &TokenTotals) {
-    bucket.input_tokens += tokens.input;
-    bucket.output_tokens += tokens.output;
-    bucket.cache_read_tokens += tokens.cache_read;
-    bucket.cache_create_tokens += tokens.cache_create;
-    bucket.total_tokens += tokens.total();
-}
-
-fn add_session(bucket: &mut UsageBucket, record: &SessionRecord, tokens: &TokenTotals) {
-    add_tokens(bucket, tokens);
-    bucket.sessions += 1;
-    bucket.turns += u64::from(record.turns);
-    bucket.estimated_cost_usd += record.cost_usd.unwrap_or(0.0);
+    CostGroup::from_label(group_by).is_some()
 }
 
 fn bucket_for<'a>(buckets: &'a mut HashMap<String, UsageBucket>, key: &str) -> &'a mut UsageBucket {
@@ -366,6 +353,7 @@ where
     I: IntoIterator,
     I::Item: Borrow<SessionRecord>,
 {
+    let group = CostGroup::from_label(group_by);
     let mut totals = UsageBucket {
         key: TOTAL_KEY.to_string(),
         ..UsageBucket::default()
@@ -377,16 +365,15 @@ where
         if !in_range(&record.started_at, from, to) {
             continue;
         }
-        let tokens = session_tokens(record);
-        add_session(&mut totals, record, &tokens);
+        totals.add_session(record);
         let ticket = ticket_of(record);
-        let key = match group_by {
-            GROUP_TICKET => ticket.unwrap_or(UNKNOWN_KEY).to_string(),
-            GROUP_MODEL => record
+        let key = match group {
+            Some(CostGroup::Ticket) => ticket.unwrap_or(UNKNOWN_KEY).to_string(),
+            Some(CostGroup::Model) => record
                 .model
                 .clone()
                 .unwrap_or_else(|| UNKNOWN_KEY.to_string()),
-            GROUP_ROUTE => run_of(record)
+            Some(CostGroup::Route) => run_of(record)
                 .and_then(|run| context.run_routes.get(run).cloned())
                 .or_else(|| ticket.and_then(|key| context.routes.get(key).cloned()))
                 .or_else(|| {
@@ -397,7 +384,7 @@ where
                         .map(|route| route.as_str().to_string())
                 })
                 .unwrap_or_else(|| UNKNOWN_KEY.to_string()),
-            _ => {
+            Some(CostGroup::Stage) | None => {
                 if let Some(ticket) = ticket.filter(|ticket| !seen_tickets.contains(*ticket)) {
                     seen_tickets.insert(ticket.to_string());
                 }
@@ -405,30 +392,26 @@ where
             }
         };
         let bucket = bucket_for(&mut buckets, &key);
-        add_session(bucket, record, &tokens);
-        if group_by == GROUP_TICKET {
+        bucket.add_session(record);
+        if group == Some(CostGroup::Ticket) {
             if let Some(run) = run_of(record).filter(|run| !bucket.runs.iter().any(|r| r == run)) {
                 bucket.runs.push(run.to_string());
             }
         }
     }
-    if group_by == GROUP_STAGE {
+    if group == Some(CostGroup::Stage) {
         for row in seen_tickets
             .iter()
             .filter_map(|ticket| context.stages.get(ticket))
             .flatten()
         {
             let bucket = bucket_for(&mut buckets, &row.stage);
-            add_tokens(bucket, &row.tokens);
+            bucket.add_tokens(&row.tokens);
             bucket.sessions += 1;
         }
     }
     let mut buckets: Vec<UsageBucket> = buckets.into_values().collect();
-    buckets.sort_by(|a, b| {
-        b.total_tokens
-            .cmp(&a.total_tokens)
-            .then_with(|| a.key.cmp(&b.key))
-    });
+    buckets.sort_by(|a, b| by_total((a.total_tokens, &a.key), (b.total_tokens, &b.key)));
     UsageReport {
         from: from.map(str::to_string),
         to: to.map(str::to_string),
@@ -452,7 +435,7 @@ pub struct AnomalyPoint {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnomalyReport {
-    pub status: &'static str,
+    pub status: AnomalyStatus,
     pub n: usize,
     pub median: f64,
     pub mad: f64,
@@ -480,7 +463,7 @@ where
     let n = per_ticket.len();
     if n < ANOMALY_MIN_POINTS {
         return AnomalyReport {
-            status: ANOMALY_INSUFFICIENT,
+            status: AnomalyStatus::InsufficientData,
             n,
             median: 0.0,
             mad: 0.0,
@@ -502,7 +485,7 @@ where
         })
         .collect();
     AnomalyReport {
-        status: ANOMALY_OK,
+        status: AnomalyStatus::Scored,
         n,
         median,
         mad,
@@ -551,15 +534,6 @@ pub fn footer(tokens: &TokenTotals, five_hour_share: Option<f64>) -> String {
 /// Footer of a ticket's whole cost: the function the report writers call.
 pub fn ticket_footer(cost: &TicketCost) -> String {
     footer(&cost.totals.tokens, cost.window_share.five_hour)
-}
-
-/// Footer of one pipeline run, from its stage rows.
-pub fn run_footer(stages: &[StageRow], five_hour_share: Option<f64>) -> String {
-    let mut tokens = TokenTotals::default();
-    for row in stages {
-        tokens.add(&row.tokens);
-    }
-    footer(&tokens, five_hour_share)
 }
 
 #[cfg(test)]

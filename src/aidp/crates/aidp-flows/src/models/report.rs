@@ -1,4 +1,4 @@
-use crate::models::Issue;
+use crate::Issue;
 use serde::{Deserialize, Serialize};
 
 /// Result of validating a definition.

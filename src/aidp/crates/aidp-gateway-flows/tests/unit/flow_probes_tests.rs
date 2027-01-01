@@ -2,7 +2,9 @@ use crate::flows::registry::{Registry, WaitProbe};
 use crate::models::constants::flow_probes::*;
 use crate::models::enums::BuiltinProbe;
 use crate::models::{PrStatusSource, ProbeContext, ProbeOutcome};
-use aidp_integrations::pr::ReviewDecision;
+use crate::pr_status_fixture::pr_status;
+use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
+use aidp_integrations::pr::{CheckEntry, PrStatus, ReviewDecision};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -12,29 +14,26 @@ const MINUTE_MS: i64 = 60 * 1000;
 const START_MS: i64 = 1_000_000;
 const CURRENT_SHA: &str = "head-current";
 const OLD_SHA: &str = "head-old";
-const STATUS_DOC_REVIEW: &str = "review";
-const STATUS_DOC_THREADS: &str = "threads";
-const STATUS_DOC_GATE: &str = "gate";
 
-/// Serves a status document the test can change between polls.
+/// Serves a status the test can change between polls.
 struct FakeSource {
-    document: Mutex<Value>,
+    document: Mutex<PrStatus>,
 }
 
 impl FakeSource {
-    fn new(document: Value) -> Arc<Self> {
+    fn new(document: PrStatus) -> Arc<Self> {
         Arc::new(FakeSource {
             document: Mutex::new(document),
         })
     }
 
-    fn set(&self, document: Value) {
+    fn set(&self, document: PrStatus) {
         *self.document.lock().unwrap() = document;
     }
 }
 
 impl PrStatusSource for FakeSource {
-    fn status(&self, _key: &str) -> Option<Value> {
+    fn status(&self, _key: &str) -> Option<PrStatus> {
         Some(self.document.lock().unwrap().clone())
     }
 }
@@ -53,12 +52,12 @@ fn poll(probe: &dyn WaitProbe, context: &ProbeContext) -> ProbeOutcome {
     probe.poll(context, &BTreeMap::new())
 }
 
-fn document(unresolved: u64, decision: ReviewDecision, gate_ok: bool, reviewers: Value) -> Value {
-    json!({
-        STATUS_DOC_THREADS: { KEY_UNRESOLVED: unresolved, KEY_ACTIONABLE: unresolved },
-        STATUS_DOC_REVIEW: { KEY_DECISION: decision, KEY_REVIEWERS: reviewers },
-        STATUS_DOC_GATE: { KEY_OK: gate_ok },
-    })
+fn document(unresolved: u64, decision: ReviewDecision, gate_ok: bool) -> PrStatus {
+    pr_status(json!({
+        "threads": { "unresolved": unresolved, "actionable": unresolved },
+        "review": { "decision": decision },
+        "gate": { "ok": gate_ok },
+    }))
 }
 
 #[test]
@@ -76,22 +75,12 @@ fn flow_probes_registry_holds_all_pr_probes() {
 #[test]
 fn flow_probes_pr_reviews_two_comments_give_one_satisfaction_after_quiet_period() {
     let probe = super::pr_reviews::PrReviewsProbe;
-    let source = FakeSource::new(document(
-        1,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    let source = FakeSource::new(document(1, ReviewDecision::ReviewRequired, false));
     let first_at = START_MS;
     let first = poll(&probe, &context(&source, first_at, None));
     assert!(!first.satisfied);
 
-    source.set(document(
-        2,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    source.set(document(2, ReviewDecision::ReviewRequired, false));
     let second_at = first_at + 3 * MINUTE_MS;
     let second = poll(&probe, &context(&source, second_at, first.state));
     assert!(!second.satisfied);
@@ -110,12 +99,7 @@ fn flow_probes_pr_reviews_two_comments_give_one_satisfaction_after_quiet_period(
 #[test]
 fn flow_probes_pr_reviews_without_activity_never_satisfies() {
     let probe = super::pr_reviews::PrReviewsProbe;
-    let source = FakeSource::new(document(
-        0,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    let source = FakeSource::new(document(0, ReviewDecision::ReviewRequired, false));
     let outcome = poll(&probe, &context(&source, START_MS + 60 * MINUTE_MS, None));
     assert!(!outcome.satisfied);
 }
@@ -123,7 +107,7 @@ fn flow_probes_pr_reviews_without_activity_never_satisfies() {
 #[test]
 fn flow_probes_pr_reviews_approved_and_green_ends_at_once() {
     let probe = super::pr_reviews::PrReviewsProbe;
-    let source = FakeSource::new(document(0, ReviewDecision::Approved, true, json!([])));
+    let source = FakeSource::new(document(0, ReviewDecision::Approved, true));
     let outcome = poll(&probe, &context(&source, START_MS, None));
     assert!(outcome.satisfied);
     assert_eq!(outcome.outputs[OUTPUT_APPROVED], json!(true));
@@ -133,7 +117,7 @@ fn flow_probes_pr_reviews_approved_and_green_ends_at_once() {
 #[test]
 fn flow_probes_pr_reviews_approved_with_red_gate_keeps_waiting() {
     let probe = super::pr_reviews::PrReviewsProbe;
-    let source = FakeSource::new(document(0, ReviewDecision::Approved, false, json!([])));
+    let source = FakeSource::new(document(0, ReviewDecision::Approved, false));
     let outcome = poll(&probe, &context(&source, START_MS, None));
     assert!(!outcome.satisfied);
 }
@@ -141,22 +125,12 @@ fn flow_probes_pr_reviews_approved_with_red_gate_keeps_waiting() {
 /// Fresh thread snapshots gate all authors and report a clean PR after handling.
 #[test]
 fn flow_probes_thread_snapshot_tracks_current_actionable_threads() {
-    let source = FakeSource::new(document(
-        2,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    let source = FakeSource::new(document(2, ReviewDecision::ReviewRequired, false));
     let probe = super::pr_threads::PrThreadsProbe;
     let first = poll(&probe, &context(&source, START_MS, None));
     assert_eq!(first.outputs[OUTPUT_THREADS], json!(2));
     assert_eq!(first.outputs[OUTPUT_CLEAN], json!(false));
-    source.set(document(
-        0,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    source.set(document(0, ReviewDecision::ReviewRequired, false));
     let handled = poll(&probe, &context(&source, START_MS, None));
     assert_eq!(handled.outputs[OUTPUT_THREADS], json!(0));
     assert_eq!(handled.outputs[OUTPUT_CLEAN], json!(true));
@@ -165,20 +139,10 @@ fn flow_probes_thread_snapshot_tracks_current_actionable_threads() {
 /// Replies handled during the quiet period are not reported as new work.
 #[test]
 fn flow_probes_handled_threads_do_not_reappear_after_quiet_period() {
-    let source = FakeSource::new(document(
-        2,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    let source = FakeSource::new(document(2, ReviewDecision::ReviewRequired, false));
     let probe = super::pr_reviews::PrReviewsProbe;
     let first = poll(&probe, &context(&source, START_MS, None));
-    source.set(document(
-        0,
-        ReviewDecision::ReviewRequired,
-        false,
-        json!([]),
-    ));
+    source.set(document(0, ReviewDecision::ReviewRequired, false));
     let handled = poll(
         &probe,
         &context(&source, START_MS + REVIEWS_QUIET_MS, first.state),
@@ -194,12 +158,12 @@ fn flow_probes_handled_threads_do_not_reappear_after_quiet_period() {
 /// A same-size new batch restarts the quiet period using comment identities.
 #[test]
 fn flow_probes_new_reply_identity_restarts_the_quiet_period() {
-    let mut status = document(1, ReviewDecision::ReviewRequired, false, json!([]));
-    status[KEY_THREADS][KEY_ACTIONABLE_IDS] = json!([OLD_SHA]);
+    let mut status = document(1, ReviewDecision::ReviewRequired, false);
+    status.threads.actionable_ids = Some(vec![OLD_SHA.to_string()]);
     let source = FakeSource::new(status.clone());
     let probe = super::pr_reviews::PrReviewsProbe;
     let first = poll(&probe, &context(&source, START_MS, None));
-    status[KEY_THREADS][KEY_ACTIONABLE_IDS] = json!([CURRENT_SHA]);
+    status.threads.actionable_ids = Some(vec![CURRENT_SHA.to_string()]);
     source.set(status);
     let changed = poll(
         &probe,
@@ -227,17 +191,20 @@ const CONTEXT_EXPECTED: &str = "EXPECTED";
 const CONTEXT_SUCCESS: &str = "SUCCESS";
 const CONTEXT_ERROR: &str = "ERROR";
 
-fn run(status: &str, conclusion: Option<&str>) -> Value {
-    json!({ KEY_NAME: CHECK_NAME, KEY_STATUS: status, KEY_CONCLUSION: conclusion })
+fn run(status: &str, conclusion: Option<&str>) -> CheckEntry {
+    serde_json::from_value(
+        json!({ "name": CHECK_NAME, "status": status, "conclusion": conclusion }),
+    )
+    .unwrap()
 }
 
-fn named(name: &str, mut entry: Value) -> Value {
-    entry[KEY_NAME] = json!(name);
+fn named(name: &str, mut entry: CheckEntry) -> CheckEntry {
+    entry.name = name.to_string();
     entry
 }
 
-fn checks_document(sha: &str, runs: Vec<Value>) -> Value {
-    json!({ "head": { "sha": sha }, "checks": { KEY_RUNS: runs } })
+fn checks_document(sha: &str, runs: Vec<CheckEntry>) -> PrStatus {
+    pr_status(json!({ "head": { "sha": sha }, "checks": { "runs": runs } }))
 }
 
 fn checks_poll(
@@ -250,28 +217,30 @@ fn checks_poll(
 
 #[test]
 fn flow_probes_pr_checks_classifies_every_state() {
-    use super::pr_checks::progress;
-    use crate::models::enums::CheckProgress;
+    use aidp_integrations::pr::{entry_outcome, CheckOutcome};
     for status in [
         RUN_QUEUED,
         RUN_IN_PROGRESS,
         CONTEXT_PENDING,
         CONTEXT_EXPECTED,
     ] {
-        assert_eq!(progress(&run(status, None)), CheckProgress::Pending);
+        assert_eq!(entry_outcome(&run(status, None)), CheckOutcome::Waiting);
     }
     for conclusion in [CONCLUSION_SUCCESS, CONCLUSION_NEUTRAL, CONCLUSION_SKIPPED] {
         assert_eq!(
-            progress(&run(RUN_COMPLETED, Some(conclusion))),
-            CheckProgress::Passed
+            entry_outcome(&run(RUN_COMPLETED, Some(conclusion))),
+            CheckOutcome::Pass
         );
     }
-    assert_eq!(progress(&run(CONTEXT_SUCCESS, None)), CheckProgress::Passed);
     assert_eq!(
-        progress(&run(RUN_COMPLETED, Some(CONCLUSION_FAILURE))),
-        CheckProgress::Failed
+        entry_outcome(&run(CONTEXT_SUCCESS, None)),
+        CheckOutcome::Pass
     );
-    assert_eq!(progress(&run(CONTEXT_ERROR, None)), CheckProgress::Failed);
+    assert_eq!(
+        entry_outcome(&run(RUN_COMPLETED, Some(CONCLUSION_FAILURE))),
+        CheckOutcome::Fail
+    );
+    assert_eq!(entry_outcome(&run(CONTEXT_ERROR, None)), CheckOutcome::Fail);
 }
 
 #[test]

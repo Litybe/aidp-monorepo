@@ -1,11 +1,11 @@
 //! Splits what never changes after a run's launch from the rows rewritten at every stage change,
 //! and joins it back on a full read. The one place that knows which keys are cold.
 
-use super::RunState;
 use crate::models::constants::run_cold::{
     COLD_STATE_KEYS, EMPTY_COLD_STATE, NATIVE_REQUEST_KEY, NO_REQUEST,
 };
 use crate::models::run_split::RunSplit;
+use crate::models::run_state::RunState;
 use anyhow::Context;
 use serde_json::{Map, Value};
 

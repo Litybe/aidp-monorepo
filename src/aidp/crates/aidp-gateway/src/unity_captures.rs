@@ -1,13 +1,17 @@
 //! Playtest captures routes: `GET /api/unity/playtest/captures` lists the latest result's captures,
 //! `GET /api/unity/playtest/files/*path` serves one, confined to the results folder.
 
-use crate::http::App;
-use crate::models::constants::unity_captures::{
-    API_PREFIX, CAPTURES_SEGMENT, FILES_PREFIX, NO_FILE, PLAYTEST_SEGMENT, QUERY_PROJECT,
-    STATUS_NOT_FOUND, STATUS_OK, UNITY_SEGMENT,
-};
+use crate::app_state::App;
+use crate::models::constants::routes::UNITY_SEGMENT;
+use crate::models::constants::unity_captures::FILES_PREFIX;
+use crate::request_project::resolve_project;
 use crate::run_files::{read_file, RunFilesReply};
-use crate::unity_routes::resolve_project;
+use aidp_gateway_base::models::constants::http_api::NO_FILE;
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::{
+    http_status::{STATUS_NOT_FOUND, STATUS_OK},
+    static_ui::API_PREFIX,
+};
 use aidp_unity::captures::latest_captures;
 use aidp_unity::status::playtest_results_dir;
 use std::collections::HashMap;
@@ -26,10 +30,7 @@ pub fn handle(
     }
     let rest = path.strip_prefix(API_PREFIX).unwrap_or(path);
     let segments: Vec<&str> = rest.trim_matches('/').split('/').collect();
-    let list = matches!(
-        segments.as_slice(),
-        [UNITY_SEGMENT, PLAYTEST_SEGMENT, CAPTURES_SEGMENT]
-    );
+    let list = matches!(segments.as_slice(), [UNITY_SEGMENT, "playtest", "captures"]);
     let file = rest.strip_prefix(FILES_PREFIX);
     if !list && file.is_none() {
         return None;

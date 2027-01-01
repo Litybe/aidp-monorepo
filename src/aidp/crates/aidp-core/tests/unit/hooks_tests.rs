@@ -98,3 +98,26 @@ fn two_guard_hooks_are_duplicates() {
     let existing = [entry(None, "aidp scope check")];
     assert!(has_aidp_hook(&existing, &entry(None, "aidp run summary")));
 }
+
+#[test]
+fn merge_adds_the_missing_commands_of_a_partly_installed_entry() {
+    let mut source_entry = entry(None, "aidp run summary");
+    source_entry
+        .hooks
+        .extend(entry(None, "aidp memory hook stop").hooks);
+    let mut source = HookSettings::default();
+    source.hooks.insert("Stop".to_string(), vec![source_entry]);
+    let mut target = HookSettings::default();
+    target
+        .hooks
+        .insert("Stop".to_string(), vec![entry(None, "aidp run summary")]);
+    assert_eq!(merge_hooks(&mut target, &source), 1);
+    assert_eq!(
+        target.hooks["Stop"],
+        [
+            entry(None, "aidp run summary"),
+            entry(None, "aidp memory hook stop")
+        ]
+    );
+    assert_eq!(merge_hooks(&mut target, &source), 0);
+}

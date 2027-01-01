@@ -1,5 +1,5 @@
 use crate::models::enums::queue_reason::QueueReason;
-use crate::models::Origin;
+use crate::models::origin::Origin;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -36,28 +36,17 @@ impl QueuedLaunch {
         self.workspace_key.as_deref().unwrap_or(&self.project_id)
     }
 
-    /// The only shape HTTP routes return: the record minus `request`.
+    /// The only shape HTTP routes return: the record minus `request` and `workspaceKey`.
     pub fn public(&self) -> Value {
-        let mut v = json!({
-            "id": self.id,
-            "projectId": self.project_id,
-            "projectName": self.project_name,
-            "engine": self.engine,
-            "priority": self.priority,
-            "status": self.status,
-            "queuedAt": self.queued_at,
-            "origin": self.origin,
-        });
-        let obj = v.as_object_mut().expect("object literal");
-        if let Some(t) = &self.template_id {
-            obj.insert("templateId".to_string(), json!(t));
+        let mut value = json!(self);
+        if let Some(object) = value.as_object_mut() {
+            object.remove("request");
+            object.remove("workspaceKey");
         }
-        if let Some(t) = &self.target {
-            obj.insert("target".to_string(), json!(t));
-        }
-        if let Some(r) = &self.reason {
-            obj.insert("reason".to_string(), json!(r));
-        }
-        v
+        value
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/queued_launch_tests.rs"]
+mod queued_launch_tests;

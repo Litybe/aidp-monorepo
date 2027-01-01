@@ -4,24 +4,26 @@
 //! (the files themselves are served by `GET /api/runs/:id/files/*path`).
 //! The scan of a finished run never changes, so it is cached by run id.
 
-use crate::models::constants::swr_cache::MAX_ART_SCANS;
-use crate::models::native_run_view::NativeRunView;
-use crate::native_runs::NativeRunManager;
+use crate::models::art_assets_page::ArtAssetsPage;
 use crate::run_files::{list_files, FileKind};
+use aidp_core::models::constants::run_inputs::INPUT_ROUTE;
+use aidp_gateway_base::models::constants::swr_cache::MAX_ART_SCANS;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_runs::native_runs::NativeRunManager;
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tiny_http::Method;
 
 const ROUTE: &str = "/api/art/assets";
 const DEFAULT_LIMIT: usize = 24;
+/// Between the two parts of a page cursor, `<startedAt>~<runId>`.
+const CURSOR_SEPARATOR: char = '~';
 const MAX_LIMIT: usize = 100;
 const ART_PREFIX: &str = "art";
 const PIXELART_TEMPLATE: &str = "pixelart";
-const ROUTE_INPUT: &str = "route";
-const ART_ROUTE: &str = "art";
-const SCORE_KEY: &str = "score_out_of_10";
 /// Files whose `score_out_of_10` is the review mark, latest review first.
 const SCORE_FILES: [&str; 3] = [
     "recheck/findings.json",
@@ -103,7 +105,6 @@ impl ArtQuery {
 }
 
 /// What the scan of a run found, valid while its stamp is unchanged.
-#[derive(Clone)]
 struct Scan {
     stamp: String,
     images: Vec<ArtImage>,
@@ -114,9 +115,15 @@ struct Scan {
 static SCAN_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Remembers a scan, dropping the oldest ones over `cap` so the cache stays bounded.
-fn remember(cache: &mut HashMap<String, Scan>, run_id: &str, mut scan: Scan, cap: usize) {
+fn remember(
+    cache: &mut HashMap<String, Arc<Scan>>,
+    run_id: &str,
+    mut scan: Scan,
+    cap: usize,
+) -> Arc<Scan> {
     scan.sequence = SCAN_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    cache.insert(run_id.to_string(), scan);
+    let scan = Arc::new(scan);
+    cache.insert(run_id.to_string(), Arc::clone(&scan));
     while cache.len() > cap {
         let oldest = cache
             .iter()
@@ -127,10 +134,11 @@ fn remember(cache: &mut HashMap<String, Scan>, run_id: &str, mut scan: Scan, cap
             None => break,
         };
     }
+    scan
 }
 
-fn cache() -> &'static Mutex<HashMap<String, Scan>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Scan>>> = OnceLock::new();
+fn cache() -> &'static Mutex<HashMap<String, Arc<Scan>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Scan>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -138,7 +146,7 @@ fn is_art(run: &NativeRunView) -> bool {
     let id = run.template_id.as_str();
     id.starts_with(ART_PREFIX)
         || id == PIXELART_TEMPLATE
-        || run.request.inputs.get(ROUTE_INPUT).and_then(Value::as_str) == Some(ART_ROUTE)
+        || run.request.inputs.get(INPUT_ROUTE).and_then(Value::as_str) == Some("art")
 }
 
 /// Ticket key the run is tracked under.
@@ -165,7 +173,7 @@ fn find_score(value: &Value, depth: usize) -> Option<f64> {
     }
     match value {
         Value::Object(map) => map
-            .get(SCORE_KEY)
+            .get("score_out_of_10")
             .and_then(Value::as_f64)
             .or_else(|| map.values().find_map(|v| find_score(v, depth + 1))),
         Value::Array(items) => items.iter().find_map(|v| find_score(v, depth + 1)),
@@ -176,11 +184,8 @@ fn find_score(value: &Value, depth: usize) -> Option<f64> {
 fn read_score(run_dir: &std::path::Path) -> Option<f64> {
     SCORE_FILES.iter().find_map(|file| {
         let path = run_dir.join(file);
-        let meta = std::fs::metadata(&path).ok()?;
-        if meta.len() > MAX_SCORE_FILE_BYTES {
-            return None;
-        }
-        let value: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let bytes = aidp_util::fs::read_capped(&path, MAX_SCORE_FILE_BYTES).ok()?;
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
         find_score(&value, 0)
     })
 }
@@ -204,7 +209,7 @@ fn scan_dir(run: &NativeRunView) -> Scan {
     }
 }
 
-fn scan(run: &NativeRunView) -> Scan {
+fn scan(run: &NativeRunView) -> Arc<Scan> {
     let stamp = format!(
         "{}|{}",
         run.status.as_str(),
@@ -212,11 +217,8 @@ fn scan(run: &NativeRunView) -> Scan {
     );
     let terminal = run.status.is_terminal();
     if terminal {
-        if let Some(hit) = cache()
-            .lock()
-            .ok()
-            .and_then(|c| c.get(&run.run_id).cloned())
-        {
+        let cached = lock(cache()).get(&run.run_id).cloned();
+        if let Some(hit) = cached {
             if hit.stamp == stamp {
                 return hit;
             }
@@ -224,12 +226,10 @@ fn scan(run: &NativeRunView) -> Scan {
     }
     let mut fresh = scan_dir(run);
     fresh.stamp = stamp;
-    if terminal {
-        if let Ok(mut c) = cache().lock() {
-            remember(&mut c, &run.run_id, fresh.clone(), MAX_ART_SCANS);
-        }
+    if !terminal {
+        return Arc::new(fresh);
     }
-    fresh
+    remember(&mut lock(cache()), &run.run_id, fresh, MAX_ART_SCANS)
 }
 
 fn file_name(path: &str) -> &str {
@@ -257,24 +257,36 @@ fn pick_cover(images: &[ArtImage]) -> Option<&ArtImage> {
     images.iter().min_by_key(|i| rank(i))
 }
 
-fn matches_text(run: &ArtRun, needle: &str) -> bool {
+fn matches_text(
+    run: &NativeRunView,
+    ticket: Option<&str>,
+    images: &[ArtImage],
+    needle: &str,
+) -> bool {
     let needle = needle.to_lowercase();
-    run.ticket
-        .iter()
-        .chain([&run.run_id, &run.template_id])
+    ticket
+        .into_iter()
+        .chain([run.run_id.as_str(), run.template_id.as_str()])
         .any(|s| s.to_lowercase().contains(&needle))
-        || run
-            .images
+        || images
             .iter()
             .any(|i| i.path.to_lowercase().contains(&needle))
 }
 
-fn matches_issue(run: &ArtRun, issue: &str) -> bool {
+fn matches_issue(ticket: Option<&str>, issue: &str) -> bool {
     let issue = issue.to_lowercase();
-    run.ticket.as_deref().is_some_and(|t| {
+    ticket.is_some_and(|t| {
         let t = t.to_lowercase();
         t == issue || t.ends_with(&format!("-{issue}")) || t.ends_with(&format!("#{issue}"))
     })
+}
+
+/// Whether `run` was already listed by the pages that ended at `cursor`.
+fn listed_before(run: &NativeRunView, cursor: &str) -> bool {
+    match cursor.split_once(CURSOR_SEPARATOR) {
+        Some(last) => (run.started_at.as_str(), run.run_id.as_str()) >= last,
+        None => run.started_at.as_str() >= cursor,
+    }
 }
 
 /// The runs (newest first) matching `query`, plus the cursor of the next page.
@@ -291,7 +303,7 @@ pub fn gallery(runs: &[NativeRunView], query: &ArtQuery) -> (Vec<ArtRun>, Option
         if query
             .before
             .as_deref()
-            .is_some_and(|b| run.started_at.as_str() >= b)
+            .is_some_and(|cursor| listed_before(run, cursor))
         {
             continue;
         }
@@ -302,39 +314,44 @@ pub fn gallery(runs: &[NativeRunView], query: &ArtQuery) -> (Vec<ArtRun>, Option
         {
             continue;
         }
-        let found = scan(run);
-        let Some(cover) = pick_cover(&found.images).cloned() else {
-            continue;
-        };
-        let item = ArtRun {
-            run_id: run.run_id.clone(),
-            template_id: run.template_id.clone(),
-            status: run.status.as_str(),
-            ticket: ticket_of(run),
-            started_at: run.started_at.clone(),
-            ended_at: run.ended_at.clone(),
-            score: found.score,
-            cover,
-            images: found.images,
-        };
+        let ticket = ticket_of(run);
         if query
             .issue
             .as_deref()
-            .is_some_and(|i| !matches_issue(&item, i))
+            .is_some_and(|i| !matches_issue(ticket.as_deref(), i))
         {
             continue;
         }
-        if query.q.as_deref().is_some_and(|q| !matches_text(&item, q)) {
+        let found = scan(run);
+        let Some(cover) = pick_cover(&found.images) else {
+            continue;
+        };
+        if query
+            .q
+            .as_deref()
+            .is_some_and(|q| !matches_text(run, ticket.as_deref(), &found.images, q))
+        {
             continue;
         }
         if out.len() == query.limit {
             more = true;
             break;
         }
-        out.push(item);
+        out.push(ArtRun {
+            run_id: run.run_id.clone(),
+            template_id: run.template_id.clone(),
+            status: run.status.as_str(),
+            ticket,
+            started_at: run.started_at.clone(),
+            ended_at: run.ended_at.clone(),
+            score: found.score,
+            cover: cover.clone(),
+            images: found.images.clone(),
+        });
     }
     let next = if more {
-        out.last().map(|r| r.started_at.clone())
+        out.last()
+            .map(|r| format!("{}{CURSOR_SEPARATOR}{}", r.started_at, r.run_id))
     } else {
         None
     };
@@ -352,7 +369,10 @@ pub fn handle(
         return None;
     }
     let (runs, next) = gallery(&manager.list(), &ArtQuery::from_params(params));
-    Some((200, serde_json::json!({ "runs": runs, "next": next })))
+    Some((
+        200,
+        serde_json::to_value(ArtAssetsPage { runs, next }).unwrap_or_default(),
+    ))
 }
 
 #[cfg(test)]

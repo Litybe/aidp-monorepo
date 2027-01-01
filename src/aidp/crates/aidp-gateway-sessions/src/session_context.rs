@@ -3,7 +3,7 @@
 use crate::models::constants::session_context::{
     DEFAULT_CONTEXT_WINDOW, EXTENDED_CONTEXT_MARKERS, EXTENDED_CONTEXT_WINDOW,
 };
-use crate::models::ContextUsage;
+use aidp_gateway_base::models::context_usage::ContextUsage;
 
 /// Context window of a model: the extended one when its name says so, else a conservative default.
 pub fn context_window(model: &str) -> u64 {

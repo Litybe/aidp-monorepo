@@ -38,6 +38,14 @@ fn without_an_owner_every_announcement_stays() {
     assert_eq!(kept(all.clone(), &owners(&[])), all);
 }
 
+/// A program that exists, whatever the machine has installed.
+fn existing_program() -> String {
+    std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[test]
 fn a_request_with_its_own_program_is_not_resolved() {
     let mut request = StartTerminalRequest {
@@ -54,9 +62,10 @@ fn a_request_with_its_own_program_is_not_resolved() {
 
 #[test]
 fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_alias() {
-    use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
+    use aidp_provider_claude::models::ClaudeCodeProvider;
     let alias: Arc<dyn AgentProvider> = Arc::new(
-        ClaudeCodeProvider::new(Arc::new(aidp_testkit::FakeGit::new()))
+        ClaudeCodeProvider::new(Arc::new(aidp_testkit::fake_git::FakeGit::new()))
+            .with_entry(Some(existing_program()), Vec::new())
             .with_alias("free", &aidp_agents::ProviderEntry::default()),
     );
     let mut request = StartTerminalRequest {
@@ -71,12 +80,39 @@ fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_a
         .args
         .windows(2)
         .any(|pair| pair == ["--session-id", id.as_str()]));
-    let state = aidp_testkit::TempWorkspace::new("owned-alias");
+    let state = aidp_testkit::temp_workspace::TempWorkspace::new("owned-alias");
     record(state.path(), "free", &id, "/work", "t").unwrap();
     let rows = rows_of(state.path(), "free");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].session_id, id);
     assert!(rows_of(state.path(), "claude").is_empty());
+}
+
+#[test]
+fn a_resolved_terminal_drops_the_inherited_login_of_the_host() {
+    use aidp_provider_claude::models::ClaudeCodeProvider;
+    let entry = aidp_agents::ProviderEntry {
+        env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),
+        ..aidp_agents::ProviderEntry::default()
+    };
+    let alias: Arc<dyn AgentProvider> = Arc::new(
+        ClaudeCodeProvider::new(Arc::new(aidp_testkit::fake_git::FakeGit::new()))
+            .with_entry(Some(existing_program()), Vec::new())
+            .with_alias("free", &entry),
+    );
+    let mut request = StartTerminalRequest {
+        provider: "free".to_string(),
+        ..Default::default()
+    };
+    resolve_command(&mut request, &[alias]).unwrap();
+    assert!(request
+        .env_remove
+        .iter()
+        .any(|name| name == "CLAUDE_CODE_OAUTH_TOKEN"));
+    assert!(!request
+        .env_remove
+        .iter()
+        .any(|name| name == "ANTHROPIC_BASE_URL"));
 }
 
 #[test]

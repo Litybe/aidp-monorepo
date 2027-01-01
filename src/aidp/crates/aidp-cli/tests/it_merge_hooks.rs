@@ -6,7 +6,7 @@ use common::*;
 use std::fs;
 
 /// Runs merge-hooks once and returns the reported `hooks_added`.
-fn merge_once(ws: &aidp_testkit::TempWorkspace, target: &std::path::Path) -> u64 {
+fn merge_once(ws: &aidp_testkit::temp_workspace::TempWorkspace, target: &std::path::Path) -> u64 {
     let example = skill_root().join("hooks/settings.example.json");
     let output = aidp(ws)
         .args(["setup", "merge-hooks", "--example"])

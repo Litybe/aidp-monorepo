@@ -10,57 +10,61 @@ pub mod exec_loop;
 pub mod external_session;
 pub mod http_routes;
 pub mod knowledge_block;
+pub mod plan_slots;
 pub mod recovery;
 pub mod reply;
 pub mod scope_guard;
 pub mod state;
 pub mod task_isolation;
 
-use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::agent_claim::AgentClaim;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_heartbeat::AgentHeartbeat;
-use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
-use crate::models::agent_job_ack::AgentJobAck;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::budget_guard::BudgetGuard;
-use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
-use crate::models::constants::flow_inputs::INPUT_PROMPT;
-use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
-use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::RunMachineEvent;
-use crate::models::native_run_start::StartNativeRun;
-use crate::models::native_run_view::NativeRunView;
-use crate::models::pr_workspace_holder::PrWorkspaceHolder;
-use crate::models::unsettled_runs::UnsettledRuns;
-use crate::models::workspace_lock::WorkspaceLock;
 use crate::pr_workspace_holder;
-use crate::projects::Projects;
-use crate::sessions::SessionManager;
-use crate::sync::lock;
-use crate::threads;
-use aidp_core::clock::SystemClock;
-use aidp_core::cost::PriceTable;
+use aidp_core::domain_error::DomainError;
 use aidp_core::git::{Git, GitCli};
-use aidp_core::id::SystemIdGen;
+use aidp_core::models::constants::run_inputs::INPUT_PROMPT;
+use aidp_core::models::enums::run_mode::RunMode;
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_core::models::no_usage::NoUsage;
 use aidp_core::models::run_record::RunFilter;
-use aidp_core::models::run_state::RunPorts;
 use aidp_core::models::run_summary::RunSummary;
-use aidp_core::pipeline::{self, Pipeline};
+use aidp_core::models::vault::Vault;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
-use aidp_core::usage_reader::NoUsage;
-use aidp_core::vault::Vault;
-use aidp_core::DomainError;
-use aidp_util::names::TEMPLATES_DIR;
+use aidp_core::run::row::is_row_of;
+use aidp_core::run::system_ports::SystemPorts;
+use aidp_core::{
+    models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET},
+    run,
+};
+use aidp_core::{models::pipeline::Pipeline, pipeline};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::agent_claim::AgentClaim;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_heartbeat::AgentHeartbeat;
+use aidp_gateway_base::models::agent_heartbeat_request::AgentHeartbeatRequest;
+use aidp_gateway_base::models::agent_job_ack::AgentJobAck;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_job_summary::AgentJobSummary;
+use aidp_gateway_base::models::budget_guard::BudgetGuard;
+use aidp_gateway_base::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB};
+use aidp_gateway_base::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
+use aidp_gateway_base::models::constants::session_sql::SESSION_PURGE_BATCH;
+use aidp_gateway_base::models::enums::agent_executor::AgentExecutor;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::native_run_view::NativeRunView;
+use aidp_gateway_base::models::native_stage_view::NativeStageView;
+use aidp_gateway_base::models::pr_workspace_holder::PrWorkspaceHolder;
+use aidp_gateway_base::models::unsettled_runs::UnsettledRuns;
+use aidp_gateway_base::models::workspace_lock::WorkspaceLock;
+use aidp_gateway_base::threads;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
+use aidp_util::sync::lock;
 use exec_loop::{run_lock_key, RunExec};
-use state::{RunControl, RunStore};
+use state::{stored_view, RunControl, RunStore};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,7 +80,6 @@ pub const EVENT_RUN_WAITING_GATE: &str = "run.waiting_gate";
 /// Bus event published when a run is done, failed or cancelled.
 pub const EVENT_RUN_ENDED: &str = "run.ended";
 
-const LOCAL_TEMPLATES_DIR: &str = ".aidp/pipeline/flow";
 const THREAD_PREFIX: &str = "native-run-";
 const THREAD_NAME: &str = "native-run";
 const DEFAULT_POLL: Duration = Duration::from_millis(200);
@@ -112,8 +115,8 @@ fn run_vault(
     match request.vault.as_deref() {
         Some(root) => aidp_core::vault::resolve(Some(root), workspace),
         None => match default_vault {
-            Some(root) if root.as_os_str().is_empty() => None,
-            Some(root) => aidp_core::vault::resolve(Some(root), workspace),
+            Some(root) => aidp_util::paths::non_empty(root)
+                .and_then(|root| aidp_core::vault::resolve(Some(root), workspace)),
             None => aidp_core::vault::resolve_global(),
         },
     }
@@ -144,26 +147,30 @@ impl HolderWatch {
         let handle = std::thread::Builder::new()
             .name(format!("{THREAD_PREFIX}{HOLDER_THREAD_SUFFIX}"))
             .spawn(move || {
-                let mut recorded: Option<String> = None;
+                let mut recorded: Option<PrWorkspaceHolder> = None;
                 while !flag.load(Ordering::SeqCst) {
                     let (stage, run_id) =
                         watched.read_view(|view| (current_stage(view), view.run_id.clone()));
-                    if recorded.as_deref() != Some(stage.as_str()) {
+                    let held_stage = recorded.as_ref().map(|held| held.stage.as_str());
+                    if held_stage != Some(stage.as_str()) {
                         let holder = PrWorkspaceHolder {
-                            stage: stage.clone(),
+                            stage,
                             run_id: Some(run_id.clone()),
                             session_id: None,
-                            acquired_at: crate::time::now_iso(),
+                            acquired_at: aidp_gateway_base::time::now_iso(),
                         };
                         match pr_workspace_holder::write(&vault.root, &segment, number, &holder) {
-                            Ok(()) => recorded = Some(stage),
+                            Ok(()) => recorded = Some(holder),
                             Err(error) => tracing::warn!(%error, "workspace holder not recorded"),
                         }
                     }
                     std::thread::sleep(DEFAULT_POLL);
                 }
-                pr_workspace_holder::remove(&vault.root, &segment, number);
+                if let Some(holder) = recorded {
+                    pr_workspace_holder::release(&vault.root, &segment, number, &holder);
+                }
             })
+            .map_err(|error| tracing::warn!(%error, "workspace holder watch not started"))
             .ok();
         HolderWatch { finished, handle }
     }
@@ -174,6 +181,29 @@ impl HolderWatch {
         if let Some(handle) = self.handle {
             let _ = handle.join();
         }
+    }
+}
+
+/// Every stage named by the plan `layers`, loop bodies included.
+fn stages_of(pipe: &Pipeline, layers: &[Vec<String>]) -> Vec<String> {
+    let mut names = Vec::new();
+    for name in layers.iter().flatten() {
+        names.push(name.clone());
+        if let Some(stage) = pipeline::find_stage(pipe, name) {
+            names.extend(stage.body.iter().map(|inner| inner.name.clone()));
+        }
+    }
+    names
+}
+
+/// Rows a retry runs again: failed, cancelled, or skipped only because a dependency failed.
+fn is_retryable(row: &NativeStageView) -> bool {
+    match row.status {
+        NativeStageStatus::Failed | NativeStageStatus::Cancelled => true,
+        NativeStageStatus::Skipped => {
+            row.reason.as_deref() == Some(NativeReason::DependencyFailed.as_str())
+        }
+        _ => false,
     }
 }
 
@@ -203,8 +233,8 @@ pub struct NativeDeps {
 
 impl NativeDeps {
     /// The state database holding the runs of this daemon.
-    pub fn database(&self) -> anyhow::Result<Arc<aidp_state::StateDb>> {
-        aidp_state::StateDb::shared(&aidp_state::db_path(&self.gateway_dir))
+    pub fn database(&self) -> anyhow::Result<Arc<aidp_state::db::StateDb>> {
+        aidp_state::db::StateDb::shared(&aidp_state::paths::db_path(&self.gateway_dir))
     }
 
     pub fn new(
@@ -268,7 +298,7 @@ impl LiveRun {
     fn open_board(&self) -> anyhow::Result<&agent_board::AgentBoard> {
         self.control
             .board
-            .ensure_open(&self.store.run_dir(), crate::time::now_ms())?;
+            .ensure_open(&self.store.run_dir(), aidp_gateway_base::time::now_ms())?;
         Ok(&self.control.board)
     }
 
@@ -297,13 +327,13 @@ pub struct NativeRunManager {
 impl NativeRunManager {
     /// The write counter of the run's row; changes with every save of the run, `None` when unknown.
     pub fn revision(&self, run_id: &str) -> Option<i64> {
-        let database = self.deps.database().ok()?;
-        aidp_core::run::revision(&database, run_id).ok().flatten()
+        self.deps
+            .database()
+            .and_then(|database| aidp_core::run::revision(&database, run_id))
+            .map_err(|error| tracing::warn!(run = run_id, "run revision not read: {error:#}"))
+            .ok()
+            .flatten()
     }
-}
-
-fn view_of(record: &RunSummary) -> Option<NativeRunView> {
-    serde_json::from_str(record.native.as_deref()?).ok()
 }
 
 fn not_found(message: String) -> anyhow::Error {
@@ -368,12 +398,13 @@ impl NativeRunManager {
         self.require_running()?;
         if let Some(client_request_id) = request.client_request_id.as_deref() {
             if client_request_id.trim().is_empty() {
-                anyhow::bail!(crate::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID);
+                anyhow::bail!(
+                    aidp_gateway_base::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID
+                );
             }
-            if let Some(existing) = self
-                .list()
-                .into_iter()
-                .find(|view| view.request.client_request_id.as_deref() == Some(client_request_id))
+            let database = self.deps.database()?;
+            if let Some(existing) = run::find_by_client_request_id(&database, client_request_id)?
+                .and_then(|record| self.live_or_stored(&record))
             {
                 if serde_json::to_value(&existing.request)? == serde_json::to_value(&request)? {
                     return Ok(existing.run_id);
@@ -383,13 +414,13 @@ impl NativeRunManager {
                 )));
             }
         }
-        crate::models::flow_execution_policy::validate_mcp_configuration(
-            request.mcp_servers.as_deref(),
+        aidp_gateway_base::models::flow_execution_policy::validate_mcp_configuration(
+            request.limits.mcp_servers.as_deref(),
         )?;
         self.deps
             .sessions
             .mcp_configurations()
-            .resolve(request.mcp_config_id.as_deref())?;
+            .resolve(request.limits.mcp_config_id.as_deref())?;
         let project = self
             .deps
             .projects
@@ -401,31 +432,22 @@ impl NativeRunManager {
             .unwrap_or_else(|| PathBuf::from(&project.path));
         let template = self.resolve_template(&request.template_id, &workspace)?;
         let vault = run_vault(&request, &workspace, self.deps.default_vault.as_deref());
-        let clock = SystemClock;
-        let ids = SystemIdGen;
         let git = self.deps.git.clone();
-        let prices = PriceTable::from_env_or_embedded();
-        let ports = RunPorts {
-            clock: &clock,
-            ids: &ids,
-            git: git.as_ref(),
-            prices: &prices,
-            usage: &NoUsage,
-            runner: self.deps.runner.as_ref(),
-        };
+        let system = SystemPorts::default();
+        let ports = system.ports(git.as_ref(), &NoUsage, self.deps.runner.as_ref());
         let mut state = run::init_with_mode(
             &template,
             &workspace,
             inputs_of(&request),
             vault.as_ref(),
             &ports,
-            Some(run::NATIVE_RUN_MODE),
+            Some(RunMode::Native),
         )?;
         aidp_core::model_policy::apply(
             &mut state,
             vault
                 .as_ref()
-                .and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok())
+                .and_then(|resolved| aidp_tickets::state_access::config_file(&resolved.root).ok())
                 .as_deref(),
             &Default::default(),
         );
@@ -449,7 +471,7 @@ impl NativeRunManager {
         if let Some(root) = &self.deps.skill_root {
             roots.push(root.join(TEMPLATES_DIR));
         }
-        roots.push(workspace.join(LOCAL_TEMPLATES_DIR));
+        roots.push(workspace.join(PROJECT_FLOW_DIR));
         let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
         pipeline::discover(&refs)?
             .into_iter()
@@ -465,14 +487,14 @@ impl NativeRunManager {
     }
 
     fn register(&self, store: Arc<RunStore>) -> anyhow::Result<Arc<LiveRun>> {
-        let pipe = Arc::new(pipeline::load(&store.state().pipeline_path)?);
+        let pipe = Arc::new(pipeline::load(&store.pipeline_path())?);
         let live = Arc::new(LiveRun {
             store,
             pipe,
             control: Arc::new(RunControl::default()),
         });
-        lock(&self.live).insert(live.store.run_id(), live.clone());
-        Ok(live)
+        let run_id = live.store.run_id();
+        Ok(lock(&self.live).entry(run_id).or_insert(live).clone())
     }
 
     /// The live run, or the run loaded from the index (registered, not started).
@@ -483,8 +505,8 @@ impl NativeRunManager {
         let database = self.deps.database()?;
         let store = RunStore::open(&database, run_id).map_err(|error| {
             match error.downcast_ref::<DomainError>() {
-                Some(DomainError::Conflict(_)) => error,
-                _ => not_found(format!("no run `{run_id}`")),
+                Some(DomainError::NotFound(_)) => not_found(format!("no run `{run_id}`")),
+                _ => error,
             }
         })?;
         self.register(Arc::new(store))
@@ -528,7 +550,24 @@ impl NativeRunManager {
                 if let Some(watch) = lock(&watch_for_thread).take() {
                     watch.finish();
                 }
+                let cancel_missed = || {
+                    live.control.is_cancelled()
+                        && !live.control.is_suspended()
+                        && !live.store.status().is_terminal()
+                };
+                let apply_cancel = || {
+                    if cancel_missed() {
+                        if let Err(error) = exec.cancel_idle() {
+                            tracing::warn!(%error, "cancellation not persisted");
+                        }
+                    }
+                };
+                apply_cancel();
                 deps.lock.release(&key);
+                if cancel_missed() && deps.lock.try_acquire(&key) {
+                    apply_cancel();
+                    deps.lock.release(&key);
+                }
             });
         match spawned {
             Ok(handle) => {
@@ -585,50 +624,73 @@ impl NativeRunManager {
         }
         anyhow::ensure!(
             !join_failed,
-            crate::models::constants::flow_shutdown::JOIN_FAILED
+            aidp_gateway_base::models::constants::flow_shutdown::JOIN_FAILED
         );
         Ok(())
     }
 
     /// The run as the API shows it: the live copy when the daemon runs it, else the stored view.
     pub fn get(&self, run_id: &str) -> Option<NativeRunView> {
+        self.try_get(run_id)
+            .map_err(|error| tracing::warn!(run = run_id, "run not read: {error:#}"))
+            .ok()
+            .flatten()
+    }
+
+    /// [`Self::get`] telling an absent run (`None`) from one that cannot be read.
+    pub fn try_get(&self, run_id: &str) -> anyhow::Result<Option<NativeRunView>> {
         if let Some(found) = lock(&self.live).get(run_id) {
-            return Some(found.store.view());
+            return Ok(Some(found.store.view()));
         }
-        let database = self.deps.database().ok()?;
-        let record = run::find_summary(&database, run_id).ok()??;
-        view_of(&record)
+        let database = self.deps.database()?;
+        let Some(text) = run::find_summary(&database, run_id)?.and_then(|record| record.native)
+        else {
+            return Ok(None);
+        };
+        let view = serde_json::from_str(&text).map_err(|error| {
+            DomainError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("daemon view of run `{run_id}` unreadable: {error}"),
+            ))
+        })?;
+        Ok(Some(view))
     }
 
     /// Every known run, newest first.
     pub fn list(&self) -> Vec<NativeRunView> {
-        let Ok(database) = self.deps.database() else {
-            return Vec::new();
-        };
+        self.try_list()
+            .map_err(|error| tracing::warn!("runs not listed: {error:#}"))
+            .unwrap_or_default()
+    }
+
+    /// [`Self::list`] answering the database failure instead of an empty list.
+    pub fn try_list(&self) -> anyhow::Result<Vec<NativeRunView>> {
         let filter = RunFilter {
             with_native: true,
             ..RunFilter::default()
         };
-        run::list_summaries(&database, &filter)
-            .unwrap_or_default()
+        let database = self.deps.database()?;
+        Ok(run::list_summaries(&database, &filter)?
             .iter()
             .filter_map(|record| self.live_or_stored(record))
-            .collect()
+            .collect())
     }
 
     /// The live and non-final runs, newest first, and the runs found final for the first time.
     /// One indexed query: nothing is opened for a run reported before.
     pub fn list_unsettled(&self) -> UnsettledRuns {
         let mut found = UnsettledRuns::default();
-        let Ok(database) = self.deps.database() else {
-            return found;
-        };
-        for record in run::list_unsettled(&database).unwrap_or_default() {
-            let in_memory = lock(&self.live).contains_key(&record.run_id);
+        let records = self
+            .deps
+            .database()
+            .and_then(|database| run::list_unsettled(&database))
+            .map_err(|error| tracing::warn!("unsettled runs not listed: {error:#}"))
+            .unwrap_or_default();
+        for record in records {
             let Some(view) = self.live_or_stored(&record) else {
                 continue;
             };
-            if record.is_final && !in_memory {
+            if record.is_final {
                 found.newly_settled.push(view);
             } else {
                 found.open.push(view);
@@ -641,7 +703,7 @@ impl NativeRunManager {
         if let Some(found) = lock(&self.live).get(&record.run_id) {
             return Some(found.store.view());
         }
-        view_of(record)
+        stored_view(record.native.as_deref())
     }
 
     /// Waits until the run is no longer executing: done, failed, cancelled, paused or at a gate.
@@ -668,11 +730,7 @@ impl NativeRunManager {
         }
         live.close_agent_jobs();
         live.control.cancel();
-        for session_id in live.control.live_sessions() {
-            if let Err(error) = self.deps.sessions.cancel(&session_id) {
-                tracing::warn!(session = %session_id, %error, "session not cancelled");
-            }
-        }
+        self.cancel_live_sessions(&live);
         if !self.deps.lock.is_busy(&run_lock_key(run_id)) {
             let exec = RunExec::new(
                 self.deps.clone(),
@@ -693,86 +751,63 @@ impl NativeRunManager {
         Ok(())
     }
 
-    /// Runs the failed or cancelled rows of `stage` again, and resumes the run.
+    /// Runs the failed or cancelled rows of `stage` and their dependents again, and resumes the run.
     pub fn retry(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
-        let _admission = lock(&self.start_guard);
-        self.require_running()?;
-        let live = self.live_or_load(run_id)?;
-        self.require_paused(&live, run_id)?;
-        let rows: Vec<String> = live
-            .store
-            .view()
-            .stages
-            .iter()
-            .filter(|row| row.name == stage || row.name.starts_with(&format!("{stage}#")))
-            .filter(|row| {
-                matches!(
-                    row.status,
-                    NativeStageStatus::Failed | NativeStageStatus::Cancelled
-                )
-            })
-            .map(|row| row.name.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(not_found(format!("stage `{stage}` has nothing to retry")));
-        }
-        live.store.reset_and_resume(&rows)?;
-        self.spawn(live)
+        self.with_paused_run(run_id, |live| {
+            let rows: Vec<String> = live
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter(|row| is_row_of(&row.name, stage))
+                .filter(|row| is_retryable(row))
+                .map(|row| row.name.clone())
+                .collect();
+            if rows.is_empty() {
+                return Err(not_found(format!("stage `{stage}` has nothing to retry")));
+            }
+            live.store.reset_and_resume(&rows)
+        })
     }
 
     /// Runs every failed or cancelled row of a paused run again, and resumes it.
     pub fn retry_failed(self: &Arc<Self>, run_id: &str) -> anyhow::Result<()> {
-        let _admission = lock(&self.start_guard);
-        self.require_running()?;
-        let live = self.live_or_load(run_id)?;
-        self.require_paused(&live, run_id)?;
-        let rows: Vec<String> = live
-            .store
-            .view()
-            .stages
-            .iter()
-            .filter(|row| {
-                matches!(
-                    row.status,
-                    NativeStageStatus::Failed | NativeStageStatus::Cancelled
-                )
-            })
-            .map(|row| row.name.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(not_found(format!("run `{run_id}` has nothing to retry")));
-        }
-        live.store.reset_and_resume(&rows)?;
-        self.spawn(live)
+        self.with_paused_run(run_id, |live| {
+            let rows: Vec<String> = live
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter(|row| is_retryable(row))
+                .map(|row| row.name.clone())
+                .collect();
+            if rows.is_empty() {
+                return Err(not_found(format!("run `{run_id}` has nothing to retry")));
+            }
+            live.store.reset_and_resume(&rows)
+        })
     }
 
     /// Resumes a paused run from `stage`: the rows of that stage and of every later layer of the plan go back to pending.
     pub fn retry_from(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
-        let _admission = lock(&self.start_guard);
-        self.require_running()?;
-        let live = self.live_or_load(run_id)?;
-        self.require_paused(&live, run_id)?;
-        let view = live.store.view();
-        let Some(layer) = view
-            .plan
-            .iter()
-            .position(|names| names.iter().any(|name| name == stage))
-        else {
-            return Err(not_found(format!("stage `{stage}` is not in run {run_id}")));
-        };
-        let from_here: Vec<&String> = view.plan[layer..].iter().flatten().collect();
-        let rows: Vec<String> = view
-            .stages
-            .iter()
-            .filter(|row| {
-                from_here
-                    .iter()
-                    .any(|name| row.name == **name || row.name.starts_with(&format!("{name}#")))
-            })
-            .map(|row| row.name.clone())
-            .collect();
-        live.store.reset_and_resume(&rows)?;
-        self.spawn(live)
+        self.with_paused_run(run_id, |live| {
+            let view = live.store.view();
+            let Some(layer) = view
+                .plan
+                .iter()
+                .position(|names| names.iter().any(|name| name == stage))
+            else {
+                return Err(not_found(format!("stage `{stage}` is not in run {run_id}")));
+            };
+            let from_here = stages_of(&live.pipe, &view.plan[layer..]);
+            let rows: Vec<String> = view
+                .stages
+                .iter()
+                .filter(|row| from_here.iter().any(|name| is_row_of(&row.name, name)))
+                .map(|row| row.name.clone())
+                .collect();
+            live.store.restart_and_resume(&rows, &from_here)
+        })
     }
 
     /// Sets the model the remaining stages of a run use.
@@ -785,35 +820,50 @@ impl NativeRunManager {
     /// Cancels the live sessions of a run without ending the run; how many were cancelled.
     pub fn cancel_sessions(&self, run_id: &str) -> anyhow::Result<usize> {
         let live = self.live_or_load(run_id)?;
+        Ok(self.cancel_live_sessions(&live))
+    }
+
+    fn cancel_live_sessions(&self, live: &LiveRun) -> usize {
         let sessions = live.control.live_sessions();
         for session_id in &sessions {
             if let Err(error) = self.deps.sessions.cancel(session_id) {
                 tracing::warn!(session = %session_id, %error, "session not cancelled");
             }
         }
-        Ok(sessions.len())
+        sessions.len()
     }
 
     /// Skips `stage` and its unfinished rows, and resumes the run.
     pub fn skip(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
+        self.with_paused_run(run_id, |live| {
+            let rows: Vec<String> = live
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter(|row| is_row_of(&row.name, stage))
+                .filter(|row| !row.status.is_settled())
+                .map(|row| row.name.clone())
+                .collect();
+            if rows.is_empty() {
+                return Err(not_found(format!("stage `{stage}` has nothing to skip")));
+            }
+            live.store
+                .skip_and_resume(&rows, NativeReason::SkippedByUser.as_str())
+        })
+    }
+
+    /// The preamble of a verb that changes a paused run: `change` edits its rows, then it executes again.
+    fn with_paused_run(
+        self: &Arc<Self>,
+        run_id: &str,
+        change: impl FnOnce(&LiveRun) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let _admission = lock(&self.start_guard);
         self.require_running()?;
         let live = self.live_or_load(run_id)?;
         self.require_paused(&live, run_id)?;
-        let rows: Vec<String> = live
-            .store
-            .view()
-            .stages
-            .iter()
-            .filter(|row| row.name == stage || row.name.starts_with(&format!("{stage}#")))
-            .filter(|row| !row.status.is_settled())
-            .map(|row| row.name.clone())
-            .collect();
-        if rows.is_empty() {
-            return Err(not_found(format!("stage `{stage}` has nothing to skip")));
-        }
-        live.store
-            .skip_and_resume(&rows, NativeReason::SkippedByUser.as_str())?;
+        change(&live)?;
         self.spawn(live)
     }
 
@@ -834,7 +884,7 @@ impl NativeRunManager {
         self.require_running()?;
         let live = self.live_or_load(run_id)?;
         let view = live.store.view();
-        if view.pending_gate.as_deref() != Some(stage) {
+        if !view.status.is_terminal() && view.pending_gate.as_deref() != Some(stage) {
             return Err(conflict(format!("run {run_id} does not wait at `{stage}`")));
         }
         if self.deps.lock.is_busy(&run_lock_key(run_id)) {
@@ -851,7 +901,7 @@ impl NativeRunManager {
         let Ok(database) = self.deps.database() else {
             return 0;
         };
-        let Some(cutoff) = crate::retention::detail_cutoff() else {
+        let Some(cutoff) = aidp_gateway_base::retention::detail_cutoff() else {
             return 0;
         };
         let cutoff = cutoff.timestamp_millis();
@@ -869,7 +919,7 @@ impl NativeRunManager {
         let runs = match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
             Ok(purged) => {
                 for run in &purged {
-                    crate::purge_paths::remove_dir(
+                    aidp_gateway_base::purge_paths::remove_dir(
                         &std::path::Path::new(&run.run_dir).join(AGENT_JOBS_DIR),
                         AGENT_JOBS_DIR,
                         true,
@@ -899,15 +949,29 @@ impl NativeRunManager {
 
     /// The pending agent jobs of an external run, oldest first.
     pub fn agent_jobs(&self, run_id: &str) -> Vec<AgentJobSummary> {
-        let Ok(live) = self.live_or_load(run_id) else {
+        let Some(live) = self.run_with_agent_jobs(run_id) else {
             return Vec::new();
         };
-        if !live.uses_external_agents() {
-            return Vec::new();
-        }
         live.open_board()
-            .and_then(|board| board.summaries(crate::time::now_ms()))
+            .and_then(|board| board.summaries(aidp_gateway_base::time::now_ms()))
+            .map_err(|error| tracing::warn!(run = run_id, "agent jobs not read: {error:#}"))
             .unwrap_or_default()
+    }
+
+    /// The external run `run_id`; a failure other than "no such run" or "purged" is logged.
+    fn run_with_agent_jobs(&self, run_id: &str) -> Option<Arc<LiveRun>> {
+        self.live_or_load(run_id)
+            .map_err(|error| {
+                let expected = matches!(
+                    error.downcast_ref::<DomainError>(),
+                    Some(DomainError::NotFound(_) | DomainError::Conflict(_))
+                );
+                if !expected {
+                    tracing::warn!(run = run_id, "agent jobs not read: {error:#}");
+                }
+            })
+            .ok()
+            .filter(|live| live.uses_external_agents())
     }
 
     /// Gives the job to a host for a lease.
@@ -920,7 +984,7 @@ impl NativeRunManager {
         let live = self.external_run(run_id, job_id)?;
         let claim = live
             .open_board()?
-            .claim(job_id, request, crate::time::now_ms())?;
+            .claim(job_id, request, aidp_gateway_base::time::now_ms())?;
         live.control.wake();
         Ok(claim)
     }
@@ -933,9 +997,11 @@ impl NativeRunManager {
         request: &AgentHeartbeatRequest,
     ) -> anyhow::Result<AgentHeartbeat> {
         let live = self.external_run(run_id, job_id)?;
-        let beat =
-            live.open_board()?
-                .heartbeat(job_id, &request.claim_token, crate::time::now_ms())?;
+        let beat = live.open_board()?.heartbeat(
+            job_id,
+            &request.claim_token,
+            aidp_gateway_base::time::now_ms(),
+        )?;
         live.control.wake();
         Ok(beat)
     }
@@ -950,18 +1016,19 @@ impl NativeRunManager {
         let live = self.external_run(run_id, job_id)?;
         let ack = live
             .open_board()?
-            .deliver(job_id, result, crate::time::now_ms())?;
+            .deliver(job_id, result, aidp_gateway_base::time::now_ms())?;
         live.control.wake();
         Ok(ack)
     }
 
     /// True while a host holds a lease on an agent job of the run.
     pub fn has_claimed_agent_job(&self, run_id: &str) -> bool {
-        self.live_or_load(run_id)
-            .ok()
-            .filter(|live| live.uses_external_agents())
-            .and_then(|live| live.open_board().map(|board| board.has_claimed()).ok())
-            .unwrap_or(false)
+        self.run_with_agent_jobs(run_id).is_some_and(|live| {
+            live.open_board()
+                .map(|board| board.has_claimed())
+                .map_err(|error| tracing::warn!(run = run_id, "agent jobs not read: {error:#}"))
+                .unwrap_or(false)
+        })
     }
 
     /// True when a host, not the gateway, launches the agent sessions of the run.
@@ -974,7 +1041,7 @@ impl NativeRunManager {
     fn external_run(&self, run_id: &str, job_id: &str) -> anyhow::Result<Arc<LiveRun>> {
         let live = self.live_or_load(run_id)?;
         if !live.uses_external_agents() {
-            return Err(conflict(ERROR_NOT_EXTERNAL.to_string()));
+            return Err(conflict("the run does not use external agents".to_string()));
         }
         match agent_board::parse_job_id(job_id) {
             Some((owner, _)) if owner == run_id => Ok(live),

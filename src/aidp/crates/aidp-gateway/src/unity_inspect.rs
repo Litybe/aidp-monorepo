@@ -4,48 +4,50 @@
 //! `POST /api/unity/prefab/patch`, `POST /api/unity/scriptable/patch` and
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
-use crate::http::App;
-use crate::models::constants::http_status::{
+use crate::app_state::App;
+use crate::models::constants::routes::QUERY_PATH;
+use crate::models::constants::routes::QUERY_REFRESH;
+use crate::models::enums::inspect_route::InspectRoute;
+use crate::models::static_file::StaticFile;
+use crate::request_project::resolve_project;
+use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
+use aidp_gateway_base::models::api_error::ApiError;
+use aidp_gateway_base::models::constants::http_api::NO_FILE;
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::http_api::TOO_LARGE;
+use aidp_gateway_base::models::constants::http_status::{
     STATUS_BAD_REQUEST, STATUS_CREATED, STATUS_INTERNAL, STATUS_NOT_FOUND, STATUS_OK,
     STATUS_TOO_LARGE,
 };
-use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::constants::static_ui::CACHE_REVALIDATE;
-use crate::models::static_file::StaticFile;
-use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
-use crate::unity_routes::resolve_project;
+use aidp_gateway_base::models::constants::static_ui::CACHE_REVALIDATE;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::path_segments::api_segments;
+use aidp_unity::assets::{resolve_asset, ASSETS_DIR};
+use aidp_unity::error::UnityError;
 use aidp_unity::inspect::{
     append_profiler_snapshot, inspect_anim, inspect_animator_with_index, inspect_audio_with_index,
     inspect_build_with_index, inspect_dependencies_with_index, inspect_health_with_index,
     inspect_palette_with_index, inspect_prefab, inspect_scenes_with_index,
     inspect_scriptable_table_with_index, inspect_sprites_with_index, list_animators_with_index,
     list_anims, list_prefabs, list_scriptable_types_with_index, load_profiler_snapshots,
-    parse_palette_colors, patch_prefab, patch_scriptable, BuildResponse, IndexCache,
-    PaletteOptions, PrefabFieldPatch, PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
+    patch_prefab, patch_scriptable, BuildResponse, IndexCache, PaletteOptions, PrefabFieldPatch,
+    PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
-use aidp_unity::UnityError;
+use aidp_util::error_kind::HasErrorKind;
+use aidp_util::file_names::file_safe;
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
 
-const UNITY_SEGMENT: &str = "unity";
-const QUERY_PROJECT: &str = "project";
-const QUERY_PATH: &str = "path";
-const QUERY_SCRIPT: &str = "script";
-const ASSETS_DIR: &str = "Assets";
-const QUERY_PALETTE: &str = "palette";
-const QUERY_PALETTE_FILE: &str = "palette_file";
 const QUERY_TOLERANCE: &str = "tolerance";
 const QUERY_MAX_SPRITES: &str = "max_sprites";
 const PROFILER_DIR: &str = "unity-profiler";
-const QUERY_REFRESH: &str = "refresh";
 const REVALIDATE_AFTER: Duration = Duration::from_secs(1);
-const NO_FILE: &str = "file not found";
-const TOO_LARGE: &str = "file too large";
 const MIME_TYPES: [(&str, &str); 7] = [
     ("png", "image/png"),
     ("jpg", "image/jpeg"),
@@ -76,10 +78,7 @@ type IndexSlots = Mutex<HashMap<PathBuf, Arc<Mutex<IndexSlot>>>>;
 
 fn index_slot(root: &Path) -> Arc<Mutex<IndexSlot>> {
     static SLOTS: OnceLock<IndexSlots> = OnceLock::new();
-    let mut slots = SLOTS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut slots = lock(SLOTS.get_or_init(Mutex::default));
     Arc::clone(slots.entry(root.to_path_buf()).or_default())
 }
 
@@ -87,7 +86,7 @@ fn index_slot(root: &Path) -> Arc<Mutex<IndexSlot>> {
 /// every file again. Concurrent requests wait for one build.
 pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectIndex>, UnityError> {
     let slot = index_slot(root);
-    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut slot = lock(&slot);
     if refresh {
         *slot = IndexSlot::default();
     }
@@ -103,10 +102,7 @@ pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectInde
 
 /// Makes the next request check `root` again, after a change under its `Assets/`.
 pub fn invalidate_index(root: &Path) {
-    index_slot(root)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .fresh = None;
+    lock(&index_slot(root)).fresh = None;
 }
 
 /// Indexes the Unity projects among `roots` and lists their editors, so their first request finds
@@ -124,36 +120,6 @@ pub(crate) fn warm_indexes(roots: &[PathBuf]) {
             tracing::warn!(%error, root = %root.display(), "unity index warm-up failed");
         }
     }
-}
-
-/// The regular file `rel` (`Assets/...`) names under `project`, `None` when it is not a plain relative
-/// path inside `Assets/`, crosses a symbolic link or escapes the folder.
-pub(crate) fn resolve_asset(project: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.contains('\0') || rel.contains('\\') {
-        return None;
-    }
-    let relative = Path::new(rel);
-    let mut parts = relative.components();
-    if !matches!(parts.next(), Some(Component::Normal(first)) if first == ASSETS_DIR)
-        || !parts.all(|c| matches!(c, Component::Normal(_)))
-        || relative.components().count() < 2
-    {
-        return None;
-    }
-    let mut current = project.to_path_buf();
-    for part in relative.components() {
-        current.push(part);
-        if std::fs::symlink_metadata(&current)
-            .ok()?
-            .file_type()
-            .is_symlink()
-        {
-            return None;
-        }
-    }
-    let assets = project.join(ASSETS_DIR).canonicalize().ok()?;
-    let resolved = current.canonicalize().ok()?;
-    (resolved.starts_with(assets) && resolved.is_file()).then_some(resolved)
 }
 
 fn read_asset(project: &Path, rel: &str) -> RunFilesReply {
@@ -187,12 +153,8 @@ fn json_reply<T: Serialize>(result: Result<T, UnityError>) -> RunFilesReply {
     match result {
         Ok(value) => RunFilesReply::Json(STATUS_OK, json!(value)),
         Err(error) => {
-            let status = if matches!(error, UnityError::InvalidValue { .. }) {
-                STATUS_BAD_REQUEST
-            } else {
-                STATUS_INTERNAL
-            };
-            RunFilesReply::Json(status, json!({ "error": error.to_string() }))
+            let status = ApiStatus::from(error.kind());
+            RunFilesReply::Json(status.status(), ApiError::new(status, error).body())
         }
     }
 }
@@ -210,9 +172,7 @@ type Patcher = fn(&Path, &str, &[PrefabFieldPatch], bool) -> Result<PrefabPatchR
 fn patch_reply(root: &Path, body: &Value, patcher: Patcher) -> RunFilesReply {
     let request: PatchBody = match serde_json::from_value(body.clone()) {
         Ok(request) => request,
-        Err(error) => {
-            return RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": error.to_string() }))
-        }
+        Err(error) => return bad_request(error.to_string()),
     };
     let result = patcher(root, &request.path, &request.patches, request.dry_run);
     if matches!(&result, Ok(done) if !request.dry_run && done.applied > 0) {
@@ -233,20 +193,12 @@ struct SnapshotBody {
 }
 
 fn bad_request(message: String) -> RunFilesReply {
-    RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": message }))
+    let (status, body) = ApiError::refused(STATUS_BAD_REQUEST, message);
+    RunFilesReply::Json(status, body)
 }
 
 fn profiler_file(app: &App, project_id: &str) -> PathBuf {
-    let safe: String = project_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let safe = file_safe(project_id, "_.");
     app.state_dir
         .join(PROFILER_DIR)
         .join(format!("{safe}.json"))
@@ -262,7 +214,7 @@ fn snapshot_reply(file: &Path, body: &Value) -> RunFilesReply {
         return bad_request("frame_time_ms and gc_alloc_kb must be >= 0".to_string());
     }
     let snapshot = ProfilerSnapshot {
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: aidp_util::time::iso_millis(chrono::Utc::now()),
         label: request.label,
         frame_time_ms: request.frame_time_ms,
         gc_alloc_kb: request.gc_alloc_kb,
@@ -272,19 +224,18 @@ fn snapshot_reply(file: &Path, body: &Value) -> RunFilesReply {
     };
     match append_profiler_snapshot(file, snapshot.clone()) {
         Ok(()) => RunFilesReply::Json(STATUS_CREATED, json!(snapshot)),
-        Err(error) => RunFilesReply::Json(STATUS_INTERNAL, json!({ "error": error.to_string() })),
+        Err(error) => {
+            let (status, body) = ApiError::refused(STATUS_INTERNAL, error);
+            RunFilesReply::Json(status, body)
+        }
     }
 }
 
 fn palette_options(query: &HashMap<String, String>) -> Result<PaletteOptions, UnityError> {
-    let mut options = PaletteOptions::default();
-    if let Some(text) = query.get(QUERY_PALETTE).filter(|t| !t.is_empty()) {
-        options.custom_palette = Some(parse_palette_colors(text)?);
-    }
-    options.palette_file = query
-        .get(QUERY_PALETTE_FILE)
-        .filter(|f| !f.is_empty())
-        .cloned();
+    let mut options = PaletteOptions::from_text(
+        query.get("palette").map(String::as_str),
+        query.get("palette_file").filter(|f| !f.is_empty()).cloned(),
+    )?;
     if let Some(text) = query.get(QUERY_TOLERANCE) {
         options.tolerance = text.parse().map_err(|_| UnityError::InvalidValue {
             name: QUERY_TOLERANCE,
@@ -300,32 +251,6 @@ fn palette_options(query: &HashMap<String, String>) -> Result<PaletteOptions, Un
     Ok(options)
 }
 
-fn is_inspect_route(segments: &[&str]) -> bool {
-    matches!(
-        segments,
-        [
-            UNITY_SEGMENT,
-            "health"
-                | "deps"
-                | "sprites"
-                | "audio"
-                | "file"
-                | "prefabs"
-                | "prefab"
-                | "anims"
-                | "anim"
-                | "animators"
-                | "animator"
-                | "scriptables"
-                | "scenes"
-                | "palette"
-                | "build"
-        ] | [UNITY_SEGMENT, "profiler", "snapshot"]
-            | [UNITY_SEGMENT, "prefab" | "scriptable", "patch"]
-            | [UNITY_SEGMENT, "scriptables", "table"]
-    )
-}
-
 /// Answers the inspection routes, `None` for any other request.
 pub fn handle(
     app: &App,
@@ -334,17 +259,11 @@ pub fn handle(
     query: &HashMap<String, String>,
     body: &Value,
 ) -> Option<RunFilesReply> {
-    let rest = path
-        .strip_prefix(API_PREFIX)
-        .unwrap_or(path)
-        .trim_matches('/');
-    let segments: Vec<&str> = rest.split('/').collect();
-    if !is_inspect_route(&segments) {
-        return None;
-    }
-    let is_patch = segments.last() == Some(&"patch");
-    let is_post = is_patch || segments[1] == "profiler";
-    if is_post != (*method == Method::Post) || (!is_post && *method != Method::Get) {
+    let segments = api_segments(path);
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let route = InspectRoute::parse(&segments)?;
+    if route.is_post() != (*method == Method::Post) || (!route.is_post() && *method != Method::Get)
+    {
         return None;
     }
     let requested = query
@@ -357,57 +276,63 @@ pub fn handle(
         Err((status, body)) => return Some(RunFilesReply::Json(status, body)),
     };
     let root = Path::new(project.checkout_path());
-    if segments[1] == "profiler" {
-        return Some(snapshot_reply(&profiler_file(app, &project.id), body));
-    }
-    if is_patch {
-        let patcher: Patcher = if segments[1] == "scriptable" {
-            patch_scriptable
-        } else {
-            patch_prefab
-        };
-        return Some(patch_reply(root, body, patcher));
-    }
     let asset = query.get(QUERY_PATH).map_or("", String::as_str);
     let refresh = query.contains_key(QUERY_REFRESH);
     let indexed = || cached_index(root, refresh);
-    let script = query.get(QUERY_SCRIPT).map_or("", String::as_str);
-    if segments.get(2) == Some(&"table") {
-        return Some(json_reply(indexed().and_then(|index| {
-            inspect_scriptable_table_with_index(root, &index, script)
-        })));
-    }
-    Some(match segments[1] {
-        "animators" => json_reply(indexed().map(|index| list_animators_with_index(root, &index))),
-        "animator" => {
+    let script = query.get("script").map_or("", String::as_str);
+    Some(match route {
+        InspectRoute::ProfilerSnapshot => snapshot_reply(&profiler_file(app, &project.id), body),
+        InspectRoute::PatchPrefab => patch_reply(root, body, patch_prefab),
+        InspectRoute::PatchScriptable => patch_reply(root, body, patch_scriptable),
+        InspectRoute::ScriptableTable => json_reply(
+            indexed().and_then(|index| inspect_scriptable_table_with_index(root, &index, script)),
+        ),
+        InspectRoute::Animators => {
+            json_reply(indexed().map(|index| list_animators_with_index(root, &index)))
+        }
+        InspectRoute::Animator => {
             json_reply(indexed().and_then(|index| inspect_animator_with_index(root, &index, asset)))
         }
-        "scriptables" => {
+        InspectRoute::Scriptables => {
             json_reply(indexed().map(|index| list_scriptable_types_with_index(root, &index)))
         }
-        "scenes" => json_reply(indexed().and_then(|index| inspect_scenes_with_index(root, &index))),
-        "palette" => json_reply(palette_options(query).and_then(|options| {
+        InspectRoute::Scenes => {
+            json_reply(indexed().and_then(|index| inspect_scenes_with_index(root, &index)))
+        }
+        InspectRoute::Palette => json_reply(palette_options(query).and_then(|options| {
             indexed().and_then(|i| inspect_palette_with_index(root, &i, &options))
         })),
-        "build" => json_reply(indexed().and_then(|index| {
+        InspectRoute::Build => json_reply(indexed().and_then(|index| {
             let report = inspect_build_with_index(root, &index)?;
-            let profiler_snapshots = load_profiler_snapshots(&profiler_file(app, &project.id));
+            let profiler_snapshots = load_profiler_snapshots(&profiler_file(app, &project.id))
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "profiler history not shown");
+                    Vec::new()
+                });
             Ok(BuildResponse {
                 report,
                 profiler_snapshots,
             })
         })),
-        "health" => json_reply(indexed().map(|index| inspect_health_with_index(root, &index))),
-        "sprites" => json_reply(indexed().map(|index| inspect_sprites_with_index(&index))),
-        "audio" => json_reply(indexed().map(|index| inspect_audio_with_index(&index))),
-        "deps" => {
+        InspectRoute::Health => {
+            json_reply(indexed().map(|index| inspect_health_with_index(root, &index)))
+        }
+        InspectRoute::Sprites => {
+            json_reply(indexed().map(|index| inspect_sprites_with_index(&index)))
+        }
+        InspectRoute::Audio => json_reply(indexed().map(|index| inspect_audio_with_index(&index))),
+        InspectRoute::Deps => {
             json_reply(indexed().and_then(|index| inspect_dependencies_with_index(&index, asset)))
         }
-        "prefabs" => json_reply(indexed().map(|index| list_prefabs(root, &index))),
-        "prefab" => json_reply(indexed().and_then(|index| inspect_prefab(root, &index, asset))),
-        "anims" => json_reply(indexed().map(|index| list_anims(root, &index))),
-        "anim" => json_reply(indexed().and_then(|index| inspect_anim(root, &index, asset))),
-        _ => read_asset(root, asset),
+        InspectRoute::Prefabs => json_reply(indexed().map(|index| list_prefabs(root, &index))),
+        InspectRoute::Prefab => {
+            json_reply(indexed().and_then(|index| inspect_prefab(root, &index, asset)))
+        }
+        InspectRoute::Anims => json_reply(indexed().map(|index| list_anims(root, &index))),
+        InspectRoute::Anim => {
+            json_reply(indexed().and_then(|index| inspect_anim(root, &index, asset)))
+        }
+        InspectRoute::File => read_asset(root, asset),
     })
 }
 

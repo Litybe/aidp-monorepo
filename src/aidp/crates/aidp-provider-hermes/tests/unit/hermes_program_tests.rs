@@ -1,7 +1,7 @@
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 
 use super::hermes_program;
-use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
+use aidp_util::env::HERMES_BIN_ENV;
 
 const PROGRAM: &str = "hermes";
 

@@ -6,5 +6,3 @@ pub const MAX_DECISIONS_BYTES: usize = 8 * 1024 * 1024;
 pub const COOLDOWNS_FILE: &str = "provider-cooldowns.json";
 /// Bus event published when the matrix chose a provider.
 pub const EVENT_ROUTING_DECIDED: &str = "routing.decided";
-pub const WINDOW_FIVE_HOUR: &str = "five_hour";
-pub const WINDOW_SEVEN_DAY: &str = "seven_day";

@@ -8,7 +8,8 @@ use chrono::{Duration, Utc};
 use aidp_tickets::config::{DispatcherConfig, RepoRoute, Routing};
 use aidp_tickets::model::{Autopilot, IssueType, Phase, Priority, Source, Status, Ticket};
 use aidp_tickets::models::constants::lane::BUG_TAG;
-use aidp_tickets::plan::{plan_with_lanes, LaneLoad, SkipReason, TemplateCatalog, Verdict};
+use aidp_tickets::models::plan_inputs::PlanInputs;
+use aidp_tickets::plan::{BudgetGate, LaneLoad, PlanSkipReason, TemplateCatalog};
 
 fn ticket(key: &str, phase: Phase, status: Status, age_minutes: i64) -> Ticket {
     let now = Utc::now();
@@ -69,14 +70,14 @@ fn plan(
     test_flows: &[(&str, usize)],
 ) -> aidp_tickets::plan::DispatchPlan {
     let routing = routing();
-    plan_with_lanes(
-        tickets,
-        &[],
-        &Verdict::unconstrained(),
-        &TemplateCatalog::empty(),
+    aidp_tickets::plan::plan(&PlanInputs {
+        candidates: tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
         cfg,
-        &HashMap::new(),
-        &LaneLoad {
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             dev_flows,
             test_flows: test_flows
@@ -84,8 +85,8 @@ fn plan(
                 .map(|(project, count)| (project.to_string(), *count))
                 .collect(),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 fn bug(key: &str, phase: Phase, status: Status, age_minutes: i64) -> Ticket {
@@ -131,7 +132,7 @@ fn the_bug_lane_is_bounded_by_bug_slots() {
     assert_eq!(result.launches.len(), 1);
     assert!(result
         .skipped
-        .contains(&("B-2".to_string(), SkipReason::NoSlot)));
+        .contains(&("B-2".to_string(), PlanSkipReason::NoSlot)));
 }
 
 #[test]
@@ -141,19 +142,19 @@ fn running_bug_flows_use_the_bug_slots_only() {
         ticket("D-1", Phase::Dev, Status::Todo, 1),
     ];
     let routing = routing();
-    let result = plan_with_lanes(
-        &tickets,
-        &[],
-        &Verdict::unconstrained(),
-        &TemplateCatalog::empty(),
-        &config(3, 1),
-        &HashMap::new(),
-        &LaneLoad {
+    let result = aidp_tickets::plan::plan(&PlanInputs {
+        candidates: &tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &config(3, 1),
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             bug_flows: 1,
             ..LaneLoad::default()
-        },
-    );
+        }),
+    });
     let launched: Vec<&str> = result.launches.iter().map(|l| l.key.as_str()).collect();
     assert_eq!(launched, vec!["D-1"]);
     assert_eq!(result.bug_slots_used, 1);
@@ -213,7 +214,7 @@ fn two_to_test_tickets_go_one_after_the_other_oldest_first() {
     assert_eq!(first.launches[0].key, "T-old");
     assert!(first
         .skipped
-        .contains(&("T-new".to_string(), SkipReason::NoTestSlot)));
+        .contains(&("T-new".to_string(), PlanSkipReason::NoTestSlot)));
 
     let second = plan(&tickets[..1], &config(3, 1), 0, &[("game", 1)]);
     assert!(second.launches.is_empty());
@@ -247,7 +248,7 @@ fn three_dev_tickets_launch_in_parallel_while_a_test_runs() {
     assert!(result
         .skipped
         .iter()
-        .any(|(key, reason)| key == "D-4" && *reason == SkipReason::NoSlot));
+        .any(|(key, reason)| key == "D-4" && matches!(reason, PlanSkipReason::WorktreeCap(_))));
     assert_eq!(result.test_slots_used, 1);
 }
 
@@ -262,15 +263,15 @@ fn running_dev_flows_use_the_dev_slots() {
 #[test]
 fn a_to_test_ticket_without_a_test_flow_is_skipped() {
     let tickets = [ticket("T-1", Phase::ToTest, Status::InProgress, 5)];
-    let result = plan_with_lanes(
-        &tickets,
-        &[],
-        &Verdict::unconstrained(),
-        &TemplateCatalog::empty(),
-        &config(3, 1),
-        &HashMap::new(),
-        &LaneLoad::default(),
-    );
+    let result = aidp_tickets::plan::plan(&PlanInputs {
+        candidates: &tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &config(3, 1),
+        worktree_holders: None,
+        lanes: None,
+    });
     assert!(result.launches.is_empty());
     assert_eq!(result.skipped.len(), 1);
 }
@@ -299,18 +300,18 @@ fn plan_running(
     running: &[aidp_tickets::plan::RunningSlot],
 ) -> aidp_tickets::plan::DispatchPlan {
     let routing = routing();
-    plan_with_lanes(
-        tickets,
+    aidp_tickets::plan::plan(&PlanInputs {
+        candidates: tickets,
         running,
-        &Verdict::unconstrained(),
-        &TemplateCatalog::empty(),
-        &config(3, 1),
-        &HashMap::new(),
-        &LaneLoad {
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &config(3, 1),
+        worktree_holders: None,
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 #[test]
@@ -335,7 +336,7 @@ fn a_session_in_the_test_checkout_blocks_the_test_lane_only() {
     assert!(result.launches.is_empty());
     assert!(result
         .skipped
-        .contains(&("T-1".to_string(), SkipReason::ProjectBusy)));
+        .contains(&("T-1".to_string(), PlanSkipReason::ProjectBusy)));
     let flow = plan_running(&tickets, &[test_checkout_slot("flow")]);
     assert_eq!(flow.launches.len(), 1);
 }
@@ -378,19 +379,19 @@ fn plan_with_holders(
         "game".to_string(),
         holders.iter().map(ToString::to_string).collect::<Vec<_>>(),
     )]);
-    plan_with_lanes(
-        tickets,
-        &[],
-        &Verdict::unconstrained(),
-        &TemplateCatalog::empty(),
-        &cfg,
-        &holders,
-        &LaneLoad {
+    aidp_tickets::plan::plan(&PlanInputs {
+        candidates: tickets,
+        running: &[],
+        budget: &BudgetGate::unconstrained(),
+        templates: &TemplateCatalog::empty(),
+        cfg: &cfg,
+        worktree_holders: Some(&holders),
+        lanes: Some(&LaneLoad {
             routing: Some(&routing),
             bug_keys: bug_keys.iter().map(ToString::to_string).collect(),
             ..LaneLoad::default()
-        },
-    )
+        }),
+    })
 }
 
 #[test]
@@ -406,7 +407,7 @@ fn the_worktree_cap_is_counted_per_lane() {
     assert!(result
         .skipped
         .iter()
-        .any(|(key, reason)| key == "D-9" && matches!(reason, SkipReason::WorktreeCap(_))));
+        .any(|(key, reason)| key == "D-9" && matches!(reason, PlanSkipReason::WorktreeCap(_))));
     // Two bug worktrees fill the bug cap: the dev ticket launches.
     let result = plan_with_holders(&tickets, &["B-1", "B-2"], &["B-1", "B-2", "B-9"], 2);
     let launched: Vec<&str> = result.launches.iter().map(|l| l.key.as_str()).collect();
@@ -467,7 +468,7 @@ fn a_to_test_ticket_waits_while_its_bug_is_open() {
         result.skipped,
         vec![(
             "GH-272".to_string(),
-            SkipReason::WaitingOn(vec!["GH-300".to_string()])
+            PlanSkipReason::WaitingOn(vec!["GH-300".to_string()])
         )]
     );
     assert_eq!(result.skipped[0].1.as_str(), "waiting-on:GH-300");
@@ -497,7 +498,7 @@ fn a_paused_dispatcher_claims_no_new_ticket() {
     assert!(result
         .skipped
         .iter()
-        .all(|(_, reason)| *reason == SkipReason::Paused));
+        .all(|(_, reason)| *reason == PlanSkipReason::Paused));
 }
 
 #[test]
@@ -515,5 +516,5 @@ fn a_paused_dispatcher_still_starts_the_test_lane_of_a_started_ticket() {
     assert!(result
         .skipped
         .iter()
-        .any(|(key, reason)| key == "D-1" && *reason == SkipReason::Paused));
+        .any(|(key, reason)| key == "D-1" && *reason == PlanSkipReason::Paused));
 }

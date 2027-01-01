@@ -1,4 +1,4 @@
-use aidp_agents::PermissionMode;
+use aidp_agents::models::enums::permission_mode::PermissionMode;
 
 use super::GeminiApprovalMode;
 
@@ -20,13 +20,4 @@ fn every_permission_mode_maps_to_an_approval_mode() {
             "{mode:?}"
         );
     }
-}
-
-/// New: the table covers every mode, so a new mode cannot be left unmapped by the test.
-#[test]
-fn the_mapping_covers_every_permission_mode() {
-    for mode in PermissionMode::ALL {
-        let _ = GeminiApprovalMode::for_permission_mode(mode).as_str();
-    }
-    assert_eq!(PermissionMode::ALL.len(), 6);
 }

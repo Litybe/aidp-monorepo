@@ -1,8 +1,10 @@
 use super::kinds::{AnimatorIssueKind, AnimatorMode, AnimatorParamKind};
 use super::units::{
-    file_id, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
+    file_id, flag, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
+    Parsed, CLASS_ANIMATOR_CONTROLLER,
 };
-use super::{ProjectIndex, UnityError};
+use super::ProjectIndex;
+use crate::error::UnityError;
 use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;
@@ -107,12 +109,6 @@ fn num(value: &Value, key: &str) -> f64 {
     value.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn flag_of(value: &Value, key: &str) -> bool {
-    value
-        .get(key)
-        .is_some_and(|v| v.as_bool().unwrap_or_else(|| v.as_i64().unwrap_or(0) != 0))
-}
-
 fn refs(value: &Value, key: &str) -> Vec<String> {
     value
         .get(key)
@@ -145,7 +141,7 @@ fn parameters(controller: &Value) -> Vec<AnimatorParam> {
                     ),
                     default_float: num(p, "m_DefaultFloat"),
                     default_int: p.get("m_DefaultInt").and_then(Value::as_i64).unwrap_or(0),
-                    default_bool: flag_of(p, "m_DefaultBool"),
+                    default_bool: flag(p.get("m_DefaultBool"), false),
                 })
                 .collect()
         })
@@ -175,8 +171,8 @@ fn transition(id: &str, src: Option<&str>, body: &Value) -> AnimatorTransition {
         file_id: id.to_string(),
         src_state: src.map(str::to_string),
         dst_state: some_id(body, "m_DstState"),
-        is_exit: flag_of(body, "m_IsExit"),
-        has_exit_time: flag_of(body, "m_HasExitTime"),
+        is_exit: flag(body.get("m_IsExit"), false),
+        has_exit_time: flag(body.get("m_HasExitTime"), false),
         exit_time: num(body, "m_ExitTime"),
         duration: num(body, "m_TransitionDuration"),
         conditions,
@@ -349,19 +345,15 @@ fn load(root: &Path, index: &ProjectIndex, rel_path: &str) -> Result<AnimatorDet
         .find_path(rel_path)
         .map(|i| &index.assets[i])
         .ok_or_else(|| invalid("path", rel_path))?;
-    let docs: HashMap<String, Value> = split_docs(&text)
+    let parsed: Vec<Parsed> = split_docs(&text).iter().filter_map(parse_doc).collect();
+    let controller = parsed
         .iter()
-        .filter_map(parse_doc)
-        .map(|p| (p.file_id, p.value))
-        .collect();
-    let controller = split_docs(&text)
-        .iter()
-        .filter(|d| d.class == 91)
-        .find_map(parse_doc)
+        .find(|p| p.class == CLASS_ANIMATOR_CONTROLLER)
+        .map(|p| p.value.clone())
         .ok_or_else(|| invalid("path", format!("{rel_path} is not an AnimatorController")))?;
-    let parameters = parameters(&controller.value);
+    let docs: HashMap<String, Value> = parsed.into_iter().map(|p| (p.file_id, p.value)).collect();
+    let parameters = parameters(&controller);
     let layers: Vec<AnimatorLayer> = controller
-        .value
         .get("m_AnimatorLayers")
         .and_then(Value::as_sequence)
         .map(|items| {
@@ -379,11 +371,7 @@ fn load(root: &Path, index: &ProjectIndex, rel_path: &str) -> Result<AnimatorDet
     Ok(AnimatorDetail {
         path: asset.path.clone(),
         guid: asset.guid.clone(),
-        name: controller
-            .value
-            .get("m_Name")
-            .map(text_of)
-            .unwrap_or_default(),
+        name: controller.get("m_Name").map(text_of).unwrap_or_default(),
         parameters,
         layers,
         issues,

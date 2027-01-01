@@ -45,10 +45,20 @@ pub fn merge_hooks(target: &mut HookSettings, source: &HookSettings) -> usize {
     for (event, source_entries) in &source.hooks {
         let target_entries = target.hooks.entry(event.clone()).or_default();
         for source_entry in source_entries {
-            if has_aidp_hook(target_entries, source_entry) {
+            let mut missing = source_entry.clone();
+            missing.hooks.retain(|hook| {
+                let alone = HookMatcherEntry {
+                    matcher: source_entry.matcher.clone(),
+                    hooks: vec![hook.clone()],
+                    extra: Map::new(),
+                };
+                !has_aidp_hook(target_entries, &alone)
+            });
+            let had_commands = !entry_commands(source_entry).is_empty();
+            if had_commands && entry_commands(&missing).is_empty() {
                 continue;
             }
-            target_entries.push(source_entry.clone());
+            target_entries.push(missing);
             added += 1;
         }
     }

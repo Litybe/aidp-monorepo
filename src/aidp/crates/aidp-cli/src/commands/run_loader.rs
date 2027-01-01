@@ -1,7 +1,8 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
-use aidp_core::run::RunState;
-use aidp_core::{Error, ExitStatus};
+use crate::models::command_output::CommandOutput;
+use aidp_core::models::enums::exit_status::ExitStatus;
+use aidp_core::models::enums::run_error::RunError;
+use aidp_core::models::run_state::RunState;
 
 const VAULT_SEARCHED_LABEL: &str = "vault searched:";
 const UNKNOWN_GATE_MESSAGE: &str = "unknown gate";
@@ -12,14 +13,14 @@ const RUN_STAGES_LABEL: &str = "stages of this run:";
 pub fn load_run(ctx: &Ctx, workspace: &std::path::Path, run: &str) -> anyhow::Result<RunState> {
     let vault = ctx.vault_override();
     aidp_core::run::load_in(vault.as_ref(), workspace, run).map_err(|error| {
-        let Some(Error::NotFound(message)) = error.downcast_ref::<Error>() else {
+        let Some(RunError::NotFound(message)) = error.downcast_ref::<RunError>() else {
             return error;
         };
         let searched = match &vault {
             Some(found) => format!("{VAULT_SEARCHED_LABEL} {}", found.root.display()),
             None => format!("{VAULT_SEARCHED_LABEL} none"),
         };
-        anyhow::Error::new(Error::NotFound(format!("{message} ({searched})")))
+        anyhow::Error::new(RunError::NotFound(format!("{message} ({searched})")))
     })
 }
 

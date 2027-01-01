@@ -1,7 +1,10 @@
 use super::*;
 use aidp_core::models::run_record::NativeColumns;
-use aidp_core::run::{purge_details, save_in, RunState};
-use aidp_state::StateDb;
+use aidp_core::{
+    models::run_state::RunState,
+    run::{purge_details, save_in},
+};
+use aidp_state::db::StateDb;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 

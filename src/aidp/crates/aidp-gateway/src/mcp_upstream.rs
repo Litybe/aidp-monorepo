@@ -3,9 +3,17 @@
 use crate::models::constants::mcp_hub::*;
 use crate::models::enums::mcp_upstream_error::McpUpstreamError;
 use crate::models::mcp_message::McpMessage;
-use crate::models::mcp_message_error::McpMessageError;
+use aidp_agents::models::constants::json_rpc::CODE_METHOD_NOT_FOUND;
+use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
+use aidp_agents::models::json_rpc_error::JsonRpcError;
 use aidp_agents::{McpServerConfig, McpTransport};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_util::http::APPLICATION_JSON;
+use aidp_util::http::CONTENT_TYPE;
+use aidp_util::http::EVENT_STREAM;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -153,9 +161,9 @@ impl StdioUpstream {
         self.send(&McpMessage {
             jsonrpc: JSON_RPC_VERSION.to_string(),
             id: Some(id),
-            error: Some(McpMessageError {
-                code: CODE_METHOD_NOT_FOUND,
-                message: UNSUPPORTED_REQUEST.to_string(),
+            error: Some(JsonRpcError {
+                code: CODE_METHOD_NOT_FOUND.into(),
+                message: "unsupported by the hub".to_string(),
             }),
             ..McpMessage::default()
         })
@@ -179,7 +187,7 @@ impl McpUpstream for StdioUpstream {
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
                 Ok(line) => line?,
-                Err(RecvTimeoutError::Timeout) => return Err(transport(TIMED_OUT)),
+                Err(RecvTimeoutError::Timeout) => return Err(transport("no reply in time")),
                 Err(RecvTimeoutError::Disconnected) => return Err(transport(CLOSED)),
             };
             let Ok(message) = serde_json::from_str::<McpMessage>(&line) else {
@@ -251,8 +259,8 @@ impl HttpUpstream {
             .agent
             .post(&self.url)
             .timeout(limit)
-            .set(HEADER_ACCEPT, ACCEPT_BOTH)
-            .set(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON);
+            .set("Accept", ACCEPT_BOTH)
+            .set(CONTENT_TYPE, APPLICATION_JSON);
         for (name, value) in &self.headers {
             request = request.set(name, value);
         }
@@ -262,8 +270,8 @@ impl HttpUpstream {
         let response = request
             .send_string(&encode(message)?)
             .map_err(|error| match error {
-                ureq::Error::Status(status, _) => transport(format!("{HTTP_STATUS} {status}")),
-                ureq::Error::Transport(_) => transport(HTTP_UNREACHABLE),
+                ureq::Error::Status(status, _) => transport(format!("HTTP status {status}")),
+                ureq::Error::Transport(_) => transport("server unreachable"),
             })?;
         if let Some(session) = response.header(HEADER_SESSION) {
             self.session = Some(session.to_string());
@@ -323,7 +331,7 @@ impl McpUpstream for HttpUpstream {
         self.next_id += 1;
         let id = self.next_id;
         let response = self.post(&outgoing(Some(id), method, Some(params)), limit)?;
-        if response.content_type() == CONTENT_TYPE_EVENT_STREAM {
+        if response.content_type() == EVENT_STREAM {
             event_stream_answer(BufReader::new(response.into_reader()), id)
         } else {
             json_answer(response.into_reader(), id)

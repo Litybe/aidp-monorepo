@@ -3,10 +3,10 @@
 
 pub mod cli;
 pub mod complexity;
+pub mod default_config;
 pub mod gateway;
 pub mod github;
 pub mod lane;
-pub mod links;
 pub mod messages;
 pub mod sql;
 pub mod state_keys;

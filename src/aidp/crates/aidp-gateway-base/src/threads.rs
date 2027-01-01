@@ -1,7 +1,7 @@
 //! Process-wide registry of the daemon's resident loops, each held by a [`LoopGuard`].
 //! Iterations run through [`guarded`], so a panic ends one iteration, never the loop.
 
-use crate::sync::lock;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +11,8 @@ use std::sync::{Mutex, OnceLock};
 pub const AUTOMATIONS_SCHEDULER: &str = "automations.scheduler";
 /// The automation loop consuming internal bus events.
 pub const AUTOMATIONS_BUS: &str = "automations.bus";
+/// The worker posting automation deliveries.
+pub const AUTOMATIONS_DELIVERY: &str = "automations.delivery";
 /// The ticket dispatcher's periodic timer loop.
 pub const DISPATCHER_TIMER: &str = "dispatcher.timer";
 /// The ticket dispatcher's bus-event loop.
@@ -30,8 +32,6 @@ pub const KEY_RESIDENT_LOOPS: &str = "residentLoops";
 pub const KEY_RESIDENT_TOTAL: &str = "residentTotal";
 /// Snapshot key: iterations that panicked since the process started.
 pub const KEY_LOOP_PANICS: &str = "loopPanics";
-
-const UNKNOWN_PANIC_MESSAGE: &str = "unknown panic payload";
 
 static LOOP_PANICS: AtomicU64 = AtomicU64::new(0);
 static LIVE_LOOPS: OnceLock<Mutex<BTreeMap<&'static str, usize>>> = OnceLock::new();
@@ -74,7 +74,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     } else if let Some(text) = payload.downcast_ref::<String>() {
         text.as_str()
     } else {
-        UNKNOWN_PANIC_MESSAGE
+        "unknown panic payload"
     }
 }
 

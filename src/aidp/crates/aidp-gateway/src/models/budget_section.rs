@@ -22,7 +22,7 @@ impl From<&BudgetConfig> for BudgetSection {
             max_utilization_7d: config.max_utilization_7d,
             reserve_per_run_5h: config.reserve_per_run_5h,
             reserve_per_run_7d: config.reserve_per_run_7d,
-            unknown_policy: config.unknown_policy.clone(),
+            unknown_policy: config.unknown_policy.as_str().to_string(),
             learn: config.learn,
             per_ticket: config.per_ticket.clone(),
             pixellab: config.pixellab.clone(),

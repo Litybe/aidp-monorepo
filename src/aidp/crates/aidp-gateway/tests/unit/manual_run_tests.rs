@@ -1,5 +1,6 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
+use aidp_tickets::dispatcher_state::SkippedEntry;
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 
 const FLOW_YAML: &str = include_str!("../fixtures/game_flows/game-code.yaml");
@@ -82,4 +83,25 @@ fn attach_launch_adds_nothing_when_the_ticket_has_neither() {
     let mut launched = json!({ "launched": [KEY] });
     attach_launch(&store, KEY, &mut launched);
     assert_eq!(launched, json!({ "launched": [KEY] }));
+}
+
+#[test]
+fn the_report_of_a_tick_is_read_back_typed() {
+    let written = serde_json::to_value(DispatchReport {
+        mode: Some("paused".to_string()),
+        launched: vec![KEY.to_string()],
+        skipped: vec![SkippedEntry {
+            key: "OTHER-1".to_string(),
+            reason: "locked".to_string(),
+            detail: None,
+        }],
+        ..DispatchReport::default()
+    })
+    .unwrap();
+
+    let read = DispatchReport::deserialize(&written).unwrap();
+
+    assert_eq!(read.mode.as_deref(), Some("paused"));
+    assert_eq!(read.launched, [KEY]);
+    assert_eq!(read.skipped[0].reason, "locked");
 }

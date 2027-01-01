@@ -1,4 +1,4 @@
-use crate::models::enums::{MemoryKind, MemoryStatus, Route};
+use crate::models::enums::{memory_kind::MemoryKind, memory_status::MemoryStatus, route::Route};
 use serde::{Deserialize, Serialize};
 
 /// Frontmatter of a memory note in the vault; only `kind` may be absent from a hand-written one.

@@ -1,10 +1,10 @@
-use super::constants::sync::REFRESH_SKIPPED;
+use super::enums::RefreshStatus;
 use serde::Serialize;
 
 /// The outcome of the compile refresh asked of the open editor.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct EditorRefreshReport {
-    pub status: String,
+    pub status: RefreshStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -12,17 +12,11 @@ pub struct EditorRefreshReport {
 }
 
 impl EditorRefreshReport {
-    pub fn status(status: &str) -> Self {
+    pub fn status(status: RefreshStatus) -> Self {
         EditorRefreshReport {
-            status: status.to_string(),
+            status,
             id: None,
             errors: None,
         }
-    }
-}
-
-impl Default for EditorRefreshReport {
-    fn default() -> Self {
-        EditorRefreshReport::status(REFRESH_SKIPPED)
     }
 }

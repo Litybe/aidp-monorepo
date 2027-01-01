@@ -1,10 +1,11 @@
 use super::*;
-use crate::models::agent_claim_request::AgentClaimRequest;
-use crate::models::agent_job_result::AgentJobResult;
-use crate::models::agent_session_report::AgentSessionReport;
-use crate::models::constants::agent_jobs::AGENT_JOBS_DIR;
 use crate::native_runs::agent_job_builder::fixture::{sample_job, VALID_REPLY};
 use crate::native_runs::reply::REPLY_FILE;
+use aidp_gateway_base::models::agent_claim_request::AgentClaimRequest;
+use aidp_gateway_base::models::agent_job_result::AgentJobResult;
+use aidp_gateway_base::models::agent_session_report::AgentSessionReport;
+use aidp_gateway_base::models::constants::agent_jobs::AGENT_JOBS_DIR;
+use aidp_testkit::wait::wait_for;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -48,15 +49,10 @@ fn report(token: &str, session: &str) -> AgentSessionReport {
 }
 
 fn wait_for_pending(board: &AgentBoard) -> String {
-    let started = Instant::now();
-    loop {
-        let pending = board.summaries(crate::time::now_ms()).unwrap();
-        if let Some(first) = pending.first() {
-            return first.id.clone();
-        }
-        assert!(started.elapsed() < HOST_WAIT, "no job was published");
-        std::thread::sleep(HOST_STEP);
-    }
+    wait_for("no job was published", HOST_WAIT, || {
+        let pending = board.summaries(aidp_gateway_base::time::now_ms()).unwrap();
+        pending.first().map(|first| first.id.clone())
+    })
 }
 
 fn play(
@@ -72,11 +68,15 @@ fn play(
             .claim(
                 &job_id,
                 &AgentClaimRequest::default(),
-                crate::time::now_ms(),
+                aidp_gateway_base::time::now_ms(),
             )
             .unwrap();
         board
-            .heartbeat(&job_id, &claim.claim_token, crate::time::now_ms())
+            .heartbeat(
+                &job_id,
+                &claim.claim_token,
+                aidp_gateway_base::time::now_ms(),
+            )
             .unwrap();
         if let Some(reply) = step.reply {
             std::fs::write(dir.join(REPLY_FILE), reply).unwrap();
@@ -88,7 +88,7 @@ fn play(
             agent: Some(report(&claim.claim_token, step.session)),
         };
         board
-            .deliver(&job_id, &result, crate::time::now_ms())
+            .deliver(&job_id, &result, aidp_gateway_base::time::now_ms())
             .unwrap();
         control.wake();
     }
@@ -243,8 +243,8 @@ fn a_cancelled_run_ends_the_wait_and_closes_the_job() {
         .unwrap();
         let job_id = canceller.join().unwrap();
         assert_eq!(
-            board.record(&job_id).unwrap().state,
-            AgentJobState::Cancelled
+            board.record(&job_id).unwrap().phase,
+            AgentJobPhase::Cancelled
         );
         run
     });
@@ -256,21 +256,21 @@ fn a_restarted_run_attaches_to_the_claimed_job_instead_of_publishing_another() {
     let dir = tempfile::tempdir().unwrap();
     let before = AgentBoard::default();
     before
-        .ensure_open(dir.path(), crate::time::now_ms())
+        .ensure_open(dir.path(), aidp_gateway_base::time::now_ms())
         .unwrap();
     let published = before
         .publish_or_attach(
             LABEL,
             AgentJobKind::Initial,
             sample_job(LABEL, dir.path()),
-            crate::time::now_ms(),
+            aidp_gateway_base::time::now_ms(),
         )
         .unwrap();
     let claim = before
         .claim(
             &published.job_id,
             &AgentClaimRequest::default(),
-            crate::time::now_ms(),
+            aidp_gateway_base::time::now_ms(),
         )
         .unwrap();
     std::fs::write(dir.path().join(REPLY_FILE), VALID_REPLY).unwrap();
@@ -288,9 +288,15 @@ fn a_restarted_run_attaches_to_the_claimed_job_instead_of_publishing_another() {
                 agent: Some(report(&claim.claim_token, "ada:one")),
             };
             loop {
-                if after.ensure_open(dir.path(), crate::time::now_ms()).is_ok()
+                if after
+                    .ensure_open(dir.path(), aidp_gateway_base::time::now_ms())
+                    .is_ok()
                     && after
-                        .deliver(&published.job_id, &result, crate::time::now_ms())
+                        .deliver(
+                            &published.job_id,
+                            &result,
+                            aidp_gateway_base::time::now_ms(),
+                        )
                         .is_ok()
                 {
                     break;

@@ -6,18 +6,22 @@ use std::collections::{BTreeMap, HashMap};
 use crate::blockers;
 use crate::model::{Status, Ticket};
 use crate::models::blocker_link::BlockerLink;
-use crate::models::constants::links::GITHUB_KEY_PREFIX;
+use crate::models::constants::github::DEFAULT_KEY_PREFIX;
 use crate::models::enums::issue_state::IssueState;
-use crate::models::enums::LinksError;
+use crate::models::enums::{links_error::LinksError, ticket_error::TicketError};
+use crate::models::list_filter::ListFilter;
 use crate::models::ticket_child::TicketChild;
 use crate::models::ticket_links::TicketLinks;
-use crate::store::{ListFilter, TicketStore};
+use crate::state_access::read_failed;
+use crate::store::TicketStore;
+use crate::ticket_rows;
 
 /// A local blocker stops blocking once its ticket is done or cancelled.
 fn state_of(status: Status) -> IssueState {
-    match status {
-        Status::Done | Status::Cancelled => IssueState::Closed,
-        _ => IssueState::Open,
+    if status.is_finished() {
+        IssueState::Closed
+    } else {
+        IssueState::Open
     }
 }
 
@@ -61,7 +65,10 @@ pub fn parent_of(ticket: &Ticket) -> Option<String> {
             .github
             .as_ref()
             .and_then(|github| github.parent)
-            .map(|number| format!("{GITHUB_KEY_PREFIX}{number}"))
+            .map(|number| {
+                let prefix = ticket.key.rsplit_once('-').map(|(prefix, _)| prefix);
+                format!("{}-{number}", prefix.unwrap_or(DEFAULT_KEY_PREFIX))
+            })
     })
 }
 
@@ -76,6 +83,17 @@ pub fn children_of(key: &str, tickets: &[Ticket]) -> Vec<TicketChild> {
             status: ticket.status,
         })
         .collect()
+}
+
+impl TicketStore {
+    /// The sub-tasks of `key`, archived ones left out; only the rows naming it are decoded.
+    pub fn children_of(&self, key: &str) -> Result<Vec<TicketChild>, TicketError> {
+        let candidates = self
+            .database()
+            .read(|connection| ticket_rows::child_candidates(connection, key))
+            .map_err(read_failed("listing sub-tasks"))?;
+        Ok(children_of(key, &candidates))
+    }
 }
 
 /// Refuses `links` for `key` when a target is the ticket itself, is unknown, or closes a cycle

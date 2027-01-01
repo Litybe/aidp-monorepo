@@ -1,4 +1,5 @@
 use aidp_agents::config::CLAUDE_PROVIDER;
+use aidp_agents::ProviderRunner;
 
 /// A provider that receives the shared `~/.agents` skills and MCP servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +16,7 @@ impl SharedTarget {
     pub fn label(self) -> &'static str {
         match self {
             SharedTarget::Claude => CLAUDE_PROVIDER,
-            SharedTarget::Antigravity => "antigravity",
+            SharedTarget::Antigravity => ProviderRunner::Antigravity.as_str(),
         }
     }
 }

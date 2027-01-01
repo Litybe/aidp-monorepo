@@ -1,16 +1,17 @@
 //! The session layer of the gateway daemon: headless agent sessions, their queue and database,
 //! projects, git worktrees, run states and costs.
 
-use aidp_gateway_base::{
-    bus, hermes_home, ids, json_store, observability, paths, purge_paths, retention, shutdown,
-    store, sync, threads, time,
-};
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 pub mod models;
 
 pub mod aidp_bin;
 pub mod attachments;
+mod bounded_base64;
 pub mod builtin_providers;
+#[cfg(test)]
+#[path = "../../aidp-core/tests/unit/support/captured_logs.rs"]
+pub(crate) mod captured_logs;
 pub mod changes;
 pub mod cost_routes;
 pub mod diff_parser;
@@ -41,7 +42,9 @@ pub mod session_resume;
 pub mod sessions;
 pub mod ticket_ceiling;
 pub mod ticket_cost;
+mod ticket_route;
 pub mod usage;
+mod vault_database;
 pub mod workflow_progress;
 pub mod workspace_resolver;
 pub mod worktrees;

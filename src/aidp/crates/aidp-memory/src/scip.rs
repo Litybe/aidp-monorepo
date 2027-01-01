@@ -5,13 +5,13 @@ use crate::models::code_edge::CodeEdge;
 use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::UNKNOWN_KIND;
-use crate::models::constants::paths::{BACKSLASH, SEPARATOR};
 use crate::models::constants::scip::*;
-use crate::models::enums::GraphEdgeKind;
+use crate::models::enums::graph_edge_kind::GraphEdgeKind;
 use crate::models::scip_document::ScipDocument;
 use crate::models::scip_occurrence::ScipOccurrence;
 use crate::models::scip_symbol::ScipSymbol;
 use crate::models::wire_field::WireField;
+use aidp_util::paths::to_forward_slashes;
 use std::collections::{HashMap, HashSet};
 
 const TRUNCATED: &str = "invalid SCIP index: truncated or malformed protobuf";
@@ -108,8 +108,7 @@ fn document(bytes: &[u8]) -> Result<ScipDocument> {
     for field in fields(bytes)? {
         match field.number {
             DOCUMENT_PATH => {
-                document.relative_path =
-                    text(payload(&field)?).replace(BACKSLASH, &SEPARATOR.to_string());
+                document.relative_path = to_forward_slashes(&text(payload(&field)?));
             }
             DOCUMENT_OCCURRENCES => document.occurrences.push(occurrence(payload(&field)?)?),
             DOCUMENT_SYMBOLS => document.symbols.push(symbol_information(payload(&field)?)?),
@@ -299,23 +298,10 @@ fn build(documents: &[ScipDocument]) -> CodeGraphData {
     }
     let mut graph = CodeGraphData::default();
     let mut kinds: HashMap<&str, &str> = HashMap::new();
-    let mut edges: HashSet<(&str, &str, GraphEdgeKind)> = HashSet::new();
     let mut references: Vec<(&str, &str)> = Vec::new();
     for document in documents {
-        let mut definitions: Vec<(&str, u32, u32)> = Vec::new();
-        for occurrence in &document.occurrences {
-            let symbol = occurrence.symbol.as_str();
-            let Some((mut start, mut end)) = occurrence.lines else {
-                continue;
-            };
-            if !occurrence.definition || !is_global(symbol) || is_parameter(symbol) {
-                continue;
-            }
-            if let Some((first, last)) = occurrence.enclosing {
-                start = start.min(first);
-                end = end.max(last);
-            }
-            definitions.push((symbol, start, end));
+        let definitions = definitions_of(document);
+        for &(symbol, start, end) in &definitions {
             if kinds.contains_key(symbol) {
                 continue;
             }
@@ -336,28 +322,67 @@ fn build(documents: &[ScipDocument]) -> CodeGraphData {
                 signature: details.map_or_else(String::new, |details| details.signature.clone()),
             });
         }
-        for occurrence in &document.occurrences {
-            let Some((line, _)) = occurrence.lines else {
-                continue;
-            };
-            if occurrence.definition || !is_global(&occurrence.symbol) {
-                continue;
-            }
-            let enclosing = definitions
-                .iter()
-                .filter(|(_, start, end)| (*start..=*end).contains(&line))
-                .min_by_key(|(_, start, end)| end - start);
-            if let Some((source, _, _)) = enclosing {
-                references.push((*source, occurrence.symbol.as_str()));
-            }
+        references.extend(references_in(document, &definitions));
+    }
+    graph.edges = edges_between(references, &information, &kinds);
+    graph
+}
+
+/// The global symbols `document` defines, with the lines each one covers.
+fn definitions_of(document: &ScipDocument) -> Vec<(&str, u32, u32)> {
+    let mut definitions = Vec::new();
+    for occurrence in &document.occurrences {
+        let symbol = occurrence.symbol.as_str();
+        let Some((mut start, mut end)) = occurrence.lines else {
+            continue;
+        };
+        if !occurrence.definition || !is_global(symbol) || is_parameter(symbol) {
+            continue;
+        }
+        if let Some((first, last)) = occurrence.enclosing {
+            start = start.min(first);
+            end = end.max(last);
+        }
+        definitions.push((symbol, start, end));
+    }
+    definitions
+}
+
+/// `(source, target)` of each use of a global symbol, the source being the narrowest definition around it.
+fn references_in<'a>(
+    document: &'a ScipDocument,
+    definitions: &[(&'a str, u32, u32)],
+) -> Vec<(&'a str, &'a str)> {
+    let mut references = Vec::new();
+    for occurrence in &document.occurrences {
+        let Some((line, _)) = occurrence.lines else {
+            continue;
+        };
+        if occurrence.definition || !is_global(&occurrence.symbol) {
+            continue;
+        }
+        let enclosing = definitions
+            .iter()
+            .filter(|(_, start, end)| (*start..=*end).contains(&line))
+            .min_by_key(|(_, start, end)| end - start);
+        if let Some((source, _, _)) = enclosing {
+            references.push((*source, occurrence.symbol.as_str()));
         }
     }
-    edges.extend(
-        references
-            .into_iter()
-            .map(|(source, target)| (source, target, GraphEdgeKind::References)),
-    );
-    for (source, symbol) in &information {
+    references
+}
+
+/// The references and declared relationships between symbols that have a node.
+fn edges_between<'a>(
+    references: Vec<(&'a str, &'a str)>,
+    information: &HashMap<&'a str, ScipSymbol>,
+    kinds: &HashMap<&'a str, &str>,
+) -> Vec<CodeEdge> {
+    let mut edges: HashSet<(&str, &str, GraphEdgeKind)> = references
+        .into_iter()
+        .map(|(source, target)| (source, target, GraphEdgeKind::References))
+        .collect();
+    for (source, symbol) in information {
         for (target, kind) in &symbol.relationships {
             let inherits = *kind == GraphEdgeKind::Implements
                 && kinds.get(target.as_str()) == Some(&CLASS_KIND);
@@ -369,7 +394,7 @@ fn build(documents: &[ScipDocument]) -> CodeGraphData {
             edges.insert((*source, target.as_str(), kind));
         }
     }
-    graph.edges = edges
+    edges
         .into_iter()
         .filter(|(source, target, _)| {
             source != target && kinds.contains_key(source) && kinds.contains_key(target)
@@ -379,8 +404,7 @@ fn build(documents: &[ScipDocument]) -> CodeGraphData {
             target_id: target.to_string(),
             kind,
         })
-        .collect();
-    graph
+        .collect()
 }
 
 #[cfg(test)]

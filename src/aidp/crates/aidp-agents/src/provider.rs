@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::handle::AgentHandle;
+use crate::models::agent_handle::AgentHandle;
 use crate::models::agent_spec::AgentSpec;
 use crate::models::capabilities::Capabilities;
 use crate::models::completion_request::CompletionRequest;
@@ -12,6 +12,7 @@ use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
 use crate::models::interactive_command::InteractiveCommand;
 use crate::models::interactive_request::InteractiveRequest;
+use crate::models::model_map::ModelMap;
 use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
@@ -20,7 +21,7 @@ use crate::models::quota_subscription::QuotaSubscription;
 use crate::models::token_usage::TokenUsage;
 use crate::models::voice_support::{VoiceSetupReport, VoiceSupport};
 use crate::routing::has_quota_marker;
-use aidp_api_types::ModelChoice;
+use aidp_api_types::{ModelChoice, SubagentUsage};
 
 /// A backend able to run one agent and stream its events.
 pub trait AgentProvider: Send + Sync {
@@ -120,6 +121,21 @@ pub trait AgentProvider: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Usage and estimated cost of the direct child sub-agents of session `parent_session_id`.
+    fn subagent_usages(&self, _parent_session_id: &str) -> Vec<SubagentUsage> {
+        Vec::new()
+    }
+
+    /// The sub-agent transcript at `requested`, `None` when this provider keeps no such file.
+    fn subagent_transcript(&self, _requested: &str) -> Option<String> {
+        None
+    }
+
+    /// The delegation options of this provider's CLI; `None` when it has none.
+    fn model_map(&self) -> Option<ModelMap> {
+        None
+    }
+
     /// The command that opens an interactive session of this provider, new or resumed.
     fn interactive_command(
         &self,
@@ -171,6 +187,11 @@ pub trait AgentProvider: Send + Sync {
     /// The quota this provider reports about itself, read now (blocking); `None` when it has no quota source.
     /// `known` is the last subscription usage held, for a source whose values are ambiguous alone.
     fn quota(&self, _known: Option<&QuotaSubscription>) -> Option<QuotaReport> {
+        None
+    }
+
+    /// What tells apart the quota sources of providers of the same kind; `None` when they share one.
+    fn quota_source_key(&self) -> Option<String> {
         None
     }
 

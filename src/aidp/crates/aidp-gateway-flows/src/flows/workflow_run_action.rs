@@ -1,8 +1,11 @@
 //! `gh.workflow_run`: `aidp gh workflow-run` as a flow action.
 
-use super::registry::{ActionContext, FlowAction, SubprocessAction};
-use crate::models::constants::flow_actions::*;
+use super::placeholders;
+use super::registry::{FlowAction, SubprocessAction};
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::action_context::ActionContext;
+use aidp_gateway_base::models::constants::flow_actions::*;
+use aidp_util::time::SECONDS_PER_MINUTE;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,8 +13,6 @@ use std::time::Duration;
 #[cfg(test)]
 #[path = "../../tests/unit/workflow_run_action_tests.rs"]
 mod tests;
-
-const SECONDS_PER_MINUTE: u64 = 60;
 
 /// Launches `with.workflow` on `with.ref` (else the ticket's branch, else `main`), waits up to
 /// `with.timeout_minutes` (default 90) and downloads `with.artifact` when named. A run that ends in
@@ -51,43 +52,43 @@ impl WorkflowRunAction {
         let mut with = with.clone();
         let mut args = vec![
             VERB_GH.to_string(),
-            VERB_GH_WORKFLOW_RUN.to_string(),
-            FLAG_WORKFLOW.to_string(),
-            format!("{{{WITH_WORKFLOW}}}"),
+            "workflow-run".to_string(),
+            "--workflow".to_string(),
+            placeholders::wrap(WITH_WORKFLOW),
         ];
         let optional = [
-            (FLAG_REPO, WITH_REPO),
-            (FLAG_ARTIFACT, WITH_ARTIFACT),
-            (FLAG_RUN_DIR, WITH_RUN_DIR),
+            ("--repo", WITH_REPO),
+            ("--artifact", "artifact"),
+            ("--run-dir", WITH_RUN_DIR),
         ];
-        let reference = [WITH_REF, WITH_BRANCH]
+        let reference = ["ref", WITH_BRANCH]
             .into_iter()
             .find(|key| present(&with, key));
         if let Some(key) = reference {
-            args.push(FLAG_REF.to_string());
-            args.push(format!("{{{key}}}"));
+            args.push("--ref".to_string());
+            args.push(placeholders::wrap(key));
         }
         for (flag, key) in optional {
             if present(&with, key) {
                 args.push(flag.to_string());
-                args.push(format!("{{{key}}}"));
+                args.push(placeholders::wrap(key));
             }
         }
-        if let Some(Value::Object(inputs)) = with.get(WITH_INPUTS).cloned() {
+        if let Some(Value::Object(inputs)) = with.get("inputs").cloned() {
             for (index, (name, value)) in inputs.iter().enumerate() {
-                let key = format!("{WITH_INPUT_PREFIX}{index}");
+                let key = format!("input_{index}");
                 with.insert(
                     key.clone(),
                     Value::String(format!("{name}={}", text_of(value))),
                 );
-                args.push(FLAG_INPUT.to_string());
-                args.push(format!("{{{key}}}"));
+                args.push("--input".to_string());
+                args.push(placeholders::wrap(&key));
             }
         }
         let minutes = timeout_minutes(&with);
         with.insert(WITH_TIMEOUT_MINUTES.to_string(), Value::from(minutes));
-        args.push(FLAG_TIMEOUT_MINUTES.to_string());
-        args.push(format!("{{{WITH_TIMEOUT_MINUTES}}}"));
+        args.push("--timeout-minutes".to_string());
+        args.push(placeholders::wrap(WITH_TIMEOUT_MINUTES));
         let wait = Duration::from_secs(
             minutes.saturating_mul(SECONDS_PER_MINUTE) + WORKFLOW_RUN_MARGIN_SECONDS,
         );

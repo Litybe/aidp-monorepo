@@ -1,8 +1,8 @@
 //! Human-readable progress and summary renderings.
 
 use super::fold::plan_task_accounting_is_inconsistent;
-use super::{RunState, StageStatus};
 use crate::models::constants::cost::UNKNOWN_LABEL;
+use crate::models::run_state::{RunState, StageStatus};
 use crate::plan::TaskStatus;
 
 fn format_duration(ms: u64) -> String {
@@ -88,7 +88,7 @@ pub fn render_progress(state: &RunState) -> String {
             "\n## Plan tasks — stage `{}` ({} wave(s), up to {} concurrent)\n\n",
             sched.stage,
             sched.waves.len(),
-            sched.max_parallel.min(sched.width.max(1) as u32)
+            sched.effective_parallel()
         ));
         s.push_str("| Task | Kind | Wave | After | Status | Tokens |\n|---|---|---|---|---|---|\n");
         for t in &sched.tasks {
@@ -213,7 +213,7 @@ pub fn render_summary(state: &RunState) -> String {
             done,
             sched.tasks.len(),
             sched.waves.len(),
-            sched.max_parallel.min(sched.width.max(1) as u32),
+            sched.effective_parallel(),
             if sched.serializations.is_empty() {
                 String::new()
             } else {

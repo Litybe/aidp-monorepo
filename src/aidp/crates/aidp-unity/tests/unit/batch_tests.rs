@@ -58,3 +58,29 @@ fn exit_codes_map_to_ok_failed_or_infra() {
         Err(UnityError::UnexpectedExit { code: UNKNOWN_CODE })
     ));
 }
+
+#[test]
+fn a_result_that_cannot_be_read_is_not_reported_as_missing() {
+    let path = || PathBuf::from("EditMode.xml");
+    let absent = std::io::Error::from(std::io::ErrorKind::NotFound);
+    assert_eq!(
+        unread_result(path(), &absent).to_string(),
+        "test result file missing: EditMode.xml"
+    );
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+    assert_eq!(
+        unread_result(path(), &denied).to_string(),
+        "unreadable EditMode.xml: access denied"
+    );
+}
+
+#[test]
+fn a_platform_report_keeps_the_platform_spelling() {
+    let report = PlatformReport::infra(TestPlatform::PlayMode, "boom".to_string(), 1);
+    let text = serde_json::to_string(&report).unwrap();
+    assert!(text.starts_with(r#"{"schema":1,"platform":"PlayMode","ok":false,"#));
+    assert_eq!(
+        serde_json::from_str::<PlatformReport>(&text).unwrap(),
+        report
+    );
+}

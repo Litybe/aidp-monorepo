@@ -1,47 +1,16 @@
 //! Every `gh`/`git` invocation in `gh.rs` routes through the injected `ProcessRunner`.
 
-use aidp_core::models::process::{ProcessSpec, ScriptedOutput};
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
-use std::sync::{Arc, Mutex};
+use aidp_core::process_runner::ProcessRunner;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use std::sync::Arc;
 
 const PR_TITLE: &str = "t";
 const PR_BODY: &str = "b";
 const PR_NUMBER: &str = "1";
 
-#[derive(Default)]
-struct RecordingRunner {
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl RecordingRunner {
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().expect("recording runner lock").clone()
-    }
-}
-
-impl ProcessRunner for RecordingRunner {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.calls
-            .lock()
-            .expect("recording runner lock")
-            .push(spec.args.clone());
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: 0,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("spawn is not scripted"))
-    }
-}
-
 #[test]
 fn gh_verbs_spawn_through_resolve_program() {
-    let runner = Arc::new(RecordingRunner::default());
+    let runner = Arc::new(ScriptedRunner::new());
     let port: Arc<dyn ProcessRunner> = Arc::clone(&runner) as Arc<dyn ProcessRunner>;
 
     aidp_integrations::gh::with_runner(port, || {
@@ -51,7 +20,7 @@ fn gh_verbs_spawn_through_resolve_program() {
         aidp_integrations::gh::pr_diff(PR_NUMBER).expect("pr_diff through the runner must succeed");
     });
 
-    let calls = runner.calls();
+    let calls = runner.argvs();
     assert_eq!(
         calls.len(),
         3,

@@ -1,43 +1,35 @@
 //! Post-stage write-scope guard: finds files a stage changed outside its scope and restores them.
 
-use crate::models::constants::agent_jobs::HOST_SESSION_DIR;
-use crate::models::constants::git_lock::{
-    ABSOLUTE_GIT_DIR_FLAG, INDEX_LOCK_FILE, LOCK_ATTEMPTS, LOCK_FILE_MARKER, LOCK_PATH_QUOTE,
-    LOCK_RETRY_DELAY, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
-};
-use crate::models::constants::task_scope::{
-    COPY_MARKER, HEAD_REF, NUL_SEPARATED_FLAG, NUL_SEPARATOR, PORCELAIN_FLAG, RENAME_MARKER,
-    REV_PARSE_ARG, STATUS_ARG, STATUS_CODE_WIDTH, STATUS_PREFIX_WIDTH, UNITY_EDITOR_OWNED,
-    UNTRACKED_ALL_FLAG,
-};
+use crate::models::constants::task_scope::{NUL_SEPARATED_FLAG, UNITY_EDITOR_OWNED};
 use crate::models::scope_baseline::ScopeBaseline;
 use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::task_scope_verdict::TaskScopeVerdict;
 use crate::models::task_write_baseline::TaskWriteBaseline;
-use crate::worktrees::is_lock_contention;
 use aidp_core::git::Git;
+use aidp_core::git_retry::{checked_retrying, is_lock_contention};
+use aidp_core::models::constants::git::{
+    CACHED_FLAG, CAT_FILE, CHECKOUT, EXISTS_FLAG, HEAD_REF, PATH_SEPARATOR_ARG, PORCELAIN_FLAG,
+    QUIET_SHORT_FLAG, REVISION_PATH_SEPARATOR, REV_PARSE, STATUS, UNTRACKED_ALL_FLAG,
+};
+use aidp_core::models::constants::git_lock::LOCK_FILE_MARKER;
 use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
-use aidp_core::scope::{classify, ScopeRules};
+use aidp_core::tool_client::{checked, ToolError};
+use aidp_core::{models::process::ProcessSpec, process_runner::ProcessRunner};
+use aidp_core::{models::scope::ScopeRules, scope::classify};
+use aidp_gateway_base::models::constants::agent_jobs::HOST_SESSION_DIR;
+use aidp_gateway_base::models::constants::git_lock::{
+    INDEX_LOCK_FILE, LOCK_PATH_QUOTE, STALE_LOCK_AGE,
+};
 use aidp_util::programs::GIT_PROGRAM;
+use aidp_util::time::SECONDS_PER_MINUTE;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const CAT_FILE_ARG: &str = "cat-file";
-const EXISTS_FLAG: &str = "-e";
-const CHECKOUT_ARG: &str = "checkout";
-const REMOVE_ARG: &str = "rm";
-const FORCE_FLAG: &str = "-f";
-const CACHED_FLAG: &str = "--cached";
-const QUIET_FLAG: &str = "-q";
-const IGNORE_UNMATCH_FLAG: &str = "--ignore-unmatch";
-const PATH_SEPARATOR_ARG: &str = "--";
-const REVISION_PATH_SEPARATOR: char = ':';
+const NOT_A_REPOSITORY: &str = "not a git repository";
 const GIT_PATH_SEPARATOR: char = '/';
-const WINDOWS_PATH_SEPARATOR: char = '\\';
 
 /// The folder a guard leaves alone, as git prints it: the vault root when it lives inside the
 /// workspace (aidp writes its notes there meanwhile), else the run directory when it does.
@@ -53,9 +45,7 @@ pub fn write_exemption(
 
 fn relative_git_path(workspace: &Path, inner: &Path) -> Option<String> {
     let relative = inner.strip_prefix(workspace).ok()?;
-    let text = relative
-        .to_string_lossy()
-        .replace(WINDOWS_PATH_SEPARATOR, &GIT_PATH_SEPARATOR.to_string());
+    let text = aidp_util::paths::to_forward_slashes(&relative.to_string_lossy());
     (!text.is_empty()).then_some(text)
 }
 
@@ -75,7 +65,7 @@ pub(crate) fn is_exempt(path: &str, exempt_prefix: Option<&str>) -> bool {
     is_under(path, HOST_SESSION_DIR) || exempt_prefix.is_some_and(|prefix| is_under(path, prefix))
 }
 
-pub use aidp_unity::project::is_unity_project;
+use aidp_unity::project::is_unity_project;
 
 /// True when `path` is one the Unity editor rewrites by itself (the `UNITY_EDITOR_OWNED` list).
 pub fn is_unity_editor_owned(path: &str) -> bool {
@@ -92,7 +82,7 @@ pub fn is_unity_editor_owned(path: &str) -> bool {
 
 /// True when `workspace` is a Unity project and `path` is a file the editor rewrites by itself.
 fn is_editor_owned(workspace: &Path, path: &str) -> bool {
-    is_unity_project(workspace) && is_unity_editor_owned(path)
+    is_unity_editor_owned(path) && is_unity_project(workspace)
 }
 
 fn is_under(path: &str, prefix: &str) -> bool {
@@ -104,17 +94,21 @@ fn is_under(path: &str, prefix: &str) -> bool {
 }
 
 /// Records HEAD and the paths already dirty, before the stage runs. `exempt_prefix` is left alone.
-pub fn snapshot(workspace: &Path, git: &dyn Git, exempt_prefix: Option<&str>) -> ScopeBaseline {
+pub fn snapshot(
+    workspace: &Path,
+    git: &dyn Git,
+    exempt_prefix: Option<&str>,
+) -> Result<ScopeBaseline, ToolError> {
     let head = git.head(workspace);
-    let dirty_paths = head
-        .as_deref()
-        .map(|commit| git.changed(workspace, commit).into_iter().collect())
-        .unwrap_or_default();
-    ScopeBaseline {
+    let dirty_paths = match head.as_deref() {
+        Some(commit) => git.changed(workspace, commit)?.into_iter().collect(),
+        None => Default::default(),
+    };
+    Ok(ScopeBaseline {
         head,
         dirty_paths,
         exempt_prefix: exempt_prefix.map(str::to_string),
-    }
+    })
 }
 
 /// Restores every file the stage changed outside `stage_rules` and reports them.
@@ -130,7 +124,7 @@ pub fn verify(
         return Ok(ScopeVerdict::default());
     };
     let touched: Vec<String> = git
-        .changed(workspace, head)
+        .changed(workspace, head)?
         .into_iter()
         .filter(|path| !baseline.dirty_paths.contains(path))
         .filter(|path| !is_exempt(path, baseline.exempt_prefix.as_deref()))
@@ -158,18 +152,29 @@ pub fn capture_task_baseline(
     worktree: &Path,
     runner: &dyn ProcessRunner,
     exempt_prefix: Option<&str>,
-) -> TaskWriteBaseline {
-    let contents = dirty_contents(worktree, runner, exempt_prefix);
-    let hashes = contents
-        .iter()
-        .map(|(path, bytes)| (path.clone(), bytes.as_deref().map(hash_bytes)))
-        .collect();
-    TaskWriteBaseline {
-        head: current_head(worktree, runner),
+) -> Result<TaskWriteBaseline, ToolError> {
+    let mut hashes = BTreeMap::new();
+    let mut contents = BTreeMap::new();
+    let mut unreadable = BTreeSet::new();
+    for (path, read) in dirty_contents(worktree, runner, exempt_prefix, |read| read)? {
+        hashes.insert(path.clone(), content_hash(&read));
+        match read {
+            Ok(bytes) => {
+                contents.insert(path, bytes);
+            }
+            Err(error) => {
+                tracing::warn!(%path, %error, "unreadable before the task: it will not be restored");
+                unreadable.insert(path);
+            }
+        }
+    }
+    Ok(TaskWriteBaseline {
+        head: current_head(worktree, runner)?,
         hashes,
         contents,
+        unreadable,
         exempt_prefix: exempt_prefix.map(str::to_string),
-    }
+    })
 }
 
 /// Paths whose presence or content differs from `baseline`, as git prints them.
@@ -177,12 +182,9 @@ pub fn changed_since(
     worktree: &Path,
     baseline: &TaskWriteBaseline,
     runner: &dyn ProcessRunner,
-) -> Vec<String> {
-    let current: BTreeMap<String, Option<u64>> =
-        dirty_contents(worktree, runner, baseline.exempt_prefix.as_deref())
-            .into_iter()
-            .map(|(path, bytes)| (path, bytes.as_deref().map(hash_bytes)))
-            .collect();
+) -> Result<Vec<String>, ToolError> {
+    let exempt = baseline.exempt_prefix.as_deref();
+    let current = dirty_contents(worktree, runner, exempt, |read| content_hash(&read))?;
     let mut changed: BTreeSet<String> = current
         .iter()
         .filter(|(path, hash)| baseline.hashes.get(*path) != Some(*hash))
@@ -195,7 +197,7 @@ pub fn changed_since(
             .filter(|path| !current.contains_key(*path))
             .cloned(),
     );
-    changed.into_iter().collect()
+    Ok(changed.into_iter().collect())
 }
 
 /// Flags every changed path that is a shared file or is neither a task file nor an allowed extra.
@@ -227,7 +229,9 @@ pub fn restore_task_violations(
     runner: &dyn ProcessRunner,
 ) -> anyhow::Result<()> {
     for path in violations {
-        if let Some(content) = baseline.contents.get(path) {
+        if baseline.unreadable.contains(path) {
+            tracing::warn!(%path, "not restored: its content before the task could not be read");
+        } else if let Some(content) = baseline.contents.get(path) {
             restore_content(worktree, path, content.as_deref())?;
         } else if let Some(head) = baseline.head.as_deref() {
             restore_file(worktree, head, path, runner, &std::thread::sleep)?;
@@ -250,30 +254,41 @@ fn normalized_set<'a>(paths: impl Iterator<Item = &'a String>) -> BTreeSet<Strin
     paths.map(|path| normalize_plan_path(path)).collect()
 }
 
-fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Option<String> {
-    let spec = git_spec(worktree).args([REV_PARSE_ARG, HEAD_REF]);
-    let output = runner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
+/// `None` outside a repository or before the first commit; any other git failure is an error.
+fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Option<String>, ToolError> {
+    let spec = git_spec(worktree).args([REV_PARSE, HEAD_REF]);
+    match checked(runner, &spec) {
+        Ok(stdout) => Ok(Some(String::from_utf8_lossy(&stdout).trim().to_string())),
+        Err(ToolError::Failed { stderr, .. })
+            if stderr.contains(NOT_A_REPOSITORY) || stderr.contains("unknown revision") =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Bytes of every dirty path; `None` marks a path missing from disk.
-fn dirty_contents(
+/// What `keep` retains of the bytes of each dirty path, read one file at a time; `None` marks a
+/// path missing from disk, an error one that cannot be read.
+fn dirty_contents<T>(
     worktree: &Path,
     runner: &dyn ProcessRunner,
     exempt_prefix: Option<&str>,
-) -> BTreeMap<String, Option<Vec<u8>>> {
-    dirty_paths(worktree, runner)
+    keep: impl Fn(std::io::Result<Option<Vec<u8>>>) -> T,
+) -> Result<BTreeMap<String, T>, ToolError> {
+    Ok(dirty_paths(worktree, runner)?
         .into_iter()
         .filter(|path| !is_exempt(path, exempt_prefix))
         .filter(|path| !is_editor_owned(worktree, path))
         .map(|path| {
-            let bytes = std::fs::read(worktree.join(&path)).ok();
-            (path, bytes)
+            let read = match std::fs::read(worktree.join(&path)) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            };
+            (path, keep(read))
         })
-        .collect()
+        .collect())
 }
 
 /// Writes `content` back to `path`, or deletes the file when it was missing before.
@@ -288,38 +303,38 @@ fn restore_content(worktree: &Path, path: &str, content: Option<&[u8]>) -> anyho
     }
 }
 
+/// `None` for a path that is missing or cannot be read.
+fn content_hash(read: &std::io::Result<Option<Vec<u8>>>) -> Option<u64> {
+    read.as_ref().ok()?.as_deref().map(hash_bytes)
+}
+
 fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
 }
 
-/// Dirty paths from `git status --porcelain -z`, skipping the origin entry of renames and copies.
-fn dirty_paths(worktree: &Path, runner: &dyn ProcessRunner) -> Vec<String> {
+/// Dirty paths of the worktree, a rename listed under its new path only; none outside a repository.
+fn dirty_paths(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Vec<String>, ToolError> {
     let spec = git_spec(worktree).args([
-        STATUS_ARG,
+        STATUS,
         PORCELAIN_FLAG,
         NUL_SEPARATED_FLAG,
         UNTRACKED_ALL_FLAG,
     ]);
-    let Ok(output) = runner.output(&spec) else {
-        return Vec::new();
+    let stdout = match checked(runner, &spec) {
+        Ok(stdout) => stdout,
+        Err(ToolError::Failed { stderr, .. }) if stderr.contains(NOT_A_REPOSITORY) => {
+            return Ok(Vec::new())
+        }
+        Err(error) => return Err(error),
     };
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut entries = text.split(NUL_SEPARATOR).filter(|entry| !entry.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = entries.next() {
-        let Some(code) = entry.get(..STATUS_CODE_WIDTH) else {
-            continue;
-        };
-        if code.contains(RENAME_MARKER) || code.contains(COPY_MARKER) {
-            entries.next();
-        }
-        if let Some(path) = entry.get(STATUS_PREFIX_WIDTH..) {
-            paths.push(path.to_string());
-        }
-    }
-    paths
+    Ok(
+        aidp_core::git::parse_porcelain_z(&String::from_utf8_lossy(&stdout))
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect(),
+    )
 }
 
 /// Puts `path` back to its baseline content, or deletes it when it did not exist then.
@@ -331,15 +346,15 @@ fn restore_file(
     sleeper: &dyn Fn(Duration),
 ) -> anyhow::Result<()> {
     if existed_at(workspace, head, path, runner)? {
-        let checkout = git_spec(workspace).args([CHECKOUT_ARG, head, PATH_SEPARATOR_ARG, path]);
+        let checkout = git_spec(workspace).args([CHECKOUT, head, PATH_SEPARATOR_ARG, path]);
         return run_checked(runner, sleeper, &checkout);
     }
     let unindex = git_spec(workspace).args([
-        REMOVE_ARG,
+        "rm",
         CACHED_FLAG,
-        FORCE_FLAG,
-        QUIET_FLAG,
-        IGNORE_UNMATCH_FLAG,
+        "-f",
+        QUIET_SHORT_FLAG,
+        "--ignore-unmatch",
         PATH_SEPARATOR_ARG,
         path,
     ]);
@@ -358,7 +373,7 @@ fn existed_at(
     runner: &dyn ProcessRunner,
 ) -> anyhow::Result<bool> {
     let object = format!("{head}{REVISION_PATH_SEPARATOR}{path}");
-    let spec = git_spec(workspace).args([CAT_FILE_ARG, EXISTS_FLAG, object.as_str()]);
+    let spec = git_spec(workspace).args([CAT_FILE, EXISTS_FLAG, object.as_str()]);
     Ok(runner.output(&spec)?.status.success())
 }
 
@@ -373,31 +388,23 @@ fn run_checked(
     sleeper: &dyn Fn(Duration),
     spec: &ProcessSpec,
 ) -> anyhow::Result<()> {
-    let mut attempt = 1;
-    loop {
-        let output = runner.output(spec)?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let contended = is_lock_contention(&stderr);
-        if contended && attempt < LOCK_ATTEMPTS {
-            sleeper(LOCK_RETRY_DELAY * attempt);
-            attempt += 1;
-            continue;
-        }
-        if let Some((lock, age)) = contended
-            .then(|| stale_lock(runner, spec, &stderr))
-            .flatten()
-        {
-            let name = lock
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| INDEX_LOCK_FILE.to_string());
-            anyhow::bail!("stale {name} since {}: {}", format_age(age), lock.display());
-        }
-        anyhow::bail!("{} {} failed: {stderr}", spec.program, spec.args.join(" "));
+    let error = match checked_retrying(runner, sleeper, spec) {
+        Ok(_) => return Ok(()),
+        Err(ToolError::NotStarted { source, .. }) => return Err(source.into()),
+        Err(error) => error,
+    };
+    let stderr = error.detail();
+    if let Some((lock, age)) = is_lock_contention(&stderr)
+        .then(|| stale_lock(runner, spec, &stderr))
+        .flatten()
+    {
+        let name = lock
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| INDEX_LOCK_FILE.to_string());
+        anyhow::bail!("stale {name} since {}: {}", format_age(age), lock.display());
     }
+    Err(error.into())
 }
 
 /// The lock git complained about, with its age, when it is older than `STALE_LOCK_AGE`.
@@ -432,7 +439,7 @@ fn locked_path(stderr: &str) -> Option<PathBuf> {
 fn index_lock_path(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> Option<PathBuf> {
     let cwd = spec.cwd.as_deref()?;
     let output = runner
-        .output(&git_spec(cwd).args([REV_PARSE_ARG, ABSOLUTE_GIT_DIR_FLAG]))
+        .output(&git_spec(cwd).args([REV_PARSE, "--absolute-git-dir"]))
         .ok()?;
     let git_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (output.status.success() && !git_dir.is_empty())

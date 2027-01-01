@@ -1,4 +1,8 @@
 use super::*;
+use crate::gh::with_runner;
+use crate::models::enums::workflow_conclusion::WorkflowConclusion;
+use aidp_core::models::process::ScriptedOutput;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
 use std::fs;
 use tempfile::TempDir;
@@ -158,12 +162,21 @@ fn candidate(database_id: u64, status: &str, conclusion: &str) -> WorkflowRunCan
     WorkflowRunCandidate {
         database_id,
         workflow_name: WORKFLOW.to_string(),
-        status: status.to_string(),
-        conclusion: conclusion.to_string(),
+        status: status.to_string().into(),
+        conclusion: conclusion.to_string().into(),
         head_sha: SHA.to_string(),
         url: String::new(),
         created_at: String::new(),
     }
+}
+
+#[test]
+fn an_unknown_run_status_keeps_its_text() {
+    let run: WorkflowRunCandidate =
+        serde_json::from_str(r#"{"databaseId":1,"status":"on_hold"}"#).unwrap();
+    assert_eq!(run.status, WorkflowStatus::Unknown("on_hold".to_string()));
+    assert_eq!(run.status.to_string(), "on_hold");
+    assert_eq!(run.conclusion.to_string(), "");
 }
 
 #[test]
@@ -220,4 +233,42 @@ fn the_commit_lookups_use_the_ref_the_sha_and_the_repo() {
         artifact_names_args(&request(None, &[]), RUN_ID)[1],
         "repos/{owner}/{repo}/actions/runs/4242/artifacts"
     );
+}
+
+/// Downloads like `gh run download`, which refuses to write over an existing file.
+fn no_overwrite_download(file: PathBuf) -> ScriptedRunner {
+    ScriptedRunner::new().answering(move |_| {
+        let taken = file.exists();
+        if !taken {
+            fs::write(&file, r#"{"tests":7}"#)?;
+        }
+        Ok(ScriptedOutput {
+            status_code: i32::from(taken),
+            ..ScriptedOutput::default()
+        })
+    })
+}
+
+#[test]
+fn a_report_already_downloaded_is_read_again() {
+    let root = TempDir::new().unwrap();
+    let mut request = request(None, &[]);
+    request.artifact = Some(ARTIFACT.to_string());
+    request.download_root = root.path().to_path_buf();
+    let file = artifact_dir(&request, RUN_ID).join("result.json");
+    let runner = no_overwrite_download(file).runner();
+    let read = || {
+        fetch_report(
+            &request,
+            RUN_ID,
+            String::new(),
+            WorkflowConclusion::Success,
+            SHA.to_string(),
+        )
+        .unwrap()
+        .artifact
+    };
+    let (first, second) = with_runner(runner, || (read(), read()));
+    assert_eq!(first, Some(json!({"tests": 7})));
+    assert_eq!(second, first);
 }

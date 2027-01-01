@@ -1,11 +1,11 @@
 //! The pure native stage machine: row status transitions and the effects they request.
 
-use crate::models::enums::native_stage_status::NativeStageStatus::{
-    self, Cancelled, Done, Failed, Pending, Running, Skipped,
-};
 use crate::models::enums::{StageMachineEffect, StageMachineEvent, StageMachineReject};
 use crate::models::NativeStageMachineState;
 use aidp_fsm::Machine;
+use aidp_gateway_base::models::enums::native_stage_status::NativeStageStatus::{
+    self, Cancelled, Done, Failed, Pending, Running, Skipped,
+};
 
 /// The native stage machine; see [`Machine`].
 pub struct NativeStageMachine;
@@ -30,7 +30,13 @@ impl Machine for NativeStageMachine {
             (Running, E::Cancelled) => moved(Cancelled),
             (Pending | Running | Failed | Cancelled, E::Skipped) => moved(Skipped),
             (Pending, E::Completed) => moved(Done),
-            (_, E::Reset) => moved(Pending),
+            (_, E::Reset) => Ok((
+                NativeStageMachineState {
+                    status: Pending,
+                    resumed: false,
+                },
+                Vec::new(),
+            )),
             (Running, E::DaemonRestarted) if state.resumed => moved(Failed),
             (Running, E::DaemonRestarted) => Ok((
                 NativeStageMachineState {

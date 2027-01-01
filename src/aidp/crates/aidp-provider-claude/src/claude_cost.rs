@@ -1,7 +1,10 @@
 //! What a Claude session costs: the CLI's own figure on Anthropic's endpoint, else the price grid.
 //! An alias on its own endpoint is not billed by Anthropic: only its entry's `prices` count.
 
-use aidp_agents::{priced_by_entry, ProviderEntry, TokenUsage};
+use aidp_agents::{
+    models::{model_price::priced_by_entry, token_usage::TokenUsage},
+    ProviderEntry,
+};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::cost::UNKNOWN_TIER;
 

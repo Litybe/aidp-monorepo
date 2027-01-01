@@ -1,7 +1,8 @@
 use super::*;
-use crate::models::enums::{SessionEvent, SessionStatus};
+use crate::models::enums::session_event::SessionEvent;
 use crate::session_db;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 
@@ -12,7 +13,7 @@ fn temp_dir(tag: &str) -> TempWorkspace {
 }
 
 fn queue_in(workspace: &TempWorkspace) -> Queue {
-    let database = aidp_state::StateDb::open_in(workspace.path()).unwrap();
+    let database = aidp_state::db::StateDb::open_in(workspace.path()).unwrap();
     Queue::load(Arc::new(database), Arc::new(Bus::new()))
 }
 
@@ -44,7 +45,7 @@ fn entry(project_id: &str, priority: i32, queued_at: &str) -> QueuedLaunch {
         priority,
         status: "queued".to_string(),
         queued_at: queued_at.to_string(),
-        origin: crate::sessions::Origin::new("api"),
+        origin: aidp_gateway_base::models::origin::Origin::new("api"),
         workspace_key: None,
         reason: None,
         request: json!({ "secret": "do-not-expose" }),
@@ -147,8 +148,8 @@ fn cancel_removes_the_entry_and_returns_none_for_an_unknown_id() {
 }
 
 #[test]
-fn take_next_pops_the_head_and_persists() {
-    let workspace = temp_dir("take-next");
+fn taking_the_head_keeps_its_stored_row() {
+    let workspace = temp_dir("take-head");
     let queue = queue_in(&workspace);
 
     let first = entry("p1", 5, "2026-01-01T00:00:00.000Z");
@@ -156,7 +157,8 @@ fn take_next_pops_the_head_and_persists() {
     enqueue(&queue, first.clone());
     enqueue(&queue, second.clone());
 
-    let taken = queue.take_next("p1").unwrap();
+    assert_eq!(queue.list(None)[0].id, first.id);
+    let taken = queue.take(&first.id).unwrap();
     assert_eq!(taken.id, first.id);
 
     assert_eq!(queue.depth(), 1);
@@ -210,19 +212,6 @@ fn admit_starts_two_workspaces_of_one_project() {
 }
 
 #[test]
-fn take_next_only_returns_entries_of_the_freed_workspace() {
-    let ws = temp_dir("take-by-key");
-    let queue = queue_in(&ws);
-    enqueue(&queue, entry_in("/repo", "2026-01-01T00:00:00.000Z"));
-    enqueue(&queue, entry_in("/wt", "2026-01-01T00:00:01.000Z"));
-
-    let taken = queue.take_next("/wt").expect("worktree entry");
-    assert_eq!(taken.workspace_key.as_deref(), Some("/wt"));
-    assert!(queue.take_next("/wt").is_none());
-    assert_eq!(queue.depth(), 1);
-}
-
-#[test]
 fn legacy_queue_entry_without_workspace_key_deserializes() {
     let legacy = json!({
         "id": "q1",
@@ -273,11 +262,23 @@ fn writers(key: &str, group: Option<&str>, count: usize) -> Vec<WriterLane> {
     vec![(key.to_string(), group.map(str::to_string)); count]
 }
 
+fn lane<'a>(
+    workspace_key: &'a str,
+    read_only: bool,
+    shared_writer_group: Option<&'a str>,
+) -> LaneRequest<'a> {
+    LaneRequest {
+        workspace_key,
+        read_only,
+        shared_writer_group,
+    }
+}
+
 #[test]
 fn second_writer_on_one_key_is_queued_as_workspace_busy() {
     let running = writers("/wt", None, 1);
     assert_eq!(
-        admit_lane("/wt", false, None, &running, &[], READ_ONLY_CEILING),
+        admit_lane(lane("/wt", false, None), &running, &[], READ_ONLY_CEILING),
         Admission::Queue
     );
     assert_eq!(queue_reason(false), QueueReason::WorkspaceBusy);
@@ -287,7 +288,12 @@ fn second_writer_on_one_key_is_queued_as_workspace_busy() {
 fn writer_of_the_same_group_is_admitted_beside_live_writers() {
     let running = writers("/wt", Some(RUN_A), 2);
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_A), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_A)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
 }
@@ -296,7 +302,12 @@ fn writer_of_the_same_group_is_admitted_beside_live_writers() {
 fn writer_of_another_group_is_queued() {
     let running = writers("/wt", Some(RUN_A), 1);
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_B), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_B)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Queue
     );
 }
@@ -305,11 +316,16 @@ fn writer_of_another_group_is_queued() {
 fn ungrouped_writer_is_queued_behind_a_grouped_one() {
     let running = writers("/wt", Some(RUN_A), 1);
     assert_eq!(
-        admit_lane("/wt", false, None, &running, &[], READ_ONLY_CEILING),
+        admit_lane(lane("/wt", false, None), &running, &[], READ_ONLY_CEILING),
         Admission::Queue
     );
     assert_eq!(
-        admit_lane("/wt", false, Some(""), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some("")),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Queue
     );
 }
@@ -319,7 +335,12 @@ fn one_ungrouped_live_writer_blocks_a_grouped_one() {
     let mut running = writers("/wt", Some(RUN_A), 1);
     running.extend(writers("/wt", None, 1));
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_A), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_A)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Queue
     );
 }
@@ -328,7 +349,12 @@ fn one_ungrouped_live_writer_blocks_a_grouped_one() {
 fn grouped_writer_on_a_free_workspace_starts() {
     let running = writers("/other", Some(RUN_B), 1);
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_A), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_A)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
 }
@@ -337,7 +363,7 @@ fn grouped_writer_on_a_free_workspace_starts() {
 fn plan_session_is_admitted_beside_a_running_writer() {
     let running = writers("/wt", None, 1);
     assert_eq!(
-        admit_lane("/wt", true, None, &running, &[], READ_ONLY_CEILING),
+        admit_lane(lane("/wt", true, None), &running, &[], READ_ONLY_CEILING),
         Admission::Start
     );
 }
@@ -346,15 +372,25 @@ fn plan_session_is_admitted_beside_a_running_writer() {
 fn fourth_plan_session_on_one_key_is_queued() {
     let read_only = keys("/wt", READ_ONLY_CEILING);
     assert_eq!(
-        admit_lane("/wt", true, None, &[], &read_only[..2], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", true, None),
+            &[],
+            &read_only[..2],
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
     assert_eq!(
-        admit_lane("/wt", true, None, &[], &read_only, READ_ONLY_CEILING),
+        admit_lane(lane("/wt", true, None), &[], &read_only, READ_ONLY_CEILING),
         Admission::Queue
     );
     assert_eq!(
-        admit_lane("/other", true, None, &[], &read_only, READ_ONLY_CEILING),
+        admit_lane(
+            lane("/other", true, None),
+            &[],
+            &read_only,
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
     assert_eq!(queue_reason(true), QueueReason::ReadOnlyCeiling);

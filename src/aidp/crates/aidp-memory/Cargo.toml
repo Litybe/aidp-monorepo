@@ -14,19 +14,19 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
-ts-rs = { version = "12", optional = true }
+aidp-daemon-client = { path = "../aidp-daemon-client" }
+ts-rs = { workspace = true, optional = true }
 aidp-core = { path = "../aidp-core" }
+aidp-state = { path = "../aidp-state" }
 aidp-tickets = { path = "../aidp-tickets" }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
 ureq.workspace = true
-anyhow.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
 regex.workspace = true
-sha2.workspace = true
 walkdir.workspace = true
 glob.workspace = true
 tracing = { workspace = true }
@@ -34,9 +34,10 @@ model2vec-rs.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
+aidp-testkit = { workspace = true, features = ["embedder"] }
 tempfile.workspace = true
 jsonschema.workspace = true
-tiny_http = "0.12"
+tiny_http.workspace = true
 
 [[test]]
 name = "integration"

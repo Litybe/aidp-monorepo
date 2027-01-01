@@ -4,11 +4,11 @@ use crate::clock::Clock;
 use crate::cost::PriceTable;
 use crate::git::Git;
 use crate::id::IdGen;
+use crate::models::enums::run_mode::RunMode;
 use crate::process_runner::ProcessRunner;
 use crate::usage_reader::UsageReader;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
 
 /// The clock, id, git, pricing and usage ports the `*_with` run functions read.
@@ -21,26 +21,25 @@ pub struct RunPorts<'a> {
     pub runner: &'a dyn ProcessRunner,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum StageStatus {
-    #[default]
-    Pending,
-    InProgress,
-    Success,
-    Cancel,
-    /// Not run because its `when:` was false; terminal, non-failing.
-    Skipped,
+aidp_util::string_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+    pub enum StageStatus {
+        #[default]
+        Pending = "pending",
+        InProgress = "in_progress",
+        Success = "success",
+        Cancel = "cancel",
+        /// Not run because its `when:` was false; terminal, non-failing.
+        Skipped = "skipped",
+    }
 }
 
-impl fmt::Display for StageStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl StageStatus {
+    /// Whether the stage will not run again in this run.
+    pub const fn is_terminal(self) -> bool {
         match self {
-            Self::Pending => write!(f, "pending"),
-            Self::InProgress => write!(f, "in_progress"),
-            Self::Success => write!(f, "success"),
-            Self::Cancel => write!(f, "cancel"),
-            Self::Skipped => write!(f, "skipped"),
+            Self::Success | Self::Cancel | Self::Skipped => true,
+            Self::Pending | Self::InProgress => false,
         }
     }
 }
@@ -48,18 +47,14 @@ impl fmt::Display for StageStatus {
 impl<'de> Deserialize<'de> for StageStatus {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
+        if let Some(status) = Self::from_label(&raw) {
+            return Ok(status);
+        }
         Ok(match raw.as_str() {
-            "pending" => Self::Pending,
-            "in_progress" | "running" => Self::InProgress,
-            "success" | "done" | "completed" => Self::Success,
-            "cancel" | "failed" | "blocked" => Self::Cancel,
-            "skipped" => Self::Skipped,
-            other => {
-                return Err(serde::de::Error::unknown_variant(
-                    other,
-                    &["pending", "in_progress", "success", "cancel", "skipped"],
-                ))
-            }
+            "running" => Self::InProgress,
+            "done" | "completed" => Self::Success,
+            "failed" | "blocked" => Self::Cancel,
+            other => return Err(serde::de::Error::unknown_variant(other, Self::LABELS)),
         })
     }
 }
@@ -128,9 +123,9 @@ pub struct RunState {
     /// Bounded, most-recent-first commit shas observed at the end of `reconcile`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commits: Vec<String>,
-    /// Result of `scope::verify_run` at the end of `reconcile`; never blocking.
+    /// Result of `scope::verify_run_with` at the end of `reconcile`; never blocking.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scope_violations: Vec<crate::scope::Violation>,
+    pub scope_violations: Vec<crate::models::scope::Violation>,
     /// Run artefacts written into the repo tree instead of the vault.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vault_leaks: Vec<crate::vault_leak::VaultLeak>,
@@ -145,7 +140,7 @@ pub struct RunState {
     pub init_warnings: Vec<String>,
     /// Execution mode, `workflow` or `native`; `None` for a Workflow-driven run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
+    pub mode: Option<RunMode>,
     /// True when the run is autonomous: stages never ask, they journal assumptions.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autonomous: bool,
@@ -187,13 +182,13 @@ pub struct StageUsage {
     pub agent_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_pinned: Option<String>,
-    pub bucket: crate::run::ComplexityBucket,
+    pub bucket: crate::models::enums::complexity_bucket::ComplexityBucket,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pricing_version: Option<String>,
     /// Where the counters came from: jsonl, budget or unavailable.
-    pub source: crate::run::UsageSource,
+    pub source: crate::models::enums::usage_source::UsageSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<u32>,
 }
@@ -204,7 +199,7 @@ pub struct GateDecision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_at: Option<String>,
     /// Recorded outcome of the gate.
-    pub decision: crate::run::GateDecisionKind,
+    pub decision: crate::models::enums::gate_decision_kind::GateDecisionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
@@ -214,6 +209,9 @@ pub struct LoopState {
     /// Current iteration, 1-based; 0 means the loop has not started.
     #[serde(default)]
     pub iter: u32,
+    /// True from the start of an iteration until its producer's signals replace the source's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_pending: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -247,3 +245,43 @@ pub struct StageState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verification: Vec<String>,
 }
+
+impl StageUsage {
+    /// The four counters, as the provider contract carries them.
+    pub fn counts(&self) -> aidp_agents::models::token_usage::TokenUsage {
+        aidp_agents::models::token_usage::TokenUsage {
+            input: self.input,
+            output: self.output,
+            cache_creation: self.cache_creation,
+            cache_read: self.cache_read,
+        }
+    }
+
+    /// Every token counted: input, output, cache creation and cache read.
+    pub fn billable(&self) -> u64 {
+        self.counts().total()
+    }
+
+    /// Adds the four counters of `extra`; model, pricing and cost are the caller's rules.
+    pub fn add(&mut self, extra: &StageUsage) {
+        self.add_counts(&extra.counts());
+    }
+
+    /// Adds the counters of one transcript.
+    pub(crate) fn add_transcript(&mut self, usage: &crate::tokens::TokenUsage) {
+        self.add_counts(&usage.counts());
+    }
+
+    fn add_counts(&mut self, extra: &aidp_agents::models::token_usage::TokenUsage) {
+        let mut counts = self.counts();
+        counts.add(extra);
+        self.input = counts.input;
+        self.output = counts.output;
+        self.cache_creation = counts.cache_creation;
+        self.cache_read = counts.cache_read;
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/stage_usage_tests.rs"]
+mod tests;

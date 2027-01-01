@@ -1,14 +1,10 @@
-use super::CommandOutput;
-use crate::args::SkillsOp;
-use crate::ctx::{home_path, provider_layout, Ctx};
+use crate::args::skills::SkillsOp;
+use crate::models::command_output::CommandOutput;
 
-const SKILL_MANIFEST: &str = "SKILL.md";
-const USER_SKILLS_DEPTH: usize = 2;
-
-pub fn run(ctx: &Ctx, op: SkillsOp) -> anyhow::Result<CommandOutput> {
+pub fn run(op: SkillsOp) -> anyhow::Result<CommandOutput> {
     match op {
         SkillsOp::Resolve { name } => resolve_skill(&name),
-        SkillsOp::List => list_skills(ctx),
+        SkillsOp::List => list_skills(),
     }
 }
 
@@ -21,35 +17,10 @@ fn resolve_skill(name: &str) -> anyhow::Result<CommandOutput> {
     }
 }
 
-fn list_skills(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
-    let mut out = vec![];
-    if let Some(root) = home_path(ctx, provider_layout().skills_dir) {
-        if root.exists() {
-            for entry in walkdir::WalkDir::new(&root)
-                .max_depth(USER_SKILLS_DEPTH)
-                .into_iter()
-                .filter_map(|e| e.ok())
-            {
-                let is_manifest = entry
-                    .path()
-                    .file_name()
-                    .map(|n| n == SKILL_MANIFEST)
-                    .unwrap_or(false);
-                if !is_manifest {
-                    continue;
-                }
-                if let Some(name) = entry
-                    .path()
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .and_then(|s| s.to_str())
-                {
-                    out.push(serde_json::json!({"name": name, "path": entry.path()}));
-                }
-            }
-        }
-    }
-    Ok(CommandOutput::text(
-        serde_json::Value::Array(out).to_string(),
-    ))
+fn list_skills() -> anyhow::Result<CommandOutput> {
+    let search = aidp_core::skills::default_search_paths();
+    let refs: Vec<&std::path::Path> = search.iter().map(|p| p.as_path()).collect();
+    Ok(CommandOutput::text(serde_json::to_string(
+        &aidp_core::skills::list(&refs),
+    )?))
 }

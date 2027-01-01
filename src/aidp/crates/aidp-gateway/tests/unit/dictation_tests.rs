@@ -1,7 +1,7 @@
 use super::{open_session, vocabulary};
 use crate::models::constants::dictation::{KEY_FILE, MAX_TERMS, VOCABULARY_FILE};
-use crate::models::enums::ApiStatus;
-use aidp_testkit::TempWorkspace;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_testkit::temp_workspace::TempWorkspace;
 
 const KEY: &str = "stored-key";
 const TOKEN: &str = "auth_tokens/one";
@@ -44,4 +44,20 @@ fn terms_are_trimmed_unique_and_capped() {
         .map(|index| format!("mot{index}\n"))
         .collect();
     assert_eq!(vocabulary(&many, &[]).len(), MAX_TERMS);
+}
+
+#[test]
+fn a_key_saved_as_utf16_is_read_like_any_other() {
+    let workspace = TempWorkspace::new("dictation-utf16");
+    let bytes: Vec<u8> = format!("\u{feff}{KEY}\r\n")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(workspace.child(KEY_FILE), bytes).unwrap();
+    let session = open_session(&workspace.child(""), &[], &|key| {
+        assert_eq!(key, KEY);
+        Ok(TOKEN.to_string())
+    })
+    .unwrap_or_else(|(_, message)| panic!("{message}"));
+    assert_eq!(session.token, TOKEN);
 }

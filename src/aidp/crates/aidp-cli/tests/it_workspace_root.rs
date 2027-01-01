@@ -6,8 +6,8 @@ use common::*;
 use std::fs;
 
 /// Creates a workspace-root directory holding `demo` under `.aidp/pipeline/flow/`.
-fn root_with_demo_pipeline() -> aidp_testkit::TempWorkspace {
-    let root = aidp_testkit::TempWorkspace::new("workspace-root-target");
+fn root_with_demo_pipeline() -> aidp_testkit::temp_workspace::TempWorkspace {
+    let root = aidp_testkit::temp_workspace::TempWorkspace::new("workspace-root-target");
     let flow_dir = root.child(".aidp/pipeline/flow");
     fs::create_dir_all(&flow_dir).expect("create flow dir");
     let fixture = crate_dir().join("tests/fixtures/workspace_root/demo.yaml");

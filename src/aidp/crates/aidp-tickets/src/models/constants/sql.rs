@@ -36,6 +36,8 @@ pub const SELECT_TICKET: &str = "SELECT t.data, COALESCE(c.body, ''), COALESCE(c
 pub const TICKET_EXISTS: &str = "SELECT 1 FROM tickets WHERE key = ?1";
 /// Base of every filtered listing; conditions are appended.
 pub const SELECT_TICKETS: &str = "SELECT data FROM tickets";
+/// Unarchived rows whose local parent is `?1` or whose GitHub parent is number `?2`.
+pub const SELECT_CHILD_CANDIDATES: &str = "SELECT data FROM tickets WHERE archived = 0 AND CASE WHEN json_valid(data) THEN json_extract(data, '$.autopilot.links.parent') = ?1 OR json_extract(data, '$.github.parent') = ?2 END";
 /// Highest number allocated under a key prefix.
 pub const MAX_KEY_NUMBER: &str =
     "SELECT COALESCE(MAX(key_number), 0) FROM tickets WHERE key_prefix = ?1";
@@ -56,10 +58,6 @@ pub const INSERT_EVENT_IF_ABSENT: &str = "INSERT INTO ticket_events (at_ms, tick
 pub const SELECT_EVENTS: &str = "SELECT at_ms, ticket_key, from_status, to_status, actor, reason, session_id FROM ticket_events ORDER BY at_ms DESC, id DESC LIMIT ?1";
 /// The newest events of one ticket (`?1`), by instant (ties by insertion), newest first.
 pub const SELECT_EVENTS_OF: &str = "SELECT at_ms, ticket_key, from_status, to_status, actor, reason, session_id FROM ticket_events WHERE ticket_key = ?1 ORDER BY at_ms DESC, id DESC LIMIT ?2";
-/// Reads one `meta` row.
-pub const SELECT_META: &str = "SELECT value FROM meta WHERE key = ?1";
-/// Writes one `meta` row.
-pub const UPSERT_META: &str = "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
 /// Keys of the live bug tickets.
 pub const SELECT_BUG_KEYS: &str =
     "SELECT key FROM tickets WHERE issue_type = 'Bug' AND archived = 0";
@@ -97,3 +95,7 @@ pub const MARK_TICKET_PURGED: &str =
 pub const DELETE_TICKET_COLD: &str = "DELETE FROM ticket_cold WHERE ticket = ?1";
 /// Drops the journal of one ticket key.
 pub const DELETE_TICKET_EVENTS: &str = "DELETE FROM ticket_events WHERE ticket_key = ?1";
+
+#[cfg(test)]
+#[path = "../../../tests/unit/ticket_sql_tests.rs"]
+mod tests;

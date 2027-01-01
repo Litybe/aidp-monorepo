@@ -11,23 +11,23 @@ use std::process::Output;
 use std::sync::{Arc, Mutex};
 
 use aidp_core::git::Git;
-use aidp_core::gitlog::Commit;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::models::constants::git::{
+    ABBREV_REF_FLAG, DIFF, HEAD_REF, INDEX_FILE_ENV, IS_INSIDE_WORK_TREE_FLAG, LIST,
+    NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG, REV_PARSE, STATUS, WORKTREE,
+    WORKTREE_LINE_PREFIX,
+};
+use aidp_core::models::git::Commit;
+use aidp_core::tool_client::ToolError;
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
 
+use crate::exit_status::exit_status;
 use crate::models::constants::fake_git as constants;
+use aidp_util::programs::GIT_PROGRAM;
 use commands::Reply;
-use constants::{GIT_PROGRAM, WORKTREE_LINE};
 use state::{Files, State};
-
-#[cfg(windows)]
-fn status_of(code: i32) -> std::process::ExitStatus {
-    std::os::windows::process::ExitStatusExt::from_raw(code as u32)
-}
-
-#[cfg(unix)]
-fn status_of(code: i32) -> std::process::ExitStatus {
-    std::os::unix::process::ExitStatusExt::from_raw(code << 8)
-}
 
 /// Every `git` command is answered from memory; any other program, and any spawn, is refused.
 /// A clone answers from the same repositories.
@@ -94,7 +94,7 @@ impl FakeGit {
 
     fn output_of(reply: Reply) -> Output {
         Output {
-            status: status_of(reply.code),
+            status: exit_status(reply.code),
             stdout: reply.stdout.into_bytes(),
             stderr: reply.stderr.into_bytes(),
         }
@@ -126,10 +126,7 @@ impl ProcessRunner for FakeGit {
             return Err(self.refuse(constants::PROGRAM_REFUSED, spec));
         }
         let cwd = spec.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
-        let index = spec
-            .envs
-            .iter()
-            .find(|(name, _)| *name == constants::ENV_INDEX_FILE);
+        let index = spec.envs.iter().find(|(name, _)| *name == INDEX_FILE_ENV);
         match index {
             Some((_, file)) => {
                 let reply = self
@@ -144,17 +141,17 @@ impl ProcessRunner for FakeGit {
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(self.refuse(constants::SPAWN_REFUSED, spec))
+        Err(self.refuse("fake git: unsupported spawn", spec))
     }
 }
 
 impl Git for FakeGit {
     fn head(&self, workspace: &Path) -> Option<String> {
-        self.run(workspace, &["rev-parse", "HEAD"]).ok()
+        self.run(workspace, &[REV_PARSE, HEAD_REF]).ok()
     }
 
     fn branch(&self, workspace: &Path) -> Option<String> {
-        self.run(workspace, &["rev-parse", "--abbrev-ref", "HEAD"])
+        self.run(workspace, &[REV_PARSE, ABBREV_REF_FLAG, HEAD_REF])
             .ok()
     }
 
@@ -167,25 +164,32 @@ impl Git for FakeGit {
         Ok(Vec::new())
     }
 
-    fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
-        let mut paths: Vec<String> = Vec::new();
-        if let Ok(names) = self.run(workspace, &["diff", "--name-only", base, "--"]) {
-            paths.extend(names.lines().map(str::to_string));
-        }
-        let status = ["status", "--porcelain", "--untracked-files=all"].map(String::from);
-        let status = self.execute(workspace, &status);
-        if status.code == 0 {
-            paths.extend(
-                status
-                    .stdout
-                    .lines()
-                    .filter_map(|line| line.get(3..))
-                    .map(str::to_string),
-            );
-        }
+    fn changed(&self, workspace: &Path, base: &str) -> Result<Vec<String>, ToolError> {
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let reply = self.execute(workspace, &args);
+            if reply.code == 0 {
+                Ok(reply.stdout)
+            } else {
+                Err(ToolError::Failed {
+                    command: format!("git {}", args.join(" ")),
+                    stderr: reply.stderr,
+                })
+            }
+        };
+        let mut paths: Vec<String> = run(&[DIFF, NAME_ONLY_FLAG, base, PATH_SEPARATOR_ARG])?
+            .lines()
+            .map(str::to_string)
+            .collect();
+        paths.extend(
+            run(&[STATUS, PORCELAIN_FLAG, constants::FLAG_UNTRACKED_ALL])?
+                .lines()
+                .filter_map(|line| line.get(3..))
+                .map(str::to_string),
+        );
         paths.sort();
         paths.dedup();
-        paths
+        Ok(paths)
     }
 
     fn last_commit_date(&self, _workspace: &Path, _file: &str) -> Option<String> {
@@ -193,18 +197,18 @@ impl Git for FakeGit {
     }
 
     fn is_usable(&self, workspace: &Path) -> bool {
-        self.run(workspace, &["rev-parse", "--is-inside-work-tree"])
+        self.run(workspace, &[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG])
             .is_ok()
     }
 
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
         let listing = self
-            .run(workspace, &["worktree", "list", "--porcelain"])
+            .run(workspace, &[WORKTREE, LIST, PORCELAIN_FLAG])
             .unwrap_or_default();
         let root = state::key(workspace);
         listing
             .lines()
-            .filter_map(|line| line.strip_prefix(WORKTREE_LINE))
+            .filter_map(|line| line.strip_prefix(WORKTREE_LINE_PREFIX))
             .map(PathBuf::from)
             .filter(|path| state::key(path) != root)
             .collect()

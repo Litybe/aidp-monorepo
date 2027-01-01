@@ -4,20 +4,20 @@
 use crate::doctor::actions::{checkout_for, run_in, ActionTarget};
 use crate::doctor::converge::{self, Git};
 use crate::doctor::preconditions;
-use crate::flows::facts;
-use crate::models::constants::doctor::{
-    FORBIDDEN_BRANCH_PREFIX, HARNESS_AUTHOR, HARNESS_BASE, HARNESS_REMOTE,
-    META_MERGE_COMMIT_PREFIX, PROTECTED_BRANCHES, REBUILD_BRANCH_PREFIX, REBUILD_MAX_COMMITS,
-    WORKTREES_DIR,
-};
 use crate::models::enums::DoctorActionResult;
-use crate::worktrees::worktree_path;
+use aidp_core::models::constants::git::ORIGIN_REMOTE as HARNESS_REMOTE;
+use aidp_gateway_base::models::constants::doctor::{
+    FORBIDDEN_BRANCH_PREFIX, HARNESS_AUTHOR, HARNESS_BASE, META_MERGE_COMMIT_PREFIX,
+    PROTECTED_BRANCHES, REBUILD_BRANCH_PREFIX, REBUILD_MAX_COMMITS,
+};
+use aidp_gateway_flows::flows::facts;
+use aidp_gateway_sessions::worktrees::worktree_path;
+use aidp_util::names::WORKTREES_DIR;
+use aidp_util::programs::GIT_PROGRAM;
 use aidp_util::time::millis_of;
 use std::path::{Path, PathBuf};
 
 use DoctorActionResult::{Done, Failed, Refused};
-
-const GIT: &str = "git";
 
 /// The branch of the ticket's pull request: the one its `pr.json` names, else `feat/<ticket>`.
 fn pull_request_branch(target: &ActionTarget<'_>) -> String {
@@ -43,7 +43,10 @@ pub(super) fn refuse_protected(branch: &str) -> Result<(), String> {
 /// Fetches `branch` once it is known to be allowed; its remote tip and the remote base.
 pub(super) fn fetched_tips(git: &Git<'_>, branch: &str) -> Result<(String, String), String> {
     refuse_protected(branch)?;
-    converge::fetch(git, branch);
+    for name in [HARNESS_BASE, branch] {
+        converge::fetch(git, name)
+            .map_err(|error| format!("`{name}` was not fetched from {HARNESS_REMOTE}: {error}"))?;
+    }
     let remote_tip = format!("{HARNESS_REMOTE}/{branch}");
     let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
     if !git.resolves(&remote_tip) || !git.resolves(&base) {
@@ -52,13 +55,14 @@ pub(super) fn fetched_tips(git: &Git<'_>, branch: &str) -> Result<(String, Strin
     Ok((remote_tip, base))
 }
 
-/// Runs `work` in a temporary detached worktree of `clone` cut from `start`; the worktree is
-/// removed afterwards whatever `work` returned.
-fn in_temporary_worktree(
+/// Runs `work` in a temporary worktree of `clone` cut from `start`, detached or on `new_branch`;
+/// the worktree and that branch are removed afterwards, whatever happened.
+pub(super) fn in_temporary_worktree(
     target: &ActionTarget<'_>,
     clone: &Path,
     name: &str,
     start: &str,
+    new_branch: Option<&str>,
     work: impl FnOnce(&Path) -> DoctorActionResult,
 ) -> DoctorActionResult {
     let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(name);
@@ -66,23 +70,36 @@ fn in_temporary_worktree(
         let _ = std::fs::create_dir_all(parent);
     }
     let tree = worktree.to_string_lossy().to_string();
-    if let Err(error) = run_in(
-        target,
-        clone,
-        GIT,
-        &["worktree", "add", "--detach", &tree, start],
-    ) {
-        return Failed(error);
-    }
-    let outcome = work(&worktree);
+    let add = match new_branch {
+        Some(branch) => ["worktree", "add", "-b", branch, &tree, start].to_vec(),
+        None => ["worktree", "add", "--detach", &tree, start].to_vec(),
+    };
+    let outcome = match run_in(target, clone, GIT_PROGRAM, &add) {
+        Ok(_) => work(&worktree),
+        Err(error) => Failed(error),
+    };
     let _ = run_in(
         target,
         clone,
-        GIT,
+        GIT_PROGRAM,
         &["worktree", "remove", "--force", &tree],
     );
     let _ = std::fs::remove_dir_all(&worktree);
+    if let Some(branch) = new_branch {
+        let _ = run_in(target, clone, GIT_PROGRAM, &["branch", "-D", branch]);
+    }
     outcome
+}
+
+/// Pushes the `HEAD` of `worktree` to `branch` on the remote, never forced.
+pub(super) fn push_head(
+    target: &ActionTarget<'_>,
+    worktree: &Path,
+    branch: &str,
+) -> Result<(), String> {
+    let destination = format!("HEAD:refs/heads/{branch}");
+    let args = ["push", HARNESS_REMOTE, &destination];
+    run_in(target, worktree, GIT_PROGRAM, &args).map(drop)
 }
 
 /// Removes the worktrees of the flows of the project that are over for more than
@@ -125,7 +142,7 @@ pub(super) fn prune_worktrees(target: &ActionTarget<'_>) -> DoctorActionResult {
         match run_in(
             target,
             &clone,
-            GIT,
+            GIT_PROGRAM,
             &["worktree", "remove", &path.to_string_lossy()],
         ) {
             Ok(_) => removed.push(key),
@@ -137,7 +154,7 @@ pub(super) fn prune_worktrees(target: &ActionTarget<'_>) -> DoctorActionResult {
             "no flow of the project is over for more than {hours} h with a worktree left"
         ));
     }
-    let _ = run_in(target, &clone, GIT, &["worktree", "prune"]);
+    let _ = run_in(target, &clone, GIT_PROGRAM, &["worktree", "prune"]);
     if removed.is_empty() {
         return Failed(format!("no worktree removed: {}", kept.join("; ")));
     }
@@ -172,7 +189,7 @@ pub(super) fn resolve_meta_conflict(target: &ActionTarget<'_>) -> DoctorActionRe
         Err(reason) => return Refused(reason),
     };
     let name = format!("{}-meta", crate::doctor::bundle_name(&candidate.id));
-    in_temporary_worktree(target, &clone, &name, &remote_tip, |worktree| {
+    in_temporary_worktree(target, &clone, &name, &remote_tip, None, |worktree| {
         merge_keeping_main_meta(target, worktree, &branch, &base)
     })
 }
@@ -186,17 +203,17 @@ fn merge_keeping_main_meta(
     let merged = run_in(
         target,
         worktree,
-        GIT,
+        GIT_PROGRAM,
         &["merge", "--no-commit", "--no-ff", base],
     );
-    let status = match run_in(target, worktree, GIT, &["status", "--porcelain"]) {
+    let status = match run_in(target, worktree, GIT_PROGRAM, &["status", "--porcelain"]) {
         Ok(status) => status,
         Err(error) => return Failed(error),
     };
     let conflicts = preconditions::meta_conflicts(&status);
     let resolved = match conflicts {
         Err(blocking) => {
-            let _ = run_in(target, worktree, GIT, &["merge", "--abort"]);
+            let _ = run_in(target, worktree, GIT_PROGRAM, &["merge", "--abort"]);
             return Refused(format!(
                 "conflicts outside the Unity .meta files: {}",
                 blocking.join(", ")
@@ -205,17 +222,22 @@ fn merge_keeping_main_meta(
         Ok(resolved) => resolved,
     };
     if resolved.is_empty() {
-        let _ = run_in(target, worktree, GIT, &["merge", "--abort"]);
+        let _ = run_in(target, worktree, GIT_PROGRAM, &["merge", "--abort"]);
         return match merged {
             Ok(_) => Refused(format!("`{branch}` merges {base} without a conflict")),
             Err(error) => Failed(error),
         };
     }
     for path in &resolved {
-        let staged = run_in(target, worktree, GIT, &["checkout", "--theirs", "--", path])
-            .and_then(|_| run_in(target, worktree, GIT, &["add", "--", path]));
+        let staged = run_in(
+            target,
+            worktree,
+            GIT_PROGRAM,
+            &["checkout", "--theirs", "--", path],
+        )
+        .and_then(|_| run_in(target, worktree, GIT_PROGRAM, &["add", "--", path]));
         if let Err(error) = staged {
-            let _ = run_in(target, worktree, GIT, &["merge", "--abort"]);
+            let _ = run_in(target, worktree, GIT_PROGRAM, &["merge", "--abort"]);
             return Failed(error);
         }
     }
@@ -226,16 +248,10 @@ fn merge_keeping_main_meta(
     );
     let mut commit = HARNESS_AUTHOR.to_vec();
     commit.extend(["commit", "-m", &message]);
-    if let Err(error) = run_in(target, worktree, GIT, &commit) {
+    if let Err(error) = run_in(target, worktree, GIT_PROGRAM, &commit) {
         return Failed(error);
     }
-    let destination = format!("HEAD:refs/heads/{branch}");
-    if let Err(error) = run_in(
-        target,
-        worktree,
-        GIT,
-        &["push", HARNESS_REMOTE, &destination],
-    ) {
+    if let Err(error) = push_head(target, worktree, branch) {
         return Failed(error);
     }
     Done(format!(
@@ -286,23 +302,17 @@ pub(super) fn rebuild_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
         ));
     }
     let work_name = format!("{name}-rebuild");
-    in_temporary_worktree(target, &clone, &work_name, &base, |worktree| {
+    in_temporary_worktree(target, &clone, &work_name, &base, None, |worktree| {
         for sha in &commits {
             let mut pick = HARNESS_AUTHOR.to_vec();
             pick.extend(["cherry-pick", sha.as_str()]);
-            if let Err(error) = run_in(target, worktree, GIT, &pick) {
-                let _ = run_in(target, worktree, GIT, &["cherry-pick", "--abort"]);
+            if let Err(error) = run_in(target, worktree, GIT_PROGRAM, &pick) {
+                let _ = run_in(target, worktree, GIT_PROGRAM, &["cherry-pick", "--abort"]);
                 return Refused(format!("commit {sha} does not apply on {base}: {error}"));
             }
         }
-        let destination = format!("HEAD:refs/heads/{rebuilt}");
-        match run_in(
-            target,
-            worktree,
-            GIT,
-            &["push", HARNESS_REMOTE, &destination],
-        ) {
-            Ok(_) => Done(format!(
+        match push_head(target, worktree, &rebuilt) {
+            Ok(()) => Done(format!(
                 "{} commit(s) of {branch} replayed on {base} and pushed to {rebuilt}",
                 commits.len()
             )),

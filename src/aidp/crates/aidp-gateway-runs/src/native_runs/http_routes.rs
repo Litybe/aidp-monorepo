@@ -2,31 +2,19 @@
 //! request and returns `None` for any other path.
 
 use super::NativeRunManager;
-use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
-use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::enums::ApiStatus;
-use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_accepted::NativeRunAccepted;
-use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_started::NativeRunStarted;
 use crate::models::native_runs_list::NativeRunsList;
-use crate::models::{ApiError, FlowReply};
+use aidp_gateway_base::models::constants::http_api::{CANCEL_VERB, NO_RUN, RUNS_SEGMENT};
+use aidp_gateway_base::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
+use aidp_gateway_base::models::constants::static_ui::API_PREFIX;
+use aidp_gateway_base::models::enums::api_status::ApiStatus;
+use aidp_gateway_base::models::native_run_start::StartNativeRun;
+use aidp_gateway_base::models::{api_error::ApiError, flow_reply::FlowReply};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
 use tiny_http::Method;
-
-const RUNS_SEGMENT: &str = "runs";
-const STAGES_SEGMENT: &str = "stages";
-const CANCEL_VERB: &str = "cancel";
-const RETRY_VERB: &str = "retry";
-const SKIP_VERB: &str = "skip";
-const APPROVE_VERB: &str = "approve";
-const MISSING_PROJECT: &str = "projectId is required";
-const MISSING_TEMPLATE: &str = "templateId is required";
-const INVALID_BODY: &str = "invalid run request";
-const RELATIVE_WORKSPACE: &str = "workspace must be an absolute directory";
-const NO_RUN: &str = "run not found";
 
 fn reply<T: Serialize>(status: u16, body: &T) -> FlowReply {
     FlowReply {
@@ -37,35 +25,22 @@ fn reply<T: Serialize>(status: u16, body: &T) -> FlowReply {
 
 /// Maps a failure to its reply through the gateway's single error mapping.
 fn error_reply(error: &anyhow::Error) -> FlowReply {
-    let api = ApiError::from(error);
-    reply(
-        api.status.status(),
-        &NativeErrorBody {
-            error: api.message,
-            code: api.status.code(),
-        },
-    )
+    ApiError::from(error).into()
 }
 
 fn bad_request(message: &str) -> FlowReply {
-    reply(
-        ApiStatus::BadRequest.status(),
-        &NativeErrorBody {
-            error: message.to_string(),
-            code: ApiStatus::BadRequest.code(),
-        },
-    )
+    ApiError::new(ApiStatus::BadRequest, message).into()
 }
 
 /// The launch a body asks for. The fields only the daemon sets are dropped.
 fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
     let request: StartNativeRun =
-        serde_json::from_value(body.clone()).map_err(|_| bad_request(INVALID_BODY))?;
+        serde_json::from_value(body.clone()).map_err(|_| bad_request("invalid run request"))?;
     if request.project_id.trim().is_empty() {
-        return Err(bad_request(MISSING_PROJECT));
+        return Err(bad_request("projectId is required"));
     }
     if request.template_id.trim().is_empty() {
-        return Err(bad_request(MISSING_TEMPLATE));
+        return Err(bad_request("templateId is required"));
     }
     if request
         .client_request_id
@@ -73,7 +48,7 @@ fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
         .is_some_and(|id| id.trim().is_empty())
     {
         return Err(bad_request(
-            crate::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID,
+            aidp_gateway_base::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID,
         ));
     }
     if request
@@ -81,7 +56,7 @@ fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
         .as_ref()
         .is_some_and(|workspace| !workspace.is_absolute())
     {
-        return Err(bad_request(RELATIVE_WORKSPACE));
+        return Err(bad_request("workspace must be an absolute directory"));
     }
     Ok(StartNativeRun {
         origin: None,
@@ -104,9 +79,17 @@ fn start(manager: &Arc<NativeRunManager>, body: &Value) -> FlowReply {
 }
 
 fn read_run(manager: &NativeRunManager, run_id: &str) -> FlowReply {
-    match manager.get(run_id) {
-        Some(view) => reply(STATUS_OK, &view),
-        None => error_reply(&super::not_found(format!("{NO_RUN}: {run_id}"))),
+    match manager.try_get(run_id) {
+        Ok(Some(view)) => reply(STATUS_OK, &view),
+        Ok(None) => error_reply(&super::not_found(format!("{NO_RUN}: {run_id}"))),
+        Err(error) => error_reply(&error),
+    }
+}
+
+fn list_runs(manager: &NativeRunManager) -> FlowReply {
+    match manager.try_list() {
+        Ok(entries) => reply(STATUS_OK, &NativeRunsList { entries }),
+        Err(error) => error_reply(&error),
     }
 }
 
@@ -124,9 +107,9 @@ fn stage_verb(
     verb: &str,
 ) -> Option<FlowReply> {
     let result = match verb {
-        RETRY_VERB => manager.retry(run_id, stage),
-        SKIP_VERB => manager.skip(run_id, stage),
-        APPROVE_VERB => manager.approve(run_id, stage),
+        "retry" => manager.retry(run_id, stage),
+        "skip" => manager.skip(run_id, stage),
+        "approve" => manager.approve(run_id, stage),
         _ => return None,
     };
     Some(accepted(result))
@@ -141,24 +124,17 @@ pub fn handle(
     body: &Value,
 ) -> Option<FlowReply> {
     let trimmed = path.strip_prefix(API_PREFIX)?.trim_matches('/');
-    let decoded = crate::path_segments::split(trimmed);
+    let decoded = aidp_gateway_base::path_segments::split(trimmed);
     let segments: Vec<&str> = decoded.iter().map(String::as_str).collect();
     if segments.first() != Some(&RUNS_SEGMENT) {
         return None;
     }
     match (method, &segments[1..]) {
-        (Method::Get, []) => Some(reply(
-            STATUS_OK,
-            &NativeRunsList {
-                entries: manager.list(),
-            },
-        )),
+        (Method::Get, []) => Some(list_runs(manager)),
         (Method::Post, []) => Some(start(manager, body)),
         (Method::Get, [run_id]) => Some(read_run(manager, run_id)),
         (Method::Post, [run_id, CANCEL_VERB]) => Some(accepted(manager.cancel(run_id))),
-        (Method::Post, [run_id, STAGES_SEGMENT, stage, verb]) => {
-            stage_verb(manager, run_id, stage, verb)
-        }
+        (Method::Post, [run_id, "stages", stage, verb]) => stage_verb(manager, run_id, stage, verb),
         _ => None,
     }
 }

@@ -1,10 +1,13 @@
 //! Worktrees and branches.
 
 use super::*;
+use crate::models::constants::routes::QUERY_PATH;
 use crate::models::worktree_key_request::WorktreeKeyRequest;
 use crate::models::worktree_remove_response::WorktreeRemoveResponse;
+use aidp_tickets::models::enums::ticket_error::TicketError;
 
-pub(super) const QUERY_PATH: &str = "path";
+/// `git status` processes run at once for one listing.
+const MAX_PARALLEL_STATES: usize = 8;
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -25,7 +28,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let Some(path) = qs(QUERY_PATH) else {
                 return Ok(err(STATUS_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
             };
-            let listing = crate::worktrees::list_branches(
+            let listing = aidp_gateway_sessions::worktrees::list_branches(
                 &*aidp_core::host_runner::current(),
                 Path::new(&path),
             );
@@ -33,8 +36,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["worktrees", "create"]) => {
             app.route_caches.worktrees.clear();
-            let request: crate::models::worktree_create_request::WorktreeCreateRequest =
-                serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+            let request: aidp_gateway_base::models::worktree_create_request::WorktreeCreateRequest =
+                match parse_body(body) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(api_err(error)),
+                };
             if let Some(pr) = request.pr.clone() {
                 pr_reply(crate::pr_fix::create_pr_worktree(app, &request, &pr))
             } else {
@@ -43,7 +49,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         status: ApiStatus::Config,
                         message: error.to_string(),
                     }),
-                    Ok(provider) => match crate::worktrees::create_branch_worktree(
+                    Ok(provider) => match aidp_gateway_sessions::worktrees::create_branch_worktree(
                         &*aidp_core::host_runner::current(),
                         &request,
                         provider.workspace_dir().as_deref(),
@@ -55,9 +61,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Post, ["worktrees", "ensure"]) => {
-            app.route_caches.worktrees.clear();
             let store = ticket_store_or_503!(app);
-            match worktree_key(body).and_then(|key| ensure_worktree(app, &store, &key)) {
+            let ensured = worktree_key(body).and_then(|key| ensure_worktree(app, &store, &key));
+            app.route_caches.worktrees.clear();
+            match ensured {
                 Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
                 Err(error) => api_err(error),
             }
@@ -98,7 +105,7 @@ pub(super) fn list_worktrees(
     projects: &[Project],
     store: &TicketStore,
     project_filter: Option<&str>,
-) -> Vec<WorktreeRow> {
+) -> Result<Vec<WorktreeRow>, TicketError> {
     let runner = aidp_core::host_runner::current();
     let runner = &*runner;
     let mut listed = Vec::new();
@@ -106,53 +113,77 @@ pub(super) fn list_worktrees(
         if project_filter.is_some_and(|wanted| wanted != project.id) {
             continue;
         }
-        for entry in crate::worktrees::list(runner, Path::new(&project.path), store.vault_root()) {
-            if let Some(key) = crate::worktrees::worktree_owner(&entry.path) {
+        for entry in aidp_gateway_sessions::worktrees::list(
+            runner,
+            Path::new(&project.path),
+            store.vault_root(),
+        ) {
+            if let Some(key) = aidp_gateway_sessions::worktrees::worktree_owner(&entry.path) {
                 listed.push((project, key, entry));
             }
         }
     }
     let held_keys: Vec<String> = listed.iter().map(|(_, key, _)| key.clone()).collect();
-    let statuses = store.statuses_of(&held_keys);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = listed
-            .into_iter()
-            .map(|(project, key, entry)| {
-                let (runner, statuses) = (runner, &statuses);
-                scope.spawn(move || {
-                    let prunable = matches!(
-                        statuses.get(&key),
-                        None | Some(Status::Done) | Some(Status::Cancelled)
-                    );
-                    let exists = entry.path.exists();
-                    let modified = if exists {
-                        crate::worktrees::modified_count(runner, &entry.path)
-                    } else {
-                        0
-                    };
-                    WorktreeRow {
-                        key,
-                        project: project.id.clone(),
-                        path: entry.path.display().to_string(),
-                        branch: entry.branch,
-                        exists,
-                        modified,
-                        prunable,
-                    }
+    let statuses = store.statuses_of(&held_keys)?;
+    let listed = listed
+        .into_iter()
+        .map(|found| (found.2.path.clone(), found))
+        .collect();
+    Ok(read_in_batches(
+        listed,
+        MAX_PARALLEL_STATES,
+        |path, (project, key, entry)| {
+            let prunable = statuses.get(&key).is_none_or(|status| status.is_finished());
+            let (exists, modified) = aidp_gateway_sessions::worktrees::state_of(runner, path);
+            WorktreeRow {
+                key,
+                project: project.id.clone(),
+                path: path.display().to_string(),
+                branch: entry.branch,
+                exists,
+                modified,
+                prunable,
+            }
+        },
+    ))
+}
+
+/// `read` on every item, at most `width` threads at a time, in order; one that panics is left out.
+fn read_in_batches<T: Send, R: Send>(
+    items: Vec<(std::path::PathBuf, T)>,
+    width: usize,
+    read: impl Fn(&Path, T) -> R + Sync,
+) -> Vec<R> {
+    let read = &read;
+    let mut found = Vec::with_capacity(items.len());
+    let mut pending = items.into_iter();
+    loop {
+        let batch: Vec<_> = pending.by_ref().take(width).collect();
+        if batch.is_empty() {
+            return found;
+        }
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = batch
+                .into_iter()
+                .map(|(path, item)| {
+                    let at = path.clone();
+                    (at, scope.spawn(move || read(&path, item)))
                 })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .filter_map(|worker| worker.join().ok())
-            .collect()
-    })
+                .collect();
+            for (path, worker) in workers {
+                match worker.join() {
+                    Ok(row) => found.push(row),
+                    Err(_) => tracing::warn!(path = %path.display(), "worktree state not read"),
+                }
+            }
+        });
+    }
 }
 
 /// `list_worktrees` answered from the stale-while-revalidate cache of the app.
 pub(super) fn cached_worktrees(app: &App, project_filter: Option<String>) -> anyhow::Result<Value> {
     let projects = app.projects.list();
-    let vault = app.vault_root.clone();
+    let vault = app.vault_root.clone().unwrap_or_default();
     let slot = project_filter.clone().unwrap_or_default();
     app.route_caches.worktrees.get(slot, move || {
         let store = TicketStore::open(&vault)?;
@@ -160,17 +191,17 @@ pub(super) fn cached_worktrees(app: &App, project_filter: Option<String>) -> any
             &projects,
             &store,
             project_filter.as_deref()
-        )))
+        )?))
     })
 }
 
-pub(super) fn remove_error(error: crate::worktrees::RemoveError) -> ApiError {
+pub(super) fn remove_error(error: aidp_gateway_sessions::worktrees::RemoveError) -> ApiError {
     let status = match error {
-        crate::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
-        crate::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
-        crate::worktrees::RemoveError::Locked { .. }
-        | crate::worktrees::RemoveError::Dirty { .. }
-        | crate::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
+        aidp_gateway_sessions::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
+        aidp_gateway_sessions::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
+        aidp_gateway_sessions::worktrees::RemoveError::Locked { .. }
+        | aidp_gateway_sessions::worktrees::RemoveError::Dirty { .. }
+        | aidp_gateway_sessions::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
     };
     ApiError {
         status,
@@ -185,14 +216,14 @@ pub(super) fn remove_ticket_worktree(
     key: &str,
 ) -> Result<WorktreeRemoveResponse, ApiError> {
     let (project, repo) = ticket_project(app, store, key)?;
-    let path = crate::worktrees::worktree_path(store.vault_root(), &repo, key);
+    let path = aidp_gateway_sessions::worktrees::worktree_path(store.vault_root(), &repo, key);
     if !path.exists() {
         return Ok(WorktreeRemoveResponse {
             removed: false,
             salvaged_ref: None,
         });
     }
-    let removed = crate::worktrees::remove(
+    aidp_gateway_sessions::worktrees::remove(
         &*aidp_core::host_runner::current(),
         &thread::sleep,
         Path::new(&project.path),
@@ -203,16 +234,15 @@ pub(super) fn remove_ticket_worktree(
     .map_err(remove_error)?;
     Ok(WorktreeRemoveResponse {
         removed: true,
-        salvaged_ref: removed.salvaged_ref,
+        salvaged_ref: None,
     })
 }
 
 /// Reads the ticket key of a worktree route body.
 pub(super) fn worktree_key(body: Value) -> Result<String, ApiError> {
-    serde_json::from_value::<WorktreeKeyRequest>(body)
-        .map(|request| request.key)
-        .map_err(|error| ApiError {
-            status: ApiStatus::BadRequest,
-            message: error.to_string(),
-        })
+    parse_body::<WorktreeKeyRequest>(body).map(|request| request.key)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/http_worktrees_tests.rs"]
+mod tests;

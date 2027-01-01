@@ -1,17 +1,17 @@
 //! Runs every one-time importer whose marker is missing and gathers the failures they report.
 
-use crate::models::constants::flow_sql::PIPELINES_DIR;
 use crate::models::constants::legacy_archive::*;
 use crate::models::enums::ArchiveCategory;
 use crate::models::LegacyArchiveIssue;
-use aidp_state::StateDb;
-use aidp_tickets::models::constants::state_keys::LEGACY_STATE_DIR;
+use aidp_state::db::StateDb;
+use aidp_state::meta::meta_get;
+use aidp_tickets::models::constants::state_keys::{
+    LEGACY_DISPATCHER_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
+};
+use aidp_util::names::PIPELINES_DIR;
 use anyhow::Context;
-use rusqlite::OptionalExtension;
 use std::path::Path;
 use std::sync::Arc;
-
-const DATABASE_MISSING: &str = "no state database in";
 
 /// Opens the database of `state_dir`, binds the vault to it and imports every legacy source once.
 pub fn ensure_imported(
@@ -19,18 +19,18 @@ pub fn ensure_imported(
     state_dir: &Path,
     apply: bool,
 ) -> anyhow::Result<(Arc<StateDb>, Vec<LegacyArchiveIssue>)> {
-    let file = aidp_state::db_path(state_dir);
+    let file = aidp_state::paths::db_path(state_dir);
     anyhow::ensure!(
         file.is_file(),
-        "{DATABASE_MISSING} {}: pass --state-dir (or set AIDP_GATEWAY_DIR) to the directory of the daemon, or start the daemon once",
+        "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR) to the directory of the daemon, or start the daemon once",
         state_dir.display()
     );
     let database = StateDb::shared(&file)?;
-    aidp_state::bind_vault(vault_root, database.clone());
+    aidp_state::vault_binding::bind_vault(vault_root, database.clone());
     let outcome = import_all(&database, vault_root, state_dir)
         .and_then(|failures| Ok([failures, note_issues(&database, vault_root, apply)?].concat()));
-    aidp_state::unbind_vault(vault_root);
-    if let Err(error) = crate::pixellab_usage::backfill_runs(&database) {
+    aidp_state::vault_binding::unbind_vault(vault_root);
+    if let Err(error) = aidp_gateway_sessions::pixellab_usage::backfill_runs(&database) {
         tracing::warn!(%error, "Pixellab usage not backfilled");
     }
     Ok((database, outcome?))
@@ -51,7 +51,7 @@ pub fn import_all(
     step(
         &mut failures,
         ArchiveCategory::Todo,
-        vault_root.join(TODO_DIR),
+        vault_root.join(LEGACY_TODO_DIR),
         || {
             aidp_tickets::state_access::ready(vault_root)
                 .context("importing the legacy tickets")?;
@@ -75,10 +75,12 @@ pub fn import_all(
         ArchiveCategory::Flows,
         pipelines.clone(),
         || {
-            crate::flows::import::import_vault(database, vault_root, state_dir)
+            aidp_gateway_flows::flows::import::import_vault(database, vault_root, state_dir)
                 .context("importing the legacy flows")?;
             let mut found = Vec::new();
-            if let Some(report) = crate::flows::import::import_report(database, vault_root)? {
+            if let Some(report) =
+                aidp_gateway_flows::flows::import::import_report(database, vault_root)?
+            {
                 if report.unreadable > 0 {
                     found.push(issue(
                         ArchiveCategory::Flows,
@@ -97,26 +99,28 @@ pub fn import_all(
         ArchiveCategory::Sessions,
         sessions.clone(),
         || {
-            crate::session_db::import_directory(database, &sessions)
+            aidp_gateway_sessions::session_db::import_directory(database, &sessions)
                 .context("importing the legacy sessions")?;
-            Ok(crate::session_db::import_unreadable(database)?
-                .unwrap_or_default()
-                .into_iter()
-                .map(|path| {
-                    issue(
-                        ArchiveCategory::Sessions,
-                        path,
-                        "unreadable session record".to_string(),
-                    )
-                })
-                .collect())
+            Ok(
+                aidp_gateway_sessions::session_db::import_unreadable(database)?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|path| {
+                        issue(
+                            ArchiveCategory::Sessions,
+                            path,
+                            "unreadable session record".to_string(),
+                        )
+                    })
+                    .collect(),
+            )
         },
     );
     tracing::info!("legacy import: dispatcher state");
     step(
         &mut failures,
         ArchiveCategory::Dispatcher,
-        state_dir.join(DISPATCHER_FILE),
+        state_dir.join(LEGACY_DISPATCHER_FILE),
         || import_dispatcher(database, vault_root, state_dir),
     );
     for given_up in aidp_state::import_state::failures(database)? {
@@ -214,30 +218,17 @@ fn issue(category: ArchiveCategory, path: String, reason: String) -> LegacyArchi
 }
 
 fn meta_value(database: &StateDb, key: &str) -> anyhow::Result<Option<String>> {
-    database.read(|connection| {
-        Ok(connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?)
-    })
+    database.read(|connection| Ok(meta_get(connection, key)?))
 }
 
 fn ticket_failures(database: &StateDb) -> anyhow::Result<Vec<LegacyArchiveIssue>> {
-    let Some(text) = meta_value(database, META_TICKETS_REPORT)? else {
+    let Some(report) = aidp_tickets::note_sync::stored_report(database)? else {
         return Ok(Vec::new());
     };
-    let report: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    let failures = report["failures"].as_array().cloned().unwrap_or_default();
-    Ok(failures
-        .iter()
-        .map(|failure| {
-            issue(
-                ArchiveCategory::Todo,
-                failure["path"].as_str().unwrap_or_default().to_string(),
-                failure["error"].as_str().unwrap_or_default().to_string(),
-            )
-        })
+    Ok(report
+        .failures
+        .into_iter()
+        .map(|failure| issue(ArchiveCategory::Todo, failure.path, failure.error))
         .collect())
 }
 
@@ -250,12 +241,15 @@ fn import_dispatcher(
         return Ok(Vec::new());
     }
     let candidates = [
-        (state_dir.join(DISPATCHER_FILE), ArchiveCategory::Dispatcher),
+        (
+            state_dir.join(LEGACY_DISPATCHER_FILE),
+            ArchiveCategory::Dispatcher,
+        ),
         (
             vault_root
-                .join(TODO_DIR)
+                .join(LEGACY_TODO_DIR)
                 .join(LEGACY_STATE_DIR)
-                .join(DISPATCHER_FILE),
+                .join(LEGACY_DISPATCHER_FILE),
             ArchiveCategory::Todo,
         ),
     ];
@@ -264,7 +258,7 @@ fn import_dispatcher(
         if !file.is_file() {
             continue;
         }
-        let text = aidp_core::text::read_text_lenient(&file).unwrap_or_default();
+        let text = aidp_util::text::read_text_file(&file).unwrap_or_default();
         if serde_json::from_str::<serde_json::Value>(&text).is_err() {
             failures.push(issue(
                 category,

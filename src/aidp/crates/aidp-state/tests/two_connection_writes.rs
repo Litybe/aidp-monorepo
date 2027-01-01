@@ -1,6 +1,6 @@
 //! The CLI and the daemon write one database file: each writer has its own connection.
 
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use std::path::Path;
 use std::sync::Barrier;
 

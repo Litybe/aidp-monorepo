@@ -1,10 +1,10 @@
 //! Files a session route serves: images, audio and video inline, any safe file as a download.
 
 use crate::models::constants::session_media::*;
-use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT};
 use crate::models::static_file::StaticFile;
-use crate::session_images::{guard_path, image_mime, Refusal, MAX_IMAGE_BYTES};
 use crate::session_text_files::is_denied_name;
+use aidp_gateway_base::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT};
+use aidp_gateway_sessions::session_images::{guard_path, image_mime, Refusal, MAX_IMAGE_BYTES};
 use std::path::{Path, PathBuf};
 
 /// The byte span a `Range` header asks for, inclusive on both ends.
@@ -74,9 +74,9 @@ pub fn read_session_file(
     download: bool,
 ) -> Result<StaticFile, Refusal> {
     let (accepts, reason): (fn(&str) -> bool, &'static str) = if download {
-        (is_downloadable_name, NOT_DOWNLOADABLE)
+        (is_downloadable_name, "file is not downloadable")
     } else {
-        (is_inline_name, NOT_A_MEDIA_FILE)
+        (is_inline_name, "not an image, audio or video file")
     };
     let path = guard_path(raw, roots, accepts, reason)?;
     let name = path.to_string_lossy();
@@ -105,7 +105,7 @@ pub fn read_session_file(
 /// `None` when the header is absent or not a single byte range.
 pub fn parse_range(header: &str, total: u64) -> Option<RangeSpan> {
     let spec = header.trim().strip_prefix(RANGE_UNIT_PREFIX)?;
-    let (from, to) = spec.split_once(RANGE_SEPARATOR)?;
+    let (from, to) = spec.split_once('-')?;
     let (from, to) = (from.trim(), to.trim());
     if from.is_empty() {
         let suffix: u64 = to.parse().ok()?;

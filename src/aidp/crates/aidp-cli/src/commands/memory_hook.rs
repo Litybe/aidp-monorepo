@@ -3,37 +3,40 @@
 //! A hook never fails the session: every error is logged and the hook stays silent.
 
 use super::memory::{hook_embedder, hook_retriever, knowledge_dir, open, Opened};
-use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::memory_hook::{
-    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR, ENV_DISTILLING,
-    ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START,
-    EVENT_SUBAGENT_START, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, NO_PROVIDER,
-    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
+    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR,
+    ENV_DISTILLING_VALUE, GENERIC_AGENT_TYPE, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
+    NO_PROVIDER, TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
 use crate::models::hook_reply::HookReply;
 use aidp_agents::CompletionRequest;
+#[cfg(windows)]
+use aidp_core::models::constants::process_tree::POWERSHELL_FLAGS;
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::Format;
 use aidp_memory::agent_knowledge::agent_knowledge;
 use aidp_memory::context::route_in_text;
 use aidp_memory::distill::{distill_prompt, proposals_from_reply, should_distill};
+use aidp_memory::manager::MemoryManager;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, PROPOSALS_FILE};
 use aidp_memory::models::constants::sessions::JOURNAL_DIR;
-use aidp_memory::models::enums::DistillTrigger;
+use aidp_memory::models::enums::distill_trigger::DistillTrigger;
 use aidp_memory::models::session_journal::SessionJournal;
 use aidp_memory::models::transcript_cursor::TranscriptCursor;
 use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
-use aidp_memory::MemoryManager;
-use aidp_unity::models::constants::bridge::TEMP_EXTENSION;
+use aidp_util::env::{MEMORY_DISTILLING_ENV, RUN_ENV};
+use aidp_util::fs::write_atomic;
+use aidp_util::names::GIT_DIR;
 use anyhow::Context;
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -44,7 +47,7 @@ pub(super) fn deadline_passed(elapsed: Duration, deadline: Duration) -> bool {
 
 /// Answers one hook event; silent on any failure and inside pipelines.
 pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
-    if [ENV_PIPELINE_RUN, ENV_DISTILLING]
+    if [RUN_ENV, MEMORY_DISTILLING_ENV]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
     {
@@ -79,7 +82,7 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
 }
 
 fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static str, String)>> {
-    let raw = crate::read_stdin_to_string()?;
+    let raw = crate::stdin::read_to_string()?;
     let payload: HookPayload = serde_json::from_str(&raw)?;
     let project = ProjectArg {
         project: Some(payload.cwd.clone()),
@@ -91,9 +94,9 @@ fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static 
     let manager = MemoryManager::new(&opened.store);
     let key = opened.project.key.as_str();
     let answer = match event {
-        MemoryHookEvent::SessionStart => (EVENT_SESSION_START, manager.session_digest(key)?),
+        MemoryHookEvent::SessionStart => (event.hook_name(), manager.session_digest(key)?),
         MemoryHookEvent::Prompt => (
-            EVENT_PROMPT_SUBMIT,
+            event.hook_name(),
             manager.prompt_recall(
                 key,
                 payload.prompt.as_deref().unwrap_or_default(),
@@ -135,7 +138,7 @@ fn subagent_knowledge(
         route,
         aidp_core::settings::current().memory.hook_max_chars(),
     )?;
-    Ok((!context.is_empty()).then_some((EVENT_SUBAGENT_START, context)))
+    Ok((!context.is_empty()).then_some((MemoryHookEvent::SubagentStart.hook_name(), context)))
 }
 
 fn record_session(
@@ -168,12 +171,12 @@ fn record_session(
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
+    write_atomic(&target, journal.render(&opened.project.key).as_bytes())?;
     if let Some(parent) = cursor_path.parent() {
         std::fs::create_dir_all(parent)?;
         prune_stale_cursors(parent);
     }
-    write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
+    write_atomic(&cursor_path, &serde_json::to_vec(&cursor)?)?;
     launch_distill_if_due(ctx.runner.as_ref(), payload, journal, &target, trigger)
 }
 
@@ -195,15 +198,8 @@ fn prune_stale_cursors(dir: &Path) {
     }
 }
 
-/// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.
-fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    let temporary = path.with_extension(TEMP_EXTENSION);
-    std::fs::write(&temporary, content)?;
-    std::fs::rename(&temporary, path)
-}
-
 fn memory_dir() -> anyhow::Result<PathBuf> {
-    Ok(aidp_gateway::paths::state_dir()?.join(MEMORY_DIR))
+    Ok(aidp_gateway_base::paths::state_dir()?.join(MEMORY_DIR))
 }
 
 fn launch_distill_if_due(
@@ -213,46 +209,125 @@ fn launch_distill_if_due(
     note: &Path,
     trigger: DistillTrigger,
 ) -> anyhow::Result<()> {
-    let ledger_path = memory_dir()?.join(DISTILL_LEDGER_FILE);
-    let mut ledger: BTreeMap<String, usize> = std::fs::read_to_string(&ledger_path)
-        .ok()
-        .and_then(|content| serde_json::from_str(&content).ok())
-        .unwrap_or_default();
-    let already = ledger.get(&journal.session_id).copied().unwrap_or(0);
-    if !should_distill(trigger, journal.prompt_count, already) {
+    claim_distill(
+        &memory_dir()?.join(DISTILL_LEDGER_FILE),
+        &journal.session_id,
+        journal.prompt_count,
+        trigger,
+        || {
+            let mut spec = detached_distill_spec(&journal.session_id, note, &payload.cwd)?;
+            spec.envs.insert(
+                MEMORY_DISTILLING_ENV.to_string(),
+                ENV_DISTILLING_VALUE.to_string(),
+            );
+            spec.detached = true;
+            spec.owned_process_group = cfg!(windows);
+            runner.spawn(&spec).context("extraction not started")?;
+            Ok(())
+        },
+    )
+}
+
+/// Launches the extraction when due, then records it, so a failed launch is retried.
+/// The lock file keeps two hooks from losing each other's entry.
+fn claim_distill(
+    ledger_path: &Path,
+    session: &str,
+    prompt_count: usize,
+    trigger: DistillTrigger,
+    launch: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if let Some(parent) = ledger_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(ledger_path.with_extension(LEDGER_LOCK_EXTENSION))?;
+    lock.lock()?;
+    let unreadable = || format!("distill ledger not readable: {}", ledger_path.display());
+    let mut ledger: BTreeMap<String, usize> = match std::fs::read_to_string(ledger_path) {
+        Ok(content) => serde_json::from_str(&content).with_context(unreadable)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error).with_context(unreadable),
+    };
+    let already = ledger.get(session).copied().unwrap_or(0);
+    if !should_distill(trigger, prompt_count, already) {
         return Ok(());
     }
-    ledger.insert(journal.session_id.clone(), journal.prompt_count);
-    write_whole(&ledger_path, &serde_json::to_vec(&ledger)?)?;
-    let mut spec = detached_distill_spec(&journal.session_id, note, &payload.cwd)?;
-    spec.envs
-        .insert(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string());
-    spec.detached = true;
-    spec.owned_process_group = cfg!(windows);
-    runner.spawn(&spec).context("extraction not started")?;
+    launch()?;
+    ledger.insert(session.to_string(), prompt_count);
+    write_atomic(ledger_path, &serde_json::to_vec(&ledger)?)?;
     Ok(())
+}
+
+/// The characters PowerShell reads as a single quote: straight and typographic.
+#[cfg(any(windows, test))]
+const POWERSHELL_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+#[cfg(any(windows, test))]
+fn powershell_literal(text: &str) -> String {
+    let mut literal = String::from('\'');
+    for character in text.chars() {
+        if POWERSHELL_QUOTES.contains(&character) {
+            literal.push(character);
+        }
+        literal.push(character);
+    }
+    literal.push('\'');
+    literal
+}
+
+/// One argument of a Windows command line: backslashes before a quote are doubled.
+#[cfg(any(windows, test))]
+fn windows_argument(text: &str) -> String {
+    let mut argument = String::from('"');
+    let mut backslashes = 0;
+    for character in text.chars() {
+        match character {
+            '\\' => backslashes += 1,
+            '"' => {
+                argument.extend(std::iter::repeat_n('\\', backslashes + 1));
+                backslashes = 0;
+            }
+            _ => backslashes = 0,
+        }
+        argument.push(character);
+    }
+    argument.extend(std::iter::repeat_n('\\', backslashes));
+    argument.push('"');
+    argument
+}
+
+#[cfg(any(windows, test))]
+fn distill_script(executable: &str, session: &str, note: &str, cwd: &str) -> String {
+    let arguments = format!(
+        "memory distill --session {} --journal {} --project {}",
+        windows_argument(session),
+        windows_argument(note),
+        windows_argument(cwd)
+    );
+    format!(
+        "Start-Process -WindowStyle Hidden -FilePath {} -ArgumentList {}",
+        powershell_literal(executable),
+        powershell_literal(&arguments)
+    )
 }
 
 /// A plain child would keep the pipes of the hook open on Windows, so `Start-Process` launches it.
 #[cfg(windows)]
 fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Result<ProcessSpec> {
-    let quoted = |text: &str| text.replace('\'', "''");
-    let arguments = format!(
-        "memory distill --session \"{session}\" --journal \"{}\" --project \"{cwd}\"",
-        note.display()
-    );
-    let script = format!(
-        "Start-Process -WindowStyle Hidden -FilePath '{}' -ArgumentList '{}'",
-        quoted(&std::env::current_exe()?.to_string_lossy()),
-        quoted(&arguments)
+    let script = distill_script(
+        &std::env::current_exe()?.to_string_lossy(),
+        session,
+        &note.to_string_lossy(),
+        cwd,
     );
     Ok(
-        ProcessSpec::new(aidp_core::settings::current().programs.powershell()).args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ]),
+        ProcessSpec::new(aidp_core::settings::current().programs.powershell())
+            .args(POWERSHELL_FLAGS)
+            .args([&script]),
     )
 }
 
@@ -320,13 +395,17 @@ fn distill_inner(
 }
 
 fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
-    let provider = aidp_gateway::builtin_providers::default_provider().context(NO_PROVIDER)?;
+    let provider =
+        aidp_gateway_sessions::builtin_providers::default_provider().context(NO_PROVIDER)?;
     let settings = aidp_core::settings::current();
     let request = CompletionRequest {
         prompt: prompt.to_string(),
         model: settings.agents.distill_model().to_string(),
         work_dir: scratch.to_string_lossy().to_string(),
-        env: vec![(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string())],
+        env: vec![(
+            MEMORY_DISTILLING_ENV.to_string(),
+            ENV_DISTILLING_VALUE.to_string(),
+        )],
         timeout: settings.agents.distill_timeout(),
     };
     Ok(provider.complete(&request)?)

@@ -1,6 +1,7 @@
 //! Pure parser of an NUnit3 result file: counts and the full names of the failed test cases.
 
 use crate::models::constants::nunit::*;
+use crate::models::enums::NunitResult;
 use crate::models::{NunitCase, NunitReport};
 use regex::Regex;
 use std::collections::HashMap;
@@ -22,10 +23,14 @@ pub fn parse_nunit(xml: &str) -> NunitReport {
     for case in test_case_regex().captures_iter(xml) {
         let attributes = attributes_of(&case[1]);
         report.total += 1;
-        match attributes.get(ATTRIBUTE_RESULT).copied() {
-            Some(RESULT_PASSED) => report.passed += 1,
-            Some(RESULT_SKIPPED) => report.skipped += 1,
-            Some(RESULT_FAILED) => report.failed.push(full_name_of(&attributes)),
+        match attributes
+            .get(ATTRIBUTE_RESULT)
+            .copied()
+            .map(NunitResult::from)
+        {
+            Some(NunitResult::Passed) => report.passed += 1,
+            Some(NunitResult::Skipped) => report.skipped += 1,
+            Some(NunitResult::Failed) => report.failed.push(full_name_of(&attributes)),
             _ => {}
         }
     }
@@ -46,10 +51,12 @@ pub fn parse_nunit_cases(xml: &str) -> Vec<NunitCase> {
             };
             NunitCase {
                 full_name: full_name_of(&attributes),
-                result: attributes
-                    .get(ATTRIBUTE_RESULT)
-                    .map(|result| result.to_string())
-                    .unwrap_or_default(),
+                result: NunitResult::from(
+                    attributes
+                        .get(ATTRIBUTE_RESULT)
+                        .copied()
+                        .unwrap_or_default(),
+                ),
                 message: failure_message(body),
             }
         })
@@ -90,20 +97,20 @@ fn failure_message(body: &str) -> Option<String> {
 pub fn unescape_xml(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find(ENTITY_START) {
+    while let Some(start) = rest.find('&') {
         output.push_str(&rest[..start]);
-        let tail = &rest[start + ENTITY_START.len_utf8()..];
+        let tail = &rest[start + 1..];
         let decoded = tail
-            .find(ENTITY_END)
+            .find(';')
             .filter(|end| *end <= ENTITY_MAX_LENGTH)
             .and_then(|end| decode_entity(&tail[..end]).map(|character| (character, end)));
         match decoded {
             Some((character, end)) => {
                 output.push(character);
-                rest = &tail[end + ENTITY_END.len_utf8()..];
+                rest = &tail[end + 1..];
             }
             None => {
-                output.push(ENTITY_START);
+                output.push('&');
                 rest = tail;
             }
         }
@@ -114,16 +121,16 @@ pub fn unescape_xml(text: &str) -> String {
 
 fn decode_entity(entity: &str) -> Option<char> {
     match entity {
-        ENTITY_LT => Some('<'),
-        ENTITY_GT => Some('>'),
-        ENTITY_AMP => Some('&'),
-        ENTITY_QUOT => Some('"'),
-        ENTITY_APOS => Some('\''),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "amp" => Some('&'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
         _ => {
-            let digits = entity.strip_prefix(ENTITY_NUMERIC_PREFIX)?;
-            let code = match digits.strip_prefix(ENTITY_HEX_PREFIX) {
-                Some(hex) => u32::from_str_radix(hex, HEX_RADIX).ok()?,
-                None => u32::from_str_radix(digits, DECIMAL_RADIX).ok()?,
+            let digits = entity.strip_prefix('#')?;
+            let code = match digits.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => digits.parse().ok()?,
             };
             char::from_u32(code)
         }

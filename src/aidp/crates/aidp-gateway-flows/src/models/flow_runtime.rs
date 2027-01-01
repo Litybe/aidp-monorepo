@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Runtime {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_request: Option<crate::models::TicketFlowRequest>,
+    pub start_request: Option<aidp_gateway_base::models::ticket_flow_request::TicketFlowRequest>,
     #[serde(default)]
     pub sessions: BTreeMap<String, String>,
     #[serde(default)]

@@ -65,7 +65,8 @@ warning of the session record, so a missing deny rule is never silent.
 Reading a run's token usage is a provider capability too: `aidp-core` defines the `UsageReader` port
 (`RunPorts::usage`), and the provider implements it over its own transcripts, so core knows neither
 where they live nor their format. For Claude that is `ClaudeUsageReader` in `aidp-provider-claude`,
-which keeps the `AIDP_CLAUDE_PROJECTS_DIR` override; composition roots obtain it through
+which keeps the `AIDP_CLAUDE_PROJECTS_DIR` override (transcript listing, resume and history honour it
+too, except for an entry that sets its own `CLAUDE_CONFIG_DIR`); composition roots obtain it through
 `builtin_providers::usage_reader`. A run without a reader reports budget counters only.
 
 `start` sends nothing: once the session is live the gateway sends the first message with
@@ -91,10 +92,10 @@ pending. When `close_input` fails or is unsupported the gateway cancels the agen
 `ContextUsage`, `Compacted`, `BackgroundRunStarted`, `TurnEnded`, `RateLimit`, `PermissionRequest`,
 `Log`, `Raw`, `Exited`.
 
-`Capabilities` has six flags. The gateway reads `resume`: a resume on a provider without it is
+`Capabilities` has three flags, `resume`, `fork` and `images`, all read by the gateway: a resume on a provider without it is
 refused with a clear error, and a clean daemon stop orphans, instead of relaunching, a session whose
 provider lacks it. A relaunch passes `AgentSpec.resume_session_id` (checked by `validate_session_id`)
-and sends no prompt. The gateway assumes `TurnEnded.cost_usd` is cumulative for one agent process, not for the whole session: after a relaunch it adds the cost the record had at the relaunch, so no spend is lost (a provider that reports a session-wide total would be counted twice). The other flags are declared for callers and not read yet.
+and sends no prompt. The gateway assumes `TurnEnded.cost_usd` is cumulative for one agent process, not for the whole session: after a relaunch it adds the cost the record had at the relaunch, so no spend is lost (a provider that reports a session-wide total would be counted twice). A fork or a message with images on a provider without the flag is refused.
 
 Implementations:
 
@@ -104,6 +105,9 @@ Implementations:
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
 
 ## Config
+
+`aidp validate` fails, naming the file, when `config.json` cannot be loaded; commands that only need the
+default provider warn and use the built-in defaults.
 
 Providers are configured under the `providers` key of `~/.aidp/config.json`:
 
@@ -202,7 +206,8 @@ using the subscription.
   `ANTHROPIC_*` key, and loses the variables a host Claude Code session exports (`CLAUDE_CODE_OAUTH_TOKEN`,
   `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`, `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_ORGANIZATION_UUID`,
   `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ENTRYPOINT`), which would override them. `claude`, and an alias
-  that sets none of those three, strip the inherited API keys unless `AIDP_ALLOW_API_KEY=1`.
+  that sets none of those three, strip the inherited API keys unless `AIDP_ALLOW_API_KEY=1`. A daemon-hosted terminal (`POST /api/terminals`) applies
+  the same removals, plus the variables only another provider reserves.
 - The session record, the events and the API carry the alias id (`free`); a resume and a restart stay on
   it. Tiers map through the alias's own `models`.
 - The transcripts are Claude Code's: they are listed under `claude`, not under the alias. An alias on its
@@ -213,6 +218,10 @@ A pipeline selects the alias like any provider: `provider: free` on a stage, or
 `settings.providers.<role>: free` on the template. A session takes it with
 `aidp gateway start --provider free` or the `provider` field of `POST /api/sessions`.
 The choice is per session. In Workflow mode every sub-agent shares the endpoint of the driver session.
+
+In a Claude session, the credentials of the MCP configurations of a session (variables, header credentials, URL parameters
+and password, server environment; 8 characters or more) are masked the same way. Commands and
+arguments are not secrets: give a credential through a variable.
 
 ### Reserved variables
 
@@ -265,8 +274,9 @@ the same way: its `catalog` when set, else the runner's built-in list, then the 
 | claude | `sonnet`, `opus`, `fable` (and `haiku`, no effort); none on an alias with its own endpoint | `low medium high xhigh max`, `--effort` |
 | gemini | the models of `gemini --list-models` (built-in copy, refreshed by one background run of the command per daemon) | none |
 | antigravity | the models of `agy models` (built-in copy `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, refreshed by one background run of the command per daemon); a mapped slug is split (`claude-sonnet-5-5-medium` gives `claude-sonnet-5-5` with `medium`) | `low medium high xhigh` (only efforts listed per model; built-in fallback `low medium high`), joined back into the slug (`gemini-4-neon-low`) |
-| hermes | none: its endpoint is in its own `config.yaml`, so only the entry's models | `none minimal low medium high xhigh max ultra`, `--reasoning` |
+| hermes | the models `hermes acp` reports (one background run per program and environment, kept 5 minutes), else those of its `config.yaml` | `none minimal low medium high xhigh max ultra`, `--reasoning` |
 
+Hermes keeps a known effort for an unlisted model while `hermes acp` has not listed its models yet.
 An effort the launched model does not list is dropped, never refused, so a pipeline stage that asks for
 `xhigh` still runs on a provider without it. On antigravity a slug that already carries an effort (a tier
 mapping such as `gemini-helium-high`) is launched as it is.
@@ -588,8 +598,8 @@ skipped: it refuses.
 
 ### Capabilities and limits
 
-- Declared: structured output and resume. No native skills, no hooks, no permission host (a
-  permission request cannot be answered, a question cannot be asked), and no cost: tokens are
+- Declared: resume. A permission request cannot be answered, a question cannot be asked, there is
+  no fork and no images, and no cost: tokens are
   counted (`input` excludes the cached tokens, `cached` is `cache_read`), the cost stays empty.
 - A session takes one message at a time; there is no live input while a turn runs.
 - Watchdog: a process that prints nothing for 3 minutes at startup (an authentication prompt looks
@@ -651,7 +661,7 @@ under its own id. Declare the entry, then select it like any provider:
   and is recorded as a session warning. MCP configuration, deny rules, a spend cap (`max_budget_usd`)
   and a tool allowlist cannot be enforced and are refused like on Gemini (see
   [Launches the CLI cannot honour](#what-it-cannot-enforce)); `unenforced_rules: "allow"`
-  lets the last two through. Images are refused. The structured-output capability is off.
+  lets the last two through. Images are refused.
 - Terms of use: Google's FAQ reportedly calls wrapping `agy -p` unsupported on consumer plans. Check
   it before relying on this path.
 
@@ -701,7 +711,7 @@ every session it starts and holds no text; each provider owns its text and how i
 
 Every provider that launches a CLI (claude, gemini, antigravity, hermes) spawns it as the root of an
 owned process group and stops it through `SpawnedChild::kill_tree` (`taskkill /T /F`-style walk of the
-descendants on Windows, the process group on Unix; Claude uses `process_runner::kill_tree`). A silence
+descendants on Windows, the process group on Unix). A silence
 timeout, a cancel, an abort or a shutdown therefore ends the children and grandchildren too.
 
 ## Hermes runner
@@ -766,6 +776,7 @@ gives the default, `acp`). To revert to the one-prompt `hermes chat --oneshot` p
   The session is opened with `session/new`, or `session/load` of the stored session id, then the
   model (`<--provider>:<model>`), the effort and the `session` edit policy are set. The start fails
   when Hermes reports another model than the requested one, or answers a request with an error.
+  Of the entry's `args`, only `--provider` is used: the others are not passed to `hermes acp`.
   Interrupt sends `session/cancel` and keeps the process.
 - Permissions are accepted automatically (`allow_once`); a `clarify-` card becomes a question,
   answered by its option label, else `skip`.

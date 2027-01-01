@@ -1,8 +1,12 @@
 use super::*;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, SpawnedChild},
+};
+use aidp_testkit::exit_status::exit_status;
 use std::collections::VecDeque;
 use std::io;
-use std::process::{ExitStatus, Output};
+use std::process::Output;
 use std::sync::Mutex;
 use tempfile::tempdir;
 
@@ -42,18 +46,8 @@ impl ProcessRunner for QueueRunner {
             String::new(),
             "unexpected call".to_string(),
         ));
-        #[cfg(unix)]
-        let status = {
-            use std::os::unix::process::ExitStatusExt;
-            ExitStatus::from_raw(code << 8)
-        };
-        #[cfg(windows)]
-        let status = {
-            use std::os::windows::process::ExitStatusExt;
-            ExitStatus::from_raw(code as u32)
-        };
         Ok(Output {
-            status,
+            status: exit_status(code),
             stdout: stdout.into_bytes(),
             stderr: stderr.into_bytes(),
         })
@@ -121,7 +115,8 @@ fn parse_robocopy_filters_by_size_and_limit() {
         "\t  New File  \t\t   262144\tW:\\proj\\Library\\BigTwo.db\n",
         "\t  New Dir   \t\t        0\tW:\\proj\\Library\\Dir\\\n"
     );
-    let all = parse_robocopy_copied_files(stdout, MIN_CLONE_CHECK_BYTES, 10);
+    let files = parse_robocopy_files(stdout);
+    let all = clone_sample(&files, MIN_CLONE_CHECK_BYTES, 10);
     assert_eq!(
         all,
         vec![
@@ -129,7 +124,7 @@ fn parse_robocopy_filters_by_size_and_limit() {
             PathBuf::from("W:\\proj\\Library\\BigTwo.db"),
         ]
     );
-    let limited = parse_robocopy_copied_files(stdout, MIN_CLONE_CHECK_BYTES, 1);
+    let limited = clone_sample(&files, MIN_CLONE_CHECK_BYTES, 1);
     assert_eq!(limited.len(), 1);
 }
 
@@ -188,7 +183,7 @@ fn seed_writes_golden_index_and_meta_last_and_refuses_copy_fallback() {
     assert_eq!(report.max_refcount, 2);
     assert!(cache.join(GOLDEN_INDEX_FILE).is_file());
     assert!(cache.join(GOLDEN_SUBDIR).join(GOLDEN_META_FILE).is_file());
-    assert_eq!(ok_runner.programs(), vec!["robocopy", "fsutil"]);
+    assert_eq!(ok_runner.programs(), vec!["robocopy", "fsutil", "git"]);
 
     let bad_runner = QueueRunner::new(vec![(1, robo_out, ""), (0, "Ref: 1", "")]);
     let err = seed(&bad_runner, &project, &cache, Some(&cache), true).unwrap_err();
@@ -217,4 +212,44 @@ fn hydrate_is_idempotent_and_writes_marker_when_hydrating() {
     let kept = hydrate(&noop_runner, &worktree, &cache, Some(&cache), false).expect("kept");
     assert_eq!(kept.action, CowHydrateAction::Kept);
     assert!(noop_runner.programs().is_empty());
+}
+
+#[test]
+fn seed_records_every_copied_file_its_bytes_and_the_commit() {
+    let dir = tempdir().expect("tempdir");
+    let project = dir.path().join("proj");
+    let cache = dir.path().join("cache");
+    create_unity_project(&project, true);
+    let robo_out = concat!(
+        "\t  New File  \t\t   131072\tW:\\cache\\golden.new\\ArtifactDB\n",
+        "\t  New File  \t\t   1024\tW:\\cache\\golden.new\\Small\n"
+    );
+    let runner = QueueRunner::new(vec![
+        (1, robo_out, ""),
+        (0, "Ref: 2", ""),
+        (0, "abc123\n", ""),
+    ]);
+
+    let report = seed(&runner, &project, &cache, Some(&cache), false).expect("seed ok");
+
+    assert_eq!(report.files_copied, 2);
+    assert_eq!(report.sampled_files, 1);
+    assert_eq!(report.meta.files, 2);
+    assert_eq!(report.meta.bytes, 132_096);
+    assert_eq!(report.meta.commit.as_deref(), Some("abc123"));
+}
+
+#[test]
+fn seed_refuses_a_clone_it_cannot_verify() {
+    let dir = tempdir().expect("tempdir");
+    let project = dir.path().join("proj");
+    let cache = dir.path().join("cache");
+    create_unity_project(&project, true);
+    let robo_out = "\t  New File  \t\t   1024\tW:\\cache\\golden.new\\Small\n";
+    let runner = QueueRunner::new(vec![(1, robo_out, "")]);
+
+    let err = seed(&runner, &project, &cache, Some(&cache), false).unwrap_err();
+
+    assert!(matches!(err, UnityError::CowUnverified { .. }), "{err:?}");
+    assert!(!cache.join(GOLDEN_SUBDIR).exists());
 }

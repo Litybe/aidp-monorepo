@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use aidp_agents::{AgentError, McpConfiguration, McpTransport};
+use aidp_agents::{
+    models::{enums::agent_error::AgentError, mcp_configuration::McpConfiguration},
+    McpTransport,
+};
 
 use crate::models::constants::mcp::*;
 use crate::models::mcp_provider_server::McpProviderServer;
@@ -34,118 +37,8 @@ pub(crate) fn claude_configuration(
     let json = serde_json::to_string(
         &crate::models::claude_mcp_configuration::ClaudeMcpConfiguration { servers },
     )
-    .map_err(|_| AgentError::Config(CONFIGURATION_ERROR.to_string()))?;
+    .map_err(|error| AgentError::Config(format!("{CONFIGURATION_ERROR}: {error}")))?;
     Ok((json, environment))
-}
-
-pub(crate) fn redact(configuration: Option<&McpConfiguration>, text: &str) -> String {
-    let Some(configuration) = configuration else {
-        return text.to_string();
-    };
-    let mut values: Vec<String> = configuration.environment.values().cloned().collect();
-    if let Ok(servers) = servers(configuration) {
-        for server in servers.into_values() {
-            if let Some(url) = server.url {
-                if let Some((_, query)) = url.split_once('?') {
-                    let query = query.split('#').next().unwrap_or_default();
-                    for parameter in query.split('&') {
-                        if let Some((_, value)) = parameter.split_once('=') {
-                            values.push(value.to_string());
-                            values.push(aidp_util::url::decode_query(value));
-                        }
-                    }
-                }
-                values.push(url);
-            }
-            values.extend(server.command);
-            values.extend(server.args);
-            for header in server.headers.into_values() {
-                if let Some((_, credential)) = header.split_once(' ') {
-                    if !credential.trim().is_empty() {
-                        values.push(credential.trim().to_string());
-                    }
-                }
-                values.push(header);
-            }
-            values.extend(server.env.into_values());
-        }
-    }
-    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    let mut redacted = text.to_string();
-    for value in values.into_iter().filter(|value| !value.is_empty()) {
-        redacted = redacted.replace(&value, REDACTED_VALUE);
-    }
-    redacted
-}
-
-pub(crate) fn redact_value(
-    configuration: Option<&McpConfiguration>,
-    value: &mut serde_json::Value,
-) {
-    match value {
-        serde_json::Value::String(text) => *text = redact(configuration, text),
-        serde_json::Value::Array(values) => values
-            .iter_mut()
-            .for_each(|value| redact_value(configuration, value)),
-        serde_json::Value::Object(values) => values
-            .values_mut()
-            .for_each(|value| redact_value(configuration, value)),
-        _ => {}
-    }
-}
-
-pub(crate) fn redact_event(
-    configuration: Option<&McpConfiguration>,
-    mut event: aidp_agents::AgentEvent,
-) -> aidp_agents::AgentEvent {
-    use aidp_agents::AgentEvent;
-    match &mut event {
-        AgentEvent::Text { text } | AgentEvent::Thinking { text } => {
-            *text = redact(configuration, text)
-        }
-        AgentEvent::Log { line } => *line = redact(configuration, line),
-        AgentEvent::TurnEnded { result, .. } => *result = redact(configuration, result),
-        AgentEvent::TasksChanged { tasks } => tasks
-            .iter_mut()
-            .for_each(|task| task.subject = redact(configuration, &task.subject)),
-        AgentEvent::ToolUse { input, .. } | AgentEvent::PermissionRequest { input, .. } => {
-            redact_value(configuration, input)
-        }
-        AgentEvent::ToolResult { output, .. } => redact_value(configuration, output),
-        AgentEvent::Question { questions, .. } | AgentEvent::QuestionRequest { questions, .. } => {
-            redact_value(configuration, questions)
-        }
-        AgentEvent::Raw(value) => redact_protocol_value(configuration, value),
-        AgentEvent::Nested { event: inner, .. } => {
-            **inner = redact_event(
-                configuration,
-                std::mem::replace(&mut **inner, AgentEvent::Compacted),
-            );
-        }
-        _ => {}
-    }
-    event
-}
-
-fn redact_protocol_value(configuration: Option<&McpConfiguration>, value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(values) => {
-            for (key, value) in values {
-                if CONTROL_FIELDS.contains(&key.as_str()) {
-                    continue;
-                }
-                if PAYLOAD_FIELDS.contains(&key.as_str()) {
-                    redact_value(configuration, value);
-                } else {
-                    redact_protocol_value(configuration, value);
-                }
-            }
-        }
-        serde_json::Value::Array(values) => values
-            .iter_mut()
-            .for_each(|value| redact_protocol_value(configuration, value)),
-        _ => redact_value(configuration, value),
-    }
 }
 
 pub(crate) fn drain_stderr(
@@ -158,13 +51,13 @@ pub(crate) fn drain_stderr(
             if confidential {
                 let _ = std::io::copy(&mut stderr, &mut std::io::sink());
             } else {
-                use std::io::{BufRead, BufReader};
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                aidp_core::process_runner::for_each_line(stderr, |line| {
                     if !line.trim().is_empty() {
-                        let line = aidp_agents::redact::redact_text(&secrets, &line);
+                        let line = aidp_agents::redact::redact_text(&secrets, line);
                         tracing::info!(line = %line, "{PROVIDER_STDERR}");
                     }
-                }
+                    std::ops::ControlFlow::Continue(())
+                });
             }
         });
     }

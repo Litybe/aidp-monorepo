@@ -1,8 +1,8 @@
 //! Environment a gateway-launched `claude` child needs to resolve the
 //! `aidp` binary without depending on the inherited PATH.
 
-use aidp_core::DomainError;
-pub use aidp_util::env::AIDP_BIN_ENV;
+use aidp_core::domain_error::DomainError;
+use aidp_util::env::AIDP_BIN_ENV;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,16 +18,25 @@ pub fn resolve_child_env(
     current_exe: io::Result<PathBuf>,
     inherited_path: Option<OsString>,
 ) -> Result<Vec<(String, String)>, DomainError> {
-    let binary = match user_bin.filter(|value| !value.is_empty()) {
-        Some(value) => validate_user_binary(PathBuf::from(value))?,
-        None => validate_current_exe(current_exe)?,
-    };
+    let binary = resolve_aidp_binary(user_bin, current_exe)?;
     let binary_dir = binary.parent().map(Path::to_path_buf).unwrap_or_default();
     let path_value = prefixed_path(&binary_dir, inherited_path)?;
     Ok(vec![
         (AIDP_BIN_ENV.to_string(), path_to_string(&binary)?),
         (PATH_ENV.to_string(), path_value),
     ])
+}
+
+/// The `aidp` executable: `user_bin` when set, which must be an absolute path to a file, else
+/// `current_exe`.
+pub fn resolve_aidp_binary(
+    user_bin: Option<OsString>,
+    current_exe: io::Result<PathBuf>,
+) -> Result<PathBuf, DomainError> {
+    match user_bin.filter(|value| !value.to_string_lossy().trim().is_empty()) {
+        Some(value) => validate_user_binary(PathBuf::from(value)),
+        None => validate_current_exe(current_exe),
+    }
 }
 
 /// Reads the process environment and executable, then delegates to

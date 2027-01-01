@@ -2,6 +2,7 @@
 
 use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
+use crate::glossary::match_expression;
 use crate::models::add_outcome::AddOutcome;
 use crate::models::constants::limits::{
     AUTO_ACTIVATE_CONFIDENCE, AUTO_ACTIVATE_EVIDENCE, AUTO_ACTIVATE_ISSUES,
@@ -12,15 +13,18 @@ use crate::models::constants::schema::{
     MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX, MEMORY_PATH_PREFIX, MEMORY_WEIGHTS,
 };
 use crate::models::duplicate_verdict::DuplicateVerdict;
-use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Source};
+use crate::models::enums::gc_mode::GcMode;
+use crate::models::enums::{
+    memory_kind::MemoryKind, memory_status::MemoryStatus, ref_type::RefType, source::Source,
+};
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;
 use crate::models::memory_patch::MemoryPatch;
 use crate::models::memory_ref::MemoryRef;
 use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
-use crate::text::{jaccard, match_expression, short_hash, word_set};
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use crate::text::{jaccard, short_hash, word_set};
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection};
 
 pub(crate) const MEMORY_COLUMNS: &str = "m.num, m.project, m.kind, m.title, m.text, m.scope, m.refs, \
@@ -89,55 +93,11 @@ impl<'a> MemoryManager<'a> {
                 None => None,
             };
             if new.status == MemoryStatus::Proposed {
-                let by_vector = match &verdict {
-                    DuplicateVerdict::Same(id) => load(connection, &new.project, parse_id(id)?).ok(),
-                    _ => None,
-                };
-                if let Some(mut existing) = find_duplicate(connection, &new)?.or(by_vector) {
-                    existing.evidence += 1;
-                    existing.confidence = existing.confidence.max(new.confidence);
-                    merge_refs(&mut existing.refs, &new.refs);
-                    existing.updated_at = now.clone();
-                    let activated =
-                        maybe_activate(connection, &mut existing, new.auto_activate)?;
-                    save(connection, &existing)?;
-                    sync_chunks(connection, &existing.project)?;
-                    return Ok(AddOutcome {
-                        memory: existing,
-                        deduplicated: true,
-                        activated,
-                        similar: None,
-                    });
+                if let Some(outcome) = absorb_duplicate(connection, &new, &verdict, &now)? {
+                    return Ok(outcome);
                 }
             }
-            let scope = serde_json::to_string(&new.scope)?;
-            let refs = serde_json::to_string(&new.refs)?;
-            connection.execute(
-                "INSERT INTO memories (project, kind, title, text, scope, refs, confidence, evidence, status, supersedes, created_at, updated_at, uses) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, ?10, 0)",
-                params![
-                    new.project,
-                    new.kind.as_str(),
-                    new.title,
-                    new.text,
-                    scope,
-                    refs,
-                    new.confidence,
-                    new.status.as_str(),
-                    supersedes,
-                    now
-                ],
-            )?;
-            let number = connection.last_insert_rowid();
-            let mut memory = load(connection, &new.project, number)?;
-            index_fts(connection, &memory)?;
-            if new.auto_activate && maybe_activate(connection, &mut memory, true)? {
-                save(connection, &memory)?;
-            }
-            if memory.status == MemoryStatus::Active {
-                supersede_previous(connection, &memory, &now)?;
-            }
-            sync_chunks(connection, &memory.project)?;
+            let memory = create(connection, &new, supersedes.map(format_id), &now)?;
             Ok(AddOutcome {
                 activated: memory.status == MemoryStatus::Active,
                 memory,
@@ -314,30 +274,36 @@ impl<'a> MemoryManager<'a> {
 
     /// Marks stale the active memories unused for `days` days; returns them.
     pub fn gc_after(&self, project: &str, days: i64) -> Result<Vec<Memory>> {
-        self.gc_filtered(project, days, None, false)
+        self.gc_filtered(project, days, None, GcMode::Apply)
     }
 
-    /// [`Self::gc_after`] limited to one `kind`; with `dry_run` it lists the memories without changing them.
+    /// [`Self::gc_after`] limited to one `kind`; [`GcMode::Preview`] lists the memories without changing them.
     pub fn gc_filtered(
         &self,
         project: &str,
         days: i64,
         kind: Option<MemoryKind>,
-        dry_run: bool,
+        mode: GcMode,
     ) -> Result<Vec<Memory>> {
-        let cutoff = format_time((self.clock)() - Duration::days(days));
+        let cutoff = Duration::try_days(days)
+            .and_then(|span| (self.clock)().checked_sub_signed(span))
+            .ok_or_else(|| MemoryError::Invalid(format!("days out of range: {days}")))?;
+        let cutoff = format_time(cutoff);
         let now = self.now();
         let select = |connection: &Connection| -> Result<Vec<Memory>> {
             let mut statement = connection.prepare(&format!(
-                "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' \
+                "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = ?3 \
                  AND MAX(COALESCE(m.last_used_at, ''), m.updated_at) < ?2 ORDER BY m.num"
             ))?;
-            let rows = statement.query_map(params![project, cutoff], row_to_memory)?;
+            let rows = statement.query_map(
+                params![project, cutoff, MemoryStatus::Active.as_str()],
+                row_to_memory,
+            )?;
             let mut stale = rows.collect::<std::result::Result<Vec<_>, _>>()?;
             stale.retain(|memory| kind.is_none_or(|wanted| memory.kind == wanted));
             Ok(stale)
         };
-        if dry_run {
+        if mode == GcMode::Preview {
             return self.store.read(select);
         }
         self.store.write(|connection| {
@@ -356,7 +322,7 @@ impl<'a> MemoryManager<'a> {
 }
 
 pub(crate) fn format_time(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+    aidp_util::time::iso_millis(time)
 }
 
 pub(crate) fn format_id(number: i64) -> String {
@@ -365,12 +331,11 @@ pub(crate) fn format_id(number: i64) -> String {
 
 pub(crate) fn parse_id(raw: &str) -> Result<i64> {
     let trimmed = raw.trim();
-    let digits = if trimmed.len() >= MEMORY_ID_PREFIX.len()
-        && trimmed[..MEMORY_ID_PREFIX.len()].eq_ignore_ascii_case(MEMORY_ID_PREFIX)
-    {
-        &trimmed[MEMORY_ID_PREFIX.len()..]
-    } else {
-        trimmed
+    let digits = match trimmed.get(..MEMORY_ID_PREFIX.len()) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(MEMORY_ID_PREFIX) => {
+            &trimmed[MEMORY_ID_PREFIX.len()..]
+        }
+        _ => trimmed,
     };
     digits.parse::<i64>().map_err(|_| {
         MemoryError::Invalid(format!("invalid memory id `{raw}`; expected M-<number>"))
@@ -449,6 +414,101 @@ pub(crate) fn load(connection: &Connection, project: &str, number: i64) -> Resul
         })
 }
 
+/// Grows the memory `new` repeats, if there is one.
+fn absorb_duplicate(
+    connection: &Connection,
+    new: &NewMemory,
+    verdict: &DuplicateVerdict,
+    now: &str,
+) -> Result<Option<AddOutcome>> {
+    let by_vector = match verdict {
+        DuplicateVerdict::Same(id) => load_if_present(connection, &new.project, parse_id(id)?)?,
+        _ => None,
+    };
+    let Some(mut existing) = find_duplicate(connection, new)?.or(by_vector) else {
+        return Ok(None);
+    };
+    existing.evidence += 1;
+    existing.confidence = existing.confidence.max(new.confidence);
+    merge_refs(&mut existing.refs, &new.refs);
+    existing.updated_at = now.to_string();
+    let activated = maybe_activate(connection, &mut existing, new.auto_activate)?;
+    save(connection, &existing)?;
+    sync_chunks(connection, &existing.project)?;
+    Ok(Some(AddOutcome {
+        memory: existing,
+        deduplicated: true,
+        activated,
+        similar: None,
+    }))
+}
+
+/// Inserts and indexes `new`, activating it and retiring what it supersedes as its status allows.
+fn create(
+    connection: &Connection,
+    new: &NewMemory,
+    supersedes: Option<String>,
+    now: &str,
+) -> Result<Memory> {
+    let draft = Memory {
+        id: String::new(),
+        project: new.project.clone(),
+        kind: new.kind,
+        title: new.title.clone(),
+        text: new.text.clone(),
+        scope: new.scope.clone(),
+        refs: new.refs.clone(),
+        confidence: new.confidence,
+        evidence: 1,
+        status: new.status,
+        supersedes,
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+        last_used_at: None,
+        uses: 0,
+    };
+    let number = insert_memory(connection, None, &draft)?;
+    let mut memory = load(connection, &new.project, number)?;
+    index_fts(connection, &memory)?;
+    if new.auto_activate && maybe_activate(connection, &mut memory, true)? {
+        save(connection, &memory)?;
+    }
+    if memory.status == MemoryStatus::Active {
+        supersede_previous(connection, &memory, now)?;
+    }
+    sync_chunks(connection, &memory.project)?;
+    Ok(memory)
+}
+
+/// Inserts `memory` under `number`, or the next free one; its id and last use are not read.
+pub(crate) fn insert_memory(
+    connection: &Connection,
+    number: Option<i64>,
+    memory: &Memory,
+) -> Result<i64> {
+    let supersedes = memory.supersedes.as_deref().map(parse_id).transpose()?;
+    connection.execute(
+        "INSERT INTO memories (num, project, kind, title, text, scope, refs, confidence, evidence, status, supersedes, created_at, updated_at, uses) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)",
+        params![
+            number,
+            memory.project,
+            memory.kind.as_str(),
+            memory.title,
+            memory.text,
+            serde_json::to_string(&memory.scope)?,
+            serde_json::to_string(&memory.refs)?,
+            memory.confidence,
+            memory.evidence,
+            memory.status.as_str(),
+            supersedes,
+            memory.created_at,
+            memory.updated_at,
+        ],
+    )?;
+    Ok(connection.last_insert_rowid())
+}
+
 pub(crate) fn save(connection: &Connection, memory: &Memory) -> Result<()> {
     let number = parse_id(&memory.id)?;
     let supersedes = memory.supersedes.as_deref().map(parse_id).transpose()?;
@@ -501,12 +561,19 @@ fn find_duplicate(connection: &Connection, new: &NewMemory) -> Result<Option<Mem
     };
     let sql = format!(
         "SELECT {MEMORY_COLUMNS} FROM memories_fts JOIN memories m ON m.num = memories_fts.rowid \
-         WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status IN ('proposed', 'active', 'stale') \
+         WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status IN (?4, ?5, ?6) \
          ORDER BY bm25(memories_fts, {MEMORY_WEIGHTS}) LIMIT ?3"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(
-        params![expression, new.project, DEDUP_CANDIDATES as i64],
+        params![
+            expression,
+            new.project,
+            DEDUP_CANDIDATES as i64,
+            MemoryStatus::Proposed.as_str(),
+            MemoryStatus::Active.as_str(),
+            MemoryStatus::Stale.as_str()
+        ],
         row_to_memory,
     )?;
     let wanted = word_set(&combined);
@@ -562,6 +629,15 @@ fn maybe_activate(
     Ok(false)
 }
 
+/// [`load`], with an unknown number read as absent.
+fn load_if_present(connection: &Connection, project: &str, number: i64) -> Result<Option<Memory>> {
+    match load(connection, project, number) {
+        Ok(memory) => Ok(Some(memory)),
+        Err(MemoryError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn supersede_previous(
     connection: &Connection,
     memory: &Memory,
@@ -571,7 +647,7 @@ pub(crate) fn supersede_previous(
         return Ok(());
     };
     let number = parse_id(previous)?;
-    let Ok(mut old) = load(connection, &memory.project, number) else {
+    let Some(mut old) = load_if_present(connection, &memory.project, number)? else {
         return Ok(());
     };
     if old.id != memory.id && old.status != MemoryStatus::Superseded {
@@ -601,9 +677,12 @@ fn union(target: &mut Vec<String>, extra: &[String]) {
 /// Syncs the `memory` chunks of a project with its active memories, keeping unchanged rows and vectors.
 pub(crate) fn sync_chunks(connection: &Connection, project: &str) -> Result<()> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' ORDER BY m.num"
+        "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = ?2 ORDER BY m.num"
     ))?;
-    let rows = statement.query_map(params![project], row_to_memory)?;
+    let rows = statement.query_map(
+        params![project, MemoryStatus::Active.as_str()],
+        row_to_memory,
+    )?;
     let memories = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     drop(statement);
     let active: std::collections::HashSet<String> = memories

@@ -1,5 +1,9 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
+
+fn progress_from_line(cursor: &mut JournalCursor, line: &str) -> Option<Value> {
+    progress_from_record(cursor, &serde_json::from_str(line).ok()?)
+}
 
 #[test]
 fn progress_from_line_sequence() {

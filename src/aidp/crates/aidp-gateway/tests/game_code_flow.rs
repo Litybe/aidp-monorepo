@@ -3,7 +3,6 @@
 //! `aidp` verbs the actions spawn answered by [`FakeAidp`] against the GitHub mock server.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,21 +12,28 @@ use crate::native_runs::fake_provider::{Behaviour, Call, ScriptedProvider, PROVI
 use aidp_agents::ProvidersConfig;
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, ScriptedProcessRunner, SpawnedChild};
+use aidp_core::{
+    models::process::ProcessSpec,
+    process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild},
+};
 use aidp_flows::{FlowDef, FlowState, FlowStatus, StepStatus};
-use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::executor::Ports;
-use aidp_gateway::flows::lock::SessionLock;
-use aidp_gateway::flows::registry::{AlwaysAllow, ManagerSessions, Registry};
-use aidp_gateway::flows::{FlowEngine, FlowEngineConfig};
-use aidp_gateway::launcher::RunLauncher;
-use aidp_gateway::models::flow_execution_policy::FlowExecutionPolicy;
-use aidp_gateway::models::{LocalLock, TicketFlowRequest};
-use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
-use aidp_gateway::projects::Projects;
-use aidp_gateway::sessions::SessionManager;
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::budget_guard::AlwaysAllow;
+use aidp_gateway_base::models::flow_engine_config::FlowEngineConfig;
+use aidp_gateway_base::models::flow_execution_policy::FlowExecutionPolicy;
+use aidp_gateway_base::models::{local_lock::LocalLock, ticket_flow_request::TicketFlowRequest};
+use aidp_gateway_flows::flows::registry::{ManagerSessions, Registry};
+use aidp_gateway_flows::flows::FlowEngine;
+use aidp_gateway_flows::models::Ports;
+use aidp_gateway_runs::launcher::RunLauncher;
+use aidp_gateway_runs::native_runs::{NativeDeps, NativeRunManager};
+use aidp_gateway_sessions::models::session_lock::SessionLock;
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
 use aidp_integrations::mock::{serve_on, MockHandle};
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_integrations::pr::{build_status, BranchRules, PrStatus};
+use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_testkit::{env_guard::EnvGuard, fake_git::FakeGit, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 
 const DEV_FLOW: &str = include_str!("fixtures/game_flows/game-code.yaml");
@@ -44,12 +50,13 @@ const README_CONTENTS: &str = "game
 /// The pull request the dev lane opened: the test lane has no `pr.json` of its own and reads it live.
 struct DevPr;
 
-impl aidp_gateway::models::PrStatusSource for DevPr {
-    fn status(&self, _key: &str) -> Option<Value> {
-        Some(
-            json!({ "number": PR_NUMBER, "url": format!("https://github.com/{REPO}/pull/{PR_NUMBER}"),
-                     "repo": REPO, "head": { "sha": HEAD_SHA } }),
-        )
+impl aidp_gateway_flows::models::PrStatusSource for DevPr {
+    fn status(&self, _key: &str) -> Option<PrStatus> {
+        let data = json!({ "repository": { "pullRequest": {
+            "number": PR_NUMBER, "url": format!("https://github.com/{REPO}/pull/{PR_NUMBER}"),
+            "headRefOid": HEAD_SHA,
+        } } });
+        build_status(REPO, &data, None, BranchRules::default(), String::new())
     }
 }
 
@@ -82,32 +89,6 @@ struct FakeAidp {
     verbs: Mutex<Vec<String>>,
     /// The `aidp:*` labels the issue showed after each label call.
     snapshots: Mutex<Vec<Vec<String>>>,
-}
-
-struct Finished {
-    stdout: Vec<u8>,
-    code: i32,
-}
-
-impl SpawnedChild for Finished {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(Cursor::new(std::mem::take(&mut self.stdout))))
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        None
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(self.code)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(self.code))
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 impl FakeAidp {
@@ -197,7 +178,7 @@ impl FakeAidp {
             ["gateway", "worktrees", "ensure", key] => {
                 self.verbs.lock().unwrap().push(format!("worktree:{key}"));
                 let repo = aidp_core::vault::repo_segment(&self.project);
-                match aidp_gateway::worktrees::ensure(
+                match aidp_gateway_sessions::worktrees::ensure(
                     self.git.as_ref(),
                     &self.project,
                     &self.vault,
@@ -305,9 +286,10 @@ impl ProcessRunner for FakeAidp {
         } else {
             value.as_str().unwrap_or_default().to_string()
         };
-        Ok(Box::new(Finished {
+        Ok(Box::new(ScriptedChild {
             stdout: stdout.into_bytes(),
-            code,
+            exit_code: code,
+            ..ScriptedChild::default()
         }))
     }
 }
@@ -376,8 +358,8 @@ struct World {
     mock: MockHandle,
     project_id: String,
     vault: PathBuf,
-    shutdown: Arc<aidp_gateway::shutdown::Shutdown>,
-    background: aidp_gateway::flows::recovery::Background,
+    shutdown: Arc<aidp_gateway_base::shutdown::Shutdown>,
+    background: aidp_gateway_flows::flows::recovery::Background,
     _root: TempWorkspace,
     _env: EnvGuard,
 }
@@ -479,8 +461,8 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
         ports,
         FlowEngineConfig::default(),
     );
-    let shutdown = Arc::new(aidp_gateway::shutdown::Shutdown::new());
-    let background = aidp_gateway::flows::recovery::spawn_background(
+    let shutdown = Arc::new(aidp_gateway_base::shutdown::Shutdown::new());
+    let background = aidp_gateway_flows::flows::recovery::spawn_background(
         &engine,
         shutdown.clone(),
         Duration::from_secs(1),
@@ -1175,7 +1157,7 @@ impl World {
     fn pr_worktree(&self, number: u64, branch: &str) -> PathBuf {
         let project = &self.cli.project;
         let repo = aidp_core::vault::repo_segment(project);
-        let path = aidp_gateway::worktrees::pr_worktree_path(&self.vault, &repo, number);
+        let path = aidp_gateway_sessions::worktrees::pr_worktree_path(&self.vault, &repo, number);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let path_text = path.to_str().unwrap();
         self.git

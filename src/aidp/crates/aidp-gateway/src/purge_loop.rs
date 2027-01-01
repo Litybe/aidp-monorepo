@@ -1,8 +1,8 @@
 //! Resident loop purging the detail of old final entities after recovery, in short batches, once a day.
 
-use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::purge_timing::PurgeTiming;
-use crate::shutdown::Shutdown;
+use aidp_gateway_base::models::constants::session_sql::SESSION_PURGE_BATCH;
+use aidp_gateway_base::shutdown::Shutdown;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -31,12 +31,13 @@ pub fn spawn(
     shutdown: Arc<Shutdown>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        let _loop = crate::threads::enter_loop(crate::threads::PURGE_DETAILS);
+        let _loop =
+            aidp_gateway_base::threads::enter_loop(aidp_gateway_base::threads::PURGE_DETAILS);
         if !shutdown.sleep(timing.first_delay) {
             return;
         }
         loop {
-            crate::threads::guarded(crate::threads::PURGE_DETAILS, || {
+            aidp_gateway_base::threads::guarded(aidp_gateway_base::threads::PURGE_DETAILS, || {
                 run_pass(&steps, &timing, &shutdown)
             });
             if !shutdown.sleep(timing.period) {

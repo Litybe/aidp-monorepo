@@ -2,9 +2,20 @@ use aidp_memory::models::chunk_meta::ChunkMeta;
 use aidp_memory::models::glossary::Glossary;
 use aidp_memory::text::match_expression_with;
 use aidp_memory::{
-    Bm25Retriever, Domain, Embedder, HybridRetriever, IndexOptions, IndexRoot, Indexer,
-    MemoryStore, ProjectRef, Result, Retriever, SearchQuery, Source,
+    hybrid::HybridRetriever,
+    indexer::Indexer,
+    models::{
+        enums::{domain::Domain, source::Source},
+        index_options::IndexOptions,
+        index_root::IndexRoot,
+        project_ref::ProjectRef,
+        search_query::SearchQuery,
+    },
+    retriever::{Bm25Retriever, Retriever},
+    store::MemoryStore,
 };
+use aidp_testkit::copy_tree::copy_tree;
+use aidp_testkit::fake_embedder::FakeEmbedder;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -17,42 +28,12 @@ const COYOTE_PATH: &str = "Knowledge/_global/unity/coyote-time.md";
 const OUTLINE_PATH: &str = "Knowledge/_global/pixel-art/outline.md";
 const UNITY_AGENT: &str = "unity-issue-implementer";
 const PIXEL_AGENT: &str = "pixel-artist";
-const MODEL: &str = "fake-model";
-const FAKE_DIM: usize = 4;
-
-struct ConstantEmbedder;
-
-impl Embedder for ConstantEmbedder {
-    fn model_id(&self) -> &str {
-        MODEL
-    }
-
-    fn dim(&self) -> usize {
-        FAKE_DIM
-    }
-
-    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        Ok(texts.iter().map(|_| vec![1.0; FAKE_DIM]).collect())
-    }
-}
 
 struct Setup {
     store: MemoryStore,
     project: ProjectRef,
     vault: tempfile::TempDir,
     _workspace: tempfile::TempDir,
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 fn options(vault: &Path, sources: Vec<Source>) -> IndexOptions {
@@ -114,13 +95,13 @@ fn indexed_paths(store: &MemoryStore, project: &str) -> BTreeSet<String> {
         .unwrap()
 }
 
-fn search(setup: &Setup, text: &str) -> Vec<aidp_memory::Hit> {
+fn search(setup: &Setup, text: &str) -> Vec<aidp_memory::models::hit::Hit> {
     Bm25Retriever::new(&setup.store, None)
         .search(&SearchQuery::new(PROJECT, text))
         .unwrap()
 }
 
-fn paths(hits: &[aidp_memory::Hit]) -> Vec<&str> {
+fn paths(hits: &[aidp_memory::models::hit::Hit]) -> Vec<&str> {
     hits.iter().map(|hit| hit.path.as_str()).collect()
 }
 
@@ -318,7 +299,7 @@ fn global_chunks_are_embedded_and_found_by_the_hybrid_retriever() {
         root: workspace.path().to_path_buf(),
     };
     let store = MemoryStore::open_in_memory().unwrap();
-    let embedder = ConstantEmbedder;
+    let embedder = FakeEmbedder { dim: 4 };
     let report = Indexer::new(&store)
         .with_embedder(&embedder)
         .index(&project, &options(vault.path(), vec![Source::Knowledge]))
@@ -335,7 +316,7 @@ fn global_chunks_are_embedded_and_found_by_the_hybrid_retriever() {
         })
         .unwrap();
     assert!(global_vectors >= 4);
-    let hybrid = HybridRetriever::new(&store, None, Box::new(ConstantEmbedder));
+    let hybrid = HybridRetriever::new(&store, None, Box::new(FakeEmbedder { dim: 4 }));
     let mut query = SearchQuery::new(PROJECT, "coyote");
     query.domains = vec![Domain::Unity];
     let hits = hybrid.search(&query).unwrap();

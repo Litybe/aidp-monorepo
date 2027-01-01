@@ -1,21 +1,24 @@
 //! `GET|PUT /api/settings/providers`, the routing preview and the cooldown reset on a really-started
 //! daemon over a temporary home, and the reload of a running session manager by a `PUT`.
 
-use aidp_gateway::bus::Bus;
+use crate::common::config;
+use crate::common::daemon::reply;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_gateway::models::enums::SessionStatus;
-use aidp_gateway::projects::Projects;
 use aidp_gateway::provider_settings::replace;
-use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
-use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use aidp_gateway_base::bus::Bus;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::{launch::Launch, start_request::StartRequest};
+use aidp_gateway_sessions::projects::Projects;
+use aidp_gateway_sessions::sessions::SessionManager;
+use aidp_testkit::recording_writer::RecordingWriter;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::{env_guard::EnvGuard, fixtures, temp_workspace::TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-use crate::common_scripted::scripted_runner::ScriptedRunner;
 
 const REQUEST_FIRST: &str = include_str!("fixtures/provider_settings/request_first.json");
 const REQUEST_VALID: &str = include_str!("fixtures/provider_settings/request_valid.json");
@@ -68,34 +71,21 @@ impl Daemon {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
-    fn call(&self, result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-        match result {
-            Ok(response) => (
-                response.status(),
-                response.into_json().unwrap_or(Value::Null),
-            ),
-            Err(ureq::Error::Status(code, response)) => {
-                (code, response.into_json().unwrap_or(Value::Null))
-            }
-            Err(error) => panic!("request failed: {error}"),
-        }
-    }
-
     fn get(&self, path: &str) -> (u16, Value) {
-        self.call(ureq::get(&self.url(path)).call())
+        reply(ureq::get(&self.url(path)).call())
     }
 
     fn put(&self, path: &str, body: &str) -> (u16, Value) {
         let body: Value = serde_json::from_str(body).unwrap();
-        self.call(ureq::put(&self.url(path)).send_json(body))
+        reply(ureq::put(&self.url(path)).send_json(body))
     }
 
     fn post(&self, path: &str, body: Value) -> (u16, Value) {
-        self.call(ureq::post(&self.url(path)).send_json(body))
+        reply(ureq::post(&self.url(path)).send_json(body))
     }
 
     fn delete(&self, path: &str) -> (u16, Value) {
-        self.call(ureq::delete(&self.url(path)).call())
+        reply(ureq::delete(&self.url(path)).call())
     }
 
     fn config_path(&self) -> PathBuf {
@@ -147,12 +137,10 @@ fn boot(tag: &str, seed: Seed) -> Daemon {
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir: state.clone(),
-            vault_root: PathBuf::new(),
             hook_token: String::new(),
             ui_token: String::new(),
             read_only: seed.read_only,
-            allowed_origins: Vec::new(),
+            ..config::config(state.clone(), PathBuf::new())
         },
     )
     .unwrap();
@@ -510,7 +498,7 @@ fn a_put_reloads_a_running_session_manager_without_a_restart() {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state));
     let project_id = projects.add(project.to_str().unwrap()).id;
-    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let runner = Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED));
     let manager = SessionManager::load_with_runner(&state, bus.clone(), projects, runner.clone());
 
     let refused = manager.start(start_request(&project_id)).err().unwrap();
@@ -534,7 +522,7 @@ fn a_put_reloads_a_running_session_manager_without_a_restart() {
         );
         std::thread::sleep(POLL);
     }
-    let processes = runner.specs.lock().unwrap();
+    let processes = runner.specs();
     assert_eq!(
         processes[0]
             .envs
@@ -567,7 +555,7 @@ fn a_secret_value_from_a_remote_peer_is_refused_and_nothing_is_written() {
         &state,
         bus.clone(),
         Arc::new(Projects::load(&state)),
-        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+        Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED)),
     );
     let body: Value = serde_json::from_str(REQUEST_FIRST).unwrap();
     let failure = replace(&manager, &bus, &body, false).unwrap_err();
@@ -592,6 +580,18 @@ fn the_view_declares_voice_and_the_setup_route_writes_only_the_temp_home() {
     assert!(daemon.home.join(".claude/keybindings.json").is_file());
     let (_, view) = daemon.get(PROVIDERS_PATH);
     assert_eq!(provider(&view, "claude")["voice"]["setupNeeded"], false);
+}
+
+#[test]
+fn a_voice_setup_over_unreadable_keybindings_answers_the_config_status() {
+    let daemon = plain("provider-settings-voice-broken");
+    fs::create_dir_all(daemon.home.join(".claude")).unwrap();
+    fs::write(daemon.home.join(".claude/keybindings.json"), "[]").unwrap();
+    let (status, reply) = daemon.post(&format!("{PROVIDERS_PATH}/claude/voice-setup"), json!({}));
+    assert_eq!(status, 503);
+    assert_eq!(reply["code"], "config");
+    let message = reply["error"].as_str().unwrap();
+    assert!(message.ends_with("is not a JSON object, left untouched"));
 }
 
 #[test]
@@ -737,19 +737,6 @@ fn removing_the_default_provider_is_refused_and_nothing_changes() {
     assert_eq!(daemon.config_text(), before);
 }
 
-#[derive(Clone, Default)]
-struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogCapture {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_itself() {
     let workspace = TempWorkspace::new("provider-settings-leak");
@@ -766,7 +753,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
         &state,
         bus.clone(),
         Arc::new(Projects::load(&state)),
-        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+        Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED)),
     );
     let secret_body = body_with(
         json!({
@@ -795,7 +782,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
         }),
         Some(LEAK_SENTINEL),
     );
-    let capture = LogCapture::default();
+    let capture = RecordingWriter::default();
     let writer = capture.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
@@ -915,7 +902,7 @@ fn a_remote_peer_cannot_change_what_runs_or_with_which_environment() {
         &state,
         bus.clone(),
         Arc::new(Projects::load(&state)),
-        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+        Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED)),
     );
     let file = home.join(AIDP_DIRECTORY).join(CONFIG_FILE);
     let first: Value = serde_json::from_str(REQUEST_FIRST).unwrap();

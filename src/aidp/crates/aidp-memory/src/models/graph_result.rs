@@ -1,6 +1,6 @@
 use crate::models::code_edge::CodeEdge;
 use crate::models::code_node::CodeNode;
-use crate::models::enums::GraphAction;
+use crate::models::enums::graph_action::GraphAction;
 use serde::{Deserialize, Serialize};
 
 /// Answer of the code graph.

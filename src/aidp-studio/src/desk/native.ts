@@ -98,7 +98,7 @@ export function installApkLinks(): void {
   }
 }
 
-/** Opens a local file with its default application (the shell refuses relative paths, executables and non-files); false outside the Desk. */
+/** Opens a document with its default application, shows any other file type in its folder (relative paths and non-files are refused); false outside the Desk. */
 export async function openLocalFile(path: string): Promise<boolean> {
   const core = tauri()?.core
   if (!core) return false

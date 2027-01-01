@@ -204,6 +204,18 @@ fn memory_chunks_without_a_vector_are_reported() {
     assert!(!lacks_vectors(&store, "p", Source::Memory).unwrap());
 }
 
+#[test]
+fn chunk_projects_and_the_coverage_key_follow_the_chunks() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    assert!(store.read(chunk_projects).unwrap().is_empty());
+    let (_, empty) = store.read(coverage_generation).unwrap();
+    assert_eq!(empty, 0);
+    insert_chunk(&store, "doc");
+    assert_eq!(store.read(chunk_projects).unwrap(), vec!["p".to_string()]);
+    let (_, newest) = store.read(coverage_generation).unwrap();
+    assert_eq!(newest, 1);
+}
+
 struct InsertsBehindCursor<'a>(&'a MemoryStore, std::sync::atomic::AtomicBool);
 
 impl Embedder for InsertsBehindCursor<'_> {

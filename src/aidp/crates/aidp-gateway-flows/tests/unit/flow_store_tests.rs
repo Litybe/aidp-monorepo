@@ -1,7 +1,7 @@
 use super::*;
 use crate::flows::import::import_vault;
 use aidp_flows::{FlowDef, Step, StepKind};
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::temp_workspace::TempWorkspace;
 use serde_json::json;
 
 const REPO: &str = "game";
@@ -44,7 +44,7 @@ fn state_runtime_and_journal_round_trip_through_the_database() {
     );
     assert_eq!(store.load_state(REPO, KEY).unwrap().key, KEY);
     assert_eq!(store.load_runtime(REPO, KEY), runtime);
-    assert_eq!(store.read_journal(REPO, KEY).len(), 1);
+    assert_eq!(store.read_journal(REPO, KEY).unwrap().len(), 1);
     assert_eq!(store.index_get(KEY).unwrap().repo, REPO);
     assert!(!root.child("vault").exists());
     assert!(!root.child("state").join("flows").exists());
@@ -102,6 +102,30 @@ fn the_active_index_skips_ended_flows() {
 }
 
 #[test]
+fn the_flows_of_one_ticket_are_found_by_key_or_by_ticket_snapshot() {
+    let root = TempWorkspace::new("flow-store-naming");
+    let store = store(&root);
+    let mut other_run = state("run-7", FlowStatus::Running);
+    other_run.ticket = json!({ "key": KEY });
+    let mut ended = state("run-8", FlowStatus::Done);
+    ended.ticket = json!({ "key": KEY });
+    for (flow, at) in [
+        (state(KEY, FlowStatus::Running), NOW),
+        (other_run, LATER),
+        (ended, LATER),
+        (state(OTHER_KEY, FlowStatus::Running), NOW),
+    ] {
+        store.save_state(REPO, &flow, at).unwrap();
+    }
+    let keys: Vec<String> = store
+        .index_active_naming(KEY)
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect();
+    assert_eq!(keys, ["run-7", KEY]);
+}
+
+#[test]
 fn reports_are_numbered_by_the_counter_without_listing_the_folder() {
     let root = TempWorkspace::new("flow-store-reports");
     let store = store(&root);
@@ -135,7 +159,7 @@ fn the_legacy_files_are_imported_once_and_left_untouched() {
     let before = std::fs::read(&state_file).unwrap();
     let store = store(&root);
     assert_eq!(store.load_state(REPO, KEY).unwrap().key, KEY);
-    assert_eq!(store.read_journal(REPO, KEY).len(), 2);
+    assert_eq!(store.read_journal(REPO, KEY).unwrap().len(), 2);
     assert!(store
         .write_report(REPO, KEY, "x")
         .unwrap()
@@ -167,7 +191,7 @@ fn legacy_flows(root: &TempWorkspace, keys: &[&str]) {
     }
 }
 
-fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
+fn run_sql(database: &aidp_state::db::StateDb, sql: &'static str) {
     database
         .write(|transaction| Ok(transaction.execute_batch(sql)?))
         .unwrap();
@@ -177,7 +201,7 @@ fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
 fn a_resumed_flow_import_reports_every_flow_it_brought_in() {
     let root = TempWorkspace::new("flow-import-resume");
     legacy_flows(&root, &["GH-1", "GH-2", "GH-3", "GH-4", "GH-5"]);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     let vault = root.child("vault");
     let state_dir = root.child("state");
     let interrupted =
@@ -195,7 +219,7 @@ fn a_resumed_flow_import_reports_every_flow_it_brought_in() {
 fn a_flow_row_that_cannot_be_written_is_counted_and_skipped_and_the_batch_commits() {
     let root = TempWorkspace::new("flow-import-bad-row");
     legacy_flows(&root, &["GH-1", "GH-2", "GH-3"]);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     run_sql(
         &database,
         "CREATE TRIGGER refuse BEFORE INSERT ON flows WHEN new.key = 'GH-2' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
@@ -215,7 +239,7 @@ fn a_flow_row_that_cannot_be_written_is_counted_and_skipped_and_the_batch_commit
 fn a_flow_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
     let root = TempWorkspace::new("flow-import-give-up");
     legacy_flows(&root, &["GH-1"]);
-    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let database = aidp_state::db::StateDb::open_in_memory().unwrap();
     run_sql(
         &database,
         "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key LIKE 'flows_imported:%' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
@@ -356,7 +380,7 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
     let root = TempWorkspace::new("flow-store-old-shape");
     let saved = defined_state(KEY, "delivery", 3);
     let old_text = serde_json::to_string(&saved).unwrap();
-    let path = aidp_state::db_path(&root.child("state"));
+    let path = aidp_state::paths::db_path(&root.child("state"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -376,7 +400,7 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
     let store = store(&root);
 
     assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
-    assert_eq!(store.read_journal(REPO, KEY).len(), 1);
+    assert_eq!(store.read_journal(REPO, KEY).unwrap().len(), 1);
     assert_eq!(store.index_get(KEY).unwrap().flow, "delivery");
     let exported = store.export(REPO, KEY).unwrap();
     assert!(exported.state.contains("step-2") && exported.state.contains("A ticket"));
@@ -399,7 +423,7 @@ const BEFORE_SESSION_COLD: usize = 11;
 fn a_corrupt_row_does_not_block_the_cold_migrations_and_only_fails_its_own_load() {
     let root = TempWorkspace::new("flow-store-corrupt-row");
     let saved = defined_state(KEY, "delivery", 3);
-    let path = aidp_state::db_path(&root.child("state"));
+    let path = aidp_state::paths::db_path(&root.child("state"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -480,16 +504,16 @@ fn only_old_final_flows_lose_their_definition_journal_and_reports() {
         assert_eq!(loaded.def.id, "delivery");
         assert!(loaded.def.steps.is_empty());
         assert_eq!(loaded.ticket["summary"], "A ticket");
-        assert!(store.read_journal(REPO, key).is_empty());
+        assert!(store.read_journal(REPO, key).unwrap().is_empty());
         assert!(!store.flow_dir(REPO, key).join(REPORTS_DIR).exists());
-        assert!(store.detail_purged(key));
+        assert!(store.detail_purged(key).unwrap());
         assert_eq!(store.index_get(key).unwrap().status, store_status(key));
     }
     for key in ["OLD-FAILED", "NEW-DONE"] {
         assert_eq!(store.load_state(REPO, key).unwrap().def.steps.len(), 3);
-        assert_eq!(store.read_journal(REPO, key).len(), 1);
+        assert_eq!(store.read_journal(REPO, key).unwrap().len(), 1);
         assert!(store.flow_dir(REPO, key).join(REPORTS_DIR).exists());
-        assert!(!store.detail_purged(key));
+        assert!(!store.detail_purged(key).unwrap());
     }
     assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
 }
@@ -515,8 +539,8 @@ fn a_flow_without_a_known_time_or_without_a_state_is_never_purged() {
     store.index_get(KEY).unwrap();
 
     assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
-    assert!(!store.detail_purged(KEY));
-    assert!(!store.detail_purged(OTHER_KEY));
+    assert!(!store.detail_purged(KEY).unwrap());
+    assert!(!store.detail_purged(OTHER_KEY).unwrap());
     assert!(!store.index_get(KEY).unwrap().updated_at.is_empty());
 }
 
@@ -557,7 +581,7 @@ fn a_purged_flow_resaved_by_the_daemon_stays_purged_and_a_new_run_brings_its_def
     let mut marked = store.load_state(REPO, KEY).unwrap();
     marked.effects_applied.insert("released".to_string());
     store.save_state(REPO, &marked, RECENT).unwrap();
-    assert!(store.detail_purged(KEY));
+    assert!(store.detail_purged(KEY).unwrap());
     assert_eq!(stored_cold_def(&store, KEY), None);
     assert_eq!(
         store.load_state(REPO, KEY).unwrap().ticket["summary"],
@@ -566,7 +590,7 @@ fn a_purged_flow_resaved_by_the_daemon_stays_purged_and_a_new_run_brings_its_def
 
     let rerun = defined_state(KEY, "delivery", 5);
     store.save_state(REPO, &rerun, RECENT).unwrap();
-    assert!(!store.detail_purged(KEY));
+    assert!(!store.detail_purged(KEY).unwrap());
     assert_eq!(store.load_state(REPO, KEY).unwrap(), rerun);
 }
 
@@ -591,4 +615,18 @@ fn the_active_and_purge_reads_use_their_partial_indexes() {
         })
         .unwrap();
     assert!(active.contains("flows_active"), "{active}");
+}
+
+#[test]
+fn an_unreadable_database_is_an_error_not_an_empty_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    std::fs::write(&state_dir, "not a directory").unwrap();
+    let store = FlowStore::new(dir.path().to_path_buf(), state_dir);
+    assert!(store.read_index_entry(KEY).is_err());
+    assert!(store.read_journal(REPO, KEY).is_err());
+    assert!(store.detail_purged(KEY).is_err());
+    let unreadable = anyhow::Error::from(store.read_state(KEY).unwrap_err());
+    let answer = aidp_gateway_base::models::api_error::ApiError::from(&unreadable);
+    assert_eq!(answer.status.status(), 500);
 }

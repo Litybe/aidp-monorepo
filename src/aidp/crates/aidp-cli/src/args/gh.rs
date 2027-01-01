@@ -1,5 +1,6 @@
 //! The `aidp gh` subcommand tree: GitHub verbs, run through the `gh` CLI.
 
+use crate::args::common::{DaemonUrl, RepoArg};
 use crate::models::enums::code_review_arg::CodeReviewArg;
 use crate::models::gh_args::{BOTS, DIFF_SIDE, REVIEW_EVENT};
 use aidp_core::models::enums::diff_side::DiffSide;
@@ -38,9 +39,8 @@ pub enum Op {
     PrReady {
         /// Pull request number.
         pr: u64,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Convert the PR back to a draft.
         #[arg(long)]
         undo: bool,
@@ -51,9 +51,8 @@ pub enum Op {
         /// Workflow file name, e.g. `unity-tests.yml`.
         #[arg(long)]
         workflow: String,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Branch, tag or ref to run on; `main` when omitted.
         #[arg(long = "ref")]
         git_ref: Option<String>,
@@ -77,9 +76,8 @@ pub enum Op {
     PrUpdateBranch {
         /// Pull request number.
         pr: u64,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
     },
     /// Squash-merge a PR whose merge gate is open, pinned to a head sha.
     PrMerge {
@@ -88,9 +86,8 @@ pub enum Op {
         /// Head commit sha the merge is pinned to; a moved branch is refused.
         #[arg(long)]
         expected_head_sha: String,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Keep the head branch after the merge.
         #[arg(long)]
         keep_branch: bool,
@@ -146,9 +143,8 @@ pub enum Op {
         /// Effort level of the session.
         #[arg(long)]
         effort: Option<String>,
-        /// Override the daemon's base URL.
-        #[arg(long)]
-        url: Option<String>,
+        #[command(flatten)]
+        url: DaemonUrl,
     },
     /// Resolve review threads; exits 6 when any thread failed.
     /// Emits one {id, ok, error?} per thread.
@@ -175,17 +171,15 @@ pub enum Op {
     PrResolve {
         /// Pull request number or URL; defaults to the current branch PR.
         pr: Option<String>,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
     },
     /// Every check run on a PR, bucketed. Emits {conclusion, failing[], pending[], all[]}.
     PrChecks {
         /// Pull request number or URL; defaults to the current branch PR.
         pr: Option<String>,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Wait until no check is pending or one has failed.
         #[arg(long)]
         watch: bool,
@@ -201,9 +195,8 @@ pub enum Op {
     PrTests {
         /// Pull request number.
         pr: u64,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Issue whose criterion scenarios are listed; repeatable.
         #[arg(long = "issue")]
         issues: Vec<u64>,
@@ -216,9 +209,8 @@ pub enum Op {
     PrStatus {
         /// Pull request number; defaults to the current branch PR.
         pr: Option<u64>,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
     },
     /// What the approvals policy of the default branch (`.aidp/approvals.yml`, else the legacy
     /// `.claude/approvals.yml`) decides on a PR. Emits {found, path, head_sha, error, mode, check,
@@ -227,9 +219,8 @@ pub enum Op {
     PrPolicy {
         /// Pull request number.
         pr: u64,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Answer of the review of this PR, read by the `code_review_check` of the policy's `ai_reviewer` (default `claude/code_review`); no result when omitted.
         #[arg(long, value_enum)]
         code_review: Option<CodeReviewArg>,
@@ -261,9 +252,8 @@ pub enum Op {
     PrReviewThreads {
         /// Pull request number or URL; defaults to the current branch PR.
         pr: Option<String>,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
         /// Include threads already marked resolved.
         #[arg(long)]
         all: bool,
@@ -273,9 +263,8 @@ pub enum Op {
     PrComments {
         /// Pull request number.
         pr: u64,
-        /// Repository as `owner/name`; defaults to the current repository.
-        #[arg(long)]
-        repo: Option<String>,
+        #[command(flatten)]
+        repo: RepoArg,
     },
     /// Everything a PR page shows: status, reviews, commits, threads and comments.
     PrDetail {
@@ -308,17 +297,8 @@ pub enum Op {
         path: String,
     },
     /// Post a conversation comment on a PR. Emits {id, url}.
+    #[command(alias = "pr-comment")]
     CommentCreate {
-        /// Repository as `owner/name`.
-        repo: String,
-        /// Pull request number.
-        number: u64,
-        /// File holding the comment body; `-` reads standard input.
-        #[arg(long)]
-        body_file: String,
-    },
-    /// Post a conversation comment on a PR. Emits {id, url}.
-    PrComment {
         /// Repository as `owner/name`.
         repo: String,
         /// Pull request number.

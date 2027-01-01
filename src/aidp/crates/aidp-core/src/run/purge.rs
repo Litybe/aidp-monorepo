@@ -7,7 +7,7 @@ use crate::models::constants::run_sql::{
     STAGE_JOURNAL_STRIDE, TRANSITION_KIND_RUN, TRANSITION_KIND_STAGE,
 };
 use crate::models::purged_run::PurgedRun;
-use aidp_state::StateDb;
+use aidp_state::db::StateDb;
 use rusqlite::params;
 use serde_json::Value;
 

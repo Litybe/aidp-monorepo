@@ -1,4 +1,5 @@
 use super::*;
+use crate::starts_daemon;
 use aidp_core::TypedExit;
 
 const HELP: &str = "--help";

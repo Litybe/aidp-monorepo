@@ -1,13 +1,18 @@
 //! The `sessions` table of the state database: where session records live once written.
 
-use crate::models::constants::session_sql::*;
-use crate::models::enums::queue_reason::QueueReason;
-use crate::models::enums::{SessionEvent, SessionStatus};
-use crate::models::SessionQuery;
-use crate::queue::QueuedLaunch;
-use crate::sessions::{workspace_key_of, SessionRecord};
-use crate::store::read_json;
-use aidp_state::{import_state, StateDb};
+use crate::models::enums::session_db_error::SessionDbError;
+use crate::models::enums::session_event::SessionEvent;
+use crate::sessions::workspace_key_of;
+use aidp_gateway_base::models::constants::session_sql::*;
+use aidp_gateway_base::models::enums::queue_reason::QueueReason;
+use aidp_gateway_base::models::enums::session_status::SessionStatus;
+use aidp_gateway_base::models::queued_launch::QueuedLaunch;
+use aidp_gateway_base::models::session_query::SessionQuery;
+use aidp_gateway_base::models::session_record::SessionRecord;
+use aidp_gateway_base::store::read_json;
+use aidp_state::meta::{meta_get, meta_set};
+use aidp_state::models::constants::sql_functions::SQL_UNICODE_LOWER;
+use aidp_state::{db::StateDb, import_state};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
 use std::collections::VecDeque;
@@ -120,6 +125,27 @@ fn journal(
     Ok(())
 }
 
+fn insert_queue_row(
+    transaction: &Transaction,
+    id: &str,
+    queued: &QueuedLaunch,
+) -> anyhow::Result<()> {
+    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    transaction.execute(
+        INSERT_SESSION_QUEUE,
+        params![
+            id,
+            queued.priority,
+            queued_at_ms,
+            queued.workspace_key,
+            queued.reason.map(QueueReason::code),
+            serde_json::to_string(&queued.request)?
+        ],
+    )?;
+    Ok(())
+}
+
 /// [`save_transition`] of a session that moved to `queued`, with its replay row in the same write.
 pub fn save_requeued(
     database: &StateDb,
@@ -128,26 +154,13 @@ pub fn save_requeued(
     event: SessionEvent,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
-        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         if is_final(previous) {
             transaction.execute(REOPEN_SESSION, [&record.id])?;
         }
         write_row(transaction, UPSERT_SESSION, record)?;
         journal(transaction, record, previous, event)?;
-        transaction.execute(
-            INSERT_SESSION_QUEUE,
-            params![
-                record.id,
-                queued.priority,
-                queued_at_ms,
-                queued.workspace_key,
-                queued.reason.map(QueueReason::code),
-                serde_json::to_string(&queued.request)?
-            ],
-        )?;
-        Ok(())
+        insert_queue_row(transaction, &record.id, queued)
     })
 }
 
@@ -174,6 +187,7 @@ pub fn launch_request(database: &StateDb, id: &str) -> Option<serde_json::Value>
                 .optional()?
                 .flatten())
         })
+        .map_err(|error| tracing::warn!(session_id = id, %error, "launch request not read"))
         .ok()??;
     serde_json::from_str(&text).ok()
 }
@@ -184,22 +198,9 @@ pub fn save_queued(
     record: &SessionRecord,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
-        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
-        transaction.execute(
-            INSERT_SESSION_QUEUE,
-            params![
-                record.id,
-                queued.priority,
-                queued_at_ms,
-                queued.workspace_key,
-                queued.reason.map(QueueReason::code),
-                serde_json::to_string(&queued.request)?
-            ],
-        )?;
-        Ok(())
+        insert_queue_row(transaction, &record.id, queued)
     })
 }
 
@@ -212,7 +213,7 @@ pub fn set_queue_priority(database: &StateDb, id: &str, priority: i32) -> anyhow
 }
 
 /// Every launch waiting in the queue, rebuilt from its session row and replay row.
-pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
+pub fn queued_launches(database: &StateDb) -> Result<Vec<QueuedLaunch>, SessionDbError> {
     let rows = database
         .read(|connection| {
             let mut statement = connection.prepare_cached(SELECT_SESSION_QUEUE)?;
@@ -230,8 +231,9 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
-        .unwrap_or_default();
-    rows.into_iter()
+        .map_err(SessionDbError::Read)?;
+    let launches = rows
+        .into_iter()
         .filter_map(
             |(data, priority, queued_at_ms, workspace_key, reason, request)| {
                 let record = decode(data, StoredCold::default())?;
@@ -243,8 +245,9 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                         tracing::warn!(session_id = %record.id, %error, "queued request unreadable")
                     })
                     .ok()?;
-                let queued_at = chrono::DateTime::from_timestamp_millis(queued_at_ms)?
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let queued_at = aidp_util::time::iso_millis(
+                    chrono::DateTime::from_timestamp_millis(queued_at_ms)?,
+                );
                 Some(QueuedLaunch {
                     id: record.id,
                     project_id: record.project_id,
@@ -262,7 +265,8 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                 })
             },
         )
-        .collect()
+        .collect();
+    Ok(launches)
 }
 
 /// Deletes the replay rows no session row backs; returns how many went.
@@ -279,7 +283,7 @@ pub fn delete_queue_row(database: &StateDb, id: &str) -> anyhow::Result<()> {
 }
 
 /// The ids of the sessions that have a replay row, usable or not.
-pub fn queue_row_ids(database: &StateDb) -> Vec<String> {
+pub fn queue_row_ids(database: &StateDb) -> Result<Vec<String>, SessionDbError> {
     database
         .read(|connection| {
             let mut statement = connection.prepare_cached(SELECT_QUEUE_ROW_IDS)?;
@@ -288,7 +292,7 @@ pub fn queue_row_ids(database: &StateDb) -> Vec<String> {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ids)
         })
-        .unwrap_or_default()
+        .map_err(SessionDbError::Read)
 }
 
 /// The journaled `(from, event tag, to)` rows of session `id`, oldest first; the first `from` is unknown.
@@ -306,6 +310,7 @@ pub fn transitions_of(
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
+        .map_err(|error| tracing::warn!(session_id = id, %error, "transitions not read"))
         .unwrap_or_default();
     let mut from = None;
     let mut journal = Vec::new();
@@ -350,12 +355,13 @@ pub fn get(database: &StateDb, id: &str) -> Option<SessionRecord> {
                 })
                 .optional()?)
         })
+        .map_err(|error| tracing::warn!(session_id = id, %error, "session not read"))
         .ok()
         .flatten()
         .and_then(|(data, cold)| decode(data, cold))
 }
 
-pub fn exists(database: &StateDb, id: &str) -> bool {
+pub fn exists(database: &StateDb, id: &str) -> Result<bool, SessionDbError> {
     database
         .read(|connection| {
             Ok(connection
@@ -363,7 +369,7 @@ pub fn exists(database: &StateDb, id: &str) -> bool {
                 .optional()?
                 .is_some())
         })
-        .unwrap_or(false)
+        .map_err(SessionDbError::Read)
 }
 
 pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
@@ -401,6 +407,22 @@ pub fn count(database: &StateDb) -> usize {
             |connection| Ok(connection.query_row(COUNT_SESSIONS, [], |row| row.get::<_, i64>(0))?),
         )
         .map(|total| usize::try_from(total).unwrap_or(0))
+        .map_err(|error| tracing::warn!(%error, "sessions not counted"))
+        .unwrap_or(0)
+}
+
+/// How many stored sessions are in `status`, without reading their records.
+pub fn count_status(database: &StateDb, status: SessionStatus) -> usize {
+    database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM sessions WHERE status = ?1",
+                [status.as_str()],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .map_err(|error| tracing::warn!(%error, "sessions not counted"))
+        .map(|total| usize::try_from(total).unwrap_or(0))
         .unwrap_or(0)
 }
 
@@ -431,7 +453,11 @@ pub fn orphaned_ids(database: &StateDb) -> anyhow::Result<Vec<String>> {
 }
 
 /// True when another unarchived session uses the workspace `key`.
-pub fn workspace_in_use(database: &StateDb, key: &str, except_id: &str) -> bool {
+pub fn workspace_in_use(
+    database: &StateDb,
+    key: &str,
+    except_id: &str,
+) -> Result<bool, SessionDbError> {
     database
         .read(|connection| {
             Ok(connection
@@ -439,7 +465,7 @@ pub fn workspace_in_use(database: &StateDb, key: &str, except_id: &str) -> bool 
                 .optional()?
                 .is_some())
         })
-        .unwrap_or(false)
+        .map_err(SessionDbError::Read)
 }
 
 #[derive(Default)]
@@ -478,8 +504,9 @@ fn build_filter(query: &SessionQuery) -> Filter {
         if !text.is_empty() {
             filter.values.push(text.into());
             let slot = filter.values.len();
+            let lower = SQL_UNICODE_LOWER;
             filter.clauses.push(format!(
-                "(instr(lower(COALESCE(title, '')), ?{slot}) > 0 OR instr(lower(COALESCE(template_id, '')), ?{slot}) > 0 OR instr(lower(COALESCE(target, '')), ?{slot}) > 0 OR instr(lower(project_name), ?{slot}) > 0)"
+                "(instr({lower}(COALESCE(title, '')), ?{slot}) > 0 OR instr({lower}(COALESCE(template_id, '')), ?{slot}) > 0 OR instr({lower}(COALESCE(target, '')), ?{slot}) > 0 OR instr({lower}(project_name), ?{slot}) > 0)"
             ));
         }
     }
@@ -610,7 +637,7 @@ impl Iterator for SessionPages {
     type Item = SessionRecord;
 
     fn next(&mut self) -> Option<SessionRecord> {
-        if self.buffer.is_empty() && !self.exhausted && self.remaining > 0 {
+        while self.buffer.is_empty() && !self.exhausted && self.remaining > 0 {
             self.fill();
         }
         let record = self.buffer.pop_front()?;
@@ -637,16 +664,8 @@ pub fn import_directory_in_batches(
     batch_size: usize,
     stop_after: Option<usize>,
 ) -> anyhow::Result<Option<usize>> {
-    let imported = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_SESSIONS_IMPORTED],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .is_some())
-    })?;
+    let imported =
+        database.read(|connection| Ok(meta_get(connection, META_SESSIONS_IMPORTED)?.is_some()))?;
     if imported || !dir.is_dir() {
         return Ok(None);
     }
@@ -698,13 +717,7 @@ fn import_pass(
     paths.sort();
     let mut unreadable: Vec<String> = Vec::new();
     let mut total: usize = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_SESSIONS_PROGRESS],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
+        Ok(meta_get(connection, META_SESSIONS_PROGRESS)?
             .and_then(|text| text.parse().ok())
             .unwrap_or(0))
     })?;
@@ -738,24 +751,24 @@ fn import_pass(
                     }
                 }
             }
-            transaction.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-                [
-                    META_SESSIONS_PROGRESS.to_string(),
-                    (total + inserted).to_string(),
-                ],
+            meta_set(
+                transaction,
+                META_SESSIONS_PROGRESS,
+                &(total + inserted).to_string(),
             )?;
             Ok(inserted)
         })?;
     }
     database.write(|transaction| {
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [META_SESSIONS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
+        meta_set(
+            transaction,
+            META_SESSIONS_IMPORTED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
         )?;
-        transaction.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [META_SESSIONS_REPORT, &serde_json::to_string(&unreadable)?],
+        meta_set(
+            transaction,
+            META_SESSIONS_REPORT,
+            &serde_json::to_string(&unreadable)?,
         )?;
         transaction.execute("DELETE FROM meta WHERE key = ?1", [META_SESSIONS_PROGRESS])?;
         Ok(())
@@ -765,14 +778,6 @@ fn import_pass(
 
 /// The legacy session files the import could not read; `None` when it never ran.
 pub fn import_unreadable(database: &StateDb) -> anyhow::Result<Option<Vec<String>>> {
-    let text = database.read(|connection| {
-        Ok(connection
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [META_SESSIONS_REPORT],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?)
-    })?;
+    let text = database.read(|connection| Ok(meta_get(connection, META_SESSIONS_REPORT)?))?;
     Ok(text.map(|text| serde_json::from_str(&text).unwrap_or_default()))
 }

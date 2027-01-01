@@ -44,3 +44,21 @@ fn every_studio_pref_key_is_accepted() {
         assert!(stored.contains_key(key), "{key} dropped");
     }
 }
+
+#[test]
+fn an_unreadable_preference_is_left_out_and_warned_with_its_key() {
+    let database = StateDb::open_in_memory().unwrap();
+    database
+        .write(|transaction| {
+            Ok(transaction.execute(
+                "INSERT INTO ui_prefs (key, value) VALUES ('sidebarWidth', '{')",
+                [],
+            )?)
+        })
+        .unwrap();
+
+    let logs = crate::captured_logs::logs_of(|| assert!(all(&database).unwrap().is_empty()));
+
+    assert!(logs.contains("unreadable preference ignored"));
+    assert!(logs.contains("sidebarWidth"));
+}

@@ -2,21 +2,21 @@
 //! the Pixellab credit reserve for the `art` route (T4) and the night window for heavy runs (T6).
 //! A held candidate stays queued and shows in the plan with the reason; a manual start is never held.
 
-use crate::pixellab_usage::latest_balance;
+use crate::models::constants::catalog::YAML_EXTENSION;
 use aidp_core::models::enums::ModelTier;
+use aidp_gateway_sessions::run_costs::RunCosts;
 use aidp_tickets::budget::RateSnapshot;
 use aidp_tickets::config::{BudgetConfig, DispatcherConfig};
 use aidp_tickets::model::Ticket;
-use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::models::enums::budget_route::BudgetRoute;
 use aidp_tickets::night_mode::heavy_decision;
 use aidp_tickets::ticket_route::route_of_ticket;
 use aidp_util::names::TEMPLATES_DIR;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-const TEMPLATE_FIELD: &str = "template";
+pub(crate) const TEMPLATE_FIELD: &str = "template";
 
-const TEMPLATE_EXTENSION: &str = "yaml";
 const PIXELLAB_HELD: &str = "pixellab";
 
 /// Everything the gates read.
@@ -47,12 +47,12 @@ fn template_is_heavy(inputs: &GateInputs<'_>, template: &str, route: Option<Budg
     }
     let path = skill_root
         .join(TEMPLATES_DIR)
-        .join(format!("{template}.{TEMPLATE_EXTENSION}"));
+        .join(format!("{template}.{YAML_EXTENSION}"));
     let Ok(pipeline) = aidp_core::pipeline::load(&path) else {
         return false;
     };
     let policy = aidp_core::model_policy::load_policy(
-        &aidp_tickets::config::config_file(inputs.vault).unwrap_or_default(),
+        &aidp_tickets::state_access::config_file(inputs.vault).unwrap_or_default(),
     );
     let overrides: BTreeMap<String, ModelTier> =
         aidp_core::model_policy::overrides_for(&policy, route.map(BudgetRoute::as_str));
@@ -67,7 +67,11 @@ pub fn held_candidates(candidates: &[Ticket], inputs: &GateInputs<'_>) -> Vec<(S
         return Vec::new();
     }
     let balance = (reserve > 0.0)
-        .then(|| latest_balance(inputs.vault).and_then(|snapshot| snapshot.amount))
+        .then(|| {
+            RunCosts::open(Some(inputs.vault))
+                .latest_balance()
+                .and_then(|snapshot| snapshot.amount)
+        })
         .flatten();
     let resets_at = inputs
         .snapshot
@@ -75,11 +79,12 @@ pub fn held_candidates(candidates: &[Ticket], inputs: &GateInputs<'_>) -> Vec<(S
         .map(|window| window.resets_at_s);
     let mut heavy_cache: HashMap<(String, Option<BudgetRoute>), bool> = HashMap::new();
     let mut held = Vec::new();
+    let label_prefix = aidp_tickets::config::load(inputs.vault).github.label_prefix;
     for ticket in candidates
         .iter()
         .filter(|ticket| ticket.autopilot.manual_priority != Some(true))
     {
-        let route = route_of_ticket(ticket);
+        let route = route_of_ticket(ticket, &label_prefix);
         if route == Some(BudgetRoute::Art) {
             if let Some(reason) = pixellab_hold(reserve, balance) {
                 held.push((ticket.key.clone(), reason));

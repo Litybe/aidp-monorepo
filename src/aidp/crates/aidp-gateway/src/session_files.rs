@@ -2,6 +2,7 @@
 
 use crate::models::constants::session_files::*;
 use aidp_api_types::SessionFileList;
+use aidp_util::paths::to_forward_slashes;
 use std::path::{Path, PathBuf};
 
 /// Lists relative file paths under `root`, bounded by depth, visited entries and `limit`.
@@ -42,7 +43,7 @@ pub fn list_workspace_files(root: &Path, query: Option<&str>, limit: usize) -> S
                 }
             } else if ft.is_file() {
                 if let Ok(rel) = path.strip_prefix(root) {
-                    all.push(rel.to_string_lossy().replace('\\', "/"));
+                    all.push(to_forward_slashes(&rel.to_string_lossy()));
                 }
             }
         }

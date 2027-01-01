@@ -12,10 +12,9 @@ workspace = true
 [dependencies]
 aidp-util = { path = "../aidp-util" }
 aidp-agents = { path = "../aidp-agents" }
+aidp-api-types = { path = "../aidp-api-types" }
 aidp-core = { path = "../aidp-core" }
+serde.workspace = true
+serde_json.workspace = true
 tracing = { workspace = true }
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
-
-[dev-dependencies]
-aidp-testkit.workspace = true
-tempfile.workspace = true

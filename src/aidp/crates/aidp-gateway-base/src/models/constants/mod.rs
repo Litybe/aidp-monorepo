@@ -1,7 +1,7 @@
 //! The named constants more than one layer of the gateway shares, one file per concept.
 
 pub mod agent_jobs;
-pub mod aidp;
+pub mod bus_events;
 pub mod doctor;
 pub mod engine;
 pub mod flow_actions;
@@ -13,8 +13,11 @@ pub mod flow_sql;
 pub mod general_settings;
 pub mod git_lock;
 pub mod hermes_home;
+pub mod http_api;
 pub mod http_status;
+pub mod inbox_urgency;
 pub mod launch_policy;
+pub mod local_view;
 pub mod mcp_configuration;
 pub mod model_service;
 pub mod pr_fix;
@@ -33,3 +36,4 @@ pub mod static_ui;
 pub mod swr_cache;
 pub mod ticket_flow;
 pub mod ticket_force;
+pub mod uploads;

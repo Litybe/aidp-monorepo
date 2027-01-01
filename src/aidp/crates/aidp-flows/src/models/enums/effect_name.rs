@@ -1,31 +1,16 @@
 use serde::{Deserialize, Serialize};
 
-/// Name of an effect, as it appears in the effect id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EffectName {
-    RunAction,
-    StartPipeline,
-    CancelSession,
-    CreateInbox,
-    ResolveInbox,
-    StartWait,
-    Journal,
-    Emit,
-}
-
-impl EffectName {
-    /// The wire name used in effect ids.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            EffectName::RunAction => "run_action",
-            EffectName::StartPipeline => "start_pipeline",
-            EffectName::CancelSession => "cancel_session",
-            EffectName::CreateInbox => "create_inbox",
-            EffectName::ResolveInbox => "resolve_inbox",
-            EffectName::StartWait => "start_wait",
-            EffectName::Journal => "journal",
-            EffectName::Emit => "emit",
-        }
+aidp_util::string_enum! {
+    /// Name of an effect, as it appears in the effect id.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum EffectName {
+        RunAction = "run_action",
+        StartPipeline = "start_pipeline",
+        CancelSession = "cancel_session",
+        CreateInbox = "create_inbox",
+        ResolveInbox = "resolve_inbox",
+        StartWait = "start_wait",
+        Journal = "journal",
+        Emit = "emit",
     }
 }

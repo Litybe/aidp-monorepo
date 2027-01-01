@@ -13,6 +13,15 @@ fn another_program_and_any_spawn_are_refused_and_recorded() {
 }
 
 #[test]
+#[should_panic(expected = "fake git cannot")]
+fn a_tree_that_cannot_be_written_fails_the_test() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("not-a-directory");
+    std::fs::write(&file, "").unwrap();
+    FakeGit::new().seed(&file, None, "main", &[("a.txt", "a")]);
+}
+
+#[test]
 fn log_lists_the_files_of_each_commit_with_name_only() {
     let workspace = tempfile::tempdir().unwrap();
     let fake = FakeGit::new();
@@ -23,7 +32,7 @@ fn log_lists_the_files_of_each_commit_with_name_only() {
 
 #[test]
 fn a_clone_switches_to_a_remote_branch_and_hides_a_skip_worktree_file() {
-    let workspace = crate::TempWorkspace::new("fake-git-clone");
+    let workspace = crate::temp_workspace::TempWorkspace::new("fake-git-clone");
     let (source, clone) = (workspace.child("source"), workspace.child("clone"));
     let fake = FakeGit::new();
     fake.seed(&source, None, "main", &[("a.txt", "a")]);
@@ -85,8 +94,14 @@ fn a_binary_diff_of_a_worktree_applies_to_another_and_ls_files_names_the_untrack
     assert!(fake.unsupported().is_empty(), "{:?}", fake.unsupported());
 }
 
-fn seeded(tag: &str) -> (crate::TempWorkspace, std::path::PathBuf, FakeGit) {
-    let root = crate::TempWorkspace::new(tag);
+fn seeded(
+    tag: &str,
+) -> (
+    crate::temp_workspace::TempWorkspace,
+    std::path::PathBuf,
+    FakeGit,
+) {
+    let root = crate::temp_workspace::TempWorkspace::new(tag);
     let workspace = root.child("work");
     std::fs::create_dir_all(&workspace).unwrap();
     let fake = FakeGit::new();
@@ -135,7 +150,7 @@ fn branch_force_moves_a_free_branch_and_refuses_a_checked_out_one() {
 fn changed_keeps_the_first_character_of_an_unstaged_path() {
     let (_root, workspace, fake) = seeded("fake-git-changed");
     std::fs::write(workspace.join("dir/a.txt"), "local").unwrap();
-    assert_eq!(fake.changed(&workspace, "HEAD"), ["dir/a.txt"]);
+    assert_eq!(fake.changed(&workspace, "HEAD").unwrap(), ["dir/a.txt"]);
 }
 
 #[test]

@@ -2,8 +2,10 @@
 //! `POST /api/runs/start` refusals, and the inputs `GET /api/catalog/templates` serves.
 //! Nothing here launches a session: every start is refused or stopped before one exists.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use crate::common::config;
+use crate::common::daemon::reply;
+use aidp_gateway::http::{serve_on, ServeHandle};
+use aidp_testkit::{env_guard::EnvGuard, temp_workspace::TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};
@@ -32,14 +34,6 @@ const SERVICE: &str = "game";
 
 fn url(port: u16, path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
-}
-
-fn reply(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-    match result {
-        Ok(resp) => (resp.status(), resp.into_json().unwrap_or(Value::Null)),
-        Err(ureq::Error::Status(code, resp)) => (code, resp.into_json().unwrap_or(Value::Null)),
-        Err(error) => panic!("request failed: {error}"),
-    }
 }
 
 fn get(port: u16, path: &str) -> (u16, Value) {
@@ -94,14 +88,7 @@ fn boot(env: &Env, projects: Vec<Value>) -> (ServeHandle, u16) {
     .unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: env.vault.path().to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, env.vault.path().to_path_buf());
     (serve_on(listener, config).unwrap(), port)
 }
 
@@ -182,6 +169,10 @@ fn a_known_flow_override_replaces_the_routed_flow_and_a_template_alone_clears_it
     // Paused without force: refused with 423 after the overrides were persisted on the note.
     let (status, body) = post(port, &start_path(), json!({ "flow": "game-code" }));
     assert_eq!(status, 423, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("resumes"),
+        "{body}"
+    );
     assert_eq!(stored(env.vault.path()).flow.as_deref(), Some("game-code"));
 
     let (status, _) = post(port, &start_path(), json!({ "template": "manual-demo" }));
@@ -189,6 +180,18 @@ fn a_known_flow_override_replaces_the_routed_flow_and_a_template_alone_clears_it
     let ticket = stored(env.vault.path());
     assert_eq!(ticket.flow, None, "a template alone means pipeline only");
     assert_eq!(ticket.template.as_deref(), Some("manual-demo"));
+    handle.stop();
+}
+
+#[test]
+fn a_ticket_that_cannot_be_read_is_not_reported_as_missing() {
+    let env = env("gw-ticket-unsafe-key");
+    let (handle, port) = boot(&env, vec![]);
+
+    let (missing, body) = get(port, "/api/tickets/LOC-99");
+    assert_eq!(missing, 404, "{body}");
+    let (refused, body) = get(port, "/api/tickets/_hidden");
+    assert_eq!(refused, 400, "{body}");
     handle.stop();
 }
 

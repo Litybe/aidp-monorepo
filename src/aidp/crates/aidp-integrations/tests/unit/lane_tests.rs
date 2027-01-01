@@ -172,6 +172,6 @@ fn seen_mark_is_unseen_once_the_head_moves() {
 }
 
 #[test]
-fn mark_key_joins_repo_and_number() {
-    assert_eq!(mark_key("acme/svc", 7), "acme/svc#7");
+fn pr_key_joins_repo_and_number() {
+    assert_eq!(pr_key("acme/svc", 7), "acme/svc#7");
 }
