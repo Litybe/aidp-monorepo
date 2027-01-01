@@ -1,3 +1,4 @@
+use aidp_core::models::enums::run_error::RunError;
 use aidp_core::run::*;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -328,8 +329,8 @@ fn an_unreadable_legacy_run_state_is_counted_by_the_import_and_does_not_load() {
     let error = load_in(None, &dir, run_id).expect_err("an unreadable run state must not load");
     assert!(
         error
-            .downcast_ref::<aidp_core::Error>()
-            .is_some_and(|inner| matches!(inner, aidp_core::Error::NotFound(_))),
+            .downcast_ref::<RunError>()
+            .is_some_and(|inner| matches!(inner, RunError::NotFound(_))),
         "{error:#}"
     );
     let database = database_for(None, &dir).unwrap();

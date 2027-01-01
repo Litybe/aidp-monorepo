@@ -220,7 +220,7 @@ fn ledger_row<'a>(
     run_state: &'a aidp_core::run::RunState,
     agent: &'a aidp_core::tokens::AgentUsage,
     repo: &'a str,
-    prices: &aidp_core::cost::PriceTable,
+    prices: &'a aidp_core::cost::PriceTable,
 ) -> LedgerRow<'a> {
     let stage_state = run_state
         .stages
@@ -257,7 +257,7 @@ fn ledger_row<'a>(
         loop_iters,
         model_pinned: agent.model.as_deref(),
         model_used: agent.model.as_deref(),
-        pricing_version: aidp_core::cost::pricing_version(),
+        pricing_version: prices.loaded_version(),
         repo,
         run_id: &run_state.run_id,
         schema_valid: true,
@@ -279,8 +279,8 @@ fn append_ledger_rows(
     dest: &Path,
     repo: &str,
     diagnostics: &mut Vec<String>,
-) -> anyhow::Result<u64> {
-    use std::io::Write;
+    written: &mut u64,
+) -> anyhow::Result<()> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -299,13 +299,23 @@ fn append_ledger_rows(
         .create(true)
         .append(true)
         .open(dest)?;
-    let mut lines_written: u64 = 0;
-    for agent in &agents {
-        let row = ledger_row(run_state, agent, repo, &prices);
+    let rows = agents
+        .iter()
+        .map(|agent| ledger_row(run_state, agent, repo, &prices));
+    write_rows(&mut file, rows, written)
+}
+
+/// Writes one JSON line per row; `written` counts the lines written, also when a later one fails.
+fn write_rows<R: serde::Serialize>(
+    file: &mut impl std::io::Write,
+    rows: impl Iterator<Item = R>,
+    written: &mut u64,
+) -> anyhow::Result<()> {
+    for row in rows {
         writeln!(file, "{}", serde_json::to_string(&row)?)?;
-        lines_written += 1;
+        *written += 1;
     }
-    Ok(lines_written)
+    Ok(())
 }
 
 fn ledger(ctx: &Ctx, run: &str, out: Option<PathBuf>) -> anyhow::Result<CommandOutput> {
@@ -321,12 +331,17 @@ fn ledger(ctx: &Ctx, run: &str, out: Option<PathBuf>) -> anyhow::Result<CommandO
     let mut diagnostics = Vec::new();
     let mut lines_written: u64 = 0;
     let mut write_error: Option<String> = None;
-    match append_ledger_rows(ctx, &run_state, &workspace, &dest, &repo, &mut diagnostics) {
-        Ok(written) => lines_written = written,
-        Err(e) => {
-            write_error = Some(e.to_string());
-            diagnostics.push(format!("aidp cost ledger: write failed (swallowed): {e}"));
-        }
+    if let Err(e) = append_ledger_rows(
+        ctx,
+        &run_state,
+        &workspace,
+        &dest,
+        &repo,
+        &mut diagnostics,
+        &mut lines_written,
+    ) {
+        write_error = Some(e.to_string());
+        diagnostics.push(format!("aidp cost ledger: write failed (swallowed): {e}"));
     }
     let summary = LedgerSummary {
         ledger_path: dest.display().to_string(),
@@ -384,11 +399,12 @@ fn counterfactual(ctx: &Ctx, run: &str, baseline: &str) -> anyhow::Result<Comman
     } else {
         vec![baseline.to_string()]
     };
-    if let Some(reason) = aidp_core::cost::load_error() {
+    let prices = aidp_core::cost::PriceTable::from_env_or_embedded();
+    if let Some(reason) = prices.load_error() {
         anyhow::bail!("{REPRICE_PRICING_UNAVAILABLE}: {reason}");
     }
     let reprice_at = |tier: &str| -> f64 {
-        let price = aidp_core::cost::price(tier);
+        let price = prices.price(tier);
         by_model.values().map(|u| reprice_usage(u, &price)).sum()
     };
 
@@ -443,16 +459,17 @@ struct AnomalyPoint {
 
 /// The total cost of every run of `repo` that recorded one, oldest first, from the state database.
 /// Run ids sort lexicographically because they start with a timestamp.
-fn cost_points(vault_root: &Path, repo: &str, template: &Option<String>) -> Vec<AnomalyPoint> {
-    let Ok((database, _)) = aidp_state::resolve_for_vault(vault_root) else {
-        return Vec::new();
-    };
+fn cost_points(
+    vault_root: &Path,
+    repo: &str,
+    template: &Option<String>,
+) -> anyhow::Result<Vec<AnomalyPoint>> {
+    let (database, _) = aidp_state::resolve_for_vault(vault_root)?;
     let filter = RunFilter {
         repo: Some(repo.to_string()),
         ..RunFilter::default()
     };
-    let mut points: Vec<AnomalyPoint> = aidp_core::run::list_summaries(&database, &filter)
-        .unwrap_or_default()
+    let mut points: Vec<AnomalyPoint> = aidp_core::run::list_summaries(&database, &filter)?
         .into_iter()
         .filter(|run| template.as_ref().is_none_or(|t| &run.pipeline_id == t))
         .filter_map(|run| {
@@ -463,7 +480,7 @@ fn cost_points(vault_root: &Path, repo: &str, template: &Option<String>) -> Vec<
         })
         .collect();
     points.sort_by(|a, b| a.run_id.cmp(&b.run_id));
-    points
+    Ok(points)
 }
 
 fn anomaly(
@@ -479,7 +496,7 @@ fn anomaly(
             serde_json::json!({ "status": AnomalyStatus::InsufficientData, "n": 0, "reason": NO_VAULT_REASON }),
         ));
     };
-    let mut points = cost_points(&vault.root, repo, &template);
+    let mut points = cost_points(&vault.root, repo, &template)?;
     if let Some(n) = last {
         if points.len() > n {
             points = points.split_off(points.len() - n);

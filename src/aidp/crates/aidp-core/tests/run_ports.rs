@@ -2,6 +2,7 @@ use aidp_core::clock::FixedClock;
 use aidp_core::cost::PriceTable;
 use aidp_core::git::RecordingGit;
 use aidp_core::id::FixedIdGen;
+use aidp_core::models::enums::run_error::RunError;
 use aidp_core::run::{init_with, reconcile_with, RunPorts, RunState};
 use aidp_core::usage_reader::NoUsage;
 use aidp_testkit::FakeGit;
@@ -219,8 +220,8 @@ fn a_second_init_with_the_same_run_id_is_refused_and_keeps_the_first_run() {
     .err()
     .unwrap();
     assert!(matches!(
-        refusal.downcast_ref::<aidp_core::Error>(),
-        Some(aidp_core::Error::Conflict(_))
+        refusal.downcast_ref::<RunError>(),
+        Some(RunError::Conflict(_))
     ));
     let kept = aidp_core::run::load_in(None, &workspace, FIXED_RUN_ID).unwrap();
     assert_eq!(kept.started_at, "2026-01-01T00:00:00.000Z");

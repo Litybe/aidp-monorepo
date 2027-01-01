@@ -9,6 +9,7 @@ pub use crate::models::Runtime;
 pub use crate::models::{InboxItem, IndexEntry, JournalLine, WaitRecord};
 use aidp_flows::{FlowDef, FlowState, FlowStatus, StepStatus};
 use aidp_state::StateDb;
+use aidp_util::carried_error::CarriedError;
 use aidp_util::first_free::first_free;
 use aidp_util::sync::lock;
 use rusqlite::{params, OptionalExtension, Row};
@@ -203,10 +204,10 @@ impl FlowStore {
     }
 
     /// The state of run `key`; `None` only when it has none, an unreadable row being an error.
-    pub fn read_state(&self, key: &str) -> Result<Option<FlowState>, FlowStoreError> {
+    pub fn read_state(&self, key: &str) -> Result<Option<FlowState>, CarriedError> {
         self.stored_state(key)
             .and_then(|value| Ok(value.map(serde_json::from_value).transpose()?))
-            .map_err(|cause| FlowStoreError::new(key, &cause))
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
     /// [`Self::read_state`] for displays: an unreadable state is logged and shown as absent.
@@ -280,7 +281,7 @@ impl FlowStore {
         }
     }
 
-    pub fn read_journal(&self, _repo: &str, key: &str) -> Result<Vec<JournalLine>, FlowStoreError> {
+    pub fn read_journal(&self, _repo: &str, key: &str) -> Result<Vec<JournalLine>, CarriedError> {
         self.database()
             .and_then(|database| {
                 database.read(|connection| {
@@ -298,18 +299,18 @@ impl FlowStore {
                     Ok(lines)
                 })
             })
-            .map_err(|cause| FlowStoreError::new(key, &cause))
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
     /// The runtime of run `key`, empty when it has none. Read it this way before writing it back:
     /// an unreadable row is an error.
-    pub fn read_runtime(&self, _repo: &str, key: &str) -> Result<Runtime, FlowStoreError> {
+    pub fn read_runtime(&self, _repo: &str, key: &str) -> Result<Runtime, CarriedError> {
         self.query_text(SELECT_RUNTIME, key)
             .and_then(|text| match text {
                 Some(text) => Ok(serde_json::from_str(&text)?),
                 None => Ok(Runtime::default()),
             })
-            .map_err(|cause| FlowStoreError::new(key, &cause))
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
     /// [`Self::read_runtime`] for displays: an unreadable runtime is logged and shown as empty.
@@ -359,7 +360,7 @@ impl FlowStore {
     }
 
     /// True once the detail of the final flow `key` was purged: it has no definition or journal left.
-    pub fn detail_purged(&self, key: &str) -> Result<bool, FlowStoreError> {
+    pub fn detail_purged(&self, key: &str) -> Result<bool, CarriedError> {
         self.database()
             .and_then(|database| {
                 database.read(|connection| {
@@ -369,7 +370,7 @@ impl FlowStore {
                         .unwrap_or(false))
                 })
             })
-            .map_err(|cause| FlowStoreError::new(key, &cause))
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
     /// Stores a test report as `reports/<n>.md`, numbered by the counter of the flow row.
@@ -419,8 +420,25 @@ impl FlowStore {
         self.entries(SELECT_ACTIVE_FLOWS)
     }
 
+    /// The active flows that may serve ticket `ticket`, most recently updated first.
+    pub fn index_active_naming(&self, ticket: &str) -> Vec<IndexEntry> {
+        let Ok(database) = self.database() else {
+            return Vec::new();
+        };
+        database
+            .read(|connection| {
+                let mut statement = connection.prepare_cached(SELECT_ACTIVE_FLOWS_NAMING)?;
+                let rows = statement
+                    .query_map([ticket], flow_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .map_err(|error| tracing::warn!(%error, "flow index not read"))
+            .unwrap_or_default()
+    }
+
     /// The index row of run `key`; an unreadable row is an error.
-    pub fn read_index_entry(&self, key: &str) -> Result<Option<IndexEntry>, FlowStoreError> {
+    pub fn read_index_entry(&self, key: &str) -> Result<Option<IndexEntry>, CarriedError> {
         self.database()
             .and_then(|database| {
                 database.read(|connection| {
@@ -429,7 +447,7 @@ impl FlowStore {
                         .optional()?)
                 })
             })
-            .map_err(|cause| FlowStoreError::new(key, &cause))
+            .map_err(|cause| FlowStoreError::carried(key, &cause))
     }
 
     /// [`Self::read_index_entry`] for displays: an unreadable row is logged and shown as unknown.

@@ -81,7 +81,9 @@ impl SessionManager {
             return false;
         }
         let key = workspace_key_of(record);
-        !crate::session_db::workspace_in_use(&self.database, &key, &record.id)
+        crate::session_db::workspace_in_use(&self.database, &key, &record.id)
+            .map_err(|error| tracing::warn!(session_id = %record.id, %error, "scratch kept"))
+            .is_ok_and(|used| !used)
     }
 
     /// Removes the session worktree (scratch or managed `.aidp/worktrees/*`) when clean and pushed.

@@ -5,7 +5,8 @@ use crate::models::constants::doctor::{
 };
 use crate::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use crate::models::{DoctorActionOutcome, DoctorCandidate, DoctorIncident};
-use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
+use crate::store::{document_error_of, load_list, save_document, UnreadableDocument};
+use aidp_gateway_base::models::enums::store_error::StoreError;
 use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -92,7 +93,7 @@ impl IncidentStore {
             investigation_failures: 0,
         };
         incidents.push(incident.clone());
-        self.persist(&incidents);
+        self.persist_or_warn(&incidents);
         Some(incident)
     }
 
@@ -110,7 +111,7 @@ impl IncidentStore {
         change(incident);
         incident.updated_at = at.to_string();
         let changed = incident.clone();
-        self.persist(&incidents);
+        self.persist_or_warn(&incidents);
         Some(changed)
     }
 
@@ -157,7 +158,7 @@ impl IncidentStore {
             .filter(|done| {
                 done.action == DoctorAction::NudgeBudget
                     && done.ok
-                    && done.detail.contains(BUDGET_RAISED_NOTE)
+                    && (done.budget_raised || done.detail.contains(BUDGET_RAISED_NOTE))
             })
             .filter_map(|done| aidp_util::time::millis_of(&done.at))
             .filter(|at| now_ms - at < ATTEMPT_WINDOW_MS)
@@ -215,15 +216,21 @@ impl IncidentStore {
     }
 
     /// Records the next action of incident `id` before it runs, under its own idempotency key
-    /// (`<id>:action:<n>`); `None` when the incident used its actions so an attempt never runs twice, even across a restart.
-    pub fn claim_action(&self, id: &str, action: DoctorAction, at: &str) -> Option<String> {
+    /// (`<id>:action:<n>`), so an attempt never runs twice, even across a restart. `Ok(None)` when
+    /// the incident used its actions; `Err` when the claim was not saved: the action must not run.
+    pub fn claim_action(
+        &self,
+        id: &str,
+        action: DoctorAction,
+        at: &str,
+    ) -> Result<Option<String>, StoreError> {
         let mut incidents = lock(&self.incidents);
-        let incident = incidents
-            .iter_mut()
-            .find(|incident| incident.candidate.id == id)?;
-        if incident.actions.len() >= MAX_ACTIONS_PER_INCIDENT {
-            return None;
-        }
+        let mut next = incidents.clone();
+        let Some(incident) = next.iter_mut().find(|incident| {
+            incident.candidate.id == id && incident.actions.len() < MAX_ACTIONS_PER_INCIDENT
+        }) else {
+            return Ok(None);
+        };
         let key = action_key(id, incident.actions.len() + 1);
         let outcome = DoctorActionOutcome {
             action,
@@ -231,15 +238,25 @@ impl IncidentStore {
             ok: false,
             detail: String::new(),
             at: at.to_string(),
+            budget_raised: false,
         };
         incident.actions.push(outcome.clone());
         incident.outcome = Some(outcome);
-        self.persist(&incidents);
-        Some(key)
+        self.persist(&next)?;
+        *incidents = next;
+        Ok(Some(key))
     }
 
     /// Writes the result of the attempt `key` of incident `id`.
-    pub fn finish_action(&self, id: &str, key: &str, ok: bool, detail: &str, at: &str) {
+    pub fn finish_action(
+        &self,
+        id: &str,
+        key: &str,
+        ok: bool,
+        detail: &str,
+        budget_raised: bool,
+        at: &str,
+    ) {
         self.update(id, at, |incident| {
             let mut done = None;
             if let Some(outcome) = incident
@@ -249,6 +266,7 @@ impl IncidentStore {
             {
                 outcome.ok = ok;
                 outcome.detail = detail.to_string();
+                outcome.budget_raised = budget_raised;
                 outcome.at = at.to_string();
                 done = Some(outcome.clone());
             }
@@ -258,11 +276,13 @@ impl IncidentStore {
         });
     }
 
-    fn persist(&self, incidents: &[DoctorIncident]) {
-        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
-            return;
-        }
-        if let Err(error) = write_json(&self.file, &incidents) {
+    fn persist(&self, incidents: &[DoctorIncident]) -> Result<(), StoreError> {
+        save_document(&self.file, self.load_error.as_deref(), incidents)
+    }
+
+    /// For the changes that stay in memory when the file cannot be saved.
+    fn persist_or_warn(&self, incidents: &[DoctorIncident]) {
+        if let Err(error) = self.persist(incidents) {
             tracing::warn!(%error, "doctor incidents not saved");
         }
     }

@@ -20,7 +20,7 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
     }
     let segments = crate::path_segments::split(crate::path_segments::route_path(path));
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-    let [FLOWS_SEGMENT, key, CI_TESTS_SEGMENT] = segments.as_slice() else {
+    let [FLOWS_SEGMENT, key, "ci-tests"] = segments.as_slice() else {
         return None;
     };
     let engine = app.flows.as_ref()?;
@@ -38,7 +38,7 @@ pub fn handle(app: &App, method: &Method, path: &str) -> Option<(u16, Value)> {
     Some((STATUS_OK, serde_json::to_value(report).unwrap_or_default()))
 }
 
-/// Emits [`CI_TESTS_CHANGED_EVENT`] for each run whose progress files grew.
+/// Emits `ci.tests_changed` for each run whose progress files grew.
 pub fn spawn_watcher(bus: Arc<Bus>) {
     let Some(root) = default_root() else {
         return;
@@ -63,7 +63,7 @@ pub fn spawn_watcher(bus: Arc<Bus>) {
                         branch: info.branch,
                     };
                     if let Ok(payload) = serde_json::to_value(event) {
-                        bus.emit(CI_TESTS_CHANGED_EVENT, payload);
+                        bus.emit("ci.tests_changed", payload);
                     }
                 }
                 known = sizes;

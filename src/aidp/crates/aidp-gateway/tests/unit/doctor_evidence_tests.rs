@@ -91,3 +91,34 @@ fn the_bundle_copies_the_flow_files_and_indexes_them() {
         .iter()
         .any(|file| file.as_str().unwrap().ends_with(BUG_HISTORY_FILE)));
 }
+
+#[test]
+fn a_file_the_bundle_cannot_write_is_named_in_the_index() {
+    let root = TempWorkspace::new("doctor-bundle-missing");
+    let bundle = root.child("bundle");
+    let blocked = bundle.join(EVIDENCE_DIR).join("flow-state.json");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let candidate = candidate();
+    let files = write_bundle(
+        &bundle,
+        &EvidenceSource {
+            candidate: &candidate,
+            flow: Some(FlowExport {
+                state: "{}".to_string(),
+                runtime: "{}".to_string(),
+                journal: "{}\n".to_string(),
+            }),
+            run: None,
+            state_dir: root.path(),
+            pr_status: None,
+            unity_status: None,
+            convergence: Vec::new(),
+        },
+    )
+    .unwrap();
+    let blocked = blocked.to_string_lossy().to_string();
+    assert!(!files.contains(&blocked));
+    let index = bundle.join(EVIDENCE_DIR).join(EVIDENCE_INDEX_FILE);
+    let index: Value = serde_json::from_str(&std::fs::read_to_string(index).unwrap()).unwrap();
+    assert_eq!(index["missing"], json!([blocked]));
+}

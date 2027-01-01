@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::enums::dirty_reason::DirtyReason;
 use std::io;
 use std::process::{ExitStatus, Output};
 use std::sync::Mutex;
@@ -582,7 +583,13 @@ fn release_scratch_skips_merged_lookup_on_local_changes() {
         &merged_oid,
     )
     .unwrap_err();
-    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(matches!(
+        error,
+        RemoveError::Dirty {
+            reason: DirtyReason::LocalChanges,
+            ..
+        }
+    ));
     assert_eq!(*calls.lock().unwrap(), 0);
 }
 
@@ -631,7 +638,13 @@ fn release_branch_worktree_refuses_when_merged_oid_differs_from_head() {
         &merged_oid,
     )
     .unwrap_err();
-    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(matches!(
+        error,
+        RemoveError::Dirty {
+            reason: DirtyReason::UnpushedCommits | DirtyReason::CommitsAhead,
+            ..
+        }
+    ));
     assert_eq!(*looked_up.lock().unwrap(), vec![FEATURE_BRANCH.to_string()]);
     assert_eq!(runner.count("worktree remove"), 0);
 }
@@ -675,4 +688,46 @@ fn an_ensure_failure_keeps_its_status_on_the_api() {
         assert_eq!(api.status, expected);
         assert_eq!(api.message, message);
     }
+}
+
+#[test]
+fn release_pr_worktree_refuses_when_git_cannot_list_the_worktrees() {
+    let runner = FakeRunner::default().rule("worktree list", 128, "boom");
+    let error = release_pr_worktree(
+        &runner,
+        &nowhere(),
+        &nowhere(),
+        "repo",
+        &[FEATURE_BRANCH.to_string()],
+        &|_| None,
+    )
+    .unwrap_err();
+    assert!(error.contains("boom"), "{error}");
+}
+
+#[test]
+fn release_pr_worktree_keeps_a_worktree_whose_status_cannot_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = default_root(home.path());
+    let vault = PathBuf::from("/v");
+    let path = pr_worktree_path(&vault, "repo", 7);
+    let listing = format!(
+        "worktree {}\nHEAD aaa\nbranch refs/heads/{FEATURE_BRANCH}\n",
+        path.display()
+    );
+    let runner = FakeRunner::default()
+        .rule("worktree list", 0, &listing)
+        .rule("status --porcelain", 128, "boom")
+        .rule("rev-list --count", 0, "0");
+    let error = release_pr_worktree(
+        &runner,
+        &nowhere(),
+        &vault,
+        "repo",
+        &[FEATURE_BRANCH.to_string()],
+        &|_| None,
+    )
+    .unwrap_err();
+    assert!(error.contains("boom"), "{error}");
+    assert_eq!(runner.count("checkout --detach"), 0);
 }

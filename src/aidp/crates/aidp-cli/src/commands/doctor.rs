@@ -113,13 +113,16 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> anyhow::Result<CommandOutput> {
             layout.settings_file.as_deref().unwrap_or_default(),
         ));
     }
-    checks.push(pipeline_discover_check(ctx, &workspace));
+    let roots = ctx.pipeline_roots(&workspace);
+    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
+    let discovered = aidp_core::pipeline::discover(&refs);
+    checks.push(pipeline_discover_check(&discovered));
     if let Some(sp) = &settings_path {
         checks.push(guard_hooks_check(sp));
     }
     checks.extend(vault_checks(&workspace));
     checks.push(external_binaries_check());
-    checks.push(check_agent_toolsets(ctx, &workspace));
+    checks.push(check_agent_toolsets(ctx, &discovered));
     checks.push(providers_check(ctx));
     checks.extend(git_longpaths_check(ctx));
 
@@ -255,14 +258,11 @@ fn hook_checks(settings: &Path, settings_relative: &str) -> Vec<DoctorCheck> {
     ]
 }
 
-fn pipeline_discover_check(ctx: &Ctx, workspace: &Path) -> DoctorCheck {
-    let roots = ctx.pipeline_roots(workspace);
-    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
-    let discovered = aidp_core::pipeline::discover(&refs);
+fn pipeline_discover_check(discovered: &anyhow::Result<Vec<(String, PathBuf)>>) -> DoctorCheck {
     DoctorCheck::new(
         DoctorCheckName::PipelineDiscover,
         discovered.is_ok(),
-        match &discovered {
+        match discovered {
             Ok(pipelines) => format!("{} pipeline(s) discoverable", pipelines.len()),
             Err(e) => format!("discovery failed: {e}"),
         },
@@ -293,8 +293,8 @@ fn guard_hooks_check(settings: &Path) -> DoctorCheck {
 /// No vault is a supported setup; only a configured but missing vault is flagged.
 fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     let mut checks = Vec::new();
-    let vs = collect_vault_status(workspace, None);
-    let detail = match (&vs.root, &vs.source) {
+    let (vs, read) = collect_vault_status(workspace, None);
+    let mut detail = match (&vs.root, &vs.source) {
         (Some(root), Some(src)) => format!(
             "{root} (via {src}) — {} repo(s), {} run(s); this repo maps to Pipelines/{}{}",
             vs.repos,
@@ -324,9 +324,12 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     } else {
         None
     };
+    if let Err(error) = &read {
+        detail = format!("{detail}; run database unreadable: {error:#}");
+    }
     checks.push(DoctorCheck::new(
         DoctorCheckName::Vault,
-        !vs.configured || vs.exists,
+        (!vs.configured || vs.exists) && read.is_ok(),
         detail,
         fix,
     ));
@@ -704,12 +707,13 @@ fn check_knowledge_hygiene(knowledge_dir: Option<&Path>) -> Option<DoctorCheck> 
 
 /// Checks every `agentType` a `strict` pipeline could emit has a registry file with a `tools:` line.
 /// `ok: false` is informational; `workflow emit` enforces.
-fn check_agent_toolsets(ctx: &Ctx, workspace: &Path) -> DoctorCheck {
-    let roots = ctx.pipeline_roots(workspace);
-    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
+fn check_agent_toolsets(
+    ctx: &Ctx,
+    discovered: &anyhow::Result<Vec<(String, PathBuf)>>,
+) -> DoctorCheck {
     let registry = agents_dir(ctx);
-    match aidp_core::pipeline::discover(&refs) {
-        Ok(found) if !found.is_empty() => agent_toolsets_for(&found, registry),
+    match discovered {
+        Ok(found) if !found.is_empty() => agent_toolsets_for(found, registry),
         Ok(_) => DoctorCheck::new(
             DoctorCheckName::AgentToolsets,
             true,

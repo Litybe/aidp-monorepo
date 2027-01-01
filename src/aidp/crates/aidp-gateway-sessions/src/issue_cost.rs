@@ -242,6 +242,7 @@ pub fn issue_cost_report(vault: Option<&Path>, key: &str, records: &[SessionReco
                     ..RunFilter::default()
                 },
             )
+            .map_err(|error| tracing::warn!(key, %error, "runs not read, cost left without them"))
             .ok()
         })
         .unwrap_or_default();

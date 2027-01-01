@@ -179,8 +179,8 @@ fn creating_a_second_store_for_the_same_run_id_is_refused() {
     .err()
     .unwrap();
     assert!(matches!(
-        refusal.downcast_ref::<aidp_core::Error>(),
-        Some(aidp_core::Error::Conflict(_))
+        refusal.downcast_ref::<RunError>(),
+        Some(RunError::Conflict(_))
     ));
     assert_eq!(cli_loads_the_run(&database).feature, None);
     assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Running));
@@ -260,6 +260,10 @@ fn a_refused_move_changes_nothing_and_journals_nothing() {
     store.settle(PLAN, &accepted_reply(), None, 1).unwrap();
     let again = store.settle(PLAN, &accepted_reply(), None, 1).unwrap_err();
     assert!(again.to_string().contains("native_stage_event_illegal"));
+    assert!(matches!(
+        again.downcast_ref::<aidp_core::DomainError>(),
+        Some(aidp_core::DomainError::Conflict(_))
+    ));
     assert_eq!(store.status(), RunStatus::Cancelled);
     assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Done));
     assert_eq!(

@@ -5,7 +5,6 @@ pub const MAX_CONSOLE_LIMIT: usize = 500;
 pub const EDITOR_LOG_TAIL_BYTES: u64 = 262_144;
 pub const MAX_STACK_LINES: usize = 24;
 pub const QUERY_LEVEL: &str = "level";
-pub const QUERY_LIMIT: &str = "limit";
 pub const EDITOR_LOG_FILE: &str = "Editor.log";
 pub const COMPILE_ERROR_MARKER: &str = ": error CS";
 pub const COMPILE_WARNING_MARKER: &str = ": warning CS";

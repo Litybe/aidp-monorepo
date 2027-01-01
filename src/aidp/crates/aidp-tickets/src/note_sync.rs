@@ -17,6 +17,7 @@ use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::StateDb;
 use aidp_util::hash::sha256_hex;
 use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
+use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -184,13 +185,20 @@ pub fn unimported_files(todo: &Path) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// The stored report of the legacy import; one that does not decode is an error, not an empty one.
+pub fn stored_report(database: &StateDb) -> anyhow::Result<Option<ImportReport>> {
+    database
+        .read(|connection| meta_get(connection, META_IMPORT_REPORT).map_err(Into::into))?
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .context("the stored ticket import report cannot be read")
+}
+
 /// How many notes the stored import report could not read, for diagnostics.
 pub fn unreadable_count(database: &StateDb) -> usize {
-    database
-        .read(|connection| meta_get(connection, META_IMPORT_REPORT).map_err(Into::into))
+    stored_report(database)
         .ok()
         .flatten()
-        .and_then(|text| serde_json::from_str::<ImportReport>(&text).ok())
         .map_or(0, |report| report.failures.len())
 }
 

@@ -175,6 +175,11 @@ export function DeskTerminal({ id, active = true, onSendToChat }: { id: number; 
           Ajouter au chat
         </Button>
       ) : null}
+      {frame?.lost ? (
+        <span role="alert" className="pointer-events-none absolute bottom-1 right-2 rounded-sm bg-black/80 px-1.5 text-xs text-[#f87171]">
+          Saisie non transmise : {frame.lost}
+        </span>
+      ) : null}
       {frame?.dead ? (
         <span className={`pointer-events-none absolute right-2 ${onSendToChat ? 'top-7' : 'top-1'} rounded bg-black/60 px-1.5 text-xs text-[#c4c4c8]`}>
           terminé{frame.exit !== null ? ` (${frame.exit})` : ''}

@@ -20,6 +20,15 @@ pub fn parse_body<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
     serde_json::from_value(body).map_err(invalid_body)
 }
 
+/// As [`parse_body`] for an optional object: `null` is the default, any other non-object a 400.
+pub fn parse_body_or_default<T: DeserializeOwned + Default>(body: Value) -> Result<T, ApiError> {
+    match body {
+        Value::Null => Ok(T::default()),
+        Value::Object(_) => parse_body(body),
+        _ => Err(invalid_body("expected a JSON object")),
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/request_body_tests.rs"]
 mod tests;

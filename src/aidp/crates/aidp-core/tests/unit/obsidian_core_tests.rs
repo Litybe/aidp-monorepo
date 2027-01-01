@@ -78,7 +78,9 @@ fn features_index_splits_active_from_superseded_with_a_replacement_link() {
     )
     .unwrap();
 
-    write_knowledge_features_note(&vault_root, &knowledge_dir, "repo", &SystemClock).unwrap();
+    let features = crate::knowledge::list(&knowledge_dir);
+    write_knowledge_features_note(&vault_root, &knowledge_dir, "repo", &features, &SystemClock)
+        .unwrap();
 
     let note = std::fs::read_to_string(vault::index_note(&features_dir)).unwrap();
     assert!(note.contains("## Features actives"));
@@ -107,4 +109,18 @@ fn write_if_changed_reports_a_path_it_cannot_write() {
     let error = write_if_changed(&blocked_note, "content").unwrap_err();
 
     assert!(error.contains("note.md"), "unexpected error: {error}");
+}
+
+#[test]
+fn the_index_reuses_the_count_the_caller_already_read() {
+    let workspace = aidp_testkit::TempWorkspace::new("obsidian-index");
+    let vault_root = workspace.child("vault");
+    let project = vault_root.join(vault::KNOWLEDGE_DIR).join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+
+    write_knowledge_index(&vault_root, &[(project, 7)], &SystemClock).unwrap();
+
+    let root = vault_root.join(vault::KNOWLEDGE_DIR);
+    let note = std::fs::read_to_string(vault::index_note(&root)).unwrap();
+    assert!(note.contains("| 7 | 0 |"), "unexpected index: {note}");
 }

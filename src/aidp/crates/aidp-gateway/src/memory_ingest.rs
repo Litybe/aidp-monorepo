@@ -61,8 +61,6 @@ use std::time::Instant;
 pub use crate::models::constants::flow_actions::EVENT_FLOW_MERGED;
 /// A proposal reached the store (ingestion of a run, or `POST /api/memory`).
 pub const EVENT_MEMORY_PROPOSED: &str = "memory.proposed";
-/// A memory changed status or content.
-pub const EVENT_MEMORY_CHANGED: &str = "memory.changed";
 /// A re-index finished (or failed).
 pub const EVENT_RAG_REINDEXED: &str = "rag.reindexed";
 /// Knowledge notes were written, merged, inboxed, rewritten or superseded from a run.
@@ -376,7 +374,7 @@ impl MemoryHub {
 
     pub fn emit_changed(&self, memory: &Memory, action: &str) {
         self.bus.emit(
-            EVENT_MEMORY_CHANGED,
+            "memory.changed",
             json!({
                 "id": memory.id,
                 "project": memory.project,
@@ -540,8 +538,12 @@ impl MemoryHub {
         };
         let projects = lock(&self.projects).clone();
         for _ in 0..TICKET_TEXT_MAX_ROUNDS {
-            let batch = ticket_text_feed::read_batch(&database, TICKET_TEXT_BATCH)
-                .map_err(|error| MemoryError::Embedding(error.to_string()))?;
+            let batch =
+                ticket_text_feed::read_batch(&database, TICKET_TEXT_BATCH).map_err(|error| {
+                    MemoryError::TicketFeed {
+                        cause: error.into(),
+                    }
+                })?;
             if batch.is_empty() {
                 break;
             }
@@ -568,8 +570,11 @@ impl MemoryHub {
                 report.removed += done.legacy_removed;
                 report.embedded += done.embedded;
             }
-            ticket_text_feed::clear(&database, &batch)
-                .map_err(|error| MemoryError::Embedding(error.to_string()))?;
+            ticket_text_feed::clear(&database, &batch).map_err(|error| {
+                MemoryError::TicketFeed {
+                    cause: error.into(),
+                }
+            })?;
         }
         report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         Ok(report)

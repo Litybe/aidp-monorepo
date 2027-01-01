@@ -37,7 +37,7 @@ pub enum ClaudeError {
 impl From<ClaudeError> for AgentError {
     fn from(error: ClaudeError) -> Self {
         match error {
-            ClaudeError::InvalidPushBranch(_) => Self::Config(error.to_string()),
+            ClaudeError::InvalidPushBranch(_) => Self::InvalidReply(error.to_string()),
             other => Self::Io(std::io::Error::other(other)),
         }
     }

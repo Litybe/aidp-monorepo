@@ -28,19 +28,28 @@ pub fn refresh_project_knowledge(vault_root: &Path, knowledge_dir: &Path, repo: 
     if !knowledge_dir.is_dir() {
         return;
     }
+    let listed = [write_repo_notes(vault_root, knowledge_dir, repo)];
+    report_write_failure(write_knowledge_index(vault_root, &listed, &SystemClock));
+}
+
+/// Writes the two notes of one repo from a single listing; returns its feature count.
+fn write_repo_notes(vault_root: &Path, dir: &Path, repo: &str) -> (PathBuf, usize) {
+    let features = crate::knowledge::list(dir);
     report_write_failure(write_knowledge_features_note(
         vault_root,
-        knowledge_dir,
+        dir,
         repo,
+        &features,
         &SystemClock,
     ));
     report_write_failure(write_knowledge_project_note(
         vault_root,
-        knowledge_dir,
+        dir,
         repo,
+        &features,
         &SystemClock,
     ));
-    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
+    (dir.to_path_buf(), features.len())
 }
 
 /// [`refresh_project_knowledge`] for the knowledge base of `state`; a no-op for a legacy run.
@@ -58,7 +67,7 @@ pub fn refresh_knowledge_of_run(state: &crate::run::RunState) {
 pub fn ensure_knowledge_index(vault_root: &Path) {
     let _ = std::fs::create_dir_all(vault_root.join(vault::PIPELINES_DIR));
     let _ = std::fs::create_dir_all(vault_root.join(vault::KNOWLEDGE_DIR));
-    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
+    report_write_failure(write_knowledge_index(vault_root, &[], &SystemClock));
 }
 
 /// Regenerate the knowledge-base index notes for every documented project, with
@@ -70,27 +79,15 @@ pub fn ensure_knowledge_index(vault_root: &Path) {
 /// Returns the number of projects reindexed.
 pub fn refresh_knowledge(vault_root: &Path) -> usize {
     let root = vault_root.join(vault::KNOWLEDGE_DIR);
-    let mut n = 0;
+    let mut listed = Vec::new();
     for dir in child_dirs(&root) {
         let Some(repo) = dir.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        report_write_failure(write_knowledge_features_note(
-            vault_root,
-            &dir,
-            repo,
-            &SystemClock,
-        ));
-        report_write_failure(write_knowledge_project_note(
-            vault_root,
-            &dir,
-            repo,
-            &SystemClock,
-        ));
-        n += 1;
+        listed.push(write_repo_notes(vault_root, &dir, repo));
     }
-    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
-    n
+    report_write_failure(write_knowledge_index(vault_root, &listed, &SystemClock));
+    listed.len()
 }
 
 // ---------------------------------------------------------------------------
@@ -104,10 +101,10 @@ fn write_knowledge_project_note(
     vault_root: &Path,
     dir: &Path,
     repo: &str,
+    features: &[crate::knowledge::FeatureNote],
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let path = vault::index_note(dir);
-    let features = crate::knowledge::list(dir);
     let features_dir = crate::knowledge::features_dir(dir);
     // `Features/` has its own index note; listing it again under "Sujets" would
     // read as a second, different thing.
@@ -159,7 +156,7 @@ fn write_knowledge_project_note(
             link_or_text(vault_root, &vault::index_note(&features_dir), "Features")
         ));
         b.push_str("| Feature | Statut | Tickets |\n|---|---|---|\n");
-        for f in &features {
+        for f in features {
             b.push_str(&format!(
                 "| {} | {} | {} |\n",
                 link_or_text(vault_root, &f.path, &inline(&f.name)),
@@ -228,10 +225,10 @@ fn write_knowledge_features_note(
     vault_root: &Path,
     dir: &Path,
     repo: &str,
+    features: &[crate::knowledge::FeatureNote],
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let features_dir = crate::knowledge::features_dir(dir);
-    let features = crate::knowledge::list(dir);
     if features.is_empty() {
         return Ok(());
     }
@@ -300,7 +297,7 @@ fn write_knowledge_features_note(
         b.push_str("| Feature | Statut | Domaine | Tickets | MAJ | Remplacée par |\n|---|---|---|---|---|---|\n");
         let mut by_slug_index: std::collections::HashMap<&str, &crate::knowledge::FeatureNote> =
             std::collections::HashMap::new();
-        for n in &features {
+        for n in features {
             by_slug_index.entry(n.slug.as_str()).or_insert(n);
         }
         for f in &history {
@@ -359,7 +356,12 @@ fn write_knowledge_features_note(
 }
 
 /// `Knowledge/_Knowledge.md` — index of every documented project.
-fn write_knowledge_index(vault_root: &Path, clock: &dyn Clock) -> Result<(), String> {
+/// `listed` holds the feature counts the caller already read; other projects are listed here.
+fn write_knowledge_index(
+    vault_root: &Path,
+    listed: &[(PathBuf, usize)],
+    clock: &dyn Clock,
+) -> Result<(), String> {
     let root = vault_root.join(vault::KNOWLEDGE_DIR);
     let path = vault::index_note(&root);
     let projects = child_dirs(&root);
@@ -380,10 +382,14 @@ fn write_knowledge_index(vault_root: &Path, clock: &dyn Clock) -> Result<(), Str
     } else {
         b.push_str("| Projet | Features | Sujets |\n|---|---|---|\n");
         for p in &projects {
+            let features = listed
+                .iter()
+                .find(|(dir, _)| dir == p)
+                .map_or_else(|| crate::knowledge::list(p).len(), |(_, count)| *count);
             b.push_str(&format!(
                 "| {} | {} | {} |\n",
                 link_or_text(vault_root, &vault::index_note(p), &file_label(p)),
-                crate::knowledge::list(p).len(),
+                features,
                 child_dirs(p).len()
             ));
         }

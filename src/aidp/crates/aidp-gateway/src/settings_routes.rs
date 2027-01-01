@@ -86,23 +86,23 @@ fn read(vault: Option<&Path>, section: SettingsSection) -> Result<Value, Setting
     let vault = ensure_vault(vault)?;
     match section {
         SettingsSection::Routing => {
-            ensure_routing_readable(&todo_file(vault, ROUTING_FILE))?;
+            ensure_routing_readable(&todo_file(vault, ROUTING_FILE)?)?;
             Ok(routing_value(&config::load_routing(vault)))
         }
         SettingsSection::Budget => {
-            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE)?)?;
             to_json(&BudgetSettings::from(&config::load(vault)))
         }
         SettingsSection::System => {
-            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE)?)?;
             system_reply(vault)
         }
         SettingsSection::Models => {
-            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE)?)?;
             to_json(&ModelsSettings::new(load_policy(&todo_file(
                 vault,
                 CONFIG_FILE,
-            ))))
+            )?)))
         }
     }
 }
@@ -193,10 +193,10 @@ fn routing_value(routing: &Routing) -> Value {
         .unwrap_or_else(|_| Value::Object(Map::new()))
 }
 
-fn todo_file(vault: &Path, name: &str) -> PathBuf {
-    aidp_tickets::state_access::state_dir(vault)
-        .unwrap_or_default()
-        .join(name)
+fn todo_file(vault: &Path, name: &str) -> Result<PathBuf, SettingsFailure> {
+    let directory = aidp_tickets::state_access::state_dir(vault)
+        .map_err(|error| failure(ApiStatus::Internal, format!("{error:#}")))?;
+    Ok(directory.join(name))
 }
 
 fn parse_document(file: &Path, text: &str) -> Result<serde_yaml::Value, SettingsFailure> {
@@ -249,7 +249,7 @@ fn write_budget(vault: &Path, body: &Value) -> Outcome {
     if !issues.is_empty() {
         return Err(SettingsFailure::Issues(issues));
     }
-    let file = todo_file(vault, CONFIG_FILE);
+    let file = todo_file(vault, CONFIG_FILE)?;
     let _guard = config::lock_updates();
     let text = read_text(&file, config::default_yaml())?;
     let original = parse_document(&file, &text)?;
@@ -664,7 +664,7 @@ fn rewrite_sections(
 
 fn write_routing(vault: &Path, body: &Value) -> Outcome {
     let sections = normalize_routing(body).map_err(SettingsFailure::Issues)?;
-    let file = todo_file(vault, ROUTING_FILE);
+    let file = todo_file(vault, ROUTING_FILE)?;
     let _guard = config::lock_updates();
     ensure_routing_readable(&file)?;
     let current = routing_value(&config::load_routing(vault));
@@ -756,9 +756,9 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
 
 fn write_models(vault: &Path, body: &Value) -> Outcome {
     let policy = normalize_models(body).map_err(SettingsFailure::Issues)?;
-    let file = todo_file(vault, CONFIG_FILE);
+    let file = todo_file(vault, CONFIG_FILE)?;
     let _guard = config::lock_updates();
-    let changed = load_policy(&todo_file(vault, CONFIG_FILE)) != policy;
+    let changed = load_policy(&todo_file(vault, CONFIG_FILE)?) != policy;
     if changed {
         let value = (!policy.is_empty())
             .then(|| serde_yaml::to_value(&policy))
@@ -770,7 +770,7 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
         to_json(&ModelsSettings::new(load_policy(&todo_file(
             vault,
             CONFIG_FILE,
-        ))))?,
+        )?)))?,
         changed,
     ))
 }
@@ -1027,7 +1027,7 @@ fn normalize_system(
 }
 
 fn write_system(vault: &Path, body: &Value) -> Outcome {
-    let file = todo_file(vault, CONFIG_FILE);
+    let file = todo_file(vault, CONFIG_FILE)?;
     let _guard = config::lock_updates();
     ensure_config_readable(&file)?;
     let before = config::load(vault).system();

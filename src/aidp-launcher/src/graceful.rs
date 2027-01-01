@@ -2,6 +2,7 @@
 //! handle, then `TerminateProcess` only as a last resort. The decision logic is pure.
 
 use crate::process_handle::TerminateResult;
+use crate::send_error::SendError;
 use aidp_daemon_client::{loopback_url, SHUTDOWN_PATH, TOKEN_HEADER};
 use std::time::Duration;
 
@@ -51,15 +52,21 @@ pub fn build_request(
 }
 
 /// Sends the request; any answer other than a success status is an error.
-pub fn send(request: &ShutdownRequest) -> Result<u16, String> {
+pub fn send(request: &ShutdownRequest) -> Result<u16, SendError> {
     let mut call = ureq::post(&request.url).timeout(REQUEST_TIMEOUT);
     if let Some(token) = &request.token {
         call = call.set(TOKEN_HEADER, token);
     }
     match call.send_string("") {
         Ok(response) => Ok(response.status()),
-        Err(ureq::Error::Status(code, _)) => Err(format!("HTTP {code}")),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(send_error(error)),
+    }
+}
+
+fn send_error(error: ureq::Error) -> SendError {
+    match error {
+        ureq::Error::Status(code, _) => SendError::Status(code),
+        error => SendError::Transport(Box::new(error)),
     }
 }
 
@@ -86,9 +93,9 @@ pub enum Outcome {
 
 /// Runs the stop: `send` the request, wait through the handle, terminate as a last resort.
 /// `clock` returns the time elapsed since the start of the stop.
-pub fn stop_sequence(
+pub fn stop_sequence<E: std::fmt::Display>(
     process: &dyn Stoppable,
-    send: impl FnOnce() -> Result<u16, String>,
+    send: impl FnOnce() -> Result<u16, E>,
     clock: &dyn Fn() -> Duration,
 ) -> Outcome {
     let (wait, failure) = match send() {
@@ -110,6 +117,14 @@ pub fn stop_sequence(
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_refused_shutdown_keeps_its_status() {
+        let response = ureq::Response::new(403, "Forbidden", "").unwrap();
+        let error = send_error(ureq::Error::Status(403, response));
+        assert!(matches!(error, SendError::Status(403)));
+        assert_eq!(error.to_string(), "HTTP 403");
+    }
 
     /// Fake process: exits after `exits_after` of virtual time, records waits and kills.
     struct Fake {

@@ -3,7 +3,6 @@ use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::lane::Lane;
 
 const KEY_LANE: &str = "lane";
-const KEY_AUTHOR: &str = "author";
 
 /// Filters of `GET /api/prs`, applied to the cached rows of each request.
 #[derive(Debug, Clone, Default)]
@@ -33,7 +32,7 @@ impl SquadPrsQuery {
         Ok(SquadPrsQuery {
             lane,
             repo: get(QUERY_REPO),
-            author: get(KEY_AUTHOR),
+            author: get("author"),
             bots,
             text: get("q"),
         })

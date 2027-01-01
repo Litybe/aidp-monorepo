@@ -1,4 +1,4 @@
-use super::unknown_provider_errors;
+use super::{providers_config, unknown_provider_errors};
 use aidp_agents::ProvidersConfig;
 
 const UNKNOWN_STAGE: &str = include_str!("../fixtures/pipeline_unknown_stage_provider.yaml");
@@ -49,4 +49,16 @@ const AUTO: &str = include_str!("../fixtures/pipeline_auto_provider.yaml");
 #[test]
 fn auto_provider_passes() {
     assert!(unknown_provider_errors(&parse(AUTO), &ProvidersConfig::default()).is_ok());
+}
+
+/// A config.json that cannot be parsed is reported, not replaced by the defaults.
+#[test]
+fn an_unreadable_providers_config_is_an_error_naming_the_file() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".aidp")).unwrap();
+    std::fs::write(home.path().join(".aidp").join("config.json"), "{").unwrap();
+
+    let error = providers_config(Some(home.path())).unwrap_err().to_string();
+
+    assert!(error.contains("config.json"), "{error}");
 }

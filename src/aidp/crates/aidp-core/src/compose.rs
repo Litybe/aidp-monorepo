@@ -12,6 +12,7 @@
 //! stage name would be both misparsed and turned into a nested directory.
 
 use crate::expr::unquoted_chars;
+use crate::models::enums::compose_error::ComposeError;
 use crate::models::enums::ModelTier;
 use crate::pipeline::{self, strip_ext, InputSpec, Pipeline, Stage};
 use std::collections::{BTreeMap, HashSet};
@@ -71,13 +72,9 @@ pub fn resolve_ref(reference: &str, roots: &[&Path]) -> anyhow::Result<PathBuf> 
         }
     }
     if refused_direct || id_match_outside_roots {
-        anyhow::bail!(
-            "pipeline reference '{reference}' refused: the file lies outside every composition root"
-        );
+        anyhow::bail!(ComposeError::Invalid(format!("pipeline reference '{reference}' refused: the file lies outside every composition root")));
     }
-    anyhow::bail!(
-        "unknown pipeline reference '{reference}' (not a file, and no discovered pipeline has that id)"
-    )
+    anyhow::bail!(ComposeError::Invalid(format!("unknown pipeline reference '{reference}' (not a file, and no discovered pipeline has that id)")))
 }
 
 /// True when `path` canonicalizes to a location under one of `roots`
@@ -113,12 +110,10 @@ pub fn expand(pipe: &Pipeline, roots: &[&Path]) -> anyhow::Result<Pipeline> {
         .unwrap_or(DEFAULT_MAX_TOTAL_STAGES);
     let total = out.stages.len() + out.stages.iter().map(|s| s.body.len()).sum::<usize>();
     if total > limit {
-        anyhow::bail!(
+        anyhow::bail!(ComposeError::Invalid(format!(
             "pipeline '{}': composition expands to {} stages (top-level + loop bodies), exceeding the limit of {} — raise `settings.max_total_stages` if this is intentional",
-            out.id,
-            total,
-            limit
-        );
+            out.id, total, limit
+        )));
     }
     Ok(out)
 }
@@ -148,18 +143,16 @@ fn expand_inner(
         if s.is_loop() {
             for b in &s.body {
                 if b.is_composite() {
-                    anyhow::bail!(
+                    anyhow::bail!(ComposeError::Invalid(format!(
                         "pipeline '{}': `type: pipeline` inside a loop body is not supported (stage '{}')",
-                        pipe.id,
-                        b.name
-                    );
+                        pipe.id, b.name
+                    )));
                 }
                 if b.is_loop() {
-                    anyhow::bail!(
+                    anyhow::bail!(ComposeError::Invalid(format!(
                         "pipeline '{}': a `type: loop` nested inside a loop body is not supported (stage '{}') — it would never iterate",
-                        pipe.id,
-                        b.name
-                    );
+                        pipe.id, b.name
+                    )));
                 }
             }
         }
@@ -185,44 +178,60 @@ fn expand_inner(
 
         // --- composite stage ---
         if s.agent.is_some() {
-            anyhow::bail!("composite stage '{}' must not set 'agent'", s.name);
+            anyhow::bail!(ComposeError::Invalid(format!(
+                "composite stage '{}' must not set 'agent'",
+                s.name
+            )));
         }
         if !s.skills.is_empty() {
-            anyhow::bail!("composite stage '{}' must not set 'skills'", s.name);
+            anyhow::bail!(ComposeError::Invalid(format!(
+                "composite stage '{}' must not set 'skills'",
+                s.name
+            )));
         }
         if !s.body.is_empty() {
-            anyhow::bail!("composite stage '{}' must not set 'body'", s.name);
+            anyhow::bail!(ComposeError::Invalid(format!(
+                "composite stage '{}' must not set 'body'",
+                s.name
+            )));
         }
         if depth + 1 > MAX_DEPTH {
             let mut chain = visited.clone();
             chain.push(format!("(uses {})", s.uses.clone().unwrap_or_default()));
-            anyhow::bail!(
+            anyhow::bail!(ComposeError::Invalid(format!(
                 "composition exceeds max depth {MAX_DEPTH}: {}",
                 chain.join(" -> ")
-            );
+            )));
         }
 
-        let reference = s
-            .uses
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("composite stage '{}' missing 'uses'", s.name))?;
-        let child_path = resolve_ref(reference, roots)
-            .map_err(|e| anyhow::anyhow!("composite stage '{}': {e}", s.name))?;
-        let child = {
-            use anyhow::Context;
-            pipeline::load(&child_path).with_context(|| {
-                format!(
-                    "composite stage '{}': uses '{reference}' -> {}",
-                    s.name,
-                    child_path.display()
-                )
-            })?
-        };
+        let reference = s.uses.as_deref().ok_or_else(|| {
+            anyhow::anyhow!(ComposeError::Invalid(format!(
+                "composite stage '{}' missing 'uses'",
+                s.name
+            )))
+        })?;
+        let child_path = resolve_ref(reference, roots).map_err(|e| {
+            anyhow::anyhow!(ComposeError::Invalid(format!(
+                "composite stage '{}': {e}",
+                s.name
+            )))
+        })?;
+        let child = pipeline::load(&child_path).map_err(|source| ComposeError::Child {
+            label: format!(
+                "composite stage '{}': uses '{reference}' -> {}",
+                s.name,
+                child_path.display()
+            ),
+            source,
+        })?;
 
         if visited.contains(&child.id) {
             let mut chain = visited.clone();
             chain.push(child.id.clone());
-            anyhow::bail!("composition cycle detected: {}", chain.join(" -> "));
+            anyhow::bail!(ComposeError::Invalid(format!(
+                "composition cycle detected: {}",
+                chain.join(" -> ")
+            )));
         }
 
         // Child search roots: the child file's own directory first, then inherited.
@@ -247,24 +256,20 @@ fn expand_inner(
         let input_map = build_input_map(s);
         for (k, spec) in &child.inputs {
             if spec.required && !input_map.contains_key(k) && spec.default.is_none() {
-                anyhow::bail!(
+                anyhow::bail!(ComposeError::Invalid(format!(
                     "composite stage '{}' (uses '{}'): required input '{}' not provided via with:/inputs:",
-                    s.name,
-                    child.id,
-                    k
-                );
+                    s.name, child.id, k
+                )));
             }
         }
         // Reject inputs the child does NOT declare — these are silently dropped
         // today (the root cause of the dev-composed `axes` drift), so fail loud.
         for k in input_map.keys() {
             if !child.inputs.contains_key(k) {
-                anyhow::bail!(
+                anyhow::bail!(ComposeError::Invalid(format!(
                     "composite stage '{}' (uses '{}'): input '{}' is not declared by the referenced pipeline",
-                    s.name,
-                    child.id,
-                    k
-                );
+                    s.name, child.id, k
+                )));
             }
         }
 
@@ -791,7 +796,10 @@ fn record_output_aliases(
                 // Alias to the inner stage that declares an output with this name.
                 let target = strip_ext(name);
                 let mut inner = find_declaring_stage(name, inlined, &s.name).map_err(|e| {
-                    anyhow::anyhow!("composite stage '{}': output '{}': {e}", s.name, name)
+                    anyhow::anyhow!(ComposeError::Invalid(format!(
+                        "composite stage '{}': output '{}': {e}",
+                        s.name, name
+                    )))
                 })?;
                 if inner.is_none() {
                     let mut hits = child_aliases
@@ -801,11 +809,10 @@ fn record_output_aliases(
                     inner = hits.next().filter(|_| hits.next().is_none());
                 }
                 let inner = inner.ok_or_else(|| {
-                    anyhow::anyhow!(
+                    anyhow::anyhow!(ComposeError::Invalid(format!(
                         "composite stage '{}': output '{}' is not declared by exactly one inner stage",
-                        s.name,
-                        name
-                    )
+                        s.name, name
+                    )))
                 })?;
                 alias_map.insert((s.name.clone(), target), inner);
             }
@@ -818,11 +825,10 @@ fn record_output_aliases(
                     .and_then(|v| v.as_str());
                 if let Some(from) = from {
                     let (inner_stage, inner_out) = from.split_once('.').ok_or_else(|| {
-                        anyhow::anyhow!(
+                        anyhow::anyhow!(ComposeError::Invalid(format!(
                             "composite stage '{}': output `from: {}` must be `<stage>.<output>`",
-                            s.name,
-                            from
-                        )
+                            s.name, from
+                        )))
                     })?;
                     let inner_out = strip_ext(inner_out);
                     let namespaced = format!("{}{SEP}{inner_stage}", s.name);
@@ -843,12 +849,10 @@ fn record_output_aliases(
                             .cloned()
                             .collect();
                         find_declaring_stage(&inner_out, &within, &s.name)?.ok_or_else(|| {
-                            anyhow::anyhow!(
+                            anyhow::anyhow!(ComposeError::Invalid(format!(
                                 "composite stage '{}': output `from: {}` references unknown inner stage '{}'",
-                                s.name,
-                                from,
-                                inner_stage
-                            )
+                                s.name, from, inner_stage
+                            )))
                         })?
                     };
                     let exposed = declared.map(strip_ext).unwrap_or(inner_out);
@@ -883,10 +887,10 @@ fn find_declaring_stage(
     match hits.len() {
         0 => Ok(None),
         1 => Ok(Some((hits.remove(0), target))),
-        _ => anyhow::bail!(
+        _ => anyhow::bail!(ComposeError::Invalid(format!(
             "ambiguous output '{output_name}' declared by multiple inner stages: {}",
             hits.join(", ")
-        ),
+        ))),
     }
 }
 
@@ -904,11 +908,17 @@ fn check_duplicate_names(pipe: &Pipeline) -> anyhow::Result<()> {
     let mut seen: HashSet<&str> = HashSet::new();
     for s in &pipe.stages {
         if !seen.insert(s.name.as_str()) {
-            anyhow::bail!("duplicate stage name after expansion: '{}'", s.name);
+            anyhow::bail!(ComposeError::Invalid(format!(
+                "duplicate stage name after expansion: '{}'",
+                s.name
+            )));
         }
         for b in &s.body {
             if !seen.insert(b.name.as_str()) {
-                anyhow::bail!("duplicate stage name after expansion: '{}'", b.name);
+                anyhow::bail!(ComposeError::Invalid(format!(
+                    "duplicate stage name after expansion: '{}'",
+                    b.name
+                )));
             }
         }
     }

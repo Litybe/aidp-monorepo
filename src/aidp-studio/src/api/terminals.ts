@@ -81,6 +81,7 @@ export function closeTerminal(id: string) {
 }
 
 const MAX_OUTPUT_CHARS = 65_536
+const RECONNECT_DELAY_MS = 500
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g
 
@@ -103,47 +104,59 @@ export function useTerminalStream(id: string | null) {
     const ac = new AbortController()
     let active = true
 
-    void (async () => {
-      try {
-        const res = await authFetch(`${apiBase()}/terminals/${encodeURIComponent(id)}/stream`, {
-          headers: { Accept: 'text/event-stream' },
-          signal: ac.signal,
-        })
-        if (!res.ok || !res.body) return
-        const reader = res.body.getReader()
-        const dec = new TextDecoder()
-        let buf = ''
-        while (active) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buf += dec.decode(value, { stream: true })
-          const frames = buf.split('\n\n')
-          buf = frames.pop() ?? ''
-          for (const frame of frames) {
-            for (const line of frame.split('\n')) {
-              if (!line.startsWith('data:')) continue
-              const raw = line.slice(5).trim()
-              if (!raw) continue
-              try {
-                const msg = JSON.parse(raw) as { type?: string; b64?: string; code?: number | null }
-                if (msg.type === 'data' && msg.b64) {
-                  const text = decodeBase64Utf8(msg.b64).replace(ANSI_RE, '')
-                  if (text) {
-                    setState((prev) => {
-                      if (prev.id !== id) return prev
-                      const next = prev.output + text
-                      return { ...prev, output: next.length > MAX_OUTPUT_CHARS ? next.slice(-MAX_OUTPUT_CHARS) : next }
-                    })
-                  }
-                } else if (msg.type === 'exit') {
-                  setState((prev) => (prev.id === id ? { ...prev, exited: msg.code ?? null } : prev))
-                  void queryClient.invalidateQueries({ queryKey: terminalKeys.all })
+    /** Reads one connection; true when the daemon ended it early and a new one would replay. */
+    const follow = async (replay: boolean) => {
+      const res = await authFetch(`${apiBase()}/terminals/${encodeURIComponent(id)}/stream`, {
+        headers: { Accept: 'text/event-stream' },
+        signal: ac.signal,
+      })
+      if (!res.ok || !res.body) return false
+      const reader = res.body.getReader()
+      const dec = new TextDecoder()
+      let buf = ''
+      let replace = replay
+      while (active) {
+        const { done, value } = await reader.read()
+        if (done) return true
+        buf += dec.decode(value, { stream: true })
+        const frames = buf.split('\n\n')
+        buf = frames.pop() ?? ''
+        for (const frame of frames) {
+          for (const line of frame.split('\n')) {
+            if (!line.startsWith('data:')) continue
+            const raw = line.slice(5).trim()
+            if (!raw) continue
+            try {
+              const msg = JSON.parse(raw) as { type?: string; b64?: string; code?: number | null }
+              if (msg.type === 'data' && msg.b64) {
+                const text = decodeBase64Utf8(msg.b64).replace(ANSI_RE, '')
+                const restart = replace
+                replace = false
+                if (text) {
+                  setState((prev) => {
+                    if (prev.id !== id) return prev
+                    const next = (restart ? '' : prev.output) + text
+                    return { ...prev, output: next.length > MAX_OUTPUT_CHARS ? next.slice(-MAX_OUTPUT_CHARS) : next }
+                  })
                 }
-              } catch {
-                // ignore malformed SSE frame
+              } else if (msg.type === 'exit') {
+                setState((prev) => (prev.id === id ? { ...prev, exited: msg.code ?? null } : prev))
+                void queryClient.invalidateQueries({ queryKey: terminalKeys.all })
+                return false
               }
+            } catch {
+              // ignore malformed SSE frame
             }
           }
+        }
+      }
+      return false
+    }
+
+    void (async () => {
+      try {
+        for (let replay = false; active && (await follow(replay)); replay = true) {
+          await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS))
         }
       } catch {
         // aborted or disconnected

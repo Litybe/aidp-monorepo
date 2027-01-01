@@ -1,7 +1,6 @@
 pub const MARKDOWN_EXTENSION: &str = "md";
 pub const FRONTMATTER_NAME: &str = "name";
 pub const FRONTMATTER_DESCRIPTION: &str = "description";
-pub const COMMAND_NAMESPACE_SEPARATOR: &str = ":";
 pub const MAX_DEPTH: usize = 2;
 pub const MAX_ENTRIES: usize = 2000;
 pub const MAX_FILE_BYTES: u64 = 262_144;
@@ -13,7 +12,5 @@ pub const KEY_PROJECTS: &str = "projects";
 pub const KEY_SKILLS: &str = "skills";
 pub const KEY_NAME: &str = "name";
 pub const KEY_DESCRIPTION: &str = "description";
-pub const KEY_KIND: &str = "kind";
 pub const KIND_SYSTEM: &str = "system";
-pub const COMPACT_COMMAND: &str = "compact";
 pub const CWD_REQUIRED: &str = "cwd query parameter is required";

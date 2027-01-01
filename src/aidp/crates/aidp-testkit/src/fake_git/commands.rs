@@ -345,7 +345,7 @@ impl State {
                 });
                 (resolve(first), disk)
             }
-            _ if call.has(QUIET_FLAG) => {
+            _ if call.has(QUIET_FLAG) || call.has(NAME_ONLY_FLAG) => {
                 let Some(path) = &context.tree else {
                     return fail(EXIT_FATAL, NOT_A_REPOSITORY);
                 };
@@ -357,6 +357,9 @@ impl State {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
         };
         let mut changed = State::paths_changed(&left, &right, &filters);
+        if revisions.is_empty() && call.has(NAME_ONLY_FLAG) {
+            changed.retain(|path| left.contains_key(path));
+        }
         if call.has("--ignore-cr-at-eol") {
             let text = |bytes: Option<&Vec<u8>>| {
                 bytes.map(|bytes| String::from_utf8_lossy(bytes).replace("\r\n", "\n"))

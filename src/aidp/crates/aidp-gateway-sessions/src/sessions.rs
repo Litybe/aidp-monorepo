@@ -37,7 +37,6 @@ use crate::projects::Projects;
 use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
-use crate::session_resume::session_error;
 use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
 use crate::time::{now_iso, now_ms};
 use crate::workspace_resolver::project_workspace;
@@ -113,7 +112,7 @@ const STILL_STARTING: &str = "session is still starting";
 const NO_RESULT_TEXT: &str = "(no result text)";
 /// Appended to `queue.json` once its entries became queued sessions.
 const QUEUE_IMPORTED_SUFFIX: &str = ".imported";
-const QUEUED_SESSION_GONE: &str = "queued session is no longer waiting";
+pub(crate) const QUEUED_SESSION_GONE: &str = "queued session is no longer waiting";
 const QUEUE_ROW_UNUSABLE: &str = "the queued launch has no usable replay data";
 const LAUNCH_NOT_SAVED: &str = "the session launch could not be saved";
 
@@ -331,13 +330,17 @@ impl SessionManager {
             Err(error) => warn!("legacy sessions not imported: {error:#}"),
         }
         import_queue_file(&database, state_dir, &projects);
-        let usable: HashSet<String> = crate::session_db::queued_launches(&database)
-            .into_iter()
-            .map(|entry| entry.id)
-            .collect();
+        let usable: Option<HashSet<String>> = crate::session_db::queued_launches(&database)
+            .map_err(|error| error!("queued sessions left untouched at boot: {error}"))
+            .ok()
+            .map(|entries| entries.into_iter().map(|entry| entry.id).collect());
+        let unusable = |id: &str| usable.as_ref().is_some_and(|ids| !ids.contains(id));
         let mut index = HashMap::new();
-        for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
-            if rec.status == SessionStatus::Queued && !usable.contains(&rec.id) {
+        let open = crate::session_db::open_records(&database)
+            .map_err(|error| error!("open sessions not loaded: {error:#}"))
+            .unwrap_or_default();
+        for mut rec in open {
+            if rec.status == SessionStatus::Queued && unusable(&rec.id) {
                 error!(
                     "queued session {} failed at boot: {QUEUE_ROW_UNUSABLE}",
                     rec.id
@@ -375,8 +378,11 @@ impl SessionManager {
             Ok(count) => warn!("{count} queue row(s) without a session deleted at boot"),
             Err(error) => warn!("orphan queue rows not deleted: {error:#}"),
         }
-        for id in crate::session_db::queue_row_ids(&database) {
-            if !usable.contains(&id) {
+        let rows = crate::session_db::queue_row_ids(&database)
+            .map_err(|error| warn!("queue rows not checked at boot: {error}"))
+            .unwrap_or_default();
+        for id in rows {
+            if unusable(&id) {
                 warn!("queue row of session {id} deleted at boot: its session is not queued or unreadable");
                 let _ = crate::session_db::delete_queue_row(&database, &id);
             }

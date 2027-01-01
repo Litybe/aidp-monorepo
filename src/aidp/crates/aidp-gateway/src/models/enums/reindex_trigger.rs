@@ -1,6 +1,3 @@
-use crate::models::constants::model_service::TRIGGER_EMBED_PENDING;
-use crate::models::constants::ticket_text::TRIGGER_TICKET_TEXT;
-
 /// Why a re-index runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReindexTrigger {
@@ -20,8 +17,8 @@ impl ReindexTrigger {
             Self::Merge => "merge",
             Self::Run => "run",
             Self::CatchUp => "catch-up",
-            Self::EmbedPending => TRIGGER_EMBED_PENDING,
-            Self::TicketText => TRIGGER_TICKET_TEXT,
+            Self::EmbedPending => "embed-pending",
+            Self::TicketText => "ticket-text",
         }
     }
 }

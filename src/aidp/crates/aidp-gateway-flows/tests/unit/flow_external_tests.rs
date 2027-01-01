@@ -268,7 +268,7 @@ fn two_actions() -> Vec<Step> {
 }
 
 fn error_kind(error: &anyhow::Error) -> &'static str {
-    match error.downcast_ref::<FlowEngineError>() {
+    match FlowEngineError::of(error) {
         Some(FlowEngineError::NotFound(_)) => "not_found",
         Some(FlowEngineError::Conflict { .. }) => "conflict",
         _ => "other",

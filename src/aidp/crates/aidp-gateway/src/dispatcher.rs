@@ -101,26 +101,16 @@ const TICK_REASON_TIMER: &str = "timer";
 const TICK_REASON_SESSION_ENDED: &str = "session-ended";
 const TICK_REASON_QUOTA_UPDATED: &str = "quota-updated";
 const DISPATCH_REASON: &str = "dispatch";
-const FORCED_OVER_BUDGET_REASON: &str = "forced-over-budget";
 const FORCED_OVER_PAUSE_REASON: &str = "forced-over-pause";
 const GATE_TIMEOUT_REASON: &str = "gate-timeout";
-const QUEUE_RACE_REASON: &str = "queue-race";
-const BUDGET_RESUME_REASON: &str = "budget";
-const EVENT_DISPATCHER_WAITING: &str = "dispatcher.waiting";
-const EVENT_DISPATCHER_RESUMED: &str = "dispatcher.resumed";
 const EVENT_DISPATCHER_PAUSED_CHANGED: &str = "dispatcher.paused_changed";
-const EVENT_TICKET_STARTED: &str = "ticket.started";
-const EVENT_TICKET_REVIEWED: &str = "ticket.reviewed";
-const EVENT_WORKTREE_REMOVED: &str = "worktree.removed";
 const SWEEP_INTERVAL_SECS: u64 = 1800;
 const HIDDEN_DIR_PREFIX: char = '.';
 const GENERATED_DIR_PREFIX: char = '_';
 const WORKTREE_MISSING_ATTEMPTS: u32 = 0;
 const WORKTREE_SALVAGE_ATTEMPTS: u32 = 1;
-const PR_STAGE: &str = "pr";
 const PR_DIR: &str = "pr";
 const NUMBER_KEY: &str = "number";
-const STATE_KEY: &str = "state";
 const STAGE_TICK_MARKER: &str = "stage `";
 const STAGE_TICK_END: char = '`';
 const STAGE_COLON_MARKER: &str = "stage:";
@@ -471,7 +461,7 @@ fn first_pr_view(references: &[String], lookup: impl Fn(&str) -> Option<Value>) 
 /// The final PR state a `gh pr view` JSON reports, `None` while it is still open.
 fn final_pr_state(view: &Value) -> Option<lifecycle::PrState> {
     let state = view
-        .get(STATE_KEY)
+        .get("state")
         .and_then(|state| serde_json::from_value::<GhPrState>(state.clone()).ok())?;
     state
         .ticket_state()
@@ -598,7 +588,7 @@ fn read_pr_json(path: &Path) -> Option<lifecycle::PrInfo> {
         url: artifact.url?,
         number: artifact.number,
         state: v
-            .get(STATE_KEY)
+            .get("state")
             .and_then(Value::as_str)
             .and_then(lifecycle::PrState::from_wire),
     })
@@ -608,7 +598,7 @@ fn read_pr_json(path: &Path) -> Option<lifecycle::PrInfo> {
 /// A prose convention only, so a miss is normal and never logged.
 fn read_pr_url_from_run_state(run_dir: &Path) -> Option<lifecycle::PrInfo> {
     let state = crate::runs::read_run_state(run_dir)?;
-    let pr_stage = state.stages.iter().find(|stage| stage.name == PR_STAGE)?;
+    let pr_stage = state.stages.iter().find(|stage| stage.name == "pr")?;
     let url = pr_stage
         .outputs
         .get("pr_url")?
@@ -632,7 +622,7 @@ fn json_value_to_pr_info(v: &Value) -> lifecycle::PrInfo {
             .to_string(),
         number: v.get(NUMBER_KEY).and_then(Value::as_u64),
         state: v
-            .get(STATE_KEY)
+            .get("state")
             .and_then(Value::as_str)
             .and_then(lifecycle::PrState::from_wire),
     }
@@ -738,14 +728,20 @@ pub(crate) enum LaunchOutcome {
     Requeued(String),
 }
 
-/// Reconcile a `SessionManager::start` outcome, cancelling the dispatcher's own entry on `Queued`.
-/// The cancel is a closure so tests need no real `claude` process; the ticket is replayed next tick.
-pub(crate) fn reconcile_launch<C: FnOnce(&str)>(launch: &Launch, cancel: C) -> LaunchOutcome {
+/// Reconcile a `SessionManager::start` outcome, withdrawing the dispatcher's own `Queued` entry.
+/// `cancel` answers `false` when the entry stays: its session is followed, never launched again.
+pub(crate) fn reconcile_launch<C: FnOnce(&str) -> bool>(
+    launch: &Launch,
+    cancel: C,
+) -> LaunchOutcome {
     match launch {
         Launch::Started(rec) => LaunchOutcome::Started(rec.id.clone()),
         Launch::Queued(q) => {
-            cancel(&q.id);
-            LaunchOutcome::Requeued(q.id.clone())
+            if cancel(&q.id) {
+                LaunchOutcome::Requeued(q.id.clone())
+            } else {
+                LaunchOutcome::Started(q.id.clone())
+            }
         }
     }
 }
@@ -1407,7 +1403,7 @@ impl Dispatcher {
                 _ => (None, budget_state.utilization_5h, budget_state.limit_5h),
             };
             self.bus.emit(
-                EVENT_DISPATCHER_WAITING,
+                "dispatcher.waiting",
                 report_value(DispatcherWaitingEvent {
                     until: wait_until.as_deref(),
                     window: window.as_deref(),
@@ -1417,10 +1413,8 @@ impl Dispatcher {
             );
         } else if !is_waiting && was_waiting {
             self.bus.emit(
-                EVENT_DISPATCHER_RESUMED,
-                report_value(DispatcherResumedEvent {
-                    reason: BUDGET_RESUME_REASON,
-                }),
+                "dispatcher.resumed",
+                report_value(DispatcherResumedEvent { reason: "budget" }),
             );
         }
 
@@ -1676,7 +1670,7 @@ impl Dispatcher {
             return None;
         }
 
-        let forced = self.run_forced_launch(store, key, FORCED_OVER_BUDGET_REASON);
+        let forced = self.run_forced_launch(store, key, "forced-over-budget");
         let state = DispatcherState {
             mode: Some(DispatcherMode::Waiting),
             paused: false,
@@ -1836,9 +1830,7 @@ impl Dispatcher {
                     .map_or_else(|| project.to_string(), |p| p.name.clone()),
                 origin_kind: origin.kind.clone(),
                 ticket_key: dispatcher_ticket_key(origin).map(str::to_string),
-                started_at_ms: DateTime::parse_from_rfc3339(started_at)
-                    .map(|d| d.timestamp_millis())
-                    .unwrap_or(0),
+                started_at_ms: millis_of(started_at).unwrap_or(0),
                 // Unknown project: keep the old behaviour (the session occupies it).
                 main_checkout: known
                     .as_ref()
@@ -2197,7 +2189,10 @@ impl Dispatcher {
         };
 
         match reconcile_launch(&launch, |id| {
-            let _ = self.sessions.queue_cancel(id);
+            self.sessions.withdraw_queued(id).unwrap_or_else(|error| {
+                tracing::warn!(%error, "queued launch not withdrawn");
+                false
+            })
         }) {
             LaunchOutcome::Started(session_id) => self.record_started(store, l, &session_id, None),
             LaunchOutcome::Requeued(queue_id) => {
@@ -2208,7 +2203,7 @@ impl Dispatcher {
                         &fresh.key,
                         from,
                         Status::Todo,
-                        format!("{QUEUE_RACE_REASON}:{queue_id}"),
+                        format!("queue-race:{queue_id}"),
                         None,
                     );
                     if event.is_some() {
@@ -2251,7 +2246,7 @@ impl Dispatcher {
         };
         match engine.start(ticket_value, Some(flow), None) {
             Ok(state) => self.record_flow_started(store, l, &state.def.id),
-            Err(e) => match e.downcast_ref::<FlowEngineError>() {
+            Err(e) => match FlowEngineError::of(&e) {
                 Some(FlowEngineError::Conflict { .. }) => {
                     skipped(aidp_tickets::models::enums::LaunchFailure::FlowActive)
                 }
@@ -2374,7 +2369,7 @@ impl Dispatcher {
         };
         match serde_json::to_value(&started) {
             Ok(payload) => {
-                self.bus.emit(EVENT_TICKET_STARTED, payload);
+                self.bus.emit("ticket.started", payload);
             }
             Err(e) => error!("cannot serialize ticket.started for {}: {e}", l.key),
         }
@@ -2443,7 +2438,7 @@ impl Dispatcher {
         if announce_review && ticket.status == Status::InReview {
             if let Some(p) = &pr {
                 self.bus.emit(
-                    EVENT_TICKET_REVIEWED,
+                    "ticket.reviewed",
                     report_value(TicketReviewedEvent { key, pr: &p.url }),
                 );
             }
@@ -2846,7 +2841,7 @@ impl Dispatcher {
                     key,
                     salvaged_ref: removed.salvaged_ref.as_deref(),
                 });
-                self.bus.emit(EVENT_WORKTREE_REMOVED, payload);
+                self.bus.emit("worktree.removed", payload);
                 WorktreeRemoval::Removed(removed.salvaged_ref)
             }
             Err(error) => {
@@ -3061,9 +3056,7 @@ impl Dispatcher {
             return;
         };
 
-        let started_at_ms = DateTime::parse_from_rfc3339(&rec.started_at)
-            .map(|d| d.timestamp_millis())
-            .unwrap_or(0);
+        let started_at_ms = millis_of(&rec.started_at).unwrap_or(0);
         let now = now_ms();
 
         let history = self.sessions.rate_limit_history(0);

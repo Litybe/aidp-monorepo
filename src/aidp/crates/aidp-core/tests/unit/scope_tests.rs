@@ -319,7 +319,8 @@ fn it_write_scope_json_writes_the_file() {
     );
 
     let v = scope_json(&state, "code").expect("scope_json must succeed");
-    let path = write_scope_json(&state, "code", &v).expect("write_scope_json must succeed");
+    std::fs::remove_file(&state.pipeline_path).unwrap();
+    let path = write_scope_json(&v).expect("write_scope_json must succeed");
     assert!(path.exists(), "scope.json must exist at {}", path.display());
     let written: crate::models::scope::ResolvedScope =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -381,4 +382,80 @@ fn scope_modes_round_trip_and_an_unknown_word_is_no_mode() {
         assert_eq!(ScopeMode::from_label(mode.as_str()), Some(mode));
     }
     assert_eq!(ScopeMode::from_label("made-up-mode"), None);
+}
+
+#[test]
+fn a_refused_path_is_a_scope_violation() {
+    let refusal = rules("production")
+        .check(Path::new("/repo/tests/Foo.cs"))
+        .unwrap_err();
+    assert!(matches!(refusal, ScopeError::Violation(_)));
+    assert_eq!(
+        refusal.to_string(),
+        "scope violation: production scope excludes tests/docs: /repo/tests/Foo.cs"
+    );
+}
+
+/// Deletes the pipeline file once it is loaded, so any later reload fails.
+struct PipelineRemovingGit(PathBuf);
+
+impl Git for PipelineRemovingGit {
+    fn head(&self, _: &Path) -> Option<String> {
+        None
+    }
+
+    fn branch(&self, _: &Path) -> Option<String> {
+        None
+    }
+
+    fn log(
+        &self,
+        _: &Path,
+        _: usize,
+        _: Option<&str>,
+    ) -> anyhow::Result<Vec<crate::gitlog::Commit>> {
+        Ok(vec![])
+    }
+
+    fn changed(&self, _: &Path, _: &str) -> Result<Vec<String>, crate::tool_client::ToolError> {
+        Ok(vec![])
+    }
+
+    fn last_commit_date(&self, _: &Path, _: &str) -> Option<String> {
+        None
+    }
+
+    fn is_usable(&self, _: &Path) -> bool {
+        true
+    }
+
+    fn worktree_list(&self, _: &Path) -> Vec<PathBuf> {
+        std::fs::remove_file(&self.0).unwrap();
+        vec![]
+    }
+}
+
+#[test]
+fn verification_reads_the_pipeline_once_for_all_stages() {
+    let dir = tempfile::tempdir().unwrap();
+    let pipeline_path = write_pipeline(
+        dir.path(),
+        "version: 5\nid: load-once\nstages:\n  - { name: code, agent: executor, scope: { mode: repo_wide } }\n",
+    );
+    let git = PipelineRemovingGit(pipeline_path.clone());
+    let state = base_run_state(
+        "r-load-once",
+        dir.path().to_path_buf(),
+        pipeline_path,
+        Some("abcdef1".to_string()),
+        "code",
+    );
+
+    let report = verify_run_report_with(&state, &git).unwrap();
+
+    assert!(
+        report.uninspected_stages.is_empty(),
+        "{:?}",
+        report.uninspected_stages
+    );
 }

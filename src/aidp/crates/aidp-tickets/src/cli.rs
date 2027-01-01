@@ -6,6 +6,7 @@ use crate::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use crate::models::archive_reply::ArchiveReply;
 use crate::models::constants::cli::{DEFAULT_CANCEL_REASON, DETAIL_PURGED_FIELD, UNROUTED_SERVICE};
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
+use crate::models::enums::cli_error::CliError;
 use crate::models::import_notes_reply::ImportNotesReply;
 use crate::models::key_reply::KeyReply;
 use crate::models::local_ticket::LocalTicket;
@@ -135,14 +136,19 @@ pub fn new_ticket(store: &TicketStore, params: NewTicket) -> anyhow::Result<serd
 /// Resolves a [`BodySource`] to raw text.
 fn read_body(source: &BodySource, key: &str, summary: &str) -> anyhow::Result<String> {
     match source {
-        BodySource::File(path) => std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("failed to read --body-file {}: {e}", path.display())),
+        BodySource::File(path) => std::fs::read_to_string(path).map_err(|cause| {
+            CliError::BodyFile {
+                path: path.clone(),
+                cause,
+            }
+            .into()
+        }),
         BodySource::Inline(text) => Ok(text.clone()),
         BodySource::Stdin => {
             let mut text = String::new();
             std::io::stdin()
                 .read_to_string(&mut text)
-                .map_err(|e| anyhow::anyhow!("failed to read --stdin: {e}"))?;
+                .map_err(CliError::Stdin)?;
             Ok(text)
         }
         BodySource::Template => Ok(note::default_body(key, summary)),
@@ -327,15 +333,13 @@ fn route_mode(
 ) -> anyhow::Result<RouteMode> {
     if from_unrouted {
         if key.is_some() || service.is_some() {
-            anyhow::bail!(
-                "--from-unrouted cannot be combined with a KEY or --service: pass --from-unrouted alone, or a KEY and --service without it"
-            );
+            return Err(CliError::RouteFlagsExclusive.into());
         }
         return Ok(RouteMode::FromUnrouted);
     }
     match (key, service) {
         (Some(key), Some(service)) => Ok(RouteMode::One { key, service }),
-        _ => anyhow::bail!("`route` requires either --from-unrouted, or both a KEY and --service"),
+        _ => Err(CliError::RouteFlagsMissing.into()),
     }
 }
 

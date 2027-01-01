@@ -112,7 +112,7 @@ approved) with the bundle as its workspace:
 
 ```
 <vault>/Pipelines/<repo>/<KEY>/doctor/<incident>/      (Pipelines/doctor/<incident>/ outside a flow)
-  evidence/incident.json          the incident and the list of copied files
+  evidence/incident.json          the incident, the copied files and, under `missing`, those not written
   evidence/flow-state.json        state of the flow, exported from the state database
   evidence/flow-journal.jsonl     journal of the flow
   evidence/flow-runtime.json      sessions, waits, inbox of the flow
@@ -161,7 +161,8 @@ The agent proposes; the daemon decides and executes.
    the instruction of `flow-doctor` allows `none` only with a reason, and `needs_human` only when no
    allowed action can help.
 4. Otherwise the action is claimed under the idempotency key `<incident id>:action:<n>` (n from 1,
-   one per attempt), written before it runs. Then its precondition is checked again by the daemon;
+   one per attempt), written before it runs: a claim that cannot be saved runs nothing and the
+   incident is `needs_human`. Then its precondition is checked again by the daemon;
    a failed precondition is `refused`, nothing changed.
 5. If the daemon stops during the actions of an investigation, none of them is replayed at restart:
    the incident is `needs_human`.

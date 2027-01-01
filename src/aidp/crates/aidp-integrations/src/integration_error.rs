@@ -12,6 +12,9 @@ const GH_NOT_FOUND: &str = "Not Found";
 pub enum IntegrationError {
     #[error(transparent)]
     Domain(#[from] DomainError),
+    /// `gh` answered that the resource does not exist: still an upstream failure to the caller.
+    #[error("{0}")]
+    Absent(String),
     /// The pull request conflicts with its base: only a merge of the base resolves it.
     #[error("{0}")]
     BaseConflict(String),
@@ -48,7 +51,7 @@ pub(crate) fn gh_says_http_404(message: &str) -> bool {
 }
 
 /// True when what `gh` printed says the resource does not exist.
-pub(crate) fn gh_says_not_found(message: &str) -> bool {
+fn gh_says_not_found(message: &str) -> bool {
     message.contains(GH_NOT_FOUND) || gh_says_http_404(message)
 }
 
@@ -62,6 +65,9 @@ impl From<ToolError> for IntegrationError {
     fn from(error: ToolError) -> Self {
         match error {
             ToolError::NotStarted { source, .. } => source.into(),
+            ToolError::Failed { stderr, .. } if gh_says_not_found(&stderr) => {
+                IntegrationError::Absent(stderr)
+            }
             ToolError::Failed { stderr, .. } => IntegrationError::upstream(stderr),
         }
     }
@@ -71,6 +77,7 @@ impl HasErrorKind for IntegrationError {
     fn kind(&self) -> ErrorKind {
         match self {
             IntegrationError::Domain(error) => error.kind(),
+            IntegrationError::Absent(_) => ErrorKind::Upstream,
             IntegrationError::BaseConflict(_) => ErrorKind::Conflict,
             IntegrationError::MissingVariable { .. } => ErrorKind::Config,
         }

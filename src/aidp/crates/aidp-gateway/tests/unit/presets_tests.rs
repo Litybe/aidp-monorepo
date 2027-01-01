@@ -79,8 +79,29 @@ fn remove_returns_true_then_false() {
     let p = presets
         .upsert(json!({ "name": "n", "projectId": "p", "templateId": "t" }))
         .unwrap();
-    assert!(presets.remove(&p.id));
-    assert!(!presets.remove(&p.id));
+    assert!(presets.remove(&p.id).unwrap());
+    assert!(!presets.remove(&p.id).unwrap());
+}
+
+#[test]
+fn a_preset_that_cannot_be_saved_is_an_error_and_changes_nothing() {
+    let ws = temp_dir("unsaved");
+    let file = ws.path().join(PRESETS_FILE_NAME);
+    let presets = Presets::load(ws.path(), Arc::new(Bus::new()));
+    let body = json!({ "name": "n", "projectId": "p", "templateId": "t" });
+    let kept = presets.upsert(body.clone()).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+
+    let refused = presets.upsert(body).unwrap_err().to_string();
+
+    assert!(refused.starts_with("cannot write "), "{refused}");
+    assert!(matches!(
+        presets.remove(&kept.id),
+        Err(StoreError::Write { .. })
+    ));
+    let ids: Vec<String> = presets.list().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, vec![kept.id]);
 }
 
 #[test]

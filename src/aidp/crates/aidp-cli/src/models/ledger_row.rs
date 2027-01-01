@@ -14,7 +14,7 @@ pub struct LedgerRow<'a> {
     pub loop_iters: Option<u32>,
     pub model_pinned: Option<&'a str>,
     pub model_used: Option<&'a str>,
-    pub pricing_version: Option<&'static str>,
+    pub pricing_version: Option<&'a str>,
     pub repo: &'a str,
     pub run_id: &'a str,
     pub schema_valid: bool,

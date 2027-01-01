@@ -5,7 +5,6 @@ use std::time::Duration;
 pub const UPSTREAM_PROTOCOL_VERSION: &str = "2025-03-26";
 pub const UPSTREAM_CLIENT_NAME: &str = "aidp-hub";
 pub const METHOD_INITIALIZED: &str = "notifications/initialized";
-pub const UNSUPPORTED_REQUEST: &str = "unsupported by the hub";
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -18,11 +17,9 @@ pub const MAX_TOOL_PAGES: usize = 50;
 /// Past this many tools, a listing without query leaves the schemas out.
 pub const MAX_SCHEMAS: usize = 20;
 
-pub const STDIO_TYPE: &str = "stdio";
 /// Arguments that start the hub itself: offered under its own name only.
 pub const HUB_ARGS: [&str; 2] = aidp_gateway_sessions::models::constants::mcp_hub::SUBCOMMAND_ARGS;
 
-pub const HEADER_ACCEPT: &str = "Accept";
 pub const ACCEPT_BOTH: &str = "application/json, text/event-stream";
 pub const HEADER_SESSION: &str = "Mcp-Session-Id";
 pub const SSE_DATA_PREFIX: &str = "data:";
@@ -38,8 +35,6 @@ pub const TOO_LONG: &str = "reply too long";
 pub const INVALID_REPLY: &str = "invalid reply";
 
 pub const MCP_HUB_SEGMENT: &str = "mcp-hub";
-/// Bus event of a session whose switches changed.
-pub const SESSION_MCP_EVENT: &str = "session.mcp";
 pub const DENIED_SERVER: &str = "MCP server forbidden in this session";
 pub const DENIED_TOOL: &str = "MCP tool forbidden in this session";
 pub const INVALID_LIST: &str = "enabled (list of server names) is required";

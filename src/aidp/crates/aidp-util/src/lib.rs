@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 pub mod ascii_json;
+pub mod carried_error;
 pub mod confined_file;
 pub mod env;
 pub mod error_kind;

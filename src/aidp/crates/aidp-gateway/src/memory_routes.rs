@@ -6,10 +6,7 @@ use crate::http::App;
 use crate::lenient_body::lenient_body;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
 use crate::models::api_error::Reply;
-use crate::models::constants::code_graph_routes::{
-    GRAPH_SEGMENT, IMPORT_SCIP_SEGMENT, QUERY_ACTION, QUERY_DEPTH, QUERY_LIMIT, QUERY_SYMBOL,
-    QUERY_TARGET,
-};
+use crate::models::constants::code_graph_routes::{GRAPH_SEGMENT, IMPORT_SCIP_SEGMENT};
 use crate::models::constants::http_status::{
     STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
     STATUS_NOT_FOUND, STATUS_OK,
@@ -24,6 +21,7 @@ use crate::models::ApiError;
 use crate::path_segments::api_segments;
 use crate::unity_routes::resolve_project;
 use aidp_core::models::enums::HasErrorKind;
+use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::parse_body;
@@ -49,9 +47,6 @@ use std::path::{Component, Path};
 use tiny_http::Method;
 
 const RAG_SEGMENT: &str = "rag";
-const QUERY_DOMAIN: &str = "domain";
-const QUERY_AGENT_TYPE: &str = "agentType";
-const QUERY_LEXICAL: &str = "lexical";
 const NO_SCIP_INDEX: &str = "SCIP index not found";
 const OUTSIDE_PROJECT: &str = "`path` must be a relative path inside the project folder";
 
@@ -281,11 +276,11 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
         }
     }
     let agent_type = query
-        .get(QUERY_AGENT_TYPE)
+        .get("agentType")
         .map(|agent| agent.trim().to_string())
         .filter(|agent| !agent.is_empty());
     let domains: Vec<String> = query
-        .get(QUERY_DOMAIN)
+        .get("domain")
         .map(|raw| comma_list(raw).map(str::to_string).collect())
         .unwrap_or_default();
     request.domains = match parse_domains(&domains, agent_type.as_deref()) {
@@ -293,7 +288,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
         Err(error) => return memory_failure(error),
     };
     request.agent_type = agent_type;
-    let lexical = flag_param(query, QUERY_LEXICAL, false);
+    let lexical = flag_param(query, "lexical", false);
     let retriever = scope.hub.retriever(
         &scope.store,
         scope
@@ -344,10 +339,10 @@ fn graph_query(project: &str, query: &HashMap<String, String>) -> Result<GraphQu
     };
     Ok(GraphQuery {
         project: project.to_string(),
-        action: GraphAction::parse(required(QUERY_ACTION)?).map_err(memory_failure)?,
-        symbol: required(QUERY_SYMBOL)?.clone(),
-        target: optional(QUERY_TARGET).cloned(),
-        depth: number(QUERY_DEPTH, DEFAULT_DEPTH)?,
+        action: GraphAction::parse(required("action")?).map_err(memory_failure)?,
+        symbol: required("symbol")?.clone(),
+        target: optional("target").cloned(),
+        depth: number("depth", DEFAULT_DEPTH)?,
         limit: number(QUERY_LIMIT, DEFAULT_LIMIT)?,
     })
 }

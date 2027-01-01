@@ -6,15 +6,15 @@ use crate::models::constants::scope::{
     DOCS_DIR, FIELD_ALLOWED, FIELD_DENIED, JS_TESTS_DIR, MODE_REPO_WIDE, MODE_STAGE_DIR_ONLY,
     NO_RULES_REASON, SCOPE_JSON_FILE, TESTS_DIR,
 };
+use crate::models::enums::scope_error::ScopeError;
 use crate::models::enums::scope_mode::ScopeMode;
 pub use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
-use crate::pipeline::{self, ScopeSpec};
+use crate::pipeline::{self, ScopeSpec, Stage};
 use crate::run::{RunState, StageStatus};
-use crate::Error;
 use std::path::{Path, PathBuf};
 
 impl ScopeRules {
-    fn require_in_workspace(&self, file: &Path, path: &str) -> Result<(), Error> {
+    fn require_in_workspace(&self, file: &Path, path: &str) -> Result<(), ScopeError> {
         let candidate = if file.is_relative() {
             self.workspace_root.join(file)
         } else {
@@ -23,23 +23,23 @@ impl ScopeRules {
         if path_under(&candidate, &self.workspace_root) {
             Ok(())
         } else {
-            Err(Error::ScopeViolation(format!(
+            Err(ScopeError::Violation(format!(
                 "not under workspace_root: {path}"
             )))
         }
     }
 
-    pub fn check(&self, file: &Path) -> Result<(), Error> {
+    pub fn check(&self, file: &Path) -> Result<(), ScopeError> {
         let path = file.to_string_lossy();
         if self.denied.iter().any(|pattern| pattern.matches(&path)) {
-            return Err(Error::ScopeViolation(format!("denied: {path}")));
+            return Err(ScopeError::Violation(format!("denied: {path}")));
         }
         match ScopeMode::from_label(&self.mode) {
             Some(ScopeMode::StageDirOnly) => {
                 if path_under(file, &self.stage_dir) {
                     Ok(())
                 } else {
-                    Err(Error::ScopeViolation(format!(
+                    Err(ScopeError::Violation(format!(
                         "not under stage_dir: {path}"
                     )))
                 }
@@ -47,7 +47,7 @@ impl ScopeRules {
             Some(ScopeMode::Production) => {
                 self.require_in_workspace(file, &path)?;
                 if has_dir_component(&path, TESTS_DIR) || has_dir_component(&path, DOCS_DIR) {
-                    Err(Error::ScopeViolation(format!(
+                    Err(ScopeError::Violation(format!(
                         "production scope excludes tests/docs: {path}"
                     )))
                 } else {
@@ -62,7 +62,7 @@ impl ScopeRules {
                 if is_test {
                     Ok(())
                 } else {
-                    Err(Error::ScopeViolation(format!("not in tests: {path}")))
+                    Err(ScopeError::Violation(format!("not in tests: {path}")))
                 }
             }
             Some(ScopeMode::RepoWide) => Ok(()),
@@ -70,12 +70,15 @@ impl ScopeRules {
                 if self.allowed.iter().any(|pattern| pattern.matches(&path)) {
                     Ok(())
                 } else {
-                    Err(Error::ScopeViolation(format!(
+                    Err(ScopeError::Violation(format!(
                         "not in custom allow: {path}"
                     )))
                 }
             }
-            None => Err(Error::Other(format!("unknown scope mode: {}", self.mode))),
+            None => Err(ScopeError::Invalid(format!(
+                "unknown scope mode: {}",
+                self.mode
+            ))),
         }
     }
 }
@@ -166,11 +169,15 @@ fn normalize_lexical(path: &Path) -> Option<PathBuf> {
 pub fn rules_for(state: &RunState, stage_name: &str) -> anyhow::Result<ScopeRules> {
     let pipe = pipeline::load(&state.pipeline_path)?;
     let stage = pipeline::find_stage(&pipe, stage_name).ok_or_else(|| {
-        crate::Error::NotFound(format!(
+        ScopeError::UnknownStage(format!(
             "{} {stage_name}",
             crate::models::constants::messages::UNKNOWN_STAGE
         ))
     })?;
+    stage_rules(state, stage)
+}
+
+fn stage_rules(state: &RunState, stage: &Stage) -> anyhow::Result<ScopeRules> {
     let spec = stage.scope.clone().unwrap_or(ScopeSpec {
         mode: Some(MODE_STAGE_DIR_ONLY.into()),
         allowed: vec![],
@@ -180,7 +187,7 @@ pub fn rules_for(state: &RunState, stage_name: &str) -> anyhow::Result<ScopeRule
     });
     Ok(ScopeRules {
         mode: spec.mode.unwrap_or_else(|| MODE_STAGE_DIR_ONLY.into()),
-        stage_dir: state.stage_dir(stage_name, stage.placement()),
+        stage_dir: state.stage_dir(&stage.name, stage.placement()),
         workspace_root: state.workspace_root.clone(),
         allowed: compile_globs(FIELD_ALLOWED, &spec.allowed)?,
         denied: compile_globs(FIELD_DENIED, &spec.denied)?,
@@ -193,7 +200,9 @@ fn compile_globs(field: &str, patterns: &[String]) -> anyhow::Result<Vec<glob::P
     crate::globs::compile_globs(patterns)
         .into_iter()
         .map(|compiled| {
-            compiled.map_err(|invalid| anyhow::anyhow!("invalid scope.{field} glob {invalid}"))
+            compiled.map_err(|invalid| {
+                ScopeError::Invalid(format!("invalid scope.{field} glob {invalid}")).into()
+            })
         })
         .collect()
 }
@@ -219,14 +228,9 @@ pub fn scope_json(state: &RunState, stage_name: &str) -> anyhow::Result<Resolved
     })
 }
 
-pub fn write_scope_json(
-    state: &RunState,
-    stage_name: &str,
-    report: &ResolvedScope,
-) -> anyhow::Result<PathBuf> {
-    let stage_dir = rules_for(state, stage_name)?.stage_dir;
-    std::fs::create_dir_all(&stage_dir)?;
-    let path = stage_dir.join(SCOPE_JSON_FILE);
+pub fn write_scope_json(report: &ResolvedScope) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(&report.stage_dir)?;
+    let path = report.stage_dir.join(SCOPE_JSON_FILE);
     std::fs::write(&path, serde_json::to_vec_pretty(report)?)?;
     Ok(path)
 }
@@ -294,7 +298,7 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         let Some(sdef) = pipeline::find_stage(&pipe, &stage.name) else {
             continue;
         };
-        let rules = match rules_for(state, &stage.name) {
+        let rules = match stage_rules(state, sdef) {
             Ok(r) => r,
             Err(error) => {
                 uninspected_stages.push(format!("{}: {error}", stage.name));

@@ -1,5 +1,6 @@
 //! Daemon-hosted terminals: HTTP (ureq) + SSE stream of `/api/terminals/{id}/stream`.
 use super::wire_event::WireEvent;
+use crate::desk_error::DeskError;
 use aidp_daemon_client::{bearer, AUTHORIZATION};
 use base64::Engine as _;
 use serde_json::Value;
@@ -33,14 +34,11 @@ impl Api {
         }
     }
 
-    /// JSON call; an empty answer is `Null`. Errors are readable strings.
-    pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    /// JSON call; an empty answer is `Null`.
+    pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, DeskError> {
         // ureq is built without TLS: say so instead of a bare "daemon injoignable".
         if self.base.starts_with("https://") {
-            return Err(
-                "https non pris en charge par le Desk : utiliser http:// dans aidp-desk.json"
-                    .into(),
-            );
+            return Err(DeskError::HttpsUnsupported);
         }
         let r = self
             .req(&self.agent, method, path)
@@ -54,21 +52,14 @@ impl Api {
         };
         match res {
             Ok(r) => {
-                let text = r.into_string().map_err(|e| e.to_string())?;
+                let text = r.into_string()?;
                 if text.trim().is_empty() {
                     return Ok(Value::Null);
                 }
-                serde_json::from_str(&text).map_err(|e| e.to_string())
+                Ok(serde_json::from_str(&text)?)
             }
-            Err(ureq::Error::Status(code, r)) => {
-                let msg = r
-                    .into_string()
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                    .and_then(|v| v["error"].as_str().map(String::from));
-                Err(msg.unwrap_or_else(|| format!("HTTP {code}")))
-            }
-            Err(_) => Err("daemon injoignable".into()),
+            Err(ureq::Error::Status(code, r)) => Err(refusal(code, r)),
+            Err(error) => Err(DeskError::Unreachable(Box::new(error))),
         }
     }
 
@@ -85,6 +76,16 @@ impl Api {
                 _ => StreamErr::Retry,
             })
     }
+}
+
+/// The daemon's `error` text of a refused call, else `HTTP <code>`.
+pub fn refusal(code: u16, response: ureq::Response) -> DeskError {
+    let message = response
+        .into_string()
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value["error"].as_str().map(String::from));
+    DeskError::Daemon(message.unwrap_or_else(|| format!("HTTP {code}")))
 }
 
 /// Why a stream did not open: `Fatal` (terminal gone, https unsupported) ends the reader, `Retry` reconnects.

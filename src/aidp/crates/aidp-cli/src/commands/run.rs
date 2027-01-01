@@ -6,7 +6,6 @@ use crate::args::common::DaemonUrl;
 use crate::args::RunOp;
 use crate::args_io::{apply_key_value_inputs, parse_inputs_json, read_arg_or_stdin};
 use crate::ctx::Ctx;
-use crate::models::constants::gateway_refusal::{HTTP_BAD_REQUEST_PREFIX, HTTP_NOT_FOUND_PREFIX};
 use crate::models::envelopes::RecordResumeEnvelope;
 use crate::models::exec_request::ExecRequest;
 use crate::models::exec_summary::ExecSummary;
@@ -19,6 +18,8 @@ use aidp_core::run::system_ports::SystemPorts;
 use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::ExitStatus;
+use aidp_gateway::models::enums::api_status::ApiStatus;
+use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_util::env::AUTO_APPROVE_GATES_ENV;
@@ -223,6 +224,21 @@ fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRu
     })
 }
 
+/// The exit status of a refused `run exec`: any other daemon failure is upstream.
+fn start_failure(error: anyhow::Error) -> anyhow::Error {
+    let message = error.to_string();
+    let refusal = error
+        .downcast_ref::<GatewayHttpError>()
+        .map(|refusal| ApiStatus::from_status(refusal.status));
+    let status = match refusal {
+        Some(ApiStatus::Unauthorized | ApiStatus::Forbidden) => ExitStatus::PolicyRefusal,
+        Some(ApiStatus::NotFound) => ExitStatus::NotFound,
+        Some(ApiStatus::BadRequest) => ExitStatus::Usage,
+        _ => ExitStatus::UpstreamFailure,
+    };
+    aidp_core::TypedExit { status, message }.into()
+}
+
 /// `aidp run exec`: starts a native run through the daemon, or drives it in-process.
 fn exec(ctx: &Ctx, request: ExecRequest) -> anyhow::Result<CommandOutput> {
     let mut launch = exec_launch(ctx, &request)?;
@@ -244,17 +260,7 @@ fn exec(ctx: &Ctx, request: ExecRequest) -> anyhow::Result<CommandOutput> {
             let body = serde_json::to_value(&launch)?;
             aidp_gateway::client::start_native_run(&request.url, body)
         });
-    let answer = started.map_err(|error| {
-        let message = error.to_string();
-        let status = if message.starts_with(HTTP_NOT_FOUND_PREFIX) {
-            ExitStatus::NotFound
-        } else if message.starts_with(HTTP_BAD_REQUEST_PREFIX) {
-            ExitStatus::Usage
-        } else {
-            ExitStatus::UpstreamFailure
-        };
-        anyhow::Error::from(aidp_core::TypedExit { status, message })
-    })?;
+    let answer = started.map_err(start_failure)?;
     Ok(CommandOutput::text(serde_json::to_string(&answer)?))
 }
 

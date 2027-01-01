@@ -705,6 +705,29 @@ fn the_first_start_queues_every_existing_ticket_text_once() {
     assert!(!ticket_text_feed::has_pending(&database));
 }
 
+#[test]
+fn an_unreadable_ticket_text_queue_is_not_reported_as_an_embedding_failure() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, true);
+    let events = hub.bus.subscribe();
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    database
+        .write(|transaction| {
+            transaction.execute("DROP TABLE ticket_text_dirty", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    hub.enqueue_ticket_text();
+
+    let data = wait_reindexed(&events);
+    assert_eq!(data["ok"], false);
+    assert!(data.to_string().contains("ticket text feed: "), "{data}");
+    assert!(!data.to_string().contains("embedding model"), "{data}");
+}
+
 const GONE_WORKTREE: &str = "GH-282_bug_capped_stop_0_1";
 const STANDALONE_REPO: &str = "standalone";
 

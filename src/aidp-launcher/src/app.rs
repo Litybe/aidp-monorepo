@@ -3,6 +3,7 @@ use crate::config::{Config, Theme};
 use crate::exit_plan::{self, Decision, Phase};
 use crate::git::{self, Branch, GitInfo};
 use crate::jobs::{log, step, Msg, Tx};
+use crate::log_line::LogLine;
 use crate::logtail::Tail;
 use crate::logview;
 use crate::services::{self, lock, Kind, Services};
@@ -55,7 +56,7 @@ pub struct App {
     selected: String,
     busy: Option<String>,
     svc_busy: [bool; Kind::COUNT],
-    lines: Vec<String>,
+    lines: Vec<LogLine>,
     stop_on_exit: bool,
     show_settings: bool,
     tails: Vec<Tailed>,
@@ -197,7 +198,7 @@ impl App {
     }
 
     fn push_line(&mut self, l: String) {
-        self.lines.push(l);
+        self.lines.push(LogLine::new(l));
         if self.lines.len() > MAX_LOG {
             self.lines.drain(..MAX_LOG / 5);
         }
@@ -545,11 +546,12 @@ impl App {
             }
             ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
             if compact(ui, "Copier").clicked() {
+                let needle = self.filter.to_lowercase();
                 let text = self
                     .lines
                     .iter()
-                    .filter(|l| logview::matches(l, &self.filter))
-                    .cloned()
+                    .filter(|l| l.matches(&needle))
+                    .map(|l| l.text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
                 ui.ctx().copy_text(text);
@@ -566,18 +568,16 @@ impl App {
             .show(ui, |ui| {
                 let font = egui::TextStyle::Monospace.resolve(ui.style());
                 let row_h = ui.fonts(|f| f.row_height(&font));
-                let shown: Vec<&String> = self
-                    .lines
-                    .iter()
-                    .filter(|l| logview::matches(l, &self.filter))
-                    .collect();
+                let needle = self.filter.to_lowercase();
+                let shown: Vec<&LogLine> =
+                    self.lines.iter().filter(|l| l.matches(&needle)).collect();
                 egui::ScrollArea::both()
                     .auto_shrink([false; 2])
                     .stick_to_bottom(self.auto_scroll)
                     .show_rows(ui, row_h, shown.len(), |ui, range| {
                         for l in &shown[range] {
                             ui.add(
-                                egui::Label::new(logview::layout(l, &font))
+                                egui::Label::new(logview::layout(&l.text, &font))
                                     .wrap_mode(egui::TextWrapMode::Extend),
                             );
                         }

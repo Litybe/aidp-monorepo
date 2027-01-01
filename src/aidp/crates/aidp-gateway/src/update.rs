@@ -3,6 +3,7 @@
 //! launcher applies it.
 
 use crate::models::constants::update::*;
+use crate::models::enums::update_error::UpdateError;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
 use crate::update_source::ReleaseSource;
@@ -164,11 +165,7 @@ impl Updater {
                 inner.error = None;
             }
             // A repo without any release is a calm state, not a failure.
-            Err(error)
-                if [NO_RELEASE_MESSAGE, GH_NO_RELEASE_STDERR]
-                    .iter()
-                    .any(|quiet| error.to_string().contains(quiet)) =>
-            {
+            Err(error) if error.is::<UpdateError>() => {
                 inner.latest_tag = None;
                 inner.error = None;
             }

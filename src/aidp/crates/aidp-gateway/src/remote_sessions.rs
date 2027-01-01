@@ -1,7 +1,7 @@
 //! The remote-control servers the daemon spawned through a provider: in memory, never persisted.
 
 use crate::models::constants::remote_sessions::{
-    ERROR_LINE_SEPARATOR, KEPT_OUTPUT_LINES, SPAWN_ERROR_PREFIX,
+    KEPT_OUTPUT_LINES, RUNNING_EXIT_POLL, SPAWN_ERROR_PREFIX, STARTING_EXIT_POLL,
 };
 use crate::models::enums::remote_session_status::RemoteSessionStatus;
 use crate::models::remote_session::RemoteSession;
@@ -182,9 +182,14 @@ impl RemoteSessions {
         let id = session.id.clone();
         thread::spawn(move || {
             let code = loop {
-                match lock(&child).try_wait() {
+                let polled = lock(&child).try_wait();
+                match polled {
                     Ok(Some(code)) => break Some(code),
-                    Ok(None) => thread::sleep(std::time::Duration::from_millis(15)),
+                    Ok(None) => {
+                        let url_found =
+                            with_entry(&entries, &id, |entry| entry.session.url.is_some());
+                        thread::sleep(exit_poll_interval(url_found == Some(true)));
+                    }
                     Err(_) => break None,
                 }
             };
@@ -201,7 +206,7 @@ impl RemoteSessions {
                     entry.session.error = Some(if lines.is_empty() {
                         format!("exited with code {}", code.unwrap_or(-1))
                     } else {
-                        lines.join(ERROR_LINE_SEPARATOR)
+                        lines.join("\n")
                     });
                 }
             });
@@ -228,6 +233,14 @@ impl RemoteSessions {
             entry.stopped = true;
             kill_entry(entry);
         }
+    }
+}
+
+fn exit_poll_interval(url_found: bool) -> std::time::Duration {
+    if url_found {
+        RUNNING_EXIT_POLL
+    } else {
+        STARTING_EXIT_POLL
     }
 }
 

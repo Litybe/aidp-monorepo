@@ -1,14 +1,14 @@
-use super::{classify_core, ExitStatus, TypedExit};
+use super::{classify_core, ExitStatus, RunError, ScopeError, TypedExit};
 
 #[test]
 fn classify_core_maps_not_found() {
-    let error = anyhow::Error::new(crate::Error::NotFound("missing".into()));
+    let error = anyhow::Error::new(RunError::NotFound("missing".into()));
     assert_eq!(classify_core(&error), Some(ExitStatus::NotFound));
 }
 
 #[test]
 fn classify_core_maps_scope_violation_to_policy_refusal() {
-    let error = anyhow::Error::new(crate::Error::ScopeViolation("blocked".into()));
+    let error = anyhow::Error::new(ScopeError::Violation("blocked".into()));
     assert_eq!(classify_core(&error), Some(ExitStatus::PolicyRefusal));
 }
 
@@ -29,7 +29,7 @@ fn classify_core_returns_none_for_plain_anyhow() {
 
 #[test]
 fn classify_core_finds_typed_cause_behind_context() {
-    let base = anyhow::Error::new(crate::Error::NotFound("missing".into()));
+    let base = anyhow::Error::new(RunError::NotFound("missing".into()));
     let wrapped = base.context("outer context");
     assert_eq!(classify_core(&wrapped), Some(ExitStatus::NotFound));
 }

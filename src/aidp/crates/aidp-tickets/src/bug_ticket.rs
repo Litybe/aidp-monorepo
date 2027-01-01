@@ -6,8 +6,7 @@
 //! source of truth for the sync: it gives the bug mirror its parent and its base branch, and makes
 //! the parent wait while the bug is open (the sync adds the bug to the parent's blockers).
 
-use crate::github_sync::github_of;
-use crate::model::Source;
+use crate::github_sync::{github_mirrors, github_of};
 use crate::models::blocker_link::BlockerLink;
 use crate::models::bug_rearm::BugRearm;
 use crate::models::constants::github::{
@@ -20,11 +19,15 @@ use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::github_issue::GithubIssue;
 use crate::models::github_port::GithubPort;
-use crate::store::{ListFilter, TicketStore};
+use crate::store::TicketStore;
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::LazyLock;
+
+static BUG_MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(BUG_MARKER_PATTERN).expect(VALID_REGEX));
 
 /// What the marker of a bug body says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,8 +38,7 @@ pub struct BugMarker {
 
 /// The marker of `body`, empty when the body carries none.
 pub fn parse_marker(body: &str) -> BugMarker {
-    let marker = Regex::new(BUG_MARKER_PATTERN).expect(VALID_REGEX);
-    let Some(captures) = marker.captures(body) else {
+    let Some(captures) = BUG_MARKER.captures(body) else {
         return BugMarker::default();
     };
     let mut parsed = BugMarker::default();
@@ -117,8 +119,7 @@ pub fn compose_body(
     written: &str,
     report: &str,
 ) -> String {
-    let marker = Regex::new(BUG_MARKER_PATTERN).expect(VALID_REGEX);
-    let written = marker.replace_all(written, "");
+    let written = BUG_MARKER.replace_all(written, "");
     let written = written.trim();
     if written.is_empty() {
         return bug_body(parent_key, parent_number, base, report);
@@ -213,11 +214,7 @@ pub fn create_allowing(
 
     let remote = port.sub_issues(&meta.repo, meta.number)?;
     let remote_bugs: Vec<_> = remote.iter().filter(|sub| is_bug(&sub.labels)).collect();
-    let local_children: Vec<_> = store
-        .list(&ListFilter {
-            source: Some(Source::Github),
-            ..ListFilter::default()
-        })?
+    let local_children: Vec<_> = github_mirrors(store, None)?
         .into_iter()
         .filter_map(|ticket| ticket.github)
         .filter(|github| {
@@ -377,11 +374,7 @@ pub fn rearm(
         .iter()
         .filter(|sub| is_bug(&sub.labels) && sub.state == IssueState::Closed)
         .map(|sub| sub.number);
-    let closed_local = store
-        .list(&ListFilter {
-            source: Some(Source::Github),
-            ..ListFilter::default()
-        })?
+    let closed_local = github_mirrors(store, None)?
         .into_iter()
         .filter_map(|ticket| ticket.github)
         .filter(|github| {

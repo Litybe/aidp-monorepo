@@ -1,3 +1,4 @@
+use crate::models::enums::word_error::WordError;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -19,8 +20,13 @@ impl FromStr for Track {
 
     /// Case-insensitive, surrounding whitespace ignored.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::from_label(&s.trim().to_ascii_lowercase())
-            .ok_or_else(|| anyhow::anyhow!("unknown track `{s}`: expected {EXPECTED}"))
+        Self::from_label(&s.trim().to_ascii_lowercase()).ok_or_else(|| {
+            WordError::Track {
+                word: s.to_string(),
+                expected: EXPECTED,
+            }
+            .into()
+        })
     }
 }
 

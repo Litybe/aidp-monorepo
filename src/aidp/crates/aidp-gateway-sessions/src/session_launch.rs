@@ -4,6 +4,8 @@ use super::*;
 use crate::models::constants::http_api::PROJECT_NOT_FOUND;
 use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
 use crate::models::constants::session_project as project_const;
+use crate::models::enums::session_error::SessionError;
+use aidp_util::carried_error::CarriedError;
 use aidp_util::paths::{path_key, path_under};
 
 impl SessionManager {
@@ -428,10 +430,11 @@ impl SessionManager {
                 let mut ancestry: Vec<String> = Vec::new();
                 let mut cursor = Some(parent.clone());
                 let mut steps = 0u32;
+                let max_steps = max_chain_depth() + 2;
                 while let Some(cur) = cursor {
                     ancestry.push(cur.id.clone());
                     steps += 1;
-                    if steps > max_chain_depth() + 2 {
+                    if steps > max_steps {
                         break;
                     }
                     cursor = match &cur.context_from {
@@ -579,7 +582,7 @@ impl SessionManager {
         match launched {
             Some(Ok(_)) => Ok(()),
             Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
-            _ => bail!(QUEUED_SESSION_GONE),
+            _ => bail!(CarriedError::new(SessionError::QueuedSessionGone)),
         }
     }
 
@@ -593,7 +596,7 @@ impl SessionManager {
             let _ = self.transition_best_effort(id, exited, |_| {});
             match started {
                 Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
-                _ => bail!(QUEUED_SESSION_GONE),
+                _ => bail!(CarriedError::new(SessionError::QueuedSessionGone)),
             }
         }
         Ok(())
@@ -721,12 +724,8 @@ impl SessionManager {
                 .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?;
             return crate::session_resume::resumable_session_id(&record, provider).map(Some);
         }
-        let session_id = provider
-            .find_session(&project.path, resume_from)
-            .map_err(session_error)?;
-        provider
-            .validate_session_id(&session_id)
-            .map_err(session_error)?;
+        let session_id = provider.find_session(&project.path, resume_from)?;
+        provider.validate_session_id(&session_id)?;
         Ok(Some(session_id))
     }
 

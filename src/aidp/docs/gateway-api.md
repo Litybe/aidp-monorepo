@@ -95,6 +95,8 @@ These guards narrow the risk without removing it: a build or test command the al
 ### JSON conventions
 
 - Every request and response body is camelCase JSON. Rust fields are `snake_case`; `#[serde(rename_all = "camelCase")]` on each struct does the translation.
+- `POST /api/tickets/:key/flow`, `POST /api/projects/import` and `PUT /api/automations/:id` answer `400` to a
+  body that is not an object, and the first two to a mistyped field. Only an empty or `null` body takes the defaults.
 - An absent optional field is omitted from the response rather than sent as `null` (`#[serde(skip_serializing_if = "Option::is_none")]` throughout). Don't rely on a key being present just because the type says `Option`.
 - A boolean query parameter is on with `1`, `true`, `yes` or `on` and off with `0` or `false` (case ignored); absent or anything else keeps its default.
 - A path segment is percent-decoded, except one that would decode into a path (`%2F`, `..`), which is read as written.
@@ -121,9 +123,19 @@ Every route's error goes through `ApiError`, a typed enum mapping to a status an
 | `ShuttingDown` | 503 | `shutting_down` |
 | `Upstream` | 502 | `upstream` |
 | `Io` (a `std::io::Error` anywhere in the error chain) | 500 | `io` |
-| untyped internal fallback | 500 | `internal` |
+| database, state-store or ticket-store failure | 500 | `internal` |
 | request body over the size cap | 413 | `payload_too_large` |
 | untyped validation | 400 | `bad_request` |
+
+Agent-provider, Unity and daemon state-file errors answer the status of their kind, the same on every
+route: a request the provider cannot honour is 400,
+an unknown session is 404, an unreadable providers config or provider settings file
+(voice setup included) 503, a busy agent 409, a
+provider that cannot be started 502, a state file the daemon cannot read or write 500 `io`.
+
+A `404` means a route or the resource it names: the studio reads it as a missing route. So an unknown
+provider named by a launch is the refusal of the route (`400`, `409` on ticket start and
+`POST /api/prs/fix`), as is a flow or entry the flow engine does not know outside `/api/flows`.
 
 Every error response — typed or untyped — is built by the same envelope constructor
 (`err`/`api_err` in `crates/aidp-gateway/src/http.rs`), so `code` is always present, never just
@@ -368,6 +380,7 @@ daemon call, the answer cut to 24 000 characters; an HTTP error is a tool result
 value falls back to 8 MiB. The daemon reads the variable once, at startup, inside `serve_on()`.
 The routes that carry base64 files (`POST /api/sessions`, `.../{id}/resume`, `.../{id}/reply`, `.../{id}/files`) take
 about 13.4 MiB, so a 10 MiB upload fits; a limit set below 8 MiB applies to them too.
+`POST /api/sessions/:id/files` answers `400` for an unknown session or a refused upload.
 Rules, evaluated in order:
 
 1. The [auth and read-only gate](#auth-and-read-only-mode--lot-5a) runs first, before a single body
@@ -379,7 +392,9 @@ Rules, evaluated in order:
 3. The body is read through `Read::take(limit + 1)`. When the bytes actually received exceed the
    limit, the daemon answers the same `413`. This bounded read is the reference bound, not rule 2:
    with `Transfer-Encoding: chunked`, `tiny_http` ignores `Content-Length`.
-4. A non-empty body that is not valid JSON gets `400 {"error":"invalid JSON body"}`, before routing.
+4. A body whose read fails, or that ends before the announced `Content-Length`, gets `400`: it is never
+   routed as a complete one.
+5. A non-empty body that is not valid JSON gets `400 {"error":"invalid JSON body"}`, before routing.
    An **empty** body still counts as `{}`, so its responses are byte-identical to what they were
    before LOC-25 — for example `POST /api/sessions` with no body still answers
    ``400 {"error":"invalid body: missing field `projectId`"}``.
@@ -806,6 +821,8 @@ The reason is the `reason` field of the queue entry.
 Sets the test checkout of a project: body `{ "testCheckout": "<absolute path>" }`; `null` or a blank string clears it.
 Body `{ "path": "<absolute path>" }` moves the project to another existing directory (id and name kept; a path another project has is refused); both fields may be sent together.
 Answers `200` with the project, `400` for a relative, missing or taken path or a non-string value, `404` for an unknown project.
+Every project route that changes the registry (add, discover, clone, import, update, delete) answers `500`
+(`code: io`) and changes nothing when `projects.json` cannot be saved.
 A project with a `testCheckout` lists it in `GET /api/projects` (`"testCheckout": "C:/UNITY_PROJECT"`); without one the
 field is absent. `workspace: project` flows (the test lane), their sessions and `GET /api/unity/status` use it instead
 of `path`. CLI: `aidp gateway projects test-checkout <id> <path>`, `aidp gateway projects test-checkout <id> --clear`.
@@ -1303,7 +1320,8 @@ List every saved preset.
 Upsert: a non-empty `id` in the body updates that preset in place and preserves its `createdAt`
 (only `updatedAt` changes); an absent or empty `id` creates a new one. `400` with a per-field
 message (`"name is required"`, `"projectId is required"`, `"templateId is required"`, checked in
-that order) when a required field is missing. Emits `preset.saved`.
+that order) when a required field is missing. Emits `preset.saved`. `500` (`io`) when
+`presets.json` cannot be written; the preset list is then unchanged and nothing is emitted.
 
 ```bash
 curl -X POST http://127.0.0.1:3001/api/presets \
@@ -1313,7 +1331,8 @@ curl -X POST http://127.0.0.1:3001/api/presets \
 
 ### `DELETE /api/presets/:id`
 
-`404` (`"preset not found"`) if the id doesn't exist.
+`404` (`"preset not found"`) if the id doesn't exist; `500` (`io`) when `presets.json` cannot be
+written, and the preset stays.
 
 ```bash
 curl -X DELETE http://127.0.0.1:3001/api/presets/PRESET_ID
@@ -1690,10 +1709,13 @@ Gains `sessions.queued` — the total queue depth across every project — along
 | `POST /api/tickets/:key/start` | `{ force? }` — manual start: sets `manual_priority`, queues the ticket, ticks. |
 | `POST /api/tickets/:key/cancel` / `/route` | The CLI verbs of the same names, over HTTP. `cancel` also aborts the ticket's active flow, its running session included. |
 | `POST /api/tickets/:key/status` | `{ status, phase?, reason?, force? }` — a manual transition, journaled with actor `human`. `phase` (`dev`, `to-test`, `testing`) also sets the ticket phase and, for a GitHub mirror, the label (`aidp:to-test`, `aidp:testing`): "send to test". A `status` equal to the current one with a `phase` only sets the phase. `400` an unknown `phase`. `200 {key, from, to, path, phase?}`. `409` when the transition is not allowed from the current status (the message lists the allowed targets), or when it leaves `in-progress` without `force`. |
-| `POST /api/tickets/:key/force` | `{ target, reason? }` — a forced move to any board column, whatever the current status: see [tickets.md](tickets.md#forced-move). `target` is `ready`, `review`, `to-test`, `testing`, `merge`, `blocked` or `done`. Aborts the active flow, writes status, phase and state label, then for `review`, `testing` and `merge` restarts the flow of the route that declares that entry. `200 {key, target, from, to, phase?, aborted, flow?, entry?}`. `400` an unknown target, `404` an unknown ticket, `409` no flow of the route declares the entry, `503` no flow engine. |
+| `POST /api/tickets/:key/force` | `{ target, reason? }` — a forced move to any board column, whatever the current status: see [tickets.md](tickets.md#forced-move). `target` is `ready`, `review`, `to-test`, `testing`, `merge`, `blocked` or `done`. Aborts the active flow, writes status, phase and state label, then for `review`, `testing` and `merge` restarts the flow of the route that declares that entry. `200 {key, target, from, to, phase?, aborted, flow?, entry?}`. `400` an unknown target, `404` an unknown ticket, `409` no flow of the route declares the entry, `503` no flow engine. A flow restart that fails answers `400` for an unknown flow or entry, `409` when a run is already active, and `503` code `config` when no project matches the ticket. |
 | `POST /api/tickets/:key/adopt` | `{ pr }` (URL or number) — attaches an existing PR to a `todo` or `queued` ticket and moves it to `in-review` without a session. `200` with the updated ticket, `404` unknown ticket, `409` ticket in another status. |
 | `POST /api/tickets/:key/flow` | `{ flow?, settings? }` — starts the named flow for the ticket, through the same start as `POST /api/flows`. `400` when no `flow` is named: there is no default. It does not read the dispatcher pause state. `201` with the run, `404` unknown ticket, `409` the ticket already has a flow run that is not finished (the body carries it under `existing`), `503` flows unavailable. |
 | `GET /api/tickets/:key/flow` | `200` the run of the ticket, as `GET /api/flows/:key`. `404` no run. |
+
+`start`, `cancel` and `status` answer `409` for an unknown ticket and for a refusal with no type of its own;
+a database or ticket-store failure `500`.
 
 Each ticket of `GET /api/tickets` (and `ticket` of the detail) carries `flowSummary`: the most recent
 non-terminal flow whose ticket key is the ticket's, or `null` (also when flows are unavailable).
@@ -2560,7 +2582,8 @@ people's PRs: `review_requested`, raised when the PR requests your review.
 
 Fingerprint: `<owner/repo>#<n>:<signal>:<head_sha>[:<comment id or reviewer>]`. The store is
 `~/.aidp/gateway/pr-attention.json`, keyed by fingerprint with `{firstSeen, notified, read}`. Dedup
-reads this file, so it survives a daemon restart. Each newly notified signal creates an inbox entry
+reads this file, so it survives a daemon restart. The read entries of a pull request that is no
+longer open in a repository listed whole are dropped; unread ones stay. Each newly notified signal creates an inbox entry
 of kind `pr.attention` and publishes the bus event `pr.attention`.
 
 ### `GET /api/prs/attention?unread=`
@@ -2705,7 +2728,9 @@ Refusals use the standard `{error, code}` body:
 - `409` when the PR is closed or merged.
 - `409` when the workspace is busy; the error names the holder session or workflow stage.
 - `409` when the launch would wait in the queue; the error says whether the workspace or the live
-  session limit held it.
+  session limit held it. A queued launch that cannot be withdrawn is followed as a started one.
+- A session that cannot start answers the status of its cause (a provider that cannot be started is
+  `502`); an untyped refusal of the launch is `409`.
 
 ### Workspace
 
@@ -3005,7 +3030,7 @@ The last 50 `AutomationRun`s for one automation, newest first (`list_runs(Some(i
 ### `GET /api/automation-runs`
 
 The last N `AutomationRun`s across every automation, newest first. `limit` query param, default 50.
-Both routes read the same `automation-runs.jsonl` (append-only; the latest line per run id wins) and
+Both routes read the same `automation-runs.jsonl` (append-only, cut to its last 8 MiB when the daemon starts; the latest line per run id wins) and
 feed the same Historique view.
 
 ### `AutomationRun`
@@ -3685,6 +3710,9 @@ The provider builds the list (see [providers.md](providers.md#model-catalog)); D
 picked `model` and `effort` back unchanged, in `POST /api/sessions` and `POST /api/terminals`.
 `POST /api/terminals` takes both for a provider tab and hands them to the provider's interactive command
 of a new session.
+
+`GET /api/terminals/:id/stream` closes a client that stopped reading (128 chunks behind) instead of
+dropping output; a new connection replays the scrollback.
 
 ### `DELETE /api/settings/providers/:id/cooldown`
 

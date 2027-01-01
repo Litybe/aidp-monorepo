@@ -3,6 +3,7 @@ use aidp_core::models::constants::offline::OFFLINE_ENV;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_issue::{GithubIssue, IssueDependency};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 /// One recorded label edit: issue number, labels added, labels removed.
@@ -119,7 +120,7 @@ fn a_sync_returns_the_report_and_a_view_carries_the_github_fields() {
     assert_eq!(report["source"], "github");
 
     let (ticket, _, _) = store.get("GH-12").unwrap();
-    let view = ticket_view(&ticket);
+    let view = serde_json::to_value(ticket_view(&ticket)).unwrap();
     assert_eq!(view["githubNumber"], 12);
     assert_eq!(view["url"], "https://github.com/o/r/issues/12");
     assert_eq!(view["route"], "code");
@@ -148,7 +149,10 @@ fn the_background_pass_writes_back_the_label_of_a_changed_status() {
     store.save(&mut ticket, &body, &extra).unwrap();
 
     let result = background_pass(workspace.path(), &port, false);
-    assert_eq!(result["labelsPushed"], 1, "{result}");
+    assert!(
+        matches!(&result, Ok(SyncOutcome::Pushed { pushed: 1, errors }) if errors.is_empty()),
+        "{result:?}"
+    );
     let edits = port.edits.lock().unwrap().clone();
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].1, vec!["aidp:queued".to_string()]);
@@ -174,7 +178,7 @@ fn after_tick_spawns_nothing_once_every_mirror_was_pushed() {
     };
     run(&store, &port, &SyncRequest::default()).unwrap();
     *LAST_PULL.lock().unwrap() = Some(Instant::now());
-    background_pass(workspace.path(), &port, false);
+    background_pass(workspace.path(), &port, false).unwrap();
     let writes_before = port.edits.lock().unwrap().len();
     after_tick(&store);
     assert!(
@@ -243,10 +247,55 @@ fn with_the_offline_switch_on_no_github_call_is_made() {
     assert!(!RUNNING.load(Ordering::SeqCst), "no thread is started");
     let pulled = background_pass(workspace.path(), &port, true);
     let pushed = background_pass(workspace.path(), &port, false);
-    assert_eq!(pulled["offline"], true);
-    assert_eq!(pushed["offline"], true);
+    assert!(matches!(pulled, Ok(SyncOutcome::Offline)));
+    assert!(matches!(pushed, Ok(SyncOutcome::Offline)));
     assert_eq!(*port.listed.lock().unwrap(), calls_before);
     assert!(port.edits.lock().unwrap().is_empty());
     let refused = handle(&store, &SyncRequest::default()).unwrap_err();
     assert!(refused.downcast_ref::<SyncRefused>().is_some(), "{refused}");
+}
+
+#[test]
+fn a_background_pass_without_a_store_says_why() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
+    let workspace = vault(true);
+    TicketStore::open(workspace.path()).unwrap();
+    let (database, _) = aidp_state::resolve_for_vault(workspace.path()).unwrap();
+    let other = TempWorkspace::new("ticket-sync-other");
+    aidp_state::bind_vault(other.path(), database);
+    let result = background_pass(other.path(), &FakeGithub::default(), true);
+    assert!(
+        matches!(result, Err(TicketSyncError::Open(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_panicking_pass_releases_its_claim() {
+    static CLAIM: AtomicBool = AtomicBool::new(false);
+    let pass = std::thread::spawn(|| {
+        let _guard = PassGuard::claim(&CLAIM).unwrap();
+        assert!(PassGuard::claim(&CLAIM).is_none());
+        panic!("the pass fails half way");
+    });
+    assert!(pass.join().is_err());
+    assert!(PassGuard::claim(&CLAIM).is_some());
+}
+
+#[test]
+fn a_view_adds_its_keys_to_the_frontmatter_with_null_for_what_is_unset() {
+    let ticket = Ticket::new("LOC-1", Source::Local, "s", "code", chrono::Utc::now());
+    let mut expected = serde_json::to_value(&ticket).unwrap();
+    let added = serde_json::json!({
+        "githubNumber": null, "url": null, "phase": ticket.autopilot.phase().as_str(),
+        "branch": null, "route": null, "milestone": null, "labels": [],
+        "parent": null, "blockedBy": [], "links": {},
+    });
+    for (key, value) in added.as_object().unwrap() {
+        expected[key] = value.clone();
+    }
+    assert_eq!(
+        serde_json::to_value(ticket_view(&ticket)).unwrap(),
+        expected
+    );
 }

@@ -1,6 +1,7 @@
 //! Where the updater reads releases from: GitHub through the authenticated `gh` CLI.
 
 use crate::models::constants::update::*;
+use crate::models::enums::update_error::UpdateError;
 use aidp_api_types::models::constants::update_package::MANIFEST_FILE;
 use aidp_core::bounded_process::run_bounded;
 use aidp_integrations::models::constants::gh_args::JQ_FLAG;
@@ -32,6 +33,14 @@ fn run(command: &mut Command, limit: Duration) -> anyhow::Result<String> {
     );
     ensure!(output.success(), "{}", output.stderr_text().trim());
     Ok(output.stdout_text().trim().to_string())
+}
+
+/// A `gh release view` failure that only says the repo has no release becomes its own type.
+fn release_failure(error: anyhow::Error) -> anyhow::Error {
+    if error.to_string().contains(GH_NO_RELEASE_STDERR) {
+        return UpdateError::NoRelease.into();
+    }
+    error
 }
 
 fn tar_program() -> PathBuf {
@@ -71,8 +80,9 @@ impl ReleaseSource for GhReleaseSource {
                 ".tagName",
             ]),
             Duration::from_secs(CHECK_TIMEOUT_SECS),
-        )?;
-        ensure!(!tag.is_empty(), NO_RELEASE_MESSAGE);
+        )
+        .map_err(release_failure)?;
+        ensure!(!tag.is_empty(), UpdateError::NoRelease);
         Ok(tag)
     }
 

@@ -37,7 +37,7 @@ fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
 
 fn refusal(spec: &AgentSpec, unenforced: UnenforcedRules) -> String {
     match validate_launch(spec, unenforced) {
-        Err(AgentError::Config(message)) => message,
+        Err(AgentError::InvalidReply(message)) => message,
         other => panic!("expected a config refusal, got {other:?}"),
     }
 }

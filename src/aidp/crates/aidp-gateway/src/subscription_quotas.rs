@@ -9,9 +9,6 @@ use crate::models::constants::subscription_quotas::{
     FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, WEEKLY_NEEDLES,
 };
 
-const FIVE_HOUR_LABEL: &str = "5h";
-const WEEKLY_LABEL: &str = "weekly";
-
 fn is_antigravity(quota: &ProviderQuota) -> bool {
     quota.runner == ProviderRunner::Antigravity
         || quota
@@ -103,11 +100,11 @@ fn claude(quotas: &[ProviderQuota]) -> Option<SubscriptionQuota> {
         five_hour: subscription
             .five_hour
             .as_ref()
-            .and_then(|window| claude_window(FIVE_HOUR_LABEL, window)),
+            .and_then(|window| claude_window("5h", window)),
         weekly: subscription
             .seven_day
             .as_ref()
-            .and_then(|window| claude_window(WEEKLY_LABEL, window)),
+            .and_then(|window| claude_window("weekly", window)),
         error: None,
     })
 }

@@ -60,7 +60,7 @@ pub fn collect_for_provider(
         add(
             &mut merged,
             SlashCommandKind::Command,
-            COMPACT_COMMAND,
+            "compact",
             Some("Compacter le contexte de la session"),
         );
     }
@@ -123,7 +123,7 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 fn from_events(events: &[Value], merged: &mut Merged) {
     for event in events
         .iter()
-        .filter(|e| text(e, KEY_KIND) == Some(KIND_SYSTEM))
+        .filter(|e| text(e, "kind") == Some(KIND_SYSTEM))
     {
         let lists = [
             ("slashCommands", SlashCommandKind::Command, KEY_DESCRIPTION),
@@ -215,7 +215,7 @@ pub(crate) fn command_files(root: &Path) -> Vec<(String, PathBuf)> {
             .and_then(Path::file_name)
             .and_then(|n| n.to_str());
         let name = match namespace {
-            Some(namespace) => format!("{namespace}{COMMAND_NAMESPACE_SEPARATOR}{stem}"),
+            Some(namespace) => format!("{namespace}:{stem}"),
             None => stem.to_string(),
         };
         found.push((name, path));

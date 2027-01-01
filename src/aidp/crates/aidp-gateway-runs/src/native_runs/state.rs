@@ -3,6 +3,7 @@
 
 use super::agent_board::AgentBoard;
 use super::autonomy::{reply_assumptions, reply_escalations};
+use super::dispatch::stage_dir;
 use super::scope_guard;
 use crate::models::constants::native_shutdown::SUSPENDED_STORE;
 use crate::models::enums::native_reason::NativeReason;
@@ -21,6 +22,7 @@ use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
 use aidp_core::models::constants::run_purge::DETAIL_PURGED_REFUSAL;
+use aidp_core::models::enums::run_error::RunError;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
@@ -208,7 +210,7 @@ impl RunStore {
         let (state, view) = if stored {
             let (committed, ()) = run::update_native(&database, &run_id, |fresh, stored_view| {
                 if stored_view.is_some() {
-                    return Err(anyhow::Error::new(aidp_core::Error::Conflict(format!(
+                    return Err(anyhow::Error::new(RunError::Conflict(format!(
                         "run {} already has a daemon view",
                         fresh.run_id
                     ))));
@@ -234,18 +236,20 @@ impl RunStore {
 
     /// The folder the write guard leaves alone in the run's workspace.
     pub fn write_exemption(&self) -> Option<String> {
-        let view = self.view();
-        let vault_root = self.state().vault_root;
-        scope_guard::write_exemption(&view.workspace, &view.run_dir, vault_root.as_deref())
+        let vault_root = self.vault_root();
+        self.read_view(|view| {
+            scope_guard::write_exemption(&view.workspace, &view.run_dir, vault_root.as_deref())
+        })
     }
 
     /// Loads a run from the database; an error when it holds no daemon view of `run_id`.
     pub fn open(database: &Arc<StateDb>, run_id: &str) -> anyhow::Result<RunStore> {
-        let record = run::find(database, run_id)?
-            .ok_or_else(|| anyhow::anyhow!("no run `{run_id}` in the state database"))?;
+        let record = run::find(database, run_id)?.ok_or_else(|| {
+            DomainError::NotFound(format!("no run `{run_id}` in the state database"))
+        })?;
         let view_text = record
             .native
-            .ok_or_else(|| anyhow::anyhow!("run `{run_id}` has no daemon view"))?;
+            .ok_or_else(|| DomainError::NotFound(format!("run `{run_id}` has no daemon view")))?;
         let state = record.state;
         let view = view_of(Some(&view_text), &state, run_id)?;
         if view.detail_purged {
@@ -274,6 +278,22 @@ impl RunStore {
 
     pub fn state(&self) -> RunState {
         lock(&self.inner).state.clone()
+    }
+
+    /// The vault holding the run, without cloning the state.
+    pub fn vault_root(&self) -> Option<PathBuf> {
+        lock(&self.inner).state.vault_root.clone()
+    }
+
+    /// The compiled pipeline of the run, without cloning the state.
+    pub fn pipeline_path(&self) -> PathBuf {
+        lock(&self.inner).state.pipeline_path.clone()
+    }
+
+    /// Directory of `stage`: the one its state names, else under the run directory.
+    pub fn stage_dir(&self, stage: &str) -> PathBuf {
+        let inner = lock(&self.inner);
+        stage_dir(&inner.view.run_dir, &inner.state.stages, stage)
     }
 
     /// Reads from the view under the lock without cloning it; `read` must be quick.
@@ -424,7 +444,11 @@ impl RunStore {
                 ?event,
                 "stage transition refused"
             );
-            anyhow::anyhow!("{}: stage {name} is {}", reject.code(), row.status.as_str())
+            anyhow::Error::from(DomainError::Conflict(format!(
+                "{}: stage {name} is {}",
+                reject.code(),
+                row.status.as_str()
+            )))
         })?;
         row.status = next.status;
         row.resumed = next.resumed;

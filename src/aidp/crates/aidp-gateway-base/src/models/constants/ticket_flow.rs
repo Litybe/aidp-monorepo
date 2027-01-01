@@ -8,8 +8,6 @@ pub const STEP_READY: &str = "ready";
 pub const STEP_CHECKS: &str = "checks";
 /// Step of the delivery flow whose completion moves the ticket to done.
 pub const STEP_MERGE: &str = "merge";
-/// Message of the reply sent when a flow route lookup finds no handler.
-pub const FLOW_ROUTE_MISSING: &str = "flow route is not served";
 /// Refusal of a start that names no flow.
 pub const FLOW_NOT_NAMED: &str =
     "no flow named: set `flow` in the request (`aidp flow start <KEY> --flow <name>`)";

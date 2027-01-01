@@ -17,7 +17,7 @@ fn vault_with(config: Option<&str>, routing: Option<&str>) -> TempWorkspace {
 }
 
 fn text_of(vault: &TempWorkspace, name: &str) -> String {
-    fs::read_to_string(todo_file(vault.path(), name)).unwrap()
+    fs::read_to_string(todo_file(vault.path(), name).unwrap()).unwrap()
 }
 
 fn paths_of(outcome: Outcome) -> Vec<String> {
@@ -78,7 +78,7 @@ fn a_budget_put_changes_only_the_given_keys_and_keeps_the_comments() {
     assert!(text.contains("# tickets in-progress at once"));
     assert!(text.contains("dispatcher_extra_note: kept"));
     assert!(text.contains("    code: 4M"));
-    let config = todo_file(vault.path(), CONFIG_FILE);
+    let config = todo_file(vault.path(), CONFIG_FILE).unwrap();
     assert!(fs::read_dir(config.parent().unwrap())
         .unwrap()
         .all(|entry| !entry
@@ -368,7 +368,10 @@ fn the_model_policy_is_read_replaced_and_dropped() {
 
     assert!(changed);
     assert_eq!(reply["models"]["code"]["report"], "low");
-    assert_eq!(load_policy(&todo_file(vault.path(), CONFIG_FILE)).len(), 2);
+    assert_eq!(
+        load_policy(&todo_file(vault.path(), CONFIG_FILE).unwrap()).len(),
+        2
+    );
     let text = text_of(&vault, CONFIG_FILE);
     assert!(text.contains("# aidp ticket dispatcher configuration"));
     assert!(text.contains("dispatcher_extra_note: kept"));
@@ -760,4 +763,22 @@ fn an_embedding_model_change_requires_a_reload() {
     let body = json!({ "system": { "agents": { "distill_model": "opus" } } });
     let (reply, _) = write(Some(vault.path()), SettingsSection::System, &body).unwrap();
     assert_eq!(reply["reloadRequired"], false);
+}
+
+#[test]
+fn a_state_database_without_a_directory_fails_instead_of_reading_the_working_directory() {
+    let vault = TempWorkspace::new("settings-no-directory");
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    aidp_state::bind_vault(vault.path(), std::sync::Arc::new(database));
+
+    let outcome = read(Some(vault.path()), SettingsSection::Budget);
+
+    aidp_state::unbind_vault(vault.path());
+    match outcome {
+        Err(SettingsFailure::Api(ApiStatus::Internal, message)) => assert_eq!(
+            message,
+            "this state database has no directory for config files"
+        ),
+        other => panic!("expected an internal failure, got {other:?}"),
+    }
 }

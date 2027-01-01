@@ -1,5 +1,6 @@
 //! Tiny file store: atomic JSON documents and append-only JSONL logs.
 
+use crate::models::enums::store_error::StoreError;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::fs;
@@ -57,13 +58,37 @@ pub fn load_list<T: DeserializeOwned>(file: &Path) -> (Vec<T>, Option<String>) {
 
 /// The refusal of a write to `file` when its load failed with `load_error`.
 pub fn ensure_writable(file: &Path, load_error: Option<&str>) -> anyhow::Result<()> {
+    Ok(refuse_unreadable(file, load_error)?)
+}
+
+fn refuse_unreadable(file: &Path, load_error: Option<&str>) -> Result<(), StoreError> {
     match load_error {
-        Some(error) => anyhow::bail!(
-            "{} cannot be read and is left untouched: {error}",
-            file.display()
-        ),
+        Some(reason) => Err(StoreError::Unreadable {
+            path: file.to_path_buf(),
+            reason: reason.to_string(),
+        }),
         None => Ok(()),
     }
+}
+
+/// [`ensure_writable`] then [`write_json`], for an owner that answers a failed save.
+pub fn save_document<T: Serialize + ?Sized>(
+    file: &Path,
+    load_error: Option<&str>,
+    data: &T,
+) -> Result<(), StoreError> {
+    refuse_unreadable(file, load_error)?;
+    let text = serde_json::to_string_pretty(data).map_err(|source| StoreError::Json {
+        path: file.to_path_buf(),
+        source,
+    })?;
+    if let Some(dir) = file.parent() {
+        ensure_dir(dir);
+    }
+    aidp_util::fs::write_atomic(file, text.as_bytes()).map_err(|source| StoreError::Write {
+        path: file.to_path_buf(),
+        source,
+    })
 }
 
 /// The unreadable-document report of `relative` under `state_dir` holding a `T`, when it is one.
@@ -210,21 +235,29 @@ pub fn read_jsonl_page<T: DeserializeOwned>(
 /// before the start of the file its first (possibly partial) line is
 /// dropped. A missing or unreadable file yields no items.
 pub fn read_jsonl_bounded<T: DeserializeOwned>(file: &Path) -> JsonlRead<T> {
-    let empty = || JsonlRead {
-        items: Vec::new(),
-        truncated: false,
-    };
+    let (mut items, truncated) = scan_newest_first(file, usize::MAX);
+    items.reverse();
+    JsonlRead { items, truncated }
+}
+
+/// The last `limit` records of a JSONL log, newest first; older lines are not parsed.
+pub fn read_jsonl_newest<T: DeserializeOwned>(file: &Path, limit: usize) -> Vec<T> {
+    scan_newest_first(file, limit).0
+}
+
+/// [`read_jsonl_bounded`] newest first, stopping at `limit` records.
+fn scan_newest_first<T: DeserializeOwned>(file: &Path, limit: usize) -> (Vec<T>, bool) {
     let Ok(mut handle) = fs::File::open(file) else {
-        return empty();
+        return (Vec::new(), false);
     };
     let Ok(metadata) = handle.metadata() else {
-        return empty();
+        return (Vec::new(), false);
     };
     let mut newest_first: Vec<T> = Vec::new();
     let mut carry: Vec<u8> = Vec::new();
     let mut position = metadata.len();
     let mut scanned: u64 = 0;
-    while position > 0 && scanned < MAX_SCAN_BYTES {
+    while position > 0 && scanned < MAX_SCAN_BYTES && newest_first.len() < limit {
         let read_len = CHUNK_SIZE.min(position);
         let start = position - read_len;
         let Some(mut chunk) = read_chunk(&mut handle, start, read_len) else {
@@ -244,13 +277,9 @@ pub fn read_jsonl_bounded<T: DeserializeOwned>(file: &Path) -> JsonlRead<T> {
             carry.clear();
             chunk
         };
-        collect_lines_newest_first(&complete_region, &mut newest_first);
+        collect_lines_newest_first(&complete_region, &mut newest_first, limit);
     }
-    newest_first.reverse();
-    JsonlRead {
-        items: newest_first,
-        truncated: position > 0,
-    }
+    (newest_first, position > 0)
 }
 
 /// Reads `len` bytes of `handle` starting at `start`, or `None` on any I/O error.
@@ -262,8 +291,11 @@ fn read_chunk(handle: &mut fs::File, start: u64, len: u64) -> Option<Vec<u8>> {
 }
 
 /// Parses the complete lines of `region` from last to first into `sink`.
-fn collect_lines_newest_first<T: DeserializeOwned>(region: &[u8], sink: &mut Vec<T>) {
+fn collect_lines_newest_first<T: DeserializeOwned>(region: &[u8], sink: &mut Vec<T>, limit: usize) {
     for line in region.split(|&byte| byte == b'\n').rev() {
+        if sink.len() >= limit {
+            return;
+        }
         let line = line.strip_suffix(CARRIAGE_RETURN).unwrap_or(line);
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;

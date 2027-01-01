@@ -81,7 +81,7 @@ pub fn is_unity_editor_owned(path: &str) -> bool {
 
 /// True when `workspace` is a Unity project and `path` is a file the editor rewrites by itself.
 fn is_editor_owned(workspace: &Path, path: &str) -> bool {
-    is_unity_project(workspace) && is_unity_editor_owned(path)
+    is_unity_editor_owned(path) && is_unity_project(workspace)
 }
 
 fn is_under(path: &str, prefix: &str) -> bool {
@@ -155,7 +155,7 @@ pub fn capture_task_baseline(
     let mut hashes = BTreeMap::new();
     let mut contents = BTreeMap::new();
     let mut unreadable = BTreeSet::new();
-    for (path, read) in dirty_contents(worktree, runner, exempt_prefix)? {
+    for (path, read) in dirty_contents(worktree, runner, exempt_prefix, |read| read)? {
         hashes.insert(path.clone(), content_hash(&read));
         match read {
             Ok(bytes) => {
@@ -182,11 +182,8 @@ pub fn changed_since(
     baseline: &TaskWriteBaseline,
     runner: &dyn ProcessRunner,
 ) -> Result<Vec<String>, ToolError> {
-    let current: BTreeMap<String, Option<u64>> =
-        dirty_contents(worktree, runner, baseline.exempt_prefix.as_deref())?
-            .into_iter()
-            .map(|(path, read)| (path, content_hash(&read)))
-            .collect();
+    let exempt = baseline.exempt_prefix.as_deref();
+    let current = dirty_contents(worktree, runner, exempt, |read| content_hash(&read))?;
     let mut changed: BTreeSet<String> = current
         .iter()
         .filter(|(path, hash)| baseline.hashes.get(*path) != Some(*hash))
@@ -270,13 +267,14 @@ fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Option<St
     }
 }
 
-/// Bytes of every dirty path; `None` marks a path missing from disk, an error one that cannot be read.
-#[expect(clippy::type_complexity, reason = "private map with one caller")]
-fn dirty_contents(
+/// What `keep` retains of the bytes of each dirty path, read one file at a time; `None` marks a
+/// path missing from disk, an error one that cannot be read.
+fn dirty_contents<T>(
     worktree: &Path,
     runner: &dyn ProcessRunner,
     exempt_prefix: Option<&str>,
-) -> Result<BTreeMap<String, std::io::Result<Option<Vec<u8>>>>, ToolError> {
+    keep: impl Fn(std::io::Result<Option<Vec<u8>>>) -> T,
+) -> Result<BTreeMap<String, T>, ToolError> {
     Ok(dirty_paths(worktree, runner)?
         .into_iter()
         .filter(|path| !is_exempt(path, exempt_prefix))
@@ -287,7 +285,7 @@ fn dirty_contents(
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error),
             };
-            (path, read)
+            (path, keep(read))
         })
         .collect())
 }

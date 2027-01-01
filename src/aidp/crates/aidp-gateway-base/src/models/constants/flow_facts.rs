@@ -42,7 +42,3 @@ pub const PR_FILE_REPO_KEYS: &[&str] = &["repository", "repo"];
 pub const PR_FILE_BRANCH_KEYS: &[&str] = &["branch", "head"];
 /// `pr.json` keys of the head commit, by preference.
 pub const PR_FILE_SHA_KEYS: &[&str] = &["commit_sha", "head_sha", "commit"];
-/// Flow view key listing the session or native run of each pipeline effect.
-pub const VIEW_SESSIONS: &str = "sessions";
-/// Flow view key carrying the pull request the run opened.
-pub const VIEW_PR: &str = "pr";

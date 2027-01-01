@@ -1,5 +1,4 @@
 pub const USAGE_SUBCOMMAND: &str = "usage";
-pub const JSON_FLAG: &str = "--json";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
 /// Hermes `--provider` values backed by a rate-limited subscription plan.
 pub const SUBSCRIPTION_PROVIDERS: [&str; 4] =

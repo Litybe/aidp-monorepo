@@ -50,15 +50,17 @@ pub struct VaultStatus {
     pub legacy_runs: usize,
 }
 
-pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> VaultStatus {
+/// The status, and the failure to read the run database if any; its counts are then zero.
+pub fn collect_vault_status(
+    workspace_root: &Path,
+    explicit: Option<&Path>,
+) -> (VaultStatus, anyhow::Result<()>) {
     let resolved_vault = aidp_core::vault::resolve(explicit, workspace_root);
-    let (mut repos, mut runs) = (0usize, 0usize);
-    if let Some(vault) = &resolved_vault {
-        if let Ok(database) = aidp_core::run::database_for(Some(&vault.root), workspace_root) {
-            repos = aidp_core::run::repos(&database).map_or(0, |found| found.len());
-            runs = aidp_core::run::count(&database, None).map_or(0, |total| total as usize);
-        }
-    }
+    let (counts, read) = match run_counts(resolved_vault.as_ref(), workspace_root) {
+        Ok(counts) => (counts, Ok(())),
+        Err(error) => ((0, 0, 0), Err(error)),
+    };
+    let (repos, runs, legacy_runs) = counts;
     let repo_seg = aidp_core::vault::repo_segment(workspace_root);
     let knowledge = resolved_vault
         .as_ref()
@@ -67,26 +69,7 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
         .as_deref()
         .map(|d| read_child_dirs(d).len())
         .unwrap_or(0);
-    let legacy_runs = aidp_core::run::database_for(None, workspace_root)
-        .ok()
-        .and_then(|database| {
-            aidp_core::run::list_summaries(
-                &database,
-                &aidp_core::models::run_record::RunFilter {
-                    workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
-                    ..Default::default()
-                },
-            )
-            .ok()
-        })
-        .map_or(0, |found| {
-            found
-                .iter()
-                .filter(|record| record.vault_root.is_none())
-                .count()
-        });
-
-    VaultStatus {
+    let status = VaultStatus {
         configured: resolved_vault.is_some(),
         root: resolved_vault
             .as_ref()
@@ -113,7 +96,31 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
             .and_then(|vault| vault.ambiguity.clone()),
         config_file: aidp_core::vault::config_file().map(|p| p.display().to_string()),
         legacy_runs,
+    };
+    (status, read)
+}
+
+/// The repos and runs of the vault, and the legacy runs of the workspace.
+fn run_counts(
+    vault: Option<&aidp_core::vault::Vault>,
+    workspace_root: &Path,
+) -> anyhow::Result<(usize, usize, usize)> {
+    let (mut repos, mut runs) = (0, 0);
+    if let Some(vault) = vault {
+        let database = aidp_core::run::database_for(Some(&vault.root), workspace_root)?;
+        repos = aidp_core::run::repos(&database)?.len();
+        runs = aidp_core::run::count(&database, None)? as usize;
     }
+    let database = aidp_core::run::database_for(None, workspace_root)?;
+    let filter = aidp_core::models::run_record::RunFilter {
+        workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let legacy_runs = aidp_core::run::list_summaries(&database, &filter)?
+        .iter()
+        .filter(|record| record.vault_root.is_none())
+        .count();
+    Ok((repos, runs, legacy_runs))
 }
 
 fn read_child_dirs(dir: &Path) -> Vec<PathBuf> {
@@ -133,7 +140,8 @@ fn status(
     vault: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.cwd_or(workspace_root);
-    let vault_status = collect_vault_status(&workspace, vault.as_deref());
+    let (vault_status, read) = collect_vault_status(&workspace, vault.as_deref());
+    read?;
     let value = serde_json::to_value(&vault_status)?;
     let rendered = crate::output::render_value(format.unwrap_or_default(), &value)?;
     Ok(CommandOutput::text(rendered))

@@ -34,6 +34,7 @@ use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
 use aidp_core::bounded_process::finish_within;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessSpec;
+use aidp_core::DomainError;
 use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
 use aidp_util::names::PR_FILE;
 use serde_json::{json, Map, Value};
@@ -42,16 +43,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `with` key selecting the failure family of the `fail` action.
-pub const WITH_KIND: &str = "kind";
-/// `with` key carrying the delay of the `timer` probe.
-pub const WITH_SECONDS: &str = "seconds";
-/// `with` key listing the gates a pipeline step pre-approves.
-pub const WITH_AUTO_APPROVE_GATES: &str = "autoApproveGates";
-/// `with` key switching a pipeline step to autonomous mode.
-pub const WITH_AUTONOMOUS: &str = "autonomous";
-/// `with` key choosing the engine of a pipeline step.
-pub const WITH_ENGINE: &str = "engine";
 /// Autonomous mode of a pipeline step whose `with` omits the key.
 pub const DEFAULT_AUTONOMOUS: bool = true;
 
@@ -59,10 +50,9 @@ const ERROR_DETAIL_MAX_CHARS: usize = 2000;
 const NATIVE_OUTPUT_FILES: &[(&str, &str)] = &[
     (OUTPUT_PR_FILE, PR_FILE),
     (OUTPUT_PR_BODY_FILE, PR_BODY_FILE),
-    (OUTPUT_FINDINGS, FINDINGS_FILE),
+    ("findings", FINDINGS_FILE),
     (OUTPUT_VERIFY, VERIFY_FILE),
 ];
-const OUTPUT_FINDINGS: &str = "findings";
 const OUTPUT_VERIFY: &str = "verify";
 const PR_BODY_FILE: &str = "pr-body.md";
 const FINDINGS_FILE: &str = "findings.json";
@@ -112,7 +102,7 @@ impl FlowAction for FailAction {
             .unwrap_or("fail action")
             .to_string();
         let business =
-            with.get(WITH_KIND).and_then(Value::as_str) == Some(ActionErrorKind::Business.as_str());
+            with.get("kind").and_then(Value::as_str) == Some(ActionErrorKind::Business.as_str());
         if business {
             ActionOutcome::BusinessError(message)
         } else {
@@ -126,7 +116,7 @@ pub struct TimerProbe;
 
 impl WaitProbe for TimerProbe {
     fn poll(&self, context: &ProbeContext, with: &BTreeMap<String, Value>) -> ProbeOutcome {
-        let seconds = with.get(WITH_SECONDS).and_then(Value::as_i64).unwrap_or(0);
+        let seconds = with.get("seconds").and_then(Value::as_i64).unwrap_or(0);
         let elapsed = context.now_ms - context.started_ms >= seconds.saturating_mul(1000);
         if elapsed {
             ProbeOutcome::done(BTreeMap::new())
@@ -609,6 +599,17 @@ impl ManagerSessions {
     }
 }
 
+/// Logs why `action` failed; a run or session that is gone or already ended is expected.
+fn warn_unless_settled(id: &str, action: &str, error: &anyhow::Error) {
+    let settled = matches!(
+        error.downcast_ref::<DomainError>(),
+        Some(DomainError::NotFound(_) | DomainError::Conflict(_))
+    );
+    if !settled {
+        tracing::warn!(id, "{action}: {error:#}");
+    }
+}
+
 fn ended_status(session: SessionStatus) -> PipelineRunStatus {
     match session {
         SessionStatus::Done => PipelineRunStatus::Done,
@@ -766,8 +767,11 @@ impl SessionPort for ManagerSessions {
             LaunchedRun::Native { run_id } => Ok(SessionStart::Started(run_id)),
             LaunchedRun::Session(Launch::Started(record)) => Ok(SessionStart::Started(record.id)),
             LaunchedRun::Session(Launch::Queued(queued)) => {
-                let _ = self.manager.queue_cancel(&queued.id);
-                Ok(SessionStart::Queued)
+                if self.manager.withdraw_queued(&queued.id)? {
+                    Ok(SessionStart::Queued)
+                } else {
+                    Ok(SessionStart::Started(queued.id))
+                }
             }
         }
     }
@@ -803,7 +807,11 @@ impl SessionPort for ManagerSessions {
     }
 
     fn resume_paused(&self, session_id: &str) -> bool {
-        self.launcher.native().retry_failed(session_id).is_ok()
+        self.launcher
+            .native()
+            .retry_failed(session_id)
+            .map_err(|error| warn_unless_settled(session_id, "run not resumed", &error))
+            .is_ok()
     }
 
     fn state(&self, session_id: &str) -> SessionState {
@@ -850,11 +858,14 @@ impl SessionPort for ManagerSessions {
     }
 
     fn cancel(&self, session_id: &str) {
-        if self.launcher.native().get(session_id).is_some() {
-            let _ = self.launcher.native().cancel(session_id);
-            return;
+        let cancelled = if self.launcher.native().get(session_id).is_some() {
+            self.launcher.native().cancel(session_id)
+        } else {
+            self.manager.cancel(session_id)
+        };
+        if let Err(error) = cancelled {
+            warn_unless_settled(session_id, "session not cancelled", &error);
         }
-        let _ = self.manager.cancel(session_id);
     }
 
     fn agent_jobs(&self, run_id: &str) -> Vec<AgentJobSummary> {

@@ -16,7 +16,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
 
-const FILES_SEGMENT: &str = "files";
 /// Most entries one listing returns.
 pub const MAX_ENTRIES: usize = 2000;
 /// Largest file the read route serves, in bytes.
@@ -184,7 +183,7 @@ pub fn handle(manager: &NativeRunManager, method: &Method, path: &str) -> Option
         return None;
     }
     let run_id = aidp_util::url::decode_path(parts.next()?);
-    if parts.next()? != FILES_SEGMENT {
+    if parts.next()? != "files" {
         return None;
     }
     let file_path = parts.next().unwrap_or("");

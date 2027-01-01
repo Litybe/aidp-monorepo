@@ -1,6 +1,7 @@
 use aidp_core::DomainError;
 use aidp_core::ExitStatus;
 use aidp_integrations::IntegrationError;
+use aidp_util::carried_error::CarriedError;
 
 #[test]
 fn ticket_error_not_found_classifies_not_found() {
@@ -27,4 +28,22 @@ fn session_error_shutting_down_classifies_upstream_failure() {
 fn unclassifiable_error_falls_back_to_internal() {
     let e = anyhow::anyhow!("something unexpected happened");
     assert_eq!(super::classify(&e), ExitStatus::Internal);
+}
+
+#[test]
+fn carried_error_classifies_by_its_kind() {
+    let carried = CarriedError::new(DomainError::Conflict("busy".into()));
+    let e = anyhow::Error::new(carried);
+    assert_eq!(super::classify(&e), ExitStatus::PolicyRefusal);
+}
+
+#[test]
+fn agent_and_unity_errors_classify_by_their_kind() {
+    let agent = anyhow::Error::new(aidp_agents::AgentError::Config("bad".into()));
+    assert_eq!(super::classify(&agent), ExitStatus::Usage);
+    let unity = anyhow::Error::new(aidp_unity::UnityError::InvalidValue {
+        name: "platform",
+        value: "x".into(),
+    });
+    assert_eq!(super::classify(&unity), ExitStatus::Usage);
 }

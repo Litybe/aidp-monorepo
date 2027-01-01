@@ -4,8 +4,7 @@
 use crate::bus::Bus;
 use crate::flows::FlowEngine;
 use crate::models::constants::ticket_force::{
-    EVENT_TICKET_STATUS, FLOWS_UNAVAILABLE, FORCED_BLOCKED_REASON, FORCED_REASON_PREFIX,
-    FORCE_ACTOR, REASON_SEPARATOR,
+    EVENT_TICKET_STATUS, FORCED_BLOCKED_REASON, FORCED_REASON_PREFIX, FORCE_ACTOR,
 };
 use crate::models::enums::{ApiStatus, ForceTarget};
 use crate::models::ticket_flow_request::TicketFlowRequest;
@@ -55,7 +54,8 @@ fn flow_to_restart(
     if !target.restarts_flow() {
         return Ok(None);
     }
-    let engine = flows.ok_or_else(|| refusal(ApiStatus::Config, FLOWS_UNAVAILABLE))?;
+    let engine =
+        flows.ok_or_else(|| refusal(ApiStatus::Config, "the flow engine is not running"))?;
     let candidates = route_flows(store, ticket, target);
     let names: Vec<&str> = candidates.iter().map(String::as_str).collect();
     engine
@@ -77,7 +77,7 @@ fn flow_to_restart(
 fn journal_reason(target: ForceTarget, reason: Option<&str>) -> String {
     let forced = format!("{FORCED_REASON_PREFIX}{}", target.as_str());
     match reason.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => format!("{forced}{REASON_SEPARATOR}{text}"),
+        Some(text) => format!("{forced} {text}"),
         None => forced,
     }
 }

@@ -6,8 +6,7 @@ use crate::http::App;
 use crate::models::api_error::Reply;
 use crate::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
 use crate::models::constants::model_service::{
-    CODE_BATCH_TOO_LARGE, CODE_MODEL_MISSING, CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED,
-    SEGMENT_EMBED_PENDING, SEGMENT_MODEL, SEGMENT_START, SEGMENT_STOP,
+    CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED, SEGMENT_EMBED_PENDING, SEGMENT_MODEL,
 };
 use crate::models::constants::routes::MEMORY_SEGMENT;
 use crate::models::enums::ApiStatus;
@@ -43,7 +42,7 @@ fn start(app: &App) -> Reply {
     if !app.memory.model().start() {
         return failure(
             ApiStatus::Conflict,
-            CODE_MODEL_MISSING,
+            "model_missing",
             "the embedding model is not installed",
         );
     }
@@ -86,7 +85,7 @@ fn embed(app: &App, body: &Value) -> Reply {
     if request.texts.len() > EMBED_MAX_TEXTS {
         return failure(
             ApiStatus::BadRequest,
-            CODE_BATCH_TOO_LARGE,
+            "batch_too_large",
             format!("at most {EMBED_MAX_TEXTS} texts per call"),
         );
     }
@@ -132,8 +131,8 @@ pub fn handle(
         }
         (Method::Patch, [MEMORY_SEGMENT, SEGMENT_MODEL]) => Some(patch(app, body)),
         (Method::Post, [MEMORY_SEGMENT, SEGMENT_MODEL, action]) => match *action {
-            SEGMENT_START => Some(start(app)),
-            SEGMENT_STOP => Some(stop(app)),
+            "start" => Some(start(app)),
+            "stop" => Some(stop(app)),
             SEGMENT_EMBED_PENDING => Some(embed_pending(app)),
             _ => None,
         },

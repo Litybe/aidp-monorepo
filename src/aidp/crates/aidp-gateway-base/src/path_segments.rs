@@ -6,8 +6,6 @@ use aidp_util::url::decode_path;
 
 const SEGMENT_SEPARATOR: char = '/';
 const PATH_SEPARATORS: [char; 2] = [SEGMENT_SEPARATOR, '\\'];
-const CURRENT_DIR: &str = ".";
-const PARENT_DIR: &str = "..";
 
 /// The decoded segments of `path` (already stripped of its prefix and slashes).
 pub fn split(path: &str) -> Vec<String> {
@@ -32,7 +30,7 @@ pub fn api_segments(path: &str) -> Vec<String> {
 
 fn decode_name(raw: &str) -> String {
     let decoded = decode_path(raw);
-    if decoded.contains(PATH_SEPARATORS) || decoded == CURRENT_DIR || decoded == PARENT_DIR {
+    if decoded.contains(PATH_SEPARATORS) || decoded == "." || decoded == ".." {
         raw.to_string()
     } else {
         decoded

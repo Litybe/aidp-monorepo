@@ -33,7 +33,7 @@ use aidp_unity::inspect::{
     PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
-use aidp_util::error_kind::{ErrorKind, HasErrorKind};
+use aidp_util::error_kind::HasErrorKind;
 use aidp_util::file_names::file_safe;
 use aidp_util::sync::lock;
 use serde::Serialize;
@@ -44,9 +44,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
 
-const QUERY_SCRIPT: &str = "script";
-const QUERY_PALETTE: &str = "palette";
-const QUERY_PALETTE_FILE: &str = "palette_file";
 const QUERY_TOLERANCE: &str = "tolerance";
 const QUERY_MAX_SPRITES: &str = "max_sprites";
 const PROFILER_DIR: &str = "unity-profiler";
@@ -156,11 +153,7 @@ fn json_reply<T: Serialize>(result: Result<T, UnityError>) -> RunFilesReply {
     match result {
         Ok(value) => RunFilesReply::Json(STATUS_OK, json!(value)),
         Err(error) => {
-            let status = if error.kind() == ErrorKind::Invalid {
-                ApiStatus::BadRequest
-            } else {
-                ApiStatus::Internal
-            };
+            let status = ApiStatus::from(error.kind());
             RunFilesReply::Json(status.status(), ApiError::new(status, error).body())
         }
     }
@@ -240,11 +233,8 @@ fn snapshot_reply(file: &Path, body: &Value) -> RunFilesReply {
 
 fn palette_options(query: &HashMap<String, String>) -> Result<PaletteOptions, UnityError> {
     let mut options = PaletteOptions::from_text(
-        query.get(QUERY_PALETTE).map(String::as_str),
-        query
-            .get(QUERY_PALETTE_FILE)
-            .filter(|f| !f.is_empty())
-            .cloned(),
+        query.get("palette").map(String::as_str),
+        query.get("palette_file").filter(|f| !f.is_empty()).cloned(),
     )?;
     if let Some(text) = query.get(QUERY_TOLERANCE) {
         options.tolerance = text.parse().map_err(|_| UnityError::InvalidValue {
@@ -289,7 +279,7 @@ pub fn handle(
     let asset = query.get(QUERY_PATH).map_or("", String::as_str);
     let refresh = query.contains_key(QUERY_REFRESH);
     let indexed = || cached_index(root, refresh);
-    let script = query.get(QUERY_SCRIPT).map_or("", String::as_str);
+    let script = query.get("script").map_or("", String::as_str);
     Some(match route {
         InspectRoute::ProfilerSnapshot => snapshot_reply(&profiler_file(app, &project.id), body),
         InspectRoute::PatchPrefab => patch_reply(root, body, patch_prefab),

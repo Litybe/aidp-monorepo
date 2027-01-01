@@ -24,8 +24,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::{error, warn};
 
-pub const EVENT_READY_CHANGED: &str = "pr.ready_changed";
-pub const EVENT_BRANCH_UPDATED: &str = "pr.branch_updated";
 pub const EVENT_MERGED: &str = "pr.merged";
 pub const EVENT_THREAD_REPLIED: &str = "pr.thread_replied";
 pub const EVENT_THREADS_RESOLVED: &str = "pr.threads_resolved";
@@ -136,7 +134,7 @@ pub fn handle_ready(
         .and_then(|store| find_ticket(ctx, store, &request.repo, request.number));
     finish(
         ctx,
-        EVENT_READY_CHANGED,
+        "pr.ready_changed",
         &request.repo,
         request.number,
         outcome,
@@ -155,7 +153,7 @@ pub fn handle_update_branch(
         open_store(ctx).and_then(|store| find_ticket(ctx, &store, &request.repo, request.number));
     finish(
         ctx,
-        EVENT_BRANCH_UPDATED,
+        "pr.branch_updated",
         &request.repo,
         request.number,
         outcome,

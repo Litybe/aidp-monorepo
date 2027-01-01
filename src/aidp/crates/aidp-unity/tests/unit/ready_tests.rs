@@ -175,3 +175,21 @@ fn an_editor_silent_for_135_seconds_is_not_closed_by_default() {
     let report = ensure_ready_pausing(&FakeGit::new(), &request, &editor).unwrap();
     assert!(report.ok, "{:?}", report.blocked);
 }
+
+#[test]
+fn only_the_line_ending_change_is_discarded_before_a_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = FakeGit::new();
+    git.seed(
+        dir.path(),
+        None,
+        "main",
+        &[("eol.txt", "a\nb\n"), ("real.txt", "a")],
+    );
+    std::fs::write(dir.path().join("eol.txt"), "a\r\nb\r\n").unwrap();
+    std::fs::write(dir.path().join("real.txt"), "changed").unwrap();
+    discard_editor_noise(&git, dir.path()).unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(read("eol.txt"), "a\nb\n");
+    assert_eq!(read("real.txt"), "changed");
+}

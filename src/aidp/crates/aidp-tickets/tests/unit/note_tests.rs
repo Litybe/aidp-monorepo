@@ -514,3 +514,12 @@ fn every_ticket_field_is_a_known_frontmatter_key() {
     known.sort_unstable();
     assert_eq!(written, known);
 }
+
+#[test]
+fn a_refused_note_names_its_reason_as_a_variant() {
+    let error = parse("---\ntitle: x\n---\nbody\n").unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<crate::models::enums::note_error::NoteError>(),
+        Some(crate::models::enums::note_error::NoteError::MissingMarker)
+    ));
+}

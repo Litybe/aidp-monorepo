@@ -16,7 +16,6 @@ pub mod config;
 pub mod context_provider;
 pub mod cost;
 pub mod domain_error;
-pub mod errors;
 pub mod exec_plan;
 pub mod exit_status;
 pub mod expr;
@@ -66,7 +65,6 @@ pub mod verify;
 pub mod workflow_emit;
 
 pub use domain_error::DomainError;
-pub use errors::Error;
 pub use exit_status::{ExitStatus, TypedExit};
 pub use render::render_value;
 

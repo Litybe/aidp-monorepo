@@ -42,7 +42,10 @@ pub(super) fn refuse_protected(branch: &str) -> Result<(), String> {
 /// Fetches `branch` once it is known to be allowed; its remote tip and the remote base.
 pub(super) fn fetched_tips(git: &Git<'_>, branch: &str) -> Result<(String, String), String> {
     refuse_protected(branch)?;
-    converge::fetch(git, branch);
+    for name in [HARNESS_BASE, branch] {
+        converge::fetch(git, name)
+            .map_err(|error| format!("`{name}` was not fetched from {HARNESS_REMOTE}: {error}"))?;
+    }
     let remote_tip = format!("{HARNESS_REMOTE}/{branch}");
     let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
     if !git.resolves(&remote_tip) || !git.resolves(&base) {

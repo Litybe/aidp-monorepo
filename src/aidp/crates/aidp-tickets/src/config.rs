@@ -14,6 +14,7 @@ use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
 };
 use crate::models::constants::state_keys::{CONFIG_HASH_MAX_BYTES, SETTING_PATH_SEPARATOR};
+use crate::models::enums::config_error::ConfigError;
 use crate::models::enums::dispatcher_launch::DispatcherLaunch;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::enums::unknown_policy::UnknownPolicy;
@@ -905,43 +906,53 @@ pub fn unknown_system_settings(vault_root: &Path) -> Vec<String> {
 }
 
 /// The decoded text of a hand-edited file; `None` when it is missing or blank.
-fn read_decoded(file: &Path) -> Result<Option<String>, String> {
+fn read_decoded(file: &Path) -> Result<Option<String>, ConfigError> {
     match aidp_util::text::read_text_file(file) {
         Ok(text) if text.trim().is_empty() => Ok(None),
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("cannot read {}: {error}", file.display())),
+        Err(cause) => Err(ConfigError::Read {
+            file: file.to_path_buf(),
+            cause,
+        }),
     }
 }
 
 /// The configuration of `file` and its unknown system keys.
-fn parse_applied(file: &Path) -> Result<(Config, Vec<String>), String> {
+fn parse_applied(file: &Path) -> Result<(Config, Vec<String>), ConfigError> {
     match read_decoded(file)? {
         None => Ok((Config::default(), Vec::new())),
         Some(text) => Ok((config_of_text(file, &text)?, unknown_in_text(&text))),
     }
 }
 
-fn parse_config_file(file: &Path) -> Result<Config, String> {
+fn parse_config_file(file: &Path) -> Result<Config, ConfigError> {
     match read_decoded(file)? {
         None => Ok(Config::default()),
         Some(text) => config_of_text(file, &text),
     }
 }
 
-fn config_of_text(file: &Path, text: &str) -> Result<Config, String> {
-    let mut config: Config = serde_yaml::from_str(text)
-        .map_err(|error| format!("invalid {}: {error}", file.display()))?;
+fn invalid_file(file: &Path, cause: serde_yaml::Error) -> ConfigError {
+    ConfigError::Invalid {
+        file: file.to_path_buf(),
+        cause,
+    }
+}
+
+fn config_of_text(file: &Path, text: &str) -> Result<Config, ConfigError> {
+    let mut config: Config =
+        serde_yaml::from_str(text).map_err(|cause| invalid_file(file, cause))?;
     config.github.follow_label_prefix();
     Ok(config)
 }
 
-fn check_routing_file(file: &Path) -> Result<(), String> {
+fn check_routing_file(file: &Path) -> Result<(), ConfigError> {
     match read_decoded(file)? {
         None => Ok(()),
         Some(text) => serde_yaml::from_str::<serde_yaml::Value>(&text)
             .map(|_| ())
-            .map_err(|error| format!("invalid {}: {error}", file.display())),
+            .map_err(|cause| invalid_file(file, cause)),
     }
 }
 
@@ -972,6 +983,7 @@ fn check_config_dir(config_dir: &Path) -> Option<String> {
     parse_config_file(&config_dir.join(CONFIG_YAML_FILE))
         .err()
         .or_else(|| check_routing_file(&config_dir.join(ROUTING_FILE)).err())
+        .map(|error| error.to_string())
 }
 
 /// [`config_error_dir`] for the state directory of `vault_root`.

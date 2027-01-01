@@ -2,9 +2,7 @@
 //! Every write re-reads the PR state, writes through `pr_writes`, then refreshes caches and the bus.
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
-use crate::models::constants::pr_detail_events::{
-    PR_COMMENT_CREATED, PR_COMMENT_DELETED, PR_COMMENT_UPDATED, PR_REVIEW_SUBMITTED,
-};
+use crate::models::constants::pr_detail_events::PR_COMMENT_CREATED;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::file_blob::FileBlob;
@@ -14,6 +12,7 @@ use crate::models::pr_detail_context::PrDetailContext;
 use crate::models::pr_detail_query::PrDetailQuery;
 use crate::models::pr_drafts_request::PrDraftsRequest;
 use crate::models::pr_file_diff_response::PrFileDiffResponse;
+use crate::models::pr_file_index::PrFileIndex;
 use crate::models::pr_file_view::PrFileView;
 use crate::models::pr_files_response::PrFilesResponse;
 use crate::models::pr_review_comment_request::PrReviewCommentRequest;
@@ -39,7 +38,6 @@ use aidp_integrations::pr_writes;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::collections::HashSet;
 
 const MAX_FILE_DIFF_FALLBACKS: usize = 10;
@@ -89,26 +87,32 @@ fn finish(
     to_value(response)
 }
 
-fn find_file(
+fn find_file<'i>(
     ctx: &PrDetailContext<'_>,
     repo: &str,
     number: u64,
     path: &str,
-) -> Result<PrFile, PrRouteError> {
-    for page in FIRST_PAGE..=MAX_FILE_PAGES {
+    index: &'i mut PrFileIndex,
+) -> Result<&'i PrFile, PrRouteError> {
+    while !index.files.contains_key(path)
+        && !index.complete
+        && FIRST_PAGE + index.pages_read <= MAX_FILE_PAGES
+    {
+        let page = FIRST_PAGE + index.pages_read;
         let listed =
             pr_files(ctx.runner, repo, number, page, FILES_PER_PAGE).map_err(PrRouteError::from)?;
-        if let Some(file) = listed.files.into_iter().find(|file| file.filename == path) {
-            return Ok(file);
-        }
-        if !listed.has_more {
-            break;
+        index.pages_read += 1;
+        index.complete = !listed.has_more;
+        for file in listed.files {
+            index.files.entry(file.filename.clone()).or_insert(file);
         }
     }
-    Err(PrRouteError::refused(
-        ApiStatus::BadRequest,
-        "the file is not part of the pull request diff",
-    ))
+    index.files.get(path).ok_or_else(|| {
+        PrRouteError::refused(
+            ApiStatus::BadRequest,
+            "the file is not part of the pull request diff",
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -120,12 +124,9 @@ fn ensure_in_diff(
     line: u32,
     side: DiffSide,
     start_line: Option<u32>,
-    found: &mut HashMap<String, PrFile>,
+    index: &mut PrFileIndex,
 ) -> Result<(), PrRouteError> {
-    if !found.contains_key(path) {
-        found.insert(path.to_string(), find_file(ctx, repo, number, path)?);
-    }
-    let patch = match found[path].patch.clone() {
+    let patch = match find_file(ctx, repo, number, path, index)?.patch.clone() {
         Some(patch) => patch,
         None => pr_file_diff(ctx.runner, repo, number, path).map_err(PrRouteError::from)?,
     };
@@ -144,10 +145,10 @@ fn ensure_draft_in_diff(
     repo: &str,
     number: u64,
     draft: &ReviewDraft,
-    found: &mut HashMap<String, PrFile>,
+    index: &mut PrFileIndex,
 ) -> Result<(), PrRouteError> {
     let (path, line, side) = (&draft.path, draft.line, draft.side);
-    ensure_in_diff(ctx, repo, number, path, line, side, draft.start_line, found)
+    ensure_in_diff(ctx, repo, number, path, line, side, draft.start_line, index)
 }
 
 fn ensure_own_comment(
@@ -383,7 +384,7 @@ fn comment_edit_with_state(
     };
     finish(
         ctx,
-        PR_COMMENT_UPDATED,
+        "pr.comment_updated",
         &request.repo,
         request.number,
         event,
@@ -419,7 +420,7 @@ fn comment_delete_with_state(
     };
     finish(
         ctx,
-        PR_COMMENT_DELETED,
+        "pr.comment_deleted",
         &query.repo,
         query.number,
         &event,
@@ -451,7 +452,7 @@ fn review_comment_create_with_state(
         request.line,
         request.side,
         request.start_line,
-        &mut HashMap::new(),
+        &mut PrFileIndex::default(),
     )?;
     let draft = ReviewDraft {
         id: format!("{}:{}", request.path, request.line),
@@ -546,9 +547,9 @@ fn review_submit_with_state(
 ) -> Result<Value, PrRouteError> {
     let drafts = ctx.drafts.get(&request.repo, request.number);
     ensure_review_allowed(state, &request, drafts.len())?;
-    let mut found = HashMap::new();
+    let mut index = PrFileIndex::default();
     for draft in &drafts {
-        ensure_draft_in_diff(ctx, &request.repo, request.number, draft, &mut found)?;
+        ensure_draft_in_diff(ctx, &request.repo, request.number, draft, &mut index)?;
     }
     let outcome = pr_writes::review_submit(
         ctx.runner,
@@ -572,7 +573,7 @@ fn review_submit_with_state(
     };
     finish(
         ctx,
-        PR_REVIEW_SUBMITTED,
+        "pr.review_submitted",
         &request.repo,
         request.number,
         event,
@@ -586,8 +587,15 @@ pub fn handle_viewed(
     request: PrViewedRequest,
 ) -> Result<Value, PrRouteError> {
     if request.viewed {
-        let file = find_file(ctx, &request.repo, request.number, &request.path)?;
-        let sha = file.sha.ok_or_else(|| {
+        let mut index = PrFileIndex::default();
+        let file = find_file(
+            ctx,
+            &request.repo,
+            request.number,
+            &request.path,
+            &mut index,
+        )?;
+        let sha = file.sha.clone().ok_or_else(|| {
             PrRouteError::refused(ApiStatus::BadRequest, "the file has no blob sha to mark")
         })?;
         ctx.viewed

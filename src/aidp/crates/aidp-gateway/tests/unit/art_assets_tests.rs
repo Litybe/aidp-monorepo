@@ -186,8 +186,9 @@ fn paginates_with_a_cursor() {
 fn the_scan_cache_keeps_only_the_most_recent_runs() {
     use super::{remember, Scan};
     use std::collections::HashMap;
+    use std::sync::Arc;
     const CAP: usize = 5;
-    let mut cache: HashMap<String, Scan> = HashMap::new();
+    let mut cache: HashMap<String, Arc<Scan>> = HashMap::new();
     for index in 0..40 {
         let scan = Scan {
             stamp: "done".to_string(),
@@ -203,6 +204,47 @@ fn the_scan_cache_keeps_only_the_most_recent_runs() {
     assert_eq!(cache.len(), CAP);
     assert!(cache.contains_key("run-39") && cache.contains_key("run-35"));
     assert!(!cache.contains_key("run-34") && !cache.contains_key("run-0"));
+}
+
+#[test]
+fn a_run_of_another_issue_is_never_scanned() {
+    let ws = TempWorkspace::new("art-other-issue");
+    put(&ws, "unscanned-run/generate/a.png", b"png");
+    let runs = vec![view(
+        &ws,
+        "unscanned-run",
+        "art-produce",
+        "done",
+        "2026-11-01T10:00:00Z",
+        "GH-1",
+    )];
+    let (found, _) = gallery(
+        &runs,
+        &ArtQuery {
+            issue: Some("2".into()),
+            ..query()
+        },
+    );
+    assert_eq!(found.len(), 0);
+    assert!(!aidp_util::sync::lock(super::cache()).contains_key("unscanned-run"));
+}
+
+#[test]
+fn the_scan_of_a_finished_run_is_shared_not_copied() {
+    let ws = TempWorkspace::new("art-shared-scan");
+    put(&ws, "shared-scan-run/generate/a.png", b"png");
+    let run = view(
+        &ws,
+        "shared-scan-run",
+        "art-produce",
+        "done",
+        "2026-11-01T10:00:00Z",
+        "GH-1",
+    );
+    assert!(std::sync::Arc::ptr_eq(
+        &super::scan(&run),
+        &super::scan(&run)
+    ));
 }
 
 #[test]

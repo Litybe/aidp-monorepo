@@ -29,10 +29,10 @@ use crate::flows::store::FlowExport;
 use crate::flows::FlowEngine;
 use crate::models::constants::doctor::{
     ATTEMPT_WINDOW_MS, BUG_HISTORY_FILE, COMMENT_FILE, DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR,
-    DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT, EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE,
-    INPUT_FEATURE, INPUT_INCIDENT, INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT,
-    OBSOLETE_NOTE, PARAM_PATTERN, PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE,
-    START_PIPELINE_SUFFIX, TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
+    DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT, EVIDENCE_DIR, FRESH_RUN_MS, INPUT_FEATURE,
+    INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PR_LAG_FILE,
+    REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, START_PIPELINE_SUFFIX, TEST_INFRA_FILE,
+    TEST_TEMPLATE_FRAGMENT,
 };
 use crate::models::constants::flow_actions::{
     FLAG_BODY_FILE, PLACEHOLDER_KEY_ARG, VERB_TICKET, VERB_TICKET_COMMENT,
@@ -51,6 +51,7 @@ use crate::models::{
 use crate::shutdown::Shutdown;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::ActionOutcome;
+use aidp_gateway_base::models::enums::store_error::StoreError;
 use aidp_integrations::pr::PrStatus;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::store::TicketStore;
@@ -69,8 +70,6 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use store::IncidentStore;
 
-const BODY_FILE_PLACEHOLDER: &str = "{body_file}";
-const BODY_FILE_INPUT: &str = "body_file";
 const ALL_GATES: &str = "*";
 const FEATURE_PREFIX: &str = "doctor-";
 const NONE_TEXT: &str = "-";
@@ -652,14 +651,16 @@ impl Doctor {
         self.store.update(&id, &self.now(), |row| {
             row.diagnosis = Some(diagnosis.clone())
         });
-        let Some(result) = self.attempt(&id, &diagnosis, action) else {
-            self.close(
-                &id,
-                DoctorIncidentStatus::NeedsHuman,
-                "the incident used its actions".to_string(),
-                true,
-            );
-            return;
+        let result = match self.attempt(&id, &diagnosis, action) {
+            Ok(Some(result)) => result,
+            unclaimed => {
+                let note = match unclaimed {
+                    Err(error) => unsaved_claim_note(action, &error),
+                    Ok(_) => "the incident used its actions".to_string(),
+                };
+                self.close(&id, DoctorIncidentStatus::NeedsHuman, note, true);
+                return;
+            }
         };
         let retries = self.store.get(&id).map_or(0, |row| {
             row.actions
@@ -682,16 +683,20 @@ impl Doctor {
         }
     }
 
-    /// Claims the next action of incident `id`, executes it and records its result; `None` when
-    /// the incident has no action left. The key `<id>:action:<n>` is written before the action runs.
+    /// Claims the next action of incident `id`, executes it and records its result; `Ok(None)` when
+    /// no action is left. The key `<id>:action:<n>` is saved before the action runs, or it does not.
     fn attempt(
         &self,
         id: &str,
         diagnosis: &DoctorDiagnosis,
         action: DoctorAction,
-    ) -> Option<DoctorActionResult> {
-        let key = self.store.claim_action(id, action, &self.now())?;
-        let incident = self.store.get(id)?;
+    ) -> Result<Option<DoctorActionResult>, StoreError> {
+        let Some(key) = self.store.claim_action(id, action, &self.now())? else {
+            return Ok(None);
+        };
+        let Some(incident) = self.store.get(id) else {
+            return Ok(None);
+        };
         let settings = self.settings();
         let now_ms = self.now_ms();
         let target = actions::ActionTarget {
@@ -729,15 +734,19 @@ impl Doctor {
         }
         let ok = matches!(
             result,
-            DoctorActionResult::Done(_) | DoctorActionResult::Opened { .. }
+            DoctorActionResult::Done(_)
+                | DoctorActionResult::BudgetRaised(_)
+                | DoctorActionResult::Opened { .. }
         );
         let detail = result_detail(&result);
-        self.store.finish_action(id, &key, ok, &detail, &self.now());
+        let raised = matches!(result, DoctorActionResult::BudgetRaised(_));
+        self.store
+            .finish_action(id, &key, ok, &detail, raised, &self.now());
         if let Some(url) = pr_url {
             self.store
                 .update(id, &self.now(), |row| row.pr_url = Some(url.clone()));
         }
-        Some(result)
+        Ok(Some(result))
     }
 
     /// Starts the investigation run; offline, it is skipped and logged once.
@@ -792,8 +801,8 @@ impl Doctor {
             project_id,
             template_id: DOCTOR_TEMPLATE.to_string(),
             inputs: BTreeMap::from([
-                (INPUT_INCIDENT.to_string(), json!(id)),
-                (INPUT_BUNDLE.to_string(), json!(bundle.to_string_lossy())),
+                ("incident".to_string(), json!(id)),
+                ("bundle".to_string(), json!(bundle.to_string_lossy())),
                 (
                     INPUT_FEATURE.to_string(),
                     json!(format!(
@@ -952,7 +961,7 @@ impl Doctor {
             .unwrap_or_default();
         let named = diagnosis
             .params
-            .get(PARAM_PATTERN)
+            .get("pattern")
             .and_then(Value::as_str)
             .and_then(|key| patterns.iter().find(|pattern| pattern.key == key));
         let Some(pattern) = named.or_else(|| patterns.first()) else {
@@ -1136,18 +1145,27 @@ impl Doctor {
         let mut action = proposed;
         let mut tried = 0usize;
         loop {
-            let Some(result) = self.attempt(id, diagnosis, action) else {
-                return (
-                    DoctorIncidentStatus::Refused,
-                    format!("incident `{id}` used its {MAX_ACTIONS_PER_INCIDENT} actions"),
-                );
+            let result = match self.attempt(id, diagnosis, action) {
+                Ok(Some(result)) => result,
+                Ok(None) => {
+                    return (
+                        DoctorIncidentStatus::Refused,
+                        format!("incident `{id}` used its {MAX_ACTIONS_PER_INCIDENT} actions"),
+                    )
+                }
+                Err(error) => {
+                    return (
+                        DoctorIncidentStatus::NeedsHuman,
+                        unsaved_claim_note(action, &error),
+                    )
+                }
             };
             tried += 1;
             let line = format!("{} : {}", action.as_str(), result_detail(&result));
             let (status, detail) = match result {
-                DoctorActionResult::Done(_) | DoctorActionResult::Opened { .. } => {
-                    return (DoctorIncidentStatus::Fixed, line)
-                }
+                DoctorActionResult::Done(_)
+                | DoctorActionResult::BudgetRaised(_)
+                | DoctorActionResult::Opened { .. } => return (DoctorIncidentStatus::Fixed, line),
                 DoctorActionResult::Failed(_) => (DoctorIncidentStatus::ActionFailed, line),
                 DoctorActionResult::Refused(_) if action == DoctorAction::OpenHarnessPr => {
                     // A patch that does not apply is noted, then a human takes over.
@@ -1265,10 +1283,10 @@ impl Doctor {
             VERB_TICKET_COMMENT,
             PLACEHOLDER_KEY_ARG,
             FLAG_BODY_FILE,
-            BODY_FILE_PLACEHOLDER,
+            "{body_file}",
         ]);
         let runner = self.executor().ports().runner.clone();
-        let with = BTreeMap::from([(BODY_FILE_INPUT.to_string(), json!(file.to_string_lossy()))]);
+        let with = BTreeMap::from([("body_file".to_string(), json!(file.to_string_lossy()))]);
         let mut tickets = vec![incident.candidate.ticket.as_str()];
         tickets.extend(
             incident
@@ -1316,9 +1334,17 @@ impl Doctor {
     }
 }
 
+fn unsaved_claim_note(action: DoctorAction, error: &StoreError) -> String {
+    format!(
+        "{} not run, its claim was not saved: {error}",
+        action.as_str()
+    )
+}
+
 fn result_detail(result: &DoctorActionResult) -> String {
     match result {
         DoctorActionResult::Done(detail)
+        | DoctorActionResult::BudgetRaised(detail)
         | DoctorActionResult::Opened { detail, .. }
         | DoctorActionResult::Failed(detail)
         | DoctorActionResult::Refused(detail) => detail.clone(),

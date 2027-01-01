@@ -464,6 +464,9 @@ impl SessionManager {
         inline: &[AgentImage],
         text: &str,
     ) {
+        if inline.is_empty() && crate::session_images::extract_image_refs(text).is_empty() {
+            return;
+        }
         let project_paths: Vec<PathBuf> = self
             .projects
             .list()
@@ -823,7 +826,8 @@ impl SessionManager {
 
     pub(super) fn push_event(&self, id: &str, live: &Live, mut ev: Value) {
         ev["ts"] = json!(now_ms());
-        lock(&live.events).push(ev.clone());
+        let line = ev.to_string();
+        lock(&live.events).push(ev.clone(), line.len());
         let subagents_changed =
             crate::session_activity::track_open_subagent(&mut lock(&live.open_subagents), &ev);
         let flush_now = ev["kind"].as_str().is_some_and(|kind| {
@@ -835,7 +839,7 @@ impl SessionManager {
             .iter()
             .any(|flushing| flushing.as_str() == kind)
         });
-        lock(&live.log).append(&ev, flush_now);
+        lock(&live.log).append_line(line, flush_now);
         let is_activity = ev["kind"].as_str().is_some_and(|kind| {
             ACTIVITY_KINDS
                 .iter()

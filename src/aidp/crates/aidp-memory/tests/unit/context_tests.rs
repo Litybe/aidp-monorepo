@@ -239,3 +239,29 @@ fn a_byte_order_mark_does_not_hide_the_ticket_frontmatter() {
     assert_eq!(ticket_route(mirror), Some(Route::Art));
     assert_eq!(issue_query_text(mirror), "Saut\nCorps.");
 }
+
+#[test]
+fn marking_a_use_counts_it_without_rewriting_the_search_index() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    active(&manager, "Saut", "Le saut lit le tampon.", None, &[]);
+    store
+        .write(|connection| {
+            connection.execute("DELETE FROM memories_fts", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let memory = manager.get(PROJECT, "M-1").unwrap();
+    manager.mark_used(&[memory]).unwrap();
+    assert_eq!(manager.get(PROJECT, "M-1").unwrap().uses, 1);
+    let indexed: usize = store
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM memories_fts WHERE memories_fts MATCH 'tampon'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(indexed, 0);
+}

@@ -72,7 +72,9 @@ impl AgentSpec {
             .as_ref()
             .is_some_and(|servers| !servers.is_empty())
         {
-            return Err(AgentError::Config(UNSUPPORTED_MCP_DEFINITIONS.to_string()));
+            return Err(AgentError::InvalidReply(
+                UNSUPPORTED_MCP_DEFINITIONS.to_string(),
+            ));
         }
         let denied_mcp_tool = |server: &String, tools: &Vec<String>| {
             !is_plain_rule(server)
@@ -89,7 +91,7 @@ impl AgentSpec {
                 .iter()
                 .any(|(server, tools)| denied_mcp_tool(server, tools))
         {
-            return Err(AgentError::Config(INVALID_DENY_RULE.to_string()));
+            return Err(AgentError::InvalidReply(INVALID_DENY_RULE.to_string()));
         }
         Ok(())
     }

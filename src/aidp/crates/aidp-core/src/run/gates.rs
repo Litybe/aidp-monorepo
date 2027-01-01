@@ -5,6 +5,7 @@ use super::system_ports::SystemPorts;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::{Clock, SystemClock};
 use crate::git::GitCli;
+use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::{GateDecision, RunPorts};
@@ -44,7 +45,7 @@ fn stage_named<'a>(state: &'a mut RunState, name: &str) -> anyhow::Result<&'a mu
         .stages
         .iter_mut()
         .find(|s| s.name == name)
-        .ok_or_else(|| anyhow::anyhow!("stage not found: {name}"))
+        .ok_or_else(|| PipelineError::UnknownStage(format!("stage not found: {name}")).into())
 }
 
 /// Marks a stage `Skipped` (its `when:` evaluated false) in `state` only; terminal, non-failing.

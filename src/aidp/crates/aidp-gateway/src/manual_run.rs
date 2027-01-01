@@ -28,7 +28,6 @@ use tiny_http::Method;
 
 const START_SEGMENT: &str = "start";
 const RUN_ID_FIELD: &str = "runId";
-const TEMPLATE_REQUIRED: &str = "template is required";
 
 fn bad_request(message: impl ToString) -> (u16, Value) {
     ApiError::new(ApiStatus::BadRequest, message).reply()
@@ -39,7 +38,12 @@ pub(crate) fn check_flow(skill_root: Option<PathBuf>, flow: &str) -> anyhow::Res
     let root = skill_root.ok_or_else(|| anyhow::anyhow!("unknown flow `{flow}`: no catalogue"))?;
     match crate::catalog::PipelineCatalog::new(root).flow(flow) {
         Ok(_) => Ok(()),
-        Err(error) if error.is::<DomainError>() => {
+        Err(error)
+            if matches!(
+                error.downcast_ref::<DomainError>(),
+                Some(DomainError::NotFound(_))
+            ) =>
+        {
             anyhow::bail!("unknown flow `{flow}`")
         }
         Err(error) => Err(error),
@@ -98,7 +102,7 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
         .map(str::trim)
         .filter(|value| !value.is_empty())
     else {
-        return bad_request(TEMPLATE_REQUIRED);
+        return bad_request("template is required");
     };
     let mut inputs = match body_inputs(body) {
         Ok(inputs) => inputs,

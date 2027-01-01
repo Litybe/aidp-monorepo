@@ -1,4 +1,4 @@
-use crate::health::providers_value;
+use crate::health::provider_rows;
 use aidp_agents::{ProviderEntry, ProvidersConfig};
 
 const CUSTOM_PROVIDER: &str = "custom";
@@ -19,7 +19,7 @@ fn providers_rows_carry_id_program_found_and_version() {
         .insert("fake".into(), ProviderEntry::default());
     let probe = |_id: &str, program: &str| (program == "claude").then(|| "1.2.3".to_string());
 
-    let rows = providers_value(&config, probe);
+    let rows = serde_json::to_value(provider_rows(&config, probe)).expect("serializable rows");
     let rows = rows.as_array().expect("an array");
 
     assert_eq!(rows.len(), 2);

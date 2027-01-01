@@ -55,7 +55,6 @@ const TASKS_DIR: &str = "tasks";
 const SHARDS_DIR: &str = "shards";
 const SHARD_PREFIX: &str = "shard-";
 const FINDINGS_OUTPUT: &str = "findings";
-const LABEL_SEPARATOR: &str = ", ";
 
 /// True when a reply with `status` stops the run: only a hard failure (`failed`, `blocked`, unknown).
 /// `needs_review` never stops it, on any stage: the stage did its work, its summary, assumptions and
@@ -258,7 +257,7 @@ fn serialization_lines(task_id: &str, serializations: &[Serialization]) -> Strin
                 "`{}` runs before `{}`: both write {}",
                 edge.before,
                 edge.after,
-                edge.files.join(LABEL_SEPARATOR)
+                edge.files.join(", ")
             )
         })
         .collect();
@@ -379,7 +378,7 @@ fn row_reason(reason: NativeReason, violations: &[String]) -> String {
     if violations.is_empty() {
         return reason.as_str().to_string();
     }
-    format!("{reason}: {}", violations.join(LABEL_SEPARATOR))
+    format!("{reason}: {}", violations.join(", "))
 }
 
 /// Fails both tasks of every pair whose run windows overlapped and that wrote the same paths.
@@ -1277,7 +1276,7 @@ impl RunExec {
         let prompt = format!(
             "{base}\n\n## Fan-out shard\n\nYou handle shard {} of the fan-out. Your items: {}.{}",
             index + 1,
-            labels.join(LABEL_SEPARATOR),
+            labels.join(", "),
             reply_override(&reply_dir)
         );
         self.store.begin(&label)?;
@@ -1419,15 +1418,14 @@ impl RunExec {
             info!(
                 before = %edge.before,
                 after = %edge.after,
-                files = %edge.files.join(LABEL_SEPARATOR),
+                files = %edge.files.join(", "),
                 "plan tasks serialized on shared files"
             );
         }
         let stage_dir = self.dispatcher.stage_dir(&spec.name);
         let base = self.dispatcher.stage_prompt(spec)?;
         let alone = schedule.tasks.len() == 1;
-        let view = self.store.view();
-        let workspace = view.workspace;
+        let workspace = self.store.read_view(|view| view.workspace.clone());
         let exempt = self.store.write_exemption();
         let stage_baseline = scope_guard::capture_task_baseline(
             &workspace,
@@ -1454,7 +1452,7 @@ impl RunExec {
             return self.halt(RunStatus::Paused, format!("task `{label}` failed"));
         }
         let isolate = task_isolation::should_isolate(alone, schedule.effective_parallel());
-        let iso_root = task_isolation::isolation_root(&view.run_dir);
+        let iso_root = task_isolation::isolation_root(&self.store.run_dir());
         if isolate {
             task_isolation::sweep(&workspace, &iso_root, self.deps.runner.as_ref());
         }
@@ -1605,8 +1603,7 @@ impl RunExec {
         }
         self.store
             .mark_task(&spec.name, id, TaskStatus::Pending, None)?;
-        let view = self.store.view();
-        let workspace = view.workspace;
+        let workspace = self.store.read_view(|view| view.workspace.clone());
         let exempt = self.store.write_exemption();
         let mut isolated = None;
         if let Some(setup) = isolation {

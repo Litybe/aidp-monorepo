@@ -7,29 +7,22 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 const DEFAULT_ROOT: &str = "D:\\AIDP";
 
 /// Why the config file on disk cannot be used; the file is then left as it is.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error("{path} illisible : {source}")]
     Read {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("{path} invalide : {source}")]
     Parse {
         path: PathBuf,
         source: serde_json::Error,
     },
-}
-
-impl std::fmt::Display for ConfigError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Read { path, source } => {
-                write!(formatter, "{} illisible : {source}", path.display())
-            }
-            Self::Parse { path, source } => {
-                write!(formatter, "{} invalide : {source}", path.display())
-            }
-        }
-    }
+    #[error("{0}")]
+    Serialize(#[from] serde_json::Error),
+    #[error("{0}")]
+    Write(#[from] std::io::Error),
 }
 
 /// Services started automatically at launch.
@@ -204,14 +197,14 @@ impl Config {
     }
 
     /// Writes the config as pretty JSON; an unusable file on disk is never replaced.
-    pub fn save(&self) -> Result<(), String> {
+    pub fn save(&self) -> Result<(), ConfigError> {
         self.save_to(&config_path())
     }
 
-    fn save_to(&self, path: &Path) -> Result<(), String> {
-        Self::read(path).map_err(|e| e.to_string())?;
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        crate::spec::write_private(path, &text).map_err(|e| e.to_string())
+    fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
+        Self::read(path)?;
+        let text = serde_json::to_string_pretty(self)?;
+        Ok(crate::spec::write_private(path, &text)?)
     }
 }
 
@@ -279,6 +272,17 @@ mod tests {
         ));
         assert!(Config::default().save_to(&path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_over_an_unreadable_file_says_it_was_not_read() {
+        let (dir, path) = temp_config("unreadable");
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(matches!(
+            Config::default().save_to(&path),
+            Err(ConfigError::Read { .. })
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

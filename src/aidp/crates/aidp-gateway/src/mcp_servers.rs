@@ -25,7 +25,7 @@ fn read_document(root: &Path) -> anyhow::Result<Map<String, Value>> {
     match std::fs::read_to_string(root.join(MCP_FILE)) {
         Ok(text) => match serde_json::from_str::<Value>(&text)? {
             Value::Object(document) => Ok(document),
-            _ => Err(McpServerInvalid(INVALID_FILE).into()),
+            _ => Err(McpServerInvalid(".mcp.json is not a JSON object").into()),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
         Err(error) => Err(error.into()),

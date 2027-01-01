@@ -24,7 +24,7 @@ pub mod repricing;
 
 const EMBEDDED_PRICES_JSON: &str = include_str!("../assets/model-prices.json");
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
 pub struct Price {
     pub input: f64,
     pub output: f64,
@@ -34,18 +34,9 @@ pub struct Price {
 }
 
 #[derive(Deserialize)]
-struct PriceRow {
-    input: f64,
-    output: f64,
-    cache_write_5m: f64,
-    cache_write_1h: f64,
-    cache_read: f64,
-}
-
-#[derive(Deserialize)]
 struct PricesFile {
     pricing_version: String,
-    tiers: BTreeMap<String, PriceRow>,
+    tiers: BTreeMap<String, Price>,
 }
 
 /// Where the raw pricing grid text came from, used to word a load error.
@@ -137,6 +128,14 @@ impl PriceTable {
             .unwrap_or(UNKNOWN_PRICING_VERSION)
     }
 
+    /// [`Self::pricing_version`], or `None` when the grid failed to load.
+    pub fn loaded_version(&self) -> Option<&str> {
+        self.result
+            .as_ref()
+            .ok()
+            .map(|file| file.pricing_version.as_str())
+    }
+
     /// Most specific grid key matching `model_id`, case-insensitive; [`UNKNOWN_TIER`] when none matches.
     pub fn tier_key(&self, model_id: &str) -> &str {
         let Ok(file) = &self.result else {
@@ -167,20 +166,11 @@ impl PriceTable {
         let Ok(file) = &self.result else {
             return Price::default();
         };
-        let row = file
-            .tiers
+        file.tiers
             .get(tier)
-            .or_else(|| file.tiers.get(UNKNOWN_TIER));
-        match row {
-            Some(r) => Price {
-                input: r.input,
-                output: r.output,
-                cache_write_5m: r.cache_write_5m,
-                cache_write_1h: r.cache_write_1h,
-                cache_read: r.cache_read,
-            },
-            None => Price::default(),
-        }
+            .or_else(|| file.tiers.get(UNKNOWN_TIER))
+            .copied()
+            .unwrap_or_default()
     }
 
     /// USD cost of one usage record for a tier; a `"batch"` service tier is
@@ -203,29 +193,6 @@ impl PriceTable {
         }
 
         total
-    }
-}
-
-/// Leak an owned copy of `s` into a `'static` borrow for the free-function
-/// wrappers, whose [`PriceTable`] does not outlive the call.
-fn leak_str(s: &str) -> &'static str {
-    Box::leak(s.to_owned().into_boxed_str())
-}
-
-/// Why the pricing grid could not be loaded, or `None` when it loaded.
-pub fn load_error() -> Option<&'static str> {
-    PriceTable::from_env_or_embedded()
-        .load_error()
-        .map(leak_str)
-}
-
-/// Returns the pricing-grid version string (e.g. `"2026-09-01"`), or `None`
-/// when the grid failed to load.
-pub fn pricing_version() -> Option<&'static str> {
-    let table = PriceTable::from_env_or_embedded();
-    match table.load_error() {
-        Some(_) => None,
-        None => Some(leak_str(table.pricing_version())),
     }
 }
 
@@ -258,18 +225,6 @@ fn key_matches(lower_id: &str, lower_key: &str) -> bool {
         offset = start + 1;
     }
     false
-}
-
-/// Look up the per-million-token prices for a tier, using the env override
-/// or the embedded grid. See [`PriceTable::price`] for the fallback rules.
-pub fn price(tier: &str) -> Price {
-    PriceTable::from_env_or_embedded().price(tier)
-}
-
-/// [`PriceTable::cost_usd`] on the env override or the embedded grid.
-/// `inference_geo` has no known pricing effect and is deliberately ignored.
-pub fn cost_usd(tier: &str, u: &TokenUsage, service_tier: Option<&str>) -> f64 {
-    PriceTable::from_env_or_embedded().cost_usd(tier, u, service_tier)
 }
 
 /// Deterministic, auditable complexity bucket for a stage — NOT a lexical

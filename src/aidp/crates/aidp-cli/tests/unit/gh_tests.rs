@@ -22,6 +22,7 @@ fn author_filter_rejects_other_login() {
     assert!(!author_matches(Some(OTHER_LOGIN), LOGIN));
 }
 
+const UNAUTHORIZED_STATUS: u16 = 401;
 const FORBIDDEN_STATUS: u16 = 403;
 const CONFLICT_STATUS: u16 = 409;
 const NOT_FOUND_STATUS: u16 = 404;
@@ -35,6 +36,7 @@ fn http_failure(status: u16) -> anyhow::Error {
     GatewayHttpError {
         status,
         message: FAILURE_MESSAGE.to_string(),
+        code: String::new(),
     }
     .into()
 }
@@ -52,6 +54,15 @@ fn mapped_status(error: anyhow::Error) -> ExitStatus {
 fn daemon_forbidden_maps_to_policy_refusal() {
     assert_eq!(
         mapped_status(http_failure(FORBIDDEN_STATUS)),
+        ExitStatus::PolicyRefusal
+    );
+}
+
+/// A 401 reply is a policy refusal, as in `flow` and `run exec`.
+#[test]
+fn daemon_unauthorized_maps_to_policy_refusal() {
+    assert_eq!(
+        mapped_status(http_failure(UNAUTHORIZED_STATUS)),
         ExitStatus::PolicyRefusal
     );
 }
@@ -109,4 +120,28 @@ fn daemon_failure_keeps_message() {
         daemon_failure(http_failure(FORBIDDEN_STATUS)).to_string(),
         FAILURE_MESSAGE
     );
+}
+
+#[test]
+fn review_threads_resolve_the_pull_request_once() {
+    let state = aidp_testkit::bound_tempdir();
+    let _gateway = aidp_testkit::EnvGuard::set(
+        aidp_util::env::GATEWAY_DIR_ENV,
+        state.path().to_str().unwrap(),
+    );
+    let runner = aidp_testkit::scripted_runner::ScriptedRunner::new()
+        .rule("pr view", 0, r#"{"number":7}"#)
+        .with_default_stdout(
+            r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}"#,
+        );
+    aidp_integrations::gh::with_runner(runner.runner(), || {
+        review_threads_command(Some("7"), Some("o/r"), true)
+    })
+    .unwrap();
+    let views = runner
+        .argvs()
+        .iter()
+        .filter(|argv| argv.join(" ").contains("pr view"))
+        .count();
+    assert_eq!(views, 1);
 }

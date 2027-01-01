@@ -15,6 +15,24 @@ const VERBATIM_WORKTREE: &str = r"\\?\D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.
 const PLAIN_WORKTREE: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
 const VERBATIM_MARKER_ESCAPED: &str = r"\\\\?\\";
 #[test]
+fn an_unreadable_sessions_table_is_not_an_empty_one() {
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute_batch(
+                "DROP TABLE IF EXISTS session_queue; DROP TABLE IF EXISTS sessions;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    assert!(crate::session_db::workspace_in_use(&database, "key", "id").is_err());
+    assert!(crate::session_db::queued_launches(&database).is_err());
+    assert!(crate::session_db::queue_row_ids(&database).is_err());
+    assert!(crate::session_db::exists(&database, "id").is_err());
+}
+
+#[test]
 fn validators_accept_dispatcher_defaults() {
     let cfg = aidp_tickets::config::DispatcherConfig::default();
     assert!(validate_model(&cfg.model).is_ok());
@@ -1802,6 +1820,18 @@ fn detail_session(
 }
 
 #[test]
+fn sessions_of_a_status_are_counted_from_the_database() {
+    let workspace = TempWorkspace::new("session-count-status");
+    let manager = manager_in(&workspace);
+    detail_session(&manager, "lost-a", SessionStatus::Orphaned, 1, false);
+    detail_session(&manager, "lost-b", SessionStatus::Orphaned, 1, false);
+    detail_session(&manager, "finished", SessionStatus::Done, 1, false);
+
+    assert_eq!(manager.count_status(SessionStatus::Orphaned), 2);
+    assert_eq!(manager.count_status(SessionStatus::Failed), 0);
+}
+
+#[test]
 fn old_final_sessions_lose_their_detail_but_stay_listed() {
     let workspace = TempWorkspace::new("session-retention");
     let manager = SessionManager::load_with_runner(
@@ -1949,7 +1979,9 @@ fn until(what: &str, mut probe: impl FnMut() -> bool) {
 }
 
 fn queue_rows(manager: &SessionManager) -> usize {
-    crate::session_db::queued_launches(&manager.database).len()
+    crate::session_db::queued_launches(&manager.database)
+        .unwrap()
+        .len()
 }
 
 fn dequeued_events(manager: &SessionManager) -> Vec<Value> {
@@ -2077,7 +2109,7 @@ fn cancelling_a_queued_session_deletes_every_row() {
         queue_behind_a_running_session("gw-queued-cancel");
     manager.cancel(&queued_id).expect("cancel");
     assert!(manager.get(&queued_id).is_none());
-    assert!(!crate::session_db::exists(&manager.database, &queued_id));
+    assert!(!crate::session_db::exists(&manager.database, &queued_id).unwrap());
     assert_eq!(queue_rows(&manager), 0);
     assert_eq!(manager.queue_depth(), 0);
     assert!(crate::session_db::transitions_of(&manager.database, &queued_id).is_empty());
@@ -2349,7 +2381,14 @@ fn cancelling_a_claimed_queued_session_is_not_lost() {
     assert!(manager.get(&entry.id).is_none());
     assert_eq!(queue_rows(&manager), 0);
     let outcome = manager.launch(entry.id.clone(), request_of(&entry), Some(entry.clone()));
-    assert_eq!(outcome.err().unwrap().to_string(), QUEUED_SESSION_GONE);
+    let error = outcome.err().unwrap();
+    assert_eq!(error.to_string(), QUEUED_SESSION_GONE);
+    assert!(matches!(
+        error
+            .downcast_ref::<aidp_util::carried_error::CarriedError>()
+            .and_then(|carried| carried.downcast_ref()),
+        Some(crate::models::enums::session_error::SessionError::QueuedSessionGone)
+    ));
     assert_eq!(spawned(&runner), 1);
     assert_eq!(dequeued_events(&manager)[0]["reason"], DEQUEUED_CANCELLED);
 }
@@ -2453,10 +2492,22 @@ fn a_failed_database_delete_keeps_the_queued_launch_waiting() {
         })
         .unwrap();
     assert!(manager.queue_cancel(&queued_id).is_err());
+    let error = manager.withdraw_queued(&queued_id).unwrap_err();
+    assert!(error.to_string().contains("may still start"), "{error}");
     assert!(!manager.delete(&queued_id).unwrap());
     assert_eq!(manager.queue_depth(), 1);
     assert_eq!(queue_rows(&manager), 1);
     assert!(manager.get(&queued_id).is_some());
+}
+
+#[test]
+fn withdrawing_tells_a_waiting_launch_from_one_already_started() {
+    let (_workspace, manager, running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-withdraw");
+    assert!(!manager.withdraw_queued(&running_id).unwrap());
+    assert!(manager.withdraw_queued(&queued_id).unwrap());
+    assert_eq!(manager.queue_depth(), 0);
+    assert!(manager.withdraw_queued(&queued_id).unwrap());
 }
 
 #[test]

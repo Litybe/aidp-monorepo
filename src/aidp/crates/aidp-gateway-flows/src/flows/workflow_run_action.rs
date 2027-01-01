@@ -51,16 +51,16 @@ impl WorkflowRunAction {
         let mut with = with.clone();
         let mut args = vec![
             VERB_GH.to_string(),
-            VERB_GH_WORKFLOW_RUN.to_string(),
+            "workflow-run".to_string(),
             "--workflow".to_string(),
             placeholders::wrap(WITH_WORKFLOW),
         ];
         let optional = [
             ("--repo", WITH_REPO),
-            ("--artifact", WITH_ARTIFACT),
-            (FLAG_RUN_DIR, WITH_RUN_DIR),
+            ("--artifact", "artifact"),
+            ("--run-dir", WITH_RUN_DIR),
         ];
-        let reference = [WITH_REF, WITH_BRANCH]
+        let reference = ["ref", WITH_BRANCH]
             .into_iter()
             .find(|key| present(&with, key));
         if let Some(key) = reference {
@@ -73,9 +73,9 @@ impl WorkflowRunAction {
                 args.push(placeholders::wrap(key));
             }
         }
-        if let Some(Value::Object(inputs)) = with.get(WITH_INPUTS).cloned() {
+        if let Some(Value::Object(inputs)) = with.get("inputs").cloned() {
             for (index, (name, value)) in inputs.iter().enumerate() {
-                let key = format!("{WITH_INPUT_PREFIX}{index}");
+                let key = format!("input_{index}");
                 with.insert(
                     key.clone(),
                     Value::String(format!("{name}={}", text_of(value))),

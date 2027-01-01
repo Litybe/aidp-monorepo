@@ -23,6 +23,7 @@ use crate::models::graphql_request::GraphqlRequest;
 use crate::models::publish_context::PublishContext;
 use crate::models::wire_envelope::WireEnvelope;
 use crate::IntegrationError;
+use aidp_core::bounded_process::finish_whole;
 use aidp_core::models::constants::git::{
     CAT_FILE, CONFIG_FLAG, DIFF, FETCH, HEAD_REF, IS_ANCESTOR_FLAG, LOCAL_REF_PREFIX, LOG,
     MERGE_BASE, ORIGIN_REF_PREFIX, ORIGIN_REMOTE, PRUNE_FLAG, QUIET_FLAG, REV_PARSE, SHORT_FLAG,
@@ -30,12 +31,13 @@ use aidp_core::models::constants::git::{
 };
 use aidp_core::models::enums::ExitStatus;
 use aidp_core::models::TypedExit;
-use aidp_core::process_runner::ProcessRunner;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::tool_client::ToolClient;
 use aidp_util::repo_slug::RepoSlug;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
 
@@ -154,45 +156,119 @@ pub fn collect_changes(context: &PublishContext<'_>, base: &str) -> anyhow::Resu
             DIFF,
             NO_RENAMES_FLAG,
             RAW_FLAG,
+            NO_ABBREV_FLAG,
             NUL_FLAG,
             base,
             HEAD_REF,
         ],
     )?;
     let mut changes = FileChanges::default();
-    let mut payload = 0usize;
-    for DiffEntry {
-        new_mode,
-        status,
-        path,
-    } in raw_entries(&listing)?
-    {
-        if status.starts_with(DELETED_STATUS) {
-            changes.deletions.push(FileDeletion { path });
-            continue;
+    let mut files = Vec::new();
+    for entry in raw_entries(&listing)? {
+        if entry.status.starts_with(DELETED_STATUS) {
+            changes.deletions.push(FileDeletion { path: entry.path });
+        } else if entry.new_mode != GITLINK_MODE {
+            files.push(entry);
         }
-        if new_mode == GITLINK_MODE {
-            continue;
-        }
-        let object = format!("{HEAD_REF}{OBJECT_SEPARATOR}{path}");
-        let size = git_text(context, &[CAT_FILE, SIZE_FLAG, &object])?
-            .parse::<u64>()
-            .map_err(|_| IntegrationError::upstream(format!("{BAD_SIZE} `{path}`")))?;
+    }
+    if files.is_empty() {
+        return Ok(changes);
+    }
+    let objects: String = files
+        .iter()
+        .map(|file| format!("{}\n", file.new_sha))
+        .collect();
+    let sizes = cat_file_batch(context, BATCH_CHECK_FLAG, objects.clone())?;
+    ensure_publishable(&files, &String::from_utf8_lossy(&sizes))?;
+    let blobs = cat_file_batch(context, BATCH_FLAG, objects)?;
+    let mut rest = blobs.as_slice();
+    for DiffEntry { path, .. } in files {
+        let (content, after) = next_blob(rest).ok_or_else(|| no_size(&path))?;
+        rest = after;
+        changes.additions.push(FileAddition {
+            path,
+            contents: base64::engine::general_purpose::STANDARD.encode(content),
+        });
+    }
+    Ok(changes)
+}
+
+/// Refuses a file or a total over the publish limits, from the sizes alone.
+fn ensure_publishable(files: &[DiffEntry], report: &str) -> anyhow::Result<()> {
+    let mut lines = report.lines();
+    let mut payload = 0u64;
+    for DiffEntry { path, .. } in files {
+        let size = lines
+            .next()
+            .and_then(object_size)
+            .ok_or_else(|| no_size(path))?;
         if size > MAX_FILE_BYTES {
             return Err(conflict(format!(
                 "`{path}` ({} MiB) {FILE_TOO_LARGE}",
                 size / BYTES_PER_MEBIBYTE
             )));
         }
-        let contents = base64::engine::general_purpose::STANDARD
-            .encode(git_bytes(context, &[CAT_FILE, BLOB, &object])?);
-        payload += contents.len();
-        if payload > MAX_TOTAL_BASE64 {
+        payload += size.div_ceil(3) * 4;
+        if payload > MAX_TOTAL_BASE64 as u64 {
             return Err(conflict(format!("{PAYLOAD_TOO_LARGE} `{path}`")));
         }
-        changes.additions.push(FileAddition { path, contents });
     }
-    Ok(changes)
+    Ok(())
+}
+
+fn no_size(path: &str) -> anyhow::Error {
+    IntegrationError::upstream(format!("{BAD_SIZE} `{path}`")).into()
+}
+
+/// The size a `<sha> blob <size>` header states; `None` for `<sha> missing`.
+fn object_size(header: &str) -> Option<u64> {
+    header.rsplit(' ').next()?.trim().parse().ok()
+}
+
+/// Splits the first `header\ncontent\n` record of a `cat-file --batch` output off the rest.
+fn next_blob(batch: &[u8]) -> Option<(&[u8], &[u8])> {
+    let end = batch.iter().position(|byte| *byte == b'\n')?;
+    let header = std::str::from_utf8(&batch[..end]).ok()?;
+    let size = usize::try_from(object_size(header)?).ok()?;
+    let body = &batch[end + 1..];
+    Some((body.get(..size)?, body.get(size + 1..)?))
+}
+
+/// The stdout of one `git cat-file` batch fed `objects` on stdin.
+/// Stdin is written from a thread: git answers before it has read everything.
+fn cat_file_batch(
+    context: &PublishContext<'_>,
+    mode: &str,
+    objects: String,
+) -> anyhow::Result<Vec<u8>> {
+    let spec = ProcessSpec {
+        cwd: Some(context.workspace.to_path_buf()),
+        piped_stdin: true,
+        piped_stdout: true,
+        piped_stderr: true,
+        owned_process_group: true,
+        ..ProcessSpec::new(GIT_PROGRAM).args([CAT_FILE, mode])
+    };
+    let failed = |cause: String| {
+        IntegrationError::upstream(format!(
+            "{GIT_FAILED}: {GIT_PROGRAM} {CAT_FILE} {mode}: {cause}"
+        ))
+    };
+    let mut child = context
+        .runner
+        .spawn(&spec)
+        .map_err(|error| failed(error.to_string()))?;
+    let writer = child
+        .take_stdin()
+        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(objects.as_bytes())));
+    let finished = finish_whole(&mut *child, &spec).map_err(|error| failed(error.to_string()))?;
+    if !finished.success() {
+        return Err(failed(finished.stderr_text().trim().to_string()).into());
+    }
+    match writer.map(std::thread::JoinHandle::join) {
+        Some(Ok(Ok(()))) => Ok(finished.stdout),
+        _ => Err(failed("stdin was not written".to_string()).into()),
+    }
 }
 
 /// The entries of a `git diff --raw -z` listing: `:old new sha sha status`, then the path.
@@ -207,6 +283,7 @@ pub fn raw_entries(listing: &[u8]) -> anyhow::Result<Vec<DiffEntry>> {
             let header = String::from_utf8_lossy(record[0]);
             let mut fields = header.split_whitespace().skip(1);
             let new_mode = fields.next().unwrap_or_default().to_string();
+            let new_sha = fields.nth(1).unwrap_or_default().to_string();
             let status = fields.last().unwrap_or_default().to_string();
             let path = std::str::from_utf8(record[1]).map_err(|_| {
                 let shown = String::from_utf8_lossy(record[1]);
@@ -214,6 +291,7 @@ pub fn raw_entries(listing: &[u8]) -> anyhow::Result<Vec<DiffEntry>> {
             })?;
             Ok(DiffEntry {
                 new_mode,
+                new_sha,
                 status,
                 path: path.to_string(),
             })

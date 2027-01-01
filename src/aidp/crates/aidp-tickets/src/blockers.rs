@@ -8,6 +8,12 @@ use crate::models::constants::github::{
 use crate::models::enums::issue_state::IssueState;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+static BLOCKER_SENTENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(BLOCKER_SENTENCE_PATTERN).expect(VALID_REGEX));
+static ISSUE_REFERENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(ISSUE_REFERENCE_PATTERN).expect(VALID_REGEX));
 
 /// One issue a body names as a blocker: `repo` is `None` for a bare `#12` (the same repository).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,14 +35,12 @@ pub fn open(blocked_by: &[BlockerLink]) -> Vec<String> {
 /// « Dépend de », « Depends on », « Blocked by » or « Bloqué par » on the same line,
 /// in order of appearance, without duplicates.
 pub fn body_references(body: &str) -> Vec<BodyReference> {
-    let sentence = Regex::new(BLOCKER_SENTENCE_PATTERN).expect(VALID_REGEX);
-    let reference = Regex::new(ISSUE_REFERENCE_PATTERN).expect(VALID_REGEX);
     let mut found: Vec<BodyReference> = Vec::new();
     for line in body.lines() {
-        let Some(start) = sentence.find(line) else {
+        let Some(start) = BLOCKER_SENTENCE.find(line) else {
             continue;
         };
-        for capture in reference.captures_iter(&line[start.end()..]) {
+        for capture in ISSUE_REFERENCE.captures_iter(&line[start.end()..]) {
             let Some(number) = capture.get(2).and_then(|m| m.as_str().parse::<u64>().ok()) else {
                 continue;
             };

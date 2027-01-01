@@ -13,8 +13,6 @@ use serde_json::Value;
 use std::path::Path;
 
 const GH_PR: &str = "pr";
-const GH_LIST: &str = "list";
-const GH_STATE_ALL: &str = "all";
 const GH_ADOPTION_FIELDS: &str = "number,url,state,headRefName,isDraft";
 const SEARCH_TITLE_SUFFIX: &str = "in:title";
 
@@ -76,13 +74,13 @@ pub fn candidate_from_value(value: &Value, fallback_branch: &str) -> Option<PrCa
 pub fn list_args(slug: &str, key: &str) -> Vec<String> {
     [
         GH_PR,
-        GH_LIST,
+        "list",
         REPO_FLAG,
         slug,
         "--search",
         &format!("{key} {SEARCH_TITLE_SUFFIX}"),
         "--state",
-        GH_STATE_ALL,
+        "all",
         JSON_FLAG,
         GH_ADOPTION_FIELDS,
     ]

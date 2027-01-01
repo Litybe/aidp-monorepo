@@ -17,5 +17,4 @@ pub const GIT_REV_PARSE: [&str; 2] = [git::REV_PARSE, git::HEAD_REF];
 pub const GIT_VERIFY: [&str; 2] = [git::REV_PARSE, git::VERIFY_FLAG];
 pub const GIT_REMOTE_PREFIX: &str = "origin/";
 pub const GIT_DIFF_NAMES: [&str; 3] = [git::DIFF, git::NAME_ONLY_FLAG, "-z"];
-pub const GIT_DIFF_IGNORE_EOL: [&str; 3] = [git::DIFF, "--ignore-cr-at-eol", git::QUIET_FLAG];
 pub const NUL_SEPARATOR: char = '\0';

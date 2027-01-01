@@ -1,9 +1,7 @@
 //! One-shot CLI verbs: thin HTTP clients for the running daemon.
 
 use crate::cli_api::TextView;
-use crate::flows::http_routes::{
-    FlowVerb, BODY_FLOW, BODY_OK, BODY_REPORT, BODY_SETTINGS, BODY_TICKET, STEPS_SEGMENT,
-};
+use crate::flows::http_routes::{FlowVerb, BODY_OK, BODY_REPORT, BODY_TICKET, STEPS_SEGMENT};
 use crate::models::constants::http_status::STATUS_UNAUTHORIZED;
 use crate::models::enums::{Engine, OriginKind, PrReference};
 use crate::models::gateway_http_error::GatewayHttpError;
@@ -59,6 +57,7 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
             let v = parse(r).unwrap_or_else(|_| json!({}));
             Err(GatewayHttpError {
                 status: STATUS_UNAUTHORIZED,
+                code: v["code"].as_str().unwrap_or_default().to_string(),
                 message: format!(
                     "HTTP {STATUS_UNAUTHORIZED}: {} — set {ENV_UI_TOKEN} to the daemon's token (off-loopback callers must present it)",
                     v["error"].as_str().unwrap_or("unauthorized")
@@ -70,6 +69,7 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
             let v = parse(r).unwrap_or_else(|_| json!({}));
             Err(GatewayHttpError {
                 status: code,
+                code: v["code"].as_str().unwrap_or_default().to_string(),
                 message: format!("HTTP {code}: {}", v["error"].as_str().unwrap_or("error")),
             }
             .into())
@@ -559,10 +559,10 @@ fn start_flow_body(
         .ok_or_else(|| anyhow::anyhow!("ticket {key} not found in the backlog"))?;
     let mut body = json!({ BODY_TICKET: ticket });
     if let Some(name) = flow {
-        body[BODY_FLOW] = json!(name);
+        body["flow"] = json!(name);
     }
     if let Some(values) = settings {
-        body[BODY_SETTINGS] = values;
+        body["settings"] = values;
     }
     Ok(body)
 }

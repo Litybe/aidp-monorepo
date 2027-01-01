@@ -93,10 +93,12 @@ pub fn parse(expr: &str) -> Result<Schedule, String> {
 
 impl Schedule {
     pub fn matches(&self, t: &DateTime<Local>) -> bool {
-        if !self.minute[t.minute() as usize]
-            || !self.hour[t.hour() as usize]
-            || !self.month[t.month() as usize]
-        {
+        self.minute[t.minute() as usize] && self.matches_hour(t)
+    }
+
+    /// True when some minute of the hour of `t` may match.
+    fn matches_hour(&self, t: &DateTime<Local>) -> bool {
+        if !self.hour[t.hour() as usize] || !self.month[t.month() as usize] {
             return false;
         }
         let dom = self.dom[t.day() as usize];
@@ -111,14 +113,33 @@ impl Schedule {
 
     /// First matching minute strictly after `from` (searches up to one year ahead).
     pub fn next_after(&self, from: DateTime<Local>) -> Option<DateTime<Local>> {
-        let mut t = from.with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
-        for _ in 0..(366 * 24 * 60) {
-            if self.matches(&t) {
-                return Some(t);
+        self.search(from).0
+    }
+
+    /// The next match and how many instants were examined to find it.
+    fn search(&self, from: DateTime<Local>) -> (Option<DateTime<Local>>, usize) {
+        let Some(start) = from.with_second(0).and_then(|t| t.with_nanosecond(0)) else {
+            return (None, 0);
+        };
+        let mut t = start + Duration::minutes(1);
+        let end = t + Duration::minutes(366 * 24 * 60);
+        let mut examined = 0;
+        while t < end {
+            examined += 1;
+            let hour_matches = self.matches_hour(&t);
+            if hour_matches && self.minute[t.minute() as usize] {
+                return (Some(t), examined);
             }
-            t += Duration::minutes(1);
+            let mut next = t + Duration::minutes(1);
+            if !hour_matches {
+                let next_hour = t + Duration::minutes(i64::from(60 - t.minute()));
+                if next_hour.offset() == t.offset() {
+                    next = next_hour;
+                }
+            }
+            t = next;
         }
-        None
+        (None, examined)
     }
 }
 

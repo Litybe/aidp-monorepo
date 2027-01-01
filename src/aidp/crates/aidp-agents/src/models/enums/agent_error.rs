@@ -29,7 +29,7 @@ pub enum AgentError {
     ConfigField { path: String, message: String },
     #[error("invalid providers config: invalid MCP configuration: {0}")]
     Mcp(McpConfigurationError),
-    /// A reply that answers no pending question, or not with one of its choices.
+    /// A refused request: a reply no pending question accepts, or input the provider cannot honour.
     #[error("invalid providers config: {0}")]
     InvalidReply(String),
     /// The agent takes no message until its running turn ends: the host keeps it and sends it then.

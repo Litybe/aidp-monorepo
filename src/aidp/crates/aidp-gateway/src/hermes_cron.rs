@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
+use tracing::warn;
 
 pub use aidp_core::host_runner::install as install_runner;
 
@@ -26,12 +27,11 @@ fn text(job: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The jobs of a `jobs.json` text, in file order; unreadable or id-less entries are skipped.
-pub fn parse_jobs(raw: &str) -> Vec<HermesCronJob> {
-    let Ok(root) = serde_json::from_str::<Value>(raw) else {
-        return Vec::new();
-    };
-    root.get("jobs")
+/// The jobs of a `jobs.json` text, in file order; id-less entries are skipped.
+pub fn parse_jobs(raw: &str) -> serde_json::Result<Vec<HermesCronJob>> {
+    let root = serde_json::from_str::<Value>(raw)?;
+    Ok(root
+        .get("jobs")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -42,21 +42,28 @@ pub fn parse_jobs(raw: &str) -> Vec<HermesCronJob> {
                 id,
                 schedule: text(job, "schedule_display").unwrap_or_default(),
                 enabled: job.get("enabled").and_then(Value::as_bool).unwrap_or(true),
-                state: text(job, STATE_KEY).unwrap_or_default(),
+                state: text(job, "state").unwrap_or_default(),
                 next_run_at: text(job, "next_run_at"),
                 last_run_at: text(job, "last_run_at"),
                 last_status: text(job, "last_status"),
             })
         })
-        .collect()
+        .collect())
 }
 
-/// The Hermes scheduled jobs; empty when Hermes has no cron store.
+/// The Hermes scheduled jobs; empty when Hermes has no cron store, or with a warning when the
+/// store cannot be read.
 pub fn list_jobs() -> Vec<HermesCronJob> {
-    jobs_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|raw| parse_jobs(&raw))
-        .unwrap_or_default()
+    let Some(path) = jobs_path() else {
+        return Vec::new();
+    };
+    std::fs::read_to_string(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|raw| parse_jobs(&raw).map_err(|error| error.to_string()))
+        .unwrap_or_else(|error| {
+            warn!("cannot read {}: {error}", path.display());
+            Vec::new()
+        })
 }
 
 /// A job id Hermes can take as one argument: short, alphanumeric plus `-_.`, never starting with `-`.
@@ -87,7 +94,7 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<HermesCronJob, HermesCronE
     if !list_jobs().iter().any(|job| job.id == id) {
         return Err(HermesCronError::NotFound);
     }
-    let action = if enabled { RESUME_ARG } else { PAUSE_ARG };
+    let action = if enabled { "resume" } else { "pause" };
     if let Some(runner) = aidp_core::host_runner::installed() {
         let program = match hermes_override() {
             Some(path) => path

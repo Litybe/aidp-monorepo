@@ -1,4 +1,4 @@
-use super::constants::aidp::{AIDP_PROGRAM, RECORD_RESUME_SUBCOMMAND, RUN_SUBCOMMAND};
+use super::constants::aidp::AIDP_PROGRAM;
 use aidp_core::Format;
 use std::fmt;
 use std::path::Path;
@@ -26,17 +26,11 @@ impl AidpCommand {
 
     /// `aidp run record-resume --run <run_id> --from-result <path>`.
     pub fn record_resume_from_result(run_id: &str, result_path: &Path) -> Self {
-        let args = [
-            RUN_SUBCOMMAND,
-            RECORD_RESUME_SUBCOMMAND,
-            "--run",
-            run_id,
-            "--from-result",
-        ]
-        .into_iter()
-        .map(String::from)
-        .chain(std::iter::once(result_path.display().to_string()))
-        .collect();
+        let args = ["run", "record-resume", "--run", run_id, "--from-result"]
+            .into_iter()
+            .map(String::from)
+            .chain(std::iter::once(result_path.display().to_string()))
+            .collect();
         Self { args }
     }
 }

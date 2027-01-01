@@ -40,6 +40,7 @@ fn incident() -> DoctorIncident {
             ok: true,
             detail: "retried `implement`".to_string(),
             at: AT.to_string(),
+            budget_raised: false,
         }),
         actions: Vec::new(),
         next_attempt_ms: None,

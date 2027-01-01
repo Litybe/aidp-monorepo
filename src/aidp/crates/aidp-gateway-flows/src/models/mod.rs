@@ -38,6 +38,7 @@ pub mod probe_context;
 pub mod probe_outcome;
 pub mod step_launch;
 pub mod step_reject_request;
+pub mod temp_body;
 pub mod ticket_snapshot;
 pub mod wait_record;
 pub mod workspace_guard;

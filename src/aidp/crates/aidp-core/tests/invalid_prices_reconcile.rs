@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use aidp_core::cost::load_error;
+use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::cost::MODEL_PRICES_ENV;
 use aidp_core::run::{RunCost, RunState, StageState, StageStatus};
 use aidp_testkit::{EnvGuard, TempWorkspace};
@@ -97,7 +97,10 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
     let usage = stage.usage.as_ref().expect("usage attached");
     assert_eq!(usage.source.as_str(), UNAVAILABLE_SOURCE);
     assert!(state.cost.is_none(), "no cost without a valid price grid");
-    let reason = load_error().expect("the invalid grid reports a load error");
+    let prices = PriceTable::from_env_or_embedded();
+    let reason = prices
+        .load_error()
+        .expect("the invalid grid reports a load error");
     assert!(
         reason.contains(MODEL_PRICES_ENV),
         "the load error names {MODEL_PRICES_ENV}: {reason}"

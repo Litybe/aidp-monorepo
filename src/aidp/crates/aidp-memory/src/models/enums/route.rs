@@ -1,3 +1,5 @@
+use aidp_core::models::enums::knowledge_route::KnowledgeRoute;
+
 aidp_util::string_enum! {
     /// The kind of work a memory or a context block is for.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -12,6 +14,18 @@ aidp_util::string_enum! {
 }
 
 impl Route {
+    /// The route memories are filed under for a knowledge route; none for audio.
+    pub fn of(route: KnowledgeRoute) -> Option<Self> {
+        match route {
+            KnowledgeRoute::Code => Some(Route::Code),
+            KnowledgeRoute::Art => Some(Route::Art),
+            KnowledgeRoute::Map => Some(Route::Map),
+            KnowledgeRoute::Doc => Some(Route::Doc),
+            KnowledgeRoute::Tooling => Some(Route::Tooling),
+            KnowledgeRoute::Audio => None,
+        }
+    }
+
     /// Sources worth searching for this route.
     pub fn sources(self) -> &'static [crate::models::enums::Source] {
         use crate::models::enums::Source;
@@ -57,3 +71,7 @@ impl Route {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/route_tests.rs"]
+mod tests;

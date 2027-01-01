@@ -92,12 +92,22 @@ pub fn set_override(
     id: &str,
     enabled: Option<BTreeSet<String>>,
 ) -> anyhow::Result<McpWorkflowRow> {
+    let catalog = PipelineCatalog::new(skill_root.to_path_buf());
+    let flows = catalog.flows()?;
+    let templates = catalog.templates()?;
     let row = |store: &McpHubStore| -> anyhow::Result<McpWorkflowRow> {
-        list(store, skill_root)?
-            .workflows
-            .into_iter()
-            .find(|row| row.kind == kind && row.id == id)
-            .ok_or_else(|| DomainError::NotFound(format!("{UNKNOWN_WORKFLOW}: {id}")).into())
+        match kind {
+            McpWorkflowKind::Flow => flows
+                .iter()
+                .find(|flow| flow.id == id)
+                .map(|flow| flow_row(store, skill_root, flow)),
+            McpWorkflowKind::Pipeline => templates
+                .iter()
+                .map(|template| &template.pipeline)
+                .find(|pipeline| pipeline.kind != PipelineKind::Fragment && pipeline.id == id)
+                .map(|pipeline| pipeline_row(store, skill_root, &pipeline.id)),
+        }
+        .ok_or_else(|| DomainError::NotFound(format!("{UNKNOWN_WORKFLOW}: {id}")).into())
     };
     let current = row(store)?;
     for server in enabled.iter().flatten() {

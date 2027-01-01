@@ -60,6 +60,7 @@
 
 use crate::clock::{Clock, SystemClock};
 use crate::json_schema::CompiledSchema;
+use crate::models::enums::findings_error::FindingsError;
 use crate::models::enums::schema_compile_error::SchemaCompileError;
 use crate::models::finding_location::FindingLocation;
 use serde::{Deserialize, Serialize};
@@ -193,14 +194,16 @@ fn default_schema_version() -> i64 {
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
     static COMPILED: LazyLock<Result<CompiledSchema, SchemaCompileError>> =
         LazyLock::new(|| CompiledSchema::draft7(SCHEMA));
-    let compiled = COMPILED
-        .as_ref()
-        .map_err(|e| anyhow::anyhow!("findings schema compile: {e}"))?;
+    let compiled = COMPILED.as_ref().map_err(|e| {
+        anyhow::anyhow!(FindingsError::Invalid(format!(
+            "findings schema compile: {e}"
+        )))
+    })?;
     if let Err(msgs) = compiled.violations(instance) {
-        anyhow::bail!(
+        anyhow::bail!(FindingsError::Invalid(format!(
             "findings violate schema/findings.schema.json:\n  {}",
             msgs.join("\n  ")
-        );
+        )));
     }
     Ok(())
 }
@@ -229,12 +232,10 @@ fn tally(findings: &[Finding]) -> SeverityCounts {
 fn validate_counts(f: &Findings) -> anyhow::Result<()> {
     let computed = tally(&f.findings);
     if computed != f.severity_counts {
-        anyhow::bail!(
+        anyhow::bail!(FindingsError::Invalid(format!(
             "severity_counts {{blocking:{}, major:{}, minor:{}, info:{}}} does not match the {} finding(s) actually listed (recomputed: {{blocking:{}, major:{}, minor:{}, info:{}}}) — this axis misreported its own count",
-            f.severity_counts.blocking, f.severity_counts.major, f.severity_counts.minor, f.severity_counts.info,
-            f.findings.len(),
-            computed.blocking, computed.major, computed.minor, computed.info,
-        );
+            f.severity_counts.blocking, f.severity_counts.major, f.severity_counts.minor, f.severity_counts.info, f.findings.len(), computed.blocking, computed.major, computed.minor, computed.info
+        )));
     }
     Ok(())
 }
@@ -380,7 +381,9 @@ pub fn merge(inputs: &[MergeInput]) -> anyhow::Result<MergeOutcome> {
 /// reading the wall clock directly.
 pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<MergeOutcome> {
     if inputs.is_empty() {
-        anyhow::bail!("findings merge needs at least one input");
+        anyhow::bail!(FindingsError::Invalid(
+            "findings merge needs at least one input".to_string()
+        ));
     }
     let mut merge_log: Vec<String> = Vec::new();
     let mut findings_out: Vec<Finding> = Vec::new();
@@ -402,11 +405,11 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
             // but lied about its own tally — never launder that into
             // "nothing to report" by degrading it away like the branch below.
             Err(LoadError::CountMismatch(msg)) => {
-                anyhow::bail!(
+                anyhow::bail!(FindingsError::Invalid(format!(
                     "findings entry `{}` ({}): {msg}",
                     input.label,
                     input.path.display()
-                );
+                )));
             }
             // Rule 5, degrade branch: this axis never produced anything
             // coherent (missing/unreadable/invalid/schema-violating) — fold

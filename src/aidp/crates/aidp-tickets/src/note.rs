@@ -16,9 +16,9 @@
 
 use crate::model::Ticket;
 use crate::models::constants::github::NOTES_LOCALES_HEADING;
+use crate::models::enums::note_error::NoteError;
 use crate::safe_name;
 use aidp_util::text::split_frontmatter;
-use anyhow::Context;
 use chrono::{DateTime, SecondsFormat, Utc};
 
 /// The frontmatter keys [`crate::model::Ticket`] knows about, i.e. everything
@@ -96,32 +96,19 @@ pub struct ParsedNote {
 pub fn parse(text: &str) -> anyhow::Result<ParsedNote> {
     let normalised = normalise_body(text);
 
-    let (yaml_str, body) = split_frontmatter(&normalised).ok_or_else(|| {
-        anyhow::anyhow!(
-            "not an aidp ticket note: expected a frontmatter opened and closed by a `---` delimiter"
-        )
-    })?;
+    let (yaml_str, body) = split_frontmatter(&normalised).ok_or(NoteError::NoFrontmatter)?;
 
-    let value: serde_yaml::Value =
-        serde_yaml::from_str(yaml_str).context("failed to parse ticket frontmatter as YAML")?;
+    let value: serde_yaml::Value = serde_yaml::from_str(yaml_str).map_err(NoteError::Yaml)?;
     let mapping = match value {
         serde_yaml::Value::Mapping(m) => m,
         serde_yaml::Value::Null => serde_yaml::Mapping::new(),
-        other => anyhow::bail!(
-            "not an aidp ticket note: frontmatter must be a YAML mapping, found {}",
-            yaml_type_name(&other)
-        ),
+        other => return Err(NoteError::NotMapping(yaml_type_name(&other)).into()),
     };
 
     match mapping.get("aidp") {
         Some(serde_yaml::Value::String(s)) if s == "ticket" => {}
-        Some(other) => anyhow::bail!(
-            "not an aidp ticket note: `aidp:` is `{}`, expected `ticket`",
-            yaml_scalar_display(other)
-        ),
-        None => {
-            anyhow::bail!("not an aidp ticket note: missing the `aidp: ticket` frontmatter key")
-        }
+        Some(other) => return Err(NoteError::WrongMarker(yaml_scalar_display(other)).into()),
+        None => return Err(NoteError::MissingMarker.into()),
     }
 
     let mut known = serde_yaml::Mapping::new();
@@ -140,8 +127,8 @@ pub fn parse(text: &str) -> anyhow::Result<ParsedNote> {
         }
     }
 
-    let ticket: Ticket = serde_yaml::from_value(serde_yaml::Value::Mapping(known))
-        .context("failed to deserialize ticket fields from frontmatter")?;
+    let ticket: Ticket =
+        serde_yaml::from_value(serde_yaml::Value::Mapping(known)).map_err(NoteError::Fields)?;
 
     safe_name::check("key", &ticket.key)?;
     safe_name::check("service", &ticket.service)?;

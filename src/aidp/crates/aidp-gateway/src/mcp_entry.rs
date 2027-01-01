@@ -1,7 +1,6 @@
 //! One entry of an `mcpServers` table, read the same way by the settings, the agent tools and the hub.
 
 use crate::models::constants::agent_tools::{KEY_ENABLED, KEY_SERVER_URL};
-use crate::models::constants::mcp_hub::STDIO_TYPE;
 use crate::models::constants::mcp_servers::KEY_DISABLED;
 use aidp_agents::models::constants::mcp::TYPE_KEY;
 use aidp_agents::models::constants::mcp::URL_KEY;
@@ -19,7 +18,7 @@ pub(crate) fn url(entry: &Value) -> Option<&Value> {
 /// Any `type` but `stdio` is HTTP; without a `type`, an entry with a URL is.
 pub(crate) fn transport(entry: &Value) -> McpTransport {
     let http = match entry.get(TYPE_KEY).and_then(Value::as_str) {
-        Some(kind) => kind != STDIO_TYPE,
+        Some(kind) => kind != "stdio",
         None => url(entry).is_some(),
     };
     if http {

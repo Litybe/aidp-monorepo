@@ -22,6 +22,11 @@ pub enum MemoryError {
     Json(#[from] serde_json::Error),
     #[error("embedding model: {0}")]
     Embedding(String),
+    /// The queue of ticket texts to index cannot be read or cleared.
+    #[error("ticket text feed: {cause}")]
+    TicketFeed {
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// A document or pattern that does not parse.
     #[error("{context}: {cause}")]
     Malformed {
@@ -70,6 +75,7 @@ impl HasErrorKind for MemoryError {
             | MemoryError::Json(_)
             | MemoryError::Embedding(_)
             | MemoryError::EmbeddingFailed { .. }
+            | MemoryError::TicketFeed { .. }
             | MemoryError::Unreadable { .. } => ErrorKind::Io,
         }
     }

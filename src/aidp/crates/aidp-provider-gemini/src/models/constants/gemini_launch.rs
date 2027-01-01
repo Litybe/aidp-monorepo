@@ -10,7 +10,6 @@ use crate::models::constants::gemini_messages::{
     UNSUPPORTED_DENY_RULES_MESSAGE, UNSUPPORTED_MCP_MESSAGE,
 };
 
-pub const OUTPUT_FORMAT_FLAG: &str = "--output-format";
 pub const APPROVAL_MODE_FLAG: &str = "--approval-mode";
 pub const MODEL_FLAG: &str = "--model";
 pub const RESUME_FLAG: &str = "--resume";

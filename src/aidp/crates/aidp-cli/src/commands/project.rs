@@ -2,23 +2,23 @@ use super::CommandOutput;
 use crate::args::project::ProjectOp;
 use crate::ctx::Ctx;
 use crate::models::project_stack::ProjectStack;
-use aidp_core::{Error, Format};
+use aidp_core::{DomainError, Format};
 use std::path::PathBuf;
 
-const CURRENT_DIR: &str = ".";
 const MISSING_DIRECTORY: &str = "project directory not found";
 
 /// Runs one `aidp project` verb.
 pub fn run(_ctx: &Ctx, op: ProjectOp) -> anyhow::Result<CommandOutput> {
     match op {
-        ProjectOp::Stack { path } => stack(path.unwrap_or_else(|| PathBuf::from(CURRENT_DIR))),
+        ProjectOp::Stack { path } => stack(path.unwrap_or_else(|| PathBuf::from("."))),
     }
 }
 
 /// Detects the stack of `path` and reports it with the absolute path.
 fn stack(path: PathBuf) -> anyhow::Result<CommandOutput> {
     if !path.is_dir() {
-        return Err(Error::NotFound(format!("{MISSING_DIRECTORY}: {}", path.display())).into());
+        let missing = format!("not found: {MISSING_DIRECTORY}: {}", path.display());
+        return Err(DomainError::NotFound(missing).into());
     }
     let absolute = aidp_util::paths::plain_path(&std::fs::canonicalize(&path)?);
     let report = ProjectStack {

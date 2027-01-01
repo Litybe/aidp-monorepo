@@ -27,7 +27,6 @@ use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
 use crate::models::setting_issue::SettingIssue;
 
-const ENV_KEY: &str = "env";
 const ENV_FROM_KEY: &str = "envFrom";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
 const RESERVED_IDS: [&str; 2] = [FAKE_PROVIDER, "default"];
@@ -98,7 +97,7 @@ pub fn refuse_remote_execution(
             return Err(refused(format!("{prefix}.args")));
         }
         if let Some(name) = first_map_difference(&env, &after.env) {
-            return Err(refused(format!("{prefix}.{ENV_KEY}.{name}")));
+            return Err(refused(format!("{prefix}.env.{name}")));
         }
         if let Some(name) = first_map_difference(&env_from, &after.env_from) {
             return Err(refused(format!("{prefix}.{ENV_FROM_KEY}.{name}")));
@@ -338,7 +337,7 @@ fn build_env(
     let mut env = BTreeMap::new();
     for item in &input.env {
         let name = item.name.trim();
-        let path = format!("{prefix}.{ENV_KEY}.{name}");
+        let path = format!("{prefix}.env.{name}");
         if !valid_env_name(name) {
             issues.push(SettingIssue::new(path, MESSAGE_BAD_ENV_NAME));
         } else if env.contains_key(name) {
@@ -352,7 +351,7 @@ fn build_env(
                 (Some(value), false) => {
                     env.insert(name.to_string(), value.clone());
                 }
-                (None, true) => match stored_value(current, id, ENV_KEY)
+                (None, true) => match stored_value(current, id, "env")
                     .and_then(|env| env.get(name))
                     .and_then(Value::as_str)
                 {

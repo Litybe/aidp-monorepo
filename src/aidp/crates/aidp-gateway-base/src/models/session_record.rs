@@ -4,7 +4,7 @@ use crate::models::enums::{OriginKind, SessionKind, SessionStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]

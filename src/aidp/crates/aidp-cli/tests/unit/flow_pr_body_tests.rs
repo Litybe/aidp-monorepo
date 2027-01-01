@@ -52,3 +52,27 @@ fn github_body_converts_links_after_an_unclosed_one() {
 fn github_body_strips_front_matter_behind_a_byte_order_mark() {
     assert_eq!(github_body("\u{feff}---\na: 1\n---\ntext\n"), "text\n");
 }
+
+#[test]
+fn a_pull_request_without_its_repository_writes_no_pr_file() {
+    let failure = pr_file(
+        ResolvedPr {
+            base_ref: None,
+            head_ref: None,
+            head_sha: None,
+            is_draft: None,
+            mergeable: None,
+            number: 7,
+            repo: None,
+            state: None,
+            title: None,
+            url: Some("https://github.com/o/r/pull/7".to_string()),
+        },
+        "feat/PIXEL-1",
+    )
+    .unwrap_err();
+    assert_eq!(
+        failure.downcast_ref::<TypedExit>().unwrap().status,
+        ExitStatus::UpstreamFailure
+    );
+}

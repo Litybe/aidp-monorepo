@@ -4,10 +4,8 @@ use super::*;
 
 const DEFAULT_RATE_HISTORY_LIMIT: usize = 200;
 
-pub(super) const DEFAULT_USAGE_GROUP: &str = "day";
 pub(super) const QUERY_FROM: &str = "from";
 pub(super) const QUERY_TO: &str = "to";
-pub(super) const QUERY_GROUP_BY: &str = "groupBy";
 
 fn load_providers_config() -> Result<aidp_agents::ProvidersConfig, String> {
     match aidp_util::paths::home_dir() {
@@ -30,7 +28,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["usage"]) => {
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
-            let group_by = qs(QUERY_GROUP_BY).unwrap_or_else(|| DEFAULT_USAGE_GROUP.to_string());
+            let group_by = qs("groupBy").unwrap_or_else(|| "day".to_string());
             let all = app.sessions.stream(crate::models::SessionQuery {
                 from: from.clone(),
                 to: to.clone(),

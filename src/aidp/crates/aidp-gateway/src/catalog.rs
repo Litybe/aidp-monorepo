@@ -12,7 +12,7 @@ use crate::swr_cache::SwrCache;
 use aidp_core::pipeline::{self, Pipeline, MAX_PIPELINE_BYTES};
 use aidp_core::settings::current;
 use aidp_core::DomainError;
-use aidp_flows::FlowDef;
+use aidp_flows::{FlowDef, FLOW_LABEL};
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use aidp_util::sync::lock;
 use serde::Serialize;

@@ -92,6 +92,7 @@ fn done(actions: &[DoctorAction]) -> Vec<DoctorActionOutcome> {
             ok: false,
             detail: String::new(),
             at: String::new(),
+            budget_raised: false,
         })
         .collect()
 }

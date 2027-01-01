@@ -45,12 +45,11 @@ where
 /// run in the index, else `fallback` (its sessions' template).
 pub(crate) fn route_of_key_in(
     index: &RunCosts,
-    vault: Option<&Path>,
+    store: Option<&TicketStore>,
     key: &str,
     fallback: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    let from_note = vault
-        .and_then(|vault| TicketStore::open(vault).ok())
+    let from_note = store
         .and_then(|store| {
             let (ticket, _, _) = store.get(key).ok()?;
             route_of_ticket(&ticket, &store.config().github.label_prefix)
@@ -126,10 +125,13 @@ where
         if group == Some(CostGroup::Route) {
             context.run_routes = run_routes(&facts, &index);
         }
+        let store = vault
+            .filter(|_| group == Some(CostGroup::Route))
+            .and_then(|vault| TicketStore::open(vault).ok());
         for key in &facts.tickets {
             if group == Some(CostGroup::Stage) {
                 context.stages.insert(key.clone(), index.stage_rows(key));
-            } else if let Some(route) = route_of_key_in(&index, vault, key, || {
+            } else if let Some(route) = route_of_key_in(&index, store.as_ref(), key, || {
                 facts.template_routes.get(key).cloned()
             }) {
                 context.routes.insert(key.clone(), route);
@@ -147,15 +149,16 @@ pub fn ticket_cost_report(
     rate_limit: Option<&RateLimitInfo>,
 ) -> Option<TicketCost> {
     let has_sessions = records.iter().any(|record| ticket_of(record) == Some(key));
-    let has_note = vault
-        .and_then(|vault| TicketStore::open(vault).ok())
-        .is_some_and(|store| store.get(key).is_ok());
+    let store = vault.and_then(|vault| TicketStore::open(vault).ok());
+    let has_note = store.as_ref().is_some_and(|store| store.get(key).is_ok());
     if !has_sessions && !has_note {
         return None;
     }
     let index = RunCosts::open(vault);
     let stages = index.stage_rows(key);
-    let route = route_of_key_in(&index, vault, key, || template_route_of(records, key));
+    let route = route_of_key_in(&index, store.as_ref(), key, || {
+        template_route_of(records, key)
+    });
     let mut report = ticket_cost(key, records, &stages, route, rate_limit);
     if let Some(vault) = vault {
         let (budget, pixellab) = crate::ticket_ceiling::report(vault, key, records);

@@ -129,9 +129,12 @@ pub fn read_transcript_from(
             cursor.offset += raw.len() as u64;
             continue;
         };
-        let applied = read_line(line.trim_end_matches(['\n', '\r']), &mut cursor.journal);
-        if !complete && !applied {
-            break;
+        let line = line.trim_end_matches(['\n', '\r']);
+        if !complete || LINE_MARKERS.iter().any(|marker| line.contains(marker)) {
+            let applied = read_line(line, &mut cursor.journal);
+            if !complete && !applied {
+                break;
+            }
         }
         cursor.offset += raw.len() as u64;
     }

@@ -121,6 +121,10 @@ fn compare_behind(behind_by: u64) -> String {
     json!({"ahead_by": 1, "behind_by": behind_by, "status": "ahead"}).to_string()
 }
 
+fn rebased_view(mergeable: &str) -> String {
+    json!({"headRefOid": REBASED_SHA, "mergeable": mergeable}).to_string()
+}
+
 fn merge_rules(
     graphql: String,
     repo: &str,
@@ -133,7 +137,7 @@ fn merge_rules(
         answer(NEEDLE_RULES, RULES_NONE),
         answer(NEEDLE_GRAPHQL, &graphql),
         answer(NEEDLE_UPDATE, ""),
-        answer(NEEDLE_VIEW, &json!({"headRefOid": REBASED_SHA}).to_string()),
+        answer(NEEDLE_VIEW, &rebased_view("MERGEABLE")),
         merge,
         delete,
         answer(NEEDLE_REPO, repo),
@@ -260,6 +264,11 @@ fn merge_on_a_behind_branch_rebases_then_really_merges_on_the_rebased_head() {
         .position(|line| line.contains(NEEDLE_MERGE))
         .unwrap();
     assert!(update < merge);
+    let status_reads = calls
+        .iter()
+        .filter(|line| line.contains(NEEDLE_GRAPHQL))
+        .count();
+    assert_eq!(status_reads, 1, "{calls:?}");
     assert!(calls[merge].contains(REBASED_SHA));
     assert!(!calls[merge].contains(HEAD_SHA));
 }
@@ -288,13 +297,15 @@ fn a_rebase_conflict_updates_the_branch_by_merging_the_base() {
 #[test]
 fn merge_after_a_rebase_fails_when_github_never_computes_mergeable() {
     let unknown = mergeable_graphql().replace("\"MERGEABLE\"", "\"UNKNOWN\"");
-    let fake = FakeGh::install(&merge_rules(
+    let mut rules = vec![answer(NEEDLE_VIEW, &rebased_view("UNKNOWN"))];
+    rules.extend(merge_rules(
         unknown,
         REPO_ALLOWS_SQUASH,
         2,
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
+    let fake = FakeGh::install(&rules);
     let error = pr_merge_polling(
         PR_NUMBER,
         Some(REPO),

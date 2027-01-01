@@ -10,7 +10,7 @@ const STORE: &str = r#"{"jobs":[
 
 #[test]
 fn parses_jobs_in_order_and_skips_entries_without_id() {
-    let jobs = parse_jobs(STORE);
+    let jobs = parse_jobs(STORE).unwrap();
     assert_eq!(jobs.len(), 2);
     assert_eq!(jobs[0].name, "watchdog");
     assert_eq!(jobs[0].schedule, "every 20m");
@@ -19,7 +19,7 @@ fn parses_jobs_in_order_and_skips_entries_without_id() {
     assert_eq!(jobs[1].name, "def");
     assert!(!jobs[1].enabled);
     assert_eq!(jobs[1].next_run_at, None);
-    assert!(parse_jobs("not json").is_empty());
+    assert!(parse_jobs("not json").is_err());
 }
 
 #[test]

@@ -54,6 +54,8 @@ pub const SELECT_JOURNAL: &str =
     "SELECT at, line, actor, entry_id FROM flow_journal WHERE key = ?1 ORDER BY seq";
 pub const SELECT_ALL_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE state IS NOT NULL ORDER BY key";
 pub const SELECT_ACTIVE_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE is_active = 1";
+/// The active flows whose key or ticket snapshot (cold row, or state of an imported flow) is `?1`.
+pub const SELECT_ACTIVE_FLOWS_NAMING: &str = "SELECT f.key, f.repo, f.service, f.flow, f.status, f.current_step, f.updated_at FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.is_active = 1 AND (f.key = ?1 OR CASE WHEN json_valid(c.ticket) THEN json_extract(c.ticket, '$.key') = ?1 END OR CASE WHEN json_valid(f.state) THEN json_extract(f.state, '$.ticket.key') = ?1 END) ORDER BY f.updated_at DESC, f.key";
 pub const SELECT_ONE_FLOW: &str =
     "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE key = ?1";
 pub const SELECT_EXPORT: &str = "SELECT f.state, c.def, c.ticket, f.flow, f.runtime FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1 AND f.state IS NOT NULL";

@@ -1,7 +1,6 @@
 //! Cloud dictation: files under `~/.aidp`, Gemini endpoint and recognition hints.
 
 pub const DICTATION_SEGMENT: &str = "dictation";
-pub const SESSION_SEGMENT: &str = "session";
 /// Holds the Gemini API key alone; the daemon never logs nor returns it.
 pub const KEY_FILE: &str = "gemini-key.txt";
 /// The user's own terms, one per line.

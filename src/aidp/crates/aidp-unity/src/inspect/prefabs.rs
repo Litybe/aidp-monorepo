@@ -227,22 +227,30 @@ fn variant_source(docs: &[Parsed], index: &ProjectIndex) -> Option<Source> {
         .and_then(guid_of)
         .and_then(|g| index.find_guid(&g))
         .map(|i| index.assets[i].path.clone());
-    let name = overrides_of(docs, index)
-        .into_iter()
-        .find(|o| o.property_path == "m_Name")
-        .map(|o| o.value);
+    let name = modifications(docs)
+        .find(|(_, item)| item.get("propertyPath").map(text_of).as_deref() == Some("m_Name"))
+        .map(|(_, item)| item.get("value").map(text_of).unwrap_or_default());
     Some(Source { path, name })
 }
 
+/// Each entry of `m_Modifications`, with the prefab instance that holds it.
+fn modifications(docs: &[Parsed]) -> impl Iterator<Item = (&Parsed, &Value)> {
+    docs.iter()
+        .filter(|d| d.class == CLASS_PREFAB_INSTANCE)
+        .flat_map(|doc| {
+            doc.value
+                .get("m_Modification")
+                .and_then(|m| m.get("m_Modifications"))
+                .and_then(Value::as_sequence)
+                .into_iter()
+                .flatten()
+                .map(move |item| (doc, item))
+        })
+}
+
 fn overrides_of(docs: &[Parsed], index: &ProjectIndex) -> Vec<PrefabOverride> {
-    let mut result = Vec::new();
-    for doc in docs.iter().filter(|d| d.class == CLASS_PREFAB_INSTANCE) {
-        let mods = doc
-            .value
-            .get("m_Modification")
-            .and_then(|m| m.get("m_Modifications"))
-            .and_then(Value::as_sequence);
-        for item in mods.into_iter().flatten() {
+    modifications(docs)
+        .map(|(doc, item)| {
             let reference = item.get("objectReference");
             let reference_text = reference.and_then(|r| {
                 let id = id_of(r.get("fileID")?).filter(|id| id != NO_ID)?;
@@ -252,16 +260,15 @@ fn overrides_of(docs: &[Parsed], index: &ProjectIndex) -> Vec<PrefabOverride> {
                         .map_or(id, |i| index.assets[i].path.clone()),
                 )
             });
-            result.push(PrefabOverride {
+            PrefabOverride {
                 prefab_instance_id: doc.file_id.clone(),
                 target_file_id: file_id(item, "target").unwrap_or_default(),
                 property_path: item.get("propertyPath").map(text_of).unwrap_or_default(),
                 value: item.get("value").map(text_of).unwrap_or_default(),
                 object_reference: reference_text,
-            });
-        }
-    }
-    result
+            }
+        })
+        .collect()
 }
 
 fn build_nodes(docs: &[Parsed], index: &ProjectIndex) -> Vec<PrefabNode> {
@@ -353,6 +360,7 @@ fn build_gizmos(
     nodes: &[PrefabNode],
 ) -> Vec<PrefabGizmo2D> {
     let by_id: HashMap<&str, &PrefabNode> = nodes.iter().map(|n| (n.file_id.as_str(), n)).collect();
+    let doc_of: HashMap<&str, &Parsed> = docs.iter().map(|d| (d.file_id.as_str(), d)).collect();
     let mut resolver = SpriteResolver::default();
     let mut gizmos = Vec::new();
     for node in nodes {
@@ -365,7 +373,7 @@ fn build_gizmos(
                 CLASS_CAPSULE => PrefabGizmoKind::Capsule,
                 _ => continue,
             };
-            let Some(doc) = docs.iter().find(|d| d.file_id == component.file_id) else {
+            let Some(doc) = doc_of.get(component.file_id.as_str()) else {
                 continue;
             };
             let v = &doc.value;

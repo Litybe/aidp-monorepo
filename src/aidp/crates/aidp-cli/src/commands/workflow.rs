@@ -8,6 +8,7 @@ use crate::models::constants::{
 };
 use crate::models::plan_status_envelope::PlanStatusEnvelope;
 use crate::models::plan_task_status_count::PlanTaskStatusCount;
+use crate::models::run_in_flight::RunInFlight;
 use crate::models::workflow_phase::{
     AwaitingCompositePhase, AwaitingPlanPhase, PlanCompiledPhase, PlanSummary,
 };
@@ -99,25 +100,24 @@ fn run_in_flight_path(workspace_root: &Path) -> PathBuf {
 /// Used by the Stop hook, which never knows which run the session just drove.
 pub fn in_flight_run_id(workspace_root: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(run_in_flight_path(workspace_root)).ok()?;
-    let run_json: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    run_json
-        .get("run_id")?
-        .as_str()
-        .map(str::to_string)
-        .filter(|s| !s.is_empty())
+    let marker: RunInFlight = serde_json::from_str(&raw).ok()?;
+    Some(marker.run_id).filter(|s| !s.is_empty())
 }
 
-fn mark_run_in_flight(ctx: &Ctx, workspace_root: &Path, run_id: &str, run_dir: &Path) {
-    let marker = run_in_flight_path(workspace_root);
-    if let Some(parent) = marker.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let body = serde_json::json!({
-        "run_id": run_id,
-        "run_dir": run_dir.to_string_lossy(),
-        "at": ctx.clock.now_rfc3339(),
-    });
-    let _ = std::fs::write(&marker, body.to_string());
+fn mark_run_in_flight(
+    ctx: &Ctx,
+    workspace_root: &Path,
+    run_id: &str,
+    run_dir: &Path,
+) -> anyhow::Result<()> {
+    aidp_gateway::store::write_json(
+        &run_in_flight_path(workspace_root),
+        &RunInFlight {
+            at: ctx.clock.now_rfc3339(),
+            run_dir: run_dir.to_string_lossy().into_owned(),
+            run_id: run_id.to_string(),
+        },
+    )
 }
 
 pub fn clear_run_in_flight(workspace_root: &Path) {
@@ -187,7 +187,9 @@ pub fn emit_to_disk(
     }
     aidp_util::fs::write_atomic(&path, emitted.script.as_bytes())
         .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-    mark_run_in_flight(ctx, workspace, &run_state.run_id, &run_state.run_dir);
+    if let Err(error) = mark_run_in_flight(ctx, workspace, &run_state.run_id, &run_state.run_dir) {
+        tracing::warn!(error = %format!("{error:#}"), "run-in-flight marker not written");
+    }
     if !emitted.plan_schedules.is_empty() {
         persist_plan_schedules(run_state, &emitted)?;
     }
@@ -202,9 +204,12 @@ fn persist_plan_schedules(
 ) -> anyhow::Result<()> {
     aidp_core::run::record_plan_schedules(run_state, emitted.plan_schedules.clone())?;
     let schedule_path = run_state.run_dir.join(PLAN_SCHEDULE_FILE);
-    let _ = std::fs::write(
-        &schedule_path,
-        serde_json::to_vec_pretty(&emitted.plan_schedules)?,
-    );
+    if let Err(error) = aidp_gateway::store::write_json(&schedule_path, &emitted.plan_schedules) {
+        tracing::warn!(error = %format!("{error:#}"), "plan-schedule.json not written");
+    }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/workflow_marker_tests.rs"]
+mod tests;

@@ -22,6 +22,18 @@ const USERPROFILE_ENV: &str = "USERPROFILE";
 const MISSING_MCP_CONFIGURATION: &str = "missing-runtime-configuration";
 
 #[test]
+fn an_unreadable_database_is_neither_an_empty_list_nor_a_missing_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("broken");
+    std::fs::write(&state_dir, "not a directory").unwrap();
+    let manager = manager_over(dir.path(), &state_dir);
+    for path in [RUNS_PATH.to_string(), format!("{RUNS_PATH}/gone")] {
+        let reply = handle(&manager, &Method::Get, &path, &Value::Null).unwrap();
+        assert_eq!(reply.status, INTERNAL, "{path}");
+    }
+}
+
+#[test]
 fn unavailable_mcp_configuration_is_rejected_without_creating_a_run() {
     let dir = tempfile::tempdir().unwrap();
     let manager = manager(dir.path());
@@ -118,8 +130,13 @@ fn body_of(project_id: &str, template_id: &str) -> Value {
 
 const NOT_FOUND: u16 = 404;
 const CONFLICT: u16 = 409;
+const INTERNAL: u16 = 500;
 
 fn manager(dir: &std::path::Path) -> Arc<NativeRunManager> {
+    manager_over(dir, dir)
+}
+
+fn manager_over(dir: &std::path::Path, state_dir: &std::path::Path) -> Arc<NativeRunManager> {
     let _environment = aidp_testkit::EnvGuard::with(&[
         (HOME_ENV, Some(dir.to_str().unwrap())),
         (USERPROFILE_ENV, Some(dir.to_str().unwrap())),
@@ -142,7 +159,7 @@ fn manager(dir: &std::path::Path) -> Arc<NativeRunManager> {
         bus,
         Arc::new(AlwaysAllow),
         Arc::new(LocalLock::default()),
-        dir,
+        state_dir,
         None,
     ))
 }

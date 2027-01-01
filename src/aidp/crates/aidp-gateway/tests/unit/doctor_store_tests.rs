@@ -50,21 +50,25 @@ fn an_incident_takes_three_actions_each_under_its_own_key() {
         .id;
     let first = store
         .claim_action(&id, DoctorAction::RetryStep, AT)
+        .unwrap()
         .unwrap();
     assert_eq!(first, action_key(&id, 1));
-    store.finish_action(&id, &first, true, "retried", AT);
+    store.finish_action(&id, &first, true, "retried", false, AT);
     let reloaded = IncidentStore::load(root.path());
     let second = reloaded
         .claim_action(&id, DoctorAction::RequeueDev, AT)
+        .unwrap()
         .unwrap();
     assert_eq!(second, action_key(&id, 2));
     assert_ne!(first, second);
     assert!(reloaded
         .claim_action(&id, DoctorAction::CreateBugTicket, AT)
+        .unwrap()
         .is_some());
     assert!(
         reloaded
             .claim_action(&id, DoctorAction::RetryStep, AT)
+            .unwrap()
             .is_none(),
         "a fourth action is never claimed"
     );
@@ -139,8 +143,8 @@ fn resumptions_are_counted_per_ticket_over_all_its_incidents_for_24_hours() {
         ("d", &recent, DoctorAction::RequeueDev),
     ] {
         let id = store.open(candidate(KEY, step), AT).unwrap().candidate.id;
-        let key = store.claim_action(&id, action, at).unwrap();
-        store.finish_action(&id, &key, true, "done", at);
+        let key = store.claim_action(&id, action, at).unwrap().unwrap();
+        store.finish_action(&id, &key, true, "done", false, at);
     }
     assert_eq!(store.retries(KEY, NOW_MS), 2);
     assert_eq!(store.retries(OTHER_KEY, NOW_MS), 0);
@@ -235,4 +239,44 @@ fn a_corrupt_incidents_file_is_never_overwritten_and_is_reported() {
         .map(|document| document.file)
         .collect();
     assert_eq!(files, vec![INCIDENTS_DOCUMENT.to_string()]);
+}
+
+#[test]
+fn an_action_whose_claim_is_not_saved_is_neither_claimed_nor_recorded() {
+    let root = TempWorkspace::new("doctor-store-unsaved-claim");
+    let store = IncidentStore::load(root.path());
+    let id = store.open(candidate(KEY, "a"), AT).unwrap().candidate.id;
+    let file = root.path().join(INCIDENTS_DOCUMENT);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let claim = store.claim_action(&id, DoctorAction::RetryStep, AT);
+    assert!(matches!(claim, Err(StoreError::Write { .. })), "{claim:?}");
+    let incident = store.get(&id).unwrap();
+    assert!(incident.actions.is_empty());
+    assert!(incident.outcome.is_none());
+}
+
+#[test]
+fn a_ceiling_raise_is_counted_by_its_field_and_by_the_text_of_older_incidents() {
+    let root = TempWorkspace::new("doctor-store-raises");
+    let store = IncidentStore::load(root.path());
+    let recent = aidp_util::time::iso_millis(
+        chrono::DateTime::from_timestamp_millis(NOW_MS - HOUR_MS).unwrap(),
+    );
+    for (step, detail, raised) in [
+        ("a", "ceiling lifted, worded another way", true),
+        ("b", "ceiling raised for `GH-3`; `b` goes on", false),
+        ("c", "the budget allows `dev`; `c` starts", false),
+    ] {
+        let id = store.open(candidate(KEY, step), AT).unwrap().candidate.id;
+        let key = store
+            .claim_action(&id, DoctorAction::NudgeBudget, &recent)
+            .unwrap()
+            .unwrap();
+        store.finish_action(&id, &key, true, detail, raised, &recent);
+    }
+    assert_eq!(
+        IncidentStore::load(root.path()).budget_raises(KEY, NOW_MS),
+        2
+    );
 }

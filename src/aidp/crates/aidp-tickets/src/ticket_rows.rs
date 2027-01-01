@@ -3,8 +3,8 @@
 use crate::model::{Status, Ticket};
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use crate::models::constants::sql::{
-    ARCHIVED_COLUMN, BUMP_TICKET_REVISION, IMPORT_TICKET, INSERT_TICKET, SELECT_TICKET,
-    SELECT_TICKETS, SELECT_TICKET_HOT, TICKET_HOT_COLUMNS, UPSERT_TICKET_COLD,
+    ARCHIVED_COLUMN, BUMP_TICKET_REVISION, IMPORT_TICKET, INSERT_TICKET, SELECT_CHILD_CANDIDATES,
+    SELECT_TICKET, SELECT_TICKETS, SELECT_TICKET_HOT, TICKET_HOT_COLUMNS, UPSERT_TICKET_COLD,
 };
 use crate::store::ListFilter;
 use aidp_core::DomainError;
@@ -242,10 +242,27 @@ pub(crate) fn query(
         sql.push_str(" WHERE ");
         sql.push_str(&conditions.join(" AND "));
     }
-    let mut statement = connection.prepare_cached(&sql)?;
-    let rows = statement.query_map(params_from_iter(values.iter()), |row| {
-        row.get::<_, String>(0)
-    })?;
+    read_tickets(connection, &sql, params_from_iter(values.iter()))
+}
+
+/// The tickets that may be sub-tasks of `key`, in dequeue order: a GitHub parent is matched on its
+/// number alone, so the caller checks the whole key.
+pub(crate) fn child_candidates(connection: &Connection, key: &str) -> anyhow::Result<Vec<Ticket>> {
+    let (_, number) = split_key(key);
+    read_tickets(
+        connection,
+        SELECT_CHILD_CANDIDATES,
+        rusqlite::params![key, number],
+    )
+}
+
+fn read_tickets(
+    connection: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> anyhow::Result<Vec<Ticket>> {
+    let mut statement = connection.prepare_cached(sql)?;
+    let rows = statement.query_map(params, |row| row.get::<_, String>(0))?;
     let mut tickets = Vec::new();
     for data in rows {
         let data = data?;

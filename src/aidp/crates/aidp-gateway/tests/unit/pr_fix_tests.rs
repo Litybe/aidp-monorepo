@@ -127,9 +127,11 @@ impl PrFixGithub for FakeGithub {
 struct FakeHost {
     holder: Option<String>,
     queued: Option<QueueReason>,
+    stays_queued: bool,
     started: Mutex<Vec<StartRequest>>,
     cancelled: Mutex<Vec<String>>,
     hook: Mutex<Option<SessionEndCallback>>,
+    start_error: Mutex<Option<aidp_agents::AgentError>>,
 }
 
 impl FakeHost {
@@ -160,14 +162,18 @@ impl PrFixHost for FakeHost {
 
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession> {
         self.started.lock().unwrap().push(request);
+        if let Some(error) = self.start_error.lock().unwrap().take() {
+            return Err(error.into());
+        }
         Ok(StartedSession {
             id: SESSION_ID.to_string(),
             queued: self.queued,
         })
     }
 
-    fn cancel_queued(&self, queue_id: &str) {
+    fn cancel_queued(&self, queue_id: &str) -> bool {
         self.cancelled.lock().unwrap().push(queue_id.to_string());
+        !self.stays_queued
     }
 
     fn on_end(&self, _session_id: &str, hook: SessionEndCallback) {
@@ -452,6 +458,48 @@ fn pr_fix_refuses_a_busy_workspace_and_names_the_holder() {
 }
 
 #[test]
+fn pr_fix_answers_an_agent_start_failure_by_its_kind() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        start_error: Mutex::new(Some(aidp_agents::AgentError::Spawn(
+            "no binary".to_string(),
+        ))),
+        ..Default::default()
+    };
+    let error = attempt(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 502);
+    assert_eq!(error.error.message, "failed to start agent: no binary");
+}
+
+#[test]
+fn pr_fix_answers_conflict_for_an_unknown_provider() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        start_error: Mutex::new(Some(aidp_agents::AgentError::UnknownProvider {
+            name: "nope".to_string(),
+            origin: aidp_agents::ProviderOrigin::LaunchOverride,
+        })),
+        ..Default::default()
+    };
+    let error = attempt(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 409);
+}
+
+#[test]
 fn pr_fix_drops_a_resolved_thread_and_keeps_the_open_ones() {
     let harness = harness();
     ticket_worktree(&harness);
@@ -609,6 +657,25 @@ fn pr_fix_cancels_a_launch_that_got_queued() {
         vec![SESSION_ID.to_string()]
     );
     assert!(harness.marks.all().is_empty());
+}
+
+#[test]
+fn pr_fix_follows_a_queued_launch_that_cannot_be_withdrawn() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        queued: Some(QueueReason::WorkspaceBusy),
+        stays_queued: true,
+        ..Default::default()
+    };
+    run(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    );
+    assert!(host.hook.lock().unwrap().is_some());
+    assert!(!harness.marks.all().is_empty());
 }
 
 #[test]

@@ -1,3 +1,6 @@
+use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::carried_error::CarriedError;
+
 /// A stored flow row that could not be read or decoded.
 #[derive(Debug)]
 pub struct FlowStoreError {
@@ -6,11 +9,11 @@ pub struct FlowStoreError {
 }
 
 impl FlowStoreError {
-    pub(crate) fn new(key: &str, cause: &anyhow::Error) -> Self {
-        FlowStoreError {
+    pub(crate) fn carried(key: &str, cause: &anyhow::Error) -> CarriedError {
+        CarriedError::new(FlowStoreError {
             key: key.to_string(),
             cause: format!("{cause:#}"),
-        }
+        })
     }
 }
 
@@ -25,3 +28,9 @@ impl std::fmt::Display for FlowStoreError {
 }
 
 impl std::error::Error for FlowStoreError {}
+
+impl HasErrorKind for FlowStoreError {
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Internal
+    }
+}

@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::models::enums::HasErrorKind;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use std::sync::Arc;
 
@@ -117,4 +118,19 @@ fn comment_posts_a_body_file_and_returns_the_url() {
     let url = port(&runner).comment("o/r", 5, "rapport").unwrap();
     assert_eq!(url.as_deref(), Some("https://c/1"));
     assert!(runner.calls()[0].contains("--input"));
+}
+
+#[test]
+fn a_gh_not_found_is_typed_and_stays_an_upstream_failure() {
+    let failed = |stderr: &str| {
+        IntegrationError::from(aidp_core::tool_client::ToolError::Failed {
+            command: "gh".to_string(),
+            stderr: stderr.to_string(),
+        })
+    };
+    let absent = failed("gh: Not Found (HTTP 404)");
+    assert!(matches!(absent, IntegrationError::Absent(_)));
+    assert_eq!(absent.kind(), aidp_core::models::enums::ErrorKind::Upstream);
+    assert_eq!(absent.to_string(), "gh: Not Found (HTTP 404)");
+    assert!(matches!(failed("HTTP 502"), IntegrationError::Domain(_)));
 }

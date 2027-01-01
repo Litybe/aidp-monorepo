@@ -79,9 +79,17 @@ fn start(manager: &Arc<NativeRunManager>, body: &Value) -> FlowReply {
 }
 
 fn read_run(manager: &NativeRunManager, run_id: &str) -> FlowReply {
-    match manager.get(run_id) {
-        Some(view) => reply(STATUS_OK, &view),
-        None => error_reply(&super::not_found(format!("{NO_RUN}: {run_id}"))),
+    match manager.try_get(run_id) {
+        Ok(Some(view)) => reply(STATUS_OK, &view),
+        Ok(None) => error_reply(&super::not_found(format!("{NO_RUN}: {run_id}"))),
+        Err(error) => error_reply(&error),
+    }
+}
+
+fn list_runs(manager: &NativeRunManager) -> FlowReply {
+    match manager.try_list() {
+        Ok(entries) => reply(STATUS_OK, &NativeRunsList { entries }),
+        Err(error) => error_reply(&error),
     }
 }
 
@@ -122,12 +130,7 @@ pub fn handle(
         return None;
     }
     match (method, &segments[1..]) {
-        (Method::Get, []) => Some(reply(
-            STATUS_OK,
-            &NativeRunsList {
-                entries: manager.list(),
-            },
-        )),
+        (Method::Get, []) => Some(list_runs(manager)),
         (Method::Post, []) => Some(start(manager, body)),
         (Method::Get, [run_id]) => Some(read_run(manager, run_id)),
         (Method::Post, [run_id, CANCEL_VERB]) => Some(accepted(manager.cancel(run_id))),

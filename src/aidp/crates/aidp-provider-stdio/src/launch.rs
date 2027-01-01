@@ -152,12 +152,12 @@ pub fn check_launch(
             .as_ref()
             .is_some_and(|servers| !servers.is_empty())
     {
-        return Err(AgentError::Config(policy.unsupported_mcp.to_string()));
+        return Err(AgentError::InvalidReply(policy.unsupported_mcp.to_string()));
     }
     if !spec.denied_shell_commands.is_empty()
         || (policy.denied_mcp_note.is_none() && !spec.denied_mcp_tools.is_empty())
     {
-        return Err(AgentError::Config(
+        return Err(AgentError::InvalidReply(
             policy.unsupported_deny_rules.to_string(),
         ));
     }
@@ -165,7 +165,7 @@ pub fn check_launch(
     if rules.is_empty() || unenforced == UnenforcedRules::Allow {
         return Ok(());
     }
-    Err(AgentError::Config(format!(
+    Err(AgentError::InvalidReply(format!(
         "{}{}{}",
         policy.refusal_head,
         rules.join(RULE_SEPARATOR),

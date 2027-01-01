@@ -97,9 +97,9 @@ pub fn base_of(git: &Git<'_>) -> Option<String> {
     tip_of(git, HARNESS_BASE)
 }
 
-/// Brings the remote refs of `main` and of `branch` up to date; the working tree is not touched.
-pub fn fetch(git: &Git<'_>, branch: &str) {
-    let _ = git.run(&["fetch", HARNESS_REMOTE, HARNESS_BASE, branch]);
+/// Brings the remote ref of `branch` up to date; the working tree is not touched.
+pub fn fetch(git: &Git<'_>, branch: &str) -> Result<(), String> {
+    git.run(&["fetch", HARNESS_REMOTE, branch]).map(drop)
 }
 
 fn leading_key(text: &str) -> Option<String> {
@@ -452,7 +452,11 @@ pub fn gather(
     pr_status: Option<&PrStatus>,
 ) -> Result<Gathered, String> {
     let branch = parent_branch(ticket);
-    fetch(git, &branch);
+    for name in [HARNESS_BASE, &branch] {
+        if let Err(error) = fetch(git, name) {
+            tracing::warn!(branch = name, %error, "evidence read from refs that were not fetched");
+        }
+    }
     let tip = tip_of(git, &branch).ok_or_else(|| format!("branch `{branch}` is unknown"))?;
     let base = base_of(git).ok_or_else(|| format!("`{HARNESS_BASE}` is unknown"))?;
     Ok(Gathered {

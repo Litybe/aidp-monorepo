@@ -2,8 +2,6 @@
 
 pub use aidp_util::env::ENV_ALLOWED_ORIGINS;
 
-/// Second path segment of the route, after `settings`.
-pub const SEGMENT_GENERAL: &str = "general";
 pub const SECTION_DAEMON: &str = "daemon";
 pub const SECTION_SESSIONS: &str = "sessions";
 
@@ -33,7 +31,5 @@ pub const CHAIN_DEPTH_RANGE: (u64, u64) = (1, 10);
 pub const UTILIZATION_RANGE: (f64, f64) = (0.1, 1.0);
 pub const MAX_PARALLEL_RANGE: (u64, u64) = (1, 16);
 
-pub const MESSAGE_INVALID: &str = "invalid general settings";
 pub const CODE_INVALID: &str = "invalid_settings";
 pub const MESSAGE_NOT_OBJECT: &str = "must be an object";
-pub const MESSAGE_ABSOLUTE_PATH: &str = "must be an absolute path";

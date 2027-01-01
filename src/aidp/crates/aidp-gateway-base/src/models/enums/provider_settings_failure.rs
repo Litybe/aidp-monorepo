@@ -1,7 +1,4 @@
 use crate::models::constants::general_settings::CODE_INVALID;
-use crate::models::constants::provider_settings::{
-    CODE_EXECUTION_FROM_REMOTE, CODE_SECRET_FROM_REMOTE,
-};
 use crate::models::enums::{ApiStatus, SettingsFailure};
 use crate::models::provider_settings_error_body::ProviderSettingsErrorBody;
 use crate::models::setting_issue::SettingIssue;
@@ -45,7 +42,7 @@ impl ProviderSettingsFailure {
                 ApiStatus::Forbidden.status(),
                 ProviderSettingsErrorBody {
                     error: "secret values are accepted from a loopback peer only; send keep: true to keep the stored one".to_string(),
-                    code: CODE_SECRET_FROM_REMOTE,
+                    code: "secret_from_remote",
                     errors: None,
                 },
             ),
@@ -53,7 +50,7 @@ impl ProviderSettingsFailure {
                 ApiStatus::Forbidden.status(),
                 ProviderSettingsErrorBody {
                     error: format!("what a provider runs and with which environment is changed from the daemon PC only: {path}"),
-                    code: CODE_EXECUTION_FROM_REMOTE,
+                    code: "execution_from_remote",
                     errors: None,
                 },
             ),

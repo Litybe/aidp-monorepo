@@ -4,8 +4,7 @@ use aidp_agents::AgentSpec;
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 
 use crate::models::constants::gemini_launch::{
-    APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, RESUME_FLAG,
+    APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG, RESUME_FLAG,
 };
 use crate::models::enums::GeminiApprovalMode;
 
@@ -14,7 +13,7 @@ use crate::models::enums::GeminiApprovalMode;
 pub fn gemini_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>) -> Vec<String> {
     let mut args = fixed_args.to_vec();
     args.extend([
-        OUTPUT_FORMAT_FLAG.to_string(),
+        "--output-format".to_string(),
         STREAM_JSON.to_string(),
         APPROVAL_MODE_FLAG.to_string(),
         GeminiApprovalMode::for_permission_mode(spec.permission_mode)

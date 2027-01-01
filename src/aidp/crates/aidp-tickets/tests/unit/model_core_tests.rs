@@ -302,3 +302,12 @@ fn autopilot_defaults_when_fields_absent() {
     let wrapper: Wrapper = serde_json::from_str("{}").unwrap();
     assert_eq!(wrapper.autopilot, Autopilot::default());
 }
+
+#[test]
+fn an_unknown_word_is_a_variant_in_the_error() {
+    let error = "later".parse::<Status>().unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<crate::models::enums::word_error::WordError>(),
+        Some(crate::models::enums::word_error::WordError::Status(word)) if word == "later"
+    ));
+}

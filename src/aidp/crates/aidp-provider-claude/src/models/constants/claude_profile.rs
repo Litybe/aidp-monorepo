@@ -3,7 +3,6 @@
 pub const DISALLOWED_TOOLS_FLAG: &str = "--disallowedTools";
 pub const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
 pub const ALLOWED_TOOLS_FLAG: &str = "--allowedTools";
-pub const ADD_DIR_FLAG: &str = "--add-dir";
 pub const PUSH_BRANCH_DENY_RULES: &[&str] = &[
     "Bash(git push origin +*)",
     "Bash(git push --mirror*)",

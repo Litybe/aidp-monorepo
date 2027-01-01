@@ -30,10 +30,11 @@ impl EventLog {
 
     /// Buffers one event line; the file is written when `flush_now`, or when the count or time bound is reached.
     pub fn append(&mut self, event: &Value, flush_now: bool) {
-        let mut line = match serde_json::to_string(event) {
-            Ok(line) => line,
-            Err(error) => return self.warn(&error),
-        };
+        self.append_line(event.to_string(), flush_now);
+    }
+
+    /// [`Self::append`] of an event already serialized.
+    pub fn append_line(&mut self, mut line: String, flush_now: bool) {
         line.push('\n');
         if self.writer.is_none() && !self.open() {
             return;

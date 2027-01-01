@@ -2,7 +2,6 @@
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
 use crate::bus::Bus;
-use crate::models::constants::pr_status_keys::{KEY_NUMBER, KEY_REPO, KEY_SHA};
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
@@ -257,10 +256,7 @@ impl PrStatusCache {
         lock(&self.no_ticket_prs).clear();
         self.ticket_prs.clear();
         self.branch_prs.clear();
-        bus.emit(
-            PR_STATUS_EVENT,
-            json!({ KEY_REPO: repo, KEY_NUMBER: number }),
-        );
+        bus.emit(PR_STATUS_EVENT, json!({ "repo": repo, "number": number }));
     }
 
     /// Invalidates every cached PR of `repo` whose status head is `sha`.
@@ -288,7 +284,7 @@ fn pull_request_numbers(container: &Value) -> Vec<u64> {
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
-                .filter_map(|entry| entry.get(KEY_NUMBER).and_then(Value::as_u64))
+                .filter_map(|entry| entry.get("number").and_then(Value::as_u64))
                 .collect()
         })
         .unwrap_or_default()
@@ -312,9 +308,9 @@ pub fn pr_targets_from_webhook(event: &str, body: &Value) -> Vec<(String, u64)> 
             | GithubEvent::PullRequestReviewThread,
         ) => body
             .get(KEY_PULL_REQUEST)
-            .and_then(|pull_request| pull_request.get(KEY_NUMBER))
+            .and_then(|pull_request| pull_request.get("number"))
             .and_then(Value::as_u64)
-            .or_else(|| body.get(KEY_NUMBER).and_then(Value::as_u64))
+            .or_else(|| body.get("number").and_then(Value::as_u64))
             .into_iter()
             .collect(),
         Some(GithubEvent::CheckRun | GithubEvent::CheckSuite) => body
@@ -324,7 +320,7 @@ pub fn pr_targets_from_webhook(event: &str, body: &Value) -> Vec<(String, u64)> 
         Some(GithubEvent::IssueComment) => body
             .get("issue")
             .filter(|issue| issue.get(KEY_PULL_REQUEST).is_some())
-            .and_then(|issue| issue.get(KEY_NUMBER))
+            .and_then(|issue| issue.get("number"))
             .and_then(Value::as_u64)
             .into_iter()
             .collect(),
@@ -345,7 +341,7 @@ pub fn status_target_from_webhook(event: &str, body: &Value) -> Option<(String, 
         .get(KEY_REPOSITORY)
         .and_then(|repository| repository.get(KEY_FULL_NAME))
         .and_then(Value::as_str)?;
-    let sha = body.get(KEY_SHA).and_then(Value::as_str)?;
+    let sha = body.get("sha").and_then(Value::as_str)?;
     Some((repo.to_string(), sha.to_string()))
 }
 

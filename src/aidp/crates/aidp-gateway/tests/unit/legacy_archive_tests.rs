@@ -666,3 +666,30 @@ fn the_folder_to_resume_is_the_one_whose_manifest_is_the_latest_not_the_last_by_
     let report = run(&tree.options(true)).unwrap();
     assert_eq!(report.archive_dir.as_deref(), Some(newer.as_path()));
 }
+
+#[test]
+fn an_unreadable_import_report_blocks_the_tickets() {
+    let tree = legacy_tree("archive-bad-report");
+    run(&tree.options(false)).unwrap();
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    database
+        .write(|transaction| {
+            Ok(aidp_state::meta::meta_set(
+                transaction,
+                aidp_tickets::models::constants::state_keys::META_IMPORT_REPORT,
+                "not a report",
+            )?)
+        })
+        .unwrap();
+
+    let refused = run(&tree.options(true)).unwrap();
+
+    assert!(refused
+        .blocked
+        .iter()
+        .any(|issue| issue.category == ArchiveCategory::Todo
+            && issue
+                .reason
+                .contains("the stored ticket import report cannot be read")));
+    assert!(tree.vault().join("TODO").exists());
+}

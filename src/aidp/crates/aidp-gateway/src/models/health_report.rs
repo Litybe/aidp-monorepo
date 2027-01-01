@@ -1,6 +1,7 @@
 use crate::health::WorktreeRemoveFailure;
 use crate::models::hooks_status::HooksStatus;
 use crate::models::login_report::LoginReport;
+use crate::models::provider_health::ProviderHealth;
 use crate::models::providers_config_status::ProvidersConfigStatus;
 use crate::models::session_counts::SessionCounts;
 use crate::models::state_dir_info::StateDirInfo;
@@ -22,7 +23,7 @@ pub struct HealthReport<'a> {
     pub state_dir: StateDirInfo,
     pub sessions: SessionCounts,
     pub aidp_binary: Value,
-    pub providers: Value,
+    pub providers: Vec<ProviderHealth>,
     pub worktrees_remove_failed: Vec<WorktreeRemoveFailure>,
     pub threads: Value,
 }

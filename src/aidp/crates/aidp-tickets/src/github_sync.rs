@@ -37,6 +37,7 @@ use crate::models::constants::github::{
 };
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
+use crate::models::enums::ticket_error::TicketError;
 use crate::models::enums::BlockedReason;
 use crate::models::github_issue::{GithubIssue, IssueDependency};
 use crate::models::github_meta::GithubMeta;
@@ -51,6 +52,10 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::LazyLock;
+
+static ACCEPTANCE_CRITERION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(ACCEPTANCE_CRITERION_PATTERN).expect(VALID_REGEX));
 
 /// Blocked reasons the sync owns: a mirror blocked for one of them is re-evaluated each sync.
 fn is_sync_owned(reason: &str) -> bool {
@@ -416,9 +421,7 @@ impl BlockerLookup<'_> {
 
 /// True when the body names at least one `CA-n` acceptance criterion.
 pub fn has_acceptance_criteria(body: &str) -> bool {
-    Regex::new(ACCEPTANCE_CRITERION_PATTERN)
-        .expect(VALID_REGEX)
-        .is_match(body)
+    ACCEPTANCE_CRITERION.is_match(body)
 }
 
 /// The priority the `prio:*` labels give, `Medium` without one.
@@ -819,6 +822,18 @@ fn issue_type_name(issue_type: IssueType) -> &'static str {
     issue_type.as_str()
 }
 
+/// The mirrors of every repository, those written after `since_ms` only when it is given.
+pub(crate) fn github_mirrors(
+    store: &TicketStore,
+    since_ms: Option<i64>,
+) -> Result<Vec<Ticket>, TicketError> {
+    store.list(&ListFilter {
+        source: Some(Source::Github),
+        updated_since_ms: since_ms,
+        ..ListFilter::default()
+    })
+}
+
 /// Settles the mirrors of `repo` that the open listing no longer holds.
 #[allow(clippy::too_many_arguments)]
 fn settle_absent(
@@ -832,10 +847,7 @@ fn settle_absent(
     now: DateTime<Utc>,
     report: &mut Report,
 ) {
-    let mirrors = match store.list(&ListFilter {
-        source: Some(Source::Github),
-        ..ListFilter::default()
-    }) {
+    let mirrors = match github_mirrors(store, None) {
         Ok(mirrors) => mirrors,
         Err(error) => {
             report
@@ -969,11 +981,7 @@ pub fn push_labels_since(
     let cfg = &store.config().github;
     let mut pushed = 0;
     let mut errors = Vec::new();
-    let mirrors = match store.list(&ListFilter {
-        source: Some(Source::Github),
-        updated_since_ms: since_ms,
-        ..ListFilter::default()
-    }) {
+    let mirrors = match github_mirrors(store, since_ms) {
         Ok(mirrors) => mirrors,
         Err(error) => return (0, vec![format!("{:#}", anyhow::Error::new(error))]),
     };

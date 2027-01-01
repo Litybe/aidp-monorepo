@@ -288,7 +288,7 @@ pub enum CheckOutcome {
 }
 
 /// Enum read from a GitHub upper-case value, for enums serialized in snake case.
-fn lowercase_enum<T: DeserializeOwned>(text: Option<&str>) -> Option<T> {
+pub(crate) fn lowercase_enum<T: DeserializeOwned>(text: Option<&str>) -> Option<T> {
     serde_json::from_value(Value::String(text?.to_lowercase())).ok()
 }
 

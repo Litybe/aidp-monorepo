@@ -23,40 +23,46 @@ pub fn builtin_providers(
 ) -> BTreeMap<String, Arc<dyn AgentProvider>> {
     std::iter::once(CLAUDE_PROVIDER_ID)
         .chain(config.entries.keys().map(String::as_str))
-        .filter_map(|id| {
-            let entry = config.entries.get(id).cloned().unwrap_or_default();
-            let provider: Arc<dyn AgentProvider> = match config.runner_of(id)? {
-                ProviderRunner::Claude => {
-                    let claude = ClaudeCodeProvider::new(runner.clone())
-                        .with_entry(config.program_for(id), entry.args.clone());
-                    if id == CLAUDE_PROVIDER_ID {
-                        Arc::new(claude)
-                    } else {
-                        Arc::new(claude.with_alias(id, &entry))
-                    }
-                }
-                ProviderRunner::Gemini => Arc::new(GeminiProvider::new(
-                    runner.clone(),
-                    id,
-                    &config.program_for(id)?,
-                    &entry,
-                )),
-                ProviderRunner::Antigravity => Arc::new(AntigravityProvider::new(
-                    runner.clone(),
-                    id,
-                    &config.program_for(id)?,
-                    &entry,
-                )),
-                ProviderRunner::Hermes => Arc::new(HermesProvider::new(
-                    runner.clone(),
-                    id,
-                    &config.program_for(id)?,
-                    &entry,
-                )),
-            };
-            Some((id.to_string(), provider))
-        })
+        .filter_map(|id| Some((id.to_string(), builtin_provider(&runner, config, id)?)))
         .collect()
+}
+
+fn builtin_provider(
+    runner: &Arc<dyn ProcessRunner>,
+    config: &ProvidersConfig,
+    id: &str,
+) -> Option<Arc<dyn AgentProvider>> {
+    let entry = config.entries.get(id).cloned().unwrap_or_default();
+    let provider: Arc<dyn AgentProvider> = match config.runner_of(id)? {
+        ProviderRunner::Claude => {
+            let claude = ClaudeCodeProvider::new(runner.clone())
+                .with_entry(config.program_for(id), entry.args.clone());
+            if id == CLAUDE_PROVIDER_ID {
+                Arc::new(claude)
+            } else {
+                Arc::new(claude.with_alias(id, &entry))
+            }
+        }
+        ProviderRunner::Gemini => Arc::new(GeminiProvider::new(
+            runner.clone(),
+            id,
+            &config.program_for(id)?,
+            &entry,
+        )),
+        ProviderRunner::Antigravity => Arc::new(AntigravityProvider::new(
+            runner.clone(),
+            id,
+            &config.program_for(id)?,
+            &entry,
+        )),
+        ProviderRunner::Hermes => Arc::new(HermesProvider::new(
+            runner.clone(),
+            id,
+            &config.program_for(id)?,
+            &entry,
+        )),
+    };
+    Some(provider)
 }
 
 /// Hermes with no entry, which still reads what the sessions of a removed or unreadable one left.
@@ -104,25 +110,20 @@ pub fn inherited_foreign_env(
 
 /// The provider `id` of `config` on the production runner; `None` when it has no runner.
 pub fn provider_for(config: &ProvidersConfig, id: &str) -> Option<Arc<dyn AgentProvider>> {
-    builtin_providers(production_runner(), config).remove(id)
+    builtin_provider(&production_runner(), config, id)
 }
 
-/// The ids of `config`'s providers that draw on a subscription, as production launches them.
-pub fn subscription_providers(config: &ProvidersConfig) -> Vec<String> {
-    builtin_providers(production_runner(), config)
-        .into_iter()
-        .filter(|(_, provider)| provider.on_subscription())
-        .map(|(id, _)| id)
-        .collect()
-}
-
-/// The ids among [`subscription_providers`] that run on an account of their own.
-pub fn isolated_subscription_providers(config: &ProvidersConfig) -> Vec<String> {
-    builtin_providers(production_runner(), config)
-        .into_iter()
-        .filter(|(_, provider)| provider.on_subscription() && provider.own_subscription())
-        .map(|(id, _)| id)
-        .collect()
+/// The ids of `config`'s providers that draw on a subscription, then those among them that run
+/// on an account of their own.
+pub fn subscription_providers(config: &ProvidersConfig) -> (Vec<String>, Vec<String>) {
+    let mut providers = builtin_providers(production_runner(), config);
+    providers.retain(|_, provider| provider.on_subscription());
+    let isolated = providers
+        .iter()
+        .filter(|(_, provider)| provider.own_subscription())
+        .map(|(id, _)| id.clone())
+        .collect();
+    (providers.into_keys().collect(), isolated)
 }
 
 /// The file `id` launches, resolved as its launch does; a provider with no runner is looked up
@@ -137,9 +138,16 @@ pub fn provider_executable(config: &ProvidersConfig, id: &str, program: &str) ->
 /// The built-in provider `providers.default` of `~/.aidp/config.json` names, claude when unset.
 pub fn default_provider() -> Option<Arc<dyn AgentProvider>> {
     let config = aidp_util::paths::home_dir()
-        .and_then(|home| ProvidersConfig::load(&home).ok())
+        .and_then(|home| {
+            ProvidersConfig::load(&home)
+                .map_err(|error| {
+                    let path = ProvidersConfig::config_path(&home);
+                    tracing::warn!(path = %path.display(), %error, "providers config not loaded, defaults used");
+                })
+                .ok()
+        })
         .unwrap_or_default();
-    builtin_providers(production_runner(), &config).remove(config.default_id())
+    provider_for(&config, config.default_id())
 }
 
 /// The reader of Claude's transcripts, in `projects_dir` or Claude's own location.

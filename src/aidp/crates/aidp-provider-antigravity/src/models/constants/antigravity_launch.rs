@@ -10,12 +10,10 @@ use crate::models::constants::antigravity_messages::{
 };
 
 pub const INPUT_FORMAT_FLAG: &str = "--input-format";
-pub const OUTPUT_FORMAT_FLAG: &str = "--output-format";
 pub const DISABLE_SLASH_COMMANDS_FLAG: &str = "--disable-slash-commands";
 pub const SKIP_PERMISSIONS_FLAG: &str = "--dangerously-skip-permissions";
 pub const MODEL_FLAG: &str = "--model";
 pub const CONVERSATION_FLAG: &str = "--conversation";
-pub const ADD_DIR_FLAG: &str = "--add-dir";
 /// Last argument: the single token `-p=` makes the CLI read the prompt from stdin.
 pub const PROMPT_FROM_STDIN_FLAG: &str = "-p=";
 pub const USER_EVENT: &str = "user";

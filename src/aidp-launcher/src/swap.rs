@@ -1,13 +1,14 @@
 //! File swaps of an update: current -> `.old`, new copied in, undo on failure. No process logic.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const OLD_SUFFIX: &str = ".old";
 pub const NEW_SUFFIX: &str = ".new";
+const COMPARE_BLOCK: usize = 64 * 1024;
 /// Windows refuses to rename a folder while any handle is open inside it (scanner, reader in
 /// flight, file watcher): such a lock is transient, so a rename is retried for a bounded time.
 const RENAME_ATTEMPTS: u32 = 40;
@@ -64,18 +65,19 @@ fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
     rename_with(from, to, RENAME_ATTEMPTS, RENAME_STEP)
 }
 
-/// Removes the leftover `<path>.old` (and the `.old.<stamp>` ones); a failure (still in use) is ignored.
-pub fn clean_old(path: &Path) {
-    let _ = remove_any(&with_suffix(path, OLD_SUFFIX));
+/// Removes the leftover `<path>.old` (and the `.old.<stamp>` ones); false when one stays (in use).
+pub fn clean_old(path: &Path) -> bool {
+    let mut clean = remove_any(&with_suffix(path, OLD_SUFFIX)).is_ok();
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-        return;
+        return clean;
     };
     let prefix = format!("{}{OLD_SUFFIX}.", name.to_string_lossy());
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with(&prefix) {
-            let _ = remove_any(&entry.path());
+            clean &= remove_any(&entry.path()).is_ok();
         }
     }
+    clean
 }
 
 /// Clears the `.old` slot. One still in use (the image of a running process, a locked folder)
@@ -97,7 +99,27 @@ fn free_slot(old: &Path, remove: fn(&Path) -> io::Result<()>) -> io::Result<()> 
 
 /// True when `target` is missing or its bytes differ from `source`.
 pub fn file_differs(source: &Path, target: &Path) -> bool {
-    !matches!((fs::read(source), fs::read(target)), (Ok(a), Ok(b)) if a == b)
+    !matches!(same_bytes(source, target), Ok(true))
+}
+
+/// Sizes first, then one block of each at a time: executables are never held whole in memory.
+fn same_bytes(source: &Path, target: &Path) -> io::Result<bool> {
+    let (mut source, mut target) = (fs::File::open(source)?, fs::File::open(target)?);
+    let mut left = source.metadata()?.len();
+    if target.metadata()?.len() != left {
+        return Ok(false);
+    }
+    let (mut ours, mut theirs) = (vec![0; COMPARE_BLOCK], vec![0; COMPARE_BLOCK]);
+    while left > 0 {
+        let size = left.min(COMPARE_BLOCK as u64) as usize;
+        source.read_exact(&mut ours[..size])?;
+        target.read_exact(&mut theirs[..size])?;
+        if ours[..size] != theirs[..size] {
+            return Ok(false);
+        }
+        left -= size as u64;
+    }
+    Ok(true)
 }
 
 fn list_files(root: &Path) -> io::Result<Vec<PathBuf>> {
@@ -144,6 +166,11 @@ pub fn swap_file(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
     if !file_differs(source, target) {
         return Ok(None);
     }
+    replace_file(source, target).map(Some)
+}
+
+/// `swap_file` for a caller that already knows the two differ.
+pub fn replace_file(source: &Path, target: &Path) -> io::Result<Undo> {
     clean_old(target);
     let old = with_suffix(target, OLD_SUFFIX);
     free_old(&old)?;
@@ -158,18 +185,15 @@ pub fn swap_file(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
         }
         return Err(context(error, "copy", &[source, target]));
     }
-    Ok(Some(Undo {
+    Ok(Undo {
         target: target.to_path_buf(),
         old: had_target.then_some(old),
-    }))
+    })
 }
 
-/// Replaces the folder `target` by a copy of `source`, built aside as `.new` then renamed in, so a
-/// failure never leaves a half-copied folder; the previous one stays as `<target>.old`.
-pub fn swap_dir(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
-    if !dir_differs(source, target) {
-        return Ok(None);
-    }
+/// Replaces `target` by a copy of `source` (caller checks `dir_differs`), built aside as `.new` then
+/// renamed in: never half-copied; the previous one stays as `<target>.old`.
+pub fn swap_dir(source: &Path, target: &Path) -> io::Result<Undo> {
     let (fresh, old) = (
         with_suffix(target, NEW_SUFFIX),
         with_suffix(target, OLD_SUFFIX),
@@ -206,10 +230,10 @@ pub fn swap_dir(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
         }
         return Err(error);
     }
-    Ok(Some(Undo {
+    Ok(Undo {
         target: target.to_path_buf(),
         old: had_target.then_some(old),
-    }))
+    })
 }
 
 impl Undo {
@@ -303,7 +327,7 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        swap_dir(&source, &target).unwrap().unwrap();
+        swap_dir(&source, &target).unwrap();
         release.join().unwrap();
         assert_eq!(read(&target.join("a.js")), "v2");
         let held = fs::File::open(target.join("a.js")).unwrap();
@@ -332,6 +356,24 @@ mod tests {
         drop(held);
         assert!(!with_suffix(&target, NEW_SUFFIX).exists());
         assert_eq!(read(&target.join("a.js")), "v1");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_are_compared_by_size_then_block_by_block() {
+        let dir = scratch();
+        let (source, target) = (dir.join("a"), dir.join("b"));
+        let mut bytes = vec![7u8; COMPARE_BLOCK + 10];
+        fs::write(&source, &bytes).unwrap();
+        assert!(file_differs(&source, &target));
+        fs::write(&target, &bytes).unwrap();
+        assert!(!file_differs(&source, &target));
+        *bytes.last_mut().unwrap() = 8;
+        fs::write(&target, &bytes).unwrap();
+        assert!(file_differs(&source, &target));
+        bytes.pop();
+        fs::write(&target, &bytes).unwrap();
+        assert!(file_differs(&source, &target));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -377,7 +419,7 @@ mod tests {
         put(&source.join("assets/app.js"), "js2");
         put(&target.join("index.html"), "old");
         put(&target.join("gone.txt"), "stale");
-        let undo = swap_dir(&source, &target).unwrap().unwrap();
+        let undo = swap_dir(&source, &target).unwrap();
         assert_eq!(read(&target.join("index.html")), "new");
         assert_eq!(read(&target.join("assets/app.js")), "js2");
         assert!(!target.join("gone.txt").exists());
@@ -389,12 +431,12 @@ mod tests {
     }
 
     #[test]
-    fn swap_dir_skips_an_identical_folder() {
+    fn an_identical_folder_does_not_differ() {
         let dir = scratch();
         let (source, target) = (dir.join("pkg"), dir.join("dist"));
         put(&source.join("index.html"), "same");
         put(&target.join("index.html"), "same");
-        assert!(swap_dir(&source, &target).unwrap().is_none());
+        assert!(!dir_differs(&source, &target));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -451,7 +493,7 @@ mod tests {
         if blocked.is_ok() {
             fs::rename(with_suffix(&target, OLD_SUFFIX), &target).unwrap();
         }
-        swap_dir(&source, &target).unwrap().unwrap();
+        swap_dir(&source, &target).unwrap();
         assert_eq!(read(&target.join("a.js")), "v2");
         fs::remove_dir_all(dir).unwrap();
     }

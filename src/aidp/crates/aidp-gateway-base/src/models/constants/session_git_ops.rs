@@ -1,6 +1,5 @@
 //! Git arguments, scopes and messages of the session review pane.
 
-pub const QUERY_SCOPE: &str = "scope";
 pub const HEAD_REF: &str = aidp_core::models::constants::git::HEAD_REF;
 pub const PARENT_REF: &str = "HEAD~1";
 pub const LAST_RANGE: &str = "HEAD~1..HEAD";

@@ -13,7 +13,7 @@ use crate::models::pr_view_fields::PrViewFields;
 use crate::models::ready_outcome::ReadyOutcome;
 use crate::models::thread_result::ThreadResult;
 use crate::models::update_outcome::UpdateOutcome;
-use crate::pr::{pr_status, Gate, GateItemId, Mergeable, PrState};
+use crate::pr::{lowercase_enum, pr_status, Gate, GateItemId, Mergeable, PrState};
 use crate::IntegrationError;
 use aidp_core::DomainError;
 use serde_json::Value;
@@ -34,7 +34,7 @@ const REBASE_CONFLICT_MARKER: &str = "conflict";
 const MERGE_CONFLICT_MARKER: &str = "merge conflict";
 const ALLOW_SQUASH_KEY: &str = "allow_squash_merge";
 const PR_VIEW_FIELDS: &str = "isDraft,state";
-const HEAD_VIEW_FIELDS: &str = "headRefOid";
+const HEAD_VIEW_FIELDS: &str = "headRefOid,mergeable";
 const REPLY_MUTATION: &str = "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
 const RESOLVE_MUTATION: &str =
     "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}";
@@ -272,9 +272,9 @@ pub fn pr_merge_polling(
         pr_update_branch(pr, repo).map_err(update_failure)?;
         rebased = true;
         expected_head_sha = wait_for_rebased_head(poll, &previous_head, || {
-            let head = view_fields(&number, HEAD_VIEW_FIELDS, repo)?.head_ref_oid;
-            let mergeable = pr_status(repo, Some(pr), None)?.mergeable;
-            Ok((head, mergeable))
+            let view = view_fields(&number, HEAD_VIEW_FIELDS, repo)?;
+            let mergeable = lowercase_enum(view.mergeable.as_deref()).unwrap_or_default();
+            Ok((view.head_ref_oid, mergeable))
         })?;
     }
     let expected_head_sha = expected_head_sha.as_str();

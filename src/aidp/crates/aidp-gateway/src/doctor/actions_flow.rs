@@ -9,8 +9,7 @@ use crate::flows::executor::step_at_cursor;
 use crate::flows::facts;
 use crate::flows::registry::SessionState;
 use crate::models::constants::doctor::{
-    BUDGET_RAISED_NOTE, DOCTOR_ACTOR, PARAM_RECHECK, PARAM_STAGE, PARAM_STEP, RECHECK_CLEAN,
-    UNITY_WAIT_MULTIPLIER,
+    BUDGET_RAISED_NOTE, DOCTOR_ACTOR, PARAM_STEP, RECHECK_CLEAN, UNITY_WAIT_MULTIPLIER,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
@@ -107,8 +106,7 @@ pub(super) fn mark_step_passed(target: &ActionTarget<'_>) -> DoctorActionResult 
     let source = target.engine.executor().registry().pr_status_source();
     let has_pull_request = facts::pull_request(&state).is_some()
         || facts::status_within(source, ticket, LIVE_STATUS_TIMEOUT).is_some();
-    let recheck_clean =
-        text_param(target, PARAM_RECHECK).is_some_and(|value| value == RECHECK_CLEAN);
+    let recheck_clean = text_param(target, "recheck").is_some_and(|value| value == RECHECK_CLEAN);
     if let Err(reason) = preconditions::mark_passed(&state, &step, has_pull_request, recheck_clean)
     {
         return Refused(reason);
@@ -173,7 +171,7 @@ pub(super) fn nudge_budget(target: &ActionTarget<'_>) -> DoctorActionResult {
                     target,
                     format!("ticket ceiling of `{ticket}` lifted for `{step}`"),
                 );
-                Done(format!(
+                DoctorActionResult::BudgetRaised(format!(
                     "{BUDGET_RAISED_NOTE} for `{ticket}`; `{step}` goes on"
                 ))
             }
@@ -282,7 +280,7 @@ pub(super) fn kill_stale_session(target: &ActionTarget<'_>) -> DoctorActionResul
 
 /// Resumes a paused run from a named stage; that stage and the later ones run again.
 pub(super) fn retry_from_stage(target: &ActionTarget<'_>) -> DoctorActionResult {
-    let Some(stage) = text_param(target, PARAM_STAGE) else {
+    let Some(stage) = text_param(target, "stage") else {
         return Refused("no stage named in `params.stage`".to_string());
     };
     let Some(run_id) = target.incident.candidate.run_id.as_deref() else {

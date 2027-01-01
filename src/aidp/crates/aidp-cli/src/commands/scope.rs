@@ -22,7 +22,7 @@ fn resolve(ctx: &Ctx, run: &str, stage: &str) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     let run_state = load_run(ctx, &workspace, run)?;
     let scope_report = aidp_core::scope::scope_json(&run_state, stage)?;
-    aidp_core::scope::write_scope_json(&run_state, stage, &scope_report)?;
+    aidp_core::scope::write_scope_json(&scope_report)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(
         &scope_report,
     )?))

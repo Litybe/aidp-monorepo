@@ -11,6 +11,7 @@ use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of};
 use aidp_tickets::budget_ticket::{check, exceeded_prompt, TicketBudgetCheck, TicketCeilings};
 use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::store::TicketStore;
 use std::path::Path;
 
 struct TicketUse {
@@ -25,8 +26,9 @@ fn usage_of(index: &RunCosts, vault: &Path, key: &str, records: &[SessionRecord]
         .filter(|record| ticket_of(record) == Some(key))
         .map(|record| session_tokens(record).total())
         .sum();
+    let store = TicketStore::open(vault).ok();
     TicketUse {
-        route: route_of_key_in(index, Some(vault), key, || {
+        route: route_of_key_in(index, store.as_ref(), key, || {
             crate::cost_routes::template_route_of(records, key)
         })
         .as_deref()

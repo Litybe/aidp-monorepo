@@ -4,18 +4,23 @@
 //!
 //! Every `gh` call runs on a background thread, never inside the dispatcher's tick lock.
 
+use crate::models::enums::sync_outcome::SyncOutcome;
+use crate::models::enums::ticket_sync_error::TicketSyncError;
+use crate::models::pass_guard::PassGuard;
+use crate::models::ticket_view::TicketView;
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
-use aidp_tickets::model::Source;
+use aidp_tickets::links;
+use aidp_tickets::model::{Source, Ticket};
 use aidp_tickets::models::constants::github::SOURCE_GITHUB;
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::{or_warn, TicketStore};
 use aidp_util::sync::lock;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// One background pass at a time.
@@ -174,30 +179,25 @@ pub fn handle(store: &TicketStore, request: &SyncRequest) -> anyhow::Result<Valu
     run(store, &GhIssuePort::new(), request)
 }
 
-/// A ticket as the API shows it: its frontmatter, plus `githubNumber` and `url` for a mirror
-/// (`labels`, `milestone`, `route` and `flow` are frontmatter fields already).
-pub fn ticket_view(ticket: &aidp_tickets::model::Ticket) -> Value {
-    let mut value = serde_json::to_value(ticket).unwrap_or(Value::Null);
-    if let Some(object) = value.as_object_mut() {
-        let meta = ticket.github.as_ref();
-        object.insert(
-            "githubNumber".to_string(),
-            meta.map_or(Value::Null, |m| json!(m.number)),
-        );
-        object.insert(
-            "url".to_string(),
-            meta.map_or(Value::Null, |m| json!(m.url)),
-        );
-        object.insert(
-            "phase".to_string(),
-            json!(ticket.autopilot.phase().as_str()),
-        );
-        object.insert("branch".to_string(), json!(ticket.autopilot.branch));
-        object.insert("route".to_string(), json!(ticket.route));
-        object.insert("milestone".to_string(), json!(ticket.milestone));
-        object.insert("labels".to_string(), json!(ticket.labels));
+/// The view of `ticket` from its own fields; [`crate::ticket_links`] and
+/// [`crate::ticket_flow_summary`] add what other tickets and flows say of it.
+pub fn ticket_view(ticket: &Ticket) -> TicketView<'_> {
+    let meta = ticket.github.as_ref();
+    TicketView {
+        ticket,
+        github_number: meta.map(|m| m.number),
+        url: meta.map(|m| m.url.as_str()),
+        phase: ticket.autopilot.phase().as_str(),
+        branch: ticket.autopilot.branch.as_deref(),
+        route_when_none: ticket.route.as_deref(),
+        milestone_when_none: ticket.milestone.as_ref(),
+        parent: links::parent_of(ticket),
+        blocked_by: Vec::new(),
+        links: &ticket.autopilot.links,
+        children: None,
+        detail_purged: false,
+        flow_summary: None,
     }
-    value
 }
 
 /// Called by every dispatcher tick: starts, on a background thread, the periodic pull when it is
@@ -219,32 +219,38 @@ pub fn after_tick(store: &TicketStore) {
     if !pull_due && !push_due {
         return;
     }
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    let Some(guard) = PassGuard::claim(&RUNNING) else {
         return;
-    }
+    };
     let vault = PathBuf::from(store.vault_root());
     std::thread::spawn(move || {
-        let port = Arc::new(GhIssuePort::new());
-        background_pass(&vault, port.as_ref(), pull_due);
-        RUNNING.store(false, Ordering::SeqCst);
+        let _guard = guard;
+        match background_pass(&vault, &GhIssuePort::new(), pull_due) {
+            Err(error) => tracing::warn!(%error, "ticket sync pass failed"),
+            Ok(SyncOutcome::Pushed { errors, .. }) if !errors.is_empty() => {
+                tracing::warn!(?errors, "ticket labels not written back to GitHub");
+            }
+            Ok(_) => {}
+        }
     });
 }
 
 /// The body of the background thread: the pull when due, then the write-back.
-pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> Value {
+pub fn background_pass(
+    vault_root: &Path,
+    port: &dyn GithubPort,
+    pull: bool,
+) -> Result<SyncOutcome, TicketSyncError> {
     if aidp_core::offline::is_offline() {
-        return json!({ "offline": true });
+        return Ok(SyncOutcome::Offline);
     }
-    let Ok(store) = TicketStore::open(vault_root) else {
-        return json!({ "error": "cannot open the ticket store" });
-    };
+    let store = TicketStore::open(vault_root).map_err(TicketSyncError::Open)?;
     if pull {
         let result = github_sync::sync(&store, port, &SyncOptions::default());
         *lock(&LAST_PULL) = Some(Instant::now());
-        return match result {
-            Ok(report) => json!({ "sync": report }),
-            Err(e) => json!({ "error": format!("{e:#}") }),
-        };
+        return result
+            .map(SyncOutcome::Synced)
+            .map_err(TicketSyncError::Sync);
     }
     let since = watermark_of(&store);
     let latest = or_warn(store.latest_update_since(Source::Github, since.unwrap_or(-1)));
@@ -253,7 +259,7 @@ pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> 
     if errors.is_empty() {
         set_watermark(&store, latest.or(since).unwrap_or_default());
     }
-    json!({ "labelsPushed": pushed, "errors": errors })
+    Ok(SyncOutcome::Pushed { pushed, errors })
 }
 
 #[cfg(test)]

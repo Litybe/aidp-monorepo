@@ -1103,3 +1103,12 @@ fn it_collapsed_variants_reproduce_their_predecessor() {
         expected_generic
     );
 }
+
+#[test]
+fn an_unknown_reference_is_a_typed_error() {
+    let error = resolve_ref("no-such-pipeline", &[]).unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<ComposeError>(),
+        Some(ComposeError::Invalid(_))
+    ));
+}

@@ -1,5 +1,6 @@
 //! Pipeline YAML loader, schema validation, topo-sort.
 
+use crate::models::enums::pipeline_error::PipelineError;
 use crate::run::layout::{INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET};
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use once_cell::sync::Lazy;
@@ -143,23 +144,35 @@ pub const MAX_PIPELINE_BYTES: u64 = 1024 * 1024;
 fn read_capped(path: &Path, cap: u64) -> anyhow::Result<String> {
     read_text_capped(path, cap).map_err(|error| match error {
         ReadCappedError::TooLarge => {
-            anyhow::anyhow!("pipeline {} exceeds the {cap}-byte limit", path.display())
+            anyhow::anyhow!(PipelineError::Invalid(format!(
+                "pipeline {} exceeds the {cap}-byte limit",
+                path.display()
+            )))
         }
         ReadCappedError::Io(error) => error.into(),
     })
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Pipeline> {
-    use anyhow::Context;
-    let s = read_capped(path, MAX_PIPELINE_BYTES)
-        .with_context(|| format!("failed to read pipeline {}", path.display()))?;
-    parse(&s).with_context(|| format!("failed to parse pipeline {}", path.display()))
+    let s = read_capped(path, MAX_PIPELINE_BYTES).map_err(|source| PipelineError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    parse(&s).map_err(|source| {
+        PipelineError::Parse {
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()
+    })
 }
 
 /// Parses bounded YAML with the same schema checks used for files.
 pub fn parse(text: &str) -> anyhow::Result<Pipeline> {
     if text.len() as u64 > MAX_PIPELINE_BYTES {
-        anyhow::bail!("pipeline exceeds the {MAX_PIPELINE_BYTES}-byte limit");
+        anyhow::bail!(PipelineError::Invalid(format!(
+            "pipeline exceeds the {MAX_PIPELINE_BYTES}-byte limit"
+        )));
     }
     let raw: serde_yaml::Value = serde_yaml::from_str(text)?;
     let json: serde_json::Value = serde_json::to_value(&raw)?;
@@ -174,13 +187,13 @@ fn check_defaults_allowed(p: &Pipeline) -> anyhow::Result<()> {
     for (k, spec) in &p.inputs {
         if let Some(d) = spec.default.as_ref().and_then(|d| d.as_str()) {
             if !spec.values.is_empty() && !spec.values.iter().any(|v| v == d) {
-                anyhow::bail!(
+                anyhow::bail!(PipelineError::Invalid(format!(
                     "pipeline '{}': input '{}' default '{}' is not one of the allowed values: {}",
                     p.id,
                     k,
                     d,
                     spec.values.join(", ")
-                );
+                )));
             }
         }
     }
@@ -195,7 +208,10 @@ static COMPILED_SCHEMA: Lazy<CompiledSchema> = Lazy::new(|| {
 
 fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
     if let Err(msgs) = COMPILED_SCHEMA.violations(instance) {
-        anyhow::bail!("schema violations:\n  {}", msgs.join("\n  "));
+        anyhow::bail!(PipelineError::Invalid(format!(
+            "schema violations:\n  {}",
+            msgs.join("\n  ")
+        )));
     }
     Ok(())
 }
@@ -218,15 +234,18 @@ pub fn flat_stages(p: &Pipeline) -> Vec<&Stage> {
 /// Topo-sort returning parallel layers, each runnable concurrently.
 /// Also checks every loop stage's `body` graph for cycles and unresolved deps.
 pub fn topo_sort(p: &Pipeline) -> anyhow::Result<Vec<Vec<String>>> {
-    let layers = stage_layers(&p.stages, &HashSet::new())
-        .map_err(|stuck| anyhow::anyhow!("cycle or unresolved dep among: {stuck:?}"))?;
+    let layers = stage_layers(&p.stages, &HashSet::new()).map_err(|stuck| {
+        anyhow::anyhow!(PipelineError::Invalid(format!(
+            "cycle or unresolved dep among: {stuck:?}"
+        )))
+    })?;
     let top_level: HashSet<&str> = p.stages.iter().map(|s| s.name.as_str()).collect();
     for stage in p.stages.iter().filter(|s| s.is_loop()) {
         stage_layers(&stage.body, &top_level).map_err(|stuck| {
-            anyhow::anyhow!(
+            anyhow::anyhow!(PipelineError::Invalid(format!(
                 "loop {}: cycle or unresolved dep among: {stuck:?}",
                 stage.name
-            )
+            )))
         })?;
     }
     Ok(layers
@@ -381,8 +400,12 @@ pub fn validate_inputs_collect(
     for (k, spec) in &pipe.inputs {
         if !out.contains_key(k) {
             if let Some(def) = &spec.default {
-                let json = serde_json::to_value(def)
-                    .map_err(|e| anyhow::anyhow!("input '{}': invalid default: {}", k, e))?;
+                let json = serde_json::to_value(def).map_err(|e| {
+                    anyhow::anyhow!(PipelineError::Invalid(format!(
+                        "input '{}': invalid default: {}",
+                        k, e
+                    )))
+                })?;
                 out.insert(k.clone(), json);
             }
         }
@@ -421,12 +444,10 @@ pub fn validate_inputs_collect(
 
     for (k, spec) in &pipe.inputs {
         if spec.required && !out.contains_key(k) && spec.default.is_none() {
-            anyhow::bail!(
+            anyhow::bail!(PipelineError::Invalid(format!(
                 "pipeline '{}': required input '{}' not provided ({})",
-                pipe.id,
-                k,
-                spec.description
-            );
+                pipe.id, k, spec.description
+            )));
         }
     }
 
@@ -437,13 +458,13 @@ pub fn validate_inputs_collect(
         if let Some(v) = out.get(k) {
             if let Some(s) = v.as_str() {
                 if !spec.values.iter().any(|allowed| allowed == s) {
-                    anyhow::bail!(
+                    anyhow::bail!(PipelineError::Invalid(format!(
                         "pipeline '{}': input '{}' value '{}' is not one of the allowed values: {}",
                         pipe.id,
                         k,
                         s,
                         spec.values.join(", ")
-                    );
+                    )));
                 }
             }
         }

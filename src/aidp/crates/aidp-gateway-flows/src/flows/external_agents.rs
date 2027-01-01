@@ -86,11 +86,12 @@ impl Executor {
     fn agent_run_of(&self, key: &str, job_id: &str) -> anyhow::Result<(String, bool)> {
         let (repo, state) = self.load(key)?;
         let runtime = self.store.read_runtime(&repo, key)?;
-        let (owner, _) = parse_job_id(job_id)
-            .ok_or_else(|| FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")))?;
+        let (owner, _) = parse_job_id(job_id).ok_or_else(|| {
+            FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")).carried()
+        })?;
         if !runtime.sessions.values().any(|run_id| run_id == owner) {
             return Err(
-                FlowEngineError::NotFound(format!("{ERROR_FOREIGN_JOB} `{job_id}`")).into(),
+                FlowEngineError::NotFound(format!("{ERROR_FOREIGN_JOB} `{job_id}`")).carried(),
             );
         }
         Ok((owner.to_string(), accepts_work(&state)))
@@ -111,7 +112,7 @@ impl FlowEngine {
                 message: FLOW_NOT_ACTIVE.to_string(),
                 existing: None,
             }
-            .into());
+            .carried());
         }
         self.executor
             .ports

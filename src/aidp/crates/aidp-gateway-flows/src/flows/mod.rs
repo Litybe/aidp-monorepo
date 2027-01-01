@@ -35,10 +35,8 @@ pub(crate) mod agent_sessions_fake;
 mod lane_slot_tests;
 
 use crate::models::constants::flow_execution::TICKET_KEY;
-use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
 use crate::models::constants::inbox_urgency::WAITING_URGENCY;
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-use crate::models::constants::ticket_flow::FLOW_ROUTE_MISSING;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
 use crate::models::inbox_entry::InboxEntry;
@@ -68,11 +66,9 @@ pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.
 pub const FLOW_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-const VIEW_DETAIL_PURGED: &str = "detailPurged";
-
 /// Reply of a flow route lookup that found no handler.
 fn route_missing_reply() -> FlowReply {
-    ApiError::new(ApiStatus::Internal, FLOW_ROUTE_MISSING).into()
+    ApiError::new(ApiStatus::Internal, "flow route is not served").into()
 }
 
 /// Starts the delivery flow of `ticket` through the route of `POST /api/flows`.
@@ -102,7 +98,7 @@ pub(crate) fn map_flow_error(error: FlowError) -> anyhow::Error {
         FlowError::Rejected {
             reason: RejectReason::UnknownStep,
             detail,
-        } => FlowEngineError::NotFound(detail).into(),
+        } => FlowEngineError::NotFound(detail).carried(),
         FlowError::Rejected {
             reason: RejectReason::InvalidChoice,
             detail,
@@ -117,12 +113,12 @@ pub(crate) fn map_flow_error(error: FlowError) -> anyhow::Error {
             code: reason.code(),
             message: detail,
         }
-        .into(),
+        .carried(),
         FlowError::Rejected { detail, .. } => FlowEngineError::Conflict {
             message: detail,
             existing: None,
         }
-        .into(),
+        .carried(),
         other => anyhow::anyhow!(other.to_string()),
     }
 }
@@ -192,7 +188,7 @@ impl FlowEngine {
                 return Ok(FlowDef::from_yaml(&text)?);
             }
         }
-        Err(FlowEngineError::NotFound(format!("unknown flow `{name}`")).into())
+        Err(FlowEngineError::NotFound(format!("unknown flow `{name}`")).carried())
     }
 
     /// Starts the run of `ticket` on the named flow; no name is an error.
@@ -259,7 +255,7 @@ impl FlowEngine {
             message: format!("execution `{key}` already has different parameters"),
             existing: self.view(key).ok(),
         }
-        .into())
+        .carried())
     }
 
     /// Starts a run from an in-memory definition, validated like a file one.
@@ -336,7 +332,9 @@ impl FlowEngine {
             .ports
             .sessions
             .project_for(&request.ticket)
-            .ok_or_else(|| FlowEngineError::Config(format!("no project for ticket `{key}`")))?;
+            .ok_or_else(|| {
+                FlowEngineError::Config(format!("no project for ticket `{key}`")).carried()
+            })?;
         if let Some(existing) = self.executor.store.read_index_entry(&key)? {
             if is_active(existing.status) {
                 let view = self.view(&key).ok();
@@ -344,7 +342,7 @@ impl FlowEngine {
                     message: format!("ticket `{key}` already has an active flow run"),
                     existing: view,
                 }
-                .into());
+                .carried());
             }
         }
         if let Some(entry) = request.entry.as_deref() {
@@ -353,7 +351,7 @@ impl FlowEngine {
                     "flow `{}` has no entry `{entry}`",
                     def.id
                 ))
-                .into());
+                .carried());
             }
         }
         let mut state = FlowState::new(key, def);
@@ -399,10 +397,10 @@ impl FlowEngine {
         let mut view = serde_json::to_value(&state)?;
         view["repo"] = json!(repo);
         view["inbox"] = json!(open);
-        view[VIEW_SESSIONS] = json!(runtime.sessions);
-        view[VIEW_PR] = json!(facts::pull_request(&state));
+        view["sessions"] = json!(runtime.sessions);
+        view["pr"] = json!(facts::pull_request(&state));
         if self.executor.store.detail_purged(key)? {
-            view[VIEW_DETAIL_PURGED] = json!(true);
+            view["detailPurged"] = json!(true);
         }
         Ok(view)
     }
@@ -432,6 +430,11 @@ impl FlowEngine {
             self.executor.store.index_active().into_values().collect();
         entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         entries
+    }
+
+    /// [`Self::list_active`] narrowed in the database to the runs that may serve `ticket`.
+    pub fn list_active_naming(&self, ticket: &str) -> Vec<IndexEntry> {
+        self.executor.store.index_active_naming(ticket)
     }
 
     /// True while a run still owns `key`: starting a new one would be refused.

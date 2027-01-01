@@ -445,18 +445,23 @@ pub fn pr_review_threads(
     repo: Option<&str>,
     include_resolved: bool,
 ) -> anyhow::Result<ReviewThreads> {
-    pr_review_threads_with_handed(pr, repo, include_resolved, &HashSet::new())
+    let resolved = pr_resolve_required(pr, repo)?;
+    pr_review_threads_of(resolved, repo, include_resolved, &HashSet::new())
 }
 
-/// Lists review threads; thread ids in `handed` are reported as indirectly addressed.
-pub fn pr_review_threads_with_handed(
-    pr: Option<&str>,
+/// Like [`pr_resolve_checked`], where finding no pull request is an error too.
+pub fn pr_resolve_required(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<ResolvedPr> {
+    pr_resolve_checked(pr, repo)?
+        .ok_or_else(|| anyhow::anyhow!("no pull request for this branch (and none given)"))
+}
+
+/// Lists the review threads of `resolved`; thread ids in `handed` are reported as indirectly addressed.
+pub fn pr_review_threads_of(
+    resolved: ResolvedPr,
     repo: Option<&str>,
     include_resolved: bool,
     handed: &HashSet<String>,
 ) -> anyhow::Result<ReviewThreads> {
-    let resolved = pr_resolve_checked(pr, repo)?
-        .ok_or_else(|| anyhow::anyhow!("no pull request for this branch (and none given)"))?;
     let number = resolved.number;
     let slug = match resolved.repo {
         Some(slug) => slug,

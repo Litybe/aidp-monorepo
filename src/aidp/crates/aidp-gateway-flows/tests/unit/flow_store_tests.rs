@@ -102,6 +102,30 @@ fn the_active_index_skips_ended_flows() {
 }
 
 #[test]
+fn the_flows_of_one_ticket_are_found_by_key_or_by_ticket_snapshot() {
+    let root = TempWorkspace::new("flow-store-naming");
+    let store = store(&root);
+    let mut other_run = state("run-7", FlowStatus::Running);
+    other_run.ticket = json!({ "key": KEY });
+    let mut ended = state("run-8", FlowStatus::Done);
+    ended.ticket = json!({ "key": KEY });
+    for (flow, at) in [
+        (state(KEY, FlowStatus::Running), NOW),
+        (other_run, LATER),
+        (ended, LATER),
+        (state(OTHER_KEY, FlowStatus::Running), NOW),
+    ] {
+        store.save_state(REPO, &flow, at).unwrap();
+    }
+    let keys: Vec<String> = store
+        .index_active_naming(KEY)
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect();
+    assert_eq!(keys, ["run-7", KEY]);
+}
+
+#[test]
 fn reports_are_numbered_by_the_counter_without_listing_the_folder() {
     let root = TempWorkspace::new("flow-store-reports");
     let store = store(&root);
@@ -602,4 +626,7 @@ fn an_unreadable_database_is_an_error_not_an_empty_answer() {
     assert!(store.read_index_entry(KEY).is_err());
     assert!(store.read_journal(REPO, KEY).is_err());
     assert!(store.detail_purged(KEY).is_err());
+    let unreadable = anyhow::Error::from(store.read_state(KEY).unwrap_err());
+    let answer = crate::models::ApiError::from(&unreadable);
+    assert_eq!(answer.status.status(), 500);
 }

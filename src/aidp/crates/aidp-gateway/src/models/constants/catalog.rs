@@ -7,7 +7,6 @@ pub const VALIDATE: &str = "validate";
 pub const YAML_EXTENSION: &str = "yaml";
 pub const YML_EXTENSION: &str = "yml";
 pub const TEMPLATE_LABEL: &str = "template";
-pub const FLOW_LABEL: &str = "flow";
 pub const ID_MISMATCH: &str = "document id must match its catalogue identifier";
 pub const MAX_COLLECTION_FILES: usize = 256;
 pub const MAX_COLLECTION_BYTES: usize = 4 * 1024 * 1024;

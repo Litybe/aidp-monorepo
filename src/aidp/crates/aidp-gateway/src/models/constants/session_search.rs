@@ -1,9 +1,5 @@
 //! Bounds and query parameter names for `GET /api/sessions/search`.
 
-pub const QUERY_DAYS: &str = "days";
-pub const QUERY_ROLE: &str = "role";
-pub const QUERY_OFFSET: &str = "offset";
-
 pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 50;
 pub const MAX_SCAN_SESSIONS: usize = 120;

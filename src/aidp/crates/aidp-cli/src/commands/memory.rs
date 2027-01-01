@@ -23,6 +23,8 @@ use aidp_memory::{
     IndexRoot, Indexer, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus, MemoryStore,
     NewMemory, ProjectRef, RefType, Retriever, Route, SearchQuery, Source,
 };
+use aidp_tickets::store::TicketStore;
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -36,6 +38,8 @@ pub(super) struct Opened {
     pub(super) store: MemoryStore,
     pub(super) project: ProjectRef,
     pub(super) known_root: bool,
+    /// Opened on the first issue read, then kept for the whole command.
+    tickets: OnceCell<Option<TicketStore>>,
 }
 
 /// Runs one `aidp rag` verb.
@@ -113,14 +117,14 @@ pub fn run_rag(ctx: &Ctx, op: RagOp) -> anyhow::Result<CommandOutput> {
                 if let Some(text) = case
                     .issue
                     .as_deref()
-                    .and_then(|issue| issue_text(ctx, &opened.project, issue))
+                    .and_then(|issue| issue_text(ctx, &opened, issue))
                 {
                     case.query = format!("{text} {}", case.query);
                 }
                 case.issue_route = case
                     .issue
                     .as_deref()
-                    .and_then(|issue| issue_route(ctx, &opened.project, issue));
+                    .and_then(|issue| issue_route(ctx, &opened, issue));
             }
             let manager = MemoryManager::new(&opened.store);
             let report = aidp_memory::eval::evaluate(
@@ -342,12 +346,12 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
             request.agent_type = agent_type;
             let mut diagnostics = Vec::new();
             if let Some(issue) = issue {
-                match issue_text(ctx, &opened.project, &issue) {
+                match issue_text(ctx, &opened, &issue) {
                     Some(text) => request.issue_text = Some(text),
                     None => diagnostics.push(format!("{issue}: {ISSUE_NOT_MIRRORED}")),
                 }
                 if request.route.is_none() {
-                    request.route = issue_route(ctx, &opened.project, &issue);
+                    request.route = issue_route(ctx, &opened, &issue);
                 }
                 request.issue = Some(issue);
             }
@@ -521,7 +525,7 @@ proche de {similar} : `aidp memory show {similar}` (--force pour ignorer ce cont
         MemoryOp::Ingest { path, project } => {
             let opened = open(ctx, &project, false)?;
             let target = ctx.absolute(&path);
-            let route_of = |issue: &str| issue_route(ctx, &opened.project, issue);
+            let route_of = |issue: &str| issue_route(ctx, &opened, issue);
             let report = MemoryManager::new(&opened.store).ingest_routed(
                 &opened.project.key,
                 &target,
@@ -589,6 +593,7 @@ pub(super) fn open_at(
         store: MemoryStore::open_in(gateway)?,
         project,
         known_root,
+        tickets: OnceCell::new(),
     })
 }
 
@@ -645,18 +650,19 @@ pub(super) fn global_knowledge_root(ctx: &Ctx) -> Option<IndexRoot> {
     Some(roots::global_knowledge_root(&vault.root))
 }
 
-fn ticket_mirror(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<String> {
-    let vault = ctx.vault_override()?;
-    roots::ticket_mirror(&vault.root, &project.root, issue)
+fn ticket_mirror(ctx: &Ctx, opened: &Opened, issue: &str) -> Option<String> {
+    let store = opened
+        .tickets
+        .get_or_init(|| TicketStore::open(&ctx.vault_override()?.root).ok());
+    roots::ticket_note(store.as_ref()?, &opened.project.root, issue)
 }
 
-fn issue_text(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<String> {
-    ticket_mirror(ctx, project, issue).map(|mirror| aidp_memory::context::issue_query_text(&mirror))
+fn issue_text(ctx: &Ctx, opened: &Opened, issue: &str) -> Option<String> {
+    ticket_mirror(ctx, opened, issue).map(|mirror| aidp_memory::context::issue_query_text(&mirror))
 }
 
-fn issue_route(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<Route> {
-    ticket_mirror(ctx, project, issue)
-        .and_then(|mirror| aidp_memory::context::ticket_route(&mirror))
+fn issue_route(ctx: &Ctx, opened: &Opened, issue: &str) -> Option<Route> {
+    ticket_mirror(ctx, opened, issue).and_then(|mirror| aidp_memory::context::ticket_route(&mirror))
 }
 
 fn describe(memory: &Memory) -> String {

@@ -3,20 +3,20 @@
 //! branch when absent), the second gives it back to the base branch.
 
 use super::{
-    branch_of, flow_ticket, foreign_authors, git_output, git_stdout, git_succeeds, issue_type_of,
-    typed, verify_args, CommandOutput, Ctx, GIT_FAILED_MESSAGE,
+    context_branch, foreign_authors, git_output, git_stdout, git_succeeds, own_base,
+    ticket_context, typed, verify_args, CommandOutput, Ctx, GIT_FAILED_MESSAGE,
 };
 use crate::models::checkout_outcome::CheckoutOutcome;
 use crate::models::constants::flow_git::*;
 use crate::models::enums::checkout_reason::CheckoutReason;
 use crate::models::restore_outcome::RestoreOutcome;
 use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
+use aidp_core::tool_client::ToolClient;
 use aidp_core::ExitStatus;
 use aidp_gateway::native_runs::scope_guard::{is_unity_editor_owned, is_unity_project};
 use aidp_unity::models::constants::diff::META_SUFFIX;
 use aidp_unity::models::constants::project::UNITY_PROJECT_MARKER;
 use aidp_util::paths::path_key;
-use serde_json::Value;
 use std::path::Path;
 
 const GIT_NUL_SEPARATED: &str = "-z";
@@ -35,15 +35,9 @@ const NO_SKIP_WORKTREE: &str = "--no-skip-worktree";
 const FILES_SHOWN: usize = 20;
 const GIT_RESET: &str = "reset";
 
-/// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key.
+/// The working branch of ticket `key`.
 pub(super) fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
-    let ticket_key = flow_ticket(ctx, key)
-        .as_ref()
-        .and_then(|ticket| ticket.get(aidp_gateway::models::constants::flow_execution::TICKET_KEY))
-        .and_then(Value::as_str)
-        .unwrap_or(key)
-        .to_string();
-    Ok(branch_of(&ticket_key, issue_type_of(ctx, key)?))
+    Ok(context_branch(&ticket_context(ctx, key)))
 }
 
 /// The base branch: the remote's default branch, else `main`, else `master`.
@@ -71,7 +65,8 @@ fn current_branch(ctx: &Ctx, workspace: &Path) -> anyhow::Result<String> {
         .to_string())
 }
 
-/// The paths `git status` lists (untracked included), minus the Unity editor's own noise.
+/// The paths `git status` lists (untracked included), minus the Unity editor's own noise and the
+/// files changed only by line endings (Unity writes LF where `core.autocrlf` expects CRLF).
 fn dirty_files(ctx: &Ctx, workspace: &Path) -> anyhow::Result<Vec<String>> {
     let raw = git_stdout(
         ctx,
@@ -84,25 +79,27 @@ fn dirty_files(ctx: &Ctx, workspace: &Path) -> anyhow::Result<Vec<String>> {
         ],
     )?;
     let unity = is_unity_project(workspace);
-    Ok(aidp_core::git::parse_porcelain_z(&raw)
+    let entries = aidp_core::git::parse_porcelain_z(&raw);
+    let changed = entries
+        .iter()
+        .any(|entry| entry.code == WORKTREE_MODIFIED_CODE)
+        .then(|| {
+            let git = ToolClient::git(ctx.runner.as_ref(), workspace);
+            aidp_core::git::unstaged_non_eol_changes(&git).ok()
+        })
+        .flatten();
+    Ok(entries
         .into_iter()
         .map(|entry| (entry.code, entry.path))
         .filter(|(code, path)| !(unity && is_editor_noise(code, path)))
-        .filter(|(code, path)| !is_line_ending_only(ctx, workspace, code, path))
+        .filter(|(code, path)| {
+            code != WORKTREE_MODIFIED_CODE
+                || changed
+                    .as_ref()
+                    .is_none_or(|changed| changed.contains(path))
+        })
         .map(|(code, path)| format!("{code} {path}"))
         .collect())
-}
-
-/// True for a tracked file modified in the work tree only, whose diff vanishes once a carriage
-/// return at end of line is ignored: Unity writes LF where `core.autocrlf` expects CRLF.
-fn is_line_ending_only(ctx: &Ctx, workspace: &Path, code: &str, path: &str) -> bool {
-    code == WORKTREE_MODIFIED_CODE
-        && git_succeeds(
-            ctx,
-            workspace,
-            &[git::DIFF, "--ignore-cr-at-eol", git::QUIET_FLAG, "--", path],
-        )
-        .unwrap_or(false)
 }
 
 /// What an open Unity editor produces on its own: the `.meta` of an asset that arrived without
@@ -345,8 +342,9 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
     // The branch comes from a dev worktree and was pushed: it may not exist in this clone yet.
     // Best effort, a clone without network goes on with the refs it has.
     let _ = git_output(ctx, &workspace, &[git::FETCH, ORIGIN_REMOTE]);
-    let branch = ticket_branch(ctx, key)?;
-    let base = match super::base_branch_of(ctx, key) {
+    let ticket = ticket_context(ctx, key);
+    let branch = context_branch(&ticket);
+    let base = match own_base(ticket.local.as_ref()) {
         Some(own) => own,
         None => base_branch(ctx, &workspace)?,
     };

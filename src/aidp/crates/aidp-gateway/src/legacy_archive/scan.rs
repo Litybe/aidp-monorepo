@@ -18,7 +18,6 @@ use aidp_memory::models::constants::paths::MEMORY_DIR;
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::{
     LEGACY_DISPATCHER_FILE, LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
-    META_IMPORT_REPORT,
 };
 use rusqlite::OptionalExtension;
 use std::fs;
@@ -162,14 +161,13 @@ impl Scanner<'_> {
         if !todo.is_dir() {
             return;
         }
-        let skipped = self
-            .database
-            .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_IMPORT_REPORT)?))
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|report| report["bad_events"].as_u64())
-            .unwrap_or(0);
+        let skipped = match aidp_tickets::note_sync::stored_report(self.database) {
+            Ok(report) => report.map_or(0, |report| report.bad_events),
+            Err(error) => {
+                self.fail(ArchiveCategory::Todo, &todo, &format!("{error:#}"));
+                0
+            }
+        };
         if skipped > 0 {
             let journal = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
             self.fail(

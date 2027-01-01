@@ -454,11 +454,56 @@ fn a_corrupt_automations_file_is_never_overwritten_by_a_save() {
     );
     let engine = AutomationEngine::load(dir, sessions, projects, bus);
     assert!(engine.upsert(noop_automation("created")).is_err());
-    assert!(!engine.delete("anything"));
+    assert!(!engine.delete("anything").unwrap());
     assert_eq!(
         std::fs::read(&file).unwrap(),
         CORRUPT_AUTOMATIONS.as_bytes()
     );
+}
+
+#[test]
+fn a_failed_save_answers_an_error_and_leaves_the_list_as_it_was() {
+    let (engine, workspace) = engine("automations-unsaved");
+    let kept = engine.upsert(noop_automation("kept")).unwrap();
+    let file = workspace.path().join(AUTOMATIONS_FILE_NAME);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+
+    assert!(engine.upsert(noop_automation("lost")).is_err());
+    assert!(engine.delete(&kept.id).is_err());
+
+    let names: Vec<String> = engine.list().into_iter().map(|a| a.name).collect();
+    assert_eq!(names, ["kept"]);
+}
+
+#[test]
+fn a_delivery_is_handed_to_the_worker_not_posted_by_the_caller() {
+    let (engine, _workspace) = engine("delivery-outbox");
+    let (outbox, deliveries) = mpsc::channel();
+    *lock(&engine.outbox) = Some(outbox);
+    let mut automation = noop_automation("delivered");
+    automation["delivery"] = json!({ "kind": "webhook", "url": "http://127.0.0.1:9/hook" });
+    let a = engine.upsert(automation).unwrap();
+
+    engine.deliver(&a, &started_run(&a.id, None, None), None, "done");
+
+    let queued = deliveries.try_recv().expect("the delivery is queued");
+    assert_eq!(queued.url, "http://127.0.0.1:9/hook");
+    assert_eq!(queued.body["outcome"], "done");
+}
+
+#[test]
+fn load_cuts_an_oversized_run_journal_to_the_lines_it_reads() {
+    let workspace = TempWorkspace::new("automations-journal");
+    let file = workspace.path().join("automation-runs.jsonl");
+    let line = format!("{}\n", "x".repeat(1023));
+    std::fs::write(&file, line.repeat(9 * 1024) + "last\n").unwrap();
+
+    trim_run_log(&file);
+
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(kept.len(), 8191 * 1024 + 5);
+    assert!(kept.starts_with('x') && kept.ends_with("x\nlast\n"));
 }
 
 #[test]

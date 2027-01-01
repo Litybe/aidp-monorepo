@@ -312,7 +312,9 @@ pub fn scan_run_agents_since(
                 match parse_agent_file(&jsonl, &agent_id, run_id) {
                     Ok(Some(usage)) => out.push(usage),
                     Ok(None) => {}
-                    Err(_) => {}
+                    Err(error) => {
+                        tracing::warn!(path = %jsonl.display(), %error, "transcript not counted");
+                    }
                 }
             }
         }
@@ -323,15 +325,11 @@ pub fn scan_run_agents_since(
 
 fn confirm_cwd(jsonl_path: &Path, workspace_root: &str) -> bool {
     use std::io::Read;
-    let Ok(file) = std::fs::File::open(jsonl_path) else {
-        return false;
-    };
     let mut prefix = Vec::new();
-    if file
-        .take(CWD_PREFIX_BYTES)
-        .read_to_end(&mut prefix)
-        .is_err()
-    {
+    let read = std::fs::File::open(jsonl_path)
+        .and_then(|file| file.take(CWD_PREFIX_BYTES).read_to_end(&mut prefix));
+    if let Err(error) = read {
+        tracing::warn!(path = %jsonl_path.display(), %error, "transcript not counted");
         return false;
     }
     let prefix = String::from_utf8_lossy(&prefix);

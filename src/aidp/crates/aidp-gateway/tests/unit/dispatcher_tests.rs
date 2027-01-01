@@ -93,7 +93,10 @@ fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
     let launch = Launch::Queued(Box::new(entry));
 
     let mut cancelled_ids: Vec<String> = Vec::new();
-    let outcome = reconcile_launch(&launch, |id| cancelled_ids.push(id.to_string()));
+    let outcome = reconcile_launch(&launch, |id| {
+        cancelled_ids.push(id.to_string());
+        true
+    });
 
     assert_eq!(
         cancelled_ids,
@@ -109,10 +112,23 @@ fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
     let rec = sample_session_record("s-1", Origin::new("dispatcher"));
     let started = Launch::Started(Box::new(rec));
     let mut calls = 0usize;
-    let outcome2 = reconcile_launch(&started, |_id| calls += 1);
+    let outcome2 = reconcile_launch(&started, |_id| {
+        calls += 1;
+        true
+    });
     assert_eq!(calls, 0, "Started must never call the cancel closure");
     match outcome2 {
         LaunchOutcome::Started(id) => assert_eq!(id, "s-1"),
+        LaunchOutcome::Requeued(_) => panic!("expected Started"),
+    }
+}
+
+#[test]
+fn a_queued_launch_that_stays_queued_is_followed_not_requeued() {
+    let launch = Launch::Queued(Box::new(queued("q-1")));
+
+    match reconcile_launch(&launch, |_id| false) {
+        LaunchOutcome::Started(id) => assert_eq!(id, "q-1"),
         LaunchOutcome::Requeued(_) => panic!("expected Started"),
     }
 }

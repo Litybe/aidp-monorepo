@@ -99,3 +99,13 @@ fn refuses_windows_reserved_device_names() {
         );
     }
 }
+
+#[test]
+fn a_refused_name_is_a_typed_error() {
+    let error = check("key", "a/b").unwrap_err();
+    assert!(error.downcast_ref::<SafeNameError>().is_some());
+    assert_eq!(
+        error.to_string(),
+        "key `a/b` must not contain `/`, `\\` or `:`"
+    );
+}

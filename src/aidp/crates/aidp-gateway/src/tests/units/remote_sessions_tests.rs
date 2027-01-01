@@ -189,6 +189,12 @@ fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> 
 }
 
 #[test]
+fn a_server_with_its_url_is_polled_far_less_often() {
+    assert_eq!(exit_poll_interval(false), Duration::from_millis(15));
+    assert_eq!(exit_poll_interval(true), Duration::from_millis(500));
+}
+
+#[test]
 fn url_flips_starting_to_running_then_stop_removes_it() {
     let manager = manager_with(ScriptedBehavior {
         stdout: format!(

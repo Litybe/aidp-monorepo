@@ -2,14 +2,15 @@
 //! spawns it, [`GitRunner`] goes through a given runner, [`RecordingGit`] fakes it for tests.
 
 use aidp_util::sync::lock;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use crate::gitlog::Commit;
 use crate::models::constants::git::{
-    ABBREV_REF_FLAG, COMMITTER_DATE_FORMAT_FLAG, HEAD_REF, IS_INSIDE_WORK_TREE_FLAG, LAST_ONE_FLAG,
-    LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG, REV_PARSE,
-    WORKTREE, WORKTREE_LINE_PREFIX,
+    ABBREV_REF_FLAG, COMMITTER_DATE_FORMAT_FLAG, DIFF, HEAD_REF, IS_INSIDE_WORK_TREE_FLAG,
+    LAST_ONE_FLAG, LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG,
+    REV_PARSE, WORKTREE, WORKTREE_LINE_PREFIX,
 };
 use crate::models::porcelain_entry::PorcelainEntry;
 use crate::models::port::SharedPort;
@@ -68,6 +69,16 @@ pub fn parse_porcelain_z(raw: &str) -> Vec<PorcelainEntry> {
         });
     }
     entries
+}
+
+/// Tracked paths with an unstaged change of more than a carriage return at end of line, in one call.
+pub fn unstaged_non_eol_changes(git: &ToolClient) -> Result<HashSet<String>, ToolError> {
+    let raw = git.raw(&[DIFF, "--ignore-cr-at-eol", NAME_ONLY_FLAG, "-z"])?;
+    Ok(raw
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 /// Run `git <args>` in `workspace`, returning stdout on success, `None` on

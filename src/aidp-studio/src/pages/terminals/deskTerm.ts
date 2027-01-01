@@ -22,6 +22,8 @@ export interface Frame {
   dead: boolean
   /** A selection exists (Ctrl+C copies it instead of sending ^C). */
   selected: boolean
+  /** Why the last keystrokes or resize did not reach a remote terminal. */
+  lost?: string
 }
 export interface KeyEv {
   key: string

@@ -7,7 +7,7 @@ use std::net::IpAddr;
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
-use aidp_agents::{AgentError, ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
+use aidp_agents::{ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
 use serde_json::Value;
 use tiny_http::Method;
 
@@ -15,8 +15,8 @@ use crate::bus::Bus;
 use crate::health::{cached_provider_health, invalidate_provider_probe};
 use crate::http::{shutdown_peer_allowed, App};
 use crate::models::constants::provider_settings::{
-    DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_COOLDOWN, SEGMENT_PROVIDERS,
-    SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
+    DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW,
+    SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
 };
 use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
@@ -31,6 +31,7 @@ use crate::models::routing_status::RoutingStatus;
 use crate::models::routing_view::RoutingView;
 use crate::models::setting_issue::SettingIssue;
 use crate::models::settings_changed_event::SettingsChangedEvent;
+use crate::models::ApiError;
 use crate::provider_config_file::{
     config_file, load_document, lock_updates, require_config_file, write_document,
 };
@@ -62,7 +63,7 @@ pub fn handle(
         (Method::Put, []) => replace(&app.sessions, &app.bus, body, secrets_writable)
             .and_then(|config| render(app, &config, secrets_writable)),
         (Method::Post, [SEGMENT_ROUTE_PREVIEW]) => preview(app, body),
-        (Method::Delete, [id, SEGMENT_COOLDOWN]) => clear_cooldown(app, id, secrets_writable),
+        (Method::Delete, [id, "cooldown"]) => clear_cooldown(app, id, secrets_writable),
         (Method::Post, [id, SEGMENT_VOICE_SETUP]) => voice_setup(id, secrets_writable),
         _ => return None,
     };
@@ -325,8 +326,10 @@ pub fn voice_setup(id: &str, local: bool) -> Result<Value, Failure> {
         .ok_or_else(|| Failure::Api(ApiStatus::NotFound, format!("{UNKNOWN_PROVIDER} `{id}`")))?;
     match provider.setup_voice() {
         Ok(report) => to_value(&report),
-        Err(AgentError::Config(message)) => Err(Failure::Api(ApiStatus::Conflict, message)),
-        Err(error) => Err(Failure::Api(ApiStatus::BadRequest, error.to_string())),
+        Err(error) => {
+            let api = ApiError::from(anyhow::Error::from(error));
+            Err(Failure::Api(api.status, api.message))
+        }
     }
 }
 

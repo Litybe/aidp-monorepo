@@ -51,9 +51,6 @@ const DOCTOR_ARGS: [&str; 3] = ["doctor", "--format", "json-compact"];
 /// The doctor probe itself panicked while running on its own thread.
 const DOCTOR_PROBE_PANICKED: &str = "doctor probe panicked";
 
-/// Doctor check name reported when hooks are missing.
-const HOOKS_INSTALLED_CHECK: &str = "hooks_installed";
-
 /// Characters of an error kept in the login detail.
 const DETAIL_CHARS: usize = 200;
 
@@ -333,32 +330,30 @@ fn aidp_binary_block(joined: std::thread::Result<Value>) -> Value {
 }
 
 /// Process-wide cache of the agent provider report.
-fn providers_slot() -> &'static CacheSlot<Value> {
-    static SLOT: OnceLock<CacheSlot<Value>> = OnceLock::new();
+fn providers_slot() -> &'static CacheSlot<Vec<ProviderHealth>> {
+    static SLOT: OnceLock<CacheSlot<Vec<ProviderHealth>>> = OnceLock::new();
     SLOT.get_or_init(CacheSlot::empty)
 }
 
 /// One `{id, program, found, version}` row per probed provider; `probe` takes the id and the
 /// program and returns the version.
-pub fn providers_value(
+pub fn provider_rows(
     config: &aidp_agents::ProvidersConfig,
     probe: impl Fn(&str, &str) -> Option<String>,
-) -> Value {
-    let rows: Vec<Value> = config
+) -> Vec<ProviderHealth> {
+    config
         .providers_to_probe()
         .into_iter()
-        .filter_map(|(id, program)| {
+        .map(|(id, program)| {
             let version = probe(&id, &program);
-            let row = ProviderHealth {
+            ProviderHealth {
                 id,
                 program,
                 found: version.is_some(),
                 version,
-            };
-            serde_json::to_value(row).ok()
+            }
         })
-        .collect();
-    Value::Array(rows)
+        .collect()
 }
 
 /// First line of `<executable> --version` for provider `id`, the executable resolved as its launch
@@ -381,16 +376,11 @@ pub fn invalidate_provider_probe() {
     *lock(&providers_slot().value) = None;
 }
 
-/// The cached provider report as typed rows.
-pub fn cached_provider_health(sessions: &SessionManager) -> Vec<ProviderHealth> {
-    serde_json::from_value(cached_providers_json(sessions)).unwrap_or_default()
-}
-
 /// The provider report of the running config, reused for `PROBE_CACHE_TTL`.
-fn cached_providers_json(sessions: &SessionManager) -> Value {
+pub fn cached_provider_health(sessions: &SessionManager) -> Vec<ProviderHealth> {
     cached(providers_slot(), PROBE_CACHE_TTL, || {
         let config = sessions.providers_config();
-        providers_value(&config, |id, program| {
+        provider_rows(&config, |id, program| {
             probe_provider_version(&config, id, program, PROVIDER_PROBE_TIMEOUT)
         })
     })
@@ -544,12 +534,9 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
     let (doctor, login_probe, aidp_binary) = runtime_health_inputs(sessions);
     let summary = DoctorSummary::deserialize(&doctor).ok();
     let doctor_ok = summary.as_ref().is_some_and(|summary| summary.ok);
-    let hooks_installed = summary.as_ref().is_some_and(|summary| {
-        !summary
-            .failing
-            .iter()
-            .any(|name| name == HOOKS_INSTALLED_CHECK)
-    });
+    let hooks_installed = summary
+        .as_ref()
+        .is_some_and(|summary| !summary.failing.iter().any(|name| name == "hooks_installed"));
 
     let report = login_report(login_probe, sessions);
     let login_expired = report.state == LoginState::Expired.as_str();
@@ -560,9 +547,7 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         .unwrap_or_default();
 
     let running = sessions.running_count();
-    let orphaned = sessions
-        .list(Some(SessionStatus::Orphaned), None, 100_000)
-        .len();
+    let orphaned = sessions.count_status(SessionStatus::Orphaned);
 
     let providers_error = sessions.providers_error();
     let body = HealthReport {
@@ -583,7 +568,7 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         },
         sessions: SessionCounts { running, orphaned },
         aidp_binary,
-        providers: cached_providers_json(sessions),
+        providers: cached_provider_health(sessions),
         worktrees_remove_failed: worktree_remove_failures(),
         threads: crate::threads::snapshot(),
     };

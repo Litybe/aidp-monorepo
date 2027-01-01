@@ -7,13 +7,13 @@ use crate::flows::FlowEngine;
 use crate::models::attention_context::AttentionContext;
 use crate::models::attention_event::AttentionEvent;
 use crate::models::attention_facts::AttentionFacts;
-use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::enums::ApiStatus;
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::models::pr_flow_ref::PrFlowRef;
 use crate::models::pr_mark_request::PrMarkRequest;
 use crate::models::pr_mark_response::PrMarkResponse;
+use crate::models::pr_signals::PrSignals;
 use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_query::SquadPrsQuery;
 use crate::models::squad_prs_response::SquadPrsResponse;
@@ -55,7 +55,6 @@ pub const ATTENTION_EVENT: &str = "pr.attention";
 pub const SQUAD_REPOS_CACHE_DIR: &str = "squad";
 /// Last fetch, kept across daemon restarts so a restart lists at once and refreshes incrementally.
 pub const SQUAD_SNAPSHOT_FILE: &str = "squad-prs.json";
-const CHANGES_REQUESTED_DETAIL: &str = "reviewers";
 
 /// Source of the unfiltered squad fetch; replaceable in tests. `previous` is the last
 /// fetch, whose unchanged pull requests need not be read again.
@@ -538,7 +537,7 @@ fn facts_of(
         comments: pr.recent_comments.clone(),
         bot_authors: context.bot_authors.to_vec(),
         changes_requested_by: changes_requested
-            .then(|| CHANGES_REQUESTED_DETAIL.to_string())
+            .then(|| "reviewers".to_string())
             .into_iter()
             .collect(),
         review_requests: pr.review_requests.clone(),
@@ -573,26 +572,24 @@ pub fn process_attention(
     bus: &Bus,
     context: &AttentionContext,
 ) {
-    let now = crate::time::now_iso();
-    for pr in data.prs.iter().filter(|pr| concerns_viewer(pr, &data.me)) {
-        let facts = facts_of(pr, &data.me, marks, context);
-        let baseline = facts.last_seen.is_none() && !store.was_evaluated(&pr.repo, pr.number);
-        let computed = signals(&facts, context.config);
-        let created = store.upsert_new(&computed, &pr.repo, pr.number, &pr.head_sha, &now);
-        if baseline {
-            let fingerprints = created
-                .iter()
-                .map(|record| record.fingerprint.clone())
-                .collect();
-            store.mark_read(&AttentionReadRequest {
-                fingerprints: Some(fingerprints),
-                all: None,
-            });
-            continue;
-        }
-        for record in created.iter().filter(|record| record.notified) {
-            publish_attention(bus, record);
-        }
+    let pulls: Vec<PrSignals> = data
+        .prs
+        .iter()
+        .filter(|pr| concerns_viewer(pr, &data.me))
+        .map(|pr| {
+            let facts = facts_of(pr, &data.me, marks, context);
+            PrSignals {
+                repo: pr.repo.clone(),
+                number: pr.number,
+                head_sha: pr.head_sha.clone(),
+                unseen: facts.last_seen.is_none(),
+                signals: signals(&facts, context.config),
+            }
+        })
+        .collect();
+    let created = store.record(data, &pulls, &crate::time::now_iso());
+    for record in created.iter().filter(|record| record.notified) {
+        publish_attention(bus, record);
     }
 }
 

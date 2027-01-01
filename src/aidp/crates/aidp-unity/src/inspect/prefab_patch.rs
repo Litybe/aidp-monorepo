@@ -136,7 +136,7 @@ fn apply_field(
     lines: &mut [String],
     block: &Block,
     patch: &PrefabFieldPatch,
-) -> Result<(), UnityError> {
+) -> Result<bool, UnityError> {
     let (key, sub) = match patch.property_path.split_once('.') {
         Some((key, axis)) => (key, Some(axis)),
         None => (patch.property_path.as_str(), None),
@@ -148,15 +148,17 @@ fn apply_field(
             .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\r', '\n']))
     });
     let i = found.ok_or_else(|| invalid("property_path", &patch.property_path))?;
-    lines[i] = patch_line(&lines[i], key, sub, &patch.value)?;
-    Ok(())
+    let updated = patch_line(&lines[i], key, sub, &patch.value)?;
+    let changed = updated != lines[i];
+    lines[i] = updated;
+    Ok(changed)
 }
 
 fn apply_override(
     lines: &mut [String],
     blocks: &[Block],
     patch: &PrefabFieldPatch,
-) -> Result<(), UnityError> {
+) -> Result<bool, UnityError> {
     let (wanted_target, property) = match patch.property_path.split_once(':') {
         Some((target, property)) => (Some(target.to_string()), property),
         None => (None, patch.property_path.as_str()),
@@ -186,8 +188,10 @@ fn apply_override(
                 let indent = &content[..content.len() - content.trim_start().len()];
                 let old = trimmed["value:".len()..].trim();
                 let value = format_value(old, &patch.value)?;
-                *line = format!("{indent}value: {value}{eol}");
-                return Ok(());
+                let updated = format!("{indent}value: {value}{eol}");
+                let changed = updated != *line;
+                *line = updated;
+                return Ok(changed);
             }
         }
     }
@@ -238,15 +242,14 @@ pub(super) fn patch_file(
     let found = blocks(&lines);
     let mut applied = 0;
     for patch in patches {
-        let before = lines.clone();
-        match found
+        let changed = match found
             .iter()
             .find(|b| b.id == patch.file_id && b.class != CLASS_PREFAB_INSTANCE)
         {
             Some(block) => apply_field(&mut lines, block, patch)?,
             None => apply_override(&mut lines, &found, patch)?,
-        }
-        applied += usize::from(before != lines);
+        };
+        applied += usize::from(changed);
     }
     let diff = diff_of(rel_path, &old, &lines, &found);
     if !dry_run && applied > 0 {

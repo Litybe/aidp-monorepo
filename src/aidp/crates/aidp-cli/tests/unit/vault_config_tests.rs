@@ -31,3 +31,15 @@ fn a_config_with_a_syntax_error_is_refused_and_left_alone() {
         TRAILING_COMMA_CONFIG
     );
 }
+
+#[test]
+fn a_run_database_that_cannot_be_read_is_reported_with_the_vault_status() {
+    let vault = aidp_testkit::bound_tempdir();
+    let (database, _) = aidp_state::resolve_for_vault(vault.path()).unwrap();
+    database
+        .write(|connection| Ok(connection.execute_batch("DROP TABLE runs")?))
+        .unwrap();
+    let (status, read) = collect_vault_status(vault.path(), Some(vault.path()));
+    assert!(status.configured);
+    assert!(read.is_err());
+}

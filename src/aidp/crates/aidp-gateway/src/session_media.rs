@@ -76,7 +76,7 @@ pub fn read_session_file(
     let (accepts, reason): (fn(&str) -> bool, &'static str) = if download {
         (is_downloadable_name, "file is not downloadable")
     } else {
-        (is_inline_name, NOT_A_MEDIA_FILE)
+        (is_inline_name, "not an image, audio or video file")
     };
     let path = guard_path(raw, roots, accepts, reason)?;
     let name = path.to_string_lossy();
@@ -105,7 +105,7 @@ pub fn read_session_file(
 /// `None` when the header is absent or not a single byte range.
 pub fn parse_range(header: &str, total: u64) -> Option<RangeSpan> {
     let spec = header.trim().strip_prefix(RANGE_UNIT_PREFIX)?;
-    let (from, to) = spec.split_once(RANGE_SEPARATOR)?;
+    let (from, to) = spec.split_once('-')?;
     let (from, to) = (from.trim(), to.trim());
     if from.is_empty() {
         let suffix: u64 = to.parse().ok()?;

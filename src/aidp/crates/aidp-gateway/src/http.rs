@@ -24,6 +24,7 @@ use crate::models::constants::routes::QUERY_REFRESH;
 use crate::models::constants::routes::QUERY_REPO;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
+use crate::models::enums::body_error::BodyError;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, OriginKind, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -49,7 +50,7 @@ use aidp_gateway_base::models::constants::http_api::QUERY_STATUS;
 use aidp_gateway_base::models::constants::http_api::SESSION_NOT_FOUND;
 use aidp_gateway_base::models::constants::static_ui::HEADER_VARY;
 use aidp_gateway_base::query_params::{flag_param, number_param};
-use aidp_gateway_base::request_body::{invalid_body, parse_body};
+use aidp_gateway_base::request_body::{invalid_body, parse_body, parse_body_or_default};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::{ListFilter, TicketStore};
@@ -84,7 +85,6 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use tracing::{error, info, info_span, warn};
 
-const WORKTREE_CAP_REASON: &str = "worktree_cap";
 const DEFAULT_BODY_CAPACITY: usize = 8192;
 const HEADER_CACHE_CONTROL: &str = "Cache-Control";
 const HEADER_CONTENT_SECURITY_POLICY: &str = "Content-Security-Policy";
@@ -94,26 +94,15 @@ const CACHE_PRIVATE_DAY: &str = "private, max-age=86400";
 const CSP_SANDBOX: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const NOSNIFF: &str = "nosniff";
 const HEADER_ORIGIN: &str = "Origin";
-const HEADER_HUB_SIGNATURE: &str = "X-Hub-Signature-256";
-const HEADER_GITHUB_EVENT: &str = "X-GitHub-Event";
-const HEADER_ALLOW_ORIGIN: &str = "Access-Control-Allow-Origin";
-const HEADER_ALLOW_HEADERS: &str = "Access-Control-Allow-Headers";
-const HEADER_ALLOW_METHODS: &str = "Access-Control-Allow-Methods";
-const HEADER_ALLOW_MAX_AGE: &str = "Access-Control-Max-Age";
 const CORS_MAX_AGE: &str = "86400";
 const CORS_ALLOWED_HEADERS: &str = "Content-Type, Authorization, X-Aidp-Token";
 const CACHE_NO_CACHE: &str = "no-cache";
-const SEGMENT_HOOKS: &str = "hooks";
-const SEGMENT_EVENTS: &str = "events";
 /// Minimum `AIDP_UI_TOKEN` length to listen off-loopback.
 const MIN_LAN_TOKEN_LEN: usize = 32;
-const QUERY_ES: &str = "es";
-use crate::models::constants::launch_defaults::SEGMENT_LAUNCH_DEFAULTS;
-use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, ORIGIN_EXTERNAL, QUERY_ORIGIN};
+use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, ORIGIN_EXTERNAL};
 use aidp_gateway_base::models::constants::http_api::QUERY_PROVIDER;
 const CACHE_INVALIDATOR_THREAD: &str = "cache-invalidator";
 const MEMORY_EVENT_PREFIX: &str = "memory.";
-const HOME_NOT_FOUND: &str = "cannot locate the home directory";
 const ROUTE_NOT_FOUND: &str = "not found";
 const UNAUTHORIZED_MESSAGE: &str = "unauthorized";
 const INVALID_JSON_MESSAGE: &str = "invalid JSON body";
@@ -234,9 +223,6 @@ const REFUSAL_THREAD_NAME: &str = "aidp-refuse-saturated";
 /// Name of the thread refusing, in turn, the body-carrying requests past [`MAX_REFUSAL_THREADS`].
 const OVERFLOW_REFUSAL_THREAD_NAME: &str = "aidp-refuse-overflow";
 
-/// Request header announcing a chunked body.
-const HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
-
 /// Default ceiling on concurrently running request threads (override:
 /// `AIDP_MAX_INFLIGHT_REQUESTS`, see [`parse_max_inflight_requests`]).
 pub const MAX_INFLIGHT_REQUESTS: usize = 256;
@@ -343,7 +329,7 @@ fn may_carry_unread_body(request: &Request) -> bool {
         None => request
             .headers()
             .iter()
-            .any(|h| h.field.equiv(HEADER_TRANSFER_ENCODING)),
+            .any(|h| h.field.equiv("Transfer-Encoding")),
     }
 }
 
@@ -418,8 +404,6 @@ fn refuse_unavailable(request: Request, message: &str) {
 
 /// Host name of this machine, trusted for the loopback token exemption.
 const HOST_LOCALHOST: &str = "localhost";
-
-const HEADER_HOST: &str = "Host";
 
 /// Lifetime of an ephemeral SSE token.
 const SSE_TOKEN_TTL: Duration = Duration::from_secs(30);
@@ -1515,7 +1499,7 @@ fn gate(
     if *m == Method::Options {
         return Gate::Allow;
     }
-    if segs.first() == Some(&SEGMENT_HOOKS) {
+    if segs.first() == Some(&"hooks") {
         return Gate::Allow;
     }
     if read_only && is_mutating(m) && !is_read_only_exempt(segs) {
@@ -1582,24 +1566,40 @@ fn too_large(max: usize) -> Reply {
     )
 }
 
+/// The whole body of `reader`: a failed read and a body shorter than announced are refused.
+fn read_bounded(
+    reader: impl Read,
+    declared: Option<usize>,
+    max: usize,
+) -> Result<Vec<u8>, BodyError> {
+    let capacity = declared.map_or(DEFAULT_BODY_CAPACITY, |n| n.min(max));
+    let mut buf = Vec::with_capacity(capacity);
+    reader
+        .take((max as u64).saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if bound_body(Some(buf.len()), max) == BodyBound::TooLarge {
+        return Err(BodyError::TooLarge);
+    }
+    match declared {
+        Some(declared) if buf.len() < declared => Err(BodyError::Truncated {
+            declared,
+            received: buf.len(),
+        }),
+        _ => Ok(buf),
+    }
+}
+
 /// The JSON body of an allowed request, or the reply refusing it. An empty body is `{}`;
 /// a non-empty unparsable one is a `400`.
 fn read_body(req: &mut Request, method: &Method, max: usize) -> Result<(Value, Vec<u8>), Reply> {
     if bound_body(req.body_length(), max) == BodyBound::TooLarge {
         return Err(too_large(max));
     }
-    let capacity = req
-        .body_length()
-        .map(|n| n.min(max))
-        .unwrap_or(DEFAULT_BODY_CAPACITY);
-    let mut buf = Vec::with_capacity(capacity);
-    let _ = req
-        .as_reader()
-        .take((max as u64).saturating_add(1))
-        .read_to_end(&mut buf);
-    if bound_body(Some(buf.len()), max) == BodyBound::TooLarge {
-        return Err(too_large(max));
-    }
+    let declared = req.body_length();
+    let buf = read_bounded(req.as_reader(), declared, max).map_err(|error| match error {
+        BodyError::TooLarge => too_large(max),
+        _ => err(STATUS_BAD_REQUEST, error),
+    })?;
     if !method_has_body(method) {
         return Ok((json!({}), buf));
     }
@@ -1666,8 +1666,8 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     let auth = header_value(&req, AUTHORIZATION);
     let xtoken = header_value(&req, TOKEN_HEADER);
     let origin_hdr = header_value(&req, HEADER_ORIGIN);
-    let hub_sig = header_value(&req, HEADER_HUB_SIGNATURE);
-    let github_event = header_value(&req, HEADER_GITHUB_EVENT);
+    let hub_sig = header_value(&req, "X-Hub-Signature-256");
+    let github_event = header_value(&req, "X-GitHub-Event");
     let accept_encoding = header_value(
         &req,
         crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
@@ -1678,7 +1678,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     };
     let origin_allowed = origin.is_allowed();
 
-    let host_hdr = header_value(&req, HEADER_HOST);
+    let host_hdr = header_value(&req, "Host");
     let is_loopback = req
         .remote_addr()
         .map(|a| a.ip().is_loopback() && !app.require_loopback_token)
@@ -1689,8 +1689,8 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     let query_for_gate = parse_query(&query);
     let mut given = bearer_token(&auth, &xtoken);
     let mut es_invalid = false;
-    if method == Method::Get && segs_for_gate.as_slice() == [SEGMENT_EVENTS] {
-        if let Some(es) = query_for_gate.get(QUERY_ES).filter(|v| !v.is_empty()) {
+    if method == Method::Get && segs_for_gate.as_slice() == ["events"] {
+        if let Some(es) = query_for_gate.get("es").filter(|v| !v.is_empty()) {
             if consume_sse_token(&app, es) {
                 given = app.ui_token.clone();
             } else {
@@ -1797,14 +1797,14 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     record_access(&reply, started, &method, &path);
     let mut cors: Vec<Header> = Vec::new();
     if origin_allowed {
-        cors.push(hdr(HEADER_ALLOW_ORIGIN, &origin_hdr));
+        cors.push(hdr("Access-Control-Allow-Origin", &origin_hdr));
         cors.push(hdr(HEADER_VARY, HEADER_ORIGIN));
     }
     if origin_hdr.is_empty() || origin_allowed {
-        cors.push(hdr(HEADER_ALLOW_HEADERS, CORS_ALLOWED_HEADERS));
-        cors.push(hdr(HEADER_ALLOW_METHODS, CORS_METHODS));
+        cors.push(hdr("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS));
+        cors.push(hdr("Access-Control-Allow-Methods", CORS_METHODS));
         if method == Method::Options {
-            cors.push(hdr(HEADER_ALLOW_MAX_AGE, CORS_MAX_AGE));
+            cors.push(hdr("Access-Control-Max-Age", CORS_MAX_AGE));
         }
     }
     match reply {
@@ -1858,7 +1858,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
             use crate::session_media::{parse_range, RangeSpan};
             let total = file.bytes.len() as u64;
             let span = if file.content_encoding.is_none() {
-                parse_range(&header_value(&req, HEADER_RANGE), total)
+                parse_range(&header_value(&req, "Range"), total)
             } else {
                 None
             };
@@ -1876,12 +1876,12 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
                 None => (STATUS_OK, file.bytes, None),
             };
             let mut r = Response::from_data(bytes).with_status_code(StatusCode(status));
-            r.add_header(hdr(HEADER_ACCEPT_RANGES, ACCEPT_RANGES_BYTES));
+            r.add_header(hdr("Accept-Ranges", ACCEPT_RANGES_BYTES));
             if let Some(value) = content_range {
-                r.add_header(hdr(HEADER_CONTENT_RANGE, &value));
+                r.add_header(hdr("Content-Range", &value));
             }
             if let Some(value) = &file.content_disposition {
-                r.add_header(hdr(HEADER_CONTENT_DISPOSITION, value));
+                r.add_header(hdr("Content-Disposition", value));
             }
             r.add_header(hdr(CONTENT_TYPE, file.content_type));
             r.add_header(hdr(HEADER_CACHE_CONTROL, file.cache_control));
@@ -1930,8 +1930,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
 
 /// True for `POST /api/gateway/shutdown`.
 fn is_shutdown_route(method: &Method, segs: &[&str]) -> bool {
-    use crate::models::constants::gateway_stop::{SEGMENT_GATEWAY, SEGMENT_SHUTDOWN};
-    *method == Method::Post && segs == [SEGMENT_GATEWAY, SEGMENT_SHUTDOWN]
+    *method == Method::Post && segs == ["gateway", "shutdown"]
 }
 
 fn reply_status(reply: &Reply) -> u16 {
@@ -2169,7 +2168,7 @@ fn ensure_worktree(
                 base_sha: None,
                 reused: false,
                 waiting_external: true,
-                reason: Some(WORKTREE_CAP_REASON.to_string()),
+                reason: Some("worktree_cap".to_string()),
             });
         }
     }
@@ -2210,13 +2209,13 @@ fn workspace_files(
     missing: &str,
     q: &HashMap<String, String>,
 ) -> anyhow::Result<Reply> {
-    use crate::models::constants::session_files::{DEFAULT_FILE_LIMIT, QUERY_FILTER};
+    use crate::models::constants::session_files::DEFAULT_FILE_LIMIT;
     let Some(root) = root else {
         return Ok(err(STATUS_NOT_FOUND, missing));
     };
     let list = crate::session_files::list_workspace_files(
         Path::new(&root),
-        text_param(q, QUERY_FILTER).as_deref(),
+        text_param(q, "q").as_deref(),
         number_param(q, QUERY_LIMIT, DEFAULT_FILE_LIMIT),
     );
     Ok(Reply::Json(STATUS_OK, serde_json::to_value(list)?))

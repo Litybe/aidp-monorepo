@@ -1,7 +1,6 @@
 //! Files, keys and limits read by the agent tools route.
 
 pub const AGENT_TOOLS_SEGMENT: &str = "agent-tools";
-pub const CWD_QUERY: &str = "cwd";
 pub const CLAUDE_SETTINGS_FILES: [&str; 2] = ["settings.json", "settings.local.json"];
 pub const HERMES_CACHE_DIR: &str = "cache";
 pub const HERMES_SCHEMA_CACHE_FILE: &str = "mcp_schema_cache.json";

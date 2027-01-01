@@ -10,8 +10,12 @@ use crate::models::enums::OriginKind;
 use crate::models::launched_run::LaunchedRun;
 use crate::models::preset_input::PresetInput;
 use crate::sessions::{Origin, StartRequest};
-use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
+use crate::store::{
+    document_error_of, ensure_writable, load_list, save_document, UnreadableDocument,
+};
 use crate::time::now_iso;
+use aidp_gateway_base::models::enums::store_error::StoreError;
+use aidp_util::carried_error::CarriedError;
 use aidp_util::sync::lock;
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
@@ -21,7 +25,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const PRESETS_FILE: &str = "presets.json";
-const EVENT_PRESET_SAVED: &str = "preset.saved";
 pub(crate) const NOT_FOUND_MESSAGE: &str = "preset not found";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -84,15 +87,6 @@ impl Presets {
         }
     }
 
-    fn save(&self, list: &[Preset]) {
-        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
-            return;
-        }
-        if let Err(e) = write_json(&self.file, &list) {
-            tracing::warn!(error = %e, "cannot save presets");
-        }
-    }
-
     pub fn list(&self) -> Vec<Preset> {
         lock(&self.list).clone()
     }
@@ -146,29 +140,32 @@ impl Presets {
         };
         {
             let mut l = lock(&self.list);
-            if let Some(pos) = l.iter().position(|x| x.id == p.id) {
-                l[pos] = p.clone();
+            let mut next = l.clone();
+            if let Some(pos) = next.iter().position(|x| x.id == p.id) {
+                next[pos] = p.clone();
             } else {
-                l.push(p.clone());
+                next.push(p.clone());
             }
-            self.save(&l);
+            save_document(&self.file, self.load_error.as_deref(), &next)
+                .map_err(|error| anyhow::Error::new(CarriedError::new(error)))?;
+            *l = next;
         }
-        self.bus.emit(
-            EVENT_PRESET_SAVED,
-            json!({ "presetId": p.id, "name": p.name }),
-        );
+        self.bus
+            .emit("preset.saved", json!({ "presetId": p.id, "name": p.name }));
         Ok(p)
     }
 
-    pub fn remove(&self, id: &str) -> bool {
+    /// False when no preset has this id; a preset that cannot be saved as removed stays.
+    pub fn remove(&self, id: &str) -> Result<bool, StoreError> {
         let mut l = lock(&self.list);
-        let before = l.len();
-        l.retain(|p| p.id != id);
-        let removed = l.len() != before;
+        let mut next = l.clone();
+        next.retain(|p| p.id != id);
+        let removed = next.len() != l.len();
         if removed {
-            self.save(&l);
+            save_document(&self.file, self.load_error.as_deref(), &next)?;
+            *l = next;
         }
-        removed
+        Ok(removed)
     }
 
     /// The launch request of a preset; its engine decides native or legacy.

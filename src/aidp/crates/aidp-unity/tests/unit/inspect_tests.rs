@@ -1077,3 +1077,53 @@ fn a_palette_in_a_folder_unity_ignores_is_not_proposed() {
         .collect();
     assert_eq!(paths, ["Assets/kept.hex", "root.hex"]);
 }
+
+#[test]
+fn a_table_of_one_type_does_not_read_the_assets_of_another_script() {
+    let dir = data_project();
+    let r = dir.path();
+    let other = "cccc0000000000000000000000000200";
+    put(r, "Assets/Scripts/Other.cs", b"class Other {}");
+    meta(r, "Assets/Scripts/Other.cs", other, "MonoImporter:\n");
+    let asset = format!(
+        "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {other}, type: 3}}\n  m_Name: Z\n"
+    );
+    put(r, "Assets/Data/Z.asset", asset.as_bytes());
+    meta(
+        r,
+        "Assets/Data/Z.asset",
+        "cccc0000000000000000000000000201",
+        "NativeFormatImporter:\n",
+    );
+    let index = ProjectIndex::build(r).unwrap();
+    let z = index.find_path("Assets/Data/Z.asset").unwrap();
+    let a = index.find_path("Assets/Data/A.asset").unwrap();
+    let named = |query| scriptables::scripts_named(&index, query);
+    assert!(!scriptables::may_hold(&index, z, &named("move")));
+    assert!(scriptables::may_hold(&index, z, &named("other")));
+    assert!(scriptables::may_hold(&index, a, &named("Move")));
+    let table = inspect_scriptable_table_with_index(r, &index, "Other").unwrap();
+    assert_eq!(table.rows.len(), 1);
+}
+
+#[test]
+fn a_table_of_a_package_type_keeps_the_assets_that_use_project_scripts() {
+    let dir = data_project();
+    let r = dir.path();
+    let package = "dddd0000000000000000000000000300";
+    let asset = format!(
+        "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {package}, type: 3}}\n  m_Name: R\n  m_EditorClassIdentifier: Pkg::RendererData\n--- !u!114 &2\nMonoBehaviour:\n  m_Script: {{fileID: 11500000, guid: {G_SCRIPT}, type: 3}}\n"
+    );
+    put(r, "Assets/Data/R.asset", asset.as_bytes());
+    meta(
+        r,
+        "Assets/Data/R.asset",
+        "dddd0000000000000000000000000301",
+        "NativeFormatImporter:\n",
+    );
+    let index = ProjectIndex::build(r).unwrap();
+    for query in ["RendererData", package] {
+        let table = inspect_scriptable_table_with_index(r, &index, query).unwrap();
+        assert_eq!(table.rows.len(), 1);
+    }
+}

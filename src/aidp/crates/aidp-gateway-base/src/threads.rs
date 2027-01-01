@@ -11,6 +11,8 @@ use std::sync::{Mutex, OnceLock};
 pub const AUTOMATIONS_SCHEDULER: &str = "automations.scheduler";
 /// The automation loop consuming internal bus events.
 pub const AUTOMATIONS_BUS: &str = "automations.bus";
+/// The worker posting automation deliveries.
+pub const AUTOMATIONS_DELIVERY: &str = "automations.delivery";
 /// The ticket dispatcher's periodic timer loop.
 pub const DISPATCHER_TIMER: &str = "dispatcher.timer";
 /// The ticket dispatcher's bus-event loop.

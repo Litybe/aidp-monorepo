@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::presets::NOT_FOUND_MESSAGE;
+use aidp_util::carried_error::CarriedError;
 
 const DEFAULT_RUNS_LIMIT: usize = 50;
 
@@ -27,6 +28,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Put, ["automations", id]) => match app.automations.get(id) {
             None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(cur) => {
+                if !(body.is_object() || body.is_null()) {
+                    return Ok(api_err(invalid_body("expected a JSON object")));
+                }
                 let mut merged = serde_json::to_value(&cur)?;
                 if let (Some(m), Some(b)) = (merged.as_object_mut(), body.as_object()) {
                     for (k, v) in b {
@@ -40,13 +44,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 }
             }
         },
-        (Method::Delete, ["automations", id]) => {
-            if app.automations.delete(id) {
-                ok()
-            } else {
-                err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND)
-            }
-        }
+        (Method::Delete, ["automations", id]) => match app.automations.delete(id) {
+            Ok(true) => ok(),
+            Ok(false) => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
+            Err(e) => api_err(anyhow::Error::new(CarriedError::new(e))),
+        },
         (Method::Post, ["automations", id, "run"]) => match app.automations.get(id) {
             None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(_) => {
@@ -127,13 +129,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Ok(p) => Reply::Json(STATUS_OK, json!(p)),
             Err(e) => api_err(e),
         },
-        (Method::Delete, ["presets", id]) => {
-            if app.presets.remove(id) {
-                ok()
-            } else {
-                err(STATUS_NOT_FOUND, NOT_FOUND_MESSAGE)
-            }
-        }
+        (Method::Delete, ["presets", id]) => match app.presets.remove(id) {
+            Ok(true) => ok(),
+            Ok(false) => err(STATUS_NOT_FOUND, NOT_FOUND_MESSAGE),
+            Err(error) => api_err(anyhow::Error::new(
+                aidp_util::carried_error::CarriedError::new(error),
+            )),
+        },
         (Method::Post, ["presets", id, "start"]) => match app.presets.start(&app.launcher, id) {
             Ok(launched) => launched_reply(launched),
             Err(e) => api_err(e),
@@ -154,8 +156,12 @@ pub(super) fn attention_pass(app: &App) {
     );
 }
 
-/// Runs an attention pass on its own thread; the cache fetch may take seconds.
+/// Runs an attention pass on its own thread; the cache fetch may take seconds. A burst of webhooks
+/// gets one running pass and one more after it.
 pub(super) fn spawn_attention_pass(app: &Arc<App>) {
+    if !app.pr_attention.passes.request() {
+        return;
+    }
     let app = Arc::clone(app);
-    thread::spawn(move || attention_pass(&app));
+    thread::spawn(move || app.pr_attention.passes.run(|| attention_pass(&app)));
 }

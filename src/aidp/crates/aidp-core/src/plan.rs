@@ -28,6 +28,7 @@
 use crate::clock::{Clock, SystemClock};
 use crate::graph;
 use crate::json_schema::CompiledSchema;
+use crate::models::enums::plan_error::PlanError;
 use crate::models::enums::schema_compile_error::SchemaCompileError;
 use crate::models::enums::task_kind::TaskKind;
 use aidp_util::fs::{read_text_capped, ReadCappedError};
@@ -112,26 +113,31 @@ pub const MAX_PLAN_BYTES: u64 = 1024 * 1024;
 
 pub fn load(path: &Path) -> anyhow::Result<Plan> {
     let text = read_text_capped(path, MAX_PLAN_BYTES).map_err(|error| match error {
-        ReadCappedError::TooLarge => anyhow::anyhow!(
+        ReadCappedError::TooLarge => anyhow::anyhow!(PlanError::Invalid(format!(
             "plan {} exceeds the {MAX_PLAN_BYTES}-byte limit",
             path.display()
-        ),
-        ReadCappedError::Io(error) => {
-            anyhow::Error::new(error).context(format!("failed to read plan {}", path.display()))
+        ))),
+        ReadCappedError::Io(error) => PlanError::Read {
+            path: path.to_path_buf(),
+            source: error,
         }
+        .into(),
     })?;
     parse(aidp_util::text::strip_bom(&text))
-        .map_err(|e| anyhow::anyhow!("{} — {e}", path.display()))
+        .map_err(|e| anyhow::anyhow!(PlanError::Invalid(format!("{} — {e}", path.display()))))
 }
 
 /// Same as [`load`] on an in-memory document (used by tests and by callers that
 /// already hold the bytes).
 pub fn parse(text: &str) -> anyhow::Result<Plan> {
-    let json: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| anyhow::anyhow!("plan is not valid JSON: {e}"))?;
+    let json: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| anyhow::anyhow!(PlanError::Invalid(format!("plan is not valid JSON: {e}"))))?;
     validate_json(&json)?;
-    let plan: Plan = serde_json::from_value(json)
-        .map_err(|e| anyhow::anyhow!("plan does not match the aidp-plan.v1 shape: {e}"))?;
+    let plan: Plan = serde_json::from_value(json).map_err(|e| {
+        anyhow::anyhow!(PlanError::Invalid(format!(
+            "plan does not match the aidp-plan.v1 shape: {e}"
+        )))
+    })?;
     validate_structure(&plan)?;
     Ok(plan)
 }
@@ -141,12 +147,12 @@ fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
         LazyLock::new(|| CompiledSchema::draft7(SCHEMA));
     let compiled = COMPILED
         .as_ref()
-        .map_err(|e| anyhow::anyhow!("plan schema compile: {e}"))?;
+        .map_err(|e| anyhow::anyhow!(PlanError::Invalid(format!("plan schema compile: {e}"))))?;
     if let Err(msgs) = compiled.violations(instance) {
-        anyhow::bail!(
+        anyhow::bail!(PlanError::Invalid(format!(
             "plan violates schema/plan.schema.json:\n  {}",
             msgs.join("\n  ")
-        );
+        )));
     }
     Ok(())
 }
@@ -156,34 +162,40 @@ fn validate_json(instance: &serde_json::Value) -> anyhow::Result<()> {
 fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
     if let Some(s) = &plan.schema {
         if s != PLAN_SCHEMA_ID {
-            anyhow::bail!("plan `schema` is `{s}`, expected `{PLAN_SCHEMA_ID}`");
+            anyhow::bail!(PlanError::Invalid(format!(
+                "plan `schema` is `{s}`, expected `{PLAN_SCHEMA_ID}`"
+            )));
         }
     }
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for t in &plan.tasks {
         if !seen.insert(t.id.as_str()) {
-            anyhow::bail!("duplicate task id `{}` — ids must be unique", t.id);
+            anyhow::bail!(PlanError::Invalid(format!(
+                "duplicate task id `{}` — ids must be unique",
+                t.id
+            )));
         }
     }
     for t in &plan.tasks {
         for d in &t.needs {
             if d == &t.id {
-                anyhow::bail!("task `{}` depends on itself", t.id);
+                anyhow::bail!(PlanError::Invalid(format!(
+                    "task `{}` depends on itself",
+                    t.id
+                )));
             }
             if !seen.contains(d.as_str()) {
-                anyhow::bail!(
+                anyhow::bail!(PlanError::Invalid(format!(
                     "task `{}` needs unknown task `{d}` — every `needs` entry must be another task's id",
                     t.id
-                );
+                )));
             }
         }
         if matches!(t.kind, TaskKind::Other(_)) {
-            anyhow::bail!(
+            anyhow::bail!(PlanError::Invalid(format!(
                 "task `{}` has kind `{}` — expected one of {:?}",
-                t.id,
-                t.kind,
-                KINDS
-            );
+                t.id, t.kind, KINDS
+            )));
         }
     }
     // Cycle detection over the declared edges only (implicit conflict edges are
@@ -205,7 +217,9 @@ fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
             .iter()
             .map(|&i| plan.tasks[i].id.as_str())
             .collect();
-        anyhow::bail!("cycle in task `needs` among: {stuck:?}");
+        anyhow::bail!(PlanError::Invalid(format!(
+            "cycle in task `needs` among: {stuck:?}"
+        )));
     }
     Ok(())
 }
@@ -336,7 +350,7 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
         .filter(|t| kinds.is_empty() || kinds.contains(&t.kind))
         .collect();
     if claimed.is_empty() {
-        anyhow::bail!(
+        anyhow::bail!(PlanError::Invalid(format!(
             "no plan task matches kinds {:?} (plan has {} task(s): {})",
             kinds,
             plan.tasks.len(),
@@ -345,7 +359,7 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
                 .map(|t| format!("{}:{}", t.id, t.kind))
                 .collect::<Vec<_>>()
                 .join(", ")
-        );
+        )));
     }
     let n = claimed.len();
     let idx: BTreeMap<&str, usize> = claimed
@@ -496,7 +510,9 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
         }
     }
     if order.len() != n {
-        anyhow::bail!("internal: task graph not acyclic after conflict serialization");
+        anyhow::bail!(PlanError::Invalid(
+            "internal: task graph not acyclic after conflict serialization".to_string()
+        ));
     }
 
     // Waves: level = 1 + max(level(effective deps)).

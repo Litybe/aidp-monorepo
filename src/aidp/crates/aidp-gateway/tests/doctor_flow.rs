@@ -814,6 +814,7 @@ fn an_incident_whose_flow_was_aborted_after_an_action_is_closed() {
         ok: true,
         detail: "retried `implement`".to_string(),
         at: "2026-11-08T10:00:00Z".to_string(),
+        budget_raised: false,
     }];
     let world = world_full(
         "doctor-aborted-after-action",
@@ -913,6 +914,7 @@ fn resumed_incident(status: DoctorIncidentStatus) -> DoctorIncident {
         ok: true,
         detail: "resumed".to_string(),
         at: "2026-11-08T10:00:00Z".to_string(),
+        budget_raised: false,
     }];
     incident
 }

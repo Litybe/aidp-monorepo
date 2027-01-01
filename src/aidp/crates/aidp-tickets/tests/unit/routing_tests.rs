@@ -169,3 +169,17 @@ fn empty_match_never_matches() {
 
     assert_eq!(route(&facts(), &routing), None);
 }
+
+#[test]
+fn a_routing_pattern_is_compiled_once_and_kept() {
+    let routing = routing_with_rules(vec![Rule {
+        r#match: RuleCriteria {
+            keywords: vec!["lambda".to_string()],
+            ..Default::default()
+        },
+        service: "cheat-alerts-service".to_string(),
+    }]);
+    assert!(route(&facts(), &routing).is_some());
+    assert!(route(&facts(), &routing).is_some());
+    assert!(aidp_util::sync::lock(&COMPILED).contains_key(r"(?i)\blambda\b"));
+}

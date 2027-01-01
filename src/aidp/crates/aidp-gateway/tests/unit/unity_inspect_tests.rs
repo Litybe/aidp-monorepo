@@ -271,3 +271,15 @@ fn a_route_is_parsed_once_with_its_method() {
     assert!(InspectRoute::PatchPrefab.is_post());
     assert_eq!(InspectRoute::parse(&["unity", "file", "patch"]), None);
 }
+
+#[test]
+fn a_unity_error_answers_the_status_of_its_kind() {
+    let refused: Result<(), _> = Err(UnityError::CowRefused {
+        reason: "dirty".into(),
+    });
+    let RunFilesReply::Json(status, body) = json_reply(refused) else {
+        panic!("a JSON reply");
+    };
+    assert_eq!(status, 409);
+    assert_eq!(body["code"], "conflict");
+}

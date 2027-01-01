@@ -547,7 +547,7 @@ fn an_image_is_refused_when_hermes_does_not_announce_image_prompts() {
     let events = acp.handle().take_events();
     until(&events, session_started);
     match acp.handle().send_message(PROMPT, &[picture()]) {
-        Err(error) => assert!(matches!(error, AgentError::Config(_))),
+        Err(error) => assert!(matches!(error, AgentError::InvalidReply(_))),
         Ok(()) => {
             let seen = until(&events, turn_ended);
             assert!(seen.iter().any(|event| matches!(

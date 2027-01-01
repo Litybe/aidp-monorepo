@@ -1,7 +1,9 @@
 //! The project registry: the repos the gateway may launch sessions in.
 
 use crate::ids::new_id;
-use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
+use crate::models::enums::project_path_error::ProjectPathError;
+use crate::models::enums::store_error::StoreError;
+use crate::store::{document_error_of, load_list, save_document, UnreadableDocument};
 use crate::vault_database::database_of_vault;
 use aidp_util::names::{GIT_DIR, PROJECTS_FILE};
 use aidp_util::paths::{to_forward_slashes, BACKSLASH, SLASH};
@@ -90,13 +92,11 @@ impl Projects {
         }
     }
 
-    fn save(&self, list: &[Project]) {
-        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
-            return;
-        }
-        if let Err(e) = write_json(&self.file, &list) {
-            tracing::warn!(error = %e, "cannot save projects");
-        }
+    /// Saves `next`, which becomes the registry only once it is on disk.
+    fn commit(&self, list: &mut Vec<Project>, next: Vec<Project>) -> Result<(), StoreError> {
+        save_document(&self.file, self.load_error.as_deref(), &next)?;
+        *list = next;
+        Ok(())
     }
 
     pub fn list(&self) -> Vec<Project> {
@@ -120,10 +120,24 @@ impl Projects {
     }
 
     pub fn add(&self, path: &str) -> Project {
+        let (project, saved) = self.register(path);
+        if let Err(error) = saved {
+            warn_not_saved(&error);
+        }
+        project
+    }
+
+    /// [`Projects::add`] that fails, registering nothing, when the registry cannot be saved.
+    pub fn try_add(&self, path: &str) -> Result<Project, StoreError> {
+        let (project, saved) = self.register(path);
+        saved.map(|()| project)
+    }
+
+    fn register(&self, path: &str) -> (Project, Result<(), StoreError>) {
         let norm = normalized_checkout(path).unwrap_or_default();
         let mut l = lock(&self.list);
         if let Some(p) = l.iter().find(|p| p.path == norm) {
-            return p.clone();
+            return (p.clone(), Ok(()));
         }
         let p = Project {
             id: new_id(),
@@ -132,21 +146,30 @@ impl Projects {
             runs_count: 0,
             test_checkout: None,
         };
-        l.push(p.clone());
-        self.save(&l);
-        p
+        let mut next = l.clone();
+        next.push(p.clone());
+        let saved = self.commit(&mut l, next);
+        (p, saved)
     }
 
     /// Keep the caller's id when importing (the viewer's config.json ids stay valid).
     pub fn import(&self, incoming: Vec<Project>) -> usize {
+        self.try_import(incoming).unwrap_or_else(|error| {
+            warn_not_saved(&error);
+            0
+        })
+    }
+
+    pub fn try_import(&self, incoming: Vec<Project>) -> Result<usize, StoreError> {
         let mut l = lock(&self.list);
+        let mut next = l.clone();
         let mut n = 0;
         for p in incoming {
             let norm = normalized_checkout(&p.path).unwrap_or_default();
-            if l.iter().any(|x| x.id == p.id || x.path == norm) {
+            if next.iter().any(|x| x.id == p.id || x.path == norm) {
                 continue;
             }
-            l.push(Project {
+            next.push(Project {
                 id: if p.id.is_empty() { new_id() } else { p.id },
                 name: p.name,
                 path: norm,
@@ -155,8 +178,8 @@ impl Projects {
             });
             n += 1;
         }
-        self.save(&l);
-        n
+        self.commit(&mut l, next)?;
+        Ok(n)
     }
 
     /// Sets (`Some(absolute path)`) or clears (`None` or blank) the test checkout of a project.
@@ -165,11 +188,13 @@ impl Projects {
         &self,
         id_or_name: &str,
         path: Option<&str>,
-    ) -> Result<Option<Project>, String> {
+    ) -> Result<Option<Project>, ProjectPathError> {
         let norm = path.and_then(normalized_checkout);
         if let Some(value) = &norm {
             if !Path::new(value).is_absolute() {
-                return Err(format!("testCheckout must be an absolute path: `{value}`"));
+                return Err(ProjectPathError::Refused(format!(
+                    "testCheckout must be an absolute path: `{value}`"
+                )));
             }
         }
         let mut l = lock(&self.list);
@@ -180,23 +205,29 @@ impl Projects {
                 None => return Ok(None),
             },
         };
-        l[index].test_checkout = norm;
-        let updated = l[index].clone();
-        self.save(&l);
+        let mut next = l.clone();
+        next[index].test_checkout = norm;
+        let updated = next[index].clone();
+        self.commit(&mut l, next)?;
         Ok(Some(updated))
     }
 
     /// Moves a project to another existing absolute directory, keeping its id and name.
     /// `Ok(None)` for an unknown project; `Err` for a blank, relative, missing or taken path.
-    pub fn set_path(&self, id_or_name: &str, path: &str) -> Result<Option<Project>, String> {
+    pub fn set_path(
+        &self,
+        id_or_name: &str,
+        path: &str,
+    ) -> Result<Option<Project>, ProjectPathError> {
+        let refused = |message: String| Err(ProjectPathError::Refused(message));
         let Some(norm) = normalized_checkout(path) else {
-            return Err("path must not be blank".to_string());
+            return refused("path must not be blank".to_string());
         };
         if !Path::new(&norm).is_absolute() {
-            return Err(format!("path must be an absolute path: `{norm}`"));
+            return refused(format!("path must be an absolute path: `{norm}`"));
         }
         if !Path::new(&norm).is_dir() {
-            return Err(format!("path is not an existing directory: `{norm}`"));
+            return refused(format!("path is not an existing directory: `{norm}`"));
         }
         let mut l = lock(&self.list);
         let Some(index) = l
@@ -210,23 +241,31 @@ impl Projects {
             .enumerate()
             .any(|(other, p)| other != index && to_forward_slashes(&p.path) == norm)
         {
-            return Err(format!("another project already has the path `{norm}`"));
+            return refused(format!("another project already has the path `{norm}`"));
         }
-        l[index].path = norm;
-        let updated = l[index].clone();
-        self.save(&l);
+        let mut next = l.clone();
+        next[index].path = norm;
+        let updated = next[index].clone();
+        self.commit(&mut l, next)?;
         Ok(Some(updated))
     }
 
     pub fn remove(&self, id: &str) -> bool {
+        self.try_remove(id).unwrap_or_else(|error| {
+            warn_not_saved(&error);
+            false
+        })
+    }
+
+    pub fn try_remove(&self, id: &str) -> Result<bool, StoreError> {
         let mut l = lock(&self.list);
-        let before = l.len();
-        l.retain(|p| p.id != id);
-        let removed = l.len() != before;
+        let mut next = l.clone();
+        next.retain(|p| p.id != id);
+        let removed = next.len() != l.len();
         if removed {
-            self.save(&l);
+            self.commit(&mut l, next)?;
         }
-        removed
+        Ok(removed)
     }
 
     /// The folders holding the registered checkouts: where sibling repos are looked for.
@@ -243,18 +282,45 @@ impl Projects {
     /// Registers git repos under `roots`, then vault repos whose working copy is found.
     /// Idempotent: existing registrations (by path) are kept as they are.
     pub fn discover(&self, roots: &[PathBuf], vault: Option<&Path>) -> DiscoverReport {
+        let (report, failure) = self.scan(roots, vault);
+        if let Some(error) = failure {
+            warn_not_saved(&error);
+        }
+        report
+    }
+
+    /// [`Projects::discover`] that fails when a found repo cannot be saved.
+    pub fn try_discover(
+        &self,
+        roots: &[PathBuf],
+        vault: Option<&Path>,
+    ) -> Result<DiscoverReport, StoreError> {
+        match self.scan(roots, vault) {
+            (report, None) => Ok(report),
+            (_, Some(error)) => Err(error),
+        }
+    }
+
+    fn scan(
+        &self,
+        roots: &[PathBuf],
+        vault: Option<&Path>,
+    ) -> (DiscoverReport, Option<StoreError>) {
         let mut rep = DiscoverReport {
             roots: roots.iter().map(|r| r.display().to_string()).collect(),
             ..Default::default()
         };
-        let consider = |path: PathBuf, rep: &mut DiscoverReport| {
+        let mut failure = None;
+        let mut consider = |path: PathBuf, rep: &mut DiscoverReport| {
+            if failure.is_some() {
+                return;
+            }
             rep.scanned += 1;
             let before = lock(&self.list).len();
-            let p = self.add(&path.to_string_lossy());
-            if lock(&self.list).len() > before {
-                rep.added.push(p);
-            } else {
-                rep.already += 1;
+            match self.try_add(&path.to_string_lossy()) {
+                Ok(project) if lock(&self.list).len() > before => rep.added.push(project),
+                Ok(_) => rep.already += 1,
+                Err(error) => failure = Some(error),
             }
         };
         for root in roots {
@@ -295,7 +361,7 @@ impl Projects {
                 }
             }
         }
-        rep
+        (rep, failure)
     }
 
     /// Where is the working copy of a vault repo? Runs record `workspace_root` (a ticket
@@ -312,6 +378,10 @@ impl Projects {
         }
         roots.iter().map(|r| r.join(name)).find(|p| p.is_dir())
     }
+}
+
+fn warn_not_saved(error: &StoreError) {
+    tracing::warn!(error = %error, "cannot save projects");
 }
 
 #[cfg(test)]

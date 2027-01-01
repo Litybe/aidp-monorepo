@@ -82,11 +82,11 @@ fn start_and_validate_spec_refuse_what_the_cli_cannot_honour() {
     };
     assert!(matches!(
         provider.validate_spec(&launch),
-        Err(AgentError::Config(_))
+        Err(AgentError::InvalidReply(_))
     ));
     assert!(matches!(
         provider.start(launch).err().expect("refused"),
-        AgentError::Config(_)
+        AgentError::InvalidReply(_)
     ));
 }
 
@@ -101,7 +101,7 @@ fn the_opt_in_lets_an_unenforceable_restriction_through() {
     };
     assert!(matches!(
         provider().start(capped.clone()).err().expect("refused"),
-        AgentError::Config(_)
+        AgentError::InvalidReply(_)
     ));
     let allowing = provider_of(&ProviderEntry {
         unenforced_rules: UnenforcedRules::Allow,

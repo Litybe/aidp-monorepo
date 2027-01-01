@@ -17,7 +17,6 @@ pub const FIELD_SESSION_ID: &str = "session_id";
 pub const FIELD_TICKET_KEY: &str = "ticket_key";
 const QUERY_SEPARATOR: char = '?';
 const PARAM_SEPARATOR: char = '&';
-const VALUE_SEPARATOR: char = '=';
 const LOGGABLE_QUERY_PARAMS: &[&str] = &["limit", "since", "status"];
 const LOG_DIR_NAME: &str = "logs";
 const LOG_FILE_NAME: &str = "gateway.log";
@@ -54,7 +53,7 @@ fn masked_view_token(path: &str) -> String {
 }
 
 fn is_loggable_param(pair: &str) -> bool {
-    let name = pair.split(VALUE_SEPARATOR).next().unwrap_or_default();
+    let name = pair.split('=').next().unwrap_or_default();
     LOGGABLE_QUERY_PARAMS.contains(&name)
 }
 

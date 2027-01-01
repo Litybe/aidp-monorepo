@@ -557,7 +557,7 @@ fn a_bad_deny_rule_is_refused_before_the_provider_is_resolved() {
         .expect("the launch is refused");
     assert_eq!(
         error.to_string(),
-        AgentError::Config(
+        AgentError::InvalidReply(
             aidp_agents::models::constants::launch_policy::INVALID_DENY_RULE.to_string()
         )
         .to_string()

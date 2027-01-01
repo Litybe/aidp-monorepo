@@ -8,8 +8,6 @@ pub const INPUT_ISSUE: &str = aidp_tickets::plan::ISSUE_INPUT;
 pub const INPUT_PROMPT: &str = aidp_core::run::layout::INPUT_PROMPT;
 /// Input carrying the run depth.
 pub const INPUT_TRACK: &str = aidp_core::run::layout::INPUT_TRACK;
-/// Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket).
-pub const INPUT_BASE_BRANCH: &str = "base_branch";
 /// Run input naming the ticket route, read by the model policy.
 pub const INPUT_ROUTE: &str = aidp_core::run::layout::INPUT_ROUTE;
 /// Input telling a run who publishes its branch.

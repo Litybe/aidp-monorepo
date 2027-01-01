@@ -4,8 +4,6 @@
 pub const EVENT_DISPATCHER_TICK: &str = "dispatcher.tick";
 /// `meta` row marking the one-time queueing of every existing ticket text.
 pub const META_TICKET_TEXT_SEEDED: &str = "ticket_text_seeded";
-/// Trigger of the job that indexes the pending ticket texts.
-pub const TRIGGER_TICKET_TEXT: &str = "ticket-text";
 /// Pending ticket texts read and indexed per round.
 pub const TICKET_TEXT_BATCH: usize = 100;
 /// Rounds one job may run before it leaves the rest to the next one.

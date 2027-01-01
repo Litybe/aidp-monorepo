@@ -1,7 +1,12 @@
 //! The queue side of the session manager: admission replay, promotion, cancel and restart requeue.
 
 use super::*;
+use crate::models::enums::session_error::SessionError;
+use crate::models::launch_not_withdrawn::LaunchNotWithdrawn;
+use crate::models::queued_lane::QueuedLane;
 use crate::models::session_dequeued::SessionDequeued;
+use aidp_util::carried_error::CarriedError;
+use serde::Deserialize;
 
 impl SessionManager {
     /// Launches the queued sessions the previous stop left to resume; a no-op when there is none.
@@ -97,22 +102,26 @@ impl SessionManager {
             return None;
         }
         let lane_admits = |key: &str, c: &QueuedLaunch| {
+            let lane = QueuedLane::deserialize(&c.request).unwrap_or_default();
             crate::queue::admit_lane(
                 crate::models::lane_request::LaneRequest {
                     workspace_key: key,
-                    read_only: queued_read_only(c),
-                    shared_writer_group: queued_writer_group(c).as_deref(),
+                    read_only: lane
+                        .permission_mode
+                        .as_deref()
+                        .is_some_and(|mode| PermissionMode::Plan.is_named(mode)),
+                    shared_writer_group: lane.shared_writer_group.as_deref(),
                 },
                 &writer_keys,
                 &read_only_keys,
                 gateway.read_only_sessions(),
             ) == Admission::Start
         };
-        let own = self
-            .next_queued(workspace_key, project_id)
+        let waiting = self.queue.list(None);
+        let own = next_queued(&waiting, workspace_key, project_id)
             .filter(|c| lane_admits(workspace_key, c));
         let candidate = own.or_else(|| {
-            self.queue.list(None).into_iter().find(|c| {
+            waiting.iter().find(|c| {
                 let key = c.workspace_key.clone().or_else(|| {
                     self.projects
                         .get(&c.project_id)
@@ -148,7 +157,7 @@ impl SessionManager {
                 self.requeue_if_queued(*waiting);
                 false
             }
-            Err(error) if error.to_string() == QUEUED_SESSION_GONE => true,
+            Err(error) if is_queued_session_gone(&error) => true,
             Err(error)
                 if self.shutting_down.load(Ordering::SeqCst)
                     && self.requeue_if_queued(entry.clone()) =>
@@ -194,21 +203,6 @@ impl SessionManager {
         queued
     }
 
-    /// The launch that [`Self::dequeue_next`] would take: one waiting on the workspace, else on the project.
-    pub(super) fn next_queued(
-        &self,
-        workspace_key: &str,
-        project_id: &str,
-    ) -> Option<QueuedLaunch> {
-        let waiting = self.queue.list(None);
-        [workspace_key, project_id].into_iter().find_map(|key| {
-            waiting
-                .iter()
-                .find(|entry| entry.admission_key() == key)
-                .cloned()
-        })
-    }
-
     pub fn queue_list(&self, project_id: Option<&str>) -> Vec<Value> {
         self.queue
             .list(project_id)
@@ -233,6 +227,19 @@ impl SessionManager {
             return self.end_queued(id);
         }
         self.discard_queue_entry(id)
+    }
+
+    /// Takes back a launch [`Self::start`] queued, for a caller that asks again later.
+    /// `false`: the queue already started it, so the caller follows the session `id`.
+    pub fn withdraw_queued(&self, id: &str) -> anyhow::Result<bool> {
+        match self.queue_cancel(id) {
+            Ok(Some(_)) => Ok(true),
+            Ok(None) => Ok(self.get(id).is_none()),
+            Err(error) => Err(anyhow::Error::new(CarriedError::new(LaunchNotWithdrawn {
+                id: id.to_string(),
+                cause: format!("{error:#}"),
+            }))),
+        }
     }
 
     /// [`Self::queue_cancel`] that deletes the session whatever it did before.
@@ -297,22 +304,15 @@ impl SessionManager {
     }
 }
 
-/// True when the queued launch asks for the read-only `plan` permission mode.
-fn queued_read_only(entry: &QueuedLaunch) -> bool {
-    serde_json::from_value::<StartRequest>(entry.request.clone())
-        .map(|req| {
-            req.permission_mode
-                .as_deref()
-                .is_some_and(|mode| PermissionMode::Plan.is_named(mode))
-        })
-        .unwrap_or(false)
-}
-
-/// The shared-writer group the queued launch asked for, if any.
-fn queued_writer_group(entry: &QueuedLaunch) -> Option<String> {
-    serde_json::from_value::<StartRequest>(entry.request.clone())
-        .ok()
-        .and_then(|req| req.shared_writer_group)
+/// The launch that `dequeue_next` would take: one waiting on the workspace, else on the project.
+fn next_queued<'a>(
+    waiting: &'a [QueuedLaunch],
+    workspace_key: &str,
+    project_id: &str,
+) -> Option<&'a QueuedLaunch> {
+    [workspace_key, project_id]
+        .into_iter()
+        .find_map(|key| waiting.iter().find(|entry| entry.admission_key() == key))
 }
 
 /// Turns each entry of a legacy `queue.json` into a queued session with its replay row, then renames
@@ -333,12 +333,19 @@ pub(super) fn import_queue_file(
         }
     };
     for entry in &entries {
-        if crate::session_db::exists(database, &entry.id) {
-            warn!(target: SESSIONS_LOG_TARGET,
-                "queued launch {} not imported: a session has that id",
-                entry.id
-            );
-            continue;
+        match crate::session_db::exists(database, &entry.id) {
+            Ok(false) => {}
+            Ok(true) => {
+                warn!(target: SESSIONS_LOG_TARGET,
+                    "queued launch {} not imported: a session has that id",
+                    entry.id
+                );
+                continue;
+            }
+            Err(error) => {
+                warn!(target: SESSIONS_LOG_TARGET, "{} is left untouched: {error}", file.display());
+                return;
+            }
         }
         let mut entry = entry.clone();
         if aidp_util::time::millis_of(&entry.queued_at).is_none() {
@@ -416,4 +423,13 @@ pub(super) fn import_queue_file(
     if let Err(error) = std::fs::rename(&file, &imported) {
         warn!(target: SESSIONS_LOG_TARGET, "{} not renamed after its import: {error}", file.display());
     }
+}
+
+fn is_queued_session_gone(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<CarriedError>().is_some_and(|carried| {
+        matches!(
+            carried.downcast_ref(),
+            Some(SessionError::QueuedSessionGone)
+        )
+    })
 }

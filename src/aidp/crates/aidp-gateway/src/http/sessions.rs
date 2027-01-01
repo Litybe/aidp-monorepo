@@ -3,7 +3,7 @@
 use super::*;
 use crate::lenient_body::lenient_body;
 use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
-use crate::models::constants::mcp_hub::{INVALID_LIST, SESSION_MCP_EVENT};
+use crate::models::constants::mcp_hub::INVALID_LIST;
 use crate::models::constants::mcp_servers::MCP_SEGMENT;
 use crate::models::constants::provider_models::PROVIDER_NOT_FOUND;
 use crate::models::constants::routes::MIME_MARKDOWN;
@@ -12,6 +12,7 @@ use crate::models::constants::routes::QUERY_PROJECT_ID;
 use crate::models::constants::routes::QUERY_TEXT;
 use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
+use crate::models::enums::terminal_error::TerminalError;
 use crate::models::mcp_hub_enable_input::McpHubEnableInput;
 use crate::models::mcp_hub_list_input::McpHubListInput;
 use crate::models::resume_request_body::ResumeBody;
@@ -28,6 +29,14 @@ const DEFAULT_TERMINAL_ROWS: u16 = 30;
 const DEFAULT_RESUME_PROMPT: &str = "Continue the pipeline from where it stopped.";
 
 pub(super) const QUEUE_ENTRY_NOT_FOUND: &str = "queue entry not found";
+
+/// The 404 of a refused terminal request; the cause goes to the log only.
+fn terminal_failure(error: &TerminalError) -> Reply {
+    if let Some(cause) = std::error::Error::source(error) {
+        tracing::warn!(%error, %cause, "terminal request failed");
+    }
+    err(STATUS_NOT_FOUND, error)
+}
 
 /// The slash commands a session in `cwd` offers, with the servers of MCP configuration `config_id`.
 fn slash_command_reply(
@@ -87,7 +96,7 @@ fn session_mcp(app: &Arc<App>, method: &Method, id: &str, cwd: &Path, body: Valu
     match outcome {
         Ok(view) => {
             if *method != Method::Get {
-                app.bus.emit(SESSION_MCP_EVENT, json!({ "id": id }));
+                app.bus.emit("session.mcp", json!({ "id": id }));
             }
             Reply::Json(STATUS_OK, json!(view))
         }
@@ -107,7 +116,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let qs = |key: &str| text_param(q, key);
     let qn = |key: &str, default: usize| number_param(q, key, default);
     Ok(match (method.clone(), segs) {
-        (Method::Get, ["sessions", SEGMENT_LAUNCH_DEFAULTS]) => {
+        (Method::Get, ["sessions", "launch-defaults"]) => {
             let Some(view) = crate::provider_settings::current_view(app) else {
                 return Ok(api_err(anyhow!("providers config is invalid")));
             };
@@ -158,10 +167,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 query: qs(QUERY_TEXT).unwrap_or_default(),
                 providers: qs(QUERY_PROVIDER).into_iter().collect(),
                 projects: qs(QUERY_PROJECT).into_iter().collect(),
-                days: qs(ss::QUERY_DAYS).and_then(|v| v.parse::<u32>().ok()),
-                roles: crate::session_search::parse_roles(qs(ss::QUERY_ROLE).as_deref()),
+                days: qs("days").and_then(|v| v.parse::<u32>().ok()),
+                roles: crate::session_search::parse_roles(qs("role").as_deref()),
                 limit: qn(QUERY_LIMIT, ss::DEFAULT_LIMIT),
-                offset: qn(ss::QUERY_OFFSET, 0),
+                offset: qn("offset", 0),
             };
             let response = crate::session_search::execute_search(
                 &unified,
@@ -191,7 +200,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let want = Some(qn(QUERY_LIMIT, DEFAULT_LIMIT))
                 .filter(|n| *n > 0)
                 .unwrap_or(DEFAULT_LIMIT);
-            let origin = qs(QUERY_ORIGIN);
+            let origin = qs("origin");
             let mut records = unified_records(app, origin.as_deref(), want);
             let archived = cli_archives(app, &records);
             crate::unified_sessions::follow_cli_archives(
@@ -687,8 +696,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
-                let scope =
-                    qs(crate::models::constants::session_git_ops::QUERY_SCOPE).unwrap_or_default();
+                let scope = qs("scope").unwrap_or_default();
                 let scope = crate::models::enums::diff_scope::DiffScope::from_query(&scope);
                 let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), scope);
                 Reply::Json(STATUS_OK, serde_json::to_value(diff)?)
@@ -761,11 +769,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                let download = flag_param(
-                    q,
-                    crate::models::constants::session_media::QUERY_DOWNLOAD,
-                    false,
-                );
+                let download = flag_param(q, "download", false);
                 let roots = session_file_roots(app, id, &rec.cwd, download);
                 match crate::session_media::read_session_file(
                     &qs("path").unwrap_or_default(),
@@ -928,7 +932,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             };
             match app.terminals.write_input(id, &bytes) {
                 Ok(()) => ok(),
-                Err(msg) => err(STATUS_NOT_FOUND, msg),
+                Err(error) => terminal_failure(&error),
             }
         }
         (Method::Post, ["terminals", id, "resize"]) => {
@@ -937,7 +941,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let rows = size.rows.unwrap_or(DEFAULT_TERMINAL_ROWS);
             match app.terminals.resize(id, cols, rows) {
                 Ok(()) => ok(),
-                Err(msg) => err(STATUS_NOT_FOUND, msg),
+                Err(error) => terminal_failure(&error),
             }
         }
         (Method::Delete, ["terminals", id]) => {
@@ -966,9 +970,6 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             match found.map(|found| found.session_history(&cwd, id)) {
                 None => err(STATUS_NOT_FOUND, PROVIDER_NOT_FOUND),
                 Some(Ok(events)) => Reply::Json(STATUS_OK, json!({ "events": events })),
-                Some(Err(aidp_agents::AgentError::NotFound(message))) => {
-                    err(STATUS_NOT_FOUND, message)
-                }
                 Some(Err(e)) => api_err(anyhow::Error::from(e)),
             }
         }
@@ -1094,7 +1095,7 @@ pub(super) fn external_sessions<T>(
     if aidp_util::paths::home_dir().is_none() {
         return Err(ApiError {
             status: ApiStatus::Config,
-            message: HOME_NOT_FOUND.to_string(),
+            message: "cannot locate the home directory".to_string(),
         });
     }
     let providers = sessions.providers();

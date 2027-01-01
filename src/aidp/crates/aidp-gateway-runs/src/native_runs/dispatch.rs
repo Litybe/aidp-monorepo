@@ -282,7 +282,7 @@ impl Dispatcher {
 
     /// Directory of the stage in the vault, from the run state.
     pub fn stage_dir(&self, stage: &str) -> PathBuf {
-        stage_dir(&self.store.run_dir(), &self.store.state().stages, stage)
+        self.store.stage_dir(stage)
     }
 
     /// Runs the job: launch, wait, validate the reply, relaunch once to repair it, check the scope.
@@ -557,7 +557,9 @@ impl Dispatcher {
             match self.deps.sessions.start(request)? {
                 Launch::Started(record) => return Ok(Some(record.id)),
                 Launch::Queued(queued) => {
-                    let _ = self.deps.sessions.queue_cancel(&queued.id);
+                    if !self.deps.sessions.withdraw_queued(&queued.id)? {
+                        return Ok(Some(queued.id));
+                    }
                     self.control.wait_for_wake(retry);
                     retry = (retry * 2).min(LAUNCH_RETRY_MAX);
                 }
@@ -621,7 +623,7 @@ impl Dispatcher {
             shared_writer_group: Some(view.run_id.clone()),
             add_dirs: stage_add_dirs(
                 &view.run_dir,
-                self.store.state().vault_root.as_deref(),
+                self.store.vault_root().as_deref(),
                 view.request.headless,
             ),
             headless: view.request.headless,

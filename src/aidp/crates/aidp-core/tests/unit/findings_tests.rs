@@ -346,3 +346,10 @@ fn check_missing_harness_gap_on_skip_is_rejected_by_schema() {
         "a skip without harness_gap must be rejected by the schema: {err}"
     );
 }
+
+#[test]
+fn a_merge_of_nothing_is_a_typed_error() {
+    let error = merge(&[]).err().unwrap();
+    assert!(error.downcast_ref::<FindingsError>().is_some());
+    assert_eq!(error.to_string(), "findings merge needs at least one input");
+}

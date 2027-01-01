@@ -23,4 +23,16 @@ describe('useTerminalStream', () => {
     expect(result.current).toEqual({ output: '', exited: undefined })
     await waitFor(() => expect(result.current).toEqual({ output: 'two', exited: undefined }))
   })
+
+  it('reconnects after a stream that ends without exit and replaces the output with the replay', async () => {
+    const data = frame({ type: 'data', b64: b64('one') })
+    let connections = 0
+    mockApi({
+      'GET /terminals/t1/stream': () => ({ text: connections++ === 0 ? data : data + frame({ type: 'exit', code: 0 }) }),
+    })
+    const queryClient = testQueryClient()
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    const { result } = renderHook(() => useTerminalStream('t1'), { wrapper })
+    await waitFor(() => expect(result.current).toEqual({ output: 'one', exited: 0 }), { timeout: 3000 })
+  })
 })

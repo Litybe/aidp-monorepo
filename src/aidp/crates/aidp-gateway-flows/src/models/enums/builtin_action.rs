@@ -1,10 +1,7 @@
 use crate::models::constants::flow_actions::{
-    ACTION_APPROVALS_CHECK, ACTION_BUG_CREATE, ACTION_FAIL, ACTION_GH_ISSUE_CLOSE,
-    ACTION_GH_ISSUE_COMMENT, ACTION_GH_ISSUE_LABEL, ACTION_GH_MERGE, ACTION_GH_PR_COMMENT,
-    ACTION_GH_PR_CREATE, ACTION_GH_PR_READY, ACTION_GH_WORKFLOW_RUN, ACTION_GIT_BRANCH,
-    ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP,
-    ACTION_TICKET_TO_TEST, ACTION_UNITY_READY, ACTION_UNITY_REFRESH, ACTION_UNITY_RESTORE,
-    ACTION_UNITY_SYNC, ACTION_WORKTREE_REMOVE,
+    ACTION_APPROVALS_CHECK, ACTION_GH_MERGE, ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH,
+    ACTION_GIT_RESTORE, ACTION_UNITY_READY, ACTION_UNITY_REFRESH, ACTION_UNITY_RESTORE,
+    ACTION_UNITY_SYNC,
 };
 
 /// Actions every registry holds.
@@ -76,28 +73,28 @@ impl BuiltinAction {
     /// The registry name of the action.
     pub const fn as_str(self) -> &'static str {
         match self {
-            BuiltinAction::Noop => ACTION_NOOP,
-            BuiltinAction::Fail => ACTION_FAIL,
-            BuiltinAction::GitWorktree => ACTION_GIT_WORKTREE,
-            BuiltinAction::GitBranch => ACTION_GIT_BRANCH,
+            BuiltinAction::Noop => "noop",
+            BuiltinAction::Fail => "fail",
+            BuiltinAction::GitWorktree => "git.worktree",
+            BuiltinAction::GitBranch => "git.branch",
             BuiltinAction::GitCheckout => ACTION_GIT_CHECKOUT,
             BuiltinAction::GitRestore => ACTION_GIT_RESTORE,
             BuiltinAction::GitPush => ACTION_GIT_PUSH,
-            BuiltinAction::GhPrCreate => ACTION_GH_PR_CREATE,
-            BuiltinAction::GhPrReady => ACTION_GH_PR_READY,
+            BuiltinAction::GhPrCreate => "gh.pr_create",
+            BuiltinAction::GhPrReady => "gh.pr_ready",
             BuiltinAction::GhMerge => ACTION_GH_MERGE,
-            BuiltinAction::GhWorkflowRun => ACTION_GH_WORKFLOW_RUN,
-            BuiltinAction::GhIssueLabel => ACTION_GH_ISSUE_LABEL,
-            BuiltinAction::GhIssueComment => ACTION_GH_ISSUE_COMMENT,
-            BuiltinAction::GhPrComment => ACTION_GH_PR_COMMENT,
-            BuiltinAction::WorktreeRemove => ACTION_WORKTREE_REMOVE,
-            BuiltinAction::TicketToTest => ACTION_TICKET_TO_TEST,
+            BuiltinAction::GhWorkflowRun => "gh.workflow_run",
+            BuiltinAction::GhIssueLabel => "gh.issue_label",
+            BuiltinAction::GhIssueComment => "gh.issue_comment",
+            BuiltinAction::GhPrComment => "gh.pr_comment",
+            BuiltinAction::WorktreeRemove => "worktree.remove",
+            BuiltinAction::TicketToTest => "ticket.to_test",
             BuiltinAction::UnityRefresh => ACTION_UNITY_REFRESH,
             BuiltinAction::UnityReady => ACTION_UNITY_READY,
             BuiltinAction::UnitySync => ACTION_UNITY_SYNC,
             BuiltinAction::UnityRestore => ACTION_UNITY_RESTORE,
-            BuiltinAction::BugCreate => ACTION_BUG_CREATE,
-            BuiltinAction::GhIssueClose => ACTION_GH_ISSUE_CLOSE,
+            BuiltinAction::BugCreate => "bug.create",
+            BuiltinAction::GhIssueClose => "gh.issue_close",
             BuiltinAction::ApprovalsCheck => ACTION_APPROVALS_CHECK,
         }
     }

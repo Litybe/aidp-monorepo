@@ -180,7 +180,7 @@ fn exit_status_from_code(code: i32) -> ExitStatus {
 }
 
 /// A minimal but schema-valid prices grid. An invalid grid would not panic the
-/// child (`cost::load_error()` reports it and `run reconcile` degrades usage to
+/// child (`PriceTable::load_error` reports it and `run reconcile` degrades usage to
 /// unavailable); tests wanting a priced run need it to parse.
 const MINIMAL_PRICES_JSON: &str = r#"{"pricing_version":"test","tiers":{}}"#;
 

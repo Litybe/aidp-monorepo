@@ -28,6 +28,8 @@ const LAUNCHER_NAME: &str = "aidp-launcher";
 const BIN_DIR: &str = "bin";
 const STUDIO_DIST: &str = "studio/dist";
 const POLL: Duration = Duration::from_secs(2);
+/// Polls spent removing the previous launcher, still running for a few seconds after a restart.
+const CLEAN_ATTEMPTS: u32 = 30;
 const HEALTH_BOUND: Duration = Duration::from_secs(30);
 const HEALTH_STEP: Duration = Duration::from_secs(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -122,7 +124,17 @@ pub fn checked_package(updates: &Path, apply: &UpdateApplyFile) -> Result<PathBu
 fn reject_apply(updates: &Path, version: &str, error: &str, tx: &Tx) {
     log(tx, format!("[update] {version} refusée : {error}"));
     write_last_error(updates, version, error);
-    let _ = std::fs::remove_file(updates.join(APPLY_FILE));
+    remove_apply(updates, tx);
+}
+
+/// Removes `apply.json`; one that stays would be taken up again at the next tick.
+fn remove_apply(updates: &Path, tx: &Tx) {
+    match std::fs::remove_file(updates.join(APPLY_FILE)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            log(tx, format!("[update] {APPLY_FILE} non supprimé : {error}"));
+        }
+        _ => {}
+    }
 }
 
 fn write_apply(updates: &Path, apply: &UpdateApplyFile) -> std::io::Result<()> {
@@ -213,8 +225,8 @@ fn swap_all(
 ) -> Result<(), String> {
     let bin = Path::new(&cfg.bin_dir);
     let package_bin = package.join(BIN_DIR);
-    let mut push = |result: std::io::Result<Option<Undo>>, what: &str| -> Result<(), String> {
-        undos.extend(result.map_err(|error| format!("swap {what}: {error}"))?);
+    let mut push = |result: std::io::Result<Undo>, what: &str| -> Result<(), String> {
+        undos.push(result.map_err(|error| format!("swap {what}: {error}"))?);
         Ok(())
     };
     if changed.studio {
@@ -226,14 +238,14 @@ fn swap_all(
     if changed.aidp {
         let aidp = exe_name(AIDP_NAME);
         push(
-            swap::swap_file(&package_bin.join(&aidp), &bin.join(&aidp)),
+            swap::replace_file(&package_bin.join(&aidp), &bin.join(&aidp)),
             &aidp,
         )?;
     }
     if changed.desk {
         let desk = exe_name(DESK_NAME);
         push(
-            swap::swap_file(&package_bin.join(&desk), &bin.join(&desk)),
+            swap::replace_file(&package_bin.join(&desk), &bin.join(&desk)),
             &desk,
         )?;
     }
@@ -276,7 +288,11 @@ fn run_apply(
     log(tx, format!("[update] {} : {changed:?}", apply.version));
     let mut marked = apply.clone();
     marked.applying = true;
-    let _ = write_apply(&updates, &marked);
+    if let Err(error) = write_apply(&updates, &marked) {
+        let error = format!("{APPLY_FILE} non marqué : {error}");
+        reject_apply(&updates, &apply.version, &error, tx);
+        return;
+    }
     let stopped: Vec<Kind> = [
         (Kind::Desk, changed.restart_desk()),
         (Kind::Web, changed.studio),
@@ -310,7 +326,7 @@ fn run_apply(
     match outcome {
         Ok(()) => {
             restart_all(svc);
-            let _ = std::fs::remove_file(updates.join(APPLY_FILE));
+            remove_apply(&updates, tx);
             log(tx, format!("[update] {} installée", apply.version));
             replace_launcher(package, tx);
         }
@@ -328,7 +344,7 @@ fn run_apply(
             // Written before the restart: a daemon started on the `.old` folder appends to it.
             write_last_error(&updates, &apply.version, &error);
             restart_all(svc);
-            let _ = std::fs::remove_file(updates.join(APPLY_FILE));
+            remove_apply(&updates, tx);
         }
     }
 }
@@ -373,16 +389,15 @@ fn replace_launcher(package: &Path, tx: &Tx) {
                 tx,
                 format!("[update] relance du launcher impossible : {error}"),
             );
-            let _ = undo.apply();
+            if let Err(failure) = undo.apply() {
+                log(tx, format!("[update] retour arrière incomplet : {failure}"));
+            }
         }
     }
 }
 
 fn tick(shared: &Mutex<Config>, svc: &Services, tx: &Tx) {
     let cfg = lock(shared).clone();
-    if let Ok(current) = std::env::current_exe() {
-        swap::clean_old(&current);
-    }
     let updates = updates_dir(&cfg);
     let Some(apply) = read_apply(&updates) else {
         if updates.join(APPLY_FILE).exists() {
@@ -392,7 +407,7 @@ fn tick(shared: &Mutex<Config>, svc: &Services, tx: &Tx) {
     };
     if apply.applying {
         write_last_error(&updates, &apply.version, INTERRUPTED);
-        let _ = std::fs::remove_file(updates.join(APPLY_FILE));
+        remove_apply(&updates, tx);
         return;
     }
     let daemon = daemon_update(&cfg);
@@ -414,11 +429,27 @@ fn tick(shared: &Mutex<Config>, svc: &Services, tx: &Tx) {
     let _ = tx.send(Msg::Done);
 }
 
+/// One try at removing what a launcher update left beside `current`; returns the tries left.
+fn clean_leftovers(current: &Path, attempts_left: u32) -> u32 {
+    if attempts_left == 0 || swap::clean_old(current) {
+        0
+    } else {
+        attempts_left - 1
+    }
+}
+
 /// Starts the watcher thread.
 pub fn spawn(shared: Arc<Mutex<Config>>, svc: Arc<Services>, tx: Tx) {
-    thread::spawn(move || loop {
-        thread::sleep(POLL);
-        tick(&shared, &svc, &tx);
+    thread::spawn(move || {
+        let current = std::env::current_exe().ok();
+        let mut attempts = CLEAN_ATTEMPTS;
+        loop {
+            thread::sleep(POLL);
+            if let Some(current) = &current {
+                attempts = clean_leftovers(current, attempts);
+            }
+            tick(&shared, &svc, &tx);
+        }
     });
 }
 
@@ -591,6 +622,80 @@ mod tests {
         write_apply(&dir, &apply).unwrap();
         assert_eq!(read_apply(&dir), Some(apply));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_apply_file_that_cannot_be_marked_stops_nothing() {
+        let root = scratch("unmarked");
+        let (bin, pkg) = (root.join("bin"), root.join("pkg"));
+        let aidp = exe_name(AIDP_NAME);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(pkg.join("bin")).unwrap();
+        std::fs::write(bin.join(&aidp), "v1").unwrap();
+        std::fs::write(pkg.join("bin").join(&aidp), "v2").unwrap();
+        let cfg = Config {
+            bin_dir: bin.display().to_string(),
+            ..Config::in_dir(&root)
+        };
+        std::fs::create_dir_all(updates_dir(&cfg).join(format!("{APPLY_FILE}.tmp"))).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let svc = Fake(Default::default(), vec![Kind::Daemon]);
+        let apply = request(&pkg, "9.9.9");
+        run_apply(&cfg, &svc, &Tx::new(tx), &apply, &pkg, || true);
+        assert!(svc.0.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(bin.join(&aidp)).unwrap(), "v1");
+        let error = std::fs::read_to_string(updates_dir(&cfg).join(LAST_ERROR_FILE)).unwrap();
+        assert!(error.contains("apply.json non marqué : "), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_apply_file_that_cannot_be_removed_is_logged() {
+        let updates = scratch("stuck");
+        std::fs::create_dir_all(updates.join(APPLY_FILE)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        reject_apply(&updates, "9.9.9", UNREADABLE_APPLY, &Tx::new(tx));
+        assert!(rx.try_iter().any(
+            |msg| matches!(msg, Msg::Log(line) if line.contains("apply.json non supprimé : "))
+        ));
+        std::fs::remove_dir_all(updates).unwrap();
+    }
+
+    #[test]
+    fn leftovers_are_cleaned_once_and_not_after_the_last_try() {
+        let root = scratch("leftovers");
+        let current = root.join("aidp-launcher.exe");
+        let old = swap::with_suffix(&current, swap::OLD_SUFFIX);
+        std::fs::write(&old, "x").unwrap();
+        assert_eq!(clean_leftovers(&current, 0), 0);
+        assert!(old.exists());
+        assert_eq!(clean_leftovers(&current, CLEAN_ATTEMPTS), 0);
+        assert!(!old.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_detected_change_is_swapped_without_comparing_again() {
+        let root = scratch("once");
+        let (bin, pkg) = (root.join("bin"), root.join("pkg"));
+        let aidp = exe_name(AIDP_NAME);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(pkg.join("bin")).unwrap();
+        std::fs::write(bin.join(&aidp), "same").unwrap();
+        std::fs::write(pkg.join("bin").join(&aidp), "same").unwrap();
+        let cfg = Config {
+            bin_dir: bin.display().to_string(),
+            ..Config::in_dir(&root)
+        };
+        let changed = Changes {
+            aidp: true,
+            desk: false,
+            studio: false,
+        };
+        let mut undos = Vec::new();
+        swap_all(&pkg, &cfg, &changed, &mut undos).unwrap();
+        assert_eq!(undos.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     struct Fake(std::sync::Mutex<Vec<String>>, Vec<Kind>);

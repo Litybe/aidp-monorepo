@@ -38,9 +38,7 @@ use crate::models::claude_control::ClaudeControl;
 use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
 use crate::models::constants::claude_oneshot::MODEL_FLAG;
-use crate::models::constants::claude_profile::{
-    ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG, DISALLOWED_TOOLS_FLAG,
-};
+use crate::models::constants::claude_profile::{ALLOWED_TOOLS_FLAG, DISALLOWED_TOOLS_FLAG};
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
 use crate::models::constants::claude_workspace::{
     HOME_AGENTS_DIR, HOME_COMMANDS_DIR, HOME_SETTINGS_FILE, HOME_SKILLS_DIR, HOME_TRANSCRIPTS_DIR,
@@ -71,7 +69,6 @@ pub(crate) const BASE_CLAUDE_ARGS: &[&str] = &[
 ];
 const EFFORT_FLAG: &str = "--effort";
 const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
-const RESUME_FLAG: &str = "--resume";
 const FORK_SESSION_FLAG: &str = "--fork-session";
 const SESSION_ID_FLAG: &str = "--session-id";
 
@@ -132,7 +129,6 @@ fn alias_summaries(
         .collect()
 }
 const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
-const LABEL_SEPARATOR: &str = ", ";
 
 pub type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
 pub type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
@@ -264,7 +260,7 @@ pub(crate) fn claude_tail(spec: &AgentSpec, rules: &ToolRules) -> Vec<String> {
         tail.extend([MAX_BUDGET_FLAG.to_string(), budget.to_string()]);
     }
     if let Some(resume) = &spec.resume_session_id {
-        tail.extend([RESUME_FLAG.to_string(), resume.clone()]);
+        tail.extend(["--resume".to_string(), resume.clone()]);
         if spec.fork_session {
             tail.push(FORK_SESSION_FLAG.to_string());
         }
@@ -278,7 +274,7 @@ pub(crate) fn claude_tail(spec: &AgentSpec, rules: &ToolRules) -> Vec<String> {
         tail.extend(rules.allow.iter().cloned());
     }
     if !spec.add_dirs.is_empty() {
-        tail.push(ADD_DIR_FLAG.to_string());
+        tail.push("--add-dir".to_string());
         tail.extend(
             spec.add_dirs
                 .iter()
@@ -413,7 +409,7 @@ fn control_answers(questions: &Value, answers: &[AgentAnswer]) -> BTreeMap<Strin
         .enumerate()
         .filter_map(|(index, question)| {
             let answer = answer_for(answers, index)?;
-            let text = answer.labels.join(LABEL_SEPARATOR);
+            let text = answer.labels.join(", ");
             let text = match &answer.note {
                 Some(note) => format!("{text} ({note})"),
                 None => text,
@@ -431,7 +427,7 @@ fn fallback_text(questions: &Value, answers: &[AgentAnswer]) -> String {
         .map(|(index, question)| match answer_for(answers, index) {
             Some(answer) => format!(
                 "- {question}\n  → {}{}",
-                answer.labels.join(LABEL_SEPARATOR),
+                answer.labels.join(", "),
                 answer
                     .note
                     .as_ref()
@@ -801,7 +797,7 @@ impl AgentProvider for ClaudeCodeProvider {
         };
         if let Some(id) = &session_id {
             let flag = if request.resume {
-                RESUME_FLAG
+                "--resume"
             } else {
                 SESSION_ID_FLAG
             };

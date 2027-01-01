@@ -1,3 +1,4 @@
+use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use std::fmt;
 
 /// The daemon could not be reached; `Display` is the user-facing message.
@@ -13,3 +14,9 @@ impl fmt::Display for GatewayUnreachable {
 }
 
 impl std::error::Error for GatewayUnreachable {}
+
+impl HasErrorKind for GatewayUnreachable {
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Upstream
+    }
+}

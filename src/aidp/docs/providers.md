@@ -106,6 +106,9 @@ Implementations:
 
 ## Config
 
+`aidp validate` fails, naming the file, when `config.json` cannot be loaded; commands that only need the
+default provider warn and use the built-in defaults.
+
 Providers are configured under the `providers` key of `~/.aidp/config.json`:
 
 ```json

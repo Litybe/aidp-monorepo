@@ -11,7 +11,6 @@ pub const STDIO_NEEDS_COMMAND: &str = "stdio MCP server requires a command";
 pub const HTTP_NEEDS_URL: &str = "http MCP server requires an http:// or https:// url";
 pub const UNKNOWN_PROJECT: &str = "unknown project";
 pub const UNKNOWN_SERVER: &str = "unknown MCP server";
-pub const INVALID_FILE: &str = ".mcp.json is not a JSON object";
 pub const SERVERS_NOT_OBJECT: &str = ".mcp.json: mcpServers is not an object";
 pub const SERVERS_SEGMENT: &str = "servers";
 pub const MCP_SEGMENT: &str = "mcp";

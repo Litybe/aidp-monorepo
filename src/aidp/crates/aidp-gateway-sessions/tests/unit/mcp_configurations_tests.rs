@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::constants::mcp_configuration::{INVALID_ID, UNKNOWN_REFERENCE};
+use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use std::collections::BTreeMap;
 
 const CONFIGURATION_ID: &str = "ada";
@@ -66,4 +67,17 @@ fn a_refused_configuration_says_which_server_and_rule() {
         error.to_string(),
         "invalid MCP configuration: server `a` needs `command`"
     );
+}
+
+#[test]
+fn a_refusal_is_typed_and_invalid() {
+    let error = McpConfigurationRegistry::default()
+        .resolve(Some(CONFIGURATION_ID))
+        .unwrap_err();
+    let carried = error.downcast_ref::<CarriedError>().unwrap();
+    assert!(matches!(
+        carried.downcast_ref(),
+        Some(McpConfigError::UnknownReference)
+    ));
+    assert_eq!(carried.kind(), ErrorKind::Invalid);
 }

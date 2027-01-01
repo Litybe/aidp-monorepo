@@ -1,8 +1,10 @@
 use crate::config::{data_dir, Config};
 use crate::graceful::{self, Outcome};
 use crate::jobs::{log, Msg, OpGuard, Tx};
+use crate::launch_error::LaunchError;
 use crate::pidfile::{self, Attach, PidEntry};
 use crate::process_handle::{self, ProcHandle, TerminateResult, TreeJob, WaitResult};
+use crate::send_error::SendError;
 use crate::spec::{self, Spec};
 use crate::startup;
 use std::path::{Path, PathBuf};
@@ -127,18 +129,20 @@ type Launched = (Child, ProcHandle, Option<TreeJob>);
 
 /// Spawns the process and opens our own handle on it. A process we cannot open is killed
 /// rather than left running untracked.
-fn launch(spec: &Spec, suspended: bool) -> Result<(Child, ProcHandle), String> {
+fn launch(spec: &Spec, suspended: bool) -> Result<(Child, ProcHandle), LaunchError> {
     let mut child = spec
-        .command(suspended)
-        .map_err(|e| e.to_string())?
+        .command(suspended)?
         .spawn()
-        .map_err(|e| format!("{}: {e}", spec.program))?;
+        .map_err(|source| LaunchError::Spawn {
+            program: spec.program.clone(),
+            source,
+        })?;
     // The Child is still alive here, so the PID cannot have been reused.
     match ProcHandle::open_spawned(child.id()) {
         Ok(h) => Ok((child, h)),
         Err(e) => {
             discard(&mut child);
-            Err(format!("open handle: {e}"))
+            Err(LaunchError::OpenHandle(e))
         }
     }
 }
@@ -176,22 +180,22 @@ fn launch_in_job(
     pid: &Path,
     kind: Kind,
     tx: &Tx,
-) -> Result<Launched, String> {
+) -> Result<Launched, LaunchError> {
     let (mut child, handle) = launch(spec, true)?;
     write_pid(pid, &handle, kind, tx);
-    let fail = |child: &mut Child, msg: String| {
+    let fail = |child: &mut Child, error: LaunchError| {
         discard(child);
         pidfile::remove(pid);
-        Err(msg)
+        Err(error)
     };
     let Some(job) = TreeJob::open_or_create(name) else {
-        return fail(&mut child, "job object unavailable".into());
+        return fail(&mut child, LaunchError::JobUnavailable);
     };
     if !job.assign(&handle) {
-        return fail(&mut child, "AssignProcessToJobObject failed".into());
+        return fail(&mut child, LaunchError::Assign);
     }
     if let Err(e) = process_handle::resume_main_thread(handle.pid()) {
-        return fail(&mut child, format!("resume failed: {e}"));
+        return fail(&mut child, LaunchError::Resume(e));
     }
     Ok((child, handle, Some(job)))
 }
@@ -356,13 +360,17 @@ impl Services {
         ok
     }
 
-    fn build_spec(&self, kind: Kind, cfg: &Config, tx: &Tx) -> Result<Spec, String> {
+    fn build_spec(&self, kind: Kind, cfg: &Config, tx: &Tx) -> Result<Spec, LaunchError> {
         match kind {
             Kind::Daemon => {
                 let token = if cfg.lan_access {
                     Some(
-                        spec::ensure_token(std::path::Path::new(&cfg.ui_token_file))
-                            .map_err(|e| format!("token file {}: {e}", cfg.ui_token_file))?,
+                        spec::ensure_token(std::path::Path::new(&cfg.ui_token_file)).map_err(
+                            |source| LaunchError::Token {
+                                path: cfg.ui_token_file.clone(),
+                                source,
+                            },
+                        )?,
                     )
                 } else {
                     None
@@ -378,12 +386,12 @@ impl Services {
                 }
                 Ok(spec::daemon_spec(cfg, token.as_deref()))
             }
-            Kind::Web => spec::web_spec(cfg).ok_or_else(|| "web_cmd is empty".to_string()),
+            Kind::Web => spec::web_spec(cfg).ok_or(LaunchError::EmptyWebCmd),
             Kind::Desk => Ok(spec::desk_spec(cfg)),
         }
     }
 
-    fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), String> {
+    fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), LaunchError> {
         let path = pid_path(kind, cfg);
         // Previous run's logs aside first (once, before any spawn attempt). A log that cannot
         // be rotated (held by an orphan) never refuses the start: this run gets a fresh,
@@ -676,7 +684,7 @@ fn stop_daemon_gracefully(
         },
         || match &request {
             Some(r) => graceful::send(r),
-            None => Err(format!("daemon_url illisible: {}", cfg.daemon_url)),
+            None => Err(SendError::BadUrl(cfg.daemon_url.clone())),
         },
         &|| start.elapsed(),
     );
@@ -870,3 +878,7 @@ mod tests {
         assert!(o.ends_with("web.out.log"));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/launch_error_tests.rs"]
+mod launch_error_tests;

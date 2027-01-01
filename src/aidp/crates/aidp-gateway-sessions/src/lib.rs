@@ -14,6 +14,9 @@ pub mod aidp_bin;
 pub mod attachments;
 mod bounded_base64;
 pub mod builtin_providers;
+#[cfg(test)]
+#[path = "../../aidp-core/tests/unit/support/captured_logs.rs"]
+pub(crate) mod captured_logs;
 pub mod changes;
 pub mod cost_routes;
 pub mod diff_parser;

@@ -253,6 +253,35 @@ fn a_failed_submit_keeps_the_drafts_and_publishes_nothing() {
 }
 
 #[test]
+fn a_review_lists_the_files_once_for_all_its_drafts() {
+    let fixture = fixture();
+    let other = ReviewDraft {
+        id: "d2".to_string(),
+        path: "src/b.rs".to_string(),
+        ..draft(VALID_LINE)
+    };
+    fixture
+        .drafts
+        .put(REPO, NUMBER, vec![other, draft(OUTSIDE_LINE)])
+        .unwrap();
+    let files = format!(
+        "{},{}",
+        FILES_BODY.trim_end_matches(']'),
+        FILES_BODY
+            .trim_start_matches('[')
+            .replace(FILE_PATH, "src/b.rs")
+    );
+    let runner = RecordingRunner::replying(&files);
+    let ctx = context(&fixture, &runner);
+
+    let result =
+        review_submit_with_state(&ctx, &state(OTHER), review_request(ReviewEvent::Comment));
+
+    assert_eq!(status_of(result), ApiStatus::BadRequest.status());
+    assert_eq!(runner.call_count(), 1);
+}
+
+#[test]
 fn a_draft_outside_the_diff_blocks_the_submit() {
     let fixture = fixture();
     fixture

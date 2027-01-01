@@ -230,3 +230,17 @@ fn an_infra_file_keeps_its_status_letter() {
         r#"{"path":"Packages/manifest.json","status":"M","before_bytes":2,"after_bytes":null,"suspect":false}"#
     );
 }
+
+#[test]
+fn an_action_is_refused_when_its_branch_cannot_be_fetched() {
+    let runner = aidp_testkit::scripted_runner::ScriptedRunner::new()
+        .fail("fetch", "fatal: unable to access the remote")
+        .rule("rev-parse", 0, "abc");
+    let git = Git {
+        runner: &runner,
+        cwd: std::path::Path::new("."),
+    };
+    let tips = crate::doctor::actions_git::fetched_tips(&git, &parent_branch(PARENT));
+    let refusal = tips.unwrap_err();
+    assert!(refusal.contains("was not fetched"), "{refusal}");
+}

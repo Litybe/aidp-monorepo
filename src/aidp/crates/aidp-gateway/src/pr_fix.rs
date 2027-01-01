@@ -5,7 +5,7 @@ use crate::http::App;
 use crate::models::constants::pr_fix::PR_FIX_EVENT;
 use crate::models::constants::pr_fix_limits::{TAIL_LINE_SEPARATOR, TRANSCRIPT_TAIL_BYTES};
 use crate::models::constants::pr_fix_messages::{
-    BAD_REPO_MESSAGE, BUSY_MESSAGE_PREFIX, SESSION_LIMIT_MESSAGE, UNKNOWN_AUTHOR,
+    BAD_REPO_MESSAGE, BUSY_MESSAGE_PREFIX, SESSION_LIMIT_MESSAGE,
 };
 use crate::models::constants::pr_fix_permissions::PR_FIX_BASE_ALLOWED_TOOLS;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
@@ -43,19 +43,18 @@ use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::models::session_event_view::SessionEventView;
 use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::ProcessRunner;
-use aidp_core::DomainError;
 use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
 use aidp_integrations::branch_key::ticket_key_from_branch;
-use aidp_integrations::gh::pr_review_threads_with_handed;
+use aidp_integrations::gh::pr_review_threads;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
 use aidp_integrations::models::review_thread::ReviewThread;
 use aidp_integrations::models::review_threads::ReviewThreads;
 use aidp_integrations::pr::{pr_status, PrState};
 use aidp_integrations::squad::lane::pr_key;
-use aidp_integrations::{HasErrorKind, IntegrationError};
+use aidp_integrations::IntegrationError;
 use aidp_util::repo_slug::REPO_SEPARATOR;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,7 +87,8 @@ pub trait PrFixHost: Send + Sync {
 
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession>;
 
-    fn cancel_queued(&self, queue_id: &str);
+    /// `false`: the queued launch stays, and the caller follows it as a started session.
+    fn cancel_queued(&self, queue_id: &str) -> bool;
 
     /// Runs `hook` once, when the session ended.
     fn on_end(&self, session_id: &str, hook: SessionEndCallback);
@@ -108,7 +108,7 @@ impl PrFixGithub for GhFixGithub {
     }
 
     fn threads(&self, repo: &str, number: u64) -> Result<ReviewThreads, IntegrationError> {
-        pr_review_threads_with_handed(Some(&number.to_string()), Some(repo), true, &HashSet::new())
+        pr_review_threads(Some(&number.to_string()), Some(repo), true)
             .map_err(|error| IntegrationError::upstream(error.to_string()))
     }
 }
@@ -144,8 +144,13 @@ impl PrFixHost for SessionsHost {
         })
     }
 
-    fn cancel_queued(&self, queue_id: &str) {
-        let _ = self.sessions.queue_cancel(queue_id);
+    fn cancel_queued(&self, queue_id: &str) -> bool {
+        self.sessions
+            .withdraw_queued(queue_id)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "queued PR fix not withdrawn");
+                false
+            })
     }
 
     fn on_end(&self, session_id: &str, hook: SessionEndCallback) {
@@ -235,7 +240,7 @@ fn thread_input(thread: &ReviewThread) -> Option<PrFixThreadInput> {
                 comment
                     .author
                     .clone()
-                    .unwrap_or_else(|| UNKNOWN_AUTHOR.to_string()),
+                    .unwrap_or_else(|| "unknown".to_string()),
                 comment.body.clone().unwrap_or_default(),
             )
         })
@@ -364,11 +369,8 @@ fn ensure_failure(error: EnsureError) -> PrRouteError {
 }
 
 fn start_failure(error: anyhow::Error) -> PrRouteError {
-    let status = error
-        .downcast_ref::<DomainError>()
-        .map(|typed| ApiStatus::from(typed.kind()))
-        .unwrap_or(ApiStatus::Conflict);
-    PrRouteError::refused(status, error.to_string())
+    let api = ApiError::typed_or(&error, ApiStatus::Conflict);
+    PrRouteError::refused(api.status, api.message)
 }
 
 /// The ticket worktree when the head is `feat|fix/<KEY>` and it has it checked out, else the PR's.
@@ -792,8 +794,10 @@ pub fn fix_pull_request(
         ..Default::default()
     };
     let started = ports.host.start(start).map_err(start_failure)?;
-    if let Some(reason) = started.queued {
-        ports.host.cancel_queued(&started.id);
+    let withdrawn = started
+        .queued
+        .filter(|_| ports.host.cancel_queued(&started.id));
+    if let Some(reason) = withdrawn {
         let message = match reason {
             QueueReason::GlobalCeiling => SESSION_LIMIT_MESSAGE,
             QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => {

@@ -22,34 +22,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tiny_http::Method;
 
-/// Segment of the journal route.
-pub const JOURNAL_SEGMENT: &str = "journal";
-/// Segment of the manual request route.
-pub const MANUAL_SEGMENT: &str = "manual";
 /// Segment introducing a step.
 pub const STEPS_SEGMENT: &str = "steps";
 /// Segment of the external jobs route.
 pub const EXTERNAL_SEGMENT: &str = "external";
-/// Last segment of the agent job claim route.
-pub const CLAIM_SEGMENT: &str = "claim";
-/// Last segment of the agent job lease renewal route.
-pub const HEARTBEAT_SEGMENT: &str = "heartbeat";
 
 /// Body key of the ticket.
 pub const BODY_TICKET: &str = "ticket";
-/// Body key of the flow name.
-pub const BODY_FLOW: &str = "flow";
-/// Body key of the run settings.
-pub const BODY_SETTINGS: &str = "settings";
-pub const BODY_ACTOR: &str = "actor";
 /// Body key of a verdict outcome.
 pub const BODY_OK: &str = "ok";
 /// Body key of a verdict report.
 pub const BODY_REPORT: &str = "report";
-pub const BODY_ACTION: &str = "action";
 pub const BODY_PIPELINE: &str = "pipeline";
-pub const BODY_WITH: &str = "with";
-pub const BODY_EXISTING: &str = "existing";
 const JOB_ID_SEPARATOR: &str = "/";
 const ENTRIES_FIELD: &str = "entries";
 const DEFAULT_ACTOR: &str = "api";
@@ -57,18 +41,14 @@ const DEFAULT_ACTOR: &str = "api";
 /// Maps a failure to its reply. A start conflict carries the run already
 /// holding the ticket under `existing`.
 fn error_reply(error: &anyhow::Error) -> FlowReply {
-    let engine_error = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<FlowEngineError>());
-    let (status, existing) = match engine_error {
-        Some(typed) => {
-            let existing = match typed {
-                FlowEngineError::Conflict { existing, .. } => existing.clone(),
-                _ => None,
-            };
-            (ApiStatus::from(typed.kind()), existing)
-        }
-        None => (ApiError::from(error).status, None),
+    let engine_error = FlowEngineError::of(error);
+    let status = engine_error.map_or_else(
+        || ApiError::from(error).status,
+        |typed| ApiStatus::from(typed.kind()),
+    );
+    let existing = match engine_error {
+        Some(FlowEngineError::Conflict { existing, .. }) => existing.clone(),
+        _ => None,
     };
     let message = engine_error.map_or_else(|| error.to_string(), ToString::to_string);
     let code = match engine_error {
@@ -81,7 +61,7 @@ fn error_reply(error: &anyhow::Error) -> FlowReply {
     })
     .unwrap_or(Value::Null);
     if let Some(existing) = existing {
-        body[BODY_EXISTING] = existing;
+        body["existing"] = existing;
     }
     FlowReply {
         status: status.status(),
@@ -97,7 +77,7 @@ fn state_reply(result: anyhow::Result<aidp_flows::FlowState>, engine: &FlowEngin
 }
 
 fn actor_of(body: &Value) -> String {
-    body.get(BODY_ACTOR)
+    body.get("actor")
         .and_then(Value::as_str)
         .filter(|actor| !actor.is_empty())
         .unwrap_or(DEFAULT_ACTOR)
@@ -144,12 +124,12 @@ fn manual_request(body: &Value) -> Result<ManualRequest, FlowReply> {
         Some(Value::Bool(publish)) => *publish,
         Some(_) => return Err(bad_request(INVALID_PUBLISH)),
     };
-    let with = match body.get(BODY_WITH) {
+    let with = match body.get("with") {
         None | Some(Value::Null) => BTreeMap::new(),
         Some(Value::Object(map)) => map.clone().into_iter().collect(),
         Some(_) => return Err(bad_request("with must be a JSON object")),
     };
-    if let Some(name) = body.get(BODY_ACTION).and_then(Value::as_str) {
+    if let Some(name) = body.get("action").and_then(Value::as_str) {
         return Ok(ManualRequest::Action {
             name: name.to_string(),
             with,
@@ -167,7 +147,7 @@ fn manual_request(body: &Value) -> Result<ManualRequest, FlowReply> {
 
 fn run_control(engine: &FlowEngine, key: &str, verb: &str, body: &Value) -> Option<FlowReply> {
     let actor = actor_of(body);
-    if verb == MANUAL_SEGMENT {
+    if verb == "manual" {
         return Some(match manual_request(body) {
             Ok(request) => state_reply(engine.manual(key, request, &actor), engine),
             Err(reply) => reply,
@@ -339,15 +319,15 @@ pub fn handle(
         (Method::Get, []) => Some(list(engine, query)),
         (Method::Post, []) => Some(start(engine, body)),
         (Method::Get, [key]) => Some(read_run(engine, key)),
-        (Method::Get, [key, JOURNAL_SEGMENT]) => Some(read_journal(engine, key)),
+        (Method::Get, [key, "journal"]) => Some(read_journal(engine, key)),
         (Method::Get, [key, EXTERNAL_SEGMENT]) => Some(read_external_jobs(engine, key)),
         (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., RESULT_SEGMENT]) if !id.is_empty() => {
             Some(external_result(engine, key, id, body))
         }
-        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., CLAIM_SEGMENT]) if !id.is_empty() => {
+        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., "claim"]) if !id.is_empty() => {
             Some(agent_claim(engine, key, id, body))
         }
-        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., HEARTBEAT_SEGMENT]) if !id.is_empty() => {
+        (Method::Post, [key, EXTERNAL_SEGMENT, id @ .., "heartbeat"]) if !id.is_empty() => {
             Some(agent_heartbeat(engine, key, id, body))
         }
         (Method::Post, [key, verb]) => run_control(engine, key, verb, body),

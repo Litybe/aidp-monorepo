@@ -42,13 +42,19 @@ pub fn declared_by_pipeline(
     .flatten()
     .collect();
     let roots: Vec<&Path> = directories.iter().map(|path| path.as_path()).collect();
-    let declared = aidp_core::compose::resolve_ref(template, &roots)
-        .and_then(|path| aidp_core::pipeline::load(&path))
+    let path = match aidp_core::compose::resolve_ref(template, &roots) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::debug!("`mcp:` of pipeline `{template}` not read: {error:#}");
+            return BTreeSet::new();
+        }
+    };
+    let declared = aidp_core::pipeline::load(&path)
         .and_then(|pipeline| aidp_core::compose::expand(&pipeline, &roots));
     match declared {
         Ok(pipeline) => pipeline.mcp.into_iter().collect(),
         Err(error) => {
-            tracing::debug!("`mcp:` of pipeline `{template}` not read: {error:#}");
+            tracing::warn!("`mcp:` of pipeline `{template}` not read: {error:#}");
             BTreeSet::new()
         }
     }

@@ -152,7 +152,13 @@ fn mark_failed_if_still_applying(state_dir: &Path, message: String) {
         latest.status = ModelUpdateStatus::Failed;
         latest.message = Some(message);
         latest.updated_at = crate::time::now_iso();
-        let _ = save_proposal(state_dir, &latest);
+        if let Err(error) = save_proposal(state_dir, &latest) {
+            tracing::error!(
+                path = %proposal_path(state_dir).display(),
+                error = %error,
+                "failed to save model update proposal"
+            );
+        }
     }
 }
 

@@ -594,6 +594,18 @@ fn the_view_declares_voice_and_the_setup_route_writes_only_the_temp_home() {
 }
 
 #[test]
+fn a_voice_setup_over_unreadable_keybindings_answers_the_config_status() {
+    let daemon = plain("provider-settings-voice-broken");
+    fs::create_dir_all(daemon.home.join(".claude")).unwrap();
+    fs::write(daemon.home.join(".claude/keybindings.json"), "[]").unwrap();
+    let (status, reply) = daemon.post(&format!("{PROVIDERS_PATH}/claude/voice-setup"), json!({}));
+    assert_eq!(status, 503);
+    assert_eq!(reply["code"], "config");
+    let message = reply["error"].as_str().unwrap();
+    assert!(message.ends_with("is not a JSON object, left untouched"));
+}
+
+#[test]
 fn a_remote_peer_cannot_run_a_voice_setup() {
     let (status, reply) = aidp_gateway::provider_settings::voice_setup("claude", false)
         .unwrap_err()

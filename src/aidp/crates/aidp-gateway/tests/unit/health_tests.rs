@@ -191,7 +191,7 @@ fn seed_probe_caches() {
     ));
     *lock(&login_probe_slot().value) = Some((Instant::now(), None));
     *lock(&aidp_binary_slot().value) = Some((Instant::now(), aidp_binary_unavailable()));
-    *lock(&providers_slot().value) = Some((Instant::now(), Value::Array(Vec::new())));
+    *lock(&providers_slot().value) = Some((Instant::now(), Vec::new()));
 }
 
 /// Error text used to seed the doctor cache in tests that only need
@@ -325,7 +325,7 @@ fn health_report_keeps_its_wire_text() {
             orphaned: 2,
         },
         aidp_binary: Value::Null,
-        providers: json!([]),
+        providers: Vec::new(),
         worktrees_remove_failed: Vec::new(),
         threads: json!({}),
     };

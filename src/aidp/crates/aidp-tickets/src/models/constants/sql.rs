@@ -36,6 +36,8 @@ pub const SELECT_TICKET: &str = "SELECT t.data, COALESCE(c.body, ''), COALESCE(c
 pub const TICKET_EXISTS: &str = "SELECT 1 FROM tickets WHERE key = ?1";
 /// Base of every filtered listing; conditions are appended.
 pub const SELECT_TICKETS: &str = "SELECT data FROM tickets";
+/// Unarchived rows whose local parent is `?1` or whose GitHub parent is number `?2`.
+pub const SELECT_CHILD_CANDIDATES: &str = "SELECT data FROM tickets WHERE archived = 0 AND CASE WHEN json_valid(data) THEN json_extract(data, '$.autopilot.links.parent') = ?1 OR json_extract(data, '$.github.parent') = ?2 END";
 /// Highest number allocated under a key prefix.
 pub const MAX_KEY_NUMBER: &str =
     "SELECT COALESCE(MAX(key_number), 0) FROM tickets WHERE key_prefix = ?1";

@@ -4,7 +4,10 @@ use super::*;
 use crate::lenient_body::lenient_body;
 use crate::models::add_project_request::AddProjectRequest;
 use crate::models::discover_projects_request::DiscoverProjectsRequest;
+use crate::models::enums::project_path_error::ProjectPathError;
+use crate::models::enums::store_error::StoreError;
 use crate::models::import_projects_request::ImportProjectsRequest;
+use aidp_util::carried_error::CarriedError;
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -31,7 +34,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!(PATH_REQUIRED_MESSAGE))?;
-            Reply::Json(STATUS_OK, json!(app.projects.add(path)))
+            saved(app.projects.try_add(path))
         }
         (Method::Post, ["projects", "discover"]) => {
             let asked: DiscoverProjectsRequest = lenient_body(&body);
@@ -47,7 +50,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 requested
             };
             let vault = app.vault_root.as_deref();
-            Reply::Json(STATUS_OK, json!(app.projects.discover(&roots, vault)))
+            saved(app.projects.try_discover(&roots, vault))
         }
         (Method::Post, ["projects", "clone"]) => {
             let request: crate::models::clone_request::CloneRequest = serde_json::from_value(body)
@@ -70,19 +73,21 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if !plan.already_cloned {
                 crate::github_repos::clone_repo(repo, &plan.dest)?;
             }
-            Reply::Json(
-                STATUS_OK,
-                json!(app.projects.add(&plan.dest.to_string_lossy())),
-            )
+            saved(app.projects.try_add(&plan.dest.to_string_lossy()))
         }
         (Method::Get, ["github", "repos"]) => Reply::Json(
             STATUS_OK,
             json!(crate::github_repos::list_repos(&app.projects.list())?),
         ),
         (Method::Post, ["projects", "import"]) => {
-            let asked: ImportProjectsRequest = lenient_body(&body);
-            let imported = app.projects.import(asked.projects);
-            Reply::Json(STATUS_OK, json!({ "imported": imported }))
+            let asked: ImportProjectsRequest = match parse_body_or_default(body) {
+                Ok(asked) => asked,
+                Err(error) => return Ok(api_err(error)),
+            };
+            match app.projects.try_import(asked.projects) {
+                Ok(imported) => Reply::Json(STATUS_OK, json!({ "imported": imported })),
+                Err(error) => store_failure(error),
+            }
         }
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(STATUS_OK, json!(p)),
@@ -117,13 +122,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if let Some(path) = new_path.and_then(Value::as_str) {
                 match app.projects.set_path(id, path) {
                     Ok(project) => updated = project,
-                    Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
+                    Err(error) => return Ok(path_failure(error)),
                 }
             }
             if let Some(value) = checkout {
                 match app.projects.set_test_checkout(id, value.as_str()) {
                     Ok(project) => updated = project,
-                    Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
+                    Err(error) => return Ok(path_failure(error)),
                 }
             }
             match updated {
@@ -131,13 +136,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 None => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
-        (Method::Delete, ["projects", id]) => {
-            if app.projects.remove(id) {
-                ok()
-            } else {
-                err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND)
-            }
-        }
+        (Method::Delete, ["projects", id]) => match app.projects.try_remove(id) {
+            Ok(true) => ok(),
+            Ok(false) => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
+            Err(error) => store_failure(error),
+        },
 
         (Method::Get, ["github", "asset"]) => {
             let Some(raw) = qs("url") else {
@@ -184,6 +187,24 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
     })
+}
+
+fn store_failure(error: StoreError) -> Reply {
+    api_err(anyhow::Error::new(CarriedError::new(error)))
+}
+
+fn path_failure(error: ProjectPathError) -> Reply {
+    match error {
+        ProjectPathError::Refused(message) => err(STATUS_BAD_REQUEST, message),
+        ProjectPathError::Store(error) => store_failure(error),
+    }
+}
+
+fn saved<T: serde::Serialize>(outcome: Result<T, StoreError>) -> Reply {
+    match outcome {
+        Ok(value) => Reply::Json(STATUS_OK, json!(value)),
+        Err(error) => store_failure(error),
+    }
 }
 
 /// The transcripts the registered providers recorded for a project path, per provider newest first.

@@ -15,9 +15,9 @@ use crate::models::agent_job_record::AgentJobRecord;
 use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
 use crate::models::constants::agent_jobs::{
-    AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ERROR_ALREADY_CLAIMED, ERROR_NOT_PENDING, ID_PREFIX,
-    ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS, MILLIS_PER_MINUTE, MILLIS_PER_SECOND,
-    NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REPAIR_HEADING, RETRY_AFTER_UNIT, SESSION_GRACE_MS,
+    AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS,
+    MILLIS_PER_MINUTE, MILLIS_PER_SECOND, NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REPAIR_HEADING,
+    RETRY_AFTER_UNIT, SESSION_GRACE_MS,
 };
 use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::agent_outcome::AgentOutcome;
@@ -433,9 +433,11 @@ impl AgentBoard {
         let (seq, record) = record_mut(&mut state, job_id)?;
         match record.phase {
             AgentJobPhase::Pending => {}
-            AgentJobPhase::Claimed => return Err(conflict(ERROR_ALREADY_CLAIMED.to_string())),
+            AgentJobPhase::Claimed => {
+                return Err(conflict("the agent job is already claimed".to_string()))
+            }
             AgentJobPhase::Done | AgentJobPhase::Consumed | AgentJobPhase::Cancelled => {
-                return Err(conflict(ERROR_NOT_PENDING.to_string()))
+                return Err(conflict("the agent job is not pending".to_string()))
             }
         }
         let token = uuid::Uuid::new_v4().simple().to_string();

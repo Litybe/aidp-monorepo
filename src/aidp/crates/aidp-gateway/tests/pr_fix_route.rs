@@ -211,7 +211,9 @@ impl PrFixHost for FakeSessions {
         })
     }
 
-    fn cancel_queued(&self, _queue_id: &str) {}
+    fn cancel_queued(&self, _queue_id: &str) -> bool {
+        true
+    }
 
     fn on_end(&self, _session_id: &str, hook: SessionEndCallback) {
         *self.hook.lock().unwrap() = Some(hook);

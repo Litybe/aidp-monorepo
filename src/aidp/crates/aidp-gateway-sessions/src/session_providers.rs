@@ -116,7 +116,7 @@ impl SessionManager {
         {
             Some(name) => bail!(
                 "{}: {name}",
-                crate::models::constants::launch_policy::RESERVED_ENV_REFUSAL
+                "env sets a variable only a provider entry may set; name it in config.json providers"
             ),
             None => Ok(()),
         }
@@ -224,7 +224,10 @@ impl SessionManager {
                 allowed_push_branch: Some(branch.to_string()),
                 ..AgentSpec::default()
             })
-            .map_err(|error| error.config_message().unwrap_or_else(|| error.to_string()))
+            .map_err(|error| match error {
+                aidp_agents::AgentError::InvalidReply(message) => message,
+                other => other.config_message().unwrap_or_else(|| other.to_string()),
+            })
     }
 
     /// The provider a launch that names none runs on.

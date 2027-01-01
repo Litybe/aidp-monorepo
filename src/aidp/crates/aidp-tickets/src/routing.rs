@@ -16,7 +16,20 @@
 
 use crate::config::Routing;
 use crate::models::track::Track;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+/// Compiled routing patterns by source text, `None` for an invalid one: a pattern never goes stale.
+static COMPILED: LazyLock<Mutex<HashMap<String, Option<Regex>>>> = LazyLock::new(Mutex::default);
+
+fn compiled(pattern: &str) -> Option<Regex> {
+    aidp_util::sync::lock(&COMPILED)
+        .entry(pattern.to_string())
+        .or_insert_with(|| Regex::new(pattern).ok())
+        .clone()
+}
 
 /// The facts a routing rule matches against. Built by the caller (the GitHub
 /// sync, or `aidp ticket route --from-unrouted` reading a `Ticket`'s
@@ -120,7 +133,7 @@ fn has_word(text: &str, keyword: &str) -> bool {
         return false;
     }
     let pattern = format!(r"(?i)\b{}\b", regex::escape(keyword));
-    regex::Regex::new(&pattern).is_ok_and(|re| re.is_match(text))
+    compiled(&pattern).is_some_and(|re| re.is_match(text))
 }
 
 /// Does `criteria` match `facts`? Every present criterion must hold (AND); a
@@ -167,17 +180,8 @@ fn criteria_match(criteria: &RuleCriteria, facts: &RouteFacts) -> bool {
         }
     }
     if let Some(pattern) = &criteria.summary_regex {
-        match regex::Regex::new(pattern) {
-            Ok(re) => {
-                if !re.is_match(&facts.summary) {
-                    return false;
-                }
-            }
-            // A rule surviving compile_rules always has a valid regex; this
-            // arm only guards against a future caller building a Rule by
-            // hand. Never panic: treat an uncompilable pattern as "does not
-            // match" rather than crashing the sync.
-            Err(_) => return false,
+        if !compiled(pattern).is_some_and(|re| re.is_match(&facts.summary)) {
+            return false;
         }
     }
     if let Some(issuetype) = &criteria.issuetype {

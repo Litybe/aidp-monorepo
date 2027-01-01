@@ -20,10 +20,6 @@ pub const MIME_HTML: &str = "text/html; charset=utf-8";
 pub const EXTENSION_SEPARATOR: char = '.';
 /// Path segment separator of a URL.
 pub const SEGMENT_SEPARATOR: char = '/';
-/// Segment naming the current directory, ignored.
-pub const CURRENT_SEGMENT: &str = ".";
-/// Segment naming the parent directory, refused.
-pub const PARENT_SEGMENT: &str = "..";
 /// Characters a decoded segment may not hold: separators, drive marks and NUL.
 pub const FORBIDDEN_SEGMENT_CHARS: &[char] = &['\\', ':', '\0'];
 /// Request header listing the encodings the client accepts.
@@ -42,10 +38,6 @@ pub const GZIP_MIN_BYTES: usize = 1024;
 pub const BROTLI_SUFFIX: &str = ".br";
 /// File name suffix of a gzip variant.
 pub const GZIP_SUFFIX: &str = ".gz";
-/// Separator of the `Accept-Encoding` list.
-pub const ENCODING_LIST_SEPARATOR: char = ',';
-/// Separator of the parameters of one `Accept-Encoding` item.
-pub const ENCODING_PARAM_SEPARATOR: char = ';';
 /// Quality parameter prefix of one `Accept-Encoding` item.
 pub const QUALITY_PREFIX: &str = "q=";
 

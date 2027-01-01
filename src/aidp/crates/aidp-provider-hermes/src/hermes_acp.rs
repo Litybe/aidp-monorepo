@@ -630,7 +630,7 @@ impl HermesAcpSession {
             state.accepted_models = accepted;
             return Ok(resolution.effort);
         }
-        Err(AgentError::Config(format!(
+        Err(AgentError::InvalidReply(format!(
             "Hermes runs the model `{}` instead of the requested `{requested}`: the provider or model is unknown to it",
             actual.unwrap_or_default()
         )))
@@ -945,7 +945,9 @@ impl AgentControl for HermesAcpControl {
             };
             state.last_frame = Instant::now();
             if state.ready && !images.is_empty() && !state.image_prompts {
-                return Err(AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
+                return Err(AgentError::InvalidReply(
+                    IMAGES_UNSUPPORTED_MESSAGE.to_string(),
+                ));
             }
             let mut prompt = vec![AcpPromptBlock::Text {
                 text: prompt(

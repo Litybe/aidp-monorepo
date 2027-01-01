@@ -14,7 +14,7 @@ use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tiny_http::Method;
 
 const ROUTE: &str = "/api/art/assets";
@@ -24,7 +24,6 @@ const CURSOR_SEPARATOR: char = '~';
 const MAX_LIMIT: usize = 100;
 const ART_PREFIX: &str = "art";
 const PIXELART_TEMPLATE: &str = "pixelart";
-const ART_ROUTE: &str = "art";
 /// Files whose `score_out_of_10` is the review mark, latest review first.
 const SCORE_FILES: [&str; 3] = [
     "recheck/findings.json",
@@ -106,7 +105,6 @@ impl ArtQuery {
 }
 
 /// What the scan of a run found, valid while its stamp is unchanged.
-#[derive(Clone)]
 struct Scan {
     stamp: String,
     images: Vec<ArtImage>,
@@ -117,9 +115,15 @@ struct Scan {
 static SCAN_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Remembers a scan, dropping the oldest ones over `cap` so the cache stays bounded.
-fn remember(cache: &mut HashMap<String, Scan>, run_id: &str, mut scan: Scan, cap: usize) {
+fn remember(
+    cache: &mut HashMap<String, Arc<Scan>>,
+    run_id: &str,
+    mut scan: Scan,
+    cap: usize,
+) -> Arc<Scan> {
     scan.sequence = SCAN_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    cache.insert(run_id.to_string(), scan);
+    let scan = Arc::new(scan);
+    cache.insert(run_id.to_string(), Arc::clone(&scan));
     while cache.len() > cap {
         let oldest = cache
             .iter()
@@ -130,10 +134,11 @@ fn remember(cache: &mut HashMap<String, Scan>, run_id: &str, mut scan: Scan, cap
             None => break,
         };
     }
+    scan
 }
 
-fn cache() -> &'static Mutex<HashMap<String, Scan>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Scan>>> = OnceLock::new();
+fn cache() -> &'static Mutex<HashMap<String, Arc<Scan>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Scan>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -141,7 +146,7 @@ fn is_art(run: &NativeRunView) -> bool {
     let id = run.template_id.as_str();
     id.starts_with(ART_PREFIX)
         || id == PIXELART_TEMPLATE
-        || run.request.inputs.get(INPUT_ROUTE).and_then(Value::as_str) == Some(ART_ROUTE)
+        || run.request.inputs.get(INPUT_ROUTE).and_then(Value::as_str) == Some("art")
 }
 
 /// Ticket key the run is tracked under.
@@ -204,7 +209,7 @@ fn scan_dir(run: &NativeRunView) -> Scan {
     }
 }
 
-fn scan(run: &NativeRunView) -> Scan {
+fn scan(run: &NativeRunView) -> Arc<Scan> {
     let stamp = format!(
         "{}|{}",
         run.status.as_str(),
@@ -221,15 +226,10 @@ fn scan(run: &NativeRunView) -> Scan {
     }
     let mut fresh = scan_dir(run);
     fresh.stamp = stamp;
-    if terminal {
-        remember(
-            &mut lock(cache()),
-            &run.run_id,
-            fresh.clone(),
-            MAX_ART_SCANS,
-        );
+    if !terminal {
+        return Arc::new(fresh);
     }
-    fresh
+    remember(&mut lock(cache()), &run.run_id, fresh, MAX_ART_SCANS)
 }
 
 fn file_name(path: &str) -> &str {
@@ -257,21 +257,25 @@ fn pick_cover(images: &[ArtImage]) -> Option<&ArtImage> {
     images.iter().min_by_key(|i| rank(i))
 }
 
-fn matches_text(run: &ArtRun, needle: &str) -> bool {
+fn matches_text(
+    run: &NativeRunView,
+    ticket: Option<&str>,
+    images: &[ArtImage],
+    needle: &str,
+) -> bool {
     let needle = needle.to_lowercase();
-    run.ticket
-        .iter()
-        .chain([&run.run_id, &run.template_id])
+    ticket
+        .into_iter()
+        .chain([run.run_id.as_str(), run.template_id.as_str()])
         .any(|s| s.to_lowercase().contains(&needle))
-        || run
-            .images
+        || images
             .iter()
             .any(|i| i.path.to_lowercase().contains(&needle))
 }
 
-fn matches_issue(run: &ArtRun, issue: &str) -> bool {
+fn matches_issue(ticket: Option<&str>, issue: &str) -> bool {
     let issue = issue.to_lowercase();
-    run.ticket.as_deref().is_some_and(|t| {
+    ticket.is_some_and(|t| {
         let t = t.to_lowercase();
         t == issue || t.ends_with(&format!("-{issue}")) || t.ends_with(&format!("#{issue}"))
     })
@@ -310,36 +314,40 @@ pub fn gallery(runs: &[NativeRunView], query: &ArtQuery) -> (Vec<ArtRun>, Option
         {
             continue;
         }
-        let found = scan(run);
-        let Some(cover) = pick_cover(&found.images).cloned() else {
-            continue;
-        };
-        let item = ArtRun {
-            run_id: run.run_id.clone(),
-            template_id: run.template_id.clone(),
-            status: run.status.as_str(),
-            ticket: ticket_of(run),
-            started_at: run.started_at.clone(),
-            ended_at: run.ended_at.clone(),
-            score: found.score,
-            cover,
-            images: found.images,
-        };
+        let ticket = ticket_of(run);
         if query
             .issue
             .as_deref()
-            .is_some_and(|i| !matches_issue(&item, i))
+            .is_some_and(|i| !matches_issue(ticket.as_deref(), i))
         {
             continue;
         }
-        if query.q.as_deref().is_some_and(|q| !matches_text(&item, q)) {
+        let found = scan(run);
+        let Some(cover) = pick_cover(&found.images) else {
+            continue;
+        };
+        if query
+            .q
+            .as_deref()
+            .is_some_and(|q| !matches_text(run, ticket.as_deref(), &found.images, q))
+        {
             continue;
         }
         if out.len() == query.limit {
             more = true;
             break;
         }
-        out.push(item);
+        out.push(ArtRun {
+            run_id: run.run_id.clone(),
+            template_id: run.template_id.clone(),
+            status: run.status.as_str(),
+            ticket,
+            started_at: run.started_at.clone(),
+            ended_at: run.ended_at.clone(),
+            score: found.score,
+            cover: cover.clone(),
+            images: found.images.clone(),
+        });
     }
     let next = if more {
         out.last()

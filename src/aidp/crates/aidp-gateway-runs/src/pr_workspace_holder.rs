@@ -2,7 +2,7 @@
 
 use crate::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
 use crate::models::constants::pr_workspace_holder::{
-    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET, PULL_URL_SEGMENT,
+    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET,
 };
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use aidp_util::pr_reference::pr_reference;
@@ -32,7 +32,7 @@ fn pr_number_from_value(value: &Value) -> Option<u64> {
 
 fn pr_number_from_text(text: &str) -> Option<u64> {
     let trimmed = text.trim().trim_end_matches('/');
-    match trimmed.rsplit_once(PULL_URL_SEGMENT) {
+    match trimmed.rsplit_once("/pull/") {
         Some((_, tail)) if !tail.bytes().all(|byte| byte.is_ascii_digit()) => None,
         _ => pr_reference(trimmed)
             .map(|(_, number)| number)

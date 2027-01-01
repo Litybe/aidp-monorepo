@@ -25,29 +25,18 @@ impl SessionManager {
         }
     }
 
-    pub(super) fn save_unless_unchanged(
-        &self,
-        rec: &SessionRecord,
-        before: Option<String>,
-    ) -> bool {
-        let changed = before.is_none() || serde_json::to_string(rec).ok() != before;
-        if changed {
-            self.save(rec);
-        }
-        changed
-    }
-
     /// Mutate a record, then persist it unless the closure left it unchanged, serialized per session id.
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut SessionRecord) -> R) -> Option<R> {
         self.with_id_lock(id, || {
             let orig = lock(&self.index).get(id).cloned();
-            let mut rec = match &orig {
-                Some(orig) => SessionRecord::clone(orig),
-                None => crate::session_db::get(&self.database, id)?,
+            let stored = match &orig {
+                Some(orig) => Arc::clone(orig),
+                None => Arc::new(crate::session_db::get(&self.database, id)?),
             };
-            let before = serde_json::to_string(&rec).ok();
+            let mut rec = SessionRecord::clone(&stored);
             let result = f(&mut rec);
-            if self.save_unless_unchanged(&rec, before) {
+            if rec != *stored {
+                self.save(&rec);
                 if let Some(orig) = &orig {
                     self.store_cached(id, rec, orig);
                 }

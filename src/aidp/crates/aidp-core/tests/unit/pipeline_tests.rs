@@ -201,3 +201,15 @@ fn an_unparsable_pipeline_left_out_of_discovery_is_warned() {
 
     assert!(logs.contains("broken.yaml"), "{logs}");
 }
+
+#[test]
+fn an_unreadable_pipeline_is_a_typed_read_error() {
+    let error = load(Path::new("/nonexistent/pipeline.yaml")).unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<PipelineError>(),
+        Some(PipelineError::Read { .. })
+    ));
+    assert!(error
+        .chain()
+        .any(|cause| cause.downcast_ref::<std::io::Error>().is_some()));
+}

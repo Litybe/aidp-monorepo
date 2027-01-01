@@ -6,8 +6,6 @@ use aidp_core::models::enums::model_tier::ModelTier;
 pub const SEGMENT_PROVIDERS: &str = super::http_api::PROVIDERS_SEGMENT;
 /// Last segment of the routing preview route.
 pub const SEGMENT_ROUTE_PREVIEW: &str = "route-preview";
-/// Last segment of the cooldown route.
-pub const SEGMENT_COOLDOWN: &str = "cooldown";
 /// Last segment of the voice setup route.
 pub const SEGMENT_VOICE_SETUP: &str = "voice-setup";
 /// Value of the `section` field of the `settings.changed` event.
@@ -27,10 +25,6 @@ pub const SECRET_NAME_WORDS: [&str; 1] = ["PAT"];
 /// Role of a preview that names none.
 pub const DEFAULT_PREVIEW_ROLE: &str =
     aidp_core::models::enums::agent_role::AgentRole::Executor.as_str();
-/// Wire code of a secret value sent from a non-loopback peer.
-pub const CODE_SECRET_FROM_REMOTE: &str = "secret_from_remote";
-/// Wire code of an execution field changed from a non-loopback peer.
-pub const CODE_EXECUTION_FROM_REMOTE: &str = "execution_from_remote";
 /// What a masked value or argument shows in a view sent to a non-loopback peer.
 pub const MASK: &str = "…";
 pub const MESSAGE_BLANK: &str = "must not be blank";

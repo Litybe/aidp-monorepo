@@ -15,6 +15,7 @@ use std::path::Path;
 
 const ASSET_EXT: &str = ".asset";
 const SCRIPT_FILE_ID: &str = "11500000";
+const SCRIPT_EXT: &str = "cs";
 const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 const MIN_ROWS_FOR_OUTLIER: usize = 4;
 const OUTLIER_FACTOR: f64 = 3.0;
@@ -138,9 +139,8 @@ fn load_asset(root: &Path, index: &ProjectIndex, at: usize) -> Option<Loaded> {
         .cloned()
         .unwrap_or_else(|| file_stem_string(Path::new(&asset.path)));
     let broken = index
-        .broken
+        .broken_of(at)
         .iter()
-        .filter(|(from, _)| *from == at)
         .map(|(_, guid)| format!("broken_ref:{guid}"))
         .collect();
     Some(Loaded {
@@ -249,10 +249,38 @@ fn columns_of(group: &[Loaded]) -> Vec<ScriptableColumn> {
         .collect()
 }
 
-fn groups(root: &Path, index: &ProjectIndex) -> Vec<ScriptableTable> {
+/// False when `assets[at]` points to C# scripts, none of them among the queried `scripts`.
+/// Always true without a queried script: a package script is not in the index.
+pub(super) fn may_hold(index: &ProjectIndex, at: usize, scripts: &[usize]) -> bool {
+    let references = &index.references[at];
+    scripts.is_empty()
+        || scripts.iter().any(|s| references.contains(s))
+        || references
+            .iter()
+            .all(|&i| index.assets[i].extension() != SCRIPT_EXT)
+}
+
+/// The project scripts `query` names, by GUID or case-insensitive file stem.
+pub(super) fn scripts_named(index: &ProjectIndex, query: &str) -> Vec<usize> {
+    (0..index.assets.len())
+        .filter(|&i| {
+            let a = &index.assets[i];
+            a.extension() == SCRIPT_EXT
+                && (a.guid == query
+                    || file_stem_string(Path::new(&a.path)).eq_ignore_ascii_case(query))
+        })
+        .collect()
+}
+
+fn groups(
+    root: &Path,
+    index: &ProjectIndex,
+    wanted: impl Fn(usize) -> bool + Sync,
+) -> Vec<ScriptableTable> {
     let mut by_script: BTreeMap<String, Vec<Loaded>> = BTreeMap::new();
     let all: Vec<Loaded> = (0..index.assets.len())
         .into_par_iter()
+        .filter(|&at| wanted(at))
         .filter_map(|at| load_asset(root, index, at))
         .collect();
     for loaded in all {
@@ -303,7 +331,7 @@ pub fn list_scriptable_types_with_index(
     root: &Path,
     index: &ProjectIndex,
 ) -> Vec<ScriptableTypeSummary> {
-    groups(root, index)
+    groups(root, index, |_| true)
         .into_iter()
         .map(|g| ScriptableTypeSummary {
             count: g.rows.len(),
@@ -328,7 +356,8 @@ pub fn inspect_scriptable_table_with_index(
     index: &ProjectIndex,
     script_query: &str,
 ) -> Result<ScriptableTable, UnityError> {
-    groups(root, index)
+    let scripts = scripts_named(index, script_query);
+    groups(root, index, |at| may_hold(index, at, &scripts))
         .into_iter()
         .find(|g| g.script_guid == script_query || g.script_name.eq_ignore_ascii_case(script_query))
         .ok_or_else(|| invalid("script", script_query))

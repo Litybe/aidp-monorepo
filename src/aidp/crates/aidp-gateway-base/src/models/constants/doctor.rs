@@ -66,8 +66,6 @@ pub const HARNESS_REPOS: [&str; 4] = [
 pub const CLONE_REMOTE: &str = aidp_core::models::constants::git::ORIGIN_REMOTE;
 /// Host of the remote URLs a clone may have.
 pub const GITHUB_HOST: &str = aidp_integrations::models::constants::github_asset::GITHUB_HOST;
-/// Parameter of `open_harness_pr` naming the `owner/name` repository.
-pub const PARAM_HARNESS_REPO: &str = "repo";
 /// Prefix of the branch a harness patch is pushed to.
 pub const HARNESS_BRANCH_PREFIX: &str = "doctor/";
 /// Branch the harness pull request is cut from and aimed at.
@@ -83,8 +81,6 @@ pub const HARNESS_AUTHOR: [&str; 4] = [
 ];
 /// Branch prefix the doctor never reads from, builds on or pushes to.
 pub const FORBIDDEN_BRANCH_PREFIX: &str = "gamedev/";
-/// Parameter of `create_bug_ticket` carrying a one-line summary.
-pub const PARAM_SUMMARY: &str = "summary";
 /// Window over which the per-ticket investigation cap counts.
 pub const ATTEMPT_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 /// Delay before the first pass, so the daemon finishes starting first.
@@ -97,12 +93,6 @@ pub const INCIDENT_SEPARATOR: &str = "/";
 pub const RUN_CAUSE_PREFIX: &str = "run:";
 /// Parameter of `retry_step` naming the step.
 pub const PARAM_STEP: &str = "step";
-/// Parameter of `update_pr_branch` naming the PR number.
-pub const PARAM_PR: &str = "pr";
-/// Parameter of `update_pr_branch` naming the `owner/name` repository.
-pub const PARAM_REPO: &str = "repo";
-/// Parameter of `release_unity_lock` naming the resource.
-pub const PARAM_RESOURCE: &str = "resource";
 /// Parameters that would turn a branch update into a rebase; refused.
 pub const REBASE_PARAMS: [&str; 2] = ["rebase", "force"];
 /// Label state that puts a ticket back into the test lane.
@@ -114,18 +104,12 @@ pub const STATE_READY: &str = aidp_tickets::models::enums::state_label::StateLab
 pub const GH_UPDATE_BRANCH: [&str; 2] = ["pr", "update-branch"];
 /// `gh` flag naming the repository.
 pub const GH_REPO_FLAG: &str = aidp_integrations::models::constants::gh_args::REPO_FLAG;
-/// Input of an investigation naming the incident id.
-pub const INPUT_INCIDENT: &str = "incident";
-/// Input of an investigation naming the evidence bundle directory.
-pub const INPUT_BUNDLE: &str = "bundle";
 /// Input of an investigation naming the vault run folder.
 pub const INPUT_FEATURE: &str = aidp_core::run::layout::INPUT_FEATURE;
 /// Key of the effect id that holds a flow step's pipeline run: `<step>:<iteration>:start_pipeline`.
 pub const START_PIPELINE_SUFFIX: &str = "start_pipeline";
 /// Step id of the test flows that stops on the cap of bugs.
 pub const BUG_CAPPED_STEP: &str = "bug_capped_stop";
-/// Separator between the iteration and the flow start time in the id of a cap incident, so a new cap of the same parent is a new incident.
-pub const CAP_INCIDENT_SEPARATOR: &str = ".";
 /// Prefix of the branch a feature ticket works on.
 pub const PARENT_BRANCH_PREFIX: &str =
     aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX;
@@ -157,10 +141,6 @@ pub const TEST_INFRA_FILE: &str = "test-infra.json";
 pub const PR_LAG_FILE: &str = "pr-lag.json";
 /// Evidence file: errors shared by several tickets over the last 24 hours.
 pub const SHARED_PATTERNS_FILE: &str = "shared-patterns.json";
-/// Parameter of `restore_test_infra` listing the files to put back.
-pub const PARAM_FILES: &str = "files";
-/// Parameter of `open_harness_pr` and `create_bug_ticket` naming the shared pattern.
-pub const PARAM_PATTERN: &str = "pattern";
 /// Parameter of a `real_defect` diagnosis naming the defect.
 pub const PARAM_DEFECT: &str = "defect";
 /// Parameter of a `real_defect` diagnosis naming the file the defect is in.
@@ -182,12 +162,8 @@ pub const UNKNOWN_FIELD: &str = "inconnu";
 pub const UNITY_WAIT_MULTIPLIER: u32 = 3;
 /// Fragments of a step id or action name that make a step a report or verdict step.
 pub const VERDICT_STEP_FRAGMENTS: [&str; 2] = ["report", "verdict"];
-/// Parameter of `mark_step_passed` telling the recheck of the evidence is clean.
-pub const PARAM_RECHECK: &str = "recheck";
 /// Value of `params.recheck` for a clean recheck.
 pub const RECHECK_CLEAN: &str = "clean";
-/// Parameter of `retry_from_stage` naming the stage.
-pub const PARAM_STAGE: &str = "stage";
 /// Note a `nudge_budget` detail carries when it lifted the ceiling of the ticket.
 pub const BUDGET_RAISED_NOTE: &str = "ceiling raised";
 /// Extension of a Unity metadata file.

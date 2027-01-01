@@ -166,6 +166,7 @@ impl HolderWatch {
                     pr_workspace_holder::release(&vault.root, &segment, number, &holder);
                 }
             })
+            .map_err(|error| tracing::warn!(%error, "workspace holder watch not started"))
             .ok();
         HolderWatch { finished, handle }
     }
@@ -322,8 +323,12 @@ pub struct NativeRunManager {
 impl NativeRunManager {
     /// The write counter of the run's row; changes with every save of the run, `None` when unknown.
     pub fn revision(&self, run_id: &str) -> Option<i64> {
-        let database = self.deps.database().ok()?;
-        aidp_core::run::revision(&database, run_id).ok().flatten()
+        self.deps
+            .database()
+            .and_then(|database| aidp_core::run::revision(&database, run_id))
+            .map_err(|error| tracing::warn!(run = run_id, "run revision not read: {error:#}"))
+            .ok()
+            .flatten()
     }
 }
 
@@ -391,10 +396,9 @@ impl NativeRunManager {
             if client_request_id.trim().is_empty() {
                 anyhow::bail!(crate::models::constants::flow_execution::EMPTY_CLIENT_REQUEST_ID);
             }
-            if let Some(existing) = self
-                .list()
-                .into_iter()
-                .find(|view| view.request.client_request_id.as_deref() == Some(client_request_id))
+            let database = self.deps.database()?;
+            if let Some(existing) = run::find_by_client_request_id(&database, client_request_id)?
+                .and_then(|record| self.live_or_stored(&record))
             {
                 if serde_json::to_value(&existing.request)? == serde_json::to_value(&request)? {
                     return Ok(existing.run_id);
@@ -477,7 +481,7 @@ impl NativeRunManager {
     }
 
     fn register(&self, store: Arc<RunStore>) -> anyhow::Result<Arc<LiveRun>> {
-        let pipe = Arc::new(pipeline::load(&store.state().pipeline_path)?);
+        let pipe = Arc::new(pipeline::load(&store.pipeline_path())?);
         let live = Arc::new(LiveRun {
             store,
             pipe,
@@ -495,8 +499,8 @@ impl NativeRunManager {
         let database = self.deps.database()?;
         let store = RunStore::open(&database, run_id).map_err(|error| {
             match error.downcast_ref::<DomainError>() {
-                Some(DomainError::Conflict(_)) => error,
-                _ => not_found(format!("no run `{run_id}`")),
+                Some(DomainError::NotFound(_)) => not_found(format!("no run `{run_id}`")),
+                _ => error,
             }
         })?;
         self.register(Arc::new(store))
@@ -621,38 +625,62 @@ impl NativeRunManager {
 
     /// The run as the API shows it: the live copy when the daemon runs it, else the stored view.
     pub fn get(&self, run_id: &str) -> Option<NativeRunView> {
+        self.try_get(run_id)
+            .map_err(|error| tracing::warn!(run = run_id, "run not read: {error:#}"))
+            .ok()
+            .flatten()
+    }
+
+    /// [`Self::get`] telling an absent run (`None`) from one that cannot be read.
+    pub fn try_get(&self, run_id: &str) -> anyhow::Result<Option<NativeRunView>> {
         if let Some(found) = lock(&self.live).get(run_id) {
-            return Some(found.store.view());
+            return Ok(Some(found.store.view()));
         }
-        let database = self.deps.database().ok()?;
-        let record = run::find_summary(&database, run_id).ok()??;
-        stored_view(record.native.as_deref())
+        let database = self.deps.database()?;
+        let Some(text) = run::find_summary(&database, run_id)?.and_then(|record| record.native)
+        else {
+            return Ok(None);
+        };
+        let view = serde_json::from_str(&text).map_err(|error| {
+            DomainError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("daemon view of run `{run_id}` unreadable: {error}"),
+            ))
+        })?;
+        Ok(Some(view))
     }
 
     /// Every known run, newest first.
     pub fn list(&self) -> Vec<NativeRunView> {
-        let Ok(database) = self.deps.database() else {
-            return Vec::new();
-        };
+        self.try_list()
+            .map_err(|error| tracing::warn!("runs not listed: {error:#}"))
+            .unwrap_or_default()
+    }
+
+    /// [`Self::list`] answering the database failure instead of an empty list.
+    pub fn try_list(&self) -> anyhow::Result<Vec<NativeRunView>> {
         let filter = RunFilter {
             with_native: true,
             ..RunFilter::default()
         };
-        run::list_summaries(&database, &filter)
-            .unwrap_or_default()
+        let database = self.deps.database()?;
+        Ok(run::list_summaries(&database, &filter)?
             .iter()
             .filter_map(|record| self.live_or_stored(record))
-            .collect()
+            .collect())
     }
 
     /// The live and non-final runs, newest first, and the runs found final for the first time.
     /// One indexed query: nothing is opened for a run reported before.
     pub fn list_unsettled(&self) -> UnsettledRuns {
         let mut found = UnsettledRuns::default();
-        let Ok(database) = self.deps.database() else {
-            return found;
-        };
-        for record in run::list_unsettled(&database).unwrap_or_default() {
+        let records = self
+            .deps
+            .database()
+            .and_then(|database| run::list_unsettled(&database))
+            .map_err(|error| tracing::warn!("unsettled runs not listed: {error:#}"))
+            .unwrap_or_default();
+        for record in records {
             let Some(view) = self.live_or_stored(&record) else {
                 continue;
             };
@@ -915,15 +943,29 @@ impl NativeRunManager {
 
     /// The pending agent jobs of an external run, oldest first.
     pub fn agent_jobs(&self, run_id: &str) -> Vec<AgentJobSummary> {
-        let Ok(live) = self.live_or_load(run_id) else {
+        let Some(live) = self.run_with_agent_jobs(run_id) else {
             return Vec::new();
         };
-        if !live.uses_external_agents() {
-            return Vec::new();
-        }
         live.open_board()
             .and_then(|board| board.summaries(crate::time::now_ms()))
+            .map_err(|error| tracing::warn!(run = run_id, "agent jobs not read: {error:#}"))
             .unwrap_or_default()
+    }
+
+    /// The external run `run_id`; a failure other than "no such run" or "purged" is logged.
+    fn run_with_agent_jobs(&self, run_id: &str) -> Option<Arc<LiveRun>> {
+        self.live_or_load(run_id)
+            .map_err(|error| {
+                let expected = matches!(
+                    error.downcast_ref::<DomainError>(),
+                    Some(DomainError::NotFound(_) | DomainError::Conflict(_))
+                );
+                if !expected {
+                    tracing::warn!(run = run_id, "agent jobs not read: {error:#}");
+                }
+            })
+            .ok()
+            .filter(|live| live.uses_external_agents())
     }
 
     /// Gives the job to a host for a lease.
@@ -973,11 +1015,12 @@ impl NativeRunManager {
 
     /// True while a host holds a lease on an agent job of the run.
     pub fn has_claimed_agent_job(&self, run_id: &str) -> bool {
-        self.live_or_load(run_id)
-            .ok()
-            .filter(|live| live.uses_external_agents())
-            .and_then(|live| live.open_board().map(|board| board.has_claimed()).ok())
-            .unwrap_or(false)
+        self.run_with_agent_jobs(run_id).is_some_and(|live| {
+            live.open_board()
+                .map(|board| board.has_claimed())
+                .map_err(|error| tracing::warn!(run = run_id, "agent jobs not read: {error:#}"))
+                .unwrap_or(false)
+        })
     }
 
     /// True when a host, not the gateway, launches the agent sessions of the run.

@@ -6,8 +6,8 @@ use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use serde::Serialize;
 
 use crate::models::constants::antigravity_launch::{
-    ADD_DIR_FLAG, CONVERSATION_FLAG, DISABLE_SLASH_COMMANDS_FLAG, INPUT_FORMAT_FLAG, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG, USER_EVENT,
+    CONVERSATION_FLAG, DISABLE_SLASH_COMMANDS_FLAG, INPUT_FORMAT_FLAG, MODEL_FLAG,
+    PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG, USER_EVENT,
 };
 
 /// The `agy` argv of `spec`: the entry's fixed arguments, then the flags of the launch, always
@@ -21,7 +21,7 @@ pub fn antigravity_args(
     args.extend([
         INPUT_FORMAT_FLAG.to_string(),
         STREAM_JSON.to_string(),
-        OUTPUT_FORMAT_FLAG.to_string(),
+        "--output-format".to_string(),
         STREAM_JSON.to_string(),
         DISABLE_SLASH_COMMANDS_FLAG.to_string(),
         SKIP_PERMISSIONS_FLAG.to_string(),
@@ -34,7 +34,7 @@ pub fn antigravity_args(
     }
     for directory in &spec.add_dirs {
         args.extend([
-            ADD_DIR_FLAG.to_string(),
+            "--add-dir".to_string(),
             directory.to_string_lossy().to_string(),
         ]);
     }

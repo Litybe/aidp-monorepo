@@ -707,7 +707,7 @@ fn scenario_9_cleanup() {
     let database = aidp_state::StateDb::open_in(&state_dir).expect("open the state database");
     for purged_id in ["s-a", "s-b", "s-c"] {
         assert!(
-            !aidp_gateway::session_db::exists(&database, purged_id),
+            !aidp_gateway::session_db::exists(&database, purged_id).unwrap(),
             "{purged_id} should be deleted from the database"
         );
         assert!(
@@ -716,7 +716,7 @@ fn scenario_9_cleanup() {
         );
     }
     assert!(
-        aidp_gateway::session_db::exists(&database, "s-done"),
+        aidp_gateway::session_db::exists(&database, "s-done").unwrap(),
         "s-done should still exist"
     );
 
@@ -736,6 +736,18 @@ fn scenario_10_start_session_unknown_project_is_not_found() {
     assert_eq!(resp.status(), 404);
     let body: Value = resp.into_json().expect("invalid JSON response");
     assert!(body.get("error").is_some(), "body must carry an error key");
+
+    handle.stop();
+}
+
+#[test]
+fn an_upload_for_an_unknown_session_is_a_bad_request() {
+    let (_, handle, port) = boot_server();
+
+    let resp = ureq::post(&format!("{}/files", session_url(port, UNKNOWN_SESSION_ID)))
+        .send_json(json!({ "filename": "a.txt", "dataBase64": "YQ==" }))
+        .unwrap_or_else(|e| e.into_response().unwrap());
+    assert_eq!(resp.status(), 400);
 
     handle.stop();
 }

@@ -1,32 +1,34 @@
 //! The `flowSummary` field of the ticket routes: the most recent active flow of a ticket.
 
 use crate::flows::pipeline_inputs::ticket_key;
+use crate::flows::store::IndexEntry;
 use crate::flows::FlowEngine;
-use serde_json::{json, Value};
+use crate::models::flow_summary::FlowSummary;
+use crate::models::ticket_view::TicketView;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The summary of a flow state: `{ flowKey, status, phase, stepId, iteration, startedAt, stepReason }`.
-pub fn summarize(state: &aidp_flows::FlowState) -> Value {
+/// The summary of a flow state.
+pub fn summarize(state: &aidp_flows::FlowState) -> FlowSummary {
     let step = state
         .current
         .as_ref()
         .and_then(|current| state.steps.get(current));
-    json!({
-        "flowKey": state.key,
-        "status": state.status.as_wire(),
-        "phase": step.and_then(|s| s.phase.clone()),
-        "stepId": state.current,
-        "iteration": step.map_or(0, |s| s.iteration),
-        "startedAt": state.started_at,
-        "stepReason": step.and_then(|s| s.reason.clone()),
-    })
+    FlowSummary {
+        flow_key: state.key.clone(),
+        status: state.status,
+        phase: step.and_then(|s| s.phase.clone()),
+        step_id: state.current.clone(),
+        iteration: step.map_or(0, |s| s.iteration),
+        started_at: state.started_at.clone(),
+        step_reason: step.and_then(|s| s.reason.clone()),
+    }
 }
 
-/// The newest non-terminal flow of each ticket key.
-fn active_by_ticket(engine: &FlowEngine) -> HashMap<String, Value> {
+/// The newest non-terminal flow of each ticket key among `entries`, given newest first.
+fn active_by_ticket(engine: &FlowEngine, entries: Vec<IndexEntry>) -> HashMap<String, FlowSummary> {
     let mut found = HashMap::new();
-    for entry in engine.list_active() {
+    for entry in entries {
         if entry.status.is_terminal() {
             continue;
         }
@@ -40,30 +42,26 @@ fn active_by_ticket(engine: &FlowEngine) -> HashMap<String, Value> {
     found
 }
 
-/// Sets `flowSummary` on every ticket object of a list; `null` when it has no active flow.
-pub fn attach_list(engine: Option<&Arc<FlowEngine>>, tickets: &mut Value) {
-    let found = engine.map(|e| active_by_ticket(e)).unwrap_or_default();
-    for ticket in tickets.as_array_mut().into_iter().flatten() {
-        set(ticket, &found);
+/// Sets `flowSummary` on every ticket view of a list; `null` when it has no active flow.
+pub fn attach_list(engine: Option<&Arc<FlowEngine>>, views: &mut [TicketView<'_>]) {
+    let found = engine
+        .map(|e| active_by_ticket(e, e.list_active()))
+        .unwrap_or_default();
+    for view in views {
+        set(view, &found);
     }
 }
 
-/// Sets `flowSummary` on one ticket object.
-pub fn attach_one(engine: Option<&Arc<FlowEngine>>, ticket: &mut Value) {
-    let found = engine.map(|e| active_by_ticket(e)).unwrap_or_default();
-    set(ticket, &found);
+/// Sets `flowSummary` on one ticket view.
+pub fn attach_one(engine: Option<&Arc<FlowEngine>>, view: &mut TicketView<'_>) {
+    let found = engine
+        .map(|e| active_by_ticket(e, e.list_active_naming(&view.ticket.key)))
+        .unwrap_or_default();
+    set(view, &found);
 }
 
-fn set(ticket: &mut Value, found: &HashMap<String, Value>) {
-    let summary = ticket
-        .get("key")
-        .and_then(Value::as_str)
-        .and_then(|key| found.get(key))
-        .cloned()
-        .unwrap_or(Value::Null);
-    if let Some(object) = ticket.as_object_mut() {
-        object.insert("flowSummary".to_string(), summary);
-    }
+fn set(view: &mut TicketView<'_>, found: &HashMap<String, FlowSummary>) {
+    view.flow_summary = Some(found.get(&view.ticket.key).cloned());
 }
 
 #[cfg(test)]

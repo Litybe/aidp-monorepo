@@ -1,19 +1,10 @@
 //! Per-stage usage and run-level cost rollup.
 
 use super::{RunState, StageState};
-use crate::cost::PriceTable;
 use crate::models::constants::cost::UNKNOWN_LABEL;
 use crate::models::run_state::{RunCost, RunPorts, StageUsage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-/// The pricing-grid version for a [`PriceTable`], `None` when it failed to load.
-fn table_pricing_version(prices: &PriceTable) -> Option<String> {
-    match prices.load_error() {
-        Some(_) => None,
-        None => Some(prices.pricing_version().to_string()),
-    }
-}
 
 aidp_util::string_enum! {
     /// Where a stage's usage counters came from.
@@ -128,7 +119,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
                     model: Some(model_key.clone()),
                     model_pinned: Some(model_key.clone()),
                     agent_type: a.agent_type.clone(),
-                    pricing_version: table_pricing_version(ports.prices),
+                    pricing_version: ports.prices.loaded_version().map(str::to_string),
                     cost_usd: Some(0.0),
                     ..Default::default()
                 });
@@ -138,7 +129,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
 
         u.model_pinned = u.model.clone();
         u.cost_usd = Some(stage_cost);
-        u.pricing_version = table_pricing_version(ports.prices);
+        u.pricing_version = ports.prices.loaded_version().map(str::to_string);
 
         if let (Some(f), Some(l)) = (&first_ts, &last_ts) {
             if let (Ok(fd), Ok(ld)) = (
@@ -161,7 +152,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
     state.cost = Some(RunCost {
         total_usd: any_cost.then_some(total_usd),
         tokens_billable,
-        pricing_version: table_pricing_version(ports.prices),
+        pricing_version: ports.prices.loaded_version().map(str::to_string),
         captured_at: now,
         by_model,
     });

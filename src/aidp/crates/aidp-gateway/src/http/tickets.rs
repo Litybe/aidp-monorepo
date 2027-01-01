@@ -14,7 +14,6 @@ use crate::models::ticket_terminal_response::TicketTerminalResponse;
 use aidp_gateway_base::models::constants::http_api::QUERY_SERVICE;
 use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use aidp_tickets::models::constants::cli::DEFAULT_CANCEL_REASON;
-use aidp_tickets::models::constants::cli::DETAIL_PURGED_FIELD;
 use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::models::local_ticket::LocalTicket;
@@ -27,7 +26,15 @@ const DEFAULT_TICKETS_LIMIT: usize = 200;
 pub(super) const QUERY_SOURCE: &str = "source";
 pub(super) const SERVICE_REQUIRED_MESSAGE: &str = "service is required";
 pub(super) const MANUAL_START_REASON: &str = "manual-start";
-pub(super) const MODE_PAUSED: &str = "paused";
+
+/// An unknown ticket stays a 409 here: the studio reads 404 as a missing route.
+fn ticket_refusal(error: &anyhow::Error) -> Reply {
+    let mut refused = ApiError::typed_or(error, ApiStatus::Conflict);
+    if refused.status == ApiStatus::NotFound {
+        refused.status = ApiStatus::Conflict;
+    }
+    api_err(refused)
+}
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -121,14 +128,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             };
             order_to_test_lane(&mut tickets);
             tickets.truncate(qn(QUERY_LIMIT, DEFAULT_TICKETS_LIMIT));
-            let views: Vec<Value> = tickets
+            let mut views: Vec<_> = tickets
                 .iter()
                 .map(crate::ticket_sync::ticket_view)
                 .collect();
-            let mut views = json!(views);
             crate::ticket_links::attach_list(&store, &tickets, &mut views);
             crate::ticket_flow_summary::attach_list(app.flows.as_ref(), &mut views);
-            Reply::Json(STATUS_OK, views)
+            Reply::Json(STATUS_OK, json!(views))
         }
         (Method::Post, ["tickets", "sync"]) => {
             let store = ticket_store_or_503!(app);
@@ -213,7 +219,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if store.detail_purged(key)? {
                 return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
             }
-            let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
+            let request: TicketFlowRequest = match parse_body_or_default(body) {
+                Ok(request) => request,
+                Err(error) => return Ok(api_err(error)),
+            };
             let reply = crate::flows::start_ticket_flow(engine, ticket, request);
             Reply::Json(reply.status, reply.body)
         }
@@ -229,10 +238,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             match store.get(key) {
                 Ok((stored, ticket_body, _extra)) => {
                     let mut ticket = crate::ticket_sync::ticket_view(&stored);
-                    crate::ticket_links::attach_one(&store, &stored, &mut ticket);
-                    if store.detail_purged(key)? {
-                        ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
-                    }
+                    crate::ticket_links::attach_one(&store, &mut ticket);
+                    ticket.detail_purged = store.detail_purged(key)?;
                     crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
                     Reply::Json(STATUS_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
@@ -278,7 +285,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     Reply::Json(STATUS_OK, v)
                 }
                 Ok(StartOutcome::Refused { status, message }) => err(status, message),
-                Err(e) => err(STATUS_CONFLICT, e),
+                Err(e) => ticket_refusal(&e),
             }
         }
         (Method::Post, ["tickets", key, "adopt"]) => {
@@ -301,7 +308,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
             match cancel_ticket_http(&store, &app.bus, app.flows.as_ref(), key, reason) {
                 Ok(v) => Reply::Json(STATUS_OK, v),
-                Err(e) => err(STATUS_CONFLICT, e),
+                Err(e) => ticket_refusal(&e),
             }
         }
         (Method::Post, ["tickets", key, "route"]) => {
@@ -374,7 +381,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(v)
             }) {
                 Ok(v) => Reply::Json(STATUS_OK, v),
-                Err(e) => err(STATUS_CONFLICT, e),
+                Err(e) => ticket_refusal(&e),
             }
         }
 
@@ -757,7 +764,7 @@ pub(super) fn manual_start_ticket(
         return Ok(StartOutcome::Ok(report));
     }
 
-    if !force && outcome.mode.as_deref() == Some(MODE_PAUSED) {
+    if !force && outcome.mode.as_deref() == Some("paused") {
         return Ok(StartOutcome::Refused {
             status: STATUS_LOCKED,
             message:

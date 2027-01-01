@@ -79,3 +79,20 @@ fn no_vault_flag_leaves_the_vault_to_the_daemon() {
     assert!(!launch.no_vault);
     assert_eq!(launch.vault, None);
 }
+
+/// A daemon that refuses the token makes `run exec` exit as a policy refusal, not as upstream.
+#[test]
+fn run_exec_unauthorized_is_a_policy_refusal() {
+    for status in [401, 403] {
+        let failure = start_failure(
+            GatewayHttpError {
+                status,
+                message: format!("HTTP {status}: refused"),
+                code: String::new(),
+            }
+            .into(),
+        );
+        let typed = failure.downcast_ref::<aidp_core::TypedExit>().unwrap();
+        assert_eq!(typed.status, ExitStatus::PolicyRefusal);
+    }
+}

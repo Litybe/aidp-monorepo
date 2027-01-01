@@ -1,5 +1,6 @@
 //! `open_local_file`: opens a local document with its default application, else shows it in its folder.
 
+use crate::desk_error::DeskError;
 use std::path::Path;
 use tauri_plugin_opener::OpenerExt;
 
@@ -43,22 +44,19 @@ fn open_action(path: &str) -> Result<OpenAction, &'static str> {
 }
 
 #[tauri::command]
-pub fn open_local_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    match open_action(&path).map_err(str::to_string)? {
-        OpenAction::Open => app
-            .opener()
-            .open_path(path, None::<&str>)
-            .map_err(|error| error.to_string()),
+pub fn open_local_file(app: tauri::AppHandle, path: String) -> Result<(), DeskError> {
+    match open_action(&path).map_err(DeskError::Path)? {
+        OpenAction::Open => Ok(app.opener().open_path(path, None::<&str>)?),
         OpenAction::Reveal => reveal_in_explorer(path).map(|_| ()),
     }
 }
 
 /// Selects `path` in the system file manager (its folder for a directory on Linux).
 #[tauri::command]
-pub fn reveal_in_explorer(path: String) -> Result<bool, String> {
+pub fn reveal_in_explorer(path: String) -> Result<bool, DeskError> {
     let target = Path::new(&path);
     if !target.is_absolute() || !target.exists() {
-        return Err("path must be an existing absolute path".to_string());
+        return Err(DeskError::Path("path must be an existing absolute path"));
     }
     let mut command = if cfg!(target_os = "windows") {
         let mut command = std::process::Command::new("explorer");
@@ -74,7 +72,7 @@ pub fn reveal_in_explorer(path: String) -> Result<bool, String> {
         command.arg(target.parent().unwrap_or(target));
         command
     };
-    command.spawn().map_err(|error| error.to_string())?;
+    command.spawn()?;
     Ok(true)
 }
 

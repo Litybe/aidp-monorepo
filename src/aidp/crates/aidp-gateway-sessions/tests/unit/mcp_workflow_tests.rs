@@ -82,3 +82,17 @@ fn a_launch_adds_the_workflow_servers_to_the_defaults() {
         Some(owned([SERVER_NAME, RAG_SERVER_NAME, DECLARED]))
     );
 }
+
+#[test]
+fn a_pipeline_that_exists_but_does_not_load_is_warned_about() {
+    let workspace = TempWorkspace::new("mcp-workflow-broken");
+    let templates = workspace.path().join(TEMPLATES_DIR);
+    std::fs::create_dir_all(&templates).expect("templates");
+    std::fs::write(templates.join("broken-goal.yaml"), "id: [").expect("broken");
+
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(declared_by_pipeline(Some(workspace.path()), None, "broken-goal").is_empty());
+    });
+
+    assert!(logs.contains("WARN"), "{logs}");
+}

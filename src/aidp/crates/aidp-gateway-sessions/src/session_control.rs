@@ -451,12 +451,17 @@ impl SessionManager {
         }
         if let Some(record) = record {
             let key = workspace_key_of(&record);
-            if !crate::session_db::workspace_in_use(&self.database, &key, &record.id) {
-                self.release_session_workspace(&record)?;
+            match crate::session_db::workspace_in_use(&self.database, &key, &record.id) {
+                Ok(false) => self.release_session_workspace(&record)?,
+                Ok(true) => {}
+                Err(error) => {
+                    warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "workspace left in place");
+                }
             }
         }
+        let stored = crate::session_db::delete(&self.database, id)
+            .map_err(|error| format!("cannot delete the session: {error:#}"))?;
         let cached = lock(&self.index).remove(id).is_some();
-        let stored = crate::session_db::delete(&self.database, id).unwrap_or(false);
         if !cached && !stored {
             return Ok(false);
         }
@@ -469,13 +474,22 @@ impl SessionManager {
     /// Drop every `orphaned` session and return the purged ids.
     /// Never call `self.delete()` here: it locks the index and would deadlock.
     pub fn purge_orphaned(&self) -> Vec<String> {
-        let mut ids = crate::session_db::orphaned_ids(&self.database).unwrap_or_default();
+        let mut ids = crate::session_db::orphaned_ids(&self.database).unwrap_or_else(|error| {
+            warn!(target: SESSIONS_LOG_TARGET, "orphaned sessions not purged: {error:#}");
+            Vec::new()
+        });
         {
             let mut idx = lock(&self.index);
-            for id in &ids {
-                idx.remove(id);
-                let _ = crate::session_db::delete(&self.database, id);
-            }
+            ids.retain(|id| match crate::session_db::delete(&self.database, id) {
+                Ok(_) => {
+                    idx.remove(id);
+                    true
+                }
+                Err(error) => {
+                    warn!(target: SESSIONS_LOG_TARGET, session = %id, "session not purged: {error:#}");
+                    false
+                }
+            });
         }
         ids.sort();
         if ids.is_empty() {

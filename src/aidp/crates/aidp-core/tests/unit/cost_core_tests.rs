@@ -47,15 +47,15 @@ fn four_components_and_unknown_tier() {
     assert_eq!(table.tier_key("claude-opus-5-5"), "opus-5-5");
     assert_eq!(table.tier_key("claude-opus-5-6"), "opus-5-6");
     assert_eq!(table.tier_key("claude-fable-5-1"), "fable");
-    assert_eq!(price("fable").output, 50.0);
-    assert_eq!(price("opus-5-5").input, 4.0);
-    let opus56 = price("opus-5-6");
+    assert_eq!(table.price("fable").output, 50.0);
+    assert_eq!(table.price("opus-5-5").input, 4.0);
+    let opus56 = table.price("opus-5-6");
     assert_eq!(opus56.input, 4.0);
     assert_eq!(opus56.output, 20.0);
     assert_eq!(opus56.cache_write_5m, 5.0);
     assert_eq!(opus56.cache_write_1h, 8.0);
     assert_eq!(opus56.cache_read, 0.2);
-    let sonnet56 = price("sonnet-5-6");
+    let sonnet56 = table.price("sonnet-5-6");
     assert_eq!(sonnet56.input, 2.0);
     assert_eq!(sonnet56.output, 10.0);
     assert_eq!(sonnet56.cache_write_5m, 2.5);
@@ -63,7 +63,7 @@ fn four_components_and_unknown_tier() {
     assert_eq!(sonnet56.cache_read, 0.1);
     assert_eq!(table.tier_key("gpt-4"), UNKNOWN_TIER);
 
-    let unknown_price = price("unknown");
+    let unknown_price = table.price("unknown");
     assert_eq!(unknown_price.input, 0.0);
     assert_eq!(unknown_price.output, 0.0);
     assert_eq!(unknown_price.cache_read, 0.0);
@@ -78,7 +78,7 @@ fn four_components_and_unknown_tier() {
         cache_creation_5m_tokens: 0,
         cache_creation_1h_tokens: 0,
     };
-    assert_eq!(cost_usd("unknown", &unknown_usage, None), 0.0);
+    assert_eq!(table.cost_usd("unknown", &unknown_usage, None), 0.0);
 
     // Recompute fx01's volumes by hand against the sonnet tier.
     let fx01 = TokenUsage {
@@ -91,18 +91,18 @@ fn four_components_and_unknown_tier() {
         cache_creation_5m_tokens: 0,
         cache_creation_1h_tokens: 0,
     };
-    let p = price("sonnet");
+    let p = table.price("sonnet");
     let expected =
         (3.0 * p.input + 728.0 * p.output + 60_317.0 * p.cache_write_5m + 19_236.0 * p.cache_read)
             / 1_000_000.0;
-    let got = cost_usd("sonnet", &fx01, None);
+    let got = table.cost_usd("sonnet", &fx01, None);
     assert!(
         (got - expected).abs() < 1e-9,
         "got={got} expected={expected}"
     );
 
     // Batch service tier halves the cost.
-    let batch = cost_usd("sonnet", &fx01, Some("batch"));
+    let batch = table.cost_usd("sonnet", &fx01, Some("batch"));
     assert!((batch - expected * 0.5).abs() < 1e-9);
 }
 

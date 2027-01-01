@@ -15,7 +15,6 @@ pub const TAR_WINDOWS_RELATIVE: &str = "System32\\tar.exe";
 pub const SYSTEM_ROOT_ENV: &str = "SystemRoot";
 pub const TAG_PREFIX: char = 'v';
 pub const CHECK_TTL_SECS: u64 = 3600;
-pub const NO_RELEASE_MESSAGE: &str = "no release was found yet";
 /// What `gh release view` prints when the repo has no release at all.
 pub const GH_NO_RELEASE_STDERR: &str = "release not found";
 pub const CHECK_TIMEOUT_SECS: u64 = 60;

@@ -180,17 +180,24 @@ impl SessionManager {
             from: Some(aidp_util::time::iso_millis(since)),
             ..SessionQuery::default()
         });
-        for record in recent {
-            if !records.iter().any(|known| known.id == record.id) {
-                records.push(record);
-            }
-        }
+        let mut known: std::collections::HashSet<String> =
+            records.iter().map(|record| record.id.clone()).collect();
+        records.extend(
+            recent
+                .into_iter()
+                .filter(|record| known.insert(record.id.clone())),
+        );
         records
     }
 
     /// How many sessions are stored, past ones included.
     pub fn total(&self) -> usize {
         crate::session_db::count(&self.database)
+    }
+
+    /// How many stored sessions are in `status`.
+    pub fn count_status(&self, status: SessionStatus) -> usize {
+        crate::session_db::count_status(&self.database, status)
     }
 
     pub fn running_count(&self) -> usize {
@@ -228,7 +235,12 @@ impl SessionManager {
                 return window.snapshot();
             }
         }
-        if lock(&self.index).contains_key(id) || crate::session_db::exists(&self.database, id) {
+        let stored = || {
+            crate::session_db::exists(&self.database, id)
+                .map_err(|error| tracing::warn!(session_id = id, %error, "session not looked up"))
+                .unwrap_or(false)
+        };
+        if lock(&self.index).contains_key(id) || stored() {
             read_jsonl(&self.events_file(id))
         } else {
             Vec::new()

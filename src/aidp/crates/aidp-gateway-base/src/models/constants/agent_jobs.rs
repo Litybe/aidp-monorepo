@@ -57,6 +57,4 @@ pub const REASON_INTERRUPTED_TWICE: &str = "host session interrupted twice";
 pub const REASON_STALE_JOB: &str = "the job record lost its repair job";
 pub const RETRY_AFTER_UNIT: &str = "s";
 
-pub const ERROR_ALREADY_CLAIMED: &str = "the agent job is already claimed";
-pub const ERROR_NOT_PENDING: &str = "the agent job is not pending";
 pub const ERROR_FOREIGN_JOB: &str = "the agent job belongs to another run";

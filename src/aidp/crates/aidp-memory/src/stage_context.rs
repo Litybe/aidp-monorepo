@@ -98,7 +98,7 @@ impl KnowledgeContextProvider {
             .or_else(|| mirror.as_deref().map(issue_query_text));
         context.route = request
             .route
-            .and_then(|route| Route::parse(route.as_str()).ok())
+            .and_then(Route::of)
             .or_else(|| mirror.as_deref().and_then(ticket_route))
             .or_else(|| role_of(&request.agent_type).and_then(|role| role.route));
         context.stage = Some(

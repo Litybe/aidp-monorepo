@@ -4,6 +4,7 @@
 //! and tests hand in fakes. `Sync` because the sync reads dependencies on several threads.
 
 use crate::models::created_issue::{CreatedIssue, SubIssue};
+use crate::models::enums::port_error::PortError;
 use crate::models::github_issue::{GithubIssue, IssueDependency};
 
 /// Reads issues of a repository (`owner/name`) and edits their labels and comments.
@@ -37,21 +38,21 @@ pub trait GithubPort: Send + Sync {
         _body: &str,
         _labels: &[String],
     ) -> anyhow::Result<CreatedIssue> {
-        anyhow::bail!("this GitHub port cannot create issues")
+        Err(PortError::Unsupported("create issues").into())
     }
 
     /// Attaches the issue whose database id is `sub_issue_id` under issue `parent` as a sub-issue.
     fn add_sub_issue(&self, _repo: &str, _parent: u64, _sub_issue_id: u64) -> anyhow::Result<()> {
-        anyhow::bail!("this GitHub port cannot link sub-issues")
+        Err(PortError::Unsupported("link sub-issues").into())
     }
 
     /// The sub-issues of issue `parent`, open and closed.
     fn sub_issues(&self, _repo: &str, _parent: u64) -> anyhow::Result<Vec<SubIssue>> {
-        anyhow::bail!("this GitHub port cannot list sub-issues")
+        Err(PortError::Unsupported("list sub-issues").into())
     }
 
     /// Closes issue `number` as completed.
     fn close_issue(&self, _repo: &str, _number: u64) -> anyhow::Result<()> {
-        anyhow::bail!("this GitHub port cannot close issues")
+        Err(PortError::Unsupported("close issues").into())
     }
 }

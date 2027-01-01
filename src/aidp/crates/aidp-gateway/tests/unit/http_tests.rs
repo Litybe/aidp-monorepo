@@ -1019,7 +1019,7 @@ mod leak_guards {
     use std::fs;
     use std::net::TcpListener;
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const SENTINEL_TOKEN: &str = "s3cr3t-sentinelle";
     const SENTINEL_SECRET: &str = "SENTINELLE-XYZ";
@@ -1033,6 +1033,8 @@ mod leak_guards {
     const DURATION_FIELD: &str = "duration_ms";
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
     const WEBHOOK_HOST: &str = "example.invalid";
+    const DELIVERY_ERROR_PREFIX: &str = "delivery: ";
+    const EVENTS_POLL_INTERVAL: Duration = Duration::from_millis(50);
     const RUNS_FILE: &str = "automation-runs.jsonl";
     const STEP_ACTION: &str = "action";
     const API_AUTOMATIONS: &str = "/api/automations";
@@ -1182,11 +1184,19 @@ mod leak_guards {
             "runs file leaks the secret"
         );
 
-        let events = ureq::get(&api_url(port, API_EVENTS))
-            .call()
-            .expect("events")
-            .into_string()
-            .expect("events body");
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let events = loop {
+            let body = ureq::get(&api_url(port, API_EVENTS))
+                .call()
+                .expect("events")
+                .into_string()
+                .expect("events body");
+            if body.contains(DELIVERY_ERROR_PREFIX) {
+                break body;
+            }
+            assert!(Instant::now() < deadline, "no delivery error: {body}");
+            std::thread::sleep(EVENTS_POLL_INTERVAL);
+        };
         assert!(
             !events.contains(SENTINEL_SECRET),
             "event bus leaks the secret"
@@ -1514,4 +1524,28 @@ fn the_merged_list_asks_for_every_live_status() {
     assert!(asked.contains(&SessionStatus::Starting));
     assert!(asked.contains(&SessionStatus::Cancelling));
     assert!(asked.iter().all(|status| status.is_live()));
+}
+
+struct CutStream;
+
+impl std::io::Read for CutStream {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::ConnectionReset.into())
+    }
+}
+
+#[test]
+fn a_failed_or_short_body_read_is_not_taken_as_the_body() {
+    assert!(matches!(
+        read_bounded(CutStream, None, 64),
+        Err(BodyError::Read(_))
+    ));
+    assert!(matches!(
+        read_bounded(&b"{}"[..], Some(10), 64),
+        Err(BodyError::Truncated {
+            declared: 10,
+            received: 2
+        })
+    ));
+    assert_eq!(read_bounded(&b"{}"[..], Some(2), 64).unwrap(), b"{}");
 }

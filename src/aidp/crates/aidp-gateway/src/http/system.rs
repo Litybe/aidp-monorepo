@@ -1,7 +1,7 @@
 //! Daemon status, events, inbox, preferences, MCP servers and Hermes jobs.
 
 use super::*;
-use crate::models::constants::dictation::{DICTATION_SEGMENT, NOT_CONFIGURED, SESSION_SEGMENT};
+use crate::models::constants::dictation::{DICTATION_SEGMENT, NOT_CONFIGURED};
 use crate::models::constants::mcp_hub::{
     INVALID_LIST, MCP_HUB_SEGMENT, NO_SKILL_ROOT, UNKNOWN_WORKFLOW, WORKFLOWS_SEGMENT,
 };
@@ -14,7 +14,6 @@ use aidp_util::sync::lock;
 const DEFAULT_EVENTS_LIMIT: usize = 100;
 const DEFAULT_ACTIVITY_LIMIT: usize = 50;
 
-pub(super) const QUERY_SINCE: &str = "since";
 /// `stream` value of an overflow event raised by `GET /api/events`.
 pub(super) const SSE_STREAM_EVENTS: &str = "events";
 /// Most live SSE tokens held at once; minting beyond it is refused with `503`.
@@ -101,7 +100,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(ok())
             },
         ),
-        (Method::Post, [DICTATION_SEGMENT, SESSION_SEGMENT]) => {
+        (Method::Post, [DICTATION_SEGMENT, "session"]) => {
             let Some(home) = aidp_util::paths::home_dir() else {
                 return Ok(err(STATUS_NOT_FOUND, NOT_CONFIGURED));
             };
@@ -138,7 +137,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_UNAVAILABLE, TOO_MANY_REQUESTS_MESSAGE),
         },
         (Method::Get, ["events"]) => {
-            Reply::Stream(Box::new(event_stream(app, qn(QUERY_SINCE, 0) as u64)))
+            Reply::Stream(Box::new(event_stream(app, qn("since", 0) as u64)))
         }
         (Method::Get, ["events", "recent"]) => Reply::Json(
             STATUS_OK,
@@ -226,7 +225,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
 
         (Method::Get, [crate::models::constants::agent_tools::AGENT_TOOLS_SEGMENT]) => {
-            match qs(crate::models::constants::agent_tools::CWD_QUERY) {
+            match qs("cwd") {
                 None => err(
                     STATUS_BAD_REQUEST,
                     crate::models::constants::slash_commands::CWD_REQUIRED,
@@ -350,7 +349,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         },
         (Method::Get, [providers, id, models])
             if *providers == aidp_gateway_base::models::constants::http_api::PROVIDERS_SEGMENT
-                && *models == crate::models::constants::provider_models::SEGMENT_MODELS =>
+                && *models == "models" =>
         {
             match app
                 .sessions

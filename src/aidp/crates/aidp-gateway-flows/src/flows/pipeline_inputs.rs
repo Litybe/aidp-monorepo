@@ -3,8 +3,8 @@
 
 use super::registry::with_as_object;
 use crate::models::constants::flow_inputs::{
-    INPUT_BASE_BRANCH, INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_PUBLISH, INPUT_ROUTE,
-    INPUT_TRACK, PROMPT_SEPARATOR, PUBLISH_BY_HOST, WITH_REPORT_FROM,
+    INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_PUBLISH, INPUT_ROUTE, INPUT_TRACK,
+    PROMPT_SEPARATOR, PUBLISH_BY_HOST, WITH_REPORT_FROM,
 };
 use crate::models::ticket_snapshot::TicketSnapshot;
 use aidp_flows::model::PUBLISH_BLOCK;
@@ -64,7 +64,7 @@ pub fn build(
         .and_then(|github| github.base_branch)
         .filter(|base| !base.trim().is_empty())
     {
-        inputs.insert(INPUT_BASE_BRANCH.to_string(), json!(base));
+        inputs.insert("base_branch".to_string(), json!(base));
     }
     if state.def.blocks.contains_key(PUBLISH_BLOCK) {
         inputs.insert(INPUT_PUBLISH.to_string(), json!(PUBLISH_BY_HOST));

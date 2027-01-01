@@ -139,16 +139,20 @@ pub fn init_logging(verbose: u8, file_layer_dir: Option<&Path>) -> Option<Worker
     } else {
         LevelFilter::WARN
     };
-    let file = file_layer_dir.and_then(|dir| aidp_gateway::observability::file_layer(dir).ok());
-    let (file_layer, guard) = match file {
-        Some((layer, guard)) => (Some(layer), Some(guard)),
-        None => (None, None),
-    };
+    let (file_layer, guard, file_error) =
+        match file_layer_dir.map(aidp_gateway::observability::file_layer) {
+            Some(Ok((layer, guard))) => (Some(layer), Some(guard), None),
+            Some(Err(error)) => (None, None, Some(error)),
+            None => (None, None, None),
+        };
     let _ = tracing_subscriber::registry()
         .with(stderr_layer())
         .with(file_layer)
         .with(environment_filter(verbose, default_level))
         .try_init();
+    if let Some(error) = file_error {
+        tracing::warn!(error = %format!("{error:#}"), "daemon log file not opened");
+    }
     guard
 }
 

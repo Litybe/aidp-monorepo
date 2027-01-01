@@ -1,10 +1,13 @@
 use crate::commands::CommandOutput;
+use aidp_agents::AgentError;
 use aidp_core::exit_status::classify_core;
 use aidp_core::models::enums::HasErrorKind;
 use aidp_core::DomainError;
 use aidp_core::ExitStatus;
 use aidp_integrations::IntegrationError;
 use aidp_memory::MemoryError;
+use aidp_unity::UnityError;
+use aidp_util::carried_error::CarriedError;
 
 /// Classifies an `anyhow::Error` returned from `real_main` into the
 /// [`ExitStatus`] the process should terminate with.
@@ -24,7 +27,16 @@ pub fn classify(e: &anyhow::Error) -> ExitStatus {
         if let Some(err) = cause.downcast_ref::<MemoryError>() {
             return ExitStatus::from_kind(err.kind());
         }
+        if let Some(err) = cause.downcast_ref::<AgentError>() {
+            return ExitStatus::from_kind(err.kind());
+        }
+        if let Some(err) = cause.downcast_ref::<UnityError>() {
+            return ExitStatus::from_kind(err.kind());
+        }
         if let Some(err) = cause.downcast_ref::<IntegrationError>() {
+            return ExitStatus::from_kind(err.kind());
+        }
+        if let Some(err) = cause.downcast_ref::<CarriedError>() {
             return ExitStatus::from_kind(err.kind());
         }
     }

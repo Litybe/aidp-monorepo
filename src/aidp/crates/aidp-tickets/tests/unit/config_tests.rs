@@ -563,3 +563,10 @@ fn a_default_fallback_is_not_cached_once_a_database_is_bound() {
         12
     );
 }
+
+#[test]
+fn an_unreadable_configuration_says_why_as_a_variant() {
+    let error = config_of_text(Path::new("config.yaml"), "dispatcher: [").unwrap_err();
+    assert!(matches!(error, ConfigError::Invalid { .. }));
+    assert!(error.to_string().starts_with("invalid config.yaml: "));
+}

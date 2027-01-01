@@ -1,5 +1,6 @@
 //! Daemon-hosted interactive PTY terminals: survive desk restarts, stream raw bytes over SSE with
 //! a bounded scrollback ring for instant reattach.
+use crate::models::enums::terminal_error::TerminalError;
 use crate::time::now_iso;
 use aidp_util::sync::lock;
 use base64::Engine as _;
@@ -97,21 +98,18 @@ fn clamp_size(cols: u16, rows: u16) -> PtySize {
 
 impl TermStream {
     fn push(&mut self, chunk: &[u8]) {
-        for &byte in chunk {
-            if self.ring.len() == SCROLLBACK_CAP {
-                self.ring.pop_front();
-            }
-            self.ring.push_back(byte);
-        }
+        let kept = &chunk[chunk.len().saturating_sub(SCROLLBACK_CAP)..];
+        let overflow = (self.ring.len() + kept.len()).saturating_sub(SCROLLBACK_CAP);
+        self.ring.drain(..overflow);
+        self.ring.extend(kept);
         let msg = TermChunk::Data(chunk.to_vec());
-        self.subs
-            .retain(|tx| !matches!(tx.try_send(msg.clone()), Err(TrySendError::Disconnected(_))));
+        self.subs.retain(|tx| deliver(tx, msg.clone()));
     }
 
     fn finish(&mut self, exit_code: Option<i32>) {
         self.exit = Some(exit_code);
         for tx in self.subs.drain(..) {
-            let _ = tx.try_send(TermChunk::Exit(exit_code));
+            deliver(&tx, TermChunk::Exit(exit_code));
         }
     }
 
@@ -122,6 +120,18 @@ impl TermStream {
             self.subs.push(tx);
         }
         (replay, self.exit.is_none(), self.exit.flatten(), rx)
+    }
+}
+
+/// False drops the subscriber: a full one lost a chunk, so it must reconnect and replay.
+fn deliver(tx: &SyncSender<TermChunk>, chunk: TermChunk) -> bool {
+    match tx.try_send(chunk) {
+        Ok(()) => true,
+        Err(TrySendError::Full(_)) => {
+            tracing::warn!("slow terminal subscriber closed");
+            false
+        }
+        Err(TrySendError::Disconnected(_)) => false,
     }
 }
 
@@ -242,25 +252,27 @@ impl TerminalManager {
         Some(subscription)
     }
 
-    pub fn write_input(&self, id: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    pub fn write_input(&self, id: &str, bytes: &[u8]) -> Result<(), TerminalError> {
         let e = lock(&self.entries)
             .get(id)
             .cloned()
-            .ok_or("terminal not found")?;
+            .ok_or(TerminalError::NotFound)?;
         let mut w = lock(&e.writer);
-        w.write_all(bytes).map_err(|_| "write failed")?;
-        let _ = w.flush();
-        Ok(())
+        w.write_all(bytes)
+            .and_then(|()| w.flush())
+            .map_err(TerminalError::Write)
     }
 
-    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), &'static str> {
+    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), TerminalError> {
         let e = lock(&self.entries)
             .get(id)
             .cloned()
-            .ok_or("terminal not found")?;
+            .ok_or(TerminalError::NotFound)?;
         let size = clamp_size(cols, rows);
         let PtySize { cols, rows, .. } = size;
-        lock(&e.master).resize(size).map_err(|_| "resize failed")?;
+        lock(&e.master)
+            .resize(size)
+            .map_err(|error| TerminalError::Resize(error.into()))?;
         let mut info = lock(&e.info);
         info.cols = cols;
         info.rows = rows;

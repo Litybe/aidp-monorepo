@@ -21,6 +21,7 @@ pub mod queue_reason;
 pub mod session_kind;
 pub mod session_state;
 pub mod session_status;
+pub mod store_error;
 pub mod workspace_kind;
 pub use agent_executor::AgentExecutor;
 pub use agent_job_kind::AgentJobKind;

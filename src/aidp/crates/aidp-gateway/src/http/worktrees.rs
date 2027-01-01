@@ -6,6 +6,9 @@ use crate::models::worktree_key_request::WorktreeKeyRequest;
 use crate::models::worktree_remove_response::WorktreeRemoveResponse;
 use aidp_tickets::models::enums::TicketError;
 
+/// `git status` processes run at once for one listing.
+const MAX_PARALLEL_STATES: usize = 8;
+
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
         app,
@@ -118,31 +121,59 @@ pub(super) fn list_worktrees(
     }
     let held_keys: Vec<String> = listed.iter().map(|(_, key, _)| key.clone()).collect();
     let statuses = store.statuses_of(&held_keys)?;
-    Ok(std::thread::scope(|scope| {
-        let workers: Vec<_> = listed
-            .into_iter()
-            .map(|(project, key, entry)| {
-                let (runner, statuses) = (runner, &statuses);
-                scope.spawn(move || {
-                    let prunable = statuses.get(&key).is_none_or(|status| status.is_finished());
-                    let (exists, modified) = crate::worktrees::state_of(runner, &entry.path);
-                    WorktreeRow {
-                        key,
-                        project: project.id.clone(),
-                        path: entry.path.display().to_string(),
-                        branch: entry.branch,
-                        exists,
-                        modified,
-                        prunable,
-                    }
+    let listed = listed
+        .into_iter()
+        .map(|found| (found.2.path.clone(), found))
+        .collect();
+    Ok(read_in_batches(
+        listed,
+        MAX_PARALLEL_STATES,
+        |path, (project, key, entry)| {
+            let prunable = statuses.get(&key).is_none_or(|status| status.is_finished());
+            let (exists, modified) = crate::worktrees::state_of(runner, path);
+            WorktreeRow {
+                key,
+                project: project.id.clone(),
+                path: path.display().to_string(),
+                branch: entry.branch,
+                exists,
+                modified,
+                prunable,
+            }
+        },
+    ))
+}
+
+/// `read` on every item, at most `width` threads at a time, in order; one that panics is left out.
+fn read_in_batches<T: Send, R: Send>(
+    items: Vec<(std::path::PathBuf, T)>,
+    width: usize,
+    read: impl Fn(&Path, T) -> R + Sync,
+) -> Vec<R> {
+    let read = &read;
+    let mut found = Vec::with_capacity(items.len());
+    let mut pending = items.into_iter();
+    loop {
+        let batch: Vec<_> = pending.by_ref().take(width).collect();
+        if batch.is_empty() {
+            return found;
+        }
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = batch
+                .into_iter()
+                .map(|(path, item)| {
+                    let at = path.clone();
+                    (at, scope.spawn(move || read(&path, item)))
                 })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .filter_map(|worker| worker.join().ok())
-            .collect()
-    }))
+                .collect();
+            for (path, worker) in workers {
+                match worker.join() {
+                    Ok(row) => found.push(row),
+                    Err(_) => tracing::warn!(path = %path.display(), "worktree state not read"),
+                }
+            }
+        });
+    }
 }
 
 /// `list_worktrees` answered from the stale-while-revalidate cache of the app.
@@ -207,3 +238,7 @@ pub(super) fn remove_ticket_worktree(
 pub(super) fn worktree_key(body: Value) -> Result<String, ApiError> {
     parse_body::<WorktreeKeyRequest>(body).map(|request| request.key)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/http_worktrees_tests.rs"]
+mod tests;

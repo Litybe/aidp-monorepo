@@ -7,7 +7,7 @@ use crate::models::LegacyArchiveIssue;
 use aidp_state::meta::meta_get;
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::{
-    LEGACY_DISPATCHER_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR, META_IMPORT_REPORT,
+    LEGACY_DISPATCHER_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -218,20 +218,13 @@ fn meta_value(database: &StateDb, key: &str) -> anyhow::Result<Option<String>> {
 }
 
 fn ticket_failures(database: &StateDb) -> anyhow::Result<Vec<LegacyArchiveIssue>> {
-    let Some(text) = meta_value(database, META_IMPORT_REPORT)? else {
+    let Some(report) = aidp_tickets::note_sync::stored_report(database)? else {
         return Ok(Vec::new());
     };
-    let report: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    let failures = report["failures"].as_array().cloned().unwrap_or_default();
-    Ok(failures
-        .iter()
-        .map(|failure| {
-            issue(
-                ArchiveCategory::Todo,
-                failure["path"].as_str().unwrap_or_default().to_string(),
-                failure["error"].as_str().unwrap_or_default().to_string(),
-            )
-        })
+    Ok(report
+        .failures
+        .into_iter()
+        .map(|failure| issue(ArchiveCategory::Todo, failure.path, failure.error))
         .collect())
 }
 

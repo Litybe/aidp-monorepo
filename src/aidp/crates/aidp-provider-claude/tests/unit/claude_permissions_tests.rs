@@ -185,7 +185,7 @@ fn permission_pattern_injection_is_rejected_before_launch() {
         ..Default::default()
     };
     assert!(
-        matches!(restricted_claude_args(&spec), Err(AgentError::Config(message)) if message == aidp_agents::models::constants::launch_policy::INVALID_DENY_RULE)
+        matches!(restricted_claude_args(&spec), Err(AgentError::InvalidReply(message)) if message == aidp_agents::models::constants::launch_policy::INVALID_DENY_RULE)
     );
 }
 

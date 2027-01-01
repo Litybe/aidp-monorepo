@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::lenient::read;
 use crate::models::constants::hermes_usage::{
-    ANTHROPIC_PROVIDER, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, JSON_FLAG, PAST_ONE_PERCENT,
+    ANTHROPIC_PROVIDER, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, PAST_ONE_PERCENT,
     SAME_WINDOW_TOLERANCE_SECS, SESSION_WINDOW_LABEL, SESSION_WINDOW_SECS, TIMEOUT_MESSAGE,
     USAGE_SUBCOMMAND, WEEK_WINDOW_LABEL, WEEK_WINDOW_SECS,
 };
@@ -153,7 +153,7 @@ pub fn read_usage(
     if let Some(provider) = provider {
         args.extend([PROVIDER_FLAG, provider]);
     }
-    args.push(JSON_FLAG);
+    args.push("--json");
     match run_usage(program, &args, env, USAGE_TIMEOUT) {
         Err(UsageError::Launch(error)) => {
             Some(QuotaReport::failed(format!("hermes usage: {error}")))

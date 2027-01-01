@@ -22,6 +22,7 @@
 //! `PREFIX-N` shape requirement — only the specific characters and names
 //! that would break something downstream are refused.
 
+use crate::models::enums::safe_name_error::SafeNameError;
 use std::path::{Component, Path};
 
 /// Refuse a `key` or `service` value that is not safe to use as a single
@@ -60,22 +61,32 @@ use std::path::{Component, Path};
 /// list of explicit rules failed to anticipate.
 pub fn check(kind: &str, value: &str) -> anyhow::Result<()> {
     if value.trim().is_empty() {
-        anyhow::bail!("{kind} `{value}` must not be empty or whitespace-only");
+        anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must not be empty or whitespace-only"
+        )));
     }
     if value.starts_with('_') || value.starts_with('.') {
-        anyhow::bail!("{kind} `{value}` must not start with `_` or `.`");
+        anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must not start with `_` or `.`"
+        )));
     }
     if value.contains('/') || value.contains('\\') || value.contains(':') {
-        anyhow::bail!("{kind} `{value}` must not contain `/`, `\\` or `:`");
+        anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must not contain `/`, `\\` or `:`"
+        )));
     }
     if value.chars().any(|c| c < '\u{20}') {
-        anyhow::bail!("{kind} `{value}` must not contain control characters");
+        anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must not contain control characters"
+        )));
     }
     if value
         .chars()
         .any(|c| matches!(c, '[' | ']' | '|' | '#' | '`'))
     {
-        anyhow::bail!("{kind} `{value}` must not contain `[`, `]`, `|`, `#` or a backtick");
+        anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must not contain `[`, `]`, `|`, `#` or a backtick"
+        )));
     }
     const RESERVED_DEVICE_NAMES: [&str; 22] = [
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -86,13 +97,17 @@ pub fn check(kind: &str, value: &str) -> anyhow::Result<()> {
         .iter()
         .any(|reserved| stem.eq_ignore_ascii_case(reserved))
     {
-        anyhow::bail!("{kind} `{value}` must not be a Windows reserved device name");
+        anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must not be a Windows reserved device name"
+        )));
     }
 
     let mut components = Path::new(value).components();
     match (components.next(), components.next()) {
         (Some(Component::Normal(part)), None) if part.to_str() == Some(value) => Ok(()),
-        _ => anyhow::bail!("{kind} `{value}` must be a single plain path component"),
+        _ => anyhow::bail!(SafeNameError::Invalid(format!(
+            "{kind} `{value}` must be a single plain path component"
+        ))),
     }
 }
 

@@ -10,6 +10,7 @@ use crate::projects::Project;
 use crate::unity_lock::resource_key;
 use crate::unity_status::{status, CachedProcesses, SystemProcesses, PROCESS_CACHE_TTL};
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
+use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::RESULT_SEGMENT;
 use aidp_gateway_base::models::constants::http_status::STATUS_ACCEPTED;
@@ -89,7 +90,7 @@ fn get_console(
         .get(aidp_unity::models::constants::console::QUERY_LEVEL)
         .and_then(|word| aidp_unity::console::level_filter(word));
     let limit = query
-        .get(aidp_unity::models::constants::console::QUERY_LIMIT)
+        .get(QUERY_LIMIT)
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(aidp_unity::models::constants::console::DEFAULT_CONSOLE_LIMIT);
     let log_path = aidp_unity::console::default_editor_log_path();
@@ -192,7 +193,7 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
         Err(reply) => return reply,
     };
     let Some(mode) = body
-        .get(KEY_MODE)
+        .get("mode")
         .and_then(Value::as_str)
         .filter(|m| MODES.contains(m))
     else {
@@ -224,7 +225,7 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
     let written = std::fs::create_dir_all(&dir)
         .and_then(|()| aidp_util::fs::write_atomic(&file, content.to_string().as_bytes()));
     match written {
-        Ok(()) => (STATUS_ACCEPTED, json!({ KEY_ID: id, KEY_MODE: mode })),
+        Ok(()) => (STATUS_ACCEPTED, json!({ KEY_ID: id, "mode": mode })),
         Err(error) => internal_failure(&error),
     }
 }
@@ -240,13 +241,13 @@ fn test_result(
         Err(reply) => return reply,
     };
     let id = query.get(KEY_ID).map_or("", String::as_str);
-    let mode = query.get(KEY_MODE).map_or("", String::as_str);
+    let mode = query.get("mode").map_or("", String::as_str);
     if !valid_request_id(id) || !MODES.contains(&mode) {
         return ApiError::refused(STATUS_BAD_REQUEST, "`id` or `mode` invalid");
     }
     let file = test_dir(&project).join(format!("{id}-{mode}.json"));
     match std::fs::read_to_string(file).map(|t| serde_json::from_str::<Value>(&t)) {
-        Ok(Ok(result)) => (STATUS_OK, json!({ KEY_PENDING: false, KEY_RESULT: result })),
+        Ok(Ok(result)) => (STATUS_OK, json!({ KEY_PENDING: false, "result": result })),
         _ => (STATUS_OK, json!({ KEY_PENDING: true })),
     }
 }
@@ -268,14 +269,12 @@ pub fn handle(
         .filter(|name| !name.is_empty());
     match (method, segments.as_slice()) {
         (Method::Get, [UNITY_SEGMENT, STATUS_SEGMENT]) => Some(get_status(app, requested)),
-        (Method::Get, [UNITY_SEGMENT, CONSOLE_SEGMENT]) => Some(get_console(app, requested, query)),
+        (Method::Get, [UNITY_SEGMENT, "console"]) => Some(get_console(app, requested, query)),
         (Method::Post, [UNITY_SEGMENT, TESTS_SEGMENT]) => Some(start_tests(app, requested, body)),
         (Method::Get, [UNITY_SEGMENT, TESTS_SEGMENT, RESULT_SEGMENT]) => {
             Some(test_result(app, requested, query))
         }
-        (Method::Post, [UNITY_SEGMENT, LOCK_SEGMENT, RELEASE_SEGMENT]) => {
-            Some(release_lock(app, requested))
-        }
+        (Method::Post, [UNITY_SEGMENT, "lock", "release"]) => Some(release_lock(app, requested)),
         _ => None,
     }
 }

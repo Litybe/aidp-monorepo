@@ -465,7 +465,7 @@ fn attachments_are_refused() {
     };
     assert!(matches!(
         session.handle.send_message("", &[image]),
-        Err(AgentError::Config(_))
+        Err(AgentError::InvalidReply(_))
     ));
 }
 
@@ -480,7 +480,7 @@ fn a_follow_up_without_a_session_id_is_refused() {
     until(&session.events, turn_ended);
     assert!(matches!(
         session.handle.send_message(FOLLOW_UP, &[]),
-        Err(AgentError::Config(_))
+        Err(AgentError::InvalidReply(_))
     ));
     session.handle.close_input().unwrap();
     until(&session.events, exited);
@@ -705,7 +705,7 @@ fn an_unsafe_provider_session_id_is_dropped() {
     ));
     assert!(matches!(
         session.handle.send_message(FOLLOW_UP, &[]),
-        Err(AgentError::Config(_))
+        Err(AgentError::InvalidReply(_))
     ));
 }
 

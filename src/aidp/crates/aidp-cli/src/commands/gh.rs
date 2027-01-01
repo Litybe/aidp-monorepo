@@ -28,6 +28,7 @@ use aidp_integrations::models::enums::thread_action::ThreadAction;
 use aidp_integrations::models::merge_options::MergeOptions;
 use aidp_integrations::models::pr_created::PrCreated;
 use aidp_integrations::models::pr_tests_fetch::PrTestsFetch;
+use aidp_integrations::models::resolved_pr::ResolvedPr;
 use aidp_integrations::models::review_draft::ReviewDraft;
 use aidp_integrations::models::squad_config::SquadConfig;
 use aidp_integrations::models::squad_degraded::SquadDegraded;
@@ -49,7 +50,7 @@ const NO_FALLBACK_REPOS: &[String] = &[];
 const CLASSIFIER_SEPARATOR: char = '=';
 const BAD_CLASSIFIER: &str = "--classifier takes NAME=VALUE, got";
 
-/// Maps a daemon failure to its exit status: 403 and 409 are policy refusals.
+/// Maps a daemon failure to its exit status: 401, 403 and 409 are policy refusals.
 pub(super) fn daemon_failure(error: anyhow::Error) -> anyhow::Error {
     let message = format!("{error}");
     let status = exit_status_for(&error);
@@ -60,7 +61,9 @@ pub(super) fn daemon_failure(error: anyhow::Error) -> anyhow::Error {
 fn exit_status_for(error: &anyhow::Error) -> ExitStatus {
     if let Some(http_error) = error.downcast_ref::<GatewayHttpError>() {
         return match ApiStatus::from_status(http_error.status) {
-            ApiStatus::Forbidden | ApiStatus::Conflict => ExitStatus::PolicyRefusal,
+            ApiStatus::Unauthorized | ApiStatus::Forbidden | ApiStatus::Conflict => {
+                ExitStatus::PolicyRefusal
+            }
             ApiStatus::NotFound => ExitStatus::NotFound,
             ApiStatus::BadRequest => ExitStatus::Usage,
             _ => ExitStatus::Internal,
@@ -73,7 +76,7 @@ fn exit_status_for(error: &anyhow::Error) -> ExitStatus {
 }
 
 fn upstream_failure(message: String) -> anyhow::Error {
-    aidp_core::Error::Upstream(message).into()
+    aidp_core::DomainError::Upstream(format!("upstream: {message}")).into()
 }
 
 /// The state directory holds the repos cache.
@@ -152,14 +155,11 @@ fn squad_prs_command(
 }
 
 /// Thread ids already handed to a run for this PR; empty when nothing is stored.
-fn handed_threads(pr: Option<&str>, repo: Option<&str>) -> HashSet<String> {
-    let Some(resolved) = gh::pr_resolve(pr, repo) else {
+fn handed_threads(resolved: &ResolvedPr) -> HashSet<String> {
+    let (Some(slug), Ok(dir)) = (&resolved.repo, aidp_gateway::paths::state_dir()) else {
         return HashSet::new();
     };
-    let (Some(slug), Ok(dir)) = (resolved.repo, aidp_gateway::paths::state_dir()) else {
-        return HashSet::new();
-    };
-    aidp_gateway::pr_comment_state::load(&dir, &slug, resolved.number)
+    aidp_gateway::pr_comment_state::load(&dir, slug, resolved.number)
         .handed
         .into_iter()
         .collect()
@@ -170,8 +170,9 @@ fn review_threads_command(
     repo: Option<&str>,
     include_resolved: bool,
 ) -> anyhow::Result<CommandOutput> {
-    let handed = handed_threads(pr, repo);
-    let threads = gh::pr_review_threads_with_handed(pr, repo, include_resolved, &handed)?;
+    let resolved = gh::pr_resolve_required(pr, repo)?;
+    let handed = handed_threads(&resolved);
+    let threads = gh::pr_review_threads_of(resolved, repo, include_resolved, &handed)?;
     Ok(compact(serde_json::to_value(threads)?))
 }
 

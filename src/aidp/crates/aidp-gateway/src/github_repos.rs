@@ -1,7 +1,7 @@
 //! The GitHub repo list and the clone of a repo into the project roots.
 
 use crate::models::constants::remote_sessions::{
-    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, REPO_DASH, REPO_PARENT_SEGMENT,
+    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, REPO_DASH,
 };
 use crate::models::github_repo::GithubRepo;
 use crate::projects::Project;
@@ -19,7 +19,7 @@ pub struct ClonePlan {
 /// The repo name of a strictly valid `owner/name`.
 pub fn validate_repo(repo: &str) -> Result<&str, &'static str> {
     let slug = RepoSlug::parse(repo)
-        .filter(|_| !repo.starts_with(REPO_DASH) && !repo.contains(REPO_PARENT_SEGMENT))
+        .filter(|_| !repo.starts_with(REPO_DASH) && !repo.contains(".."))
         .ok_or("repo must look like owner/name")?;
     Ok(&repo[repo.len() - slug.name().len()..])
 }

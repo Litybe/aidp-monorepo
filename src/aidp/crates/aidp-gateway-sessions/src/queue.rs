@@ -117,7 +117,10 @@ pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
 impl Queue {
     /// The queue stored in the `session_queue` table of `database`.
     pub fn load(database: Arc<aidp_state::StateDb>, bus: Arc<Bus>) -> Self {
-        let list = crate::session_db::queued_launches(&database);
+        let list = crate::session_db::queued_launches(&database).unwrap_or_else(|error| {
+            tracing::error!(%error, "queue not loaded");
+            Vec::new()
+        });
         Queue {
             database,
             list: Mutex::new(list),

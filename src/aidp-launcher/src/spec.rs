@@ -2,6 +2,7 @@
 //! in tests and turned into a `std::process::Command` in one place.
 
 use crate::config::Config;
+use crate::rotate_error::RotateError;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -152,25 +153,27 @@ pub const CHILD_LOG_SHARE: u32 = 1;
 /// Moves the log of the previous run to `<name>.prev.log` (rename, no copy; an older
 /// `.prev.log` is replaced); an empty log is removed instead, so it never replaces a real one.
 /// A missing log is fine. Errors are explicit: a held log cannot be renamed nor removed.
-pub fn rotate_log(p: &Path) -> Result<(), String> {
+pub fn rotate_log(p: &Path) -> Result<(), RotateError> {
     if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|source| RotateError::CreateDir {
+            dir: dir.to_path_buf(),
+            source,
+        })?;
     }
     if !p.exists() {
         return Ok(());
     }
     if p.metadata().is_ok_and(|meta| meta.len() == 0) {
-        return std::fs::remove_file(p)
-            .map_err(|e| format!("cannot remove the empty log {}: {e}", p.display()));
+        return std::fs::remove_file(p).map_err(|source| RotateError::RemoveEmpty {
+            log: p.to_path_buf(),
+            source,
+        });
     }
     let prev = prev_log_path(p);
-    std::fs::rename(p, &prev).map_err(|e| {
-        format!(
-            "cannot move the previous log {} to {}: {e} (is the previous process still running \
-             and holding the file?)",
-            p.display(),
-            prev.display()
-        )
+    std::fs::rename(p, &prev).map_err(|source| RotateError::Move {
+        log: p.to_path_buf(),
+        previous: prev.clone(),
+        source,
     })
 }
 
@@ -863,7 +866,11 @@ mod tests {
         // A directory in the way of the previous-log name makes the rename fail.
         std::fs::create_dir_all(d.join("b.out.prev.log").join("x")).unwrap();
         let err = rotate_log(&log).unwrap_err();
-        assert!(err.contains("cannot move the previous log"), "{err}");
+        assert!(matches!(err, RotateError::Move { .. }));
+        assert!(
+            err.to_string().contains("cannot move the previous log"),
+            "{err}"
+        );
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "keep me");
         let _ = std::fs::remove_dir_all(&d);
     }

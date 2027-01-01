@@ -4,7 +4,7 @@
 use crate::http::App;
 use crate::models::constants::routes::UNITY_SEGMENT;
 use crate::models::constants::unity_captures::{
-    API_PREFIX, CAPTURES_SEGMENT, FILES_PREFIX, PLAYTEST_SEGMENT, STATUS_NOT_FOUND, STATUS_OK,
+    API_PREFIX, FILES_PREFIX, STATUS_NOT_FOUND, STATUS_OK,
 };
 use crate::run_files::{read_file, RunFilesReply};
 use crate::unity_routes::resolve_project;
@@ -28,10 +28,7 @@ pub fn handle(
     }
     let rest = path.strip_prefix(API_PREFIX).unwrap_or(path);
     let segments: Vec<&str> = rest.trim_matches('/').split('/').collect();
-    let list = matches!(
-        segments.as_slice(),
-        [UNITY_SEGMENT, PLAYTEST_SEGMENT, CAPTURES_SEGMENT]
-    );
+    let list = matches!(segments.as_slice(), [UNITY_SEGMENT, "playtest", "captures"]);
     let file = rest.strip_prefix(FILES_PREFIX);
     if !list && file.is_none() {
         return None;

@@ -708,7 +708,7 @@ fn wait_step(engine: &FlowEngine, key: &str, step: &str, status: StepStatus) {
 
 fn conflict_of(error: &anyhow::Error) -> bool {
     matches!(
-        error.downcast_ref::<FlowEngineError>(),
+        FlowEngineError::of(error),
         Some(FlowEngineError::Conflict { .. })
     )
 }
@@ -992,7 +992,7 @@ fn it_second_start_for_the_same_ticket_conflicts_with_the_existing_run() {
     let error = engine
         .start(ticket("LOC-3"), Some("test-flow"), None)
         .unwrap_err();
-    match error.downcast_ref::<FlowEngineError>() {
+    match FlowEngineError::of(&error) {
         Some(FlowEngineError::Conflict { existing, .. }) => {
             let existing = existing.as_ref().expect("the existing run");
             assert_eq!(existing["key"], "LOC-3");
@@ -1016,7 +1016,7 @@ fn it_decision_on_a_step_that_is_not_waiting_conflicts() {
     assert!(conflict_of(&error));
     let missing = engine.approve("LOC-404", STEP_APPROVE, ACTOR).unwrap_err();
     assert!(matches!(
-        missing.downcast_ref::<FlowEngineError>(),
+        FlowEngineError::of(&missing),
         Some(FlowEngineError::NotFound(_))
     ));
 }

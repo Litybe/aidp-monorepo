@@ -160,7 +160,7 @@ impl StdioUpstream {
             id: Some(id),
             error: Some(JsonRpcError {
                 code: CODE_METHOD_NOT_FOUND.into(),
-                message: UNSUPPORTED_REQUEST.to_string(),
+                message: "unsupported by the hub".to_string(),
             }),
             ..McpMessage::default()
         })
@@ -256,7 +256,7 @@ impl HttpUpstream {
             .agent
             .post(&self.url)
             .timeout(limit)
-            .set(HEADER_ACCEPT, ACCEPT_BOTH)
+            .set("Accept", ACCEPT_BOTH)
             .set(CONTENT_TYPE, APPLICATION_JSON);
         for (name, value) in &self.headers {
             request = request.set(name, value);

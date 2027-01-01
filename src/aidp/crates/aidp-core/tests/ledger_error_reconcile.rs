@@ -16,7 +16,7 @@
 //! `cost_price_table.rs`.
 use std::path::PathBuf;
 
-use aidp_core::cost::load_error;
+use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::cost::MODEL_PRICES_ENV;
 use aidp_core::run::{RunState, StageState};
 use aidp_testkit::{EnvGuard, TempWorkspace};
@@ -62,7 +62,10 @@ fn reconcile_never_fails_on_ledger_error() {
     assert_eq!(usage.source.as_str(), "unavailable");
     assert!(st.cost.is_none());
 
-    let reason = load_error().expect("a set but missing override must report a load error");
+    let prices = PriceTable::from_env_or_embedded();
+    let reason = prices
+        .load_error()
+        .expect("a set but missing override must report a load error");
     assert!(reason.contains(MODEL_PRICES_ENV), "{reason}");
     let resolved_path = std::path::absolute(MISSING_PRICES_PATH)
         .unwrap_or_else(|_| PathBuf::from(MISSING_PRICES_PATH));

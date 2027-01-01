@@ -149,3 +149,39 @@ fn set_stores_deduplicated_links_and_refuses_unknown_ticket() {
     assert!(set(&store, "LOC-99", links(None, &[])).is_err());
     assert!(set(&store, FIRST, links(None, &[THIRD])).is_err());
 }
+
+#[test]
+fn the_store_finds_children_by_their_local_or_github_parent() {
+    let workspace = aidp_testkit::TempWorkspace::new("links-children");
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let mut mirror = ticket("GH-6", Source::Github);
+    let mut meta = github_meta(6, Vec::new());
+    meta.parent = Some(5);
+    mirror.github = Some(meta);
+    let mut moved = ticket("GH-7", Source::Github);
+    let mut meta = github_meta(7, Vec::new());
+    meta.parent = Some(5);
+    moved.github = Some(meta);
+    moved.autopilot.links.parent = Some(FIRST.to_string());
+    for built in [
+        mirror,
+        moved,
+        linked(SECOND, Some(FIRST), &[]),
+        linked(THIRD, None, &[]),
+    ] {
+        test_support::seed(&store, &built);
+    }
+    let keys = |parent: &str| {
+        let mut keys: Vec<String> = store
+            .children_of(parent)
+            .unwrap()
+            .into_iter()
+            .map(|child| child.key)
+            .collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(MIRROR), ["GH-6"]);
+    assert_eq!(keys(FIRST), ["GH-7", SECOND]);
+    assert!(keys("LOC-5").is_empty(), "GH-6 is the child of GH-5 only");
+}

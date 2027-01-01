@@ -5,8 +5,8 @@ use crate::doctor::transient::{classify, is_art_template};
 use crate::flows::executor::step_at_cursor;
 use crate::flows::pipeline_inputs::ticket_key;
 use crate::models::constants::doctor::{
-    BUG_CAPPED_STEP, CAP_INCIDENT_SEPARATOR, DOCTOR_TEMPLATE, FRESH_RUN_HOURS, INCIDENT_SEPARATOR,
-    RUN_CAUSE_PREFIX, RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
+    BUG_CAPPED_STEP, DOCTOR_TEMPLATE, FRESH_RUN_HOURS, INCIDENT_SEPARATOR, RUN_CAUSE_PREFIX,
+    RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
 };
 use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
 use crate::models::native_run_view::NativeRunView;
@@ -135,7 +135,7 @@ fn bug_cap_candidate(
         .as_deref()
         .and_then(millis_of)
         .unwrap_or(0);
-    found.id = format!("{}{CAP_INCIDENT_SEPARATOR}{started}", found.id);
+    found.id = format!("{}.{started}", found.id);
     found
 }
 

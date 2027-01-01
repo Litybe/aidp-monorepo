@@ -28,6 +28,7 @@ use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_core::vault::worktrees_root;
 
 use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
+use crate::models::enums::dirty_reason::DirtyReason;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::WorkspaceKind;
 use crate::models::git_branches_response::GitBranchesResponse;
@@ -60,14 +61,11 @@ const WIP_COMMIT_PREFIX: &str = "wip(";
 const WIP_COMMIT_SUFFIX: &str = "): sauvegarde avant suppression";
 const WIP_SHA_LEN: usize = 12;
 const WILDCARD: char = '*';
-const NO_DEFAULT_BRANCH_MESSAGE: &str = "no default branch found on origin";
+pub(crate) const NO_DEFAULT_BRANCH_MESSAGE: &str = "no default branch found on origin";
 const GIT_BRANCH: &str = "branch";
 const FLAG_DELETE_SAFE: &str = "-d";
 const FLAG_NEW_BRANCH: &str = "-b";
 const NO_COMMIT_COUNT: &str = "0";
-const FLAG_BRANCH: &str = "--branch";
-const REASON_COMMITS_AHEAD: &str = "commits ahead of origin";
-const REASON_UNPUSHED_COMMITS: &str = "unpushed commits";
 pub const BRANCH_WORKTREES_DIR: &str = aidp_util::names::WORKTREES_DIR;
 
 /// One entry of `git worktree list --porcelain`.
@@ -140,8 +138,8 @@ pub enum RemoveError {
     InvalidKey(String),
     #[error("{} is not a git worktree and holds other files: left in place", path.display())]
     Stale { path: PathBuf },
-    #[error("worktree {} has unsaved work ({detail}): left in place", path.display())]
-    Dirty { path: PathBuf, detail: String },
+    #[error("worktree {} has unsaved work ({reason}): left in place", path.display())]
+    Dirty { path: PathBuf, reason: DirtyReason },
     #[error("worktree {} still in use after {attempts} attempts: {detail}", path.display())]
     Locked {
         path: PathBuf,
@@ -366,13 +364,24 @@ fn resolve_base(runner: &dyn ProcessRunner, project: &Path) -> Result<String, St
         .ok_or_else(|| NO_DEFAULT_BRANCH_MESSAGE.to_string())
 }
 
-/// Every worktree of the project, as git reports them.
+/// The registered worktrees of `project`, none (with a warning) when git cannot list them.
 fn all_entries(runner: &dyn ProcessRunner, project: &Path) -> Vec<WorktreeEntry> {
-    ToolClient::git(runner, project)
-        .raw(&[WORKTREE, LIST, PORCELAIN_FLAG])
-        .ok()
+    try_entries(runner, project).unwrap_or_else(|error| {
+        tracing::warn!(project = %project.display(), %error, "worktrees not listed");
+        Vec::new()
+    })
+}
+
+fn try_entries(runner: &dyn ProcessRunner, project: &Path) -> Result<Vec<WorktreeEntry>, String> {
+    git_checked(runner, project, &[WORKTREE, LIST, PORCELAIN_FLAG])
         .map(|listing| parse_worktree_list(&listing))
-        .unwrap_or_default()
+}
+
+/// Runs a fetch whose failure leaves the caller on what it already has; true when it succeeded.
+fn fetch(runner: &dyn ProcessRunner, project: &Path, args: &[&str]) -> bool {
+    git_checked(runner, project, args)
+        .map_err(|error| tracing::warn!(project = %project.display(), %error, "git fetch failed"))
+        .is_ok()
 }
 
 /// Whether git still backs this registration with a directory.
@@ -429,15 +438,19 @@ pub fn state_of(runner: &dyn ProcessRunner, path: &Path) -> (bool, usize) {
 
 /// Number of changed or untracked, non-ignored paths in a worktree.
 pub fn modified_count(runner: &dyn ProcessRunner, path: &Path) -> usize {
-    git_in_worktree(runner, path, &[STATUS, PORCELAIN_FLAG])
-        .ok()
-        .map(|status| {
-            status
-                .lines()
-                .filter(|line| !line.trim().is_empty() && !line.starts_with(IGNORED_STATUS_PREFIX))
-                .count()
-        })
-        .unwrap_or(0)
+    try_modified_count(runner, path).unwrap_or_else(|error| {
+        tracing::warn!(path = %path.display(), %error, "worktree status not read");
+        0
+    })
+}
+
+fn try_modified_count(runner: &dyn ProcessRunner, path: &Path) -> Result<usize, String> {
+    git_in_worktree(runner, path, &[STATUS, PORCELAIN_FLAG]).map(|status| {
+        status
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with(IGNORED_STATUS_PREFIX))
+            .count()
+    })
 }
 
 fn worktree_workspace(path: PathBuf, branch: String) -> Workspace {
@@ -548,7 +561,7 @@ pub fn ensure_with_sleeper_based(
     safe_name::check(KEY_FIELD, key).map_err(|error| EnsureError::InvalidKey(error.to_string()))?;
     // The fetch is outside the lock: it can be slow and does not touch the worktree being added.
     let fetch_started = std::time::Instant::now();
-    let _ = ToolClient::git(runner, project).succeeds(&[FETCH, ORIGIN_REMOTE]);
+    fetch(runner, project, &[FETCH, ORIGIN_REMOTE]);
     tracing::info!(
         key,
         elapsed_ms = fetch_started.elapsed().as_millis() as u64,
@@ -711,12 +724,15 @@ pub fn ensure_pr_worktree(
     branch: &str,
 ) -> Result<Ensured, EnsureError> {
     let path = pr_worktree_path(vault, repo, number);
-    let _ = ToolClient::git(runner, project).succeeds(&[FETCH, ORIGIN_REMOTE]);
+    fetch(runner, project, &[FETCH, ORIGIN_REMOTE]);
     let project_mutex = project_lock(project);
     let _guard = lock(&project_mutex);
     let mut entries = all_entries(runner, project);
     if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
-        if modified_count(runner, &path) == 0 {
+        let modified = try_modified_count(runner, &path).map_err(|error| {
+            tracing::warn!(path = %path.display(), %error, "PR worktree reused without refresh, status not read");
+        });
+        if modified == Ok(0) {
             refresh_pr_worktree(runner, &entries, &entry, branch)?;
         } else if let Some(held) = entry.branch.as_deref().filter(|held| *held != branch) {
             return Err(collision(&path, held));
@@ -781,7 +797,9 @@ pub fn release_pr_worktree(
     branches: &[String],
     holder: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<(), String> {
-    for entry in all_entries(runner, project) {
+    let entries = try_entries(runner, project)
+        .map_err(|error| format!("PR worktrees not listed: {error}"))?;
+    for entry in entries {
         let Some(branch) = entry
             .branch
             .as_deref()
@@ -804,7 +822,8 @@ pub fn release_pr_worktree(
                 entry.path.display()
             )
         };
-        if modified_count(runner, &entry.path) > 0 {
+        let modified = try_modified_count(runner, &entry.path).map_err(|error| refused(&error))?;
+        if modified > 0 {
             return Err(refused("local changes"));
         }
         let range = format!("{ORIGIN_REMOTE}/{branch}..{HEAD_REF}");
@@ -833,7 +852,7 @@ fn is_pr_worktree(path: &Path, vault: &Path, repo: &str) -> bool {
 /// Whether `branch` is a non-empty valid git branch name in `dir`.
 pub fn is_valid_branch_name(runner: &dyn ProcessRunner, dir: &Path, branch: &str) -> bool {
     !branch.is_empty()
-        && ToolClient::git(runner, dir).succeeds(&[CHECK_REF_FORMAT, FLAG_BRANCH, branch])
+        && ToolClient::git(runner, dir).succeeds(&[CHECK_REF_FORMAT, "--branch", branch])
 }
 
 /// Remove a PR worktree when clean and pushed. The local branch is kept.
@@ -996,13 +1015,14 @@ pub fn ensure_clean_and_pushed(
     if normalize_path(Path::new(top.trim())) != normalize_path(path) {
         return Ok(false);
     }
-    let dirty = |detail: String| RemoveError::Dirty {
+    let dirty = |reason: DirtyReason| RemoveError::Dirty {
         path: path.to_path_buf(),
-        detail,
+        reason,
     };
-    let status = git_in_worktree(runner, path, &[STATUS, PORCELAIN_FLAG]).map_err(dirty)?;
+    let git_failed = |detail: String| dirty(DirtyReason::Git(detail));
+    let status = git_in_worktree(runner, path, &[STATUS, PORCELAIN_FLAG]).map_err(git_failed)?;
     if needs_salvage(&status) {
-        return Err(dirty("local changes".to_string()));
+        return Err(dirty(DirtyReason::LocalChanges));
     }
     if let Some(oid) = merged_oid {
         if let Ok(head) = git_in_worktree(runner, path, &[REV_PARSE, HEAD_REF]) {
@@ -1014,7 +1034,7 @@ pub fn ensure_clean_and_pushed(
     let range = match branch {
         Some(name) if ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}")) => Some((
             format!("{ORIGIN_REMOTE}/{name}..{HEAD_REF}"),
-            REASON_COMMITS_AHEAD,
+            DirtyReason::CommitsAhead,
         )),
         _ => default_start(runner, project).map(|name| {
             let base = if ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}")) {
@@ -1022,15 +1042,16 @@ pub fn ensure_clean_and_pushed(
             } else {
                 name
             };
-            (format!("{base}..{HEAD_REF}"), REASON_UNPUSHED_COMMITS)
+            (format!("{base}..{HEAD_REF}"), DirtyReason::UnpushedCommits)
         }),
     };
     let Some((range, reason)) = range else {
-        return Err(dirty(NO_DEFAULT_BRANCH_MESSAGE.to_string()));
+        return Err(dirty(DirtyReason::NoDefaultBranch));
     };
-    let ahead = git_in_worktree(runner, path, &[REV_LIST, COUNT_FLAG, &range]).map_err(dirty)?;
+    let ahead =
+        git_in_worktree(runner, path, &[REV_LIST, COUNT_FLAG, &range]).map_err(git_failed)?;
     if ahead.trim() != NO_COMMIT_COUNT {
-        return Err(dirty(reason.to_string()));
+        return Err(dirty(reason));
     }
     Ok(false)
 }
@@ -1049,8 +1070,10 @@ pub fn is_managed_branch_worktree(project: &Path, path: &Path, provider_dirs: &[
 fn is_commits_ahead_error(error: &RemoveError) -> bool {
     matches!(
         error,
-        RemoveError::Dirty { detail, .. }
-            if detail == REASON_COMMITS_AHEAD || detail == REASON_UNPUSHED_COMMITS
+        RemoveError::Dirty {
+            reason: DirtyReason::CommitsAhead | DirtyReason::UnpushedCommits,
+            ..
+        }
     )
 }
 
@@ -1450,7 +1473,7 @@ pub fn sweep_merged_branches(
     project: &Path,
     merged_prs: &[(String, String)],
 ) -> Vec<String> {
-    let _ = ToolClient::git(runner, project).succeeds(&[FETCH, PRUNE_FLAG, ORIGIN_REMOTE]);
+    fetch(runner, project, &[FETCH, PRUNE_FLAG, ORIGIN_REMOTE]);
     let mut protected: HashSet<String> = [MAIN_BRANCH, MASTER_BRANCH]
         .into_iter()
         .map(str::to_string)
@@ -1459,7 +1482,12 @@ pub fn sweep_merged_branches(
     if let Some(head) = &current_head {
         protected.insert(head.clone());
     }
-    for entry in all_entries(runner, project) {
+    let Ok(entries) = try_entries(runner, project)
+        .map_err(|error| tracing::warn!(%error, "merged branches not swept"))
+    else {
+        return Vec::new();
+    };
+    for entry in entries {
         if let Some(branch) = entry.branch {
             protected.insert(branch);
         }
@@ -1534,7 +1562,7 @@ fn new_branch_start(
     branch: &str,
     base: Option<&str>,
 ) -> (String, bool) {
-    let fetched = ToolClient::git(runner, project).succeeds(&[FETCH, ORIGIN_REMOTE]);
+    let fetched = fetch(runner, project, &[FETCH, ORIGIN_REMOTE]);
     let on_origin = |name: &str| ref_exists(runner, project, &format!("{ORIGIN_REF_PREFIX}{name}"));
     if on_origin(branch) {
         return (format!("{ORIGIN_REMOTE}/{branch}"), true);

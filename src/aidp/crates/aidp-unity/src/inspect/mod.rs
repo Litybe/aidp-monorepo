@@ -170,11 +170,12 @@ pub(crate) fn extension(path: &str) -> String {
 pub struct ProjectIndex {
     pub assets: Vec<Asset>,
     by_guid: HashMap<String, usize>,
+    by_path: HashMap<String, usize>,
     external: HashSet<String>,
     /// `references[i]`: indexes of the assets `assets[i]` points to.
     pub references: Vec<BTreeSet<usize>>,
     pub referenced_by: Vec<BTreeSet<usize>>,
-    /// `(asset, guid)` pairs whose guid is nowhere.
+    /// `(asset, guid)` pairs whose guid is nowhere, in asset order.
     pub broken: Vec<(usize, String)>,
     pub missing_scripts: Vec<usize>,
 }
@@ -295,6 +296,11 @@ impl ProjectIndex {
             .enumerate()
             .map(|(i, a)| (a.guid.clone(), i))
             .collect();
+        let by_path: HashMap<String, usize> = assets
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.path.clone(), i))
+            .collect();
         let mut index = Self {
             references: vec![BTreeSet::new(); assets.len()],
             referenced_by: vec![BTreeSet::new(); assets.len()],
@@ -306,6 +312,7 @@ impl ProjectIndex {
                 .collect(),
             assets,
             by_guid,
+            by_path,
             broken: Vec::new(),
             missing_scripts: Vec::new(),
         };
@@ -346,8 +353,14 @@ impl ProjectIndex {
     }
 
     pub fn find_path(&self, path: &str) -> Option<usize> {
-        let wanted = to_forward_slashes(path);
-        self.assets.iter().position(|a| a.path == wanted)
+        self.by_path.get(&to_forward_slashes(path)).copied()
+    }
+
+    /// The part of `broken` that belongs to `assets[at]`.
+    pub(super) fn broken_of(&self, at: usize) -> &[(usize, String)] {
+        let start = self.broken.partition_point(|(from, _)| *from < at);
+        let end = self.broken.partition_point(|(from, _)| *from <= at);
+        &self.broken[start..end]
     }
 
     pub fn find_guid(&self, guid: &str) -> Option<usize> {

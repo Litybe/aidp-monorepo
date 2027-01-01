@@ -11,4 +11,7 @@ pub struct PrViewFields {
     pub state: PrState,
     #[serde(default)]
     pub head_ref_oid: Option<String>,
+    /// GitHub's upper-case value.
+    #[serde(default)]
+    pub mergeable: Option<String>,
 }

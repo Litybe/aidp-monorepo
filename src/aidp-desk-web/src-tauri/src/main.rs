@@ -2,22 +2,32 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser;
+mod desk_error;
 mod local_file;
 mod nav_action;
 mod term;
 
 use aidp_daemon_client::{DEFAULT_GATEWAY_URL, HEALTH_PATH};
+use desk_error::DeskError;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const FOLLOW_FIRST: Duration = Duration::from_secs(1);
 const FOLLOW_MAX: Duration = Duration::from_secs(15);
+const CONFIG_FILE: &str = "aidp-desk.json";
+
+/// The daemon this Desk talks to, read once at startup.
+struct DeskConfig {
+    url: String,
+    token: Option<String>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +39,7 @@ struct DeskInfo {
 
 /// `url` (default `DEFAULT_GATEWAY_URL`) and optional `token` from the text of `aidp-desk.json`.
 fn parse_config(text: &str) -> (String, Option<String>) {
+    let text = text.trim_start_matches('\u{feff}');
     let v = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
     let get = |k: &str| {
         v.get(k)
@@ -44,17 +55,55 @@ fn parse_config(text: &str) -> (String, Option<String>) {
     )
 }
 
-/// `aidp-desk.json` in `$AIDP_DESK_DIR`, else next to the exe.
-fn read_config() -> (String, Option<String>) {
-    let dir = std::env::var_os("AIDP_DESK_DIR")
+/// What is wrong with a non-blank `aidp-desk.json`; a usable `url` or `token` still applies.
+fn config_problem(text: &str) -> Option<String> {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return None;
+    }
+    let value = match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(value) => value,
+        Err(error) => return Some(error.to_string()),
+    };
+    if !value.is_object() {
+        return Some("un objet JSON est attendu".into());
+    }
+    ["url", "token"]
+        .into_iter()
+        .find(|key| {
+            value
+                .get(key)
+                .is_some_and(|field| !field.is_string() && !field.is_null())
+        })
+        .map(|key| format!("`{key}` doit être une chaîne"))
+}
+
+/// The config of `dir`, with the message to show when the file exists but cannot be used.
+fn read_config(dir: &Path) -> (DeskConfig, Option<String>) {
+    let path = dir.join(CONFIG_FILE);
+    let (text, problem) = match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let problem = config_problem(&text).map(|why| format!("invalide : {why}"));
+            (text, problem)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), None),
+        Err(error) => (String::new(), Some(format!("illisible : {error}"))),
+    };
+    let (url, token) = parse_config(&text);
+    let problem = problem.map(|why| format!("{} {why}", path.display()));
+    (DeskConfig { url, token }, problem)
+}
+
+/// `$AIDP_DESK_DIR`, else the folder of the exe.
+fn config_dir() -> PathBuf {
+    std::env::var_os("AIDP_DESK_DIR")
         .map(PathBuf::from)
         .or_else(|| {
             std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(PathBuf::from))
         })
-        .unwrap_or_default();
-    parse_config(&std::fs::read_to_string(dir.join("aidp-desk.json")).unwrap_or_default())
+        .unwrap_or_default()
 }
 
 /// `--url <daemon>` (the launcher passes it) wins over `aidp-desk.json`.
@@ -71,10 +120,6 @@ fn arg_url() -> Option<String> {
             .filter(|v| !v.is_empty());
     }
     None
-}
-
-fn daemon_url() -> String {
-    arg_url().unwrap_or_else(|| read_config().0)
 }
 
 /// True when the daemon at `url` answers `GET /api/health` within `PROBE_TIMEOUT` (any non-5xx reply: a token wall is still a daemon).
@@ -109,8 +154,8 @@ pub(crate) fn is_http(url: &Url) -> bool {
 }
 
 /// The daemon's origin when it answers: the window then loads the UI it serves, else the embedded build.
-fn live_daemon() -> Option<Url> {
-    let url: Url = daemon_url().parse().ok()?;
+fn live_daemon(daemon_url: &str) -> Option<Url> {
+    let url: Url = daemon_url.parse().ok()?;
     (is_http(&url) && daemon_answers(&url)).then_some(url)
 }
 
@@ -127,10 +172,10 @@ fn poll_backoff<T>(first: Duration, max: Duration, mut probe: impl FnMut() -> Op
 }
 
 /// Embedded fallback: probes the daemon with backoff and navigates the window to its UI as soon as it answers, however late.
-fn follow_daemon_when_up(window: tauri::WebviewWindow) {
+fn follow_daemon_when_up(window: tauri::WebviewWindow, daemon_url: String) {
     std::thread::spawn(move || {
         poll_backoff(FOLLOW_FIRST, FOLLOW_MAX, || {
-            window.navigate(live_daemon()?).ok()
+            window.navigate(live_daemon(&daemon_url)?).ok()
         });
     });
 }
@@ -147,13 +192,11 @@ fn daemon_capability(daemon: &Url) -> String {
 }
 
 #[tauri::command]
-fn desk_info() -> DeskInfo {
-    let (_, token) = read_config();
-    let daemon_url = daemon_url();
+fn desk_info(config: tauri::State<'_, DeskConfig>) -> DeskInfo {
     DeskInfo {
         version: env!("CARGO_PKG_VERSION"),
-        daemon_url,
-        token,
+        daemon_url: config.url.clone(),
+        token: config.token.clone(),
     }
 }
 
@@ -208,9 +251,13 @@ fn desk_window_builder<'a>(
 }
 
 /// Opens Studio at `route` in a new window (`detached-N`, allowed by the capability), at the screen point `at` when given.
-fn spawn_window(app: &tauri::AppHandle, route: &str, at: Option<(f64, f64)>) -> Result<(), String> {
+fn spawn_window(
+    app: &tauri::AppHandle,
+    route: &str,
+    at: Option<(f64, f64)>,
+) -> Result<(), DeskError> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
-    let route = safe_route(route).ok_or("route invalide")?;
+    let route = safe_route(route).ok_or(DeskError::InvalidRoute)?;
     // `main` may have been closed (its last tab moved away): any other Desk window gives the app origin.
     let main = app
         .get_webview_window("main")
@@ -219,15 +266,16 @@ fn spawn_window(app: &tauri::AppHandle, route: &str, at: Option<(f64, f64)>) -> 
                 .into_iter()
                 .find_map(|(label, w)| is_desk_label(&label).then_some(w))
         })
-        .ok_or("fenêtre principale absente")?;
-    let current = main.url().map_err(|e| e.to_string())?;
-    let url = current.join(route).map_err(|e| e.to_string())?;
+        .ok_or(DeskError::NoMainWindow)?;
+    let current = main.url()?;
+    let url = current
+        .join(route)
+        .map_err(|e| DeskError::Url(Box::new(e)))?;
     let daemon = (!is_app_origin(&current, None)).then_some(current);
     let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let window = desk_window_builder(app, &label, WebviewUrl::External(url), daemon)
         .inner_size(1100.0, 800.0)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .build()?;
     if let Some((x, y)) = at {
         let _ = window.set_position(tauri::PhysicalPosition::new(x as i32 - 120, y as i32 - 16));
     }
@@ -235,7 +283,7 @@ fn spawn_window(app: &tauri::AppHandle, route: &str, at: Option<(f64, f64)>) -> 
 }
 
 #[tauri::command]
-async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
+async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), DeskError> {
     spawn_window(&app, &route, None)
 }
 
@@ -279,15 +327,20 @@ fn list_desk_windows(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Vec
     found
 }
 
-fn send_tab(app: &tauri::AppHandle, target: &str, path: &str, title: &str) -> Result<(), String> {
+fn send_tab(
+    app: &tauri::AppHandle,
+    target: &str,
+    path: &str,
+    title: &str,
+) -> Result<(), DeskError> {
     use tauri::Emitter;
-    let path = safe_route(path).ok_or("route invalide")?;
+    let path = safe_route(path).ok_or(DeskError::InvalidRoute)?;
     if !is_desk_label(target) {
-        return Err("fenêtre cible invalide".into());
+        return Err(DeskError::InvalidTarget);
     }
     let window = app
         .get_webview_window(target)
-        .ok_or("fenêtre cible absente")?;
+        .ok_or(DeskError::NoTargetWindow)?;
     let title: String = title.chars().take(120).collect();
     app.emit_to(
         target,
@@ -296,8 +349,7 @@ fn send_tab(app: &tauri::AppHandle, target: &str, path: &str, title: &str) -> Re
             path: path.to_string(),
             title,
         },
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     let _ = window.unminimize();
     let _ = window.set_focus();
     Ok(())
@@ -310,7 +362,7 @@ fn transfer_tab(
     target_label: String,
     path: String,
     title: String,
-) -> Result<(), String> {
+) -> Result<(), DeskError> {
     send_tab(&app, &target_label, &path, &title)
 }
 
@@ -398,8 +450,8 @@ async fn drop_tab_at_cursor(
     title: String,
     trusted: bool,
     solo: bool,
-) -> Result<DropTarget, String> {
-    let cursor = app.cursor_position().map_err(|e| e.to_string())?;
+) -> Result<DropTarget, DeskError> {
+    let cursor = app.cursor_position()?;
     let cursor = (cursor.x, cursor.y);
     let source = match (window.outer_position(), window.outer_size()) {
         (Ok(p), Ok(s)) => Some((p.x, p.y, s.width, s.height)),
@@ -504,6 +556,10 @@ fn tab_drag_end(app: tauri::AppHandle) {
 }
 
 fn main() {
+    let (mut config, config_problem) = read_config(&config_dir());
+    if let Some(url) = arg_url() {
+        config.url = url;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
@@ -523,12 +579,21 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(term::Terms::default())
+        .manage(config)
         .manage(TabDrag::default())
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(problem) = config_problem {
+                app.dialog()
+                    .message(problem)
+                    .title("AIDP Desk")
+                    .kind(MessageDialogKind::Error)
+                    .show(|_| {});
+            }
+            let daemon_url = app.state::<DeskConfig>().url.clone();
             // Built here (not in tauri.conf.json) to carry the navigation guard. The daemon's UI when it answers, else the embedded build.
-            let daemon = live_daemon();
+            let daemon = live_daemon(&daemon_url);
             // IPC only for the exact daemon origin (set before any window loads it).
-            if let Some(origin) = daemon_url().parse::<Url>().ok().filter(is_http) {
+            if let Some(origin) = daemon_url.parse::<Url>().ok().filter(is_http) {
                 app.add_capability(daemon_capability(&origin))?;
             }
             let embedded = daemon.is_none();
@@ -536,12 +601,12 @@ fn main() {
                 .clone()
                 .map_or_else(WebviewUrl::default, WebviewUrl::External);
             // The guard also lets the embedded window follow the daemon once it comes up.
-            let allowed = daemon.or_else(|| daemon_url().parse().ok());
+            let allowed = daemon.or_else(|| daemon_url.parse().ok());
             let window = desk_window_builder(app.handle(), "main", target, allowed)
                 .inner_size(1400.0, 900.0)
                 .build()?;
             if embedded {
-                follow_daemon_when_up(window);
+                follow_daemon_when_up(window, daemon_url);
             }
             Ok(())
         })
@@ -633,6 +698,40 @@ mod tests {
             parse_config(r#"{"url":"","token":""}"#),
             ("http://127.0.0.1:3001".into(), None)
         );
+    }
+
+    #[test]
+    fn an_invalid_config_is_reported_and_an_absent_or_blank_one_is_not() {
+        use super::config_problem;
+        assert_eq!(config_problem(""), None);
+        assert_eq!(config_problem(" \n"), None);
+        assert_eq!(config_problem("\u{feff}{\"url\":\"http://h:1\"}"), None);
+        assert_eq!(config_problem(r#"{"url":null,"other":1}"#), None);
+        assert!(config_problem(r#"{"url":"http://h:1",}"#).is_some());
+        assert_eq!(
+            config_problem("[]").as_deref(),
+            Some("un objet JSON est attendu")
+        );
+        assert_eq!(
+            config_problem(r#"{"token":1}"#).as_deref(),
+            Some("`token` doit être une chaîne")
+        );
+    }
+
+    #[test]
+    fn a_config_file_is_read_once_into_url_and_token() {
+        let dir = std::env::temp_dir().join(format!("aidp-desk-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("aidp-desk.json");
+        let _ = std::fs::remove_file(&file);
+        let (config, problem) = super::read_config(&dir);
+        assert_eq!(config.url, "http://127.0.0.1:3001");
+        assert_eq!(problem, None);
+        std::fs::write(&file, "{").unwrap();
+        let (config, problem) = super::read_config(&dir);
+        assert_eq!(config.url, "http://127.0.0.1:3001");
+        assert!(problem.unwrap().contains("aidp-desk.json invalide : "));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

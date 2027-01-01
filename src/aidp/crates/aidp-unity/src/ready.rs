@@ -3,15 +3,17 @@
 use crate::bridge_file::{read_json, request_and_wait, unique_id};
 use crate::checkout::{checkout_branch, fast_forward, is_editor_noise};
 use crate::error::UnityError;
-use crate::git::{git, git_succeeds};
+use crate::git::git;
 use crate::models::constants::batch::{DEFAULT_EDITOR, FLAG_PROJECT_PATH};
 use crate::models::constants::bridge::EMPTY_REQUEST_BODY;
 use crate::models::constants::ready::*;
 use crate::models::enums::{CheckoutRule, HeartbeatState, ReadyBlock};
 use crate::models::{CompileResult, Heartbeat, UnityReadyReport, UnityReadyRequest};
 use crate::refresh::{request_file, result_file};
+use aidp_core::git::unstaged_non_eol_changes;
 use aidp_core::models::constants::git::{CHECKOUT, FETCH, ORIGIN_REMOTE, PATH_SEPARATOR_ARG};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::tool_client::ToolClient;
 use aidp_util::join_parts::join_parts;
 use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
@@ -124,12 +126,12 @@ fn ensure_ready_pausing(
 
 fn discard_editor_noise(runner: &dyn ProcessRunner, project: &Path) -> Result<(), UnityError> {
     let listed = git(runner, project, &GIT_DIFF_NAMES)?;
+    let changed = unstaged_non_eol_changes(&ToolClient::git(runner, project)).ok();
     for path in listed.split(NUL_SEPARATOR).filter(|path| !path.is_empty()) {
-        let noise = is_editor_noise(path, CheckoutRule::Ready) || {
-            let mut args: Vec<&str> = GIT_DIFF_IGNORE_EOL.to_vec();
-            args.extend([PATH_SEPARATOR_ARG, path]);
-            git_succeeds(runner, project, &args)
-        };
+        let noise = is_editor_noise(path, CheckoutRule::Ready)
+            || changed
+                .as_ref()
+                .is_some_and(|changed| !changed.contains(path));
         if !noise {
             continue;
         }

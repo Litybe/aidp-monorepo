@@ -14,6 +14,7 @@ use crate::models::constants::sql::{
 use crate::models::constants::state_keys::{LEGACY_ARCHIVE_DIR, META_COUNTER};
 use crate::models::enums::{StateLabel, TicketError};
 use crate::models::local_ticket::LocalTicket;
+use crate::models::ticket_child::TicketChild;
 use crate::state_access;
 use crate::{note, safe_name, ticket_rows};
 use aidp_state::meta::{meta_get, meta_set};
@@ -131,6 +132,15 @@ impl TicketStore {
     /// Tickets matching `filter`, in dequeue order ([`crate::order::sort_key`]).
     pub fn list(&self, filter: &ListFilter) -> Result<Vec<Ticket>, TicketError> {
         self.query(filter, false)
+    }
+
+    /// The sub-tasks of `key`, archived ones left out; only the rows naming it are decoded.
+    pub fn children_of(&self, key: &str) -> Result<Vec<TicketChild>, TicketError> {
+        let candidates = self
+            .database
+            .read(|connection| ticket_rows::child_candidates(connection, key))
+            .map_err(read_failed("listing sub-tasks"))?;
+        Ok(crate::links::children_of(key, &candidates))
     }
 
     /// [`Self::list`] without the finished tickets: status `done` or `cancelled`, or the done
@@ -322,7 +332,7 @@ impl TicketStore {
                 })?;
             let before = (ticket.clone(), body.clone(), extra.clone());
             let result = apply(transaction, &mut ticket, &mut body, &mut extra)?;
-            if before == (ticket.clone(), body.clone(), extra.clone()) {
+            if before.0 == ticket && before.1 == body && before.2 == extra {
                 return Ok((ticket, result));
             }
             safe_name::check("key", &ticket.key)?;

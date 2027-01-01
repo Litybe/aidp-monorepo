@@ -127,7 +127,7 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
     match kind {
         _ if value.is_null() => Ok(()),
         Kind::Path if text_ok(value, true) => Ok(()),
-        Kind::Path => Err(MESSAGE_ABSOLUTE_PATH.into()),
+        Kind::Path => Err("must be an absolute path".into()),
         Kind::OriginList if list_ok(false) => Ok(()),
         Kind::OriginList => Err("must be a list of http:// or https:// origins".into()),
         Kind::Int((low, high)) if value.as_u64().is_some_and(|n| (low..=high).contains(&n)) => {
@@ -224,7 +224,7 @@ fn invalid(issues: Vec<(String, String)>) -> (u16, Value) {
         ApiStatus::BadRequest.status(),
         json!(SettingsRefusal {
             code: CODE_INVALID,
-            error: MESSAGE_INVALID,
+            error: "invalid general settings",
             issues,
         }),
     )
@@ -276,7 +276,7 @@ fn real_env(name: &str) -> Option<String> {
 pub fn handle(method: &Method, path: &str, body: &Value) -> Option<(u16, Value)> {
     let segments = api_segments(path);
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-    if segments != [SETTINGS_SEGMENT, SEGMENT_GENERAL] {
+    if segments != [SETTINGS_SEGMENT, "general"] {
         return None;
     }
     let outcome = match method {

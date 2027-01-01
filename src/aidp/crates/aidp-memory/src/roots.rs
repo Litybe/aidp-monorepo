@@ -5,6 +5,7 @@ use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::Source;
 use crate::models::index_root::IndexRoot;
+use aidp_tickets::store::TicketStore;
 use std::path::Path;
 
 /// `<vault>/Knowledge/<project>`, indexed as `knowledge` under the same prefix.
@@ -23,11 +24,14 @@ pub fn global_knowledge_root(vault_root: &Path) -> IndexRoot {
 
 /// The note of `issue` mirrored in the vault for the repository at `project_root`.
 pub fn ticket_mirror(vault_root: &Path, project_root: &Path, issue: &str) -> Option<String> {
+    ticket_note(&TicketStore::open(vault_root).ok()?, project_root, issue)
+}
+
+/// Like [`ticket_mirror`], from a store the caller already opened.
+pub fn ticket_note(store: &TicketStore, project_root: &Path, issue: &str) -> Option<String> {
     let issue = safe_issue(issue)?;
     let repo = aidp_core::vault::repo_segment(project_root);
-    aidp_tickets::store::TicketStore::open(vault_root)
-        .ok()?
-        .note_text(issue, &repo)
+    store.note_text(issue, &repo)
 }
 
 #[cfg(test)]

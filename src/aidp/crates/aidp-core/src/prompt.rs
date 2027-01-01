@@ -6,6 +6,7 @@ use crate::models::constants::knowledge_context::{
     KNOWLEDGE_BLOCK_HEADING, SETTINGS_KNOWLEDGE_KEY,
 };
 use crate::models::constants::skills::SKILL_CALL_PREFIX;
+use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::AgentRole;
 use crate::models::prompt_form::PromptForm;
 use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};
@@ -36,7 +37,7 @@ pub fn build_prompt_text_with_form(
     form: PromptForm,
 ) -> anyhow::Result<String> {
     let stage = pipeline::find_stage(pipe, stage_name)
-        .ok_or_else(|| anyhow::anyhow!("unknown stage: {stage_name}"))?;
+        .ok_or_else(|| PipelineError::UnknownStage(format!("unknown stage: {stage_name}")))?;
     let stage_dir = state.stage_dir(stage_name, stage.placement());
     Ok(build_prompt_with_form(pipe, stage, state, &stage_dir, form))
 }

@@ -156,3 +156,18 @@ fn a_delegate_task_takes_the_model_and_effort_of_its_option() {
     assert_eq!(activity.subagents[0].model.as_deref(), Some("m1"));
     assert_eq!(activity.subagents[0].effort.as_deref(), Some("low"));
 }
+
+#[test]
+fn the_model_map_is_read_once_for_several_delegations() {
+    let calls = [
+        tool_use("d1", "delegate_task", json!({"tasks": [{"goal": "A"}]})),
+        tool_use("d2", "delegate_task", json!({"tasks": [{"goal": "B"}]})),
+    ];
+    let reads = std::cell::Cell::new(0);
+    let models = || {
+        reads.set(reads.get() + 1);
+        ModelMap::default()
+    };
+    assert_eq!(activity_from_events(&calls, &models).total, 2);
+    assert_eq!(reads.get(), 1);
+}

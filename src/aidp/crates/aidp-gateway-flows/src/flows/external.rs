@@ -100,7 +100,7 @@ fn conflict(message: String) -> anyhow::Error {
         message,
         existing: None,
     }
-    .into()
+    .carried()
 }
 
 fn outputs_of(result: &ExternalResult) -> anyhow::Result<BTreeMap<String, Value>> {
@@ -316,7 +316,9 @@ impl Executor {
                 None if is_known_id(&state, job_id) => {
                     Err(conflict(format!("job `{job_id}` is not pending")))
                 }
-                None => Err(FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")).into()),
+                None => {
+                    Err(FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")).carried())
+                }
             };
         };
         if !accepts_work(&state) {

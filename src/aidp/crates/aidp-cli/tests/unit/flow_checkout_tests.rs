@@ -580,3 +580,39 @@ fn a_missing_editor_version_file_still_loses_its_skip_worktree_flag() {
         .git(&["ls-files", "-v"])
         .contains("S ProjectSettings/ProjectVersion.txt"));
 }
+
+/// The shared `git`, counting the `diff` calls it answers.
+struct CountingGit {
+    inner: SharedGit,
+    diffs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ProcessRunner for CountingGit {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        if spec.args.iter().any(|arg| arg == "diff") {
+            self.diffs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.inner.output(spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.inner.spawn(spec)
+    }
+}
+
+#[test]
+fn modified_files_are_compared_with_one_diff() {
+    let mut repo = repo(false);
+    write(&repo.dir, "Assets/b.txt", "b");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "b"]);
+    write(&repo.dir, "Assets/a.txt", "changed");
+    write(&repo.dir, "Assets/b.txt", "changed");
+    let diffs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    repo.ctx.runner = Arc::new(CountingGit {
+        inner: repo.git.clone(),
+        diffs: diffs.clone(),
+    });
+    assert_eq!(dirty_files(&repo.ctx, &repo.dir).unwrap().len(), 2);
+    assert_eq!(diffs.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

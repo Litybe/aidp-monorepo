@@ -8,11 +8,11 @@ pub const LITERAL_PATHS: &str = "core.quotepath=false";
 pub const NO_RENAMES_FLAG: &str = "--no-renames";
 pub const NUL_FLAG: &str = "-z";
 pub const RAW_FLAG: &str = "--raw";
+pub const NO_ABBREV_FLAG: &str = "--no-abbrev";
 /// Mode of a submodule entry: it has no blob to publish.
 pub const GITLINK_MODE: &str = "160000";
-pub const SIZE_FLAG: &str = "-s";
-pub const BLOB: &str = "blob";
-pub const OBJECT_SEPARATOR: &str = ":";
+pub const BATCH_CHECK_FLAG: &str = "--batch-check";
+pub const BATCH_FLAG: &str = "--batch";
 pub const LAST_COMMIT_FLAG: &str = "-1";
 pub const MESSAGE_FORMAT: &str = "--pretty=%B";
 pub const RESET: &str = "reset";

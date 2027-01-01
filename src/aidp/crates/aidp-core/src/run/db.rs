@@ -10,6 +10,7 @@ use crate::models::constants::run_cold::{
     SELECT_RUN_DATA_NATIVE_COLD, UPSERT_RUN_COLD,
 };
 use crate::models::constants::run_sql::*;
+use crate::models::enums::run_error::RunError;
 use crate::models::enums::run_mode::RunMode;
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
@@ -56,7 +57,7 @@ pub fn save(state: &RunState) -> anyhow::Result<()> {
     save_in(&database, state, None)
 }
 
-/// Inserts the row of a new run; a run that already has this id is a [`crate::Error::Conflict`]
+/// Inserts the row of a new run; a run that already has this id is a [`RunError::Conflict`]
 /// and nothing is written. Every creation path uses this, never [`save`].
 pub fn create(state: &RunState) -> anyhow::Result<()> {
     let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
@@ -75,7 +76,7 @@ pub fn create_in(
             .optional()?
             .is_some();
         if taken {
-            return Err(anyhow::Error::new(crate::Error::Conflict(format!(
+            return Err(anyhow::Error::new(RunError::Conflict(format!(
                 "run {} already exists in the state database",
                 state.run_id
             ))));
@@ -114,7 +115,7 @@ pub fn write_run_at(
 }
 
 fn run_not_found(run_id: &str) -> anyhow::Error {
-    anyhow::Error::new(crate::Error::NotFound(format!(
+    anyhow::Error::new(RunError::NotFound(format!(
         "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
     )))
 }
@@ -532,7 +533,7 @@ fn decode_records(
     connection: &Connection,
     clause: &str,
     arguments: &[&dyn rusqlite::ToSql],
-) -> anyhow::Result<Vec<Result<RunRecord, crate::Error>>> {
+) -> anyhow::Result<Vec<Result<RunRecord, RunError>>> {
     let sql = format!("SELECT {RUN_FULL_COLUMNS} FROM {RUNS_WITH_COLD} {clause}");
     let mut statement = connection.prepare_cached(&sql)?;
     let rows = statement.query_map(arguments, |row| {
@@ -541,7 +542,7 @@ fn decode_records(
     let mut records = Vec::new();
     for row in rows {
         let (run_id, parts) = row?;
-        records.push(build(parts).map_err(|error| crate::Error::UnreadableRun {
+        records.push(build(parts).map_err(|error| RunError::Unreadable {
             run_id,
             cause: format!("{error:#}"),
         }));
@@ -612,6 +613,25 @@ pub fn find_by_workflow_run_id(
             "WHERE workflow_run_id = ?1 ORDER BY started_at_ms DESC LIMIT 1",
             &[&workflow_run_id],
         )
+    })
+}
+
+/// The newest daemon run started with `client_request_id`, read without decoding the others.
+pub fn find_by_client_request_id(
+    database: &StateDb,
+    client_request_id: &str,
+) -> anyhow::Result<Option<RunSummary>> {
+    database.read(|connection| {
+        Ok(select_summaries(
+            connection,
+            "WHERE native IS NOT NULL AND COALESCE(\
+             CASE WHEN json_valid(c.request) THEN json_extract(c.request, '$.clientRequestId') END, \
+             CASE WHEN json_valid(native) THEN json_extract(native, '$.request.clientRequestId') END\
+             ) = ?1 ORDER BY started_at_ms DESC, run_id DESC LIMIT 1",
+            &[&client_request_id],
+        )?
+        .into_iter()
+        .next())
     })
 }
 
@@ -817,12 +837,12 @@ pub fn load_in(
     load_from(&database, run_id)
 }
 
-/// Loads run `run_id` from `database`; a [`crate::Error::NotFound`] when it holds none.
+/// Loads run `run_id` from `database`; a [`RunError::NotFound`] when it holds none.
 pub fn load_from(database: &StateDb, run_id: &str) -> anyhow::Result<RunState> {
     find(database, run_id)?
         .map(|record| record.state)
         .ok_or_else(|| {
-            anyhow::Error::new(crate::Error::NotFound(format!(
+            anyhow::Error::new(RunError::NotFound(format!(
                 "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
             )))
         })
@@ -837,7 +857,7 @@ pub fn run_dir_for_in(
 ) -> anyhow::Result<std::path::PathBuf> {
     match load_in(vault, workspace_root, run_id) {
         Ok(state) => Ok(state.run_dir),
-        Err(error) if matches!(error.downcast_ref(), Some(crate::Error::NotFound(_))) => {
+        Err(error) if matches!(error.downcast_ref(), Some(RunError::NotFound(_))) => {
             Ok(workspace_root
                 .join(aidp_util::names::LEGACY_PIPELINES_DIR)
                 .join(run_id))

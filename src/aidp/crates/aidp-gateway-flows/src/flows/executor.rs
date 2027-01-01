@@ -10,7 +10,7 @@ use super::pipeline_inputs;
 use super::recovery::FlowWorker;
 use super::registry::{
     ActionContext, PipelineLaunch, ProbeContext, Registry, SessionStart, SessionState,
-    DEFAULT_AUTONOMOUS, WITH_AUTONOMOUS, WITH_AUTO_APPROVE_GATES, WITH_ENGINE,
+    DEFAULT_AUTONOMOUS,
 };
 use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
@@ -20,7 +20,7 @@ use crate::models::constants::flow_actions::{
     ACTION_GH_MERGE, EVENT_FLOW_MERGED, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
 };
 use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
-use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
+use crate::models::constants::flow_inbox_context::CONTEXT_OUTPUT_KEYS;
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::flow_probes::OUTPUT_PASSED;
 use crate::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
@@ -69,8 +69,6 @@ mod project_checkout;
 
 const LOCK_POLL: Duration = Duration::from_millis(25);
 const LOCK_POLL_MAX: Duration = Duration::from_millis(200);
-/// Bus event published when a ticket reaches its token or Pixellab ceiling.
-pub const TICKET_BUDGET_EVENT: &str = "ticket.budget_exceeded";
 
 pub struct Executor {
     pub(super) store: FlowStore,
@@ -163,7 +161,7 @@ pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
 
 /// The step the machine is positioned on: the top frame's step at its index.
 fn gates_of(with: &BTreeMap<String, Value>) -> Option<Vec<String>> {
-    let list = with.get(WITH_AUTO_APPROVE_GATES)?.as_array()?;
+    let list = with.get("autoApproveGates")?.as_array()?;
     Some(
         list.iter()
             .filter_map(|gate| gate.as_str().map(str::to_string))
@@ -270,7 +268,7 @@ impl Executor {
 
     /// The repo segment and state of run `key`.
     pub fn load(&self, key: &str) -> anyhow::Result<(String, FlowState)> {
-        let not_found = || FlowEngineError::NotFound(format!("no flow run for `{key}`"));
+        let not_found = || FlowEngineError::NotFound(format!("no flow run for `{key}`")).carried();
         let repo = self
             .store
             .read_index_entry(key)?
@@ -326,7 +324,7 @@ impl Executor {
                 message: format!("the detail of flow `{key}` was purged: start a new run"),
                 existing: None,
             }
-            .into());
+            .carried());
         }
         Ok(())
     }
@@ -837,12 +835,12 @@ impl Executor {
             inputs_file,
             auto_approve_gates: gates_of(with),
             autonomous: with
-                .get(WITH_AUTONOMOUS)
+                .get("autonomous")
                 .and_then(Value::as_bool)
                 .unwrap_or(DEFAULT_AUTONOMOUS),
             headless: false,
             engine: with
-                .get(WITH_ENGINE)
+                .get("engine")
                 .and_then(Value::as_str)
                 .and_then(Engine::parse),
             effort: effort.map(str::to_string),
@@ -1108,7 +1106,7 @@ impl Executor {
             return Ok(false);
         };
         self.ports.bus.emit(
-            TICKET_BUDGET_EVENT,
+            "ticket.budget_exceeded",
             serde_json::json!({
                 "key": key,
                 "ticket": ticket,
@@ -1745,7 +1743,7 @@ impl Executor {
             );
             match outcome {
                 Ok(_) => {}
-                Err(error) if error.downcast_ref::<FlowEngineError>().is_some() => {
+                Err(error) if FlowEngineError::of(&error).is_some() => {
                     tracing::debug!(key, %error, "manual pipeline result dropped");
                 }
                 Err(error) => {
@@ -1785,10 +1783,7 @@ fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
         .filter(|(_, _, context)| !context.is_empty())
         .max_by(|left, right| left.1.cmp(&right.1))
         .map(|(id, _, context)| (id, context))?;
-    context.insert(
-        CONTEXT_FROM_STEP.to_string(),
-        Value::String(step_id.clone()),
-    );
+    context.insert("from_step".to_string(), Value::String(step_id.clone()));
     Some(Value::Object(context))
 }
 

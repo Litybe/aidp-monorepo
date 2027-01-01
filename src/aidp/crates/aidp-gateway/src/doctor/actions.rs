@@ -15,13 +15,11 @@ use crate::models::bug_reading::BugReading;
 use crate::models::constants::doctor::{
     DOCTOR_ACTOR, GH_PROGRAM, GH_REPO_FLAG, GH_UPDATE_BRANCH, HARNESS_AUTHOR, HARNESS_BASE,
     HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP, HARNESS_REPO_SKILL, PARAM_CRITERION,
-    PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_FILES, PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO,
-    PARAM_RESOURCE, PARAM_STEP, PARAM_SUMMARY, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY,
+    PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_STEP, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY,
     STATE_TO_TEST,
 };
 use crate::models::constants::flow_actions::{
-    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, VERB_TICKET, VERB_TICKET_LABEL,
-    WITH_ALLOW_EXTRA,
+    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_TICKET, VERB_TICKET_LABEL, WITH_ALLOW_EXTRA,
 };
 use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
@@ -251,8 +249,8 @@ fn update_pr_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
         .map(|(_, state)| state);
     let known = state.as_ref().and_then(facts::pull_request);
     let number =
-        text_param(target, PARAM_PR).or_else(|| known.as_ref().map(|pr| pr.number.to_string()));
-    let repo = text_param(target, PARAM_REPO).or_else(|| known.and_then(|pr| pr.repository));
+        text_param(target, "pr").or_else(|| known.as_ref().map(|pr| pr.number.to_string()));
+    let repo = text_param(target, "repo").or_else(|| known.and_then(|pr| pr.repository));
     let (Some(number), Some(repo)) = (number, repo) else {
         return Refused("no pull request number and repository".to_string());
     };
@@ -317,7 +315,7 @@ pub(super) fn now_utc(target: &ActionTarget<'_>) -> chrono::DateTime<chrono::Utc
 /// editor heartbeat has been dead for over `stuck_minutes`.
 fn release_unity_lock(target: &ActionTarget<'_>) -> DoctorActionResult {
     let executor = target.engine.executor();
-    let resource = text_param(target, PARAM_RESOURCE)
+    let resource = text_param(target, "resource")
         .or_else(|| project_id_of(target).map(|project| resource_key(UNITY_EDITOR, &project)));
     let Some(resource) = resource else {
         return Refused("no Unity lock to name".to_string());
@@ -479,7 +477,7 @@ fn create_bug_ticket(target: &ActionTarget<'_>) -> DoctorActionResult {
         ));
     }
     report.push_str(&format!("\n\nIncident du docteur : `{}`.\n", candidate.id));
-    let summary = text_param(target, PARAM_SUMMARY).unwrap_or_else(|| {
+    let summary = text_param(target, "summary").unwrap_or_else(|| {
         diagnosis
             .cause
             .lines()
@@ -548,7 +546,7 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         Err(reason) => return Refused(reason),
     };
     let changed = converge::infra_changes(&git, &base, &remote_tip);
-    let mut wanted = list_param(target, PARAM_FILES);
+    let mut wanted = list_param(target, "files");
     if wanted.is_empty() {
         wanted = changed
             .iter()
@@ -712,7 +710,9 @@ pub fn follow_up(target: &ActionTarget<'_>, action: DoctorAction) -> FollowUp {
     }
     if relaunch {
         notes.push(match abort_dead_flow(target) {
-            Done(detail) | DoctorActionResult::Opened { detail, .. } => {
+            Done(detail)
+            | DoctorActionResult::BudgetRaised(detail)
+            | DoctorActionResult::Opened { detail, .. } => {
                 format!("test relaunched: {detail}")
             }
             Failed(detail) | Refused(detail) => format!("test not relaunched: {detail}"),
@@ -726,7 +726,7 @@ pub fn follow_up(target: &ActionTarget<'_>, action: DoctorAction) -> FollowUp {
 
 /// `aidp flow bug-rearm KEY`: true when the cap was re-armed, false when the guard window refused.
 fn rearm_cap(target: &ActionTarget<'_>, ticket: &str) -> Result<bool, String> {
-    let action = SubprocessAction::new([VERB_FLOW, VERB_FLOW_BUG_REARM, PLACEHOLDER_KEY_ARG]);
+    let action = SubprocessAction::new([VERB_FLOW, "bug-rearm", PLACEHOLDER_KEY_ARG]);
     let runner = target.engine.executor().ports().runner.clone();
     let context = ActionContext {
         key: ticket,
@@ -745,7 +745,7 @@ fn rearm_cap(target: &ActionTarget<'_>, ticket: &str) -> Result<bool, String> {
 
 /// The repository a patch targets: the diagnosis names it, else its paths tell.
 fn harness_repo(target: &ActionTarget<'_>, patch: &str) -> Option<String> {
-    if let Some(named) = text_param(target, PARAM_HARNESS_REPO) {
+    if let Some(named) = text_param(target, "repo") {
         return crate::doctor::harness_repos::canonical_repo(&named, target.settings);
     }
     let paths = patch_paths(patch);

@@ -29,20 +29,16 @@ fn fenced(body: &str) -> String {
 fn render_thread(thread: &PrFixThreadInput) -> String {
     let line = thread.line.map(|n| format!(":{n}")).unwrap_or_default();
     let mut block = format!(
-        "### Thread {}\n{FILE_LABEL} {}{line}\n\n",
+        "### Thread {}\nFile: {}{line}\n\n",
         escape(&thread.id),
         escape(&thread.path)
     );
     block.push_str(&format!(
-        "{DIFF_FENCE_OPEN}\n{}\n{CODE_FENCE}\n\n{CONVERSATION_LABEL}\n",
+        "{DIFF_FENCE_OPEN}\n{}\n{CODE_FENCE}\n\nConversation:\n",
         escape(&thread.diff_hunk)
     ));
     for (author, body) in &thread.conversation {
-        block.push_str(&format!(
-            "\n{COMMENT_AUTHOR_LABEL} {}\n{}\n",
-            escape(author),
-            fenced(body)
-        ));
+        block.push_str(&format!("\nAuthor: {}\n{}\n", escape(author), fenced(body)));
     }
     block
 }
@@ -68,17 +64,17 @@ fn render_note(note: Option<&str>) -> String {
 
 fn placeholder_value(name: &str, input: &PrFixRecipeInput) -> Option<String> {
     match name {
-        PLACEHOLDER_REPO => Some(escape(&input.repo)),
-        PLACEHOLDER_PR_NUMBER => Some(input.pr_number.to_string()),
-        PLACEHOLDER_HEAD_BRANCH => Some(escape(&input.head_branch)),
-        PLACEHOLDER_THREADS => Some(join_or_none(
+        "repo" => Some(escape(&input.repo)),
+        "pr_number" => Some(input.pr_number.to_string()),
+        "head_branch" => Some(escape(&input.head_branch)),
+        "threads" => Some(join_or_none(
             input.threads.iter().map(render_thread).collect(),
         )),
-        PLACEHOLDER_POINTS => Some(join_or_none(
+        "points" => Some(join_or_none(
             input.points.iter().map(render_point).collect(),
         )),
-        PLACEHOLDER_NOTE => Some(render_note(input.note.as_deref())),
-        PLACEHOLDER_SUMMARY_PREFIX => Some(PR_FIX_SUMMARY_PREFIX.to_string()),
+        "note" => Some(render_note(input.note.as_deref())),
+        "summary_prefix" => Some(PR_FIX_SUMMARY_PREFIX.to_string()),
         _ => None,
     }
 }

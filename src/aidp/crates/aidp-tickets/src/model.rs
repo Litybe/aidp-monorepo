@@ -5,6 +5,7 @@
 
 use crate::models::enums::adoption_reason::AdoptionReason;
 use crate::models::enums::pr_state::PrState;
+use crate::models::enums::word_error::WordError;
 use crate::models::track::Track;
 use chrono::{DateTime, Utc};
 use serde::de::{self, Visitor};
@@ -84,7 +85,7 @@ impl FromStr for Status {
             "in_progress" | "inprogress" => Ok(Status::InProgress),
             "in_review" | "inreview" => Ok(Status::InReview),
             "canceled" => Ok(Status::Cancelled),
-            _ => anyhow::bail!("unknown status `{s}`: expected todo/queued/in-progress/in-review/done/blocked/cancelled"),
+            _ => Err(WordError::Status(s.to_string()).into()),
         }
     }
 }
@@ -217,9 +218,7 @@ impl FromStr for Priority {
             "medium" | "p3" | "3" => Ok(Priority::Medium),
             "low" | "p4" | "4" => Ok(Priority::Low),
             "lowest" | "p5" | "5" => Ok(Priority::Lowest),
-            _ => anyhow::bail!(
-                "unknown priority `{s}`: expected highest/high/medium/low/lowest, P1..P5, or 1..5"
-            ),
+            _ => Err(WordError::Priority(s.to_string()).into()),
         }
     }
 }
@@ -304,7 +303,7 @@ impl FromStr for Source {
     /// Case-insensitive `github` or `local`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Source::from_label(&s.trim().to_ascii_lowercase())
-            .ok_or_else(|| anyhow::anyhow!("unknown source `{s}`: expected github/local"))
+            .ok_or_else(|| WordError::Source(s.to_string()).into())
     }
 }
 
@@ -345,7 +344,7 @@ impl FromStr for IssueType {
             "task" => Ok(IssueType::Task),
             "bug" => Ok(IssueType::Bug),
             "spike" => Ok(IssueType::Spike),
-            _ => anyhow::bail!("unknown issue type `{s}`: expected story/task/bug/spike"),
+            _ => Err(WordError::IssueType(s.to_string()).into()),
         }
     }
 }

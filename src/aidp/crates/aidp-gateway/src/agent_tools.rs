@@ -109,30 +109,32 @@ impl ClaudeSettings {
         }
     }
 
-    fn read(sources: &AgentToolsSources, user: Option<&Value>) -> Self {
+    fn read(sources: &AgentToolsSources, user: Option<&Value>, home: &[Value]) -> Self {
         let mut settings = Self::default();
         let directories: BTreeSet<&Path> =
             project_directories(sources).chain(sources.home).collect();
         for directory in directories {
             settings.absorb(claude_project(user, directory));
+            if sources.home == Some(directory) {
+                continue;
+            }
             for file in CLAUDE_SETTINGS_FILES {
                 settings.absorb(read_json(&directory.join(CLAUDE_DIR).join(file)).as_ref());
             }
         }
+        home.iter()
+            .for_each(|document| settings.absorb(Some(document)));
         settings
     }
 
     /// The approvals written in the user's own files: a repository cannot approve its servers.
-    fn read_user(sources: &AgentToolsSources, user: Option<&Value>) -> Self {
+    fn read_user(sources: &AgentToolsSources, user: Option<&Value>, home: &[Value]) -> Self {
         let mut settings = Self::default();
         for directory in project_directories(sources) {
             settings.absorb(claude_project(user, directory));
         }
-        if let Some(home) = sources.home {
-            for file in CLAUDE_SETTINGS_FILES {
-                settings.absorb(read_json(&home.join(CLAUDE_DIR).join(file)).as_ref());
-            }
-        }
+        home.iter()
+            .for_each(|document| settings.absorb(Some(document)));
         settings
     }
 
@@ -145,6 +147,31 @@ impl ClaudeSettings {
             Some(PENDING_APPROVAL.to_string())
         }
     }
+}
+
+/// The settings files of the home directory, read once for both sets of approvals.
+fn home_documents(sources: &AgentToolsSources) -> Vec<Value> {
+    sources
+        .home
+        .into_iter()
+        .flat_map(|home| {
+            CLAUDE_SETTINGS_FILES
+                .into_iter()
+                .filter_map(move |file| read_json(&home.join(CLAUDE_DIR).join(file)))
+        })
+        .collect()
+}
+
+/// Every server of the `.mcp.json` files, the nearest directory first.
+fn mcp_file_servers(sources: &AgentToolsSources) -> Vec<(String, Value)> {
+    project_directories(sources)
+        .filter_map(|directory| read_json(&directory.join(MCP_FILE)))
+        .flat_map(|project| {
+            object(Some(&project), SERVERS_KEY)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -312,7 +339,7 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
     let user = sources
         .home
         .and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
-    let settings = ClaudeSettings::read(sources, user.as_ref());
+    let settings = ClaudeSettings::read(sources, user.as_ref(), &home_documents(sources));
     let agent = AgentKind::Claude;
     let local = claude_project(user.as_ref(), sources.cwd);
     add_servers(
@@ -322,14 +349,11 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
         object(local, SERVERS_KEY),
         &settings.variables,
     );
-    for directory in project_directories(sources) {
-        let project = read_json(&directory.join(MCP_FILE));
-        for (name, entry) in object(project.as_ref(), SERVERS_KEY).into_iter().flatten() {
-            let reason = settings
-                .rejection(name)
-                .or_else(|| missing_variables(sources, entry, &settings.variables));
-            merged.add(agent, name, entry, reason);
-        }
+    for (name, entry) in mcp_file_servers(sources) {
+        let reason = settings
+            .rejection(&name)
+            .or_else(|| missing_variables(sources, &entry, &settings.variables));
+        merged.add(agent, &name, &entry, reason);
     }
     add_servers(
         merged,
@@ -346,8 +370,9 @@ pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(Strin
     let user = sources
         .home
         .and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
-    let refusals = ClaudeSettings::read(sources, user.as_ref()).disabled;
-    let approvals = ClaudeSettings::read_user(sources, user.as_ref());
+    let home = home_documents(sources);
+    let refusals = ClaudeSettings::read(sources, user.as_ref(), &home).disabled;
+    let approvals = ClaudeSettings::read_user(sources, user.as_ref(), &home);
     let mut approved: Vec<(String, Value)> = Vec::new();
     for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), SERVERS_KEY)
         .into_iter()
@@ -355,14 +380,11 @@ pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(Strin
     {
         approved.push((name.clone(), entry.clone()));
     }
-    for directory in project_directories(sources) {
-        let project = read_json(&directory.join(MCP_FILE));
-        for (name, entry) in object(project.as_ref(), SERVERS_KEY).into_iter().flatten() {
-            if !refusals.contains(name) && approvals.rejection(name).is_none() {
-                approved.push((name.clone(), entry.clone()));
-            }
-        }
-    }
+    approved.extend(
+        mcp_file_servers(sources)
+            .into_iter()
+            .filter(|(name, _)| !refusals.contains(name) && approvals.rejection(name).is_none()),
+    );
     approved
 }
 

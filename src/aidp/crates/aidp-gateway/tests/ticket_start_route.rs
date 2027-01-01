@@ -143,3 +143,47 @@ fn a_purged_ticket_loads_with_the_marker_and_refuses_a_start() {
     assert_eq!(shown["body"], "");
     assert_eq!(status, STATUS_CONFLICT);
 }
+
+#[test]
+fn an_action_on_an_unknown_ticket_answers_conflict_not_a_missing_route() {
+    let vault = TempWorkspace::new("gw-cancel-vault-unknown");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    seed_vault(vault.path(), Status::Todo);
+    let daemon = TestDaemon::boot(vault.path());
+
+    for (action, request) in [
+        ("cancel", json!({})),
+        (START_SEGMENT, json!({})),
+        ("status", json!({ "status": "done" })),
+    ] {
+        let path = format!("{API_BASE}{TICKETS_PREFIX}/LOC-404/{action}");
+        let (status, body) = daemon.post(&path, request);
+
+        assert_eq!(status, STATUS_CONFLICT, "{action}: {body}");
+        assert_eq!(body["code"], "conflict", "{action}");
+    }
+}
+
+#[test]
+fn a_mistyped_body_is_refused_instead_of_read_as_the_default() {
+    let vault = TempWorkspace::new("gw-body-vault-mistyped");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    seed_vault(vault.path(), Status::Todo);
+    let daemon = TestDaemon::boot(vault.path());
+
+    let (status, body) = daemon.post(
+        &format!("{API_BASE}/projects/import"),
+        json!({ "projects": [1] }),
+    );
+    assert_eq!(status, STATUS_BAD_REQUEST, "{body}");
+
+    let automation = json!({
+        "name": "nightly",
+        "trigger": { "kind": "webhook" },
+        "action": { "kind": "none" },
+    });
+    let (_, created) = daemon.post(&format!("{API_BASE}/automations"), automation);
+    let id = created["id"].as_str().expect("the automation is created");
+    let (status, body) = daemon.put(&format!("{API_BASE}/automations/{id}"), json!([1]));
+    assert_eq!(status, STATUS_BAD_REQUEST, "{body}");
+}

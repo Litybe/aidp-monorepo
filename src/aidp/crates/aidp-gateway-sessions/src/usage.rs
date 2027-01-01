@@ -6,7 +6,7 @@
 //!
 //! (2) The append-only history of the `rate_limit` snapshots the claude CLI
 //! emits, which today only ever lives in memory and is lost on restart. This
-//! module owns the on-disk file format (`store::append_jsonl`/`read_jsonl`)
+//! module owns the on-disk file format (`store::append_jsonl`/`read_jsonl_newest`)
 //! and the "what can we trust right after a restart" query.
 //!
 //! No price table, no dependency on `aidp-core`: `SessionRecord.cost_usd` is
@@ -23,7 +23,7 @@ use serde::Serialize;
 use crate::models::enums::usage_group::UsageGroup;
 use crate::models::TokenTotals;
 use crate::sessions::{RateLimitInfo, SessionRecord};
-use crate::store::{append_jsonl, read_jsonl};
+use crate::store::{append_jsonl, read_jsonl_newest};
 
 // ---------------------------------------------------------------------
 // Rate-limit snapshot history
@@ -46,10 +46,7 @@ pub fn read_rate_limit_history(state_dir: &Path, limit: usize) -> Vec<RateLimitI
     } else {
         limit
     };
-    let mut entries: Vec<RateLimitInfo> = read_jsonl(&rate_limit_file(state_dir));
-    entries.reverse();
-    entries.truncate(limit);
-    entries
+    read_jsonl_newest(&rate_limit_file(state_dir), limit)
 }
 
 /// The newest snapshot whose 5h window has not yet reset — what the daemon
@@ -57,11 +54,10 @@ pub fn read_rate_limit_history(state_dir: &Path, limit: usize) -> Vec<RateLimitI
 /// `None` when there is no history, or the newest entry's window already
 /// reset (or has no `five_hour` window at all).
 pub fn latest_live_snapshot(state_dir: &Path, now_ms: i64) -> Option<RateLimitInfo> {
-    let entries: Vec<RateLimitInfo> = read_jsonl(&rate_limit_file(state_dir));
-    let latest = entries.last()?;
+    let latest: RateLimitInfo = read_jsonl_newest(&rate_limit_file(state_dir), 1).pop()?;
     let five_hour = latest.five_hour.as_ref()?;
     if five_hour.resets_at * 1000 > now_ms {
-        Some(latest.clone())
+        Some(latest)
     } else {
         None
     }

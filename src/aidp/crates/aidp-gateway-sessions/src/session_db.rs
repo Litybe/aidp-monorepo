@@ -2,6 +2,7 @@
 
 use crate::models::constants::session_sql::*;
 use crate::models::enums::queue_reason::QueueReason;
+use crate::models::enums::session_db_error::SessionDbError;
 use crate::models::enums::{SessionEvent, SessionStatus};
 use crate::models::SessionQuery;
 use crate::queue::QueuedLaunch;
@@ -184,6 +185,7 @@ pub fn launch_request(database: &StateDb, id: &str) -> Option<serde_json::Value>
                 .optional()?
                 .flatten())
         })
+        .map_err(|error| tracing::warn!(session_id = id, %error, "launch request not read"))
         .ok()??;
     serde_json::from_str(&text).ok()
 }
@@ -209,7 +211,7 @@ pub fn set_queue_priority(database: &StateDb, id: &str, priority: i32) -> anyhow
 }
 
 /// Every launch waiting in the queue, rebuilt from its session row and replay row.
-pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
+pub fn queued_launches(database: &StateDb) -> Result<Vec<QueuedLaunch>, SessionDbError> {
     let rows = database
         .read(|connection| {
             let mut statement = connection.prepare_cached(SELECT_SESSION_QUEUE)?;
@@ -227,8 +229,9 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
-        .unwrap_or_default();
-    rows.into_iter()
+        .map_err(SessionDbError::Read)?;
+    let launches = rows
+        .into_iter()
         .filter_map(
             |(data, priority, queued_at_ms, workspace_key, reason, request)| {
                 let record = decode(data, StoredCold::default())?;
@@ -260,7 +263,8 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                 })
             },
         )
-        .collect()
+        .collect();
+    Ok(launches)
 }
 
 /// Deletes the replay rows no session row backs; returns how many went.
@@ -277,7 +281,7 @@ pub fn delete_queue_row(database: &StateDb, id: &str) -> anyhow::Result<()> {
 }
 
 /// The ids of the sessions that have a replay row, usable or not.
-pub fn queue_row_ids(database: &StateDb) -> Vec<String> {
+pub fn queue_row_ids(database: &StateDb) -> Result<Vec<String>, SessionDbError> {
     database
         .read(|connection| {
             let mut statement = connection.prepare_cached(SELECT_QUEUE_ROW_IDS)?;
@@ -286,7 +290,7 @@ pub fn queue_row_ids(database: &StateDb) -> Vec<String> {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ids)
         })
-        .unwrap_or_default()
+        .map_err(SessionDbError::Read)
 }
 
 /// The journaled `(from, event tag, to)` rows of session `id`, oldest first; the first `from` is unknown.
@@ -304,6 +308,7 @@ pub fn transitions_of(
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
+        .map_err(|error| tracing::warn!(session_id = id, %error, "transitions not read"))
         .unwrap_or_default();
     let mut from = None;
     let mut journal = Vec::new();
@@ -348,12 +353,13 @@ pub fn get(database: &StateDb, id: &str) -> Option<SessionRecord> {
                 })
                 .optional()?)
         })
+        .map_err(|error| tracing::warn!(session_id = id, %error, "session not read"))
         .ok()
         .flatten()
         .and_then(|(data, cold)| decode(data, cold))
 }
 
-pub fn exists(database: &StateDb, id: &str) -> bool {
+pub fn exists(database: &StateDb, id: &str) -> Result<bool, SessionDbError> {
     database
         .read(|connection| {
             Ok(connection
@@ -361,7 +367,7 @@ pub fn exists(database: &StateDb, id: &str) -> bool {
                 .optional()?
                 .is_some())
         })
-        .unwrap_or(false)
+        .map_err(SessionDbError::Read)
 }
 
 pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
@@ -399,6 +405,22 @@ pub fn count(database: &StateDb) -> usize {
             |connection| Ok(connection.query_row(COUNT_SESSIONS, [], |row| row.get::<_, i64>(0))?),
         )
         .map(|total| usize::try_from(total).unwrap_or(0))
+        .map_err(|error| tracing::warn!(%error, "sessions not counted"))
+        .unwrap_or(0)
+}
+
+/// How many stored sessions are in `status`, without reading their records.
+pub fn count_status(database: &StateDb, status: SessionStatus) -> usize {
+    database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM sessions WHERE status = ?1",
+                [status.as_str()],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .map_err(|error| tracing::warn!(%error, "sessions not counted"))
+        .map(|total| usize::try_from(total).unwrap_or(0))
         .unwrap_or(0)
 }
 
@@ -429,7 +451,11 @@ pub fn orphaned_ids(database: &StateDb) -> anyhow::Result<Vec<String>> {
 }
 
 /// True when another unarchived session uses the workspace `key`.
-pub fn workspace_in_use(database: &StateDb, key: &str, except_id: &str) -> bool {
+pub fn workspace_in_use(
+    database: &StateDb,
+    key: &str,
+    except_id: &str,
+) -> Result<bool, SessionDbError> {
     database
         .read(|connection| {
             Ok(connection
@@ -437,7 +463,7 @@ pub fn workspace_in_use(database: &StateDb, key: &str, except_id: &str) -> bool 
                 .optional()?
                 .is_some())
         })
-        .unwrap_or(false)
+        .map_err(SessionDbError::Read)
 }
 
 #[derive(Default)]

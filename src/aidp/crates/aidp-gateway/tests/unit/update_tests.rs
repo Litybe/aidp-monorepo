@@ -273,7 +273,7 @@ struct NoReleaseSource;
 
 impl ReleaseSource for NoReleaseSource {
     fn latest_tag(&self) -> anyhow::Result<String> {
-        anyhow::bail!("release not found")
+        Err(crate::models::enums::update_error::UpdateError::NoRelease.into())
     }
 
     fn fetch(&self, _tag: &str, _dest: &Path) -> anyhow::Result<()> {

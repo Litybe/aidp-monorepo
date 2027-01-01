@@ -3,7 +3,7 @@
 mod grid;
 mod input_body;
 mod keys;
-mod remote;
+pub(crate) mod remote;
 mod resize_body;
 mod select_kind;
 mod select_phase;
@@ -13,6 +13,8 @@ use self::input_body::InputBody;
 use self::resize_body::ResizeBody;
 use self::select_kind::SelectKind;
 use self::select_phase::SelectPhase;
+use crate::desk_error::DeskError;
+use crate::DeskConfig;
 use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
@@ -130,6 +132,8 @@ struct Meta {
     dead: bool,
     /// (cols, rows) of the grid.
     size: (u16, u16),
+    /// Why the last keystrokes or resize did not reach a remote terminal.
+    lost: Option<String>,
 }
 
 impl Default for Meta {
@@ -139,6 +143,7 @@ impl Default for Meta {
             title: None,
             dead: false,
             size: DEFAULT_SIZE,
+            lost: None,
         }
     }
 }
@@ -228,6 +233,45 @@ pub struct Frame {
     exit: Option<i32>,
     dead: bool,
     selected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lost: Option<String>,
+}
+
+/// Posts the pending keystrokes and size; both are tried, the first failure is returned.
+fn post_batch(
+    api: &remote::Api,
+    id: &str,
+    input: &[u8],
+    size: Option<(u16, u16)>,
+) -> Result<(), DeskError> {
+    let mut sent = Ok(());
+    if !input.is_empty() {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(input);
+        let body = serde_json::to_value(InputBody { b64 })?;
+        sent = api
+            .call("POST", &format!("/terminals/{id}/input"), Some(&body))
+            .map(drop);
+    }
+    if let Some((cols, rows)) = size {
+        let body = serde_json::to_value(ResizeBody { cols, rows })?;
+        let resized = api
+            .call("POST", &format!("/terminals/{id}/resize"), Some(&body))
+            .map(drop);
+        sent = sent.and(resized);
+    }
+    sent
+}
+
+/// Shows a failed send in the next frames; a later success clears it.
+fn record_send(meta: &Mutex<Meta>, dirty: &Dirty, sent: Result<(), DeskError>) {
+    let lost = sent.err().map(|error| error.to_string());
+    if let Ok(mut m) = meta.lock() {
+        if m.lost != lost {
+            m.lost = lost;
+            dirty.set();
+        }
+    }
 }
 
 pub struct Inst {
@@ -311,7 +355,7 @@ impl Inst {
 
         // Writer: consecutive keystrokes become a single POST.
         {
-            let (api, id) = (api.clone(), id.clone());
+            let (api, id, meta, dirty) = (api.clone(), id.clone(), meta.clone(), dirty.clone());
             std::thread::spawn(move || {
                 while let Ok(first) = rx.recv() {
                     let (mut buf, mut size) = (Vec::new(), None);
@@ -323,24 +367,7 @@ impl Inst {
                     while let Ok(next) = rx.try_recv() {
                         take(next);
                     }
-                    if !buf.is_empty() {
-                        use base64::Engine as _;
-                        let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
-                        let _ = api.call(
-                            "POST",
-                            &format!("/terminals/{id}/input"),
-                            serde_json::to_value(InputBody { b64 }).ok().as_ref(),
-                        );
-                    }
-                    if let Some((cols, rows)) = size {
-                        let _ = api.call(
-                            "POST",
-                            &format!("/terminals/{id}/resize"),
-                            serde_json::to_value(ResizeBody { cols, rows })
-                                .ok()
-                                .as_ref(),
-                        );
-                    }
+                    record_send(&meta, &dirty, post_batch(&api, &id, &buf, size));
                 }
             });
         }
@@ -454,6 +481,7 @@ impl Inst {
             title: m.title.clone(),
             exit: m.exit,
             dead: m.dead,
+            lost: m.lost.clone(),
         }
     }
 
@@ -620,13 +648,13 @@ impl Terms {
         self.map.lock().unwrap().remove(&id)
     }
 
-    fn get(&self, id: u32) -> Result<Arc<Inst>, String> {
+    fn get(&self, id: u32) -> Result<Arc<Inst>, DeskError> {
         self.map
             .lock()
             .unwrap()
             .get(&id)
             .cloned()
-            .ok_or_else(|| "terminal inconnu".into())
+            .ok_or(DeskError::UnknownTerminal)
     }
 }
 
@@ -648,9 +676,9 @@ pub fn term_open_local(
     terms: State<'_, Terms>,
     on_frame: Channel<Frame>,
     cwd: Option<String>,
-) -> Result<u32, String> {
+) -> Result<u32, DeskError> {
     let (p, a) = default_shell();
-    let inst = Inst::new_local(&cwd.unwrap_or_default(), p, a).map_err(|e| e.to_string())?;
+    let inst = Inst::new_local(&cwd.unwrap_or_default(), p, a)?;
     Ok(terms.add(inst, on_frame, window.label()))
 }
 
@@ -667,11 +695,12 @@ pub struct Opened {
 pub async fn term_open_remote(
     window: tauri::WebviewWindow,
     terms: State<'_, Terms>,
+    config: State<'_, DeskConfig>,
     on_frame: Channel<Frame>,
     mut body: Value,
     token: Option<String>,
-) -> Result<Opened, String> {
-    let api = remote::Api::new(crate::daemon_url(), token);
+) -> Result<Opened, DeskError> {
+    let api = remote::Api::new(config.url.clone(), token);
     if let Some(o) = body.as_object_mut() {
         o.entry("cols").or_insert(DEFAULT_SIZE.0.into());
         o.entry("rows").or_insert(DEFAULT_SIZE.1.into());
@@ -682,11 +711,10 @@ pub async fn term_open_remote(
         let api = api.clone();
         move || api.call("POST", "/terminals", Some(&body))
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await??;
     let rid = remote["id"]
         .as_str()
-        .ok_or("réponse du daemon sans id")?
+        .ok_or(DeskError::MissingId)?
         .to_string();
     let id = terms.add(Inst::new_remote(api, rid), on_frame, window.label());
     Ok(Opened { id, remote })
@@ -696,12 +724,13 @@ pub async fn term_open_remote(
 pub fn term_attach_remote(
     window: tauri::WebviewWindow,
     terms: State<'_, Terms>,
+    config: State<'_, DeskConfig>,
     on_frame: Channel<Frame>,
     remote_id: String,
     token: Option<String>,
 ) -> u32 {
     terms.add(
-        Inst::new_remote(remote::Api::new(crate::daemon_url(), token), remote_id),
+        Inst::new_remote(remote::Api::new(config.url.clone(), token), remote_id),
         on_frame,
         window.label(),
     )
@@ -719,12 +748,12 @@ pub async fn term_input(
     id: u32,
     data: Option<String>,
     key: Option<keys::KeyEv>,
-) -> Result<bool, String> {
+) -> Result<bool, DeskError> {
     Ok(terms.get(id)?.input(data, key))
 }
 
 #[tauri::command]
-pub async fn term_paste(terms: State<'_, Terms>, id: u32, text: String) -> Result<(), String> {
+pub async fn term_paste(terms: State<'_, Terms>, id: u32, text: String) -> Result<(), DeskError> {
     terms.get(id)?.paste(&text);
     Ok(())
 }
@@ -735,14 +764,14 @@ pub async fn term_resize(
     id: u32,
     cols: u16,
     rows: u16,
-) -> Result<(), String> {
+) -> Result<(), DeskError> {
     terms.get(id)?.resize(cols, rows);
     Ok(())
 }
 
 /// `delta` > 0 scrolls towards older lines.
 #[tauri::command]
-pub async fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result<(), String> {
+pub async fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result<(), DeskError> {
     terms.get(id)?.scroll(delta);
     Ok(())
 }
@@ -757,7 +786,7 @@ pub async fn term_select(
     col: usize,
     right: bool,
     kind: Option<SelectKind>,
-) -> Result<(), String> {
+) -> Result<(), DeskError> {
     terms
         .get(id)?
         .select(phase, row, col, right, kind.unwrap_or(SelectKind::Simple));
@@ -765,21 +794,20 @@ pub async fn term_select(
 }
 
 #[tauri::command]
-pub async fn term_copy(terms: State<'_, Terms>, id: u32) -> Result<Option<String>, String> {
+pub async fn term_copy(terms: State<'_, Terms>, id: u32) -> Result<Option<String>, DeskError> {
     Ok(terms.get(id)?.term.lock().selection_to_string())
 }
 
 /// Forgets the terminal; `kill` also ends a remote one on the daemon (else it keeps running).
 #[tauri::command]
-pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<(), String> {
+pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<(), DeskError> {
     if let Some(inst) = terms.remove(id) {
         inst.shutdown();
         if let (true, Some((rid, api))) = (kill, inst.remote.clone()) {
             tauri::async_runtime::spawn_blocking(move || {
                 api.call("DELETE", &format!("/terminals/{rid}"), None)
             })
-            .await
-            .map_err(|e| e.to_string())??;
+            .await??;
         }
     }
     Ok(())
@@ -798,6 +826,19 @@ mod tests {
         let size = window_size(120, 40);
         assert_eq!((size.num_cols, size.num_lines), (120, 40));
         assert_eq!((size.cell_width, size.cell_height), (8, 16));
+    }
+
+    #[test]
+    fn a_keystroke_that_cannot_be_sent_shows_in_the_meta_until_one_passes() {
+        let api = remote::Api::new("https://h".into(), None);
+        let (meta, dirty) = (Mutex::new(Meta::default()), Dirty::new());
+        record_send(&meta, &dirty, post_batch(&api, "t1", b"a", None));
+        assert_eq!(
+            meta.lock().unwrap().lost.as_deref(),
+            Some("https non pris en charge par le Desk : utiliser http:// dans aidp-desk.json")
+        );
+        record_send(&meta, &dirty, Ok(()));
+        assert_eq!(meta.lock().unwrap().lost, None);
     }
 
     #[test]

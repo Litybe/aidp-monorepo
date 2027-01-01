@@ -819,3 +819,22 @@ fn a_repeated_placeholder_is_listed_once() {
     let action = SubprocessAction::new(["{a}", "{b}", "{a}"]);
     assert_eq!(action.placeholders(), strings(&["a", "b"]));
 }
+
+#[test]
+fn a_body_that_cannot_be_written_is_an_error_and_the_text_is_not_a_path() {
+    let mut with = BTreeMap::from([("body".to_string(), json!("the comment"))]);
+    assert!(super::materialize_text(&mut with, "body", "missing-folder/aidp").is_err());
+    assert_eq!(with["body"], json!("the comment"));
+}
+
+#[test]
+fn a_temporary_body_is_removed_when_dropped() {
+    let mut with = BTreeMap::from([("body".to_string(), json!("the comment"))]);
+    let temporary = super::materialize_text(&mut with, "body", "aidp-test-body")
+        .unwrap()
+        .unwrap();
+    let path = temporary.0.clone();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "the comment");
+    drop(temporary);
+    assert!(!path.exists());
+}

@@ -2,10 +2,9 @@
 //! `/api` stays first; a client route without a known extension falls back to `index.html`.
 
 use crate::models::constants::static_ui::{
-    API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, CURRENT_SEGMENT,
-    ENCODING_LIST_SEPARATOR, ENCODING_PARAM_SEPARATOR, EXTENSION_SEPARATOR,
-    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, PARENT_SEGMENT,
-    QUALITY_PREFIX, SEGMENT_SEPARATOR, UI_DIR_ENV,
+    API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, EXTENSION_SEPARATOR,
+    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, QUALITY_PREFIX,
+    SEGMENT_SEPARATOR, UI_DIR_ENV,
 };
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
@@ -93,9 +92,9 @@ pub fn ui_dir_or_env(flag: Option<PathBuf>) -> Option<PathBuf> {
 /// An item with `q=0` is refused; `*` is ignored, so only named encodings are sent.
 pub fn accepted_encodings(header: &str) -> Vec<ContentEncoding> {
     let allowed: Vec<String> = header
-        .split(ENCODING_LIST_SEPARATOR)
+        .split(',')
         .filter_map(|item| {
-            let mut parts = item.split(ENCODING_PARAM_SEPARATOR).map(str::trim);
+            let mut parts = item.split(';').map(str::trim);
             let name = parts.next()?.to_ascii_lowercase();
             let refused = parts
                 .filter_map(|param| param.strip_prefix(QUALITY_PREFIX))
@@ -121,11 +120,11 @@ pub fn decode_segments(path: &str) -> Option<Vec<String>> {
     let mut segments = Vec::new();
     for raw in path.split(SEGMENT_SEPARATOR) {
         let segment = aidp_util::url::decode_path_strict(raw)?;
-        if segment.is_empty() || segment == CURRENT_SEGMENT {
+        if segment.is_empty() || segment == "." {
             continue;
         }
         let only_dots = segment.trim_matches(EXTENSION_SEPARATOR).is_empty();
-        if segment == PARENT_SEGMENT
+        if segment == ".."
             || only_dots
             || segment.contains(SEGMENT_SEPARATOR)
             || segment.contains(FORBIDDEN_SEGMENT_CHARS)

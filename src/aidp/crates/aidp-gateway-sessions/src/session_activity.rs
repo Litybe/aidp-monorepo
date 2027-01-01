@@ -51,6 +51,7 @@ pub fn activity_from_events(events: &[Value], model_map: &dyn Fn() -> ModelMap) 
     let mut subagents: Vec<SessionSubagent> = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
     let mut open = HashMap::new();
+    let mut map = None;
     for event in events {
         if track_open_subagent(&mut open, event) {
             subagents.retain(|s| open.contains_key(tool_use_of(s)));
@@ -77,7 +78,7 @@ pub fn activity_from_events(events: &[Value], model_map: &dyn Fn() -> ModelMap) 
                     }),
                     DELEGATE_TOOL => {
                         let tasks = input.get("tasks").and_then(Value::as_array);
-                        let map = model_map();
+                        let map = map.get_or_insert_with(model_map);
                         for (n, task) in tasks.into_iter().flatten().enumerate() {
                             let option =
                                 opt_str(task, "option").or_else(|| map.default_option.clone());

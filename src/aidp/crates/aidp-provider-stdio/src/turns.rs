@@ -118,7 +118,7 @@ impl<D: StdioDialect> StdioSession<D> {
             let id = state
                 .provider_session_id
                 .clone()
-                .ok_or_else(|| AgentError::Config(D::MESSAGES.no_session.to_string()))?;
+                .ok_or_else(|| AgentError::InvalidReply(D::MESSAGES.no_session.to_string()))?;
             (Some(id), None)
         };
         let args = D::args(&self.setup.spec, &self.setup.fixed_args, resume.as_deref());
@@ -296,7 +296,7 @@ impl<D: StdioDialect> AgentControl for StdioControl<D> {
 
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {
         if !images.is_empty() {
-            return Err(AgentError::Config(
+            return Err(AgentError::InvalidReply(
                 D::MESSAGES.images_unsupported.to_string(),
             ));
         }

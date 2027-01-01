@@ -1,8 +1,8 @@
 //! `memory context`: the Markdown block of active memories and excerpts for a stage.
 
-use crate::error::Result;
+use crate::error::{MemoryError, Result};
 use crate::hook_context::memory_line;
-use crate::manager::{load, parse_id, row_to_memory, save, MemoryManager, MEMORY_COLUMNS};
+use crate::manager::{format_id, parse_id, MemoryManager};
 use crate::models::constants::limits::CHARS_PER_TOKEN;
 use crate::models::constants::limits::{MAX_CONTEXT_MEMORIES, MEMORY_BUDGET_SHARE};
 use crate::models::constants::schema::{GLOBAL_PROJECT, MEMORY_WEIGHTS};
@@ -151,11 +151,12 @@ impl MemoryManager<'_> {
                     let applies = if paths.is_empty() {
                         score > 0.0
                     } else {
-                        paths.iter().any(|path| {
-                            memory.scope.paths.iter().any(|pattern| {
-                                glob::Pattern::new(pattern).is_ok_and(|glob| glob.matches(path))
-                            })
-                        })
+                        memory
+                            .scope
+                            .paths
+                            .iter()
+                            .filter_map(|pattern| glob::Pattern::new(pattern).ok())
+                            .any(|glob| paths.iter().any(|path| glob.matches(path)))
                     };
                     if !applies {
                         return None;
@@ -192,13 +193,13 @@ impl MemoryManager<'_> {
         };
         self.store.read(|connection| {
             let mut statement = connection.prepare(&format!(
-                "SELECT {MEMORY_COLUMNS}, bm25(memories_fts, {MEMORY_WEIGHTS}) FROM memories_fts \
+                "SELECT m.num, bm25(memories_fts, {MEMORY_WEIGHTS}) FROM memories_fts \
                  JOIN memories m ON m.num = memories_fts.rowid \
                  WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status = ?3"
             ))?;
             let rows = statement.query_map(
                 params![expression, project, MemoryStatus::Active.as_str()],
-                |row| Ok((row_to_memory(row)?.id, -row.get::<_, f64>(15)?)),
+                |row| Ok((format_id(row.get(0)?), -row.get::<_, f64>(1)?)),
             )?;
             Ok(rows.collect::<std::result::Result<HashMap<_, _>, _>>()?)
         })
@@ -210,11 +211,18 @@ impl MemoryManager<'_> {
         }
         let now = self.now();
         self.store.write(|connection| {
+            let mut statement = connection.prepare_cached(
+                "UPDATE memories SET uses = uses + 1, last_used_at = ?1 WHERE project = ?2 AND num = ?3",
+            )?;
             for memory in memories {
-                let mut current = load(connection, &memory.project, parse_id(&memory.id)?)?;
-                current.uses += 1;
-                current.last_used_at = Some(now.clone());
-                save(connection, &current)?;
+                let number = parse_id(&memory.id)?;
+                if statement.execute(params![now, memory.project, number])? == 0 {
+                    return Err(MemoryError::NotFound(format!(
+                        "memory {} not found in project {}",
+                        format_id(number),
+                        memory.project
+                    )));
+                }
             }
             Ok(())
         })

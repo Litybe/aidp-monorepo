@@ -463,8 +463,8 @@ fn creating_a_run_never_replaces_an_existing_one() {
     other.feature = Some("LOC-99".into());
     let refusal = create_in(&database, &other, None).err().unwrap();
     assert!(matches!(
-        refusal.downcast_ref::<crate::Error>(),
-        Some(crate::Error::Conflict(_))
+        refusal.downcast_ref::<RunError>(),
+        Some(RunError::Conflict(_))
     ));
     let kept = load_from(&database, RUN_ID).unwrap();
     assert_eq!(kept.feature.as_deref(), Some(FEATURE));
@@ -1022,6 +1022,24 @@ fn a_changed_request_or_a_late_snapshot_rewrites_the_cold_row_and_deleting_a_run
         .read(|connection| Ok(connection.query_row(COLD_ROWS, [], |row| row.get(0))?))
         .unwrap();
     assert_eq!(rows, 0);
+}
+
+#[test]
+fn a_run_is_found_by_its_client_request_id_without_the_others() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let view = native_view("{\"request\":{\"clientRequestId\":\"ada-1\"}}");
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&view),
+    )
+    .unwrap();
+    let found = find_by_client_request_id(&database, "ada-1").unwrap();
+    assert_eq!(found.unwrap().run_id, RUN_ID);
+    assert!(find_by_client_request_id(&database, "ada-2")
+        .unwrap()
+        .is_none());
 }
 
 #[test]

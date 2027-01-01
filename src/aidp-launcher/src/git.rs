@@ -1,3 +1,4 @@
+use crate::git_error::GitError;
 use crate::jobs::{run_streamed, Tx};
 use crate::proc_util;
 use std::process::Command;
@@ -30,12 +31,14 @@ fn git(root: &str) -> Command {
     c
 }
 
-fn capture(root: &str, args: &[&str]) -> Result<String, String> {
-    let out = git(root).args(args).output().map_err(|e| e.to_string())?;
+fn capture(root: &str, args: &[&str]) -> Result<String, GitError> {
+    let out = git(root).args(args).output()?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        Err(GitError::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ))
     }
 }
 
@@ -45,7 +48,7 @@ pub fn info(root: &str) -> GitInfo {
     match capture(root, &["rev-parse", "--abbrev-ref", "HEAD"]) {
         Ok(b) => i.branch = b,
         Err(e) => {
-            i.error = Some(e);
+            i.error = Some(e.to_string());
             return i;
         }
     }

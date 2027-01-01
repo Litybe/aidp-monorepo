@@ -285,12 +285,10 @@ pub fn preview_screened(
     refuses: &dyn Fn(&str) -> Option<String>,
 ) -> RoutingDecision {
     let signals = match state_dir {
-        Some(directory) => signals_from_state_dir(
-            directory,
-            &crate::builtin_providers::subscription_providers(config),
-            &crate::builtin_providers::isolated_subscription_providers(config),
-            now_ms,
-        ),
+        Some(directory) => {
+            let (subscription, isolated) = crate::builtin_providers::subscription_providers(config);
+            signals_from_state_dir(directory, &subscription, &isolated, now_ms)
+        }
         None => ProviderSignals {
             now_ms,
             ..ProviderSignals::default()

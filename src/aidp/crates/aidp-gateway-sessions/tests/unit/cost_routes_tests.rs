@@ -116,7 +116,9 @@ fn the_route_of_a_ticket_comes_from_its_latest_run_state() {
     assert_eq!(
         route_of_key_in(
             &crate::run_costs::RunCosts::open(Some(vault.path())),
-            Some(vault.path()),
+            aidp_tickets::store::TicketStore::open(vault.path())
+                .ok()
+                .as_ref(),
             "GH-7",
             || None
         )
