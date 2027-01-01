@@ -40,6 +40,7 @@ use aidp_gateway::models::{
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
+use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use aidp_tickets::config::DoctorConfig;
@@ -100,7 +101,7 @@ impl ProcessRunner for FakeAidp {
             "gh" => {
                 self.commands.lock().unwrap().push(line);
                 Ok(std::process::Output {
-                    status: success(),
+                    status: exit_status(0),
                     stdout: format!("{PR_URL}\n").into_bytes(),
                     stderr: Vec::new(),
                 })
@@ -121,16 +122,6 @@ impl ProcessRunner for FakeAidp {
             ..ScriptedChild::default()
         }))
     }
-}
-
-#[cfg(windows)]
-fn success() -> std::process::ExitStatus {
-    std::os::windows::process::ExitStatusExt::from_raw(0)
-}
-
-#[cfg(unix)]
-fn success() -> std::process::ExitStatus {
-    std::os::unix::process::ExitStatusExt::from_raw(0)
 }
 
 /// What the investigation answers.

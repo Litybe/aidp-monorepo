@@ -6,12 +6,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::bus::Bus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -32,7 +33,6 @@ const REQUEST_ID_KEY: &str = "\"request_id\":\"";
 const INTERRUPT_SUBTYPE: &str = "\"subtype\":\"interrupt\"";
 const REQUEST_ID_PLACEHOLDER: &str = "<request-id>";
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(10);
 const READ_POLL: Duration = Duration::from_millis(10);
 
 struct PipeStdout {
@@ -189,14 +189,9 @@ impl Running {
             panic!("expected an immediate launch");
         };
         let pipes = runner.pipes.lock().unwrap()[0].clone();
-        let deadline = Instant::now() + WAIT;
-        while pipes.written.lock().unwrap().is_empty() {
-            assert!(
-                Instant::now() < deadline,
-                "the first prompt was never written"
-            );
-            std::thread::sleep(POLL);
-        }
+        wait_until("the first prompt was never written", WAIT, || {
+            !pipes.written.lock().unwrap().is_empty()
+        });
         Self {
             manager,
             id: record.id,
@@ -216,11 +211,7 @@ impl Running {
     }
 
     fn wait_for(&self, what: &str, condition: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + WAIT;
-        while !condition(self) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(POLL);
-        }
+        wait_until(what, WAIT, || condition(self));
     }
 
     fn wait_for_question(&self, hosted: bool) {

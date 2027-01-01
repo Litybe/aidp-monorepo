@@ -1,32 +1,17 @@
 use super::*;
+use aidp_testkit::fake_embedder::{FakeEmbedder, FAKE_MODEL};
+use aidp_testkit::wait::{holds_within, wait_until};
 use aidp_testkit::TempWorkspace;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Weak;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const FAKE_MODEL: &str = "fake-model";
 const FAKE_DIM: usize = 4;
 const FAKE_BYTES: u64 = 1024;
 const LOAD_FAILURE: &str = "weights are corrupt";
 const WAIT: Duration = Duration::from_secs(5);
-
-struct FakeEmbedder;
-
-impl Embedder for FakeEmbedder {
-    fn model_id(&self) -> &str {
-        FAKE_MODEL
-    }
-
-    fn dim(&self) -> usize {
-        FAKE_DIM
-    }
-
-    fn embed(&self, texts: &[&str]) -> aidp_memory::Result<Vec<Vec<f32>>> {
-        Ok(texts.iter().map(|_| vec![1.0; FAKE_DIM]).collect())
-    }
-}
 
 struct FakeLoader {
     installed: AtomicBool,
@@ -72,7 +57,7 @@ impl ModelLoader for FakeLoader {
         if self.fail.load(Ordering::SeqCst) {
             return Err(LOAD_FAILURE.to_string());
         }
-        let embedder: Arc<dyn Embedder> = Arc::new(FakeEmbedder);
+        let embedder: Arc<dyn Embedder> = Arc::new(FakeEmbedder { dim: FAKE_DIM });
         self.loaded.lock().unwrap().push(Arc::downgrade(&embedder));
         Ok(embedder)
     }
@@ -87,23 +72,17 @@ fn service(gateway: &TempWorkspace, loader: &Arc<FakeLoader>) -> (Arc<ModelServi
 }
 
 fn wait_for(service: &ModelService, state: ModelState) {
-    let deadline = Instant::now() + WAIT;
-    while service.status().state != state {
-        assert!(
-            Instant::now() < deadline,
-            "never reached {state:?}: {:?}",
-            service.status()
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    assert!(
+        holds_within(WAIT, || service.status().state == state),
+        "never reached {state:?}: {:?}",
+        service.status()
+    );
 }
 
 fn wait_until_freed(model: &Weak<dyn Embedder>) {
-    let deadline = Instant::now() + WAIT;
-    while model.upgrade().is_some() {
-        assert!(Instant::now() < deadline, "the model is still alive");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until("the model is still alive", WAIT, || {
+        model.upgrade().is_none()
+    });
 }
 
 /// The next `count` published states: an event follows its state change, so it is waited for.
@@ -219,11 +198,9 @@ fn stopping_during_a_load_discards_the_model_it_was_loading() {
     service.stop();
     release.send(()).unwrap();
 
-    let deadline = Instant::now() + WAIT;
-    while loader.loaded.lock().unwrap().is_empty() {
-        assert!(Instant::now() < deadline, "the load never finished");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until("the load never finished", WAIT, || {
+        !loader.loaded.lock().unwrap().is_empty()
+    });
     wait_until_freed(&loader.last_loaded());
     assert_eq!(service.status().state, ModelState::Stopped);
     assert!(service.embedder().is_none());
@@ -266,8 +243,11 @@ fn start_if_autostart_loads_the_model_when_the_choice_is_on() {
 #[test]
 fn a_service_given_a_running_model_serves_it_at_once() {
     let gateway = TempWorkspace::new("model-given");
-    let service =
-        ModelService::running(gateway.path(), Arc::new(Bus::new()), Arc::new(FakeEmbedder));
+    let service = ModelService::running(
+        gateway.path(),
+        Arc::new(Bus::new()),
+        Arc::new(FakeEmbedder { dim: FAKE_DIM }),
+    );
 
     assert_eq!(service.status().state, ModelState::Running);
     assert_eq!(service.embedder().unwrap().dim(), FAKE_DIM);
@@ -279,8 +259,11 @@ const COVERAGE_EMBEDDED: usize = 9;
 #[test]
 fn status_serves_the_cached_coverage_and_refreshes_it_in_the_background() {
     let gateway = TempWorkspace::new("model-coverage");
-    let service =
-        ModelService::running(gateway.path(), Arc::new(Bus::new()), Arc::new(FakeEmbedder));
+    let service = ModelService::running(
+        gateway.path(),
+        Arc::new(Bus::new()),
+        Arc::new(FakeEmbedder { dim: FAKE_DIM }),
+    );
     let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = reads.clone();
     service.set_coverage(Arc::new(move || {
@@ -292,11 +275,9 @@ fn status_serves_the_cached_coverage_and_refreshes_it_in_the_background() {
         }
     }));
 
-    let deadline = Instant::now() + WAIT;
-    while service.status().chunks.total != COVERAGE_TOTAL {
-        assert!(Instant::now() < deadline, "coverage never refreshed");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until("coverage never refreshed", WAIT, || {
+        service.status().chunks.total == COVERAGE_TOTAL
+    });
     assert_eq!(service.status().chunks.embedded, COVERAGE_EMBEDDED);
     for _ in 0..5 {
         service.status();
@@ -425,8 +406,11 @@ fn a_running_service_reports_the_model_it_loaded_not_the_configured_one() {
     let mut settings = (*previous).clone();
     settings.agents.embedding_model = "loaded-model".to_string();
     aidp_core::settings::install(settings.clone());
-    let service =
-        ModelService::running(gateway.path(), Arc::new(Bus::new()), Arc::new(FakeEmbedder));
+    let service = ModelService::running(
+        gateway.path(),
+        Arc::new(Bus::new()),
+        Arc::new(FakeEmbedder { dim: FAKE_DIM }),
+    );
     settings.agents.embedding_model = "other-model".to_string();
     aidp_core::settings::install(settings);
 

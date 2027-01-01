@@ -1,8 +1,8 @@
 use super::run::vault_leak_lines;
 use super::run_loader::load_run;
-use super::CommandOutput;
-use crate::args::ScopeOp;
+use crate::args::scope::ScopeOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::OkEnvelope;
 use crate::models::scope_check_refusal::ScopeCheckRefusal;
 use crate::output::to_spaced_json;

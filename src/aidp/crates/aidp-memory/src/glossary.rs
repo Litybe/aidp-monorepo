@@ -4,7 +4,7 @@ use crate::error::{MemoryError, Result};
 use crate::knowledge_note::split_frontmatter;
 use crate::models::constants::knowledge::{GLOSSARY_BLOCK_OPEN, GLOSSARY_FILE};
 use crate::models::glossary::Glossary;
-use crate::text::{fold, is_stopword, singular};
+use crate::text::{fold, is_stopword, match_expression_with, singular};
 use aidp_util::sync::{read, write};
 use aidp_util::text::CODE_FENCE;
 use std::collections::HashMap;
@@ -25,6 +25,11 @@ fn cache() -> &'static RwLock<Cache> {
 pub fn current() -> Option<Arc<Glossary>> {
     let path = read(&ACTIVE).clone()?;
     cached(&path)
+}
+
+/// [`match_expression_with`] the installed glossary.
+pub fn match_expression(query: &str) -> Option<String> {
+    match_expression_with(query, current().as_deref())
 }
 
 /// Makes `<knowledge_dir>/_glossary.md` the glossary of this process; the last call wins.

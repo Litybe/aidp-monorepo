@@ -413,7 +413,7 @@ impl Git for PipelineRemovingGit {
         _: &Path,
         _: usize,
         _: Option<&str>,
-    ) -> anyhow::Result<Vec<crate::gitlog::Commit>> {
+    ) -> anyhow::Result<Vec<crate::models::git::Commit>> {
         Ok(vec![])
     }
 

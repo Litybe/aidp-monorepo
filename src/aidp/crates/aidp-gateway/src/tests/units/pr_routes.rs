@@ -1,5 +1,8 @@
 //! PR status routes and webhook-driven cache invalidation.
 
+#[path = "../../../tests/common/config.rs"]
+mod config;
+
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway_flows::prs::PR_STATUS_EVENT;
 use aidp_integrations::gh::install_runner;
@@ -72,12 +75,8 @@ fn boot_server_with_projects(projects: &[(&str, &Path)], vault: &Path) -> (Serve
     let listener = TcpListener::bind((LOOPBACK_HOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir,
-        vault_root: vault.to_path_buf(),
         hook_token: HOOK_TOKEN.to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
+        ..config::config(state_dir, vault.to_path_buf())
     };
     (serve_on(listener, config).unwrap(), port)
 }

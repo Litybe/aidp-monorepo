@@ -8,8 +8,8 @@
 //! every function that needs the current time takes `now_ms: i64` from its
 //! caller. Never call `Utc::now()` in this module.
 //!
-//! This module must not depend on `aidp-core` or `aidp-gateway` — see this
-//! crate's top-level doc comment for why. The Claude-usage snapshot types the
+//! This module must not depend on `aidp-gateway`: the dependency goes the
+//! other way. The Claude-usage snapshot types the
 //! gateway already has ([`crate::budget`] intentionally does NOT reuse
 //! `RateLimitInfo` / `RateLimitWindow` or anything named like them) are
 //! therefore duplicated here as [`Window`] / [`RateSnapshot`], minimal and
@@ -191,31 +191,11 @@ pub fn verdict(
     let allow_unknown = !five_hour_fresh;
 
     if !five_hour_fresh {
-        if let Some(week) = seven_day.filter(|week| week.utilization >= cfg.max_utilization_7d) {
-            return Verdict::Wait {
-                until_ms: week.resets_at_s * 1000 + RESET_GRACE_MS,
-                window: WindowKind::SevenDay,
-                utilization: week.utilization,
-                limit: cfg.max_utilization_7d,
-            };
+        if let Some(verdict) = unknown_usage(seven_day, running_dispatcher, cfg) {
+            return verdict;
         }
-        match cfg.unknown_policy.policy() {
-            UnknownPolicy::Allow => {
-                five_hour = None;
-                seven_day = None;
-            }
-            UnknownPolicy::Block => {
-                return Verdict::Paused {
-                    why: "aucun instantané d'utilisation et unknown_policy=block".to_string(),
-                };
-            }
-            UnknownPolicy::Conservative => {
-                return Verdict::Conservative {
-                    max_launches: 1usize.saturating_sub(running_dispatcher),
-                    why: "utilisation inconnue jusqu'au premier instantané",
-                };
-            }
-        }
+        five_hour = None;
+        seven_day = None;
     }
 
     // Rule 2: already at/over the limit -> wait for the 5h reset.
@@ -255,31 +235,22 @@ pub fn verdict(
 
     // Rule 6: no room left -> wait on the tighter-constraining window.
     if max_launches == 0 {
-        let wait_on_5h = u5 >= cfg.max_utilization_5h || n5 == 0;
-        return if wait_on_5h {
-            match five_hour {
-                Some(w) => Verdict::Wait {
-                    until_ms: w.resets_at_s * 1000 + RESET_GRACE_MS,
-                    window: WindowKind::FiveHour,
-                    utilization: u5,
-                    limit: cfg.max_utilization_5h,
-                },
-                None => Verdict::Paused {
-                    why: "budget 5 h épuisé et aucune fenêtre 5 h connue".to_string(),
-                },
-            }
+        return if u5 >= cfg.max_utilization_5h || n5 == 0 {
+            wait_for(
+                WindowKind::FiveHour,
+                five_hour,
+                u5,
+                cfg.max_utilization_5h,
+                "budget 5 h épuisé et aucune fenêtre 5 h connue",
+            )
         } else {
-            match seven_day {
-                Some(w) => Verdict::Wait {
-                    until_ms: w.resets_at_s * 1000 + RESET_GRACE_MS,
-                    window: WindowKind::SevenDay,
-                    utilization: u7,
-                    limit: cfg.max_utilization_7d,
-                },
-                None => Verdict::Paused {
-                    why: "budget 7 j épuisé et aucune fenêtre 7 j connue".to_string(),
-                },
-            }
+            wait_for(
+                WindowKind::SevenDay,
+                seven_day,
+                u7,
+                cfg.max_utilization_7d,
+                "budget 7 j épuisé et aucune fenêtre 7 j connue",
+            )
         };
     }
 
@@ -290,6 +261,54 @@ pub fn verdict(
         headroom_7d: cfg.max_utilization_7d - u7,
         reserve_5h,
         reserve_7d,
+    }
+}
+
+/// Rule 1's verdict without a live 5h window: a full 7d window is waited on, else
+/// `unknown_policy` decides. `None` under `allow`, which carries on without any window.
+fn unknown_usage(
+    week: Option<&Window>,
+    running_dispatcher: usize,
+    cfg: &crate::config::BudgetConfig,
+) -> Option<Verdict> {
+    if let Some(week) = week.filter(|week| week.utilization >= cfg.max_utilization_7d) {
+        return Some(Verdict::Wait {
+            until_ms: week.resets_at_s * 1000 + RESET_GRACE_MS,
+            window: WindowKind::SevenDay,
+            utilization: week.utilization,
+            limit: cfg.max_utilization_7d,
+        });
+    }
+    match cfg.unknown_policy.policy() {
+        UnknownPolicy::Allow => None,
+        UnknownPolicy::Block => Some(Verdict::Paused {
+            why: "aucun instantané d'utilisation et unknown_policy=block".to_string(),
+        }),
+        UnknownPolicy::Conservative => Some(Verdict::Conservative {
+            max_launches: 1usize.saturating_sub(running_dispatcher),
+            why: "utilisation inconnue jusqu'au premier instantané",
+        }),
+    }
+}
+
+/// Waits for `window` to reset, or pauses with `unknown` when that window is not known.
+fn wait_for(
+    kind: WindowKind,
+    window: Option<&Window>,
+    utilization: f64,
+    limit: f64,
+    unknown: &str,
+) -> Verdict {
+    match window {
+        Some(window) => Verdict::Wait {
+            until_ms: window.resets_at_s * 1000 + RESET_GRACE_MS,
+            window: kind,
+            utilization,
+            limit,
+        },
+        None => Verdict::Paused {
+            why: unknown.to_string(),
+        },
     }
 }
 

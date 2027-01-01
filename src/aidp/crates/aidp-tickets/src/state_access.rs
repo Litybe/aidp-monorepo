@@ -6,15 +6,14 @@
 //! without a `TODO/` folder records no ticket marker either: once the folder was imported and
 //! archived the marker exists already, and a vault that never had one costs one `stat` per process.
 
-use crate::config;
 use crate::import;
+use crate::models::constants::default_config::DEFAULT_CONFIG_YAML;
 use crate::models::constants::sql::COUNT_IMPORTED_NOTES;
 use crate::models::constants::state_keys::{
     IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
     META_TICKETS_IMPORTED, META_VAULT_ROOT,
 };
 use crate::models::enums::TicketError;
-use crate::store::read_failed;
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::{import_state, StateDb};
 use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
@@ -24,6 +23,12 @@ use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Names the read that failed, keeping its cause.
+pub(crate) fn read_failed(what: impl Into<String>) -> impl FnOnce(anyhow::Error) -> TicketError {
+    let what = what.into();
+    |source| TicketError::Read { what, source }
+}
 
 /// A database ready to serve one vault.
 #[derive(Clone)]
@@ -162,7 +167,7 @@ fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
     let missing = matches!(std::fs::metadata(&file), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
     if missing {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        std::fs::write(&file, config::default_yaml())
+        std::fs::write(&file, DEFAULT_CONFIG_YAML)
             .with_context(|| format!("writing {}", file.display()))?;
     }
     checked.push(dir.to_path_buf());
@@ -183,7 +188,7 @@ pub fn routing_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
 /// the directory of the database bound to the vault, else the process default. The flag is true
 /// when a bound database gave the answer, false for the default fallback.
 pub fn state_dir_path(vault_root: &Path) -> anyhow::Result<(PathBuf, bool)> {
-    let bound: Vec<(Arc<StateDb>, PathBuf)> = aidp_state::vault_binding::bound_databases()
+    let bound: Vec<(Arc<StateDb>, PathBuf)> = aidp_state::db::bound_databases()
         .into_iter()
         .filter_map(|database| {
             let dir = database.file_path()?.parent()?.to_path_buf();

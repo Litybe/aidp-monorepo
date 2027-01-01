@@ -1,5 +1,5 @@
-use super::CommandOutput;
-use crate::args::SkillsOp;
+use crate::args::skills::SkillsOp;
+use crate::models::command_output::CommandOutput;
 
 pub fn run(op: SkillsOp) -> anyhow::Result<CommandOutput> {
     match op {

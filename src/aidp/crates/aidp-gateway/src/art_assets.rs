@@ -9,7 +9,7 @@ use crate::models::constants::swr_cache::MAX_ART_SCANS;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::NativeRunManager;
 use crate::run_files::{list_files, FileKind};
-use aidp_core::run::layout::INPUT_ROUTE;
+use aidp_core::models::constants::run_inputs::INPUT_ROUTE;
 use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;

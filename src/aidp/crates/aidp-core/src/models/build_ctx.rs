@@ -1,7 +1,7 @@
 use crate::models::loop_signal::LoopSignal;
 use crate::models::port::PlanSource;
+use crate::models::run_state::RunState;
 use crate::pipeline::Pipeline;
-use crate::run::RunState;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything the compilation reads and never changes.

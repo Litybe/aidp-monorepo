@@ -94,6 +94,7 @@ pub enum UnityOp {
         path: String,
     },
     /// Edit prefab fields as a surgical text patch. Prints JSON with the diff.
+    #[command(mut_arg("property", |arg| arg.help("Field, for example m_Name or m_LocalPosition.x")))]
     PrefabPatch {
         #[command(flatten)]
         project: ProjectDir,
@@ -143,6 +144,10 @@ pub enum UnityOp {
         script: String,
     },
     /// Edit `.asset` fields as a surgical text patch. Prints JSON with the diff.
+    #[command(
+        mut_arg("file_id", |arg| arg.help("fileID of the MonoBehaviour block (with --property and --value)")),
+        mut_arg("property", |arg| arg.help("Field name, for example reward"))
+    )]
     ScriptablePatch {
         #[command(flatten)]
         project: ProjectDir,

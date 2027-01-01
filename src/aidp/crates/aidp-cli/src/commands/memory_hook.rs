@@ -3,9 +3,9 @@
 //! A hook never fails the session: every error is logged and the hook stays silent.
 
 use super::memory::{hook_embedder, hook_retriever, knowledge_dir, open, Opened};
-use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR,
     ENV_DISTILLING_VALUE, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
@@ -81,7 +81,7 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
 }
 
 fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static str, String)>> {
-    let raw = crate::read_stdin_to_string()?;
+    let raw = crate::stdin::read_to_string()?;
     let payload: HookPayload = serde_json::from_str(&raw)?;
     let project = ProjectArg {
         project: Some(payload.cwd.clone()),

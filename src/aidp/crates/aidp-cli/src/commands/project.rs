@@ -1,6 +1,6 @@
-use super::CommandOutput;
 use crate::args::project::ProjectOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::project_stack::ProjectStack;
 use aidp_core::{DomainError, Format};
 use std::path::PathBuf;

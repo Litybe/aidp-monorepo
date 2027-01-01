@@ -1,8 +1,8 @@
 //! The GitHub verbs of `aidp ticket`: `sync`, `label` and `comment`. Reads and writes go through
 //! the `gh` CLI ([`GhIssuePort`]); the ticket logic lives in `aidp_tickets::github_sync`.
 
-use super::CommandOutput;
 use crate::args_io::read_arg_or_stdin;
+use crate::models::command_output::CommandOutput;
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
 use aidp_tickets::models::github_port::GithubPort;

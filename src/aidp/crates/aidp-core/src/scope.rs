@@ -8,9 +8,9 @@ use crate::models::constants::scope::{
 };
 use crate::models::enums::scope_error::ScopeError;
 use crate::models::enums::scope_mode::ScopeMode;
+use crate::models::run_state::{RunState, StageStatus};
 pub use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
 use crate::pipeline::{self, ScopeSpec, Stage};
-use crate::run::{RunState, StageStatus};
 use std::path::{Path, PathBuf};
 
 impl ScopeRules {

@@ -1,6 +1,15 @@
 use super::*;
+use crate::run_costs::{balance_report, RunCosts};
 use aidp_testkit::TempWorkspace;
 use serde_json::json;
+
+fn aggregate_ticket(vault: Option<&Path>, key: &str) -> TicketPixellabUsage {
+    RunCosts::open(vault).pixellab_of(key)
+}
+
+fn latest_balance(vault: Option<&Path>) -> Option<BalanceSnapshot> {
+    RunCosts::open(vault).latest_balance()
+}
 
 fn write_usage(run_dir: &Path, stage: &str, body: Value) {
     let dir = run_dir.join(stage);

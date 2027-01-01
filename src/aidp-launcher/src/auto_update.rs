@@ -1,10 +1,9 @@
 //! Update check once per launch: waits for the daemon, forces the release check and download,
 //! then asks for an `idle` apply (the watcher in `update_watch` does the swap).
 
-use crate::config::Config;
+use crate::config::{updates_dir, Config};
 use crate::graceful;
 use crate::jobs::{log, Tx};
-use crate::update_watch::updates_dir;
 use aidp_api_types::models::constants::update_package::APPLY_FILE;
 use aidp_api_types::models::update_apply_request::UpdateApplyRequest;
 use aidp_api_types::{UpdateState, UpdateWhen};

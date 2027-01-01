@@ -278,6 +278,94 @@ fn new_run(a: &Automation, reason: &str) -> AutomationRun {
     }
 }
 
+/// Sets the `automation` and `now` keys every template of a run can read.
+fn stamp_context(rctx: &mut Value, a: &Automation, now: &str) {
+    rctx["automation"] = json!({ "id": a.id, "name": a.name });
+    rctx["now"] = json!(now);
+}
+
+/// The trace step of the trigger that started the run.
+fn trigger_step(reason: &str) -> TraceStep {
+    trace_step(
+        TraceStepKind::Trigger.as_str(),
+        TraceOutcome::Matched.as_str(),
+        None,
+        json!({ "reason": reason }),
+    )
+}
+
+/// The guardrail step of an action that starts no session.
+fn no_session_step() -> TraceStep {
+    trace_step(
+        TraceStepKind::Guardrail.as_str(),
+        TraceOutcome::NotApplicable.as_str(),
+        Some(DETAIL_NO_SESSION.to_string()),
+        Value::Null,
+    )
+}
+
+/// The context a dry run renders with: the event's for an event trigger, else the payload.
+fn dry_run_context(a: &Automation, payload: Value) -> Value {
+    let event = payload.get("event").cloned();
+    match (&a.trigger, &event) {
+        (Trigger::Event { .. }, Some(ev)) => event_context(ev),
+        _ => {
+            let mut rctx = json!({ "payload": payload });
+            if let Some(ev) = &event {
+                rctx["event"] = ev.clone();
+            }
+            rctx
+        }
+    }
+}
+
+/// The filter step of a dry run, and whether the trigger lets the run through.
+fn dry_run_filter(trigger: &Trigger, event: Option<&Value>) -> (TraceStep, bool) {
+    let (outcome, detail) = match trigger {
+        Trigger::Event { .. } => {
+            let ty = event.and_then(|e| e["type"].as_str()).unwrap_or("");
+            let data = event.map(|e| e["data"].clone()).unwrap_or(Value::Null);
+            match event_trigger_matches(trigger, ty, &data) {
+                Ok(()) => (TraceOutcome::Passed, None),
+                Err(reason) => (TraceOutcome::Rejected, Some(reason)),
+            }
+        }
+        Trigger::Webhook => (
+            TraceOutcome::NotApplicable,
+            Some("webhook triggers have no filter".to_string()),
+        ),
+        _ => (
+            TraceOutcome::NotApplicable,
+            Some("no filter concept for this trigger".to_string()),
+        ),
+    };
+    let passes = !matches!(outcome, TraceOutcome::Rejected);
+    let step = trace_step(
+        TraceStepKind::Filter.as_str(),
+        outcome.as_str(),
+        detail,
+        Value::Null,
+    );
+    (step, passes)
+}
+
+/// Appends the delivery step: planned once the run is settled, pending while it is `started`.
+fn trace_run_delivery(a: &Automation, run: &mut AutomationRun) {
+    if run.status == AutomationRunStatus::Started.as_str() {
+        run.trace.push(trace_step(
+            TraceStepKind::Delivery.as_str(),
+            TraceOutcome::Pending.as_str(),
+            Some(
+                "outcome not yet settled; delivery re-evaluated when the session ends".to_string(),
+            ),
+            Value::Null,
+        ));
+    } else {
+        let step = delivery_trace(&a.delivery, &run.status, None);
+        run.trace.push(step);
+    }
+}
+
 /// The launch of an automation: `base` stamped with its origin, ids and the autonomous switch.
 fn automation_start_request(
     base: StartRequest,
@@ -1444,37 +1532,40 @@ impl AutomationEngine {
             .get(id)
             .ok_or_else(|| anyhow!("automation not found"))?;
         let mut run = new_run(&a, reason);
-        {
-            let mut l = lock(&self.list);
-            if let Some(x) = l.iter_mut().find(|x| x.id == a.id) {
-                x.run_count += 1;
-            }
-        }
+        self.count_run(&a.id);
         let mut rctx = if ctx.is_object() { ctx } else { json!({}) };
-        rctx["automation"] = json!({ "id": a.id, "name": a.name });
-        rctx["now"] = json!(run.started_at);
+        stamp_context(&mut rctx, &a, &run.started_at);
         if reason == REASON_EVENT {
             run.chain_depth = Some(self.next_chain_depth(&rctx["payload"])).filter(|d| *d > 0);
         }
 
-        run.trace.push(trace_step(
-            TraceStepKind::Trigger.as_str(),
-            TraceOutcome::Matched.as_str(),
-            None,
-            json!({ "reason": reason }),
-        ));
+        run.trace.push(trigger_step(reason));
+        self.run_action(&a, reason, &rctx, &mut run);
+        trace_run_delivery(&a, &mut run);
 
+        self.record_run(&run);
+        self.announce_run(&a, &run, reason);
+        Ok(run)
+    }
+
+    fn count_run(&self, id: &str) {
+        let mut l = lock(&self.list);
+        if let Some(x) = l.iter_mut().find(|x| x.id == id) {
+            x.run_count += 1;
+        }
+    }
+
+    /// Performs the action of `a`; an error fails the run.
+    fn run_action(&self, a: &Automation, reason: &str, rctx: &Value, run: &mut AutomationRun) {
         let outcome = match &a.action {
-            Action::Launch { .. } | Action::Prompt { .. } => {
-                self.launch_step(&a, reason, &rctx, &mut run)
-            }
-            Action::Webhook { .. } => webhook_step(&a.action, &rctx, &mut run),
+            Action::Launch { .. } | Action::Prompt { .. } => self.launch_step(a, reason, rctx, run),
+            Action::Webhook { .. } => webhook_step(&a.action, rctx, run),
             Action::Command { .. } => {
-                command_step(&a, &rctx, &mut run);
+                command_step(a, rctx, run);
                 Ok(())
             }
             Action::NoOp => {
-                trace_without_session(&a.action, &rctx, &mut run);
+                trace_without_session(&a.action, rctx, run);
                 run.status = AutomationRunStatus::Done.as_str().to_string();
                 run.ended_at = Some(now_iso());
                 Ok(())
@@ -1485,22 +1576,10 @@ impl AutomationEngine {
             run.error = Some(e.to_string());
             run.ended_at = Some(now_iso());
         }
-        if run.status == AutomationRunStatus::Started.as_str() {
-            run.trace.push(trace_step(
-                TraceStepKind::Delivery.as_str(),
-                TraceOutcome::Pending.as_str(),
-                Some(
-                    "outcome not yet settled; delivery re-evaluated when the session ends"
-                        .to_string(),
-                ),
-                Value::Null,
-            ));
-        } else {
-            let step = delivery_trace(&a.delivery, &run.status, None);
-            run.trace.push(step);
-        }
+    }
 
-        self.record_run(&run);
+    /// Emits `automation.run`, and delivers the outcome of a run that is already over.
+    fn announce_run(&self, a: &Automation, run: &AutomationRun, reason: &str) {
         self.bus.emit(
             "automation.run",
             payload_of(AutomationRunEvent {
@@ -1514,10 +1593,24 @@ impl AutomationEngine {
             }),
         );
         if run.status != AutomationRunStatus::Started.as_str() {
-            let outcome = run.status.clone();
-            self.deliver(&a, &run, None, &outcome);
+            self.deliver(a, run, None, &run.status);
         }
-        Ok(run)
+    }
+
+    /// The guardrail step of a session action, and why the 5h window blocks it if it does.
+    fn guardrail(&self, options: &LaunchOptions) -> (TraceStep, Option<String>) {
+        let blocked = self.utilization_block(options.max_utilization);
+        let outcome = match blocked {
+            Some(_) => TraceOutcome::Blocked,
+            None => TraceOutcome::Passed,
+        };
+        let step = trace_step(
+            TraceStepKind::Guardrail.as_str(),
+            outcome.as_str(),
+            blocked.clone(),
+            Value::Null,
+        );
+        (step, blocked)
     }
 
     /// Starts the session or the native run of a `launch` or `prompt` action, unless the 5h window
@@ -1532,24 +1625,14 @@ impl AutomationEngine {
         let (Action::Launch { options, .. } | Action::Prompt { options, .. }) = &a.action else {
             return Ok(());
         };
-        if let Some(why) = self.utilization_block(options.max_utilization) {
+        let (step, blocked) = self.guardrail(options);
+        run.trace.push(step);
+        if let Some(why) = blocked {
             run.status = AutomationRunStatus::Skipped.as_str().to_string();
-            run.note = Some(why.clone());
+            run.note = Some(why);
             run.ended_at = Some(now_iso());
-            run.trace.push(trace_step(
-                TraceStepKind::Guardrail.as_str(),
-                TraceOutcome::Blocked.as_str(),
-                Some(why),
-                Value::Null,
-            ));
             return Ok(());
         }
-        run.trace.push(trace_step(
-            TraceStepKind::Guardrail.as_str(),
-            TraceOutcome::Passed.as_str(),
-            None,
-            Value::Null,
-        ));
         run.trace.push(render_action_trace(&a.action, rctx));
         let Some((base, autonomous)) = action_request(&a.action, rctx) else {
             return Ok(());
@@ -1579,101 +1662,31 @@ impl AutomationEngine {
             .ok_or_else(|| anyhow!("automation not found"))?;
         let now = now_iso();
         let event = payload.get("event").cloned();
-        let mut rctx = match (&a.trigger, &event) {
-            (Trigger::Event { .. }, Some(ev)) => event_context(ev),
-            _ => {
-                let mut rctx = json!({ "payload": payload });
-                if let Some(ev) = &event {
-                    rctx["event"] = ev.clone();
-                }
-                rctx
-            }
-        };
-        rctx["automation"] = json!({ "id": a.id, "name": a.name });
-        rctx["now"] = json!(now);
+        let mut rctx = dry_run_context(&a, payload);
+        stamp_context(&mut rctx, &a, &now);
 
-        let mut trace: Vec<TraceStep> = vec![trace_step(
-            TraceStepKind::Trigger.as_str(),
-            TraceOutcome::Matched.as_str(),
-            None,
-            json!({ "reason": "test" }),
-        )];
+        let mut trace: Vec<TraceStep> = vec![trigger_step("test")];
 
         let mut would_run = true;
         let mut status = "would-run".to_string();
 
-        match &a.trigger {
-            Trigger::Event { .. } => {
-                let ty = event
-                    .as_ref()
-                    .and_then(|e| e["type"].as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let data = event
-                    .as_ref()
-                    .map(|e| e["data"].clone())
-                    .unwrap_or(Value::Null);
-                match event_trigger_matches(&a.trigger, &ty, &data) {
-                    Ok(()) => trace.push(trace_step(
-                        TraceStepKind::Filter.as_str(),
-                        TraceOutcome::Passed.as_str(),
-                        None,
-                        Value::Null,
-                    )),
-                    Err(reason) => {
-                        trace.push(trace_step(
-                            TraceStepKind::Filter.as_str(),
-                            TraceOutcome::Rejected.as_str(),
-                            Some(reason),
-                            Value::Null,
-                        ));
-                        would_run = false;
-                        status = "filtered".to_string();
-                    }
-                }
-            }
-            Trigger::Webhook => trace.push(trace_step(
-                TraceStepKind::Filter.as_str(),
-                TraceOutcome::NotApplicable.as_str(),
-                Some("webhook triggers have no filter".to_string()),
-                Value::Null,
-            )),
-            _ => trace.push(trace_step(
-                TraceStepKind::Filter.as_str(),
-                TraceOutcome::NotApplicable.as_str(),
-                Some("no filter concept for this trigger".to_string()),
-                Value::Null,
-            )),
+        let (filter, passes) = dry_run_filter(&a.trigger, event.as_ref());
+        trace.push(filter);
+        if !passes {
+            would_run = false;
+            status = "filtered".to_string();
         }
 
         match &a.action {
             Action::Launch { options, .. } | Action::Prompt { options, .. } => {
-                if let Some(why) = self.utilization_block(options.max_utilization) {
-                    trace.push(trace_step(
-                        TraceStepKind::Guardrail.as_str(),
-                        TraceOutcome::Blocked.as_str(),
-                        Some(why),
-                        Value::Null,
-                    ));
-                    if would_run {
-                        would_run = false;
-                        status = AutomationRunStatus::Skipped.as_str().to_string();
-                    }
-                } else {
-                    trace.push(trace_step(
-                        TraceStepKind::Guardrail.as_str(),
-                        TraceOutcome::Passed.as_str(),
-                        None,
-                        Value::Null,
-                    ));
+                let (step, blocked) = self.guardrail(options);
+                trace.push(step);
+                if blocked.is_some() && would_run {
+                    would_run = false;
+                    status = AutomationRunStatus::Skipped.as_str().to_string();
                 }
             }
-            _ => trace.push(trace_step(
-                TraceStepKind::Guardrail.as_str(),
-                TraceOutcome::NotApplicable.as_str(),
-                Some(DETAIL_NO_SESSION.to_string()),
-                Value::Null,
-            )),
+            _ => trace.push(no_session_step()),
         }
 
         trace.push(render_action_trace(&a.action, &rctx));
@@ -1788,38 +1801,48 @@ impl AutomationEngine {
         }
 
         if let Some(run_id) = data["automationRunId"].as_str() {
-            let session = || {
-                data["sessionId"]
-                    .as_str()
-                    .and_then(|id| self.sessions.get(id))
-            };
-            if ty == EVENT_SESSION_ENDED && data[SESSION_RELAUNCHING_KEY] != true {
-                let ended = data["status"]
-                    .as_str()
-                    .and_then(AutomationRunStatus::from_label);
-                let status = match ended {
-                    Some(AutomationRunStatus::Done) => AutomationRunStatus::Done,
-                    Some(AutomationRunStatus::Cancelled) => AutomationRunStatus::Cancelled,
-                    _ => AutomationRunStatus::Failed,
-                }
-                .as_str();
-                self.settle_run(run_id, status, None, session().as_ref());
-                self.release_pending(|pending_run_id, _| pending_run_id == run_id);
-            } else if ty == SESSION_QUESTION_EVENT {
-                let a = data["automationId"].as_str().and_then(|id| self.get(id));
-                if let (Some(run), Some(a)) = (self.find_run(run_id), a) {
-                    self.deliver(&a, &run, session().as_ref(), OUTCOME_QUESTION);
-                }
-            }
+            self.follow_run_session(run_id, ty, data);
         }
 
         if ty == SESSION_DEQUEUED_EVENT {
             self.release_pending_queue(data);
         }
 
-        if ty.starts_with(AUTOMATION_EVENT_PREFIX) {
-            return;
+        if !ty.starts_with(AUTOMATION_EVENT_PREFIX) {
+            self.fire_event_triggers(ty, ev);
         }
+    }
+
+    /// Settles run `run_id` when its session ended, or delivers the question it asked.
+    fn follow_run_session(&self, run_id: &str, ty: &str, data: &Value) {
+        let session = || {
+            data["sessionId"]
+                .as_str()
+                .and_then(|id| self.sessions.get(id))
+        };
+        if ty == EVENT_SESSION_ENDED && data[SESSION_RELAUNCHING_KEY] != true {
+            let ended = data["status"]
+                .as_str()
+                .and_then(AutomationRunStatus::from_label);
+            let status = match ended {
+                Some(AutomationRunStatus::Done) => AutomationRunStatus::Done,
+                Some(AutomationRunStatus::Cancelled) => AutomationRunStatus::Cancelled,
+                _ => AutomationRunStatus::Failed,
+            }
+            .as_str();
+            self.settle_run(run_id, status, None, session().as_ref());
+            self.release_pending(|pending_run_id, _| pending_run_id == run_id);
+        } else if ty == SESSION_QUESTION_EVENT {
+            let a = data["automationId"].as_str().and_then(|id| self.get(id));
+            if let (Some(run), Some(a)) = (self.find_run(run_id), a) {
+                self.deliver(&a, &run, session().as_ref(), OUTCOME_QUESTION);
+            }
+        }
+    }
+
+    /// Launches every enabled event automation the event `ev` matches.
+    fn fire_event_triggers(self: &Arc<Self>, ty: &str, ev: &Value) {
+        let data = &ev["data"];
         let candidates: Vec<Automation> = lock(&self.list)
             .iter()
             .filter(|a| a.enabled && matches!(a.trigger, Trigger::Event { .. }))
@@ -2000,12 +2023,7 @@ fn action_request(action: &Action, rctx: &Value) -> Option<(StartRequest, bool)>
 
 /// Traces an action that starts no session: no guardrail applies to it.
 fn trace_without_session(action: &Action, rctx: &Value, run: &mut AutomationRun) {
-    run.trace.push(trace_step(
-        TraceStepKind::Guardrail.as_str(),
-        TraceOutcome::NotApplicable.as_str(),
-        Some(DETAIL_NO_SESSION.to_string()),
-        Value::Null,
-    ));
+    run.trace.push(no_session_step());
     run.trace.push(render_action_trace(action, rctx));
 }
 

@@ -11,8 +11,8 @@
 use crate::models::constants::cost::{
     BATCH_SERVICE_TIER, MODEL_PRICES_ENV, UNKNOWN_PRICING_VERSION, UNKNOWN_TIER,
 };
+use crate::models::enums::complexity_bucket::ComplexityBucket;
 use crate::pipeline::Stage;
-use crate::run::ComplexityBucket;
 use crate::tokens::TokenUsage;
 use aidp_agents::models::token_usage::per_million;
 use serde::Deserialize;

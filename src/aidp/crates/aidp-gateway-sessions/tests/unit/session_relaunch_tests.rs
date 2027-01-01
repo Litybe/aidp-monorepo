@@ -1,10 +1,11 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 use aidp_agents::{AgentEvent, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 const TEST_NAME: &str = "session-relaunch";
@@ -24,7 +25,6 @@ const DENIED_SERVER: &str = "github";
 const DENIED_TOOL: &str = "create_issue";
 const PAGE: usize = 100;
 const WAIT: Duration = Duration::from_secs(10);
-const POLL: Duration = Duration::from_millis(20);
 const HOLD: Duration = Duration::from_secs(60);
 
 struct World {
@@ -90,10 +90,9 @@ fn world(provider: FakeProvider) -> World {
         _environment: environment,
         _workspace: workspace,
     };
-    wait_until(
-        || world.record().provider_session_id.is_some(),
-        "the provider session id",
-    );
+    wait_until("the provider session id", WAIT, || {
+        world.record().provider_session_id.is_some()
+    });
     world
 }
 
@@ -120,23 +119,14 @@ impl World {
     }
 }
 
-fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
-}
-
 /// Another effort restarts the agent on its own conversation; the session, its first prompt and its
 /// history stay, and no second session appears.
 #[test]
 fn a_new_effort_keeps_the_session_and_its_history() {
     let world = world(holding());
-    wait_until(
-        || world.texts(SessionEventKind::Text) == 1,
-        "the first answer",
-    );
+    wait_until("the first answer", WAIT, || {
+        world.texts(SessionEventKind::Text) == 1
+    });
     let mut cursor = EventCursor::default();
     let read = world.manager.events_page(&world.id, &mut cursor, PAGE);
     assert!(!read.is_empty());
@@ -157,13 +147,14 @@ fn a_new_effort_keeps_the_session_and_its_history() {
     assert_eq!(world.manager.list(None, None, 10).len(), 1);
     assert!(!world.manager.is_relaunching(&world.id));
     wait_until(
+        "the end of the stopped agent marked as a relaunch",
+        WAIT,
         || {
             world.manager.bus.recent(1_000, 0).iter().any(|event| {
                 event["type"] == EVENT_SESSION_ENDED
                     && event["data"][SESSION_RELAUNCHING_KEY] == true
             })
         },
-        "the end of the stopped agent marked as a relaunch",
     );
     let launched = world.provider.launched();
     assert_eq!(launched.len(), 2);
@@ -179,10 +170,9 @@ fn a_new_effort_keeps_the_session_and_its_history() {
         world.provider.messages(),
         vec![PROMPT.to_string(), FOLLOW_UP.to_string()]
     );
-    wait_until(
-        || world.texts(SessionEventKind::Text) == 2,
-        "both answers in the history",
-    );
+    wait_until("both answers in the history", WAIT, || {
+        world.texts(SessionEventKind::Text) == 2
+    });
     let next = world.manager.events_page(&world.id, &mut cursor, PAGE);
     assert!(next
         .iter()
@@ -208,10 +198,9 @@ fn a_tool_cut_by_the_relaunch_does_not_stay_running() {
         })
         .delay(HOLD);
     let world = world(FakeProvider::new(script));
-    wait_until(
-        || world.texts(SessionEventKind::ToolUse) == 1,
-        "the running tool",
-    );
+    wait_until("the running tool", WAIT, || {
+        world.texts(SessionEventKind::ToolUse) == 1
+    });
     let turns = world.record().turns;
     let relaunched = world
         .manager
@@ -272,10 +261,9 @@ fn a_relaunch_keeps_the_restrictions_of_the_change() {
 fn an_ended_session_is_reopened() {
     let world = world(holding());
     world.manager.cancel(&world.id).unwrap();
-    wait_until(
-        || !world.manager.is_running(&world.id),
-        "the end of the session",
-    );
+    wait_until("the end of the session", WAIT, || {
+        !world.manager.is_running(&world.id)
+    });
     assert_eq!(world.record().status, SessionStatus::Cancelled);
     let change = StartRequest {
         permission_mode: Some(PLAN.to_string()),

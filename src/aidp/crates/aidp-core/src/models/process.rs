@@ -99,6 +99,7 @@ impl From<&Command> for ProcessSpec {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// A canned reply a scripted runner hands back for one call.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptedOutput {

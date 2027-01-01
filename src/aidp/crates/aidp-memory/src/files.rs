@@ -1,7 +1,7 @@
 //! Writes to the `files` table and the modification time it stores.
 
 use crate::error::Result;
-use crate::indexer::StoredFile;
+use crate::models::stored_file::StoredFile;
 use rusqlite::{params, Connection};
 use std::fs::Metadata;
 use std::time::UNIX_EPOCH;

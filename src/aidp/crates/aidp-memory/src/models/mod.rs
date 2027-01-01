@@ -58,6 +58,7 @@ pub mod search_query;
 pub mod session_journal;
 pub mod shared_embedder;
 pub mod store_stats;
+pub mod stored_file;
 pub mod ticket_index_report;
 pub mod ticket_text;
 pub mod transcript_block;

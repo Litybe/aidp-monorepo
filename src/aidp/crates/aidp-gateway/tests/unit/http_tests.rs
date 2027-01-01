@@ -58,12 +58,9 @@ fn it_http_instances_use_their_configured_vaults_when_ambient_vault_is_disabled(
         let handle = serve_on(
             listener,
             HttpConfig {
-                state_dir,
-                vault_root: vault_root.clone(),
                 hook_token: String::new(),
                 ui_token: String::new(),
-                read_only: false,
-                allowed_origins: Vec::new(),
+                ..crate::test_config::config(state_dir, vault_root.clone())
             },
         )
         .unwrap();
@@ -481,6 +478,26 @@ fn dispatcher_route_shapes_are_stable_and_distinct() {
     assert_ne!(budget, pause);
     assert_ne!(budget, resume);
     assert_ne!(budget, tick);
+}
+
+fn gate(
+    origin: OriginCheck<'_>,
+    is_loopback: bool,
+    ui_token: &str,
+    given: &str,
+    read_only: bool,
+    method: &Method,
+    segs: &[&str],
+) -> Gate {
+    super::gate(&GateContext {
+        origin,
+        is_loopback,
+        ui_token,
+        given,
+        read_only,
+        method,
+        segs,
+    })
 }
 
 const NO_ORIGIN: OriginCheck<'static> = OriginCheck {
@@ -1014,6 +1031,7 @@ fn socket_addr_joins_ip_and_port() {
 
 mod leak_guards {
     use crate::http::{serve_on, HttpConfig};
+    use aidp_testkit::shared_logs::{install_shared_subscriber, shared_log_lines};
     use aidp_testkit::TempWorkspace;
     use serde_json::{json, Value};
     use std::fs;
@@ -1045,50 +1063,11 @@ mod leak_guards {
     const KEY_STEP: &str = "step";
     const KEY_DATA: &str = "data";
 
-    /// Appends every event of the process to one file so any thread is captured.
-    fn shared_log_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "aidp-gateway-test-log-{}.jsonl",
-            std::process::id()
-        ))
-    }
-
-    /// Installs the process-wide JSON subscriber once; later calls are no-ops.
-    fn install_shared_subscriber() {
-        static INSTALLED: std::sync::Once = std::sync::Once::new();
-        INSTALLED.call_once(|| {
-            let path = shared_log_path();
-            let subscriber = tracing_subscriber::fmt()
-                .json()
-                .with_writer(move || {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .expect("shared log file")
-                })
-                .finish();
-            let _ = tracing::subscriber::set_global_default(subscriber);
-        });
-    }
-
-    /// The JSON log lines written so far by the process.
-    fn shared_log_lines() -> Vec<serde_json::Value> {
-        std::fs::read_to_string(shared_log_path())
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    }
-
     fn config(state_dir: PathBuf, ui_token: &str) -> HttpConfig {
         HttpConfig {
-            state_dir,
-            vault_root: PathBuf::new(),
             hook_token: HOOK_TOKEN.to_string(),
             ui_token: ui_token.to_string(),
-            read_only: false,
-            allowed_origins: vec![],
+            ..crate::test_config::config(state_dir, PathBuf::new())
         }
     }
 

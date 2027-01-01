@@ -37,15 +37,11 @@ mod lane_slot_tests;
 use crate::models::constants::flow_execution::TICKET_KEY;
 use crate::models::constants::inbox_urgency::WAITING_URGENCY;
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
-use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
 use crate::models::inbox_entry::InboxEntry;
 use crate::models::ticket_snapshot::TicketSnapshot;
 pub use crate::models::FlowEngineConfig;
-use crate::models::{
-    ApiError, ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest,
-};
-use crate::routes::FLOWS;
+use crate::models::{ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest};
 use aidp_flows::{
     validate, Event, FlowDef, FlowError, FlowState, HumanDecision, ManualRequest, RejectReason,
     FLOW_LABEL,
@@ -58,7 +54,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use store::{is_active, FlowStore, IndexEntry, JournalLine};
-use tiny_http::Method;
 
 pub use crate::models::constants::ticket_flow::FLOW_NOT_NAMED;
 /// Folder of the skill root holding the flow definitions.
@@ -66,30 +61,19 @@ pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.
 pub const FLOW_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Reply of a flow route lookup that found no handler.
-fn route_missing_reply() -> FlowReply {
-    ApiError::new(ApiStatus::Internal, "flow route is not served").into()
-}
-
-/// Starts the delivery flow of `ticket` through the route of `POST /api/flows`.
-/// A lookup that finds no handler answers an internal error.
+/// Starts the delivery flow of `ticket`, answering as `POST /api/flows` does.
 pub fn start_ticket_flow(
     engine: &Arc<FlowEngine>,
     ticket: Value,
     mut request: TicketFlowRequest,
 ) -> FlowReply {
     request.ticket = ticket;
-    let body = serde_json::to_value(&request).unwrap_or_default();
-    http_routes::handle(engine, &Method::Post, FLOWS, &HashMap::new(), &body)
-        .unwrap_or_else(route_missing_reply)
+    http_routes::start_reply(engine, request)
 }
 
-/// Reads the run of `key` through the route of `GET /api/flows/:key`.
-/// A lookup that finds no handler answers an internal error.
+/// Reads the run of `key`, answering as `GET /api/flows/:key` does.
 pub fn read_ticket_flow(engine: &Arc<FlowEngine>, key: &str) -> FlowReply {
-    let path = format!("{FLOWS}/{key}");
-    http_routes::handle(engine, &Method::Get, &path, &HashMap::new(), &Value::Null)
-        .unwrap_or_else(route_missing_reply)
+    http_routes::read_run(engine, key)
 }
 
 /// Maps a machine refusal: unknown step 404, invalid choice 400, else 409.

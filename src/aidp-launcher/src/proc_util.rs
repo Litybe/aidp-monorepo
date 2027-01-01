@@ -46,8 +46,24 @@ pub fn exe_name(base: &str) -> String {
 /// Program name of a build tool: `npm` is `npm.cmd` on Windows.
 pub fn tool(name: &str) -> String {
     if cfg!(windows) {
-        crate::spec::windows_program(name)
+        windows_program(name)
     } else {
         name.to_string()
     }
+}
+
+/// On Windows `npm` & co are `.cmd` shims that `CreateProcess` cannot find
+/// without the extension; resolve them explicitly instead of using `cmd /C`.
+pub fn windows_program(prog: &str) -> String {
+    const SHIMS: [&str; 4] = ["npm", "npx", "pnpm", "yarn"];
+    if SHIMS.iter().any(|s| s.eq_ignore_ascii_case(prog)) {
+        format!("{prog}.cmd")
+    } else {
+        prog.to_string()
+    }
+}
+
+/// A path as two spellings of one Windows file compare: backslashes, lower case.
+pub(crate) fn norm(p: &str) -> String {
+    p.replace('/', "\\").to_lowercase()
 }

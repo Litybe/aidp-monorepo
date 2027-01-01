@@ -1,9 +1,9 @@
 //! `aidp memory ingest-knowledge` and `aidp memory inbox`: knowledge proposals and their review.
 
 use super::memory::{extra_roots, global_knowledge_root, open, wants_json, Opened};
-use super::CommandOutput;
 use crate::args::memory::{MemoryInboxOp, ProjectArg};
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use aidp_core::ExitStatus;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, MANUAL_SOURCE,

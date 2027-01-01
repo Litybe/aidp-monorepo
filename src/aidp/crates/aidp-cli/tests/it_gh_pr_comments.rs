@@ -5,7 +5,6 @@ use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
-use serde_json::Value;
 use std::fs;
 use std::process::Output;
 
@@ -49,10 +48,6 @@ impl FakeGh {
     }
 }
 
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
-}
-
 /// Points carry their bot flag and the summary comment is left out.
 #[test]
 fn pr_comments_prints_points_with_bot_flags_and_skips_the_summary() {
@@ -66,7 +61,7 @@ fn pr_comments_prints_points_with_bot_flags_and_skips_the_summary() {
         &["pr-comments", "1", REPO_FLAG, REPO_SLUG],
     );
     assert_eq!(output.status.code(), Some(0));
-    let comments = stdout_json(&output);
+    let comments = output.json();
     let comments = comments.as_array().expect("array of comments");
     let ids: Vec<u64> = comments.iter().map(|c| c["id"].as_u64().unwrap()).collect();
     assert_eq!(ids, vec![11, 12, 13, 21]);
@@ -112,7 +107,7 @@ fn review_threads_all_marks_handed_threads_indirect() {
         &["pr-review-threads", "1", REPO_FLAG, REPO_SLUG, "--all"],
     );
     assert_eq!(output.status.code(), Some(0));
-    let document = stdout_json(&output);
+    let document = output.json();
     let threads = document["threads"].as_array().expect("threads");
     assert_eq!(threads.len(), 3);
     let handed = threads

@@ -111,7 +111,7 @@ pub fn apply(text: &str, root: &Path, write: bool) -> Result<(), String> {
         for (path, output) in results {
             let target = root.join(&path);
             if let Some(parent) = target.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             std::fs::write(target, output).map_err(|error| error.to_string())?;
         }

@@ -13,6 +13,15 @@ fn another_program_and_any_spawn_are_refused_and_recorded() {
 }
 
 #[test]
+#[should_panic(expected = "fake git cannot")]
+fn a_tree_that_cannot_be_written_fails_the_test() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("not-a-directory");
+    std::fs::write(&file, "").unwrap();
+    FakeGit::new().seed(&file, None, "main", &[("a.txt", "a")]);
+}
+
+#[test]
 fn log_lists_the_files_of_each_commit_with_name_only() {
     let workspace = tempfile::tempdir().unwrap();
     let fake = FakeGit::new();

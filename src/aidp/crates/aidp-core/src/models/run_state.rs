@@ -182,13 +182,13 @@ pub struct StageUsage {
     pub agent_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_pinned: Option<String>,
-    pub bucket: crate::run::ComplexityBucket,
+    pub bucket: crate::models::enums::complexity_bucket::ComplexityBucket,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pricing_version: Option<String>,
     /// Where the counters came from: jsonl, budget or unavailable.
-    pub source: crate::run::UsageSource,
+    pub source: crate::models::enums::usage_source::UsageSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<u32>,
 }
@@ -199,7 +199,7 @@ pub struct GateDecision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_at: Option<String>,
     /// Recorded outcome of the gate.
-    pub decision: crate::run::GateDecisionKind,
+    pub decision: crate::models::enums::gate_decision_kind::GateDecisionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }

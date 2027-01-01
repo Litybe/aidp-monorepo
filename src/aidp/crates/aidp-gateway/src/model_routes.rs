@@ -2,7 +2,7 @@
 //!
 //! Errors use the flat `{ "error", "code" }` shape with the codes `model_missing` and `model_stopped`.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::api_error::Reply;
 use crate::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
 use crate::models::constants::model_service::{

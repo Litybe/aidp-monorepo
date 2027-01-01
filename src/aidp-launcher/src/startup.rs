@@ -6,8 +6,8 @@
 
 use crate::config::Config;
 use crate::graceful;
+use crate::kind::Kind;
 use crate::process_handle::{IdleResult, ProcHandle, WaitResult};
-use crate::services::Kind;
 use aidp_daemon_client::{loopback_url, HEALTH_PATH};
 use std::sync::Arc;
 use std::time::Duration;

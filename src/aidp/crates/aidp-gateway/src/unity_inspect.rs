@@ -4,7 +4,7 @@
 //! `POST /api/unity/prefab/patch`, `POST /api/unity/scriptable/patch` and
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::constants::http_status::{
     STATUS_BAD_REQUEST, STATUS_CREATED, STATUS_INTERNAL, STATUS_NOT_FOUND, STATUS_OK,
     STATUS_TOO_LARGE,
@@ -17,8 +17,8 @@ use crate::models::enums::ApiStatus;
 use crate::models::static_file::StaticFile;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
+use crate::request_project::resolve_project;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
-use crate::unity_routes::resolve_project;
 use aidp_gateway_base::models::constants::http_api::NO_FILE;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::TOO_LARGE;

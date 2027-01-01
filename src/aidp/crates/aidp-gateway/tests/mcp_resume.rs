@@ -8,10 +8,11 @@ use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const STREAM: &str =
     include_str!("../../aidp-gateway-sessions/tests/fixtures/fake_provider/stream.jsonl");
@@ -30,7 +31,6 @@ const VAULT_DISABLED: &str = "off";
 const PROMPT_ENGINE: &str = "prompt";
 const PROMPT: &str = "hello from the provider test";
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
 const HEADLESS_RESUME_TAG: &str = "session_headless_resume";
 const DONT_ASK_MODE: &str = "deny_unlisted";
 
@@ -44,17 +44,11 @@ fn start_request(project_id: &str) -> StartRequest {
 }
 
 fn wait_for_completion(manager: &SessionManager, session_id: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !manager
-        .get(session_id)
-        .is_some_and(|record| record.status == SessionStatus::Done)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for completion"
-        );
-        std::thread::sleep(POLL);
-    }
+    wait_until("completion", WAIT, || {
+        manager
+            .get(session_id)
+            .is_some_and(|record| record.status == SessionStatus::Done)
+    });
 }
 
 /// A session manager over `state_directory` whose default provider is the fake `provider`.

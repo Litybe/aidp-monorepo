@@ -10,14 +10,14 @@
 //! separate constructor the caller uses to build one of `plan`'s inputs
 //! ahead of time — `plan` itself never touches disk.
 //!
-//! This module must not depend on `aidp-gateway` — see this crate's
-//! top-level doc comment for why. `TemplateCatalog` is a minimal,
+//! This module must not depend on `aidp-gateway`: the dependency goes the
+//! other way. `TemplateCatalog` is a minimal,
 //! hand-rolled read of `templates/*.yaml`, not a reuse of whatever richer
 //! template model the other crates have.
 
-use aidp_core::run::layout::INPUT_PROMPT;
+use aidp_core::models::constants::run_inputs::INPUT_PROMPT;
 use aidp_util::paths::same_path;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -255,11 +255,8 @@ pub struct LaneLoad<'a> {
     pub statuses: HashMap<String, Status>,
 }
 
-/// The token-budget guard's verdict for this tick — a STUB for lot 10a,
-/// which owns the real cost-aware implementation. Lot 10a replaces
-/// [`BudgetGate::unconstrained`] and [`BudgetGate::blocked`] (and presumably adds
-/// more constructors of its own); it does not change this shape, which is
-/// the contract [`plan`] consumes.
+/// The token-budget guard's verdict for this tick, as [`plan_with_lanes`] consumes it: how many
+/// launches are left and, when there is a limit to explain, why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetGate {
@@ -290,8 +287,7 @@ impl BudgetGate {
 }
 
 /// A minimal, read-only view over the pipeline templates: for each template
-/// id, the set of top-level `inputs:` keys it declares. Built without
-/// `aidp-core` — see this module's doc comment.
+/// id, the set of top-level `inputs:` keys it declares.
 #[derive(Debug, Clone, Default)]
 pub struct TemplateCatalog {
     inputs_by_template: HashMap<String, Vec<String>>,
@@ -593,26 +589,14 @@ pub fn plan(
     templates: &TemplateCatalog,
     cfg: &crate::config::DispatcherConfig,
 ) -> DispatchPlan {
-    plan_with_worktrees(candidates, running, budget, templates, cfg, &HashMap::new())
-}
-
-/// [`plan`] with the per-project worktree cap applied; `worktree_holders` maps a project to
-/// the keys of its tickets owning a worktree, and holders are never capped.
-pub fn plan_with_worktrees(
-    candidates: &[Ticket],
-    running: &[RunningSlot],
-    budget: &BudgetGate,
-    templates: &TemplateCatalog,
-    cfg: &crate::config::DispatcherConfig,
-    worktree_holders: &HashMap<String, Vec<String>>,
-) -> DispatchPlan {
-    plan_with_blockers(
+    plan_with_lanes(
         candidates,
         running,
         budget,
         templates,
         cfg,
-        worktree_holders,
+        &HashMap::new(),
+        &LaneLoad::default(),
     )
 }
 
@@ -630,27 +614,6 @@ fn blocker_graph(
         .iter()
         .map(|t| (t.key.clone(), open_blockers_of(t, statuses)))
         .collect()
-}
-
-/// [`plan_with_worktrees`] that also holds back tickets with open blockers.
-/// A manual ticket or one in a blocker cycle launches anyway.
-pub fn plan_with_blockers(
-    candidates: &[Ticket],
-    running: &[RunningSlot],
-    budget: &BudgetGate,
-    templates: &TemplateCatalog,
-    cfg: &crate::config::DispatcherConfig,
-    worktree_holders: &HashMap<String, Vec<String>>,
-) -> DispatchPlan {
-    plan_with_lanes(
-        candidates,
-        running,
-        budget,
-        templates,
-        cfg,
-        worktree_holders,
-        &LaneLoad::default(),
-    )
 }
 
 /// The rank of a `to-test` ticket in its lane: manual promotion, bugs, then the oldest entry.
@@ -683,7 +646,28 @@ pub fn lane_usage(running: &[RunningSlot], lanes: &LaneLoad<'_>) -> (usize, usiz
     )
 }
 
-/// [`plan_with_blockers`] with the three lanes. Dev lane: `Todo`/`Queued` tickets, bounded by
+/// What both lane passes read.
+struct PlanInputs<'a> {
+    running: &'a [RunningSlot],
+    budget: &'a BudgetGate,
+    templates: &'a TemplateCatalog,
+    cfg: &'a crate::config::DispatcherConfig,
+    lanes: &'a LaneLoad<'a>,
+    graph: BTreeMap<String, Vec<String>>,
+    cyclic: BTreeSet<String>,
+}
+
+/// What the lane passes decided so far and the launch budget they share.
+struct LanePicks {
+    budget_left: usize,
+    launches: Vec<Launch>,
+    skipped: Vec<(String, PlanSkipReason)>,
+}
+
+/// [`plan`] with the three lanes, the per-project worktree cap (`worktree_holders` maps a project
+/// to the keys of its tickets owning a worktree; holders are never capped) and the open blockers,
+/// which hold a ticket back unless it is manual or in a blocker cycle.
+/// Dev lane: `Todo`/`Queued` tickets, bounded by
 /// `cfg.slots` (dispatcher sessions plus `lanes.dev_flows`). Bug lane: the bug tickets of that
 /// queue, launched first and bounded by `cfg.bug_slots` beside the dev lane. Test lane, bugs first: tickets in phase `to-test`
 /// (any of `Todo`/`Queued`/`InProgress`), launched with their `test_flow`, at most
@@ -699,24 +683,57 @@ pub fn plan_with_lanes(
     lanes: &LaneLoad<'_>,
 ) -> DispatchPlan {
     let graph = blocker_graph(candidates, &lanes.statuses);
-    let cyclic = blockers::cyclic_keys(&graph);
+    let inputs = PlanInputs {
+        running,
+        budget,
+        templates,
+        cfg,
+        lanes,
+        cyclic: blockers::cyclic_keys(&graph),
+        graph,
+    };
     let (slots_used, bug_slots_used) = lane_usage(running, lanes);
-    let bug_slots_max = cfg.bug_slots as usize;
-    let slots_max = cfg.slots as usize;
-    let test_slots_max = cfg.test_slots as usize;
     let test_slots_used: usize = lanes.test_flows.values().sum();
 
-    let mut budget_left = budget.max_launches();
+    // The test lane picks first: both lanes draw on one launch budget.
+    let mut picks = LanePicks {
+        budget_left: budget.max_launches(),
+        launches: Vec::new(),
+        skipped: Vec::new(),
+    };
+    lane_test(&inputs, candidates, &mut picks);
+    lane_dev(
+        &inputs,
+        candidates,
+        worktree_holders,
+        (slots_used, bug_slots_used),
+        &mut picks,
+    );
+
+    DispatchPlan {
+        launches: picks.launches,
+        skipped: picks.skipped,
+        slots_used,
+        slots_max: cfg.slots as usize,
+        test_slots_used,
+        test_slots_max: cfg.test_slots as usize,
+        bug_slots_used,
+        bug_slots_max: cfg.bug_slots as usize,
+    }
+}
+
+/// The test lane: the `to-test` tickets, at most `cfg.test_slots` per project.
+fn lane_test(inputs: &PlanInputs<'_>, candidates: &[Ticket], picks: &mut LanePicks) {
+    let test_slots_max = inputs.cfg.test_slots as usize;
     // Projects held by a session that is not a flow's: a flow lane must not start there either.
     // Only the test lane is gated by it, and only by a session in the test checkout: dev and bug
     // flows work in their own worktrees, so a session in the main checkout never blocks them.
-    let test_checkout_busy: HashSet<String> = running
+    let test_checkout_busy: HashSet<String> = inputs
+        .running
         .iter()
         .filter(|r| r.test_checkout && r.origin_kind != OriginKind::Flow.as_str())
         .map(|r| r.project.clone())
         .collect();
-    let mut launches: Vec<Launch> = Vec::new();
-    let mut skipped: Vec<(String, PlanSkipReason)> = Vec::new();
 
     let mut test_candidates: Vec<&Ticket> = candidates
         .iter()
@@ -726,40 +743,63 @@ pub fn plan_with_lanes(
     test_candidates.sort_by_key(|t| test_lane_key(t));
     let mut test_launched: HashMap<String, usize> = HashMap::new();
     for t in test_candidates {
-        let launch = match build_test_launch(t, lanes.routing) {
+        let launch = match build_test_launch(t, inputs.lanes.routing) {
             Ok(launch) => launch,
             Err(skip_reason) => {
-                skipped.push((t.key.clone(), skip_reason));
+                picks.skipped.push((t.key.clone(), skip_reason));
                 continue;
             }
         };
         // A parent whose test raised a bug waits for that bug (open blocker) before its next test.
-        let open_keys = graph.get(&t.key).cloned().unwrap_or_default();
-        if !launch.manual && !open_keys.is_empty() && !cyclic.contains(&t.key) {
-            skipped.push((t.key.clone(), PlanSkipReason::WaitingOn(open_keys)));
+        let open_keys = inputs.graph.get(&t.key).cloned().unwrap_or_default();
+        if !launch.manual && !open_keys.is_empty() && !inputs.cyclic.contains(&t.key) {
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::WaitingOn(open_keys)));
             continue;
         }
         if test_checkout_busy.contains(&launch.service) {
-            skipped.push((t.key.clone(), PlanSkipReason::ProjectBusy));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::ProjectBusy));
             continue;
         }
-        let in_lane = lanes.test_flows.get(&launch.service).copied().unwrap_or(0)
+        let in_lane = inputs
+            .lanes
+            .test_flows
+            .get(&launch.service)
+            .copied()
+            .unwrap_or(0)
             + test_launched.get(&launch.service).copied().unwrap_or(0);
         if in_lane >= test_slots_max {
-            skipped.push((t.key.clone(), PlanSkipReason::NoTestSlot));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::NoTestSlot));
             continue;
         }
-        if budget_left == 0 {
-            skipped.push((t.key.clone(), budget_skip(budget)));
+        if picks.budget_left == 0 {
+            picks
+                .skipped
+                .push((t.key.clone(), budget_skip(inputs.budget)));
             continue;
         }
-        budget_left = budget_left.saturating_sub(1);
+        picks.budget_left = picks.budget_left.saturating_sub(1);
         *test_launched.entry(launch.service.clone()).or_insert(0) += 1;
-        launches.push(launch);
+        picks.launches.push(launch);
     }
+}
 
-    let mut free = slots_max.saturating_sub(slots_used);
-    let mut bug_free = bug_slots_max.saturating_sub(bug_slots_used);
+/// The dev and bug lanes: the `todo` and `queued` tickets, bugs first; `used` is their slots taken.
+fn lane_dev(
+    inputs: &PlanInputs<'_>,
+    candidates: &[Ticket],
+    worktree_holders: &HashMap<String, Vec<String>>,
+    used: (usize, usize),
+    picks: &mut LanePicks,
+) {
+    let (slots_used, bug_slots_used) = used;
+    let mut free = (inputs.cfg.slots as usize).saturating_sub(slots_used);
+    let mut bug_free = (inputs.cfg.bug_slots as usize).saturating_sub(bug_slots_used);
 
     let mut sorted: Vec<Ticket> = candidates.to_vec();
     crate::order::sort(&mut sorted);
@@ -767,7 +807,8 @@ pub fn plan_with_lanes(
 
     // Every launch of this pass opens its own worktree: it counts against the cap at once.
     let mut worktree_holders = worktree_holders.clone();
-    let mut occupied: HashSet<String> = running
+    let mut occupied: HashSet<String> = inputs
+        .running
         .iter()
         .filter(|r| r.main_checkout)
         .map(|r| r.project.clone())
@@ -777,24 +818,26 @@ pub fn plan_with_lanes(
         matches!(t.status, Status::Todo | Status::Queued)
             && t.autopilot.phase() != crate::model::Phase::ToTest
     }) {
-        if cfg.paused {
-            skipped.push((t.key.clone(), PlanSkipReason::Paused));
+        if inputs.cfg.paused {
+            picks.skipped.push((t.key.clone(), PlanSkipReason::Paused));
             continue;
         }
-        let mut launch = match build_dispatch_launch(t, templates, cfg.launch) {
+        let mut launch = match build_dispatch_launch(t, inputs.templates, inputs.cfg.launch) {
             Ok(launch) => launch,
             Err(skip_reason) => {
-                skipped.push((t.key.clone(), skip_reason));
+                picks.skipped.push((t.key.clone(), skip_reason));
                 continue;
             }
         };
 
-        let open_keys = graph.get(&t.key).cloned().unwrap_or_default();
+        let open_keys = inputs.graph.get(&t.key).cloned().unwrap_or_default();
         if !launch.manual && !open_keys.is_empty() {
-            if cyclic.contains(&t.key) {
+            if inputs.cyclic.contains(&t.key) {
                 launch.detail = Some(LaunchDetail::BlockerCycle);
             } else {
-                skipped.push((t.key.clone(), PlanSkipReason::WaitingOn(open_keys)));
+                picks
+                    .skipped
+                    .push((t.key.clone(), PlanSkipReason::WaitingOn(open_keys)));
                 continue;
             }
         }
@@ -803,7 +846,9 @@ pub fn plan_with_lanes(
         // A flow works in its own worktree: it never waits on a session in the main checkout.
         let busy = !flow_launch && occupied.contains(&launch.service);
         if busy {
-            skipped.push((t.key.clone(), PlanSkipReason::ProjectBusy));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::ProjectBusy));
             continue;
         }
 
@@ -813,22 +858,27 @@ pub fn plan_with_lanes(
                 .get(&launch.service)
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
-            &lanes.bug_keys,
+            &inputs.lanes.bug_keys,
             t.is_bug(),
         );
         let has_own = holders.iter().any(|key| key == &t.key);
-        if let CapVerdict::Cap(keys) = cap_verdict(&holders, cfg.max_worktrees_per_project, has_own)
+        if let CapVerdict::Cap(keys) =
+            cap_verdict(&holders, inputs.cfg.max_worktrees_per_project, has_own)
         {
-            skipped.push((t.key.clone(), PlanSkipReason::WorktreeCap(keys)));
+            picks
+                .skipped
+                .push((t.key.clone(), PlanSkipReason::WorktreeCap(keys)));
             continue;
         }
 
         let lane_free = if t.is_bug() { bug_free } else { free };
-        if lane_free == 0 || budget_left == 0 {
-            if budget_left == 0 {
-                skipped.push((t.key.clone(), budget_skip(budget)));
+        if lane_free == 0 || picks.budget_left == 0 {
+            if picks.budget_left == 0 {
+                picks
+                    .skipped
+                    .push((t.key.clone(), budget_skip(inputs.budget)));
             } else {
-                skipped.push((t.key.clone(), PlanSkipReason::NoSlot));
+                picks.skipped.push((t.key.clone(), PlanSkipReason::NoSlot));
             }
             continue;
         }
@@ -841,23 +891,12 @@ pub fn plan_with_lanes(
         } else {
             free -= 1;
         }
-        budget_left -= 1;
+        picks.budget_left -= 1;
         let opened = worktree_holders.entry(launch.service.clone()).or_default();
         if !has_own {
             opened.push(t.key.clone());
         }
-        launches.push(launch);
-    }
-
-    DispatchPlan {
-        launches,
-        skipped,
-        slots_used,
-        slots_max,
-        test_slots_used,
-        test_slots_max,
-        bug_slots_used,
-        bug_slots_max,
+        picks.launches.push(launch);
     }
 }
 

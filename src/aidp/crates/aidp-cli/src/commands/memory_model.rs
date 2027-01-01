@@ -1,10 +1,10 @@
 //! `aidp memory model`: drive the one embedding model the daemon owns.
 
-use super::gh::daemon_failure;
 use super::memory::wants_json;
-use super::CommandOutput;
 use crate::args::memory::MemoryModelOp;
 use crate::ctx::Ctx;
+use crate::exit::daemon_failure;
+use crate::models::command_output::CommandOutput;
 use crate::models::model_status_fallback::ModelStatusFallback;
 use aidp_gateway::client;
 use aidp_gateway::models::constants::model_service::SEGMENT_EMBED_PENDING;

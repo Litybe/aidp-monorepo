@@ -3,8 +3,9 @@ use crate::models::constants::hosted_permission;
 use crate::models::HostedPermissionWording;
 use aidp_agents::AgentHandle;
 use aidp_core::process_runner::ScriptedProcessRunner;
-use aidp_provider_claude::claude_provider::QuestionCell;
 use aidp_provider_claude::models::claude_control::ClaudeControl;
+use aidp_provider_claude::models::question_cell::QuestionCell;
+use aidp_testkit::wait::holds_within;
 use aidp_testkit::RecordingWriter;
 use aidp_testkit::TempWorkspace;
 
@@ -398,11 +399,9 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
                     manager.cancel(&session_id).unwrap();
                 }
             });
-            let deadline =
-                std::time::Instant::now() + std::time::Duration::from_secs(EXIT_WAIT_SECONDS);
-            while !cancelled.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-                std::thread::yield_now();
-            }
+            holds_within(std::time::Duration::from_secs(EXIT_WAIT_SECONDS), || {
+                cancelled.load(Ordering::SeqCst)
+            });
             let cancellation_requested = cancelled.load(Ordering::SeqCst);
             let status_before_exit = manager.get(&session_id).unwrap().status;
             *lock(&exit.reason) = Some(aidp_agents::ExitReason::Cancelled);

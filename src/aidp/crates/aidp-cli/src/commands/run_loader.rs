@@ -1,5 +1,5 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use aidp_core::models::enums::run_error::RunError;
 use aidp_core::run::RunState;
 use aidp_core::ExitStatus;

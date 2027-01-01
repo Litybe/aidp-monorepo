@@ -5,18 +5,19 @@ use crate::models::constants::session_search::{
     MAX_HITS_PER_SESSION, MAX_LIMIT, MAX_QUERY_CHARS, MAX_SCAN_MS, MAX_SCAN_SESSIONS,
     MAX_TEXT_BYTES_PER_SESSION, STATUS_DONE,
 };
+use crate::models::search_facet_counts::SearchFacetCounts;
+use crate::models::session_scan::SessionScan;
 use crate::models::UnifiedSession;
 use crate::projects::Project;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_api_types::{
-    SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
-    SessionSearchResponse, SessionSearchRole,
+    SessionSearchGroup, SessionSearchHit, SessionSearchResponse, SessionSearchRole,
 };
 use aidp_util::paths::{path_key, path_under};
 use aidp_util::text::comma_list;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::time::Instant;
 
 /// Parsed query parameters for `GET /api/sessions/search`.
@@ -218,19 +219,143 @@ fn within_days(modified: &str, days: Option<u32>, now: DateTime<Utc>) -> bool {
         .is_none_or(|cutoff| parsed.with_timezone(&Utc) >= cutoff)
 }
 
-fn role_key(role: SessionSearchRole) -> &'static str {
-    match role {
-        SessionSearchRole::User => "user",
-        SessionSearchRole::Assistant => "assistant",
-        SessionSearchRole::Tool => "tool",
-    }
+/// The project id and name of a session: the stored id, else the project holding its `cwd`.
+fn session_project(
+    session: &UnifiedSession,
+    projects: &[Project],
+    names: &HashMap<&str, &str>,
+) -> (Option<String>, Option<String>) {
+    let (resolved_pid, resolved_pname) = resolve_project(&session.cwd, projects);
+    let pid = session
+        .session
+        .as_ref()
+        .map(|s| s.project_id.clone())
+        .filter(|id| !id.is_empty())
+        .or(resolved_pid);
+    let pname = pid
+        .as_deref()
+        .and_then(|id| names.get(id).map(|n| (*n).to_string()))
+        .or(resolved_pname);
+    (pid, pname)
 }
 
-fn role_label(role: SessionSearchRole) -> &'static str {
-    match role {
-        SessionSearchRole::User => "Messages utilisateur",
-        SessionSearchRole::Assistant => "Réponses agent",
-        SessionSearchRole::Tool => "Sorties d'outils",
+/// Whether the provider and project filters let `session` through.
+fn passes_filters(
+    params: &SearchParams,
+    session: &UnifiedSession,
+    project: &(Option<String>, Option<String>),
+) -> bool {
+    if !params.providers.is_empty()
+        && !params
+            .providers
+            .iter()
+            .any(|p| p == &session.provider.to_lowercase())
+    {
+        return false;
+    }
+    if params.projects.is_empty() {
+        return true;
+    }
+    let pid_lower = project.0.as_deref().unwrap_or_default().to_lowercase();
+    let pname_lower = project.1.as_deref().unwrap_or_default().to_lowercase();
+    params
+        .projects
+        .iter()
+        .any(|p| p == &pid_lower || p == &pname_lower)
+}
+
+/// Searches the events of one session, then its first prompt when no event matched.
+fn scan_session(
+    events: &[Value],
+    first_prompt: &str,
+    terms: &[String],
+    roles: &[SessionSearchRole],
+    start: Instant,
+    facets: &mut SearchFacetCounts,
+) -> SessionScan {
+    let mut scan = SessionScan::default();
+    let mut text_bytes: usize = 0;
+
+    for (idx, event) in events.iter().take(MAX_EVENTS_PER_SESSION).enumerate() {
+        if idx % 128 == 0 && start.elapsed().as_millis() >= u128::from(MAX_SCAN_MS) {
+            scan.truncated = true;
+            break;
+        }
+        let Some((role, text, ts)) = extract_event_entry(event) else {
+            continue;
+        };
+        text_bytes = text_bytes.saturating_add(text.len());
+        if text_bytes > MAX_TEXT_BYTES_PER_SESSION {
+            scan.truncated = true;
+            break;
+        }
+        scan.message_count += 1;
+        if !matches_all_terms(&text, terms) {
+            continue;
+        }
+        facets.add_role(role);
+        if !roles.is_empty() && !roles.contains(&role) {
+            continue;
+        }
+        scan.hit_count += 1;
+        if scan.hits.len() < MAX_HITS_PER_SESSION {
+            scan.hits.push(SessionSearchHit {
+                role,
+                excerpt: build_excerpt(&text, terms),
+                timestamp_ms: ts,
+            });
+        }
+    }
+
+    if scan.hit_count == 0 && matches_all_terms(first_prompt, terms) {
+        let role = SessionSearchRole::User;
+        facets.add_role(role);
+        if roles.is_empty() || roles.contains(&role) {
+            scan.hit_count = 1;
+            scan.hits.push(SessionSearchHit {
+                role,
+                excerpt: build_excerpt(first_prompt, terms),
+                timestamp_ms: None,
+            });
+        }
+    }
+    scan
+}
+
+/// The result group of a session that matched.
+fn search_group(
+    session: &UnifiedSession,
+    (project_id, project_name): (Option<String>, Option<String>),
+    scan: SessionScan,
+) -> SessionSearchGroup {
+    let title = session
+        .session
+        .as_ref()
+        .and_then(|s| s.display_title(Some(&session.first_prompt)))
+        .or_else(|| Some(session.first_prompt.as_str()).filter(|p| !p.trim().is_empty()))
+        .unwrap_or(&session.id)
+        .to_string();
+    let status = session
+        .session
+        .as_ref()
+        .map(|s| s.status.as_str().to_string())
+        .unwrap_or_else(|| STATUS_DONE.to_string());
+
+    SessionSearchGroup {
+        session_id: session.id.clone(),
+        daemon_id: session.daemon_id.clone(),
+        origin: session.origin.clone(),
+        title,
+        status,
+        provider: session.provider.clone(),
+        model: session.model.clone(),
+        project_id,
+        project_name,
+        cwd: session.cwd.clone(),
+        modified: session.modified.clone(),
+        message_count: scan.message_count,
+        hit_count: scan.hit_count,
+        hits: scan.hits,
     }
 }
 
@@ -253,10 +378,7 @@ where
         .filter(|s| !s.is_empty())
         .collect();
 
-    let mut provider_counts: BTreeMap<String, u32> = BTreeMap::new();
-    let mut project_counts: BTreeMap<String, (String, u32)> = BTreeMap::new();
-    let mut role_counts: HashMap<SessionSearchRole, u32> = HashMap::new();
-
+    let mut facets = SearchFacetCounts::default();
     let mut matched_groups: Vec<SessionSearchGroup> = Vec::new();
     let mut scanned_sessions: u32 = 0;
     let mut truncated = false;
@@ -271,46 +393,13 @@ where
         if !within_days(&session.modified, params.days, now) {
             continue;
         }
-        let (resolved_pid, resolved_pname) = resolve_project(&session.cwd, projects);
-        let pid = session
-            .session
-            .as_ref()
-            .map(|s| s.project_id.clone())
-            .filter(|id| !id.is_empty())
-            .or(resolved_pid);
-        let pname = pid
-            .as_deref()
-            .and_then(|id| project_names.get(id).map(|n| (*n).to_string()))
-            .or(resolved_pname);
-
-        if !params.providers.is_empty()
-            && !params
-                .providers
-                .iter()
-                .any(|p| p == &session.provider.to_lowercase())
-        {
+        let project = session_project(session, projects, &project_names);
+        if !passes_filters(&params, session, &project) {
             continue;
-        }
-        if !params.projects.is_empty() {
-            let pid_lower = pid.as_deref().unwrap_or_default().to_lowercase();
-            let pname_lower = pname.as_deref().unwrap_or_default().to_lowercase();
-            if !params
-                .projects
-                .iter()
-                .any(|p| p == &pid_lower || p == &pname_lower)
-            {
-                continue;
-            }
         }
 
         if terms.is_empty() {
-            *provider_counts.entry(session.provider.clone()).or_insert(0) += 1;
-            if let (Some(id), Some(name)) = (pid.as_ref(), pname.as_ref()) {
-                let entry = project_counts
-                    .entry(id.clone())
-                    .or_insert_with(|| (name.clone(), 0));
-                entry.1 += 1;
-            }
+            facets.add_session(&session.provider, &project, 1);
             continue;
         }
 
@@ -323,96 +412,21 @@ where
         scanned_sessions += 1;
 
         let events = load_events(session);
-        let mut hits: Vec<SessionSearchHit> = Vec::new();
-        let mut hit_count: u32 = 0;
-        let mut message_count: u32 = 0;
-        let mut text_bytes: usize = 0;
-
-        for (idx, event) in events.iter().take(MAX_EVENTS_PER_SESSION).enumerate() {
-            if idx % 128 == 0 && start.elapsed().as_millis() >= u128::from(MAX_SCAN_MS) {
-                truncated = true;
-                break;
-            }
-            let Some((role, text, ts)) = extract_event_entry(event) else {
-                continue;
-            };
-            text_bytes = text_bytes.saturating_add(text.len());
-            if text_bytes > MAX_TEXT_BYTES_PER_SESSION {
-                truncated = true;
-                break;
-            }
-            message_count += 1;
-            if !matches_all_terms(&text, &terms) {
-                continue;
-            }
-            *role_counts.entry(role).or_insert(0) += 1;
-            if !params.roles.is_empty() && !params.roles.contains(&role) {
-                continue;
-            }
-            hit_count += 1;
-            if hits.len() < MAX_HITS_PER_SESSION {
-                hits.push(SessionSearchHit {
-                    role,
-                    excerpt: build_excerpt(&text, &terms),
-                    timestamp_ms: ts,
-                });
-            }
-        }
-
-        if hit_count == 0 && matches_all_terms(&session.first_prompt, &terms) {
-            let role = SessionSearchRole::User;
-            *role_counts.entry(role).or_insert(0) += 1;
-            if params.roles.is_empty() || params.roles.contains(&role) {
-                hit_count = 1;
-                hits.push(SessionSearchHit {
-                    role,
-                    excerpt: build_excerpt(&session.first_prompt, &terms),
-                    timestamp_ms: None,
-                });
-            }
-        }
-
-        if hit_count == 0 {
+        let scan = scan_session(
+            &events,
+            &session.first_prompt,
+            &terms,
+            &params.roles,
+            start,
+            &mut facets,
+        );
+        truncated |= scan.truncated;
+        if scan.hit_count == 0 {
             continue;
         }
 
-        *provider_counts.entry(session.provider.clone()).or_insert(0) += hit_count;
-        if let (Some(id), Some(name)) = (pid.as_ref(), pname.as_ref()) {
-            let entry = project_counts
-                .entry(id.clone())
-                .or_insert_with(|| (name.clone(), 0));
-            entry.1 += hit_count;
-        }
-
-        let title = session
-            .session
-            .as_ref()
-            .and_then(|s| s.display_title(Some(&session.first_prompt)))
-            .or_else(|| Some(session.first_prompt.as_str()).filter(|p| !p.trim().is_empty()))
-            .unwrap_or(&session.id)
-            .to_string();
-        let status = session
-            .session
-            .as_ref()
-            .map(|s| s.status.as_str().to_string())
-            .unwrap_or_else(|| STATUS_DONE.to_string());
-
-        matched_groups.push(SessionSearchGroup {
-            session_id: session.id.clone(),
-            daemon_id: session.daemon_id.clone(),
-            origin: session.origin.clone(),
-            title,
-            status,
-            provider: session.provider.clone(),
-            model: session.model.clone(),
-            project_id: pid,
-            project_name: pname,
-            cwd: session.cwd.clone(),
-            modified: session.modified.clone(),
-            message_count,
-            hit_count,
-            hits,
-        });
+        facets.add_session(&session.provider, &project, scan.hit_count);
+        matched_groups.push(search_group(session, project, scan));
     }
 
     let total_hits: u32 = matched_groups.iter().map(|g| g.hit_count).sum();
@@ -425,33 +439,6 @@ where
         .take(params.limit)
         .collect();
 
-    let facets = SessionSearchFacets {
-        providers: provider_counts
-            .into_iter()
-            .map(|(key, count)| SessionSearchFacet {
-                label: key.clone(),
-                key,
-                count,
-            })
-            .collect(),
-        projects: project_counts
-            .into_iter()
-            .map(|(key, (label, count))| SessionSearchFacet { key, label, count })
-            .collect(),
-        roles: [
-            SessionSearchRole::User,
-            SessionSearchRole::Assistant,
-            SessionSearchRole::Tool,
-        ]
-        .into_iter()
-        .map(|r| SessionSearchFacet {
-            key: role_key(r).to_string(),
-            label: role_label(r).to_string(),
-            count: *role_counts.get(&r).unwrap_or(&0),
-        })
-        .collect(),
-    };
-
     SessionSearchResponse {
         query: params.query,
         total_hits,
@@ -460,7 +447,7 @@ where
         truncated,
         next_offset,
         groups,
-        facets,
+        facets: facets.into_facets(),
     }
 }
 

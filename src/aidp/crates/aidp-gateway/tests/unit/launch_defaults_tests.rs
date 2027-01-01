@@ -1,11 +1,8 @@
 use super::*;
 use crate::models::routing_view::RoutingView;
 use aidp_agents::UnenforcedRules;
+use aidp_testkit::strings::strings;
 use std::collections::BTreeMap;
-
-fn strings(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
-}
 
 fn provider(
     id: &str,

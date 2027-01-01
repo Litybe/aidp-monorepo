@@ -2,17 +2,17 @@
 //! watcher (poll every 2 s) waits for the right moment, swaps the files, restarts the services,
 //! rolls back when the new daemon does not answer, and replaces the launcher itself last.
 
-use crate::config::Config;
+use crate::config::{updates_dir, Config};
 use crate::graceful;
 use crate::jobs::{log, Msg, Tx};
+use crate::kind::Kind;
+use crate::last_error::write_last_error;
 use crate::proc_util::exe_name;
-use crate::services::{lock, Kind, Services};
+use crate::services::Services;
 use crate::swap::{self, Undo};
-use aidp_api_types::models::constants::update_package::{
-    APPLY_FILE, LAST_ERROR_FILE, MANIFEST_FILE, UPDATES_DIR,
-};
+use crate::sync::lock;
+use aidp_api_types::models::constants::update_package::{APPLY_FILE, MANIFEST_FILE};
 use aidp_api_types::models::enums::package_error::PackageError;
-use aidp_api_types::models::update_last_error::UpdateLastError;
 use aidp_api_types::update_package::{parse_manifest, verify_files};
 use aidp_api_types::{UpdateApplyFile, UpdateWhen};
 use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
@@ -81,10 +81,6 @@ pub fn ready_to_apply(
     when == UpdateWhen::Now || daemon.map_or(!daemon_running, |status| status.idle)
 }
 
-pub fn updates_dir(cfg: &Config) -> PathBuf {
-    Path::new(&cfg.gateway_dir).join(UPDATES_DIR)
-}
-
 pub fn read_apply(updates: &Path) -> Option<UpdateApplyFile> {
     let text = std::fs::read_to_string(updates.join(APPLY_FILE)).ok()?;
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
@@ -142,38 +138,6 @@ fn write_apply(updates: &Path, apply: &UpdateApplyFile) -> std::io::Result<()> {
     let temp = updates.join(format!("{APPLY_FILE}.tmp"));
     std::fs::write(&temp, text)?;
     std::fs::rename(temp, updates.join(APPLY_FILE))
-}
-
-fn write_last_error(updates: &Path, version: &str, error: &str) {
-    if let Ok(text) = serde_json::to_string_pretty(&UpdateLastError {
-        version: version.into(),
-        error: error.into(),
-    }) {
-        let _ = std::fs::write(updates.join(LAST_ERROR_FILE), text);
-    }
-}
-
-/// Adds `note` to the `error` of `last-error.json` (created, version `?`, when missing).
-pub fn append_last_error(cfg: &Config, note: &str) {
-    let updates = updates_dir(cfg);
-    let _ = std::fs::create_dir_all(&updates);
-    let previous = std::fs::read_to_string(updates.join(LAST_ERROR_FILE))
-        .ok()
-        .and_then(|t| {
-            serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok()
-        });
-    let field = |key: &str| {
-        previous
-            .as_ref()
-            .and_then(|v| v.get(key)?.as_str())
-            .map(str::to_owned)
-    };
-    let version = field("version").unwrap_or_else(|| "?".into());
-    let error = match field("error") {
-        Some(e) => format!("{e} ; {note}"),
-        None => note.to_owned(),
-    };
-    write_last_error(&updates, &version, &error);
 }
 
 pub fn changes(package: &Path, cfg: &Config) -> Changes {
@@ -456,6 +420,7 @@ pub fn spawn(shared: Arc<Mutex<Config>>, svc: Arc<Services>, tx: Tx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aidp_api_types::models::constants::update_package::LAST_ERROR_FILE;
 
     fn daemon(idle: bool) -> DaemonUpdate {
         DaemonUpdate {

@@ -17,6 +17,8 @@ const VALIDATE_CMD: &str = "validate";
 const STATUS_OP: &str = "status";
 const GATEWAY_CMD: &str = "gateway";
 const TICKET_CMD: &str = "ticket";
+const URL_FLAG: &str = "--url";
+const DEAD_URL: &str = "http://127.0.0.1:1";
 const VAULT_FLAG: &str = "--vault";
 const NEW_STATUS: &str = "blocked";
 
@@ -29,10 +31,6 @@ fn fixtures_dir() -> &'static Path {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/typed_errors"
     ))
-}
-
-fn stderr_text(output: &std::process::Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// Scenario 1: a mis-indented stage field fails YAML parsing, and `aidp
@@ -51,7 +49,7 @@ fn validate_names_the_malformed_file() {
         Some(1),
         "a malformed pipeline should exit 1"
     );
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains(BROKEN_YAML),
         "stderr should name the malformed file, got: {stderr}"
@@ -75,7 +73,7 @@ fn validate_names_the_composite_stage_and_child_file_on_a_broken_uses() {
         Some(1),
         "a pipeline composing a broken child should exit 1"
     );
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("child_stage"),
         "stderr should name the composite stage, got: {stderr}"
@@ -104,7 +102,7 @@ fn gateway_status_names_the_unreachable_daemon_and_the_remedy() {
         Some(1),
         "gateway status with no daemon running should exit 1"
     );
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains(GATEWAY_UNREACHABLE_FRAGMENT),
         "stderr should name the unreachable gateway, got: {stderr}"
@@ -113,6 +111,34 @@ fn gateway_status_names_the_unreachable_daemon_and_the_remedy() {
         stderr.contains(GATEWAY_SERVE_HINT_FRAGMENT),
         "stderr should point at `aidp gateway serve`, got: {stderr}"
     );
+}
+
+/// The daemon verbs of `aidp ticket` exit 5 on an unreachable daemon, as `aidp flow` does.
+#[test]
+fn ticket_daemon_verbs_exit_upstream_failure_on_an_unreachable_daemon() {
+    let ws = workspace();
+    let verbs: [&[&str]; 4] = [
+        &["start", "LOC-1"],
+        &["adopt", "LOC-1", "--pr", "7"],
+        &["dispatch"],
+        &["budget"],
+    ];
+
+    for verb in verbs {
+        let output = aidp(&ws)
+            .arg(TICKET_CMD)
+            .args(verb)
+            .args([URL_FLAG, DEAD_URL])
+            .output()
+            .expect("running aidp ticket should succeed");
+
+        assert_eq!(output.status.code(), Some(5), "ticket {verb:?}");
+        let stderr = output.stderr_text();
+        assert!(
+            stderr.contains(GATEWAY_UNREACHABLE_FRAGMENT),
+            "ticket {verb:?}, got: {stderr}"
+        );
+    }
 }
 
 /// Non-regression: an illegal ticket status transition is refused and
@@ -148,12 +174,12 @@ fn illegal_ticket_transition_is_refused_and_leaves_the_ticket_unchanged() {
         .output()
         .expect("running aidp ticket status should succeed");
 
-    assert_ne!(
+    assert_eq!(
         output.status.code(),
-        Some(0),
-        "an illegal target status should not exit 0"
+        Some(4),
+        "an illegal target status is a policy refusal"
     );
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stderr.contains(NOT_A_LEGAL_TRANSITION_FRAGMENT)

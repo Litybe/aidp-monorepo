@@ -14,6 +14,7 @@ use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::ActionOutcome;
 use aidp_integrations::models::flow_ownership::FlowOwnership;
+use aidp_testkit::wait::{holds_within, wait_until};
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::cli::{new_ticket, BodySource, NewTicket};
 use aidp_tickets::ledger;
@@ -23,7 +24,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The ticket value a flow start receives.
 #[derive(serde::Serialize)]
@@ -44,7 +45,6 @@ const SUMMARY: &str = "Ship it";
 const KEY_FIELD: &str = "key";
 const UNKNOWN_KEY: &str = "NOPE-1";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
-const WAIT_POLL: Duration = Duration::from_millis(10);
 const LOCK_WAIT: Duration = Duration::from_millis(60);
 const LEDGER_LIMIT: usize = 20;
 
@@ -158,11 +158,9 @@ impl Harness {
     }
 
     fn wait_for_status(&self, key: &str, wanted: Status) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        while self.ticket_status(key) != wanted {
-            assert!(Instant::now() < deadline, "timed out waiting for {wanted}");
-            std::thread::sleep(WAIT_POLL);
-        }
+        wait_until(&wanted.to_string(), WAIT_LIMIT, || {
+            self.ticket_status(key) == wanted
+        });
     }
 
     fn start(&self, key: &str) {
@@ -211,15 +209,10 @@ fn it_ticket_follows_the_run_with_the_flow_actor() {
     harness.wait_for_status(&key, Status::Done);
 
     let expected = vec![Status::InProgress, Status::InReview, Status::Done];
-    let deadline = Instant::now() + WAIT_LIMIT;
-    loop {
-        let flow_targets = flow_targets(&harness.vault, &key);
-        if flow_targets == expected {
-            break;
-        }
-        assert!(Instant::now() < deadline, "ledger holds {flow_targets:?}");
-        std::thread::sleep(WAIT_POLL);
-    }
+    holds_within(WAIT_LIMIT, || {
+        flow_targets(&harness.vault, &key) == expected
+    });
+    assert_eq!(flow_targets(&harness.vault, &key), expected);
 }
 
 /// A run of a flow other than the default one moves its ticket too.

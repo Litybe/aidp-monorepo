@@ -1,6 +1,6 @@
-use super::CommandOutput;
-use crate::args::GitOp;
+use crate::args::git::GitOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 
 const COMMIT_WINDOW: usize = 200;
 

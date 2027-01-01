@@ -107,7 +107,7 @@ fn tidy(document: &mut Value) {
     }
 }
 
-/// `Ok(true)` when `value` is acceptable for `kind` (null always is).
+/// `Ok(())` when `value` is acceptable for `kind` (null always is), else why it is not.
 fn valid(kind: Kind, value: &Value) -> Result<(), String> {
     let text_ok = |v: &Value, absolute: bool| {
         v.as_str().is_some_and(|s| {

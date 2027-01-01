@@ -1,7 +1,7 @@
 //! Local views: `POST /api/local-view` turns an HTML or SVG file under the allowed roots into a
 //! token URL, `GET /api/local-view/:token/*path` serves the files under that file's directory.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::constants::http_status::{
     STATUS_BAD_REQUEST, STATUS_FORBIDDEN, STATUS_NOT_FOUND, STATUS_OK, STATUS_TOO_LARGE,
     STATUS_UNSUPPORTED,

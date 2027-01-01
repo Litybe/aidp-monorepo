@@ -5,22 +5,11 @@ use aidp_memory::{
     MemoryManager, MemoryStatus, MemoryStore, NewMemory, ProjectRef, Retriever, Route, SearchQuery,
     Source,
 };
+use aidp_testkit::copy_tree::copy_tree;
 use std::path::Path;
 
 const PROJECT: &str = "mini";
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mini");
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
 
 fn indexed(gateway: &Path, workspace: &Path) -> (MemoryStore, ProjectRef) {
     copy_tree(Path::new(FIXTURE), workspace);

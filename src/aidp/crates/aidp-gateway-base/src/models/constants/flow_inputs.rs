@@ -1,15 +1,15 @@
 //! Names of the pipeline inputs a flow step fills from the ticket it delivers.
 
 /// Input naming the run's feature folder and branch.
-pub const INPUT_FEATURE: &str = aidp_core::run::layout::INPUT_FEATURE;
+pub const INPUT_FEATURE: &str = aidp_core::models::constants::run_inputs::INPUT_FEATURE;
 /// Input carrying the GitHub issue number of an issue-mode run (the run reads the issue itself).
 pub const INPUT_ISSUE: &str = aidp_tickets::plan::ISSUE_INPUT;
 /// Input carrying the free-text demand of a prompt-mode run.
-pub const INPUT_PROMPT: &str = aidp_core::run::layout::INPUT_PROMPT;
+pub const INPUT_PROMPT: &str = aidp_core::models::constants::run_inputs::INPUT_PROMPT;
 /// Input carrying the run depth.
-pub const INPUT_TRACK: &str = aidp_core::run::layout::INPUT_TRACK;
+pub const INPUT_TRACK: &str = aidp_core::models::constants::run_inputs::INPUT_TRACK;
 /// Run input naming the ticket route, read by the model policy.
-pub const INPUT_ROUTE: &str = aidp_core::run::layout::INPUT_ROUTE;
+pub const INPUT_ROUTE: &str = aidp_core::models::constants::run_inputs::INPUT_ROUTE;
 /// Input telling a run who publishes its branch.
 pub const INPUT_PUBLISH: &str = "publish";
 /// `publish` value of a run whose flow publishes the branch: the run commits and never pushes.

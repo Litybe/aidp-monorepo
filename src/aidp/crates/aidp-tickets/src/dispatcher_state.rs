@@ -1,37 +1,13 @@
-//! `dispatcher.json`'s CANONICAL writer shape (in the state directory)
-//! (F-review__review_maintainability-4): what `aidp-gateway`'s dispatcher
-//! actually writes, every tick.
-//!
-//! This is one of two distinct Rust shapes for that same JSON file, and
-//! that duplication is deliberate, not a bug:
-//! - **this module** is the writer's always-populated shape — every field
-//!   is always serialized (no `skip_serializing_if` anywhere), because the
-//!   dispatcher itself constructs a complete value every time it writes.
-//! - `crate::index`'s private `DispatcherState` (and its `DispatcherSlots`
-//!   / `DispatcherRunning` / `DispatcherLastPlan` / `DispatcherSkip`
-//!   satellites) is a SEPARATE, deliberately tolerant reader shape: every
-//!   field `#[serde(default)]`, several typed `Option<DateTime<Utc>>` where
-//!   this module has a plain `String` — by its own doc comment, resilient
-//!   to a partial write, or an older or newer daemon, on purpose.
-//!
-//! Unifying them into one type would either lose the reader's partial-write
-//! tolerance or force the writer's always-present fields into `Option`
-//! everywhere. Instead, THIS module is the one canonical home for the
-//! writer's shape — `aidp-gateway::dispatcher` imports it rather than
-//! redeclaring it — and `index.rs`'s round-trip test
-//! (`writer_shape_round_trips_through_the_tolerant_reader`) proves the two
-//! shapes still agree on the wire.
+//! The shape of `dispatcher.json` (in the state directory): what `aidp-gateway`'s dispatcher
+//! writes on every tick. The gateway imports it instead of redeclaring it.
 
 use crate::budget::WindowKind;
 use crate::models::enums::dispatcher_mode::DispatcherMode;
 use crate::models::enums::verdict_kind::VerdictKind;
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// `dispatcher.json`'s exact shape — a contract shared
-/// with `docs/gateway-api.md`. Every field is
-/// always serialized (no `skip_serializing_if` anywhere in this shape) so
-/// the key set never varies with the values — see
-/// `dispatcher_state_shape_is_stable` in `aidp-gateway::dispatcher`'s tests.
+/// The exact shape of `dispatcher.json`, documented in `docs/gateway-api.md`; its own key set
+/// never varies (`dispatcher_state_shape_is_stable` in `aidp-gateway`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatcherState {
@@ -39,17 +15,15 @@ pub struct DispatcherState {
     #[serde(with = "mode_text")]
     pub mode: Option<DispatcherMode>,
     pub paused: bool,
-    /// `null` until lot 10a's budget guard can set it.
+    /// RFC3339 instant the budget guard waits for, or `null` when it is not waiting.
     pub wait_until: Option<String>,
     pub last_tick_at: String,
     pub last_reason: String,
     pub slots: SlotsState,
     pub running: Vec<RunningEntry>,
     pub last_plan: LastPlan,
-    /// Lot 10a's budget verdict as of the last tick. `#[serde(default)]` so a
-    /// `dispatcher.json` written by lot 9a (which had no such key) still
-    /// deserializes on daemon restart instead of silently falling back to
-    /// `DispatcherState::default()` and forgetting an in-flight wait.
+    /// Budget verdict of the last tick. Defaulted, so a file without the key still loads
+    /// instead of resetting the state and forgetting an in-flight wait.
     #[serde(default)]
     pub budget: BudgetState,
 }
@@ -127,13 +101,8 @@ pub struct ProviderBudgetState {
     pub wait_until: Option<String>,
 }
 
-/// Lot 10a's flat, always-populated budget verdict — the wire shape shared
-/// by the dispatcher that writes it, `index.rs`'s tolerant reader (renders
-/// the dashboard), and `GET /api/dispatcher`. Do not rename or
-/// reorder a field: all three agree on this exact key set, pinned below by
-/// `budget_state_key_set_is_stable`. The rich `budget::Verdict` -> this flat
-/// struct conversion lives in `aidp-gateway`, not here — this module stays a
-/// plain serializable shape with no logic.
+/// Flat budget verdict shared by the dispatcher and `GET /api/dispatcher`; the conversion lives
+/// in `aidp-gateway`. Keys are pinned by `budget_state_key_set_is_stable`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetState {

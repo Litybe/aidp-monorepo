@@ -1,5 +1,5 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use std::path::{Path, PathBuf};
 
 use aidp_core::models::run_record::RunFilter;

@@ -1,6 +1,6 @@
-use super::CommandOutput;
-use crate::args::SetupOp;
+use crate::args::setup::SetupOp;
 use crate::ctx::{agents_dir, provider_layout, Ctx};
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::{MergeHooksDone, MergeHooksDryRun, SetupAgentsDone};
 use aidp_core::hooks::{merge_hooks, HookSettings};
 use aidp_core::models::enums::AgentRole;

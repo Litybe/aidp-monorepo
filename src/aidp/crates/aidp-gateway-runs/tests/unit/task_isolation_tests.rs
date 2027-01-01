@@ -1,5 +1,6 @@
 use super::*;
 use aidp_core::process_runner::SpawnedChild;
+use aidp_testkit::exit_status::exit_status;
 use std::process::Output;
 use std::sync::Mutex;
 
@@ -74,18 +75,6 @@ impl ProcessRunner for RecordingRunner {
     fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         Err(std::io::Error::other("not scripted"))
     }
-}
-
-#[cfg(unix)]
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(code << 8)
-}
-
-#[cfg(windows)]
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    use std::os::windows::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(code as u32)
 }
 
 fn tree(root: &Path) -> TaskWorktree {

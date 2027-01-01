@@ -16,7 +16,9 @@ use aidp_state::models::constants::paths::CARGO_MANIFEST_DIR_ENV;
 use aidp_state::paths::is_cargo_test_binary;
 use aidp_util::sync::lock;
 
-pub use crate::models::process::{ProcessSpec, ScriptedOutput};
+pub use crate::models::process::ProcessSpec;
+#[cfg(any(test, feature = "testing"))]
+pub use crate::models::process::ScriptedOutput;
 
 /// A live or already-finished child process, abstracted just enough that a
 /// fake can hand back an in-memory stdout stream.
@@ -308,11 +310,13 @@ fn terminate_owned_tree(process_id: u32) -> std::io::Result<()> {
     )));
 }
 
+#[cfg(any(test, feature = "testing"))]
 struct ScriptedChild {
     stdout: Option<std::io::Cursor<Vec<u8>>>,
     status_code: i32,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl SpawnedChild for ScriptedChild {
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
         self.stdout
@@ -341,6 +345,7 @@ impl SpawnedChild for ScriptedChild {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// A fake [`ProcessRunner`] replaying canned output instead of spawning real
 /// processes. Public so other crates' tests can use it too.
 #[derive(Default)]
@@ -349,6 +354,7 @@ pub struct ScriptedProcessRunner {
     pub spawn_stdout: Mutex<Vec<u8>>,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl ScriptedProcessRunner {
     pub fn new() -> Self {
         Self::default()
@@ -367,6 +373,7 @@ impl ScriptedProcessRunner {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl ProcessRunner for ScriptedProcessRunner {
     fn output(&self, _spec: &ProcessSpec) -> std::io::Result<Output> {
         let scripted = lock(&self.scripted_output);

@@ -16,7 +16,8 @@ use aidp_util::names::GIT_DIR;
 
 use super::merge;
 use super::state::{
-    ignored, key, matches_paths, scan, write_files, Context, Files, Head, Repo, State, Tree,
+    create_dirs, ignored, key, matches_paths, scan, write_disk, write_files, Context, Files, Head,
+    Repo, State, Tree,
 };
 use crate::models::constants::fake_git::*;
 
@@ -953,11 +954,11 @@ impl State {
             None => Head::Detached(commit.clone()),
         };
         let target = Path::new(path);
-        let _ = std::fs::create_dir_all(target);
+        create_dirs(target);
         let files = self.files_of(&commit);
         write_files(target, &Files::new(), &files);
-        let _ = std::fs::write(
-            target.join(GIT_DIR),
+        write_disk(
+            &target.join(GIT_DIR),
             format!("gitdir: {}\n", context.repo.display()),
         );
         self.trees.insert(
@@ -1188,9 +1189,9 @@ impl State {
             for (name, bytes) in files.iter().filter(|(name, _)| matches_paths(name, &paths)) {
                 let target = tree_path.join(name);
                 if let Some(parent) = target.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    create_dirs(parent);
                 }
-                let _ = std::fs::write(target, bytes);
+                write_disk(&target, bytes);
                 if let Some(tree) = self.trees.get_mut(&tree_path) {
                     tree.index.insert(name.clone(), bytes.clone());
                 }
@@ -1455,10 +1456,10 @@ impl State {
         repo.refs.insert(heads.clone(), id.clone());
         let workspace_key = key(workspace);
         write_files(workspace, &Files::new(), files);
-        let _ = std::fs::create_dir_all(workspace.join(GIT_DIR));
+        create_dirs(&workspace.join(GIT_DIR));
         if let Some(origin) = origin {
             let origin_key = key(origin);
-            let _ = std::fs::create_dir_all(origin);
+            create_dirs(origin);
             let mut bare = Repo::default();
             bare.refs.insert(heads, id.clone());
             self.repos.insert(origin_key.clone(), bare);

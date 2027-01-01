@@ -4,59 +4,19 @@
 
 use crate::models::enums::cost_group::CostGroup;
 use crate::models::ticket_cost_brief::TicketCostBrief;
-use crate::run_costs::RunCosts;
+use crate::run_costs::{route_of_key_in, RunCosts};
 use crate::sessions::{RateLimitInfo, SessionRecord};
 use crate::ticket_cost::{
     aggregate_contextual, anomalies, run_of, ticket_cost, ticket_of, ticket_totals, AnomalyReport,
     CostContext, TicketCost,
 };
+use crate::ticket_route::template_route_of;
 use crate::usage::{in_range, UsageReport};
-use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::store::{or_warn, TicketStore};
-use aidp_tickets::ticket_route::{route_of_template, route_of_ticket};
+use aidp_tickets::ticket_route::route_of_template;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-
-/// The route of a run from its `route` input and its pipeline id.
-pub(crate) fn route_of_parts(route_input: Option<&str>, pipeline_id: &str) -> Option<String> {
-    route_input
-        .and_then(BudgetRoute::parse)
-        .or_else(|| route_of_template(pipeline_id))
-        .map(|route| route.as_str().to_string())
-}
-
-/// The route of the first record of ticket `key` whose template tells one.
-pub(crate) fn template_route_of<I>(records: I, key: &str) -> Option<String>
-where
-    I: IntoIterator,
-    I::Item: Borrow<SessionRecord>,
-{
-    records.into_iter().find_map(|record| {
-        let record = record.borrow();
-        (ticket_of(record) == Some(key))
-            .then(|| record.template_id.as_deref().and_then(route_of_template))
-            .flatten()
-            .map(|route| route.as_str().to_string())
-    })
-}
-
-/// The route name of a ticket: its note when the vault has one, else the route of its latest
-/// run in the index, else `fallback` (its sessions' template).
-pub(crate) fn route_of_key_in(
-    index: &RunCosts,
-    store: Option<&TicketStore>,
-    key: &str,
-    fallback: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    let from_note = store
-        .and_then(|store| {
-            let (ticket, _, _) = store.get(key).ok()?;
-            route_of_ticket(&ticket, &store.config().github.label_prefix)
-        })
-        .map(|route| route.as_str().to_string());
-    from_note.or_else(|| index.route_of(key)).or_else(fallback)
-}
 
 /// What one pass over the sessions in range tells the route and stage lookups.
 #[derive(Default)]

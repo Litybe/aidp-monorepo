@@ -27,6 +27,7 @@ use aidp_gateway::routing::{cooldowns_file, decisions_file, load_cooldowns};
 use aidp_gateway::sessions::SessionManager;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_testkit::wait::holds_within;
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use fake_provider::{Behaviour, ScriptedProvider};
 use serde_json::Value;
@@ -207,18 +208,16 @@ fn run(setup: &Setup, template: &str) -> NativeRunView {
 }
 
 fn log_lines(state_dir: &Path, count: usize) -> Vec<Value> {
-    let deadline = Instant::now() + SETTLE;
-    loop {
-        let lines: Vec<Value> = std::fs::read_to_string(decisions_file(state_dir))
+    let mut lines: Vec<Value> = Vec::new();
+    holds_within(SETTLE, || {
+        lines = std::fs::read_to_string(decisions_file(state_dir))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        if lines.len() >= count || Instant::now() > deadline {
-            return lines;
-        }
-        std::thread::sleep(POLL);
-    }
+        lines.len() >= count
+    });
+    lines
 }
 
 fn describe(view: &NativeRunView) -> String {

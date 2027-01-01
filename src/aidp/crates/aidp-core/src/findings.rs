@@ -63,6 +63,7 @@ use crate::json_schema::CompiledSchema;
 use crate::models::enums::findings_error::FindingsError;
 use crate::models::enums::schema_compile_error::SchemaCompileError;
 use crate::models::finding_location::FindingLocation;
+use crate::models::findings_merge::FindingsMerge;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -385,17 +386,7 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
             "findings merge needs at least one input".to_string()
         ));
     }
-    let mut merge_log: Vec<String> = Vec::new();
-    let mut findings_out: Vec<Finding> = Vec::new();
-    // Conservative dedup key: (file, line, normalized title). A finding
-    // without a concrete file+line never enters this index — see rule 4.
-    let mut dedup_index: BTreeMap<(String, i64, String), usize> = BTreeMap::new();
-    // check id -> every (axis, check) that reported on it, in input order.
-    let mut checks_by_id: BTreeMap<String, Vec<(String, Check)>> = BTreeMap::new();
-    let mut merged_ids: BTreeMap<String, String> = BTreeMap::new();
-    let mut run_id: Option<String> = None;
-    let mut iter: Option<u32> = None;
-    let mut degraded_axes: Vec<String> = Vec::new();
+    let mut merge = FindingsMerge::default();
 
     for input in inputs {
         let axis = sanitize_axis(&input.label);
@@ -416,93 +407,118 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
             // it into a synthetic harness-gap check instead of stranding the
             // other N-1 axes that DID produce a real verdict.
             Err(LoadError::Unreadable(msg)) => {
-                let detail = format!(
-                    "findings entry `{}` ({}): {msg}",
-                    input.label,
-                    input.path.display()
-                );
-                merge_log.push(format!(
-                    "harness gap: axis `{}` degraded (findings.json unreadable) — {detail}",
-                    input.label
-                ));
-                degraded_axes.push(input.label.clone());
-                let check_id = format!("C-{axis}-harness-gap");
-                checks_by_id.entry(check_id.clone()).or_default().push((
-                    input.label.clone(),
-                    Check {
-                        id: check_id,
-                        name: format!("{} findings.json readable", input.label),
-                        status: CheckStatus::Skip,
-                        harness_gap: Some(detail),
-                        evidence: None,
-                        finding_ids: Vec::new(),
-                    },
-                ));
+                merge.degrade(input, &axis, &msg);
                 continue;
             }
         };
 
-        match &run_id {
-            None => run_id = Some(entry.run_id.clone()),
-            Some(r) if *r != entry.run_id => merge_log.push(format!(
+        merge.note_header(input, &entry);
+        for finding in entry.findings {
+            merge.add_finding(&axis, finding);
+        }
+        merge.add_checks(input, &axis, entry.checks);
+    }
+
+    Ok(merge.finish(clock))
+}
+
+impl FindingsMerge {
+    /// Rule 5, degrade branch: records an unreadable axis as a skipped harness-gap check.
+    fn degrade(&mut self, input: &MergeInput, axis: &str, msg: &str) {
+        let detail = format!(
+            "findings entry `{}` ({}): {msg}",
+            input.label,
+            input.path.display()
+        );
+        self.merge_log.push(format!(
+            "harness gap: axis `{}` degraded (findings.json unreadable) — {detail}",
+            input.label
+        ));
+        self.degraded_axes.push(input.label.clone());
+        let check_id = format!("C-{axis}-harness-gap");
+        self.checks_by_id
+            .entry(check_id.clone())
+            .or_default()
+            .push((
+                input.label.clone(),
+                Check {
+                    id: check_id,
+                    name: format!("{} findings.json readable", input.label),
+                    status: CheckStatus::Skip,
+                    harness_gap: Some(detail),
+                    evidence: None,
+                    finding_ids: Vec::new(),
+                },
+            ));
+    }
+
+    /// Keeps the first `run_id` and `iter` seen, logging an axis that differs.
+    fn note_header(&mut self, input: &MergeInput, entry: &Findings) {
+        match &self.run_id {
+            None => self.run_id = Some(entry.run_id.clone()),
+            Some(r) if *r != entry.run_id => self.merge_log.push(format!(
                 "note: axis `{}` carries run_id `{}`, differing from `{}` — kept the first seen",
                 input.label, entry.run_id, r
             )),
             _ => {}
         }
-        match iter {
-            None => iter = Some(entry.iter),
-            Some(i) if i != entry.iter => merge_log.push(format!(
+        match self.iter {
+            None => self.iter = Some(entry.iter),
+            Some(i) if i != entry.iter => self.merge_log.push(format!(
                 "note: axis `{}` carries iter {}, differing from {} — kept the first seen",
                 input.label, entry.iter, i
             )),
             _ => {}
         }
+    }
 
-        for finding in entry.findings {
-            let out_id = format!("F-{axis}-{}", strip_f_prefix(&finding.id));
-            let mut remapped = finding;
-            remapped.id = out_id.clone();
-            for related in &mut remapped.related_ids {
-                *related = format!("F-{axis}-{}", strip_f_prefix(related));
-            }
-
-            let key = match (&remapped.file, remapped.line) {
-                (Some(file), Some(line)) => {
-                    Some((file.clone(), line, normalize_title(&remapped.title)))
-                }
-                _ => None,
-            };
-
-            let Some(key) = key else {
-                findings_out.push(remapped);
-                continue;
-            };
-            if let Some(&idx) = dedup_index.get(&key) {
-                let existing = &findings_out[idx];
-                if remapped.severity > existing.severity {
-                    merge_log.push(format!(
-                        "dedup: `{}` supersedes `{}` at {}:{} (\"{}\") — kept the higher severity ({} > {})",
-                        out_id, existing.id, key.0, key.1, existing.title,
-                        remapped.severity.as_str(), existing.severity.as_str(),
-                    ));
-                    merged_ids.insert(existing.id.clone(), out_id.clone());
-                    findings_out[idx] = remapped;
-                } else {
-                    merged_ids.insert(out_id.clone(), existing.id.clone());
-                    merge_log.push(format!(
-                        "dedup: `{}` dropped as a duplicate of `{}` at {}:{} (\"{}\") — severity {} <= {}",
-                        out_id, existing.id, key.0, key.1, existing.title,
-                        remapped.severity.as_str(), existing.severity.as_str(),
-                    ));
-                }
-                continue;
-            }
-            dedup_index.insert(key, findings_out.len());
-            findings_out.push(remapped);
+    /// Adds one finding under its axis id, deduplicated on `(file, line, title)`.
+    fn add_finding(&mut self, axis: &str, finding: Finding) {
+        let out_id = format!("F-{axis}-{}", strip_f_prefix(&finding.id));
+        let mut remapped = finding;
+        remapped.id = out_id.clone();
+        for related in &mut remapped.related_ids {
+            *related = format!("F-{axis}-{}", strip_f_prefix(related));
         }
 
-        for check in entry.checks {
+        let key = match (&remapped.file, remapped.line) {
+            (Some(file), Some(line)) => {
+                Some((file.clone(), line, normalize_title(&remapped.title)))
+            }
+            _ => None,
+        };
+
+        let Some(key) = key else {
+            self.findings.push(remapped);
+            return;
+        };
+        if let Some(&idx) = self.dedup_index.get(&key) {
+            let existing = &self.findings[idx];
+            if remapped.severity > existing.severity {
+                self.merge_log.push(format!(
+                    "dedup: `{}` supersedes `{}` at {}:{} (\"{}\") — kept the higher severity ({} > {})",
+                    out_id, existing.id, key.0, key.1, existing.title,
+                    remapped.severity.as_str(), existing.severity.as_str(),
+                ));
+                self.merged_ids.insert(existing.id.clone(), out_id.clone());
+                self.findings[idx] = remapped;
+            } else {
+                self.merged_ids.insert(out_id.clone(), existing.id.clone());
+                self.merge_log.push(format!(
+                    "dedup: `{}` dropped as a duplicate of `{}` at {}:{} (\"{}\") — severity {} <= {}",
+                    out_id, existing.id, key.0, key.1, existing.title,
+                    remapped.severity.as_str(), existing.severity.as_str(),
+                ));
+            }
+            return;
+        }
+        self.dedup_index.insert(key, self.findings.len());
+        self.findings.push(remapped);
+    }
+
+    /// Groups this axis's checks by id.
+    fn add_checks(&mut self, input: &MergeInput, axis: &str, checks: Vec<Check>) {
+        for check in checks {
             // Remap this axis's own (unprefixed) finding_ids through the same
             // rule-1 prefixing so they still point at real ids post-merge.
             let mut c = check;
@@ -511,42 +527,45 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
                 .iter()
                 .map(|fid| format!("F-{axis}-{}", strip_f_prefix(fid)))
                 .collect();
-            checks_by_id
+            self.checks_by_id
                 .entry(c.id.clone())
                 .or_default()
                 .push((input.label.clone(), c));
         }
     }
 
-    let mut merged_checks = merge_checks(checks_by_id);
-    for check in &mut merged_checks {
-        follow_merged(&mut check.finding_ids, &merged_ids);
-    }
-    for finding in &mut findings_out {
-        follow_merged(&mut finding.related_ids, &merged_ids);
-        finding.related_ids.retain(|id| *id != finding.id);
-    }
-    let counts = recompute_counts(&findings_out);
-    let has_blocking_findings = counts.blocking > 0;
+    /// Merges the checks, rewrites the deduplicated ids and recomputes the counts.
+    fn finish(mut self, clock: &dyn Clock) -> MergeOutcome {
+        let mut merged_checks = merge_checks(self.checks_by_id);
+        for check in &mut merged_checks {
+            follow_merged(&mut check.finding_ids, &self.merged_ids);
+        }
+        for finding in &mut self.findings {
+            follow_merged(&mut finding.related_ids, &self.merged_ids);
+            finding.related_ids.retain(|id| *id != finding.id);
+        }
+        let counts = recompute_counts(&self.findings);
+        let has_blocking_findings = counts.blocking > 0;
 
-    let out = Findings {
-        schema_version: 1,
-        run_id: run_id.unwrap_or_default(),
-        iter: iter.unwrap_or(0),
-        generated_at: clock.now_rfc3339(),
-        severity_counts: counts,
-        has_blocking_findings,
-        findings: findings_out,
-        checks: merged_checks,
-        // The five rules don't cover `scores` merging — left empty rather than
-        // guessing a policy nobody asked for.
-        scores: BTreeMap::new(),
-    };
-    Ok(MergeOutcome {
-        findings: out,
-        merge_log,
-        degraded_axes,
-    })
+        let out = Findings {
+            schema_version: 1,
+            run_id: self.run_id.unwrap_or_default(),
+            iter: self.iter.unwrap_or(0),
+            generated_at: clock.now_rfc3339(),
+            severity_counts: counts,
+            has_blocking_findings,
+            findings: self.findings,
+            checks: merged_checks,
+            // The five rules don't cover `scores` merging — left empty rather than
+            // guessing a policy nobody asked for.
+            scores: BTreeMap::new(),
+        };
+        MergeOutcome {
+            findings: out,
+            merge_log: self.merge_log,
+            degraded_axes: self.degraded_axes,
+        }
+    }
 }
 
 /// Points each id at the finding that survived the dedup, without repeats. The walk is bounded:

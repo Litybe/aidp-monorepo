@@ -2,31 +2,10 @@
 
 use super::{RunState, StageState};
 use crate::models::constants::cost::UNKNOWN_LABEL;
+use crate::models::enums::complexity_bucket::ComplexityBucket;
+use crate::models::enums::usage_source::UsageSource;
 use crate::models::run_state::{RunCost, RunPorts, StageUsage};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-aidp_util::string_enum! {
-    /// Where a stage's usage counters came from.
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-    pub enum UsageSource {
-        Jsonl = "jsonl",
-        Budget = "budget",
-        #[default]
-        Unavailable = "unavailable",
-    }
-}
-
-aidp_util::string_enum! {
-    /// Deterministic complexity bucket of a stage.
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-    pub enum ComplexityBucket {
-        Small = "small",
-        #[default]
-        Medium = "medium",
-        Large = "large",
-    }
-}
 
 /// Attach per-stage [`StageUsage`] and a run-level [`RunCost`] rollup from the transcript
 /// ledger (`UsageReader` / `crate::cost`).

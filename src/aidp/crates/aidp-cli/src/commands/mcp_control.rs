@@ -1,7 +1,7 @@
 //! `aidp mcp control`: the daemon's read and launch routes as a stdio MCP server, so an agent can drive AIDP.
 
 use super::mcp::stdio::{serve, text_result, McpToolServer};
-use super::CommandOutput;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::mcp_control::*;
 use crate::models::constants::mcp_rag::{CODE_INVALID_PARAMS, UNKNOWN_TOOL};
 use crate::models::control_arguments::ControlArguments;

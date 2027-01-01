@@ -1,6 +1,6 @@
 use super::vault::collect_vault_status;
-use super::CommandOutput;
 use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
+use crate::models::command_output::CommandOutput;
 use aidp_core::hooks::{HookSettings, RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
 use aidp_core::models::enums::SkillCompat;
 use aidp_core::ExitStatus;

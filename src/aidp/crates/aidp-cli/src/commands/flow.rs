@@ -1,7 +1,8 @@
-use super::CommandOutput;
 use crate::args::common::DaemonUrl;
 use crate::args::flow::Op;
 use crate::ctx::Ctx;
+use crate::exit::daemon_failure;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::flow_git::*;
 use crate::models::constants::flow_pr::*;
 use crate::models::enums::{BranchKind, ValidationStatus};
@@ -15,9 +16,6 @@ use aidp_flows::{validate, Catalog, FlowDef, Report};
 use aidp_gateway::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
 use aidp_gateway::flows::http_routes::FlowVerb;
 use aidp_gateway::flows::registry::{BuiltinAction, BuiltinProbe};
-use aidp_gateway::models::enums::api_status::ApiStatus;
-use aidp_gateway::models::gateway_http_error::GatewayHttpError;
-use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
 use aidp_integrations::models::flow_branch_report::FlowBranchReport;
 use aidp_integrations::models::flow_pr_file::FlowPrFile;
 use aidp_integrations::models::flow_pr_report::FlowPrReport;
@@ -191,24 +189,6 @@ fn daemon(ctx: &Ctx, answer: anyhow::Result<Value>) -> anyhow::Result<CommandOut
         Ok(value) => render(fmt(ctx), &value),
         Err(error) => Err(daemon_failure(error)),
     }
-}
-
-/// Maps a daemon failure to its exit status; the message is kept as is.
-pub(super) fn daemon_failure(error: anyhow::Error) -> anyhow::Error {
-    let message = format!("{error}");
-    let status = match error.downcast_ref::<GatewayHttpError>() {
-        Some(refusal) => match ApiStatus::from_status(refusal.status) {
-            ApiStatus::Unauthorized | ApiStatus::Forbidden | ApiStatus::Conflict => {
-                ExitStatus::PolicyRefusal
-            }
-            ApiStatus::NotFound => ExitStatus::NotFound,
-            ApiStatus::BadRequest => ExitStatus::Usage,
-            _ => ExitStatus::Internal,
-        },
-        None if error.is::<GatewayUnreachable>() => ExitStatus::UpstreamFailure,
-        None => ExitStatus::Internal,
-    };
-    TypedExit { status, message }.into()
 }
 
 fn render(format: Format, value: &Value) -> anyhow::Result<CommandOutput> {
@@ -809,10 +789,6 @@ fn ticket_heading(ticket: &TicketContext) -> TicketHeading {
         summary: summary.unwrap_or(key).to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/flow_daemon_tests.rs"]
-mod flow_daemon_tests;
 
 #[cfg(test)]
 #[path = "../../tests/unit/flow_composite_tests.rs"]

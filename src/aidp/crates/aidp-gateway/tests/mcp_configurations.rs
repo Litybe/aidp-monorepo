@@ -1,3 +1,4 @@
+use crate::common::config;
 use aidp_agents::McpConfiguration;
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_gateway::models::constants::mcp_configuration::INVALID_REQUEST;
@@ -72,12 +73,9 @@ fn named_configuration_requires_authentication_even_on_loopback_and_never_persis
     let handle = serve_on(
         TcpListener::bind(("127.0.0.1", 0)).unwrap(),
         HttpConfig {
-            state_dir: workspace.child("state"),
-            vault_root: PathBuf::new(),
             ui_token: UI_TOKEN.to_string(),
             hook_token: String::new(),
-            allowed_origins: Vec::new(),
-            read_only: false,
+            ..config::config(workspace.child("state"), PathBuf::new())
         },
     )
     .unwrap();

@@ -92,10 +92,17 @@ fn start(engine: &Arc<FlowEngine>, body: &Value) -> FlowReply {
     let Some(_) = body.get(BODY_TICKET).filter(|value| value.is_object()) else {
         return bad_request("ticket is required");
     };
-    let request: crate::models::TicketFlowRequest = match serde_json::from_value(body.clone()) {
-        Ok(request) => request,
-        Err(error) => return bad_request(&error.to_string()),
-    };
+    match serde_json::from_value(body.clone()) {
+        Ok(request) => start_reply(engine, request),
+        Err(error) => bad_request(&error.to_string()),
+    }
+}
+
+/// Starts `request` and answers `201` with the run.
+pub(super) fn start_reply(
+    engine: &Arc<FlowEngine>,
+    request: crate::models::TicketFlowRequest,
+) -> FlowReply {
     let result = engine
         .start_request(request)
         .and_then(|state| engine.view(&state.key));
@@ -286,7 +293,7 @@ fn agent_heartbeat(
     }
 }
 
-fn read_run(engine: &FlowEngine, key: &str) -> FlowReply {
+pub(super) fn read_run(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.view(key) {
         Ok(view) => FlowReply::ok(view),
         Err(error) => error_reply(&error),

@@ -94,7 +94,7 @@ fn start_refused_by_the_guard_leaves_the_note_in_place() {
 
     let (status, _) = post_start(&daemon, json!({ "service": TARGET_SERVICE }));
 
-    assert_ne!(status, 200);
+    assert_eq!(status, 409);
     assert_eq!(stored_service(vault.path()), ORIGINAL_SERVICE);
 }
 

@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::bus::Bus;
 use crate::models::enums::SessionStatus;
@@ -11,6 +11,7 @@ use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::budget::BudgetStats;
 use aidp_tickets::config::BudgetConfig;
@@ -26,7 +27,6 @@ const SESSION_PLACEHOLDER: &str = "<SESSION>";
 const PROJECT_PLACEHOLDER: &str = "<PROJECT>";
 const VOLATILE_KEYS: &[&str] = &["id", "ts", "projectId"];
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
 const BACKSLASH: char = '\\';
 const ENDED_EVENT: &str = "session.ended";
 const CHANGES_EVENT: &str = "session.changes";
@@ -118,14 +118,6 @@ fn harness_with(
     }
 }
 
-fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
-}
-
 fn scrub(value: &Value, session_id: &str, project_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -163,17 +155,14 @@ fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
         Launch::Started(record) => record.id.clone(),
         Launch::Queued(_) => panic!("expected an immediate launch"),
     };
-    wait_until(
-        || {
-            harness.manager.get(&session_id).is_some_and(|record| {
-                !matches!(
-                    record.status,
-                    SessionStatus::Running | SessionStatus::WaitingUser
-                )
-            })
-        },
-        "session to end",
-    );
+    wait_until("session to end", WAIT, || {
+        harness.manager.get(&session_id).is_some_and(|record| {
+            !matches!(
+                record.status,
+                SessionStatus::Running | SessionStatus::WaitingUser
+            )
+        })
+    });
     let status = harness.manager.get(&session_id).unwrap().status;
     assert_eq!(status, SessionStatus::Done);
     let seen = |kind: &str| {
@@ -183,8 +172,8 @@ fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
             .iter()
             .any(|event| event["type"] == kind)
     };
-    wait_until(|| seen(ENDED_EVENT), "session.ended event");
-    wait_until(|| seen(CHANGES_EVENT), "session.changes event");
+    wait_until("session.ended event", WAIT, || seen(ENDED_EVENT));
+    wait_until("session.changes event", WAIT, || seen(CHANGES_EVENT));
     let project_dir = harness.project_dir.replace(BACKSLASH, "/");
     let events = harness
         .bus
@@ -454,8 +443,12 @@ fn global_ceiling_queues_with_its_own_reason_and_admits_once_one_ends() {
     assert_eq!(manager.queue_depth(), 1);
 
     manager.cancel(&first).expect("cancel");
-    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
-    wait_until(|| running_count(&manager) == 2, "two running sessions");
+    wait_until("queued launch to start", WAIT, || {
+        manager.queue_depth() == 0
+    });
+    wait_until("two running sessions", WAIT, || {
+        running_count(&manager) == 2
+    });
 }
 
 /// A single replay per ended session would leave one launch queued here.
@@ -471,11 +464,12 @@ fn raising_the_ceiling_then_ending_a_session_starts_every_admissible_queued_laun
     let _raised = SettingsGuard::set_ceiling(3);
     manager.cancel(&live).expect("cancel");
 
-    wait_until(
-        || manager.queue_depth() == 0,
-        "both queued launches to start",
-    );
-    wait_until(|| running_count(&manager) == 2, "two running sessions");
+    wait_until("both queued launches to start", WAIT, || {
+        manager.queue_depth() == 0
+    });
+    wait_until("two running sessions", WAIT, || {
+        running_count(&manager) == 2
+    });
 }
 
 /// Without `drain_queue` nothing starts: no session ends, so no dequeue ever runs.
@@ -493,7 +487,9 @@ fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_o
     manager.drain_queue();
 
     assert_eq!(manager.queue_depth(), 0);
-    wait_until(|| running_count(&manager) == 3, "three running sessions");
+    wait_until("three running sessions", WAIT, || {
+        running_count(&manager) == 3
+    });
     let mut started: Vec<String> = manager
         .bus
         .recent(100, 0)
@@ -640,11 +636,12 @@ fn a_queued_auto_launch_is_routed_when_it_starts() {
 
     manager.start_cooldown(ALPHA_PROVIDER_ID);
     manager.cancel(&first).expect("cancel");
-    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
-    wait_until(
-        || manager.get(&queued.id).unwrap().status == SessionStatus::Running,
-        "queued launch to run",
-    );
+    wait_until("queued launch to start", WAIT, || {
+        manager.queue_depth() == 0
+    });
+    wait_until("queued launch to run", WAIT, || {
+        manager.get(&queued.id).unwrap().status == SessionStatus::Running
+    });
 
     assert_eq!(
         manager.get(&queued.id).unwrap().provider.as_deref(),

@@ -1,10 +1,11 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 use aidp_agents::{AgentEvent, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 const TEST_NAME: &str = "session-resume";
@@ -16,7 +17,6 @@ const USERPROFILE: &str = "USERPROFILE";
 const VAULT: &str = "AIDP_VAULT";
 const OFF: &str = "off";
 const WAIT: Duration = Duration::from_secs(10);
-const POLL: Duration = Duration::from_millis(20);
 const HOLD: Duration = Duration::from_secs(60);
 const DEQUEUED: &str = "session.dequeued";
 const STARTED: &str = "session.started";
@@ -112,14 +112,6 @@ fn request(world: &World) -> StartRequest {
     }
 }
 
-fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
-}
-
 fn status_of(manager: &SessionManager, id: &str) -> SessionStatus {
     manager.get(id).unwrap().status
 }
@@ -141,14 +133,11 @@ fn started_with(
         panic!("the launch must start");
     };
     if with_session_id {
-        wait_until(
-            || {
-                boot.manager
-                    .get(&record.id)
-                    .is_some_and(|found| found.provider_session_id.is_some())
-            },
-            "the provider session id",
-        );
+        wait_until("the provider session id", WAIT, || {
+            boot.manager
+                .get(&record.id)
+                .is_some_and(|found| found.provider_session_id.is_some())
+        });
     }
     record.id.clone()
 }
@@ -173,14 +162,11 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     let stopped = first.manager.get(&id).unwrap();
     assert_eq!(stopped.status, SessionStatus::Queued);
     assert!(stopped.resumed && stopped.ended_at.is_none());
-    wait_until(
-        || {
-            events_of(&first, UPDATED)
-                .iter()
-                .any(|event| event["data"]["status"] == "queued")
-        },
-        "the queued update",
-    );
+    wait_until("the queued update", WAIT, || {
+        events_of(&first, UPDATED)
+            .iter()
+            .any(|event| event["data"]["status"] == "queued")
+    });
     let update = events_of(&first, UPDATED).pop().unwrap();
     assert_eq!(update["data"]["status"], "queued");
     assert_eq!(update["data"]["resumed"], true);
@@ -191,10 +177,9 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     assert_eq!(second.manager.queue_depth(), 1);
     assert!(second.provider.launched().is_empty());
     second.manager.drain_resumed();
-    wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Idle,
-        "the resumed session to run",
-    );
+    wait_until("the resumed session to run", WAIT, || {
+        status_of(&second.manager, &id) == SessionStatus::Idle
+    });
     let launched = second.provider.launched();
     assert_eq!(launched.len(), 1);
     assert_eq!(
@@ -246,10 +231,9 @@ fn a_second_restart_orphans_a_session_already_resumed() {
     drop(first);
     let second = boot(&world, FakeProvider::new(script(true)));
     second.manager.drain_resumed();
-    wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Idle,
-        "the resumed session to run",
-    );
+    wait_until("the resumed session to run", WAIT, || {
+        status_of(&second.manager, &id) == SessionStatus::Idle
+    });
     second.manager.try_shutdown().unwrap();
     let ended = second.manager.get(&id).unwrap();
     assert_eq!(ended.status, SessionStatus::Orphaned);
@@ -355,10 +339,9 @@ fn a_busy_workspace_keeps_the_resumed_session_queued_until_it_drains() {
     assert_eq!(second.manager.queue_depth(), 1);
     assert_eq!(second.provider.launched().len(), 1);
     second.manager.cancel(&other.id).unwrap();
-    wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Idle,
-        "the resumed session to drain",
-    );
+    wait_until("the resumed session to drain", WAIT, || {
+        status_of(&second.manager, &id) == SessionStatus::Idle
+    });
     let launched = second.provider.launched();
     assert_eq!(launched.len(), 2);
     assert_eq!(
@@ -447,10 +430,9 @@ fn relaunched(world: &World, first: Boot, id: &str) -> Boot {
     drop(first);
     let second = boot(world, FakeProvider::new(script(true)));
     second.manager.drain_resumed();
-    wait_until(
-        || status_of(&second.manager, id) == SessionStatus::Idle,
-        "the resumed session to run",
-    );
+    wait_until("the resumed session to run", WAIT, || {
+        status_of(&second.manager, id) == SessionStatus::Idle
+    });
     second
 }
 
@@ -519,15 +501,12 @@ fn a_relaunch_uses_the_effective_permission_mode() {
         .delay(HOLD);
     let first = boot(&world, FakeProvider::new(mode_script));
     let id = started(&world, &first, true);
-    wait_until(
-        || {
-            first
-                .manager
-                .get(&id)
-                .is_some_and(|record| record.effective_permission_mode.is_some())
-        },
-        "the effective mode",
-    );
+    wait_until("the effective mode", WAIT, || {
+        first
+            .manager
+            .get(&id)
+            .is_some_and(|record| record.effective_permission_mode.is_some())
+    });
     let second = relaunched(&world, first, &id);
     assert_eq!(
         second.provider.launched()[0].permission_mode,
@@ -564,20 +543,18 @@ fn a_failed_turn_after_a_relaunch_keeps_the_guard() {
     let world = world();
     let first = boot(&world, FakeProvider::new(turn_script(PRIOR_SPEND, false)));
     let id = started(&world, &first, true);
-    wait_until(
-        || first.manager.get(&id).unwrap().turns == 1,
-        "the first turn",
-    );
+    wait_until("the first turn", WAIT, || {
+        first.manager.get(&id).unwrap().turns == 1
+    });
     assert_eq!(cost_of(&first, &id), PRIOR_SPEND);
     first.manager.try_shutdown().unwrap();
     drop(first);
 
     let second = boot(&world, FakeProvider::new(turn_script(0.2, true)));
     second.manager.drain_resumed();
-    wait_until(
-        || second.manager.get(&id).unwrap().turns == 2,
-        "the failed turn",
-    );
+    wait_until("the failed turn", WAIT, || {
+        second.manager.get(&id).unwrap().turns == 2
+    });
     assert!((cost_of(&second, &id) - 0.7).abs() < 1e-9);
     assert!(second.manager.get(&id).unwrap().resumed);
     second.manager.try_shutdown().unwrap();
@@ -591,22 +568,18 @@ fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
     let world = world();
     let first = boot(&world, FakeProvider::new(turn_script(PRIOR_SPEND, false)));
     let id = started(&world, &first, true);
-    wait_until(
-        || first.manager.get(&id).unwrap().turns == 1,
-        "the first turn",
-    );
+    wait_until("the first turn", WAIT, || {
+        first.manager.get(&id).unwrap().turns == 1
+    });
     first.manager.try_shutdown().unwrap();
     drop(first);
 
     let second = boot(&world, FakeProvider::new(turn_script(0.2, false)));
     second.manager.drain_resumed();
-    wait_until(
-        || {
-            let record = second.manager.get(&id).unwrap();
-            record.turns == 2 && !record.resumed
-        },
-        "the turn that clears the guard",
-    );
+    wait_until("the turn that clears the guard", WAIT, || {
+        let record = second.manager.get(&id).unwrap();
+        record.turns == 2 && !record.resumed
+    });
     assert!((cost_of(&second, &id) - 0.7).abs() < 1e-9);
     second.manager.try_shutdown().unwrap();
     assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
@@ -614,10 +587,9 @@ fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
 
     let third = boot(&world, FakeProvider::new(turn_script(0.1, false)));
     third.manager.drain_resumed();
-    wait_until(
-        || third.manager.get(&id).unwrap().turns == 3,
-        "the third process turn",
-    );
+    wait_until("the third process turn", WAIT, || {
+        third.manager.get(&id).unwrap().turns == 3
+    });
     assert!((cost_of(&third, &id) - 0.8).abs() < 1e-9);
     third.manager.try_shutdown().unwrap();
 }
@@ -649,10 +621,9 @@ fn the_stored_request_is_slim_kept_through_a_relaunch_and_cleared_at_the_end() {
     assert!(stored_request(&second, &id).is_some());
     assert_eq!(second.manager.get(&id).unwrap().prompt, PROMPT);
     second.manager.cancel(&id).unwrap();
-    wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Cancelled,
-        "the cancel",
-    );
+    wait_until("the cancel", WAIT, || {
+        status_of(&second.manager, &id) == SessionStatus::Cancelled
+    });
     assert!(stored_request(&second, &id).is_none());
 }
 
@@ -690,10 +661,9 @@ fn no_public_output_carries_the_stored_request() {
     drop(first);
     let second = boot(&world, FakeProvider::new(script(true)));
     second.manager.drain_resumed();
-    wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Idle,
-        "the resumed session to run",
-    );
+    wait_until("the resumed session to run", WAIT, || {
+        status_of(&second.manager, &id) == SessionStatus::Idle
+    });
     let outputs = [
         serde_json::to_string(&second.manager.get(&id).unwrap()).unwrap(),
         serde_json::to_string(&second.manager.list(None, None, 10)).unwrap(),

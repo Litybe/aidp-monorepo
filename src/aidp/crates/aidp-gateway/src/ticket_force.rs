@@ -11,8 +11,9 @@ use crate::models::ticket_flow_request::TicketFlowRequest;
 use crate::models::ticket_transition_event::TicketTransitionEvent;
 use crate::models::{ApiRefusal, TicketForceReply, TicketForceRequest};
 use aidp_core::clock::{Clock, SystemClock};
-use aidp_tickets::ledger::{self, Event};
+use aidp_tickets::ledger;
 use aidp_tickets::model::{Actor, Ticket};
+use aidp_tickets::models::event::Event;
 use aidp_tickets::store::TicketStore;
 use std::sync::Arc;
 

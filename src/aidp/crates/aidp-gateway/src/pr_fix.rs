@@ -1,7 +1,8 @@
 //! `POST /api/prs/fix`: starts an autonomous session that fixes the selected review threads.
 
+use crate::app_state::App;
 use crate::bus::Bus;
-use crate::http::App;
+use crate::models::admitted_fix::AdmittedFix;
 use crate::models::constants::pr_fix::PR_FIX_EVENT;
 use crate::models::constants::pr_fix_limits::{TAIL_LINE_SEPARATOR, TRANSCRIPT_TAIL_BYTES};
 use crate::models::constants::pr_fix_messages::{
@@ -684,33 +685,22 @@ pub(crate) fn resume_stored_fixes(app: &App) {
     );
 }
 
-/// Admits the request, prepares the workspace, starts the session and registers its end handler.
-pub fn fix_pull_request(
-    ports: &PrFixPorts<'_>,
-    request: PrFixRequest,
-) -> Result<Value, PrRouteError> {
-    let PrFixRequest {
-        repo,
-        number,
-        threads,
-        points,
-        note,
-        model,
-        effort,
-    } = request;
+/// Refuses a selection that cannot be fixed, else reads the PR and its selected threads.
+fn admit_fix(ports: &PrFixPorts<'_>, request: &PrFixRequest) -> Result<AdmittedFix, PrRouteError> {
+    let (repo, number) = (request.repo.as_str(), request.number);
     if !repo.contains(REPO_SEPARATOR) {
         return Err(PrRouteError::refused(
             ApiStatus::BadRequest,
             BAD_REPO_MESSAGE,
         ));
     }
-    if threads.is_empty() && points.is_empty() {
+    if request.threads.is_empty() && request.points.is_empty() {
         return Err(PrRouteError::refused(
             ApiStatus::BadRequest,
             "selection holds no thread and no point",
         ));
     }
-    let pull = ports.github.pull(&repo, number)?;
+    let pull = ports.github.pull(repo, number)?;
     if !is_authored_by_viewer(&pull) {
         return Err(not_mine());
     }
@@ -719,16 +709,29 @@ pub fn fix_pull_request(
         .host
         .validate_push_branch(&pull.head_branch)
         .map_err(|error| PrRouteError::refused(ApiStatus::BadRequest, error))?;
-    let document = ports.github.threads(&repo, number)?;
-    let (open_threads, dropped_threads) = split_selection(&document, &threads);
-    if open_threads.is_empty() && points.is_empty() {
+    let document = ports.github.threads(repo, number)?;
+    let (open_threads, dropped_threads) = split_selection(&document, &request.threads);
+    if open_threads.is_empty() && request.points.is_empty() {
         return Err(PrRouteError::refused(
             ApiStatus::Conflict,
             "every selected thread is already resolved",
         ));
     }
+    Ok(AdmittedFix {
+        pull,
+        document,
+        open_threads,
+        dropped_threads,
+    })
+}
 
-    let workspace = plan_workspace(ports, number, &pull.head_branch);
+/// The workspace of the fix, prepared, unless someone already holds it.
+fn claim_workspace(
+    ports: &PrFixPorts<'_>,
+    number: u64,
+    head_branch: &str,
+) -> Result<FixWorkspace, PrRouteError> {
+    let workspace = plan_workspace(ports, number, head_branch);
     let workspace_key = worktrees::normalize_path(&workspace.path);
     if let Some(holder) = busy_holder_of(ports, number, &workspace_key) {
         return Err(PrRouteError::refused(
@@ -742,9 +745,80 @@ pub fn fix_pull_request(
         ports.vault_root,
         Path::new(&ports.project.path),
         number,
-        &pull.head_branch,
+        head_branch,
     )
     .map_err(ensure_failure)?;
+    Ok(workspace)
+}
+
+/// The autonomous session of one fix, limited to pushing `head_branch`; no prompt, model or effort.
+fn fix_start_request(
+    ports: &PrFixPorts<'_>,
+    repo: &str,
+    number: u64,
+    head_branch: &str,
+    workspace: &FixWorkspace,
+) -> StartRequest {
+    StartRequest {
+        project_id: ports.project.id.clone(),
+        engine: Some(Engine::Prompt.as_str().to_string()),
+        workspace: Some(workspace.request.clone()),
+        auto_close: Some(true),
+        origin: Some(Origin {
+            kind: OriginKind::PrFix.as_str().to_string(),
+            r#ref: Some(format!("{repo}#{number}")),
+            label: Some(format!("{repo}#{number}")),
+        }),
+        title: Some(format!("Fix PR {repo}#{number}")),
+        env: BTreeMap::from([
+            (AUTONOMOUS_ENV.to_string(), AUTONOMOUS_ENABLED.to_string()),
+            (ALLOWED_PUSH_BRANCH_ENV.to_string(), head_branch.to_string()),
+        ]),
+        permission_mode: Some(PermissionMode::DontAsk.as_wire_str().to_string()),
+        allowed_tools: allowed_tools(),
+        ..Default::default()
+    }
+}
+
+/// Starts the session; a launch that was only queued is withdrawn and refused.
+fn start_now(ports: &PrFixPorts<'_>, start: StartRequest) -> Result<StartedSession, PrRouteError> {
+    let started = ports.host.start(start).map_err(start_failure)?;
+    let withdrawn = started
+        .queued
+        .filter(|_| ports.host.cancel_queued(&started.id));
+    if let Some(reason) = withdrawn {
+        let message = match reason {
+            QueueReason::GlobalCeiling => SESSION_LIMIT_MESSAGE,
+            QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => {
+                "workspace became busy before the session could start"
+            }
+        };
+        return Err(PrRouteError::refused(ApiStatus::Conflict, message));
+    }
+    Ok(started)
+}
+
+/// Admits the request, prepares the workspace, starts the session and registers its end handler.
+pub fn fix_pull_request(
+    ports: &PrFixPorts<'_>,
+    request: PrFixRequest,
+) -> Result<Value, PrRouteError> {
+    let AdmittedFix {
+        pull,
+        document,
+        open_threads,
+        dropped_threads,
+    } = admit_fix(ports, &request)?;
+    let PrFixRequest {
+        repo,
+        number,
+        points,
+        note,
+        model,
+        effort,
+        ..
+    } = request;
+    let workspace = claim_workspace(ports, number, &pull.head_branch)?;
 
     let recipe = load_recipe(ports.skill_root)
         .map_err(|error| PrRouteError::refused(ApiStatus::Config, error.to_string()))?;
@@ -764,8 +838,6 @@ pub fn fix_pull_request(
         },
     );
     let start = StartRequest {
-        project_id: ports.project.id.clone(),
-        engine: Some(Engine::Prompt.as_str().to_string()),
         prompt: Some(prompt),
         model: Some(model.unwrap_or_else(|| {
             aidp_core::settings::current()
@@ -774,38 +846,9 @@ pub fn fix_pull_request(
                 .to_string()
         })),
         effort,
-        workspace: Some(workspace.request.clone()),
-        auto_close: Some(true),
-        origin: Some(Origin {
-            kind: OriginKind::PrFix.as_str().to_string(),
-            r#ref: Some(format!("{repo}#{number}")),
-            label: Some(format!("{repo}#{number}")),
-        }),
-        title: Some(format!("Fix PR {repo}#{number}")),
-        env: BTreeMap::from([
-            (AUTONOMOUS_ENV.to_string(), AUTONOMOUS_ENABLED.to_string()),
-            (
-                ALLOWED_PUSH_BRANCH_ENV.to_string(),
-                pull.head_branch.clone(),
-            ),
-        ]),
-        permission_mode: Some(PermissionMode::DontAsk.as_wire_str().to_string()),
-        allowed_tools: allowed_tools(),
-        ..Default::default()
+        ..fix_start_request(ports, &repo, number, &pull.head_branch, &workspace)
     };
-    let started = ports.host.start(start).map_err(start_failure)?;
-    let withdrawn = started
-        .queued
-        .filter(|_| ports.host.cancel_queued(&started.id));
-    if let Some(reason) = withdrawn {
-        let message = match reason {
-            QueueReason::GlobalCeiling => SESSION_LIMIT_MESSAGE,
-            QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => {
-                "workspace became busy before the session could start"
-            }
-        };
-        return Err(PrRouteError::refused(ApiStatus::Conflict, message));
-    }
+    let started = start_now(ports, start)?;
 
     record_fix(ports, &repo, number, &started.id, &thread_ids, &points);
     let tracking = FixTracking {

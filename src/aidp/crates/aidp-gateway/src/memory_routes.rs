@@ -2,7 +2,7 @@
 //!
 //! Writes are refused in read-only mode by the central guard of `http.rs`.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::lenient_body::lenient_body;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
 use crate::models::api_error::Reply;
@@ -19,7 +19,7 @@ use crate::models::memory_merge_request::MemoryMergeRequest;
 use crate::models::reindex_request::ReindexRequest;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
-use crate::unity_routes::resolve_project;
+use crate::request_project::resolve_project;
 use aidp_core::models::enums::HasErrorKind;
 use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;

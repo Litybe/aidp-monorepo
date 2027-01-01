@@ -47,13 +47,14 @@ fn run_plan(candidates: &[Ticket]) -> DispatchPlan {
         slots: SLOTS,
         ..Default::default()
     };
-    plan_with_blockers(
+    plan_with_lanes(
         candidates,
         &[],
         &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &HashMap::new(),
+        &LaneLoad::default(),
     )
 }
 
@@ -150,13 +151,14 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
         launch: DispatcherLaunch::Flow,
         ..Default::default()
     };
-    let result = plan_with_blockers(
+    let result = plan_with_lanes(
         &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
         &[],
         &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &HashMap::new(),
+        &LaneLoad::default(),
     );
     assert!(result.launches.is_empty());
     assert_eq!(
@@ -255,13 +257,14 @@ fn launches_of_one_pass_fill_the_worktree_cap() {
         .collect();
     let service = candidates[0].service.clone();
     let holders = HashMap::from([(service, vec!["GH-8".to_string(), "GH-9".to_string()])]);
-    let result = plan_with_worktrees(
+    let result = plan_with_lanes(
         &candidates,
         &[],
         &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &holders,
+        &LaneLoad::default(),
     );
     assert_eq!(result.launches.len(), 1);
     let full = PlanSkipReason::WorktreeCap(vec![

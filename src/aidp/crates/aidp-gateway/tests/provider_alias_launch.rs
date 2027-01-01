@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aidp_agents::ProvidersConfig;
 use aidp_gateway::bus::Bus;
@@ -11,6 +11,7 @@ use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, SessionRecord, StartRequest};
 use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::wait::wait_for;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 
 const PROVIDERS: &str = include_str!("fixtures/provider_alias/providers.json");
@@ -46,7 +47,6 @@ const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
 const VAULT_DISABLED: &str = "off";
 const HOME_ENVS: [&str; 2] = ["HOME", "USERPROFILE"];
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(20);
 
 struct Stack {
     manager: Arc<SessionManager>,
@@ -115,18 +115,10 @@ fn run_to_done(stack: &Stack, provider: &str) -> SessionRecord {
     else {
         panic!("session must start");
     };
-    let deadline = Instant::now() + WAIT;
-    loop {
+    wait_for("completion", WAIT, || {
         let current = stack.manager.get(&record.id).unwrap();
-        if current.status == SessionStatus::Done {
-            return current;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for completion"
-        );
-        std::thread::sleep(POLL);
-    }
+        (current.status == SessionStatus::Done).then_some(current)
+    })
 }
 
 fn files_under(root: &Path, found: &mut Vec<std::path::PathBuf>) {

@@ -8,10 +8,17 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+embedder = ["dep:aidp-memory"]
+
 [dependencies]
 tempfile.workspace = true
 anyhow.workspace = true
-aidp-core = { path = "../aidp-core" }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+aidp-memory = { path = "../aidp-memory", optional = true }
+aidp-core = { path = "../aidp-core", features = ["testing"] }
 aidp-agents = { path = "../aidp-agents" }
 aidp-state = { path = "../aidp-state" }
 aidp-util = { path = "../aidp-util" }

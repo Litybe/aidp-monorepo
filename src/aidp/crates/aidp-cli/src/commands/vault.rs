@@ -1,6 +1,6 @@
-use super::CommandOutput;
-use crate::args::VaultOp;
+use crate::args::vault::VaultOp;
 use crate::ctx::{require_vault_at, Ctx};
+use crate::models::command_output::CommandOutput;
 use aidp_util::names::OBSIDIAN_DIR;
 use std::path::{Path, PathBuf};
 

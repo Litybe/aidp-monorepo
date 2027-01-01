@@ -31,6 +31,7 @@ use crate::json_schema::CompiledSchema;
 use crate::models::enums::plan_error::PlanError;
 use crate::models::enums::schema_compile_error::SchemaCompileError;
 use crate::models::enums::task_kind::TaskKind;
+use crate::models::write_conflicts::WriteConflicts;
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use aidp_util::paths::to_forward_slashes;
 use serde::{Deserialize, Serialize};
@@ -344,13 +345,72 @@ impl Schedule {
 /// is the stage's concurrency cap — it never changes the graph, only how many
 /// ready tasks the emitted script lets run at once.
 pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::Result<Schedule> {
+    let claimed = claim_tasks(plan, kinds)?;
+    let n = claimed.len();
+    let idx: BTreeMap<&str, usize> = claimed
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.as_str(), i))
+        .collect();
+
+    let mut warnings: Vec<String> = Vec::new();
+    let declared = declared_edges(&claimed, &idx, &mut warnings);
+
+    // Reachability closure over the declared edges only.
+    let mut reach = closure(&declared, n);
+
+    let writes = write_sets(plan, &claimed, &mut warnings);
+    let conflicts = serialize_write_conflicts(&claimed, &writes, &declared, &mut reach);
+
+    // Published `deps`: declared semantics only — a real `needs` edge, whose
+    // failure must propagate.
+    let deps = predecessor_ids(&claimed, &declared);
+    // Published `mutex_after`: file-lock orderings only — waited on, but a
+    // failure here must never cancel the successor (see `runTask`).
+    let mutex_after = predecessor_ids(&claimed, &conflicts.mutex_edges);
+
+    // Effective deps per task (declared ∪ mutex) — internal only. `indeg`,
+    // `level` and the topological order below MUST be derived from this, not
+    // from the published `deps`, or restricting `deps` to declared-only would
+    // silently reorder execution and reopen the very race this scheduler
+    // exists to prevent.
+    let effective_deps = predecessor_ids(&claimed, &conflicts.effective_edges);
+
+    let order = topological_order(&conflicts.effective_edges, &effective_deps)?;
+    let level = levels(&order, &effective_deps, &idx);
+    let waves = waves(&claimed, &level);
+    let width = waves.iter().map(|w| w.len()).max().unwrap_or(0);
+
+    let tasks: Vec<ScheduledTask> = order
+        .iter()
+        .map(|&i| ScheduledTask {
+            task: claimed[i].clone(),
+            deps: deps[i].clone(),
+            mutex_after: mutex_after[i].clone(),
+            wave: level[i],
+        })
+        .collect();
+
+    Ok(Schedule {
+        tasks,
+        waves,
+        serializations: conflicts.serializations,
+        warnings,
+        max_parallel: max_parallel.max(1),
+        width,
+        shared_files: plan.shared_files.clone(),
+    })
+}
+
+/// The plan tasks of the stage's `kinds` (empty = all), refusing an empty claim.
+fn claim_tasks<'a>(plan: &'a Plan, kinds: &[TaskKind]) -> Result<Vec<&'a Task>, PlanError> {
     let claimed: Vec<&Task> = plan
         .tasks
         .iter()
         .filter(|t| kinds.is_empty() || kinds.contains(&t.kind))
         .collect();
     if claimed.is_empty() {
-        anyhow::bail!(PlanError::Invalid(format!(
+        return Err(PlanError::Invalid(format!(
             "no plan task matches kinds {:?} (plan has {} task(s): {})",
             kinds,
             plan.tasks.len(),
@@ -361,25 +421,26 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
                 .join(", ")
         )));
     }
+    Ok(claimed)
+}
+
+/// Successors of each claimed task along the declared `needs` edges.
+fn declared_edges(
+    claimed: &[&Task],
+    idx: &BTreeMap<&str, usize>,
+    warnings: &mut Vec<String>,
+) -> Vec<BTreeSet<usize>> {
     let n = claimed.len();
-    let idx: BTreeMap<&str, usize> = claimed
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.id.as_str(), i))
-        .collect();
-
-    let mut warnings: Vec<String> = Vec::new();
-
     // Declared edges — the planner's semantic `needs` graph, and *only* that.
     // A `needs` pointing at a task this stage does not claim (e.g. a `tests`
     // task depending on a `code` task claimed by another stage) cannot be
     // enforced here — surface it instead of dropping it silently.
-    let mut declared_edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n]; // successors of i
+    let mut edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n]; // successors of i
     for (j, t) in claimed.iter().enumerate() {
         for d in &t.needs {
             match idx.get(d.as_str()) {
                 Some(&i) => {
-                    declared_edges[i].insert(j);
+                    edges[i].insert(j);
                 }
                 None => warnings.push(format!(
                     "task `{}` needs `{d}`, which this stage does not claim (different `kind`) — that ordering is enforced by the stage dependency, not inside this stage",
@@ -388,10 +449,16 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
             }
         }
     }
+    edges
+}
 
-    // Reachability closure over the declared edges only.
-    let mut reach = closure(&declared_edges, n);
-
+/// Each claimed task's owned files, normalized path to displayed path.
+fn write_sets(
+    plan: &Plan,
+    claimed: &[&Task],
+    warnings: &mut Vec<String>,
+) -> Vec<BTreeMap<String, String>> {
+    let n = claimed.len();
     // Write sets, normalized for comparison. A file the plan declared shared is
     // no task's to own: drop it from the write set (and say so) so the merge
     // step stays the single writer instead of every claimant being serialized.
@@ -425,7 +492,17 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
         }
         writes.push(m);
     }
+    writes
+}
 
+/// Orders every unordered pair of tasks that write the same file, in plan order.
+fn serialize_write_conflicts(
+    claimed: &[&Task],
+    writes: &[BTreeMap<String, String>],
+    declared: &[BTreeSet<usize>],
+    reach: &mut [Vec<bool>],
+) -> WriteConflicts {
+    let n = claimed.len();
     // Conflict serialization: any two tasks that could run concurrently and
     // write the same file are ordered in plan order. Checking `reach` first
     // means an already-ordered pair costs nothing, and orienting the new edge
@@ -439,7 +516,7 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
     // produces is byte-for-byte identical to before the split. Only the two
     // vectors published on `ScheduledTask` (`deps`, `mutex_after`) differ.
     let mut mutex_edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
-    let mut effective_edges: Vec<BTreeSet<usize>> = declared_edges.clone();
+    let mut effective_edges: Vec<BTreeSet<usize>> = declared.to_vec();
     let mut serializations: Vec<Serialization> = Vec::new();
     for i in 0..n {
         for j in (i + 1)..n {
@@ -456,7 +533,7 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
             }
             effective_edges[i].insert(j);
             mutex_edges[i].insert(j);
-            link(&mut reach, i, j, n);
+            link(reach, i, j, n);
             serializations.push(Serialization {
                 before: claimed[i].id.clone(),
                 after: claimed[j].id.clone(),
@@ -464,36 +541,30 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
             });
         }
     }
+    WriteConflicts {
+        effective_edges,
+        mutex_edges,
+        serializations,
+    }
+}
 
-    // Published `deps`: declared semantics only — a real `needs` edge, whose
-    // failure must propagate.
-    let mut deps: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for &j in &declared_edges[i] {
-            deps[j].push(claimed[i].id.clone());
+/// For each task, the ids of the tasks `edges` places before it.
+fn predecessor_ids(claimed: &[&Task], edges: &[BTreeSet<usize>]) -> Vec<Vec<String>> {
+    let mut ids: Vec<Vec<String>> = vec![Vec::new(); claimed.len()];
+    for (i, successors) in edges.iter().enumerate() {
+        for &j in successors {
+            ids[j].push(claimed[i].id.clone());
         }
     }
-    // Published `mutex_after`: file-lock orderings only — waited on, but a
-    // failure here must never cancel the successor (see `runTask`).
-    let mut mutex_after: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for &j in &mutex_edges[i] {
-            mutex_after[j].push(claimed[i].id.clone());
-        }
-    }
+    ids
+}
 
-    // Effective deps per task (declared ∪ mutex) — internal only. `indeg`,
-    // `level` and the topological order below MUST be derived from this, not
-    // from the published `deps`, or restricting `deps` to declared-only would
-    // silently reorder execution and reopen the very race this scheduler
-    // exists to prevent.
-    let mut effective_deps: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for &j in &effective_edges[i] {
-            effective_deps[j].push(claimed[i].id.clone());
-        }
-    }
-
+/// Task indices in dependency order, refusing a cycle.
+fn topological_order(
+    effective_edges: &[BTreeSet<usize>],
+    effective_deps: &[Vec<String>],
+) -> Result<Vec<usize>, PlanError> {
+    let n = effective_deps.len();
     // Topological order, plan order as the tie-break so emission is stable.
     let mut indeg: Vec<usize> = effective_deps.iter().map(|d| d.len()).collect();
     let mut order: Vec<usize> = Vec::with_capacity(n);
@@ -510,14 +581,22 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
         }
     }
     if order.len() != n {
-        anyhow::bail!(PlanError::Invalid(
-            "internal: task graph not acyclic after conflict serialization".to_string()
+        return Err(PlanError::Invalid(
+            "internal: task graph not acyclic after conflict serialization".to_string(),
         ));
     }
+    Ok(order)
+}
 
+/// Wave level of each task: 1 + the highest level among its predecessors.
+fn levels(
+    order: &[usize],
+    effective_deps: &[Vec<String>],
+    idx: &BTreeMap<&str, usize>,
+) -> Vec<usize> {
     // Waves: level = 1 + max(level(effective deps)).
-    let mut level = vec![0usize; n];
-    for &i in &order {
+    let mut level = vec![0usize; order.len()];
+    for &i in order {
         let l = effective_deps[i]
             .iter()
             .filter_map(|d| idx.get(d.as_str()).map(|&k| level[k] + 1))
@@ -525,32 +604,17 @@ pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::R
             .unwrap_or(0);
         level[i] = l;
     }
+    level
+}
+
+/// Task ids grouped by level, in plan order.
+fn waves(claimed: &[&Task], level: &[usize]) -> Vec<Vec<String>> {
     let depth = level.iter().copied().max().map(|m| m + 1).unwrap_or(0);
     let mut waves: Vec<Vec<String>> = vec![Vec::new(); depth];
-    for i in 0..n {
-        waves[level[i]].push(claimed[i].id.clone());
+    for (task, &l) in claimed.iter().zip(level) {
+        waves[l].push(task.id.clone());
     }
-    let width = waves.iter().map(|w| w.len()).max().unwrap_or(0);
-
-    let tasks: Vec<ScheduledTask> = order
-        .iter()
-        .map(|&i| ScheduledTask {
-            task: claimed[i].clone(),
-            deps: deps[i].clone(),
-            mutex_after: mutex_after[i].clone(),
-            wave: level[i],
-        })
-        .collect();
-
-    Ok(Schedule {
-        tasks,
-        waves,
-        serializations,
-        warnings,
-        max_parallel: max_parallel.max(1),
-        width,
-        shared_files: plan.shared_files.clone(),
-    })
+    waves
 }
 
 /// Transitive closure of `edges` (Floyd–Warshall on booleans; task counts are

@@ -27,18 +27,15 @@
 
 use crate::models::constants::knowledge_labels::{NOTE_STATUS_DEPRECATED, OVERSIZED_LABEL};
 use crate::models::constants::scope::SCOPE_JSON_FILE;
+use crate::models::constants::vault::{FEATURES_DIR, NOTE_PREFIX};
+use crate::models::note_ranking::NoteRanking;
+use crate::models::resolution_verdict::ResolutionVerdict;
 use crate::models::vault::Vault;
-use crate::obsidian::yaml_str;
+use crate::text::yaml_str;
 use aidp_util::text::{split_frontmatter, upsert_frontmatter};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-/// Subfolder of a project's knowledge base holding one note per business
-/// feature. A plain child directory rather than a naming convention on the flat
-/// base, so `Features/` can be listed, indexed and scoped on its own — and so a
-/// transverse note can never be mistaken for a feature note.
-pub const FEATURES_DIR: &str = "Features";
 
 /// Knowledge directory used when no vault is resolved.
 pub const LEGACY_KNOWLEDGE_DIR: &str = ".aidp/knowledge";
@@ -485,6 +482,61 @@ pub fn resolve_within(
         .filter(|q| !q.is_empty())
         .collect();
 
+    let ranking = rank_notes(notes, &qs);
+    let top = ranking.candidates.first().map(|c| c.score).unwrap_or(0.0);
+
+    // A run whose only identifier is `PIXEL-1234` cannot be matched by name: the
+    // business feature is named in the ticket, which `aidp` does not read. Say so
+    // rather than letting a confident-looking `create` fork the base.
+    let weak = !qs.is_empty() && qs.iter().all(|q| is_ticket_key(q));
+
+    // A note that would have earned a confident UPDATE on its raw score, but
+    // is marked superseded, is redirected rather than either silently updated
+    // (it is history) or silently treated as ambiguous (the match is real).
+    let supersede_source = ranking
+        .raw_top
+        .filter(|_| ranking.raw_top_score >= UPDATE_THRESHOLD)
+        .filter(|n| n.is_superseded());
+
+    let verdict = decide(&dir, notes, &qs, supersede_source, &ranking.candidates);
+    let instruction = instruction_for(&verdict, supersede_source, weak, ranking.candidates.len());
+
+    // `score` reports the confidence behind the DECISION actually taken. For
+    // `Supersede` that is the superseded note's own (already-halved) score,
+    // not whatever unrelated note happens to rank first by post score — the
+    // whole point of `1.00 × 0.5 = 0.50` is that it describes THIS note.
+    let score_out = match verdict.decision {
+        Decision::Supersede => round2(ranking.raw_top_score * 0.5),
+        _ => round2(top),
+    };
+
+    let superseded = supersede_source
+        .filter(|_| verdict.decision == Decision::Supersede)
+        .map(|old| Candidate {
+            slug: old.slug.clone(),
+            name: old.name.clone(),
+            path: old.path.clone(),
+            score: score_out,
+            matched_on: ranking.raw_top_how,
+            findings: old.findings.clone(),
+        });
+
+    Resolution {
+        decision: verdict.decision,
+        queries: qs,
+        features_dir: dir,
+        target: verdict.target,
+        slug: verdict.slug,
+        score: score_out,
+        weak,
+        candidates: ranking.candidates,
+        superseded,
+        instruction,
+    }
+}
+
+/// Scores every note against the queries.
+fn rank_notes<'a>(notes: &'a [FeatureNote], qs: &[String]) -> NoteRanking<'a> {
     // Single pass over `notes`: derives both the POST-penalty candidates
     // (what a reader actually sees, and what drives Update/Ambiguous/Create
     // below) and a SEPARATE, un-truncated top on RAW (pre-supersede-penalty)
@@ -508,7 +560,7 @@ pub fn resolve_within(
         let mut best_raw = 0.0f32;
         let mut best_post = 0.0f32;
         let mut how = String::new();
-        for q in &qs {
+        for q in qs {
             let (raw, reason) = score_raw(q, n);
             let post = if n.is_superseded() { raw * 0.5 } else { raw };
             if raw > best_raw {
@@ -549,20 +601,23 @@ pub fn resolve_within(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     candidates.truncate(MAX_CANDIDATES);
+    NoteRanking {
+        candidates,
+        raw_top,
+        raw_top_score,
+        raw_top_how,
+    }
+}
+
+/// Picks the decision and the note to write from the ranked candidates.
+fn decide(
+    dir: &Path,
+    notes: &[FeatureNote],
+    qs: &[String],
+    supersede_source: Option<&FeatureNote>,
+    candidates: &[Candidate],
+) -> ResolutionVerdict {
     let top = candidates.first().map(|c| c.score).unwrap_or(0.0);
-
-    // A run whose only identifier is `PIXEL-1234` cannot be matched by name: the
-    // business feature is named in the ticket, which `aidp` does not read. Say so
-    // rather than letting a confident-looking `create` fork the base.
-    let weak = !qs.is_empty() && qs.iter().all(|q| is_ticket_key(q));
-
-    // A note that would have earned a confident UPDATE on its raw score, but
-    // is marked superseded, is redirected rather than either silently updated
-    // (it is history) or silently treated as ambiguous (the match is real).
-    let supersede_source = raw_top
-        .filter(|_| raw_top_score >= UPDATE_THRESHOLD)
-        .filter(|n| n.is_superseded());
-
     let decision;
     let target;
     let slug;
@@ -578,7 +633,7 @@ pub fn resolve_within(
             // Retired with no successor: treat the replacement as a new note.
             Successor::Retired => {
                 decision = Decision::Supersede;
-                let s = free_slug(&dir, notes, suggest_slug(&qs));
+                let s = free_slug(dir, notes, suggest_slug(qs));
                 target = Some(dir.join(format!("{s}.md")));
                 slug = Some(s);
             }
@@ -614,28 +669,42 @@ pub fn resolve_within(
         slug = None;
     } else {
         decision = Decision::Create;
-        let s = free_slug(&dir, notes, suggest_slug(&qs));
+        let s = free_slug(dir, notes, suggest_slug(qs));
         target = Some(dir.join(format!("{s}.md")));
         slug = Some(s);
     }
+    ResolutionVerdict {
+        decision,
+        target,
+        slug,
+        broken_pointer,
+    }
+}
 
+/// What the agent is told to do about the verdict.
+fn instruction_for(
+    verdict: &ResolutionVerdict,
+    supersede_source: Option<&FeatureNote>,
+    weak: bool,
+    candidate_count: usize,
+) -> String {
     let path_of = |o: &Option<PathBuf>| {
         o.as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default()
     };
-    let instruction = if let Some(broken) = broken_pointer {
-        broken
+    if let Some(broken) = &verdict.broken_pointer {
+        broken.clone()
     } else {
-        match decision {
+        match verdict.decision {
             Decision::Update => format!(
                 "This is an EXISTING feature. Update `{}` in place — do not create another note for it.",
-                path_of(&target)
+                path_of(&verdict.target)
             ),
             Decision::Supersede => {
                 let old = supersede_source.expect("Supersede implies a superseded source note");
                 let until = old.valid_until.as_deref().unwrap_or("date inconnue");
-                let new_path = path_of(&target);
+                let new_path = path_of(&verdict.target);
                 format!(
                     "`{old_slug}` est supersedee par `{new_path}` depuis `{until}`. Ecris dans `{new_path}`. Ne modifie ni ne supprime `{old_slug}` : c'est la trace de comment ca marchait avant.",
                     old_slug = old.slug,
@@ -643,50 +712,17 @@ pub fn resolve_within(
             }
             Decision::Create if weak => format!(
                 "INCONCLUSIVE: the only identifier available was a ticket key, and no note lists it — which is true of every ticket the first time it is worked on. This is NOT evidence the feature is new. Find the business name of the feature in the ticket, then run `aidp knowledge resolve --name \"<that name>\"` and obey THAT decision. Create `{}` only if the second lookup also says create — and name it after the feature, not after the ticket.",
-                path_of(&target)
+                path_of(&verdict.target)
             ),
             Decision::Create => format!(
                 "No existing note matches: this is a NEW feature. Create `{}`.",
-                path_of(&target)
+                path_of(&verdict.target)
             ),
             Decision::Ambiguous => format!(
                 "{} note(s) look close but none matches confidently. READ them, then either update the one that is the same business feature or create a new note if none is.",
-                candidates.len()
+                candidate_count
             ),
         }
-    };
-
-    // `score` reports the confidence behind the DECISION actually taken. For
-    // `Supersede` that is the superseded note's own (already-halved) score,
-    // not whatever unrelated note happens to rank first by post score — the
-    // whole point of `1.00 × 0.5 = 0.50` is that it describes THIS note.
-    let score_out = match decision {
-        Decision::Supersede => round2(raw_top_score * 0.5),
-        _ => round2(top),
-    };
-
-    let superseded = supersede_source
-        .filter(|_| decision == Decision::Supersede)
-        .map(|old| Candidate {
-            slug: old.slug.clone(),
-            name: old.name.clone(),
-            path: old.path.clone(),
-            score: score_out,
-            matched_on: raw_top_how,
-            findings: old.findings.clone(),
-        });
-
-    Resolution {
-        decision,
-        queries: qs,
-        features_dir: dir,
-        target,
-        slug,
-        score: score_out,
-        weak,
-        candidates,
-        superseded,
-        instruction,
     }
 }
 
@@ -937,7 +973,7 @@ pub fn is_ticket_key(s: &str) -> bool {
 /// Whether a file of a knowledge base is a note: not hidden, generated, or written by a run stage.
 pub(crate) fn is_note_file(name: &str) -> bool {
     !name.starts_with('.')
-        && !name.starts_with(crate::vault::NOTE_PREFIX)
+        && !name.starts_with(NOTE_PREFIX)
         && name != "prompt.md"
         && name != SCOPE_JSON_FILE
 }

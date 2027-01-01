@@ -9,7 +9,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::process::Output;
 
-const GH: &str = "gh";
 const VERB: &str = "pr-policy";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "123";
@@ -109,12 +108,8 @@ impl FakeGh {
     }
 
     fn run(&self, ws: &TempWorkspace, extra: &[&str]) -> Output {
-        aidp(ws)
-            .runner(self.mock.runner())
-            .args([GH, VERB, PR_NUMBER, REPO_FLAG, REPO_SLUG])
-            .args(extra)
-            .output()
-            .expect("run aidp gh pr-policy")
+        let args = [&[VERB, PR_NUMBER, REPO_FLAG, REPO_SLUG][..], extra].concat();
+        run_gh(&self.mock, ws, &args)
     }
 }
 
@@ -144,10 +139,6 @@ fn gh_with(ws: &TempWorkspace, files: &str, policy: Option<&str>) -> FakeGh {
     gh
 }
 
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
-}
-
 /// An enforced policy and a passing review: the policy of the default branch allows the merge.
 #[test]
 fn a_passing_review_allows_the_merge_under_an_enforced_policy() {
@@ -155,7 +146,7 @@ fn a_passing_review_allows_the_merge_under_an_enforced_policy() {
     let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
     let output = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]);
     assert_eq!(output.status.code(), Some(0));
-    let report = stdout_json(&output);
+    let report = output.json();
     assert_eq!(report[FOUND_KEY], true);
     assert_eq!(report[PATH_KEY], POLICY_PATH);
     assert_eq!(report[HEAD_SHA_KEY], HEAD_SHA);
@@ -172,17 +163,17 @@ fn a_failing_or_missing_review_and_a_sensitive_path_never_merge() {
     let ws = workspace();
     let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
     assert_eq!(
-        stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, FAIL]))[AUTO_MERGE_KEY],
+        gh.run(&ws, &[CODE_REVIEW_FLAG, FAIL]).json()[AUTO_MERGE_KEY],
         false
     );
-    assert_eq!(stdout_json(&gh.run(&ws, &[]))[AUTO_MERGE_KEY], false);
+    assert_eq!(gh.run(&ws, &[]).json()[AUTO_MERGE_KEY], false);
     let other = workspace();
     let sensitive = gh_with(
         &other,
         &format!("{CODE_FILE}\n{WORKFLOW_FILE}\n"),
         Some(SOLO_POLICY),
     );
-    let report = stdout_json(&sensitive.run(&other, &[CODE_REVIEW_FLAG, PASS]));
+    let report = sensitive.run(&other, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[CLAUDE_APPROVES_KEY], false);
     assert_eq!(report[AUTO_MERGE_KEY], false);
 }
@@ -192,7 +183,7 @@ fn a_failing_or_missing_review_and_a_sensitive_path_never_merge() {
 fn observe_mode_reports_the_decision_without_allowing_the_merge() {
     let ws = workspace();
     let gh = gh_with(&ws, CODE_FILE, Some(OBSERVE_POLICY));
-    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    let report = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[MODE_KEY], "observe");
     assert_eq!(report[CLAUDE_APPROVES_KEY], true);
     assert_eq!(report[AUTO_MERGE_KEY], false);
@@ -205,7 +196,7 @@ fn a_refused_policy_file_is_reported_and_allows_nothing() {
     let gh = gh_with(&ws, CODE_FILE, Some(BROKEN_POLICY));
     let output = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]);
     assert_eq!(output.status.code(), Some(0));
-    let report = stdout_json(&output);
+    let report = output.json();
     assert_eq!(report[FOUND_KEY], true);
     assert_eq!(report[CHECK_KEY], FAIL);
     assert_eq!(report[AUTO_MERGE_KEY], false);
@@ -241,10 +232,10 @@ fn a_review_of_another_commit_than_the_head_gives_no_answer() {
     let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
     let stale = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS, REVIEWED_SHA_FLAG, OTHER_SHA]);
     assert_eq!(stale.status.code(), Some(0));
-    assert_eq!(stdout_json(&stale)[AUTO_MERGE_KEY], false);
+    assert_eq!(stale.json()[AUTO_MERGE_KEY], false);
     for sha in [HEAD_SHA, HEAD_SHA_UPPERCASE] {
         let current = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS, REVIEWED_SHA_FLAG, sha]);
-        assert_eq!(stdout_json(&current)[AUTO_MERGE_KEY], true, "{sha}");
+        assert_eq!(current.json()[AUTO_MERGE_KEY], true, "{sha}");
     }
 }
 
@@ -257,7 +248,7 @@ fn the_neutral_policy_file_wins_over_the_legacy_one() {
     gh.rule(NEEDLE_FILES, 0, CODE_FILE);
     gh.rule(NEEDLE_NEUTRAL_POLICY, 0, SOLO_POLICY);
     gh.rule(NEEDLE_POLICY, 0, BROKEN_POLICY);
-    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    let report = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[PATH_KEY], NEUTRAL_POLICY_PATH);
     assert_eq!(report[ERROR_KEY], Value::Null);
     assert_eq!(report[AUTO_MERGE_KEY], true);
@@ -270,14 +261,16 @@ fn the_neutral_policy_file_wins_over_the_legacy_one() {
 fn the_reviewer_declared_in_the_policy_file_decides() {
     let ws = workspace();
     let gh = gh_with(&ws, CODE_FILE, Some(CUSTOM_POLICY));
-    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    let report = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[ERROR_KEY], Value::Null);
     assert_eq!(report[AUTO_MERGE_KEY], true);
     assert_eq!(report[TITLE_KEY], "Approved by Gamma");
-    let other = stdout_json(&gh.run(
-        &ws,
-        &[CLASSIFIER_FLAG, &format!("{CUSTOM_REVIEW_CHECK}={PASS}")],
-    ));
+    let other = gh
+        .run(
+            &ws,
+            &[CLASSIFIER_FLAG, &format!("{CUSTOM_REVIEW_CHECK}={PASS}")],
+        )
+        .json();
     assert_eq!(other[AUTO_MERGE_KEY], true);
 }
 
@@ -286,7 +279,7 @@ fn the_reviewer_declared_in_the_policy_file_decides() {
 fn an_invalid_reviewer_block_refuses_the_policy_and_allows_nothing() {
     let ws = workspace();
     let gh = gh_with(&ws, CODE_FILE, Some(BAD_REVIEWER_POLICY));
-    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    let report = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[FOUND_KEY], true);
     assert_eq!(report[CHECK_KEY], FAIL);
     assert_eq!(report[AUTO_MERGE_KEY], false);
@@ -302,7 +295,7 @@ fn an_invalid_reviewer_block_refuses_the_policy_and_allows_nothing() {
 fn a_missing_neutral_file_falls_back_to_the_legacy_one() {
     let ws = workspace();
     let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
-    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    let report = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[PATH_KEY], POLICY_PATH);
     let calls = gh.calls();
     assert!(calls
@@ -320,7 +313,7 @@ fn a_found_neutral_file_never_probes_the_legacy_location() {
     gh.rule(NEEDLE_FILES, 0, CODE_FILE);
     gh.rule(NEEDLE_NEUTRAL_POLICY, 0, SOLO_POLICY);
     gh.fail(NEEDLE_POLICY, SERVER_ERROR);
-    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    let report = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]).json();
     assert_eq!(report[PATH_KEY], NEUTRAL_POLICY_PATH);
     assert_eq!(report[AUTO_MERGE_KEY], true);
     assert!(!gh.calls().iter().any(|call| call.contains(NEEDLE_POLICY)));

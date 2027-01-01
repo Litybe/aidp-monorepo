@@ -1,12 +1,16 @@
+use crate::branch::Branch;
 use crate::builder::{self, Targets};
 use crate::config::{Config, Theme};
 use crate::exit_plan::{self, Decision, Phase};
-use crate::git::{self, Branch, GitInfo};
+use crate::git;
+use crate::git_info::GitInfo;
 use crate::jobs::{log, step, Msg, Tx};
+use crate::kind::Kind;
 use crate::log_line::LogLine;
 use crate::logtail::Tail;
 use crate::logview;
-use crate::services::{self, lock, Kind, Services};
+use crate::services::{self, Services};
+use crate::sync::lock;
 use crate::tail_gate::Gate;
 use crate::theme::{self, Palette};
 use eframe::egui;

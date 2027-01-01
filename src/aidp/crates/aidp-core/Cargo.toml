@@ -11,6 +11,7 @@ workspace = true
 
 [features]
 ts = ["dep:ts-rs"]
+testing = []
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }

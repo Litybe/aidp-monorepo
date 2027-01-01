@@ -18,7 +18,7 @@ use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_meta::GithubMeta;
 use aidp_tickets::plan::{
-    cap_verdict, plan, plan_with_worktrees, BudgetGate, CapVerdict, Demand, PlanSkipReason,
+    cap_verdict, plan, plan_with_lanes, BudgetGate, CapVerdict, Demand, LaneLoad, PlanSkipReason,
     RunningSlot, TemplateCatalog,
 };
 use std::collections::HashMap;
@@ -775,13 +775,14 @@ fn prompt_catalog() -> TemplateCatalog {
 #[test]
 fn fourth_ticket_of_a_full_project_is_skipped_with_the_holders() {
     let holders = holders_for("svc", &["A", "B", "C"]);
-    let result = plan_with_worktrees(
+    let result = plan_with_lanes(
         &[local_ticket("D", "svc")],
         &[],
         &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
         &holders,
+        &LaneLoad::default(),
     );
 
     assert!(result.launches.is_empty());
@@ -794,13 +795,14 @@ fn fourth_ticket_of_a_full_project_is_skipped_with_the_holders() {
 #[test]
 fn ticket_owning_a_worktree_is_never_capped() {
     let holders = holders_for("svc", &["A", "B", "C"]);
-    let result = plan_with_worktrees(
+    let result = plan_with_lanes(
         &[local_ticket("B", "svc")],
         &[],
         &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
         &holders,
+        &LaneLoad::default(),
     );
 
     assert_eq!(result.launches.len(), 1);
@@ -810,13 +812,14 @@ fn ticket_owning_a_worktree_is_never_capped() {
 #[test]
 fn another_project_is_unaffected_by_the_cap() {
     let holders = holders_for("svc", &["A", "B", "C"]);
-    let result = plan_with_worktrees(
+    let result = plan_with_lanes(
         &[local_ticket("D", "other")],
         &[],
         &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
         &holders,
+        &LaneLoad::default(),
     );
 
     assert_eq!(result.launches.len(), 1);

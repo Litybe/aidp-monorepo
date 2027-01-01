@@ -11,29 +11,20 @@ use std::process::Output;
 use std::sync::{Arc, Mutex};
 
 use aidp_core::git::Git;
-use aidp_core::gitlog::Commit;
 use aidp_core::models::constants::git::{
     ABBREV_REF_FLAG, DIFF, HEAD_REF, INDEX_FILE_ENV, IS_INSIDE_WORK_TREE_FLAG, LIST,
     NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG, REV_PARSE, STATUS, WORKTREE,
     WORKTREE_LINE_PREFIX,
 };
+use aidp_core::models::git::Commit;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::tool_client::ToolError;
 
+use crate::exit_status::exit_status;
 use crate::models::constants::fake_git as constants;
 use aidp_util::programs::GIT_PROGRAM;
 use commands::Reply;
 use state::{Files, State};
-
-#[cfg(windows)]
-fn status_of(code: i32) -> std::process::ExitStatus {
-    std::os::windows::process::ExitStatusExt::from_raw(code as u32)
-}
-
-#[cfg(unix)]
-fn status_of(code: i32) -> std::process::ExitStatus {
-    std::os::unix::process::ExitStatusExt::from_raw(code << 8)
-}
 
 /// Every `git` command is answered from memory; any other program, and any spawn, is refused.
 /// A clone answers from the same repositories.
@@ -100,7 +91,7 @@ impl FakeGit {
 
     fn output_of(reply: Reply) -> Output {
         Output {
-            status: status_of(reply.code),
+            status: exit_status(reply.code),
             stdout: reply.stdout.into_bytes(),
             stderr: reply.stderr.into_bytes(),
         }

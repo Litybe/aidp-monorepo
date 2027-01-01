@@ -4,21 +4,16 @@
 
 use crate::models::constants::update::*;
 use crate::models::enums::update_error::UpdateError;
-use crate::models::ApiError;
-use crate::path_segments::api_segments;
 use crate::update_source::ReleaseSource;
 use aidp_api_types::models::constants::update_package::*;
-use aidp_api_types::models::update_apply_request::UpdateApplyRequest;
 use aidp_api_types::models::update_last_error::UpdateLastError;
 use aidp_api_types::models::update_manifest::UpdateManifest;
 use aidp_api_types::update_package::{parse_manifest, verify_files};
 use aidp_api_types::{UpdateApplyFile, UpdateState, UpdateStatus, UpdateWhen};
 use aidp_util::sync::lock;
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tiny_http::Method;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -279,46 +274,6 @@ impl Updater {
         crate::store::write_json(&self.dir.join(APPLY_FILE), &file)?;
         lock(&self.inner).error = None;
         Ok(())
-    }
-}
-
-/// Answers `/api/update[...]`; `None` for any other route. The two POSTs accept loopback peers only.
-pub fn handle(
-    app: &crate::http::App,
-    method: &Method,
-    path: &str,
-    body: &Value,
-    peer: Option<std::net::IpAddr>,
-) -> Option<(u16, Value)> {
-    let segments = api_segments(path);
-    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-    let idle = || is_idle(app.sessions.running_count(), app.sessions.queue_depth());
-    let status = |code: u16| (code, json!(app.updater.status(idle())));
-    match (method, segments.as_slice()) {
-        (Method::Get, [SEGMENT_UPDATE]) => Some(status(STATUS_OK)),
-        (Method::Post, [SEGMENT_UPDATE, action @ (SEGMENT_DOWNLOAD | "apply")]) => {
-            if !crate::http::shutdown_peer_allowed(peer) {
-                return Some(ApiError::refused(
-                    STATUS_FORBIDDEN,
-                    "update actions are accepted from the loopback address only",
-                ));
-            }
-            if *action == SEGMENT_DOWNLOAD {
-                app.updater.spawn_refresh_if_stale(true);
-                return Some(status(STATUS_ACCEPTED));
-            }
-            let Ok(request) = serde_json::from_value::<UpdateApplyRequest>(body.clone()) else {
-                return Some(ApiError::refused(
-                    STATUS_BAD_REQUEST,
-                    "body must be {\"when\": \"idle\" | \"now\"}",
-                ));
-            };
-            Some(match app.updater.request_apply(request.when) {
-                Ok(()) => status(STATUS_OK),
-                Err(error) => ApiError::refused(STATUS_CONFLICT, error),
-            })
-        }
-        _ => None,
     }
 }
 

@@ -20,6 +20,22 @@ use std::time::Duration;
 
 static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::new();
 
+type Bindings = Vec<(PathBuf, Arc<StateDb>)>;
+
+static BINDINGS: OnceLock<Mutex<Bindings>> = OnceLock::new();
+
+pub(crate) fn bindings() -> std::sync::MutexGuard<'static, Bindings> {
+    lock(BINDINGS.get_or_init(|| Mutex::new(Vec::new())))
+}
+
+/// The databases currently bound to a vault.
+pub fn bound_databases() -> Vec<Arc<StateDb>> {
+    bindings()
+        .iter()
+        .map(|(_, database)| database.clone())
+        .collect()
+}
+
 /// Adds the SQL functions of the daemon to `connection`.
 fn register_functions(connection: &Connection) -> rusqlite::Result<()> {
     connection.create_scalar_function(
@@ -305,7 +321,7 @@ fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<(
         .get()
         .map(|registry| lock(registry).values().filter_map(Weak::upgrade).collect())
         .unwrap_or_default();
-    handles.extend(crate::vault_binding::bound_databases());
+    handles.extend(bound_databases());
     let mut first_error = None;
     for handle in handles {
         let outcome = match only_written_within {

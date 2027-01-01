@@ -47,6 +47,7 @@ pub mod session_resume;
 pub mod sessions;
 pub mod ticket_ceiling;
 pub mod ticket_cost;
+mod ticket_route;
 pub mod usage;
 mod vault_database;
 pub mod workflow_progress;

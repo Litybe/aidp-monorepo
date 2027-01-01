@@ -1,8 +1,10 @@
 //! `POST /api/gateway/shutdown`: same stop channel as Ctrl-C, loopback only, token and
 //! read-only rules of the other mutating routes.
 
+use crate::common::config;
+use aidp_gateway::app_state::shutdown_peer_allowed;
 use aidp_gateway::http::ServeHandle;
-use aidp_gateway::http::{serve_on, serve_on_authenticated, shutdown_peer_allowed, HttpConfig};
+use aidp_gateway::http::{serve_on, serve_on_authenticated, HttpConfig};
 use aidp_testkit::TempWorkspace;
 use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
@@ -27,12 +29,10 @@ fn boot(tag: &str, ui_token: &str, read_only: bool, authenticated: bool) -> Daem
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
         hook_token: String::new(),
         ui_token: ui_token.to_string(),
         read_only,
-        allowed_origins: Vec::new(),
+        ..config::config(state_dir, PathBuf::new())
     };
     let handle = if authenticated {
         serve_on_authenticated(listener, config)

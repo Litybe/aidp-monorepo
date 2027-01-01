@@ -1,27 +1,9 @@
+use crate::branch::Branch;
 use crate::git_error::GitError;
+use crate::git_info::GitInfo;
 use crate::jobs::{run_streamed, Tx};
 use crate::proc_util;
 use std::process::Command;
-
-/// Snapshot of the repository state.
-#[derive(Clone, Default)]
-pub struct GitInfo {
-    pub branch: String,
-    pub head: String,
-    pub dirty: bool,
-    pub ahead: u32,
-    pub behind: u32,
-    pub error: Option<String>,
-}
-
-/// A selectable branch.
-#[derive(Clone, PartialEq)]
-pub struct Branch {
-    pub name: String,
-    pub local: bool,
-    /// Remote tracking it, `origin` when several do.
-    pub remote: Option<String>,
-}
 
 const DEFAULT_REMOTE: &str = "origin";
 

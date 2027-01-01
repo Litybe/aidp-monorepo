@@ -8,7 +8,7 @@ pub const STDIN_SOURCE: &str = "-";
 /// The text of the file `source`, or of standard input when it is `-`.
 pub fn read_arg_or_stdin(source: &str) -> anyhow::Result<String> {
     if source == STDIN_SOURCE {
-        return crate::read_stdin_to_string().map_err(|e| anyhow::anyhow!("read stdin: {e}"));
+        return crate::stdin::read_to_string().map_err(|e| anyhow::anyhow!("read stdin: {e}"));
     }
     std::fs::read_to_string(source).map_err(|e| anyhow::anyhow!("read {source}: {e}"))
 }

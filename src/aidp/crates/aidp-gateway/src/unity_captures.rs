@@ -1,13 +1,13 @@
 //! Playtest captures routes: `GET /api/unity/playtest/captures` lists the latest result's captures,
 //! `GET /api/unity/playtest/files/*path` serves one, confined to the results folder.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::constants::routes::UNITY_SEGMENT;
 use crate::models::constants::unity_captures::{
     API_PREFIX, FILES_PREFIX, STATUS_NOT_FOUND, STATUS_OK,
 };
+use crate::request_project::resolve_project;
 use crate::run_files::{read_file, RunFilesReply};
-use crate::unity_routes::resolve_project;
 use aidp_gateway_base::models::constants::http_api::NO_FILE;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_unity::captures::latest_captures;

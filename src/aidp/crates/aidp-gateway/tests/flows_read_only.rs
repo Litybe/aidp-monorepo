@@ -1,5 +1,6 @@
 //! The read-only gate of the HTTP server over the flow routes.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_testkit::TempWorkspace;
 use serde_json::json;
@@ -17,12 +18,8 @@ fn it_read_only_mode_refuses_every_post_and_serves_gets() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only: true,
-        allowed_origins: vec![],
+        ..config::config(state_dir, PathBuf::new())
     };
     let handle = serve_on(listener, config).unwrap();
     let base = format!("http://127.0.0.1:{port}{FLOWS_PATH}");

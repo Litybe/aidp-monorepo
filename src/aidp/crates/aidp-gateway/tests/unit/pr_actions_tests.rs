@@ -271,12 +271,8 @@ fn boot_read_only_server() -> (crate::http::ServeHandle, u16, TempWorkspace) {
     let listener = TcpListener::bind((LOOPBACK_HOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: workspace.path().to_path_buf(),
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only: true,
-        allowed_origins: vec![],
+        ..crate::test_config::config(workspace.path().to_path_buf(), PathBuf::new())
     };
     (serve_on(listener, config).unwrap(), port, workspace)
 }

@@ -18,11 +18,13 @@ use crate::models::index_root::IndexRoot;
 use crate::models::knowledge_note::KnowledgeNote;
 use crate::models::project_ref::ProjectRef;
 use crate::models::raw_chunk::RawChunk;
+use crate::models::stored_file::StoredFile;
 use crate::store::MemoryStore;
 use crate::text::{identifier_tokens, short_hash};
 use aidp_util::paths::{file_stem_string, to_forward_slashes};
 use rusqlite::{params, Transaction};
 use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -37,10 +39,12 @@ struct Target {
     only_file: Option<&'static str>,
 }
 
-pub(crate) struct StoredFile {
-    pub(crate) hash: String,
-    pub(crate) mtime: i64,
-    pub(crate) size: i64,
+/// What every file of one source is indexed with.
+struct IndexRun<'a> {
+    transaction: &'a Transaction<'a>,
+    project: &'a ProjectRef,
+    source: Source,
+    full: bool,
 }
 
 /// Builds and refreshes the chunk index of a project.
@@ -213,6 +217,12 @@ fn index_source(
     full: bool,
     report: &mut IndexReport,
 ) -> Result<()> {
+    let run = IndexRun {
+        transaction,
+        project,
+        source,
+        full,
+    };
     let mut stored = load_files(transaction, &project.key, source)?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut kept: HashSet<String> = HashSet::new();
@@ -241,55 +251,8 @@ fn index_source(
                     continue;
                 }
             };
-            let mtime = mtime_secs(&metadata);
-            let size = metadata.len() as i64;
             let previous = stored.remove(&stored_path);
-            if let Some(previous) = &previous {
-                if !full && previous.mtime == mtime && previous.size == size {
-                    report.unchanged += 1;
-                    continue;
-                }
-            }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let content = String::from_utf8_lossy(&bytes);
-            let hash = short_hash(&content);
-            if let Some(previous) = &previous {
-                if !full && previous.hash == hash {
-                    transaction
-                        .prepare_cached(
-                            "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
-                        )?
-                        .execute(params![mtime, size, project.key, source.as_str(), stored_path])?;
-                    report.unchanged += 1;
-                    continue;
-                }
-            }
-            delete_chunks(transaction, &project.key, source, &stored_path)?;
-            let (raw, note) = chunk_source_file(source, &path, &content);
-            insert_chunks(
-                transaction,
-                project,
-                source,
-                &stored_path,
-                mtime,
-                &raw,
-                note.as_ref(),
-            )?;
-            let file = StoredFile { hash, mtime, size };
-            upsert_file(
-                transaction,
-                &project.key,
-                source.as_str(),
-                &stored_path,
-                &file,
-            )?;
-            if previous.is_some() {
-                report.updated += 1;
-            } else {
-                report.indexed += 1;
-            }
+            refresh_file(&run, &path, &stored_path, &metadata, previous, report)?;
         }
     }
     let removable = |path: &&String| complete && !kept.contains(*path);
@@ -299,6 +262,72 @@ fn index_source(
             .prepare_cached("DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3")?
             .execute(params![project.key, source.as_str(), vanished])?;
         report.removed += 1;
+    }
+    Ok(())
+}
+
+/// Re-chunks `path` unless its size and time, or else its content, are those of `previous`.
+fn refresh_file(
+    run: &IndexRun,
+    path: &Path,
+    stored_path: &str,
+    metadata: &Metadata,
+    previous: Option<StoredFile>,
+    report: &mut IndexReport,
+) -> Result<()> {
+    let IndexRun {
+        transaction,
+        project,
+        source,
+        full,
+    } = *run;
+    let mtime = mtime_secs(metadata);
+    let size = metadata.len() as i64;
+    if let Some(previous) = &previous {
+        if !full && previous.mtime == mtime && previous.size == size {
+            report.unchanged += 1;
+            return Ok(());
+        }
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return Ok(());
+    };
+    let content = String::from_utf8_lossy(&bytes);
+    let hash = short_hash(&content);
+    if let Some(previous) = &previous {
+        if !full && previous.hash == hash {
+            transaction
+                .prepare_cached(
+                    "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
+                )?
+                .execute(params![mtime, size, project.key, source.as_str(), stored_path])?;
+            report.unchanged += 1;
+            return Ok(());
+        }
+    }
+    delete_chunks(transaction, &project.key, source, stored_path)?;
+    let (raw, note) = chunk_source_file(source, path, &content);
+    insert_chunks(
+        transaction,
+        project,
+        source,
+        stored_path,
+        mtime,
+        &raw,
+        note.as_ref(),
+    )?;
+    let file = StoredFile { hash, mtime, size };
+    upsert_file(
+        transaction,
+        &project.key,
+        source.as_str(),
+        stored_path,
+        &file,
+    )?;
+    if previous.is_some() {
+        report.updated += 1;
+    } else {
+        report.indexed += 1;
     }
     Ok(())
 }
@@ -465,15 +494,6 @@ pub(crate) fn insert_chunks(
         } else {
             String::new()
         };
-        let meta = ChunkMeta {
-            kind: chunk.kind.to_string(),
-            symbol: chunk.symbol.clone(),
-            domain: note.and_then(|note| note.front.domain.clone()),
-            agents: note.map_or_else(Vec::new, |note| note.front.agents.clone()),
-            status: note.and_then(|note| note.front.status.clone()),
-            importance: note.and_then(|note| note.front.importance),
-            tags: note.map_or_else(Vec::new, |note| note.front.tags.clone()),
-        };
         statement.execute(params![
             id,
             project.key,
@@ -486,10 +506,22 @@ pub(crate) fn insert_chunks(
             idents,
             short_hash(&chunk.text),
             mtime,
-            serde_json::to_string(&meta)?,
+            serde_json::to_string(&chunk_meta(chunk, note))?,
         ])?;
     }
     Ok(())
+}
+
+fn chunk_meta(chunk: &RawChunk, note: Option<&KnowledgeNote>) -> ChunkMeta {
+    ChunkMeta {
+        kind: chunk.kind.to_string(),
+        symbol: chunk.symbol.clone(),
+        domain: note.and_then(|note| note.front.domain.clone()),
+        agents: note.map_or_else(Vec::new, |note| note.front.agents.clone()),
+        status: note.and_then(|note| note.front.status.clone()),
+        importance: note.and_then(|note| note.front.importance),
+        tags: note.map_or_else(Vec::new, |note| note.front.tags.clone()),
+    }
 }
 
 #[cfg(test)]

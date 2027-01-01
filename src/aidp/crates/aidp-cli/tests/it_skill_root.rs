@@ -1,7 +1,7 @@
 //! A command with no skill root must name `AIDP_SKILL_ROOT` and must not fall back to the
 //! templates of the tree it was built in.
 
-use aidp_cli::{execute_embedded_with, EmbeddedPorts};
+use aidp_cli::embedded::{execute_embedded_with, EmbeddedPorts};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 const SKILL_ENV: &str = "AIDP_SKILL_ROOT";
@@ -27,7 +27,7 @@ fn moved_binary_without_skill_root_names_the_variable() {
         },
     );
 
-    assert_ne!(result.exit_code, 0);
+    assert_eq!(result.exit_code, 3);
     assert!(
         result.stderr.contains(SKILL_ENV),
         "stderr: {}",

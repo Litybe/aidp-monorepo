@@ -2,10 +2,10 @@
 
 use super::mcp::stdio::{serve, text_result, McpToolServer};
 use super::memory::{open_at, retriever, Opened};
-use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::code_graph_arguments::CodeGraphArguments;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::mcp_rag::*;
 use crate::models::rag_search_arguments::RagSearchArguments;
 use crate::models::rag_search_reply::RagSearchReply;

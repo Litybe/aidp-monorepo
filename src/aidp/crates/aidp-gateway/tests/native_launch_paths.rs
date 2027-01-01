@@ -9,7 +9,7 @@ use mcp_recording_provider::McpRecordingProvider;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::models::enums::run_status::RunStatus;
@@ -32,6 +32,7 @@ use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_gateway::shutdown::Shutdown;
 use aidp_gateway::worktrees::worktree_path;
 use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, FakeGit, HeldAgentRunner, TempWorkspace};
 use aidp_tickets::lifecycle::{self, PrState};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
@@ -76,7 +77,6 @@ const OUTPUT_RUN_ID: &str = "runId";
 const OUTPUT_RUN_DIR: &str = "runDir";
 const SESSION_STATE_DONE: &str = "done";
 const SETTLE: Duration = Duration::from_secs(45);
-const POLL: Duration = Duration::from_millis(20);
 const RUN_POLL: Duration = Duration::from_millis(10);
 const STUB_SLEEP_SECONDS: u32 = 30;
 
@@ -281,15 +281,6 @@ fn native_run_id(launched: LaunchedRun) -> String {
     }
 }
 
-/// Polls `condition` until it holds or the settle deadline passes.
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SETTLE;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
-}
-
 /// A manual-priority todo ticket filed under `service`, using the fixture template.
 fn seed_ticket(vault: &Path, service: &str) {
     let now = chrono::Utc::now();
@@ -489,7 +480,7 @@ fn the_automation_run_of_a_native_run_is_closed_when_the_run_ends() {
 
     assert_eq!(run.status, "started");
     stack.finish(&run.session_id.expect("the native run id is recorded"));
-    wait_until("the automation run to close", || {
+    wait_until("the automation run to close", SETTLE, || {
         engine.list_runs(Some(&automation.id), 1)[0].status == "done"
     });
     shutdown.set();
@@ -590,11 +581,13 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
     };
 
     let mut ended = None;
-    wait_until("the flow step to end", || match port.state(&run_id) {
-        SessionState::Running => false,
-        other => {
-            ended = Some(other);
-            true
+    wait_until("the flow step to end", SETTLE, || {
+        match port.state(&run_id) {
+            SessionState::Running => false,
+            other => {
+                ended = Some(other);
+                true
+            }
         }
     });
     let Some(SessionState::Ended {

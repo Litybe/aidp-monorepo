@@ -1,4 +1,5 @@
 use super::*;
+use aidp_testkit::wait::holds_within;
 use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
 
@@ -10,13 +11,6 @@ const WAIT_LIMIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(5);
 const SLOW_COMPUTE: Duration = Duration::from_millis(500);
 const FAST_ANSWER: Duration = Duration::from_millis(300);
-
-fn wait_until(condition: impl Fn() -> bool) {
-    let deadline = Instant::now() + WAIT_LIMIT;
-    while !condition() && Instant::now() < deadline {
-        std::thread::sleep(POLL);
-    }
-}
 
 fn counted(
     calls: &Arc<AtomicUsize>,
@@ -48,7 +42,7 @@ fn a_stale_value_is_served_at_once_then_replaced_in_the_background() {
     let calls = Arc::new(AtomicUsize::new(0));
     assert_eq!(cache.get(KEY, counted(&calls, 1)), Ok(1));
     assert_eq!(cache.get(KEY, counted(&calls, 2)), Ok(1));
-    wait_until(|| value_of(&cache, KEY) == Some(2));
+    holds_within(WAIT_LIMIT, || value_of(&cache, KEY) == Some(2));
     assert_eq!(value_of(&cache, KEY), Some(2));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
@@ -71,7 +65,7 @@ fn a_failed_refresh_keeps_the_last_value() {
     let cache = SwrCache::new(Duration::ZERO);
     cache.get(KEY, || Ok::<_, String>(1)).unwrap();
     assert_eq!(cache.get(KEY, || Err(DOWN.to_string())), Ok(1));
-    wait_until(|| !lock(&cache.shared.entries)[KEY].refreshing);
+    holds_within(WAIT_LIMIT, || !lock(&cache.shared.entries)[KEY].refreshing);
     assert_eq!(value_of(&cache, KEY), Some(1));
 }
 
@@ -228,12 +222,11 @@ fn a_panicking_refresh_leaves_the_key_refreshable() {
         cache.get(KEY, || -> Result<u32, ()> { panic!("refresh failed") }),
         Ok(1)
     );
-    let deadline = Instant::now() + WAIT_LIMIT;
     let mut value = Ok(1);
-    while value == Ok(1) && Instant::now() < deadline {
-        std::thread::sleep(POLL);
+    holds_within(WAIT_LIMIT, || {
         value = cache.get(KEY, || Ok::<_, ()>(2));
-    }
+        value != Ok(1)
+    });
     assert_eq!(value, Ok(2));
 }
 

@@ -578,7 +578,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(term::Terms::default())
+        .manage(term::terms::Terms::default())
         .manage(config)
         .manage(TabDrag::default())
         .setup(move |app| {
@@ -612,7 +612,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
-                window.state::<term::Terms>().close_owned(window.label());
+                window
+                    .state::<term::terms::Terms>()
+                    .close_owned(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -629,17 +631,17 @@ fn main() {
             drop_tab_at_cursor,
             tab_drag_start,
             tab_drag_end,
-            term::term_close_all,
-            term::term_open_local,
-            term::term_open_remote,
-            term::term_attach_remote,
-            term::term_input,
-            term::term_paste,
-            term::term_resize,
-            term::term_scroll,
-            term::term_select,
-            term::term_copy,
-            term::term_close
+            term::commands::term_close_all,
+            term::commands::term_open_local,
+            term::commands::term_open_remote,
+            term::commands::term_attach_remote,
+            term::commands::term_input,
+            term::commands::term_paste,
+            term::commands::term_resize,
+            term::commands::term_scroll,
+            term::commands::term_select,
+            term::commands::term_copy,
+            term::commands::term_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running AIDP Desk");

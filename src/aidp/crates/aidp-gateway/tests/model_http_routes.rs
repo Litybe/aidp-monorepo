@@ -1,5 +1,7 @@
 //! `/api/memory/model` and `/api/embed` over HTTP, with a fake model loader and a temporary gateway directory.
 
+use crate::common::config;
+use crate::common::daemon::reply;
 use aidp_gateway::http::{serve_on_with_environment, HttpConfig, ServeHandle};
 use aidp_gateway::model_service::ModelLoader;
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
@@ -67,14 +69,6 @@ fn url(port: u16, path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
 }
 
-fn reply(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-    match result {
-        Ok(resp) => (resp.status(), resp.into_json().unwrap_or(Value::Null)),
-        Err(ureq::Error::Status(code, resp)) => (code, resp.into_json().unwrap_or(Value::Null)),
-        Err(error) => panic!("request failed: {error}"),
-    }
-}
-
 fn get(port: u16, path: &str) -> (u16, Value) {
     reply(ureq::get(&url(port, path)).call())
 }
@@ -112,12 +106,8 @@ fn boot_with(
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: state.path().to_path_buf(),
-        vault_root: vault.to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only,
-        allowed_origins: vec![],
+        ..config::config(state.path().to_path_buf(), vault.to_path_buf())
     };
     let environment = RuntimeEnvironment {
         model_loader: Some(Arc::new(FakeLoader {

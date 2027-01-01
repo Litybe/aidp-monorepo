@@ -19,6 +19,7 @@ pub mod domain_error;
 pub mod exec_plan;
 pub mod exit_status;
 pub mod expr;
+pub(crate) mod feature_key;
 pub mod findings;
 pub mod git;
 pub mod git_retry;

@@ -2,7 +2,9 @@
 //! in tests and turned into a `std::process::Command` in one place.
 
 use crate::config::Config;
+use crate::proc_util::windows_program;
 use crate::rotate_error::RotateError;
+use crate::write_private::write_private;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -98,17 +100,6 @@ fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) 
         stdout_file: Some(out_log),
         stderr_file: Some(err_log),
         job: Some(DAEMON_JOB),
-    }
-}
-
-/// On Windows `npm` & co are `.cmd` shims that `CreateProcess` cannot find
-/// without the extension; resolve them explicitly instead of using `cmd /C`.
-pub fn windows_program(prog: &str) -> String {
-    const SHIMS: [&str; 4] = ["npm", "npx", "pnpm", "yarn"];
-    if SHIMS.iter().any(|s| s.eq_ignore_ascii_case(prog)) {
-        format!("{prog}.cmd")
-    } else {
-        prog.to_string()
     }
 }
 
@@ -464,45 +455,6 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
     }
     write_private(path, &t)?;
     Ok(t)
-}
-
-/// Mode of the token file on unix: owner read/write only.
-#[cfg(unix)]
-const TOKEN_FILE_MODE: u32 = 0o600;
-
-/// Writes `text` to `path` atomically on every platform: a sibling temp file with a unique name is
-/// written, then renamed over the target, so a failed write leaves the previous content intact.
-/// On unix the temp file is created with mode 0600. On Windows no ACL is changed: the file
-/// inherits the ACL of its directory (the per-user profile or install directory).
-pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(TOKEN_FILE_MODE);
-    }
-    let result = opts.open(&tmp).and_then(|mut f| {
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 
 impl Spec {

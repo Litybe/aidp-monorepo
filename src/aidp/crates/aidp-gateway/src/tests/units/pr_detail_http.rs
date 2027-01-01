@@ -1,5 +1,8 @@
 //! Pull-request page routes served over HTTP with `gh` replaced by a recording shim.
 
+#[path = "../../../tests/common/config.rs"]
+mod config;
+
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
@@ -64,12 +67,9 @@ fn boot_server(read_only: bool) -> (ServeHandle, u16, PathBuf) {
     let listener = TcpListener::bind((LOOPBACK_HOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root: PathBuf::new(),
         hook_token: HOOK_TOKEN.to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only,
-        allowed_origins: vec![],
+        ..config::config(state_dir.clone(), PathBuf::new())
     };
     (serve_on(listener, config).unwrap(), port, state_dir)
 }

@@ -50,7 +50,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Get, ["pixellab", "balance"]) => {
-            let reply = crate::pixellab_usage::balance_report(app.vault_root.as_deref());
+            let reply = crate::run_costs::balance_report(app.vault_root.as_deref());
             Reply::Json(STATUS_OK, reply)
         }
         (Method::Get, ["cost", "anomalies"]) => {

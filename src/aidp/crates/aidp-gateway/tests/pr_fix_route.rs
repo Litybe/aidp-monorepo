@@ -31,6 +31,7 @@ use aidp_integrations::models::review_threads::ReviewThreads;
 use aidp_integrations::models::thread_comment::ThreadComment;
 use aidp_integrations::pr::PrState;
 use aidp_integrations::IntegrationError;
+use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::TempWorkspace;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -232,19 +233,6 @@ impl RecordingGit {
             .unwrap()
             .iter()
             .any(|call| words.iter().all(|word| call.iter().any(|arg| arg == word)))
-    }
-}
-
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code)
     }
 }
 

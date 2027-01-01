@@ -3,25 +3,31 @@
 use crate::bus::Bus;
 use crate::flows::agent_sessions_fake::{self, AgentSessions};
 use crate::flows::executor::Ports;
+use crate::flows::http_routes::handle;
 use crate::flows::lock::{workspace_key, LocalLock, WorkspaceLock};
 use crate::flows::registry::{
     ActionContext, AlwaysAllow, FlowAction, ProbeContext, ProbeOutcome, Registry, WaitProbe,
 };
-use crate::flows::{FlowEngine, FlowEngineConfig, FlowEngineError};
+use crate::flows::{
+    read_ticket_flow, start_ticket_flow, FlowEngine, FlowEngineConfig, FlowEngineError,
+};
 use crate::models::enums::{ExternalJobKind, FlowExecutorMode};
 use crate::models::flow_execution_policy::FlowExecutionPolicy;
 use crate::models::{ExternalResult, TicketFlowRequest};
+use crate::routes::FLOWS;
 use aidp_core::clock::Clock;
 use aidp_core::id::IdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::{ActionOutcome, FlowDef, FlowStatus, ManualRequest, Step, StepKind, StepStatus};
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::TempWorkspace;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tiny_http::Method;
 
 const REPO: &str = "ext-repo";
 const SERVICE: &str = "svc";
@@ -34,7 +40,7 @@ const NOW_MS: i64 = 1_790_000_000_000;
 const STEP_WORK: &str = "work";
 const STEP_AFTER: &str = "after";
 const STEP_WATCH: &str = "watch";
-const SETTLE: Duration = Duration::from_millis(60);
+const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct CountingAction {
     runs: Arc<AtomicUsize>,
@@ -209,6 +215,19 @@ impl Rig {
         self.engine.start_request_with_def(request, def).unwrap();
     }
 
+    /// Waits for every launched action to end: it is in flight before its launching call returns.
+    fn settle(&self) {
+        wait_until("flow engine idle", WAIT_TIMEOUT, || {
+            self.engine.executor().is_idle()
+        });
+    }
+
+    fn wait_done(&self) {
+        wait_until("run did not finish", WAIT_TIMEOUT, || {
+            self.status() == FlowStatus::Done
+        });
+    }
+
     fn status(&self) -> FlowStatus {
         self.engine.get(TICKET).unwrap().status
     }
@@ -276,12 +295,31 @@ fn error_kind(error: &anyhow::Error) -> &'static str {
 }
 
 #[test]
+fn the_ticket_flow_helpers_answer_like_the_flow_routes() {
+    let rig = Rig::new("ext_ticket_flow");
+    rig.start(two_actions(), FlowExecutorMode::External);
+    let route = |method: Method, path: &str, body: &Value| {
+        handle(&rig.engine, &method, path, &HashMap::new(), body).unwrap()
+    };
+
+    let read = read_ticket_flow(&rig.engine, TICKET);
+    let path = format!("{FLOWS}/{TICKET}");
+    assert_eq!(read.status, 200);
+    assert_eq!(read, route(Method::Get, &path, &Value::Null));
+
+    let ticket = json!({ "key": TICKET });
+    let refused = start_ticket_flow(&rig.engine, ticket.clone(), TicketFlowRequest::default());
+    let body = json!({ "ticket": ticket });
+    assert_eq!(refused, route(Method::Post, FLOWS, &body));
+}
+
+#[test]
 fn an_action_effect_spawns_nothing_and_is_listed() {
     let rig = Rig::new("ext_action_listed");
     let mut step = action(STEP_WORK, COUNT_ACTION);
     step.with.insert("pr".to_string(), json!(7));
     rig.start(vec![step], FlowExecutorMode::External);
-    std::thread::sleep(SETTLE);
+    rig.settle();
 
     let jobs = rig.engine.external_jobs(TICKET).unwrap();
 
@@ -319,11 +357,7 @@ fn an_internal_run_lists_nothing_and_still_runs_its_actions() {
         vec![action(STEP_WORK, COUNT_ACTION)],
         FlowExecutorMode::Internal,
     );
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while rig.status() != FlowStatus::Done {
-        assert!(std::time::Instant::now() < deadline, "run did not finish");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    rig.wait_done();
 
     assert_eq!(rig.runs.load(Ordering::SeqCst), 1);
     assert!(rig.engine.external_jobs(TICKET).unwrap().is_empty());
@@ -335,11 +369,7 @@ fn an_internal_run_lists_nothing_and_still_runs_its_actions() {
 fn noop_and_fail_stay_in_the_gateway() {
     let rig = Rig::new("ext_noop_internal");
     rig.start(vec![action(STEP_WORK, "noop")], FlowExecutorMode::External);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while rig.status() != FlowStatus::Done {
-        assert!(std::time::Instant::now() < deadline, "run did not finish");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    rig.wait_done();
     assert!(rig.engine.external_jobs(TICKET).unwrap().is_empty());
 }
 
@@ -498,7 +528,7 @@ fn a_busy_workspace_hides_a_writer_job() {
 fn a_probe_is_listed_with_its_clock_and_its_state_round_trips() {
     let rig = Rig::new("ext_probe");
     rig.start(vec![wait(STEP_WATCH, PROBE)], FlowExecutorMode::External);
-    std::thread::sleep(SETTLE);
+    rig.settle();
     assert_eq!(rig.polls.load(Ordering::SeqCst), 0);
     let jobs = rig.engine.external_jobs(TICKET).unwrap();
     assert_eq!(jobs.len(), 1);
@@ -540,7 +570,7 @@ fn a_manual_action_is_held_for_the_caller_and_cleared_by_its_result() {
 
     rig.engine.manual(TICKET, request, ACTOR).unwrap();
 
-    std::thread::sleep(SETTLE);
+    rig.settle();
     assert_eq!(rig.runs.load(Ordering::SeqCst), 0);
     let manual: Vec<_> = rig
         .engine
@@ -640,7 +670,7 @@ fn a_probe_wait_record_survives_a_restart() {
 
     rig.restart();
     rig.engine.executor().reconcile_all();
-    std::thread::sleep(SETTLE);
+    rig.settle();
 
     assert_eq!(rig.polls.load(Ordering::SeqCst), 0);
     let jobs = rig.engine.external_jobs(TICKET).unwrap();
@@ -660,7 +690,7 @@ fn a_manual_entry_survives_a_restart() {
 
     rig.restart();
     rig.engine.executor().reconcile_all();
-    std::thread::sleep(SETTLE);
+    rig.settle();
 
     assert_eq!(rig.runs.load(Ordering::SeqCst), 0);
     let manual = manual_jobs(&rig);
@@ -681,7 +711,7 @@ fn agent_jobs_of(rig: &Rig) -> Vec<crate::models::ExternalJob> {
 fn the_agent_jobs_of_the_flow_runs_are_listed_beside_the_actions() {
     let rig = Rig::new("ext_agent_listed");
     rig.start_agents(vec![action(STEP_WORK, COUNT_ACTION)]);
-    std::thread::sleep(SETTLE);
+    rig.settle();
 
     let jobs = rig.engine.external_jobs(TICKET).unwrap();
 
@@ -710,7 +740,7 @@ fn an_action_job_has_no_agent_object() {
         vec![action(STEP_WORK, COUNT_ACTION)],
         FlowExecutorMode::External,
     );
-    std::thread::sleep(SETTLE);
+    rig.settle();
 
     let wire = serde_json::to_value(&rig.engine.external_jobs(TICKET).unwrap()[0]).unwrap();
 

@@ -3,6 +3,7 @@
 
 use super::autonomy::{auto_answers, blocked_journal, needs_auto_answer, retry_note};
 use super::dispatch::Dispatcher;
+use super::plan_slots::PlanSlots;
 use super::reply::{HAS_BLOCKING_KEY, REPLY_FILE, UNEVALUATED_KEY};
 use super::scope_guard;
 use super::state::{RunControl, RunStore};
@@ -13,15 +14,19 @@ use super::{
 use crate::models::constants::general_settings::DEFAULT_MAX_PARALLEL;
 use crate::models::constants::plan_task_prompt::SERIALIZED_HEADING;
 use crate::models::enums::apply_verdict::ApplyVerdict;
+use crate::models::enums::gate_state::GateState;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::session_outcome::SessionOutcome;
+use crate::models::enums::task_tree::TaskTree;
 use crate::models::enums::RunMachineEvent;
+use crate::models::isolation_setup::IsolationSetup;
+use crate::models::loop_context::LoopContext;
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use crate::models::native_run_event::NativeRunEvent;
-use crate::models::plan_slots::PlanSlots;
 use crate::models::session_job::SessionJob;
 use crate::models::session_run::SessionRun;
+use crate::models::task_context::TaskContext;
 use crate::models::task_outcome::TaskOutcome;
 use crate::models::task_worktree::TaskWorktree;
 use crate::models::task_write_baseline::TaskWriteBaseline;
@@ -86,8 +91,8 @@ pub fn auto_approves(auto: &[String], stage: &str) -> bool {
 }
 
 /// True when the run must stop and wait for a human before `stage`.
-pub fn gate_blocks(gated: bool, approved: bool, stage: &str, auto: &[String]) -> bool {
-    gated && !approved && !auto_approves(auto, stage)
+pub fn gate_blocks(state: GateState, stage: &str, auto: &[String]) -> bool {
+    state == GateState::Pending && !auto_approves(auto, stage)
 }
 
 /// The reply of a finished session when it still waits for a human.
@@ -429,9 +434,9 @@ fn peer_files(
     scheduled: &ScheduledTask,
     schedule: &Schedule,
     slots: &PlanSlots,
-    isolated: bool,
+    tree: TaskTree,
 ) -> Vec<String> {
-    if isolated {
+    if matches!(tree, TaskTree::Isolated(_)) {
         return Vec::new();
     }
     let peers = slots.overlapping_peers(&scheduled.task.id);
@@ -445,19 +450,18 @@ fn peer_files(
 
 /// Checks what the task wrote in `workspace` against its files, restoring stray writes on a
 /// violation.
-#[allow(clippy::too_many_arguments)]
 fn verify_task_scope(
     runner: &dyn ProcessRunner,
-    workspace: &Path,
-    scheduled: &ScheduledTask,
     schedule: &Schedule,
     slots: &PlanSlots,
+    scheduled: &ScheduledTask,
+    tree: TaskTree,
     baseline: &TaskWriteBaseline,
-    isolated: bool,
     outcome: &mut TaskOutcome,
 ) -> anyhow::Result<()> {
+    let (TaskTree::Shared(workspace) | TaskTree::Isolated(workspace)) = tree;
     let mut written = scope_guard::changed_since(workspace, baseline, runner)?;
-    let peer_files = peer_files(scheduled, schedule, slots, isolated);
+    let peer_files = peer_files(scheduled, schedule, slots, tree);
     let verdict = scope_guard::verify_task_writes(
         &written,
         &scheduled.task.files,
@@ -478,7 +482,7 @@ fn verify_task_scope(
     written.retain(|path| !verdict.violations.contains(path));
     outcome.written = written;
     // The restore above dropped them from the isolated tree, so they never reach the ticket worktree.
-    if isolated {
+    if matches!(tree, TaskTree::Isolated(_)) {
         warn!(task = %scheduled.task.id, paths = ?verdict.violations, "dropped isolated writes outside the task's files");
         return Ok(());
     }
@@ -518,12 +522,6 @@ fn session_succeeded(run: &SessionRun) -> bool {
         SessionOutcome::Completed(envelope)
             if !pauses_run(envelope.status.kind())
     )
-}
-
-/// What a plan stage needs to run its tasks in isolated worktrees.
-struct IsolationSetup<'a> {
-    root: &'a Path,
-    ticket_lock: &'a Mutex<()>,
 }
 
 fn merge_section(hint: Option<&str>, digest: &[String], shared_files: &[String]) -> String {
@@ -759,16 +757,16 @@ impl RunExec {
                     max,
                     continue_when_exhausted,
                     body,
-                } => self.exec_loop(
+                } => self.exec_loop(&LoopContext {
                     container,
-                    condition.is_some(),
-                    source_stage.as_deref(),
-                    signal.as_deref(),
-                    body_producer.as_deref(),
-                    *max,
-                    *continue_when_exhausted,
+                    has_condition: condition.is_some(),
+                    source_stage: source_stage.as_deref(),
+                    signal: signal.as_deref(),
+                    body_producer: body_producer.as_deref(),
+                    max: *max,
+                    continue_when_exhausted: *continue_when_exhausted,
                     body,
-                )?,
+                })?,
                 Step::Fanout {
                     stage,
                     items,
@@ -844,15 +842,19 @@ impl RunExec {
         let Some(gate) = &spec.gate else {
             return Ok(None);
         };
-        let approved = gate.approved || self.store.is_gate_approved(&spec.name);
+        let state = if gate.approved || self.store.is_gate_approved(&spec.name) {
+            GateState::Approved
+        } else {
+            GateState::Pending
+        };
         let view = self.store.view();
         let auto = if view.autonomous {
             vec![WILDCARD_GATE.to_string()]
         } else {
             view.request.auto_approve_gates
         };
-        if !gate_blocks(true, approved, &spec.name, &auto) {
-            if !approved {
+        if !gate_blocks(state, &spec.name, &auto) {
+            if state == GateState::Pending {
                 self.store.approve_gate(&spec.name)?;
             }
             return Ok(None);
@@ -1076,18 +1078,16 @@ impl RunExec {
         Ok(outcome)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn exec_loop(
-        &self,
-        container: &str,
-        has_condition: bool,
-        source_stage: Option<&str>,
-        signal: Option<&str>,
-        body_producer: Option<&str>,
-        max: u32,
-        continue_when_exhausted: bool,
-        body: &[Step],
-    ) -> anyhow::Result<RunStatus> {
+    fn exec_loop(&self, context: &LoopContext) -> anyhow::Result<RunStatus> {
+        let &LoopContext {
+            container,
+            source_stage,
+            body_producer,
+            max,
+            continue_when_exhausted,
+            body,
+            ..
+        } = context;
         if self.store.row_status(container) == Some(NativeStageStatus::Done) {
             return Ok(RunStatus::Running);
         }
@@ -1102,7 +1102,7 @@ impl RunExec {
         }
         loop {
             if !resuming {
-                let holds = self.loop_condition(container, has_condition, source_stage, signal);
+                let holds = self.loop_condition(context);
                 if !loop_continues(holds, iteration, max) {
                     break;
                 }
@@ -1124,8 +1124,7 @@ impl RunExec {
                     .refresh_source_signals(container, producer, source)?;
             }
         }
-        if refresh.is_some() && self.loop_condition(container, has_condition, source_stage, signal)
-        {
+        if refresh.is_some() && self.loop_condition(context) {
             let reason = format!(
                 "`{container}` did not converge after {iteration} iteration(s); blocking findings remain"
             );
@@ -1138,21 +1137,15 @@ impl RunExec {
         Ok(RunStatus::Running)
     }
 
-    fn loop_condition(
-        &self,
-        container: &str,
-        has_condition: bool,
-        source_stage: Option<&str>,
-        signal: Option<&str>,
-    ) -> bool {
-        if let (Some(source), Some(property)) = (source_stage, signal) {
+    fn loop_condition(&self, context: &LoopContext) -> bool {
+        if let (Some(source), Some(property)) = (context.source_stage, context.signal) {
             let signals = self.store.signals(source);
             return signal_is_set(signals.as_ref().and_then(|found| found.get(property)));
         }
-        if !has_condition {
+        if !context.has_condition {
             return true;
         }
-        pipeline::find_stage(&self.pipe, container)
+        pipeline::find_stage(&self.pipe, context.container)
             .map(|stage| expr::eval_loop_when(stage, &self.store.state(), &self.pipe))
             .unwrap_or(false)
     }
@@ -1463,18 +1456,15 @@ impl RunExec {
         });
         let slots = PlanSlots::new(schedule.effective_parallel(), settled);
         let cancelled = || self.control.is_cancelled();
-        let worker = |scheduled: &ScheduledTask| {
-            self.run_task(
-                spec,
-                scheduled,
-                &schedule,
-                &stage_dir,
-                &base,
-                alone,
-                &slots,
-                isolation.as_ref(),
-            )
+        let context = TaskContext {
+            spec,
+            schedule: &schedule,
+            stage_dir: &stage_dir,
+            base: &base,
+            alone,
+            isolation,
         };
+        let worker = |scheduled: &ScheduledTask| self.run_task(&context, &slots, scheduled);
         let (mut outcomes, error) = drive_tasks(
             &slots,
             &schedule.tasks,
@@ -1570,18 +1560,20 @@ impl RunExec {
 
     /// Runs one plan task. Its writes are checked (and applied back when isolated) before its row
     /// is settled: a crash never leaves a done row with unverified writes or lost changes.
-    #[allow(clippy::too_many_arguments)]
     fn run_task(
         &self,
-        spec: &StageSpec,
-        scheduled: &ScheduledTask,
-        schedule: &Schedule,
-        stage_dir: &Path,
-        base: &str,
-        alone: bool,
+        context: &TaskContext,
         slots: &PlanSlots,
-        isolation: Option<&IsolationSetup>,
+        scheduled: &ScheduledTask,
     ) -> anyhow::Result<TaskOutcome> {
+        let &TaskContext {
+            spec,
+            schedule,
+            stage_dir,
+            base,
+            alone,
+            ref isolation,
+        } = context;
         let id = scheduled.task.id.as_str();
         let label = task_label(spec, id, alone);
         let reply_dir = if alone {
@@ -1664,18 +1656,21 @@ impl RunExec {
         let mut violation = None;
         if let (Some(baseline), true) = (baseline.as_ref(), session_succeeded(&run)) {
             let mut outcome = outcome_of(RunStatus::Running, tokens);
+            let tree = match isolated {
+                Some(_) => TaskTree::Isolated(task_workspace),
+                None => TaskTree::Shared(task_workspace),
+            };
             verify_task_scope(
                 self.deps.runner.as_ref(),
-                task_workspace,
-                scheduled,
                 schedule,
                 slots,
+                scheduled,
+                tree,
                 baseline,
-                isolated.is_some(),
                 &mut outcome,
             )?;
             if let (true, Some(task), Some(setup)) =
-                (outcome.is_success(), isolated.as_ref(), isolation)
+                (outcome.is_success(), isolated.as_ref(), isolation.as_ref())
             {
                 let _ticket = lock(setup.ticket_lock);
                 apply_task(

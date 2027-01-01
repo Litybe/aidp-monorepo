@@ -1,5 +1,6 @@
 use super::*;
 use aidp_flows::{FlowDef, FlowState};
+use aidp_testkit::write_file::write_file;
 use aidp_testkit::TempWorkspace;
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,11 +16,6 @@ const FLOW_KEY: &str = "GH-1";
 
 fn generated(kind: &str) -> String {
     GENERATED.replace(KIND_PLACEHOLDER, kind)
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 struct Tree {
@@ -75,48 +71,50 @@ fn legacy_tree(name: &str) -> Tree {
     };
     let (vault, state) = (tree.vault(), tree.state());
     drop(aidp_state::StateDb::open_in(&state).unwrap());
-    write(&vault.join("TODO/PixelHood/GH-378.md"), TICKET_NOTE);
-    write(&vault.join("TODO/.state/counter.json"), "{\"last\": 400}");
+    write_file(&vault, "TODO/PixelHood/GH-378.md", TICKET_NOTE);
+    write_file(&vault, "TODO/.state/counter.json", "{\"last\": 400}");
     let pipelines = vault.join("Pipelines");
-    write(&pipelines.join("_Pipelines.md"), &generated("dashboard"));
-    write(&pipelines.join("game/_game.md"), &generated("repo"));
+    write_file(&pipelines, "_Pipelines.md", generated("dashboard"));
+    write_file(&pipelines, "game/_game.md", generated("repo"));
     let ticket = pipelines.join("game/GH-1");
-    write(&ticket.join("_GH-1.md"), &generated("feature"));
-    write(&ticket.join("_flow.md"), FLOW_NOTE_TEXT);
-    write(&ticket.join("research.md"), "# Research by a human\n");
-    write(&ticket.join("_ideas.md"), "# Ideas\n");
+    write_file(&ticket, "_GH-1.md", generated("feature"));
+    write_file(&ticket, "_flow.md", FLOW_NOTE_TEXT);
+    write_file(&ticket, "research.md", "# Research by a human\n");
+    write_file(&ticket, "_ideas.md", "# Ideas\n");
     let flow_state = FlowState::new(FLOW_KEY, FlowDef::default());
-    write(
-        &ticket.join("flow/state.json"),
-        &serde_json::to_string(&flow_state).unwrap(),
+    write_file(
+        &ticket,
+        "flow/state.json",
+        serde_json::to_string(&flow_state).unwrap(),
     );
-    write(&ticket.join("flow/runtime.json"), "{}");
-    write(&ticket.join("flow/journal.jsonl"), "");
-    write(&ticket.join("flow/reports/1.md"), "# Report\n");
-    write(&ticket.join("flow/inputs/answer.txt"), "yes");
+    write_file(&ticket, "flow/runtime.json", "{}");
+    write_file(&ticket, "flow/journal.jsonl", "");
+    write_file(&ticket, "flow/reports/1.md", "# Report\n");
+    write_file(&ticket, "flow/inputs/answer.txt", "yes");
     let run = ticket.join("run-1");
-    write(&run.join("run-state.json"), RUN_STATE);
-    write(&run.join("native-run.json"), "{\"status\":\"done\"}");
-    write(&run.join("_run-1.md"), &generated("run"));
-    write(&run.join("workflow.js"), "// script");
-    write(&run.join("dev/report.md"), "# Dev report\n");
-    write(&run.join("dev/state.json"), STAGE_STATE);
-    write(&run.join("dev/_dev.md"), &generated("stage"));
+    write_file(&run, "run-state.json", RUN_STATE);
+    write_file(&run, "native-run.json", "{\"status\":\"done\"}");
+    write_file(&run, "_run-1.md", generated("run"));
+    write_file(&run, "workflow.js", "// script");
+    write_file(&run, "dev/report.md", "# Dev report\n");
+    write_file(&run, "dev/state.json", STAGE_STATE);
+    write_file(&run, "dev/_dev.md", generated("stage"));
     let edited = format!("{}\nHand written addition.\n", generated("stage"));
-    write(&run.join("review/_review.md"), &edited);
-    write(
-        &vault.join("Knowledge/game/Features/_Features.md"),
-        &generated("knowledge-features"),
+    write_file(&run, "review/_review.md", &edited);
+    write_file(
+        &vault,
+        "Knowledge/game/Features/_Features.md",
+        generated("knowledge-features"),
     );
-    write(&vault.join("Knowledge/game/Login.md"), "# Login\n");
-    write(&state.join("sessions/s1.json"), SESSION);
-    write(&state.join("sessions/s1.events.jsonl"), "{}\n");
-    write(&state.join("flows/index.json"), "{}");
-    write(&state.join("native-runs/index.json"), "{}");
-    write(&state.join("memory/vault-index.sqlite"), "sqlite");
-    write(&state.join("memory/vault-index.sqlite-wal"), "wal");
-    write(&state.join("dispatcher.json"), "{\"paused\": true}");
-    write(&state.join("config.yaml"), "slots: 1\n");
+    write_file(&vault, "Knowledge/game/Login.md", "# Login\n");
+    write_file(&state, "sessions/s1.json", SESSION);
+    write_file(&state, "sessions/s1.events.jsonl", "{}\n");
+    write_file(&state, "flows/index.json", "{}");
+    write_file(&state, "native-runs/index.json", "{}");
+    write_file(&state, "memory/vault-index.sqlite", "sqlite");
+    write_file(&state, "memory/vault-index.sqlite-wal", "wal");
+    write_file(&state, "dispatcher.json", "{\"paused\": true}");
+    write_file(&state, "config.yaml", "slots: 1\n");
     tree
 }
 
@@ -201,8 +199,8 @@ fn a_run_state_deeper_than_the_importer_depth_is_kept_with_the_true_reason() {
     let evidence = tree
         .vault()
         .join("Pipelines/game/GH-1/doctor/probe/evidence");
-    write(&evidence.join("native-run.json"), "{\"status\":\"done\"}");
-    write(&evidence.join("run-state.json"), RUN_STATE);
+    write_file(&evidence, "native-run.json", "{\"status\":\"done\"}");
+    write_file(&evidence, "run-state.json", RUN_STATE);
 
     let report = run(&tree.options(false)).unwrap();
 
@@ -226,7 +224,7 @@ fn a_run_state_deeper_than_the_importer_depth_is_kept_with_the_true_reason() {
 fn a_native_run_without_any_run_state_keeps_its_own_reason() {
     let tree = legacy_tree("archive-lonely-native");
     let lonely = tree.vault().join("Pipelines/game/GH-1/lonely");
-    write(&lonely.join("native-run.json"), "{\"status\":\"done\"}");
+    write_file(&lonely, "native-run.json", "{\"status\":\"done\"}");
 
     let report = run(&tree.options(false)).unwrap();
 
@@ -321,10 +319,11 @@ fn the_importers_run_before_anything_moves() {
 #[test]
 fn a_category_with_an_import_failure_is_refused_until_forced() {
     let tree = legacy_tree("archive-failure");
-    let broken = tree
-        .vault()
-        .join("Pipelines/game/GH-2/run-2/run-state.json");
-    write(&broken, "{ not json");
+    let broken = write_file(
+        &tree.vault(),
+        "Pipelines/game/GH-2/run-2/run-state.json",
+        "{ not json",
+    );
     let refused = run(&tree.options(true)).unwrap();
     assert!(refused
         .blocked
@@ -355,8 +354,11 @@ fn a_category_with_an_import_failure_is_refused_until_forced() {
 #[test]
 fn a_flow_state_document_in_a_stage_folder_named_flow_is_not_moved() {
     let tree = legacy_tree("archive-flow-stage");
-    let document = tree.vault().join("Pipelines/game/GH-3/flow/state.json");
-    write(&document, STAGE_STATE);
+    let document = write_file(
+        &tree.vault(),
+        "Pipelines/game/GH-3/flow/state.json",
+        STAGE_STATE,
+    );
     let mut forced = tree.options(true);
     forced.force = true;
     let report = run(&forced).unwrap();
@@ -377,7 +379,7 @@ fn a_running_daemon_blocks_the_apply_but_not_the_dry_run() {
     assert!(tree.vault().join("TODO").exists());
     assert!(run(&tree.options(false)).is_ok());
     drop(daemon);
-    write(&tree.state().join("daemon.lock"), "stale, no holder");
+    write_file(&tree.state(), "daemon.lock", "stale, no holder");
     assert!(run(&tree.options(true)).is_ok());
 }
 
@@ -410,8 +412,7 @@ fn ticket_count(tree: &Tree) -> i64 {
 fn a_note_created_after_the_import_blocks_the_archive_until_it_is_imported() {
     let tree = legacy_tree("archive-new-note");
     assert!(run(&tree.options(false)).unwrap().blocked.is_empty());
-    let late = tree.vault().join("TODO/PixelHood/GH-389.md");
-    write(&late, NEW_NOTE);
+    write_file(&tree.vault(), "TODO/PixelHood/GH-389.md", NEW_NOTE);
 
     let planned = run(&tree.options(false)).unwrap();
     assert!(planned
@@ -438,8 +439,9 @@ fn a_note_created_after_the_import_blocks_the_archive_until_it_is_imported() {
 #[test]
 fn unparsed_journal_lines_block_the_tickets_unless_forced() {
     let tree = legacy_tree("archive-bad-events");
-    write(
-        &tree.vault().join("TODO/.state/ticket-events.jsonl"),
+    write_file(
+        &tree.vault(),
+        "TODO/.state/ticket-events.jsonl",
         "not json\n",
     );
     let refused = run(&tree.options(true)).unwrap();
@@ -458,8 +460,9 @@ fn unparsed_journal_lines_block_the_tickets_unless_forced() {
 #[test]
 fn a_note_with_no_parseable_frontmatter_blocks_the_tickets_unless_forced() {
     let tree = legacy_tree("archive-no-frontmatter");
-    write(
-        &tree.vault().join("TODO/PixelHood/GH-400.md"),
+    write_file(
+        &tree.vault(),
+        "TODO/PixelHood/GH-400.md",
         "just text, no frontmatter\n",
     );
     let refused = run(&tree.options(true)).unwrap();
@@ -477,7 +480,7 @@ fn a_note_with_no_parseable_frontmatter_blocks_the_tickets_unless_forced() {
 #[test]
 fn attachments_under_the_ticket_folder_are_listed_and_moved_with_it() {
     let tree = legacy_tree("archive-attachments");
-    write(&tree.vault().join("TODO/PixelHood/GH-378/shot.png"), "png");
+    write_file(&tree.vault(), "TODO/PixelHood/GH-378/shot.png", "png");
     let report = run(&tree.options(true)).unwrap();
     assert!(report
         .listed
@@ -494,8 +497,9 @@ fn attachments_under_the_ticket_folder_are_listed_and_moved_with_it() {
 fn the_dispatcher_state_of_the_vault_is_imported_when_the_state_dir_has_none() {
     let tree = legacy_tree("archive-vault-dispatcher");
     fs::remove_file(tree.state().join("dispatcher.json")).unwrap();
-    write(
-        &tree.vault().join("TODO/.state/dispatcher.json"),
+    write_file(
+        &tree.vault(),
+        "TODO/.state/dispatcher.json",
         "{\"paused\": true, \"mode\": \"paused\"}",
     );
     run(&tree.options(true)).unwrap();
@@ -518,9 +522,10 @@ fn write_manifest_of(plan: &LegacyArchiveReport, folder: &Path, complete: bool) 
     manifest.complete = complete;
     manifest.archive_dir = Some(folder.to_path_buf());
     fs::create_dir_all(folder).unwrap();
-    write(
-        &folder.join(MANIFEST_FILE),
-        &serde_json::to_string_pretty(&manifest).unwrap(),
+    write_file(
+        folder,
+        MANIFEST_FILE,
+        serde_json::to_string_pretty(&manifest).unwrap(),
     );
 }
 

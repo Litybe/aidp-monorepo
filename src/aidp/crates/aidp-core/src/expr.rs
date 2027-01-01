@@ -2,8 +2,8 @@
 //! Grammar: literals, refs, `==`/`!=`/`in`, `| default(..)`, `| length`, `and`/`or`/`not`.
 
 use crate::models::enums::expression_kind::ExpressionKind;
+use crate::models::run_state::RunState;
 use crate::pipeline::{self, Pipeline, Placement, Stage};
-use crate::run::RunState;
 use aidp_util::truth::is_truthy;
 use serde_json::Value as Json;
 
@@ -280,7 +280,7 @@ pub fn resolve_ref(parts: &[&str], ctx: &EvalCtx) -> Json {
     match parts {
         ["run_id"] => Json::String(ctx.state.run_id.clone()),
 
-        ["feature"] => crate::run::feature_key(&ctx.state.inputs)
+        ["feature"] => crate::feature_key::feature_key(&ctx.state.inputs)
             .map(Json::String)
             .unwrap_or(Json::Null),
 

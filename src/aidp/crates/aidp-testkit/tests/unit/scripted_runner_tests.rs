@@ -74,7 +74,10 @@ fn spawn_is_refused_unless_scripted_and_records_what_the_child_is_given() {
         .unwrap();
     assert_eq!((stdout.as_str(), child.wait().unwrap()), ("out", 2));
     assert_eq!(runner.written(), "prompt");
-    assert_eq!(runner.specs().len(), 1);
+    runner.output(&ProcessSpec::new("git")).unwrap();
+    assert_eq!(runner.specs().len(), 2);
+    assert_eq!(runner.spawns().len(), 1);
+    assert_eq!(runner.spawns()[0].program, "claude");
 }
 
 #[test]

@@ -15,9 +15,9 @@
 //! template, the flow and the track.
 
 use crate::config::Routing;
+use crate::models::rule_criteria::RuleCriteria;
 use crate::models::track::Track;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -44,58 +44,6 @@ pub struct RouteFacts {
     pub epic: Option<String>,
     /// Issue body, searched by the `keywords` criterion with the summary.
     pub body: String,
-}
-
-/// The criteria of one rule's `match:`. Every field is optional; a criterion
-/// that is `None` is not checked (vacuously true). All present criteria are
-/// ANDed together by [`route`]. `summary_regex` is kept as a plain `String`
-/// (not a compiled `Regex`) so `Rule`/`Routing` can keep deriving
-/// `PartialEq`/`Serialize`/`Deserialize`; it is compiled on demand by
-/// [`route`] and at validation time by [`compile_rules`].
-///
-/// `label` and every entry of `labels` compare case-insensitively and accept
-/// a trailing `*` as a prefix glob (`pixel:*`); `labels` holds when any entry
-/// matches. `keywords` holds when any keyword appears as a whole word,
-/// case-insensitively, in the summary or the body.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RuleCriteria {
-    pub component: Option<String>,
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub labels: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<String>,
-    pub epic: Option<String>,
-    pub key_prefix: Option<String>,
-    pub summary_regex: Option<String>,
-    pub issuetype: Option<String>,
-}
-
-impl RuleCriteria {
-    /// True when no criterion is set at all — such a `match: {}` must never
-    /// win a route (see [`route`]).
-    fn is_empty(&self) -> bool {
-        self.component.is_none()
-            && self.label.is_none()
-            && self.labels.is_empty()
-            && self.keywords.is_empty()
-            && self.epic.is_none()
-            && self.key_prefix.is_none()
-            && self.summary_regex.is_none()
-            && self.issuetype.is_none()
-    }
-}
-
-/// One entry of `routing.yaml`'s `rules:` list. The YAML key is `match`, a
-/// Rust keyword, hence the raw identifier `r#match`. `route:` is accepted as
-/// a synonym of `service:`, the clearer word for a GitHub mirror.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Rule {
-    #[serde(default)]
-    pub r#match: RuleCriteria,
-    #[serde(alias = "route")]
-    pub service: String,
 }
 
 /// The outcome of a successful [`route`]: the matched rule's `service`, plus
@@ -247,45 +195,6 @@ pub fn summary_regex_error(pattern: &str) -> Option<String> {
     regex::Regex::new(pattern)
         .err()
         .map(|error| error.to_string())
-}
-
-/// Tolerantly compile the raw `rules:` YAML value into a list of [`Rule`]s.
-/// Never fails: an absent or non-sequence `rules:` yields an empty list (with
-/// a warning for the latter); each sequence entry is validated on its own —
-/// a malformed entry, an unknown criterion key, or an uncompilable
-/// `summary_regex` drops *that entry only*, with a warning naming its index
-/// and the reason. This is what keeps a bad `rules:` section from ever
-/// costing the file its `repos:` table (see [`crate::config::load_routing`]).
-pub(crate) fn compile_rules(raw: Option<&serde_yaml::Value>) -> Vec<Rule> {
-    let Some(value) = raw else {
-        return Vec::new();
-    };
-    let Some(seq) = value.as_sequence() else {
-        tracing::warn!("'rules' is not a list; ignoring it (routing.repos is kept)");
-        return Vec::new();
-    };
-
-    let mut rules = Vec::with_capacity(seq.len());
-    for (idx, entry) in seq.iter().enumerate() {
-        match serde_yaml::from_value::<Rule>(entry.clone()) {
-            Ok(rule) => {
-                if let Some(pattern) = &rule.r#match.summary_regex {
-                    if let Err(e) = regex::Regex::new(pattern) {
-                        tracing::warn!(
-                            "rules[{idx}]: invalid summary_regex \
-                             '{pattern}': {e}; dropping this rule"
-                        );
-                        continue;
-                    }
-                }
-                rules.push(rule);
-            }
-            Err(e) => {
-                tracing::warn!("rules[{idx}]: malformed rule: {e}; dropping it");
-            }
-        }
-    }
-    rules
 }
 
 #[cfg(test)]

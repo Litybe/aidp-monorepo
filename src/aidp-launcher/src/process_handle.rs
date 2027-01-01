@@ -3,6 +3,8 @@
 //! Windows builds use Win32 (`windows-sys`); other platforms use a pid based
 //! fallback so the crate still builds and its tests run on Linux.
 
+use crate::proc_util::norm;
+use crate::sync::lock;
 use std::time::Duration;
 
 /// Result of waiting on a process handle.
@@ -129,7 +131,7 @@ pub fn check_identity(
         }
         (Some(_), None, _, _) => Identity::Unknown,
         (None, _, Some(a), Some(b)) => {
-            if crate::pidfile::norm(a) == crate::pidfile::norm(b) {
+            if norm(a) == norm(b) {
                 Identity::Same
             } else {
                 Identity::Different
@@ -294,7 +296,7 @@ impl ProcHandle {
         if self.can_terminate {
             return Self::kill_tree(&self.inner, self.pid);
         }
-        let mut k = crate::services::lock(&self.killer);
+        let mut k = lock(&self.killer);
         if k.is_none() {
             let h = match sys::open_terminate(self.pid) {
                 Ok(h) => h,
@@ -354,16 +356,6 @@ impl ProcHandle {
                 || sys::wait(h, pid, Some(Duration::ZERO)) == WaitResult::Exited,
             ),
         }
-    }
-}
-
-impl crate::graceful::Stoppable for ProcHandle {
-    fn wait_exit(&self, timeout: Duration) -> bool {
-        self.wait_timeout(Some(timeout))
-    }
-
-    fn terminate(&self) -> TerminateResult {
-        self.terminate_group()
     }
 }
 

@@ -1088,9 +1088,8 @@ fn human_decisions_have_stable_wire_strings_and_positive_set() {
 }
 
 #[test]
-fn flow_label_and_manual_prefix_keep_their_values() {
+fn flow_label_keeps_its_value() {
     assert_eq!(FLOW_LABEL, "flow");
-    assert_eq!(MANUAL_PREFIX, "manual-");
 }
 
 /// The ids of the run-action and start-pipeline effects, in emission order.
@@ -1324,6 +1323,25 @@ fn manual_completions_remain_valid_in_terminal_flows() {
         let pushed = send(&definition, completed, finish(MANUAL_PUBLISH_LABEL, 0));
         assert_eq!(pushed.0.status, status);
     }
+}
+
+/// The effect id is written out as a stored flow file holds it, never built from the code.
+#[test]
+fn a_stored_manual_effect_id_is_still_recognised_once_the_flow_is_closed() {
+    let definition = def_with(Vec::new());
+    let mut stored = start(&definition);
+    stored.0.status = FlowStatus::Done;
+    let finished = advance(
+        &definition,
+        stored.0,
+        Event::ActionFinished {
+            effect_id: "manual-0:0:run_action".to_string(),
+            outcome: ActionOutcome::Ok(BTreeMap::new()),
+            at: LATER.to_string(),
+        },
+    )
+    .expect("a manual effect outlives its flow");
+    assert!(finished.1.iter().any(|effect| matches!(&effect.kind, EffectKind::Journal {line, ..} if line == "manual effect manual-0:0:run_action finished")));
 }
 
 /// A manual action failure retains the refusal reason in the journal.

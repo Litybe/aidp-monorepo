@@ -2,17 +2,16 @@ use aidp_core::context_provider::ContextProvider;
 use aidp_core::models::enums::KnowledgeRoute;
 use aidp_core::models::stage_context_request::StageContextRequest;
 use aidp_memory::{
-    Embedder, IndexOptions, IndexRoot, Indexer, KnowledgeContextProvider, MemoryStore, ProjectRef,
-    Result, Source,
+    IndexOptions, IndexRoot, Indexer, KnowledgeContextProvider, MemoryStore, ProjectRef, Source,
 };
+use aidp_testkit::copy_tree::copy_tree;
+use aidp_testkit::fake_embedder::FakeEmbedder;
 use std::path::{Path, PathBuf};
 
 const PROJECT: &str = "mini";
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/knowledge");
 const UNITY_AGENT: &str = "unity-issue-implementer";
 const PIXEL_AGENT: &str = "pixel-artist";
-const MODEL: &str = "fake-model";
-const FAKE_DIM: usize = 4;
 const BUDGET: usize = 1500;
 const COYOTE_NOTE: &str = "coyote-time.md";
 const OUTLINE_NOTE: &str = "outline.md";
@@ -25,38 +24,10 @@ struct RegisteredProject {
     path: String,
 }
 
-struct ConstantEmbedder;
-
-impl Embedder for ConstantEmbedder {
-    fn model_id(&self) -> &str {
-        MODEL
-    }
-
-    fn dim(&self) -> usize {
-        FAKE_DIM
-    }
-
-    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        Ok(texts.iter().map(|_| vec![1.0; FAKE_DIM]).collect())
-    }
-}
-
 struct Setup {
     gateway: tempfile::TempDir,
     vault: tempfile::TempDir,
     workspace: tempfile::TempDir,
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 fn setup() -> Setup {
@@ -155,7 +126,7 @@ fn an_embedder_switches_to_the_hybrid_retriever_and_still_answers() {
     let setup = setup();
     let hybrid = KnowledgeContextProvider::new(setup.gateway.path())
         .with_vault(Some(setup.vault.path().to_path_buf()))
-        .with_embedder_loader(|_| Some(Box::new(ConstantEmbedder)));
+        .with_embedder_loader(|_| Some(Box::new(FakeEmbedder { dim: 4 })));
     let block = hybrid
         .stage_context(&request(&setup, UNITY_AGENT, "coyote saut plateforme"))
         .expect("a block");

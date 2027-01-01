@@ -24,12 +24,6 @@ use common::*;
 use serde_json::json;
 use std::fs;
 
-/// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
-fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
-    fake.run(dir, args)
-        .unwrap_or_else(|err| panic!("fake git {:?} failed in {:?}: {err}", args, dir));
-}
-
 /// Initializes `ws` as a fake git repo with one seed commit.
 fn git_init_with_seed_commit(ws: &aidp_testkit::TempWorkspace) -> aidp_testkit::FakeGit {
     let fake = aidp_testkit::FakeGit::new();

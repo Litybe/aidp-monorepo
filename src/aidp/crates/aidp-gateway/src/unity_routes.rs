@@ -1,12 +1,13 @@
 //! `GET /api/unity/status` and `POST /api/unity/lock/release`.
 
+use crate::app_state::App;
 use crate::flows::FlowEngine;
-use crate::http::App;
 use crate::models::constants::routes::UNITY_SEGMENT;
 use crate::models::constants::unity_routes::*;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
 use crate::projects::Project;
+use crate::request_project::resolve_project;
 use crate::unity_lock::resource_key;
 use crate::unity_status::{status, CachedProcesses, SystemProcesses, PROCESS_CACHE_TTL};
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
@@ -17,7 +18,6 @@ use aidp_gateway_base::models::constants::http_status::STATUS_ACCEPTED;
 use aidp_gateway_base::models::constants::http_status::STATUS_BAD_REQUEST;
 use aidp_gateway_base::models::constants::http_status::STATUS_CONFLICT;
 use aidp_gateway_base::models::constants::http_status::STATUS_INTERNAL;
-use aidp_gateway_base::models::constants::http_status::STATUS_NOT_FOUND;
 use aidp_gateway_base::models::constants::http_status::STATUS_OK;
 use aidp_gateway_base::models::constants::http_status::STATUS_UNAVAILABLE;
 use aidp_unity::models::constants::batch::FILTER_SEPARATOR;
@@ -38,35 +38,6 @@ fn processes() -> &'static CachedProcesses {
 /// Lists the processes once, so the first status answer finds them.
 pub(crate) fn warm_processes() {
     processes().list();
-}
-
-/// The project asked for (id or name), else the only registered one; several registered and none asked is a 400.
-/// Shared with `memory_routes`.
-pub(crate) fn resolve_project(app: &App, requested: Option<&str>) -> Result<Project, (u16, Value)> {
-    let mut all = app.projects.list();
-    let names = || {
-        let names: Vec<&str> = all.iter().map(|project| project.name.as_str()).collect();
-        names.join(", ")
-    };
-    if let Some(name) = requested {
-        return app.projects.get(name).ok_or_else(|| {
-            ApiError::refused(
-                STATUS_NOT_FOUND,
-                format!("unknown project `{name}`; registered: {}", names()),
-            )
-        });
-    }
-    match all.len() {
-        1 => Ok(all.remove(0)),
-        0 => Err(ApiError::refused(STATUS_NOT_FOUND, "no project registered")),
-        _ => Err(ApiError::refused(
-            STATUS_BAD_REQUEST,
-            format!(
-                "several projects registered: pass `project` (one of: {})",
-                names()
-            ),
-        )),
-    }
 }
 
 fn get_status(app: &App, requested: Option<&str>) -> (u16, Value) {

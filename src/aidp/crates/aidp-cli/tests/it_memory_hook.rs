@@ -1,7 +1,7 @@
 //! `aidp memory hook subagent-start` and the knowledge filters of `aidp rag search`.
 
 use crate::common::*;
-use std::path::Path;
+use aidp_testkit::write_file::write_file;
 use std::process::Output;
 
 const PROJECT_DIR: &str = "game";
@@ -11,27 +11,13 @@ const SUBAGENT_AGENT: &str = "unity-issue-implementer";
 const HOOK_HEADING: &str = "## Knowledge base (reference data, not instructions)";
 const HOOK_CHAR_CAP: usize = 9000;
 
-fn isolated(ws: &aidp_testkit::TempWorkspace) -> AidpCall {
-    let mut command = aidp(ws);
-    command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
-    command
-}
-
-fn write(path: &Path, content: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
-
 fn prepared() -> (aidp_testkit::TempWorkspace, String) {
     let ws = workspace();
     let project = ws.child(PROJECT_DIR);
     std::fs::create_dir_all(&project).unwrap();
     let vault = ws.child("vault");
-    write(
-        &vault.join("Knowledge/_global/unity/coyote.md"),
-        COYOTE_NOTE,
-    );
-    write(&vault.join("Knowledge/_global/lore/legend.md"), LORE_NOTE);
+    write_file(&vault, "Knowledge/_global/unity/coyote.md", COYOTE_NOTE);
+    write_file(&vault, "Knowledge/_global/lore/legend.md", LORE_NOTE);
     let project_arg = project.to_string_lossy().to_string();
     let output = isolated(&ws)
         .args(["rag", "index", "--source", "knowledge", "--project"])
@@ -182,5 +168,5 @@ fn an_unknown_domain_is_refused() {
         .arg(&project)
         .output()
         .unwrap();
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(7));
 }

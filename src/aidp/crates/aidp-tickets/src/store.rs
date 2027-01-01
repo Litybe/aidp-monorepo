@@ -4,7 +4,7 @@
 //! `TODO/` tree.
 
 use crate::config::{self, Config, Routing};
-use crate::ledger::{self, Event};
+use crate::ledger;
 use crate::model::{Actor, Source, Status, Ticket};
 use crate::models::constants::cli::UNROUTED_SERVICE;
 use crate::models::constants::sql::{
@@ -13,32 +13,25 @@ use crate::models::constants::sql::{
 };
 use crate::models::constants::state_keys::{LEGACY_ARCHIVE_DIR, META_COUNTER};
 use crate::models::enums::{StateLabel, TicketError};
+use crate::models::event::Event;
+use crate::models::list_filter::ListFilter;
 use crate::models::local_ticket::LocalTicket;
-use crate::models::ticket_child::TicketChild;
-use crate::state_access;
+use crate::state_access::{self, read_failed};
 use crate::{note, safe_name, ticket_rows};
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::StateDb;
-use aidp_util::names::{CONFIG_YAML_FILE, KNOWLEDGE_DIR, PIPELINES_DIR, ROUTING_FILE, STATE_DIR};
-use aidp_util::sync::lock;
+use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::Arc;
 
 /// Keys looked up per statement by [`TicketStore::statuses_of`].
 const STATUS_CHUNK: usize = 400;
 
 /// Service names that can never be a real service, whatever `--allow-unknown-service` says.
 const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_SERVICE, LEGACY_ARCHIVE_DIR, STATE_DIR];
-
-/// Names the read that failed, keeping its cause.
-pub(crate) fn read_failed(what: impl Into<String>) -> impl FnOnce(anyhow::Error) -> TicketError {
-    let what = what.into();
-    |source| TicketError::Read { what, source }
-}
 
 /// `read`, else the empty value and one warning, for a caller that carries on without it.
 pub fn or_warn<T: Default>(read: Result<T, TicketError>) -> T {
@@ -56,19 +49,6 @@ pub struct TicketStore {
     config_dir: Option<PathBuf>,
     config: Config,
     routing: Routing,
-}
-
-/// Filter for [`TicketStore::list`]; every set field is pushed into the SQL query.
-#[derive(Debug, Clone, Default)]
-pub struct ListFilter {
-    /// Empty means "any status".
-    pub status: Vec<Status>,
-    pub service: Option<String>,
-    pub source: Option<Source>,
-    /// Include archived tickets too. Default `false`.
-    pub archived: bool,
-    /// Only tickets written after this instant, in milliseconds.
-    pub updated_since_ms: Option<i64>,
 }
 
 impl TicketStore {
@@ -92,7 +72,7 @@ impl TicketStore {
 
     fn assemble(vault_root: &Path, state: state_access::VaultState) -> TicketStore {
         let (config, routing) = match &state.config_dir {
-            Some(dir) => load_configs(dir),
+            Some(dir) => config::load_configs(dir),
             None => (Config::default(), Routing::default()),
         };
         TicketStore {
@@ -132,15 +112,6 @@ impl TicketStore {
     /// Tickets matching `filter`, in dequeue order ([`crate::order::sort_key`]).
     pub fn list(&self, filter: &ListFilter) -> Result<Vec<Ticket>, TicketError> {
         self.query(filter, false)
-    }
-
-    /// The sub-tasks of `key`, archived ones left out; only the rows naming it are decoded.
-    pub fn children_of(&self, key: &str) -> Result<Vec<TicketChild>, TicketError> {
-        let candidates = self
-            .database
-            .read(|connection| ticket_rows::child_candidates(connection, key))
-            .map_err(read_failed("listing sub-tasks"))?;
-        Ok(crate::links::children_of(key, &candidates))
     }
 
     /// [`Self::list`] without the finished tickets: status `done` or `cancelled`, or the done
@@ -543,49 +514,6 @@ impl TicketStore {
             "unknown service `{service}`: no `Pipelines/{service}` or `Knowledge/{service}` folder in the vault (known services: {listed}); pass --allow-unknown-service to bypass"
         );
     }
-}
-
-/// How many times each config directory was parsed, for the tests proving the cache holds.
-#[cfg(test)]
-pub(crate) static CONFIG_PARSES: std::sync::LazyLock<Mutex<HashMap<PathBuf, usize>>> =
-    std::sync::LazyLock::new(Mutex::default);
-
-pub(crate) type Stamp = Option<(SystemTime, u64)>;
-type ConfigCache = HashMap<PathBuf, ((Stamp, Stamp), Config, Routing)>;
-
-/// Parsed `config.yaml` and `routing.yaml` by directory, with the stamps they were read at.
-static CONFIG_CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
-
-pub(crate) fn stamp_of(path: &Path) -> Stamp {
-    fs::metadata(path)
-        .ok()
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
-}
-
-/// `config.yaml` of `dir`, re-read only when its stamp changed.
-pub(crate) fn cached_config(dir: &Path) -> Config {
-    load_configs(dir).0
-}
-
-fn load_configs(dir: &Path) -> (Config, Routing) {
-    let stamps = (
-        stamp_of(&dir.join(CONFIG_YAML_FILE)),
-        stamp_of(&dir.join(ROUTING_FILE)),
-    );
-    let mut cache = lock(CONFIG_CACHE.get_or_init(Mutex::default));
-    if let Some((known, config, routing)) = cache.get(dir) {
-        if *known == stamps {
-            return (config.clone(), routing.clone());
-        }
-    }
-    #[cfg(test)]
-    {
-        *lock(&CONFIG_PARSES).entry(dir.to_path_buf()).or_default() += 1;
-    }
-    let config = config::load_dir(dir);
-    let routing = config::load_routing_dir(dir);
-    cache.insert(dir.to_path_buf(), (stamps, config.clone(), routing.clone()));
-    (config, routing)
 }
 
 #[cfg(test)]

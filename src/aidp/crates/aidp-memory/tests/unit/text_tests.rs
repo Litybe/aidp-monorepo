@@ -1,4 +1,5 @@
 use super::*;
+use crate::glossary::match_expression;
 
 #[test]
 fn splits_camel_snake_and_acronyms() {

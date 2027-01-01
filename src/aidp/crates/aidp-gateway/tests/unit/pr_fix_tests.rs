@@ -13,6 +13,7 @@ use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::SpawnedChild;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
 use aidp_integrations::models::thread_comment::ThreadComment;
+use aidp_testkit::exit_status::exit_status;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::process::Output;
@@ -196,19 +197,6 @@ impl RecordingRunner {
         self.git_calls()
             .iter()
             .any(|call| words.iter().all(|word| call.iter().any(|arg| arg == word)))
-    }
-}
-
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code)
     }
 }
 

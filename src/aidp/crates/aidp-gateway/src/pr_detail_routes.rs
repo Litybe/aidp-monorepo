@@ -6,6 +6,7 @@ use crate::models::constants::pr_detail_events::PR_COMMENT_CREATED;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::file_blob::FileBlob;
+use crate::models::line_target::LineTarget;
 use crate::models::pr_comment_event::PrCommentEvent;
 use crate::models::pr_comment_request::PrCommentRequest;
 use crate::models::pr_detail_context::PrDetailContext;
@@ -23,7 +24,6 @@ use crate::models::pr_write_state::PrWriteState;
 use crate::models::viewed_file_state::ViewedFileState;
 use crate::prs::{handle_status, PrRouteError};
 use aidp_api_types::{DiffFile, StructuredDiff};
-use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_gateway_base::models::constants::http_api::PATH_REQUIRED_MESSAGE;
 use aidp_integrations::models::constants::review_post::{
     FILES_PER_PAGE, FIRST_PAGE, MAX_FILE_PAGES,
@@ -115,17 +115,19 @@ fn find_file<'i>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_in_diff(
     ctx: &PrDetailContext<'_>,
     repo: &str,
     number: u64,
-    path: &str,
-    line: u32,
-    side: DiffSide,
-    start_line: Option<u32>,
+    target: &LineTarget<'_>,
     index: &mut PrFileIndex,
 ) -> Result<(), PrRouteError> {
+    let LineTarget {
+        path,
+        line,
+        side,
+        start_line,
+    } = *target;
     let patch = match find_file(ctx, repo, number, path, index)?.patch.clone() {
         Some(patch) => patch,
         None => pr_file_diff(ctx.runner, repo, number, path).map_err(PrRouteError::from)?,
@@ -147,8 +149,13 @@ fn ensure_draft_in_diff(
     draft: &ReviewDraft,
     index: &mut PrFileIndex,
 ) -> Result<(), PrRouteError> {
-    let (path, line, side) = (&draft.path, draft.line, draft.side);
-    ensure_in_diff(ctx, repo, number, path, line, side, draft.start_line, index)
+    let target = LineTarget {
+        path: &draft.path,
+        line: draft.line,
+        side: draft.side,
+        start_line: draft.start_line,
+    };
+    ensure_in_diff(ctx, repo, number, &target, index)
 }
 
 fn ensure_own_comment(
@@ -443,15 +450,17 @@ fn review_comment_create_with_state(
     state: &PrWriteState,
     request: PrReviewCommentRequest,
 ) -> Result<Value, PrRouteError> {
-    let (repo, number, path) = (&request.repo, request.number, &request.path);
+    let target = LineTarget {
+        path: &request.path,
+        line: request.line,
+        side: request.side,
+        start_line: request.start_line,
+    };
     ensure_in_diff(
         ctx,
-        repo,
-        number,
-        path,
-        request.line,
-        request.side,
-        request.start_line,
+        &request.repo,
+        request.number,
+        &target,
         &mut PrFileIndex::default(),
     )?;
     let draft = ReviewDraft {

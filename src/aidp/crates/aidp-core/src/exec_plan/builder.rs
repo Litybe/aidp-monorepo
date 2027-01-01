@@ -26,10 +26,11 @@ use crate::models::gate_spec::GateSpec;
 use crate::models::loop_signal::LoopSignal;
 use crate::models::pipeline::{FanOutSpec, PlanTasksSpec};
 use crate::models::port::PlanSource;
+use crate::models::run_state::RunState;
 use crate::models::stage_spec::StageSpec;
 use crate::pipeline::{self, Pipeline, Stage};
 use crate::plan;
-use crate::run::{self, RunState};
+use crate::run;
 use crate::toolset;
 use std::collections::{BTreeMap, BTreeSet};
 

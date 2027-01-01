@@ -24,7 +24,7 @@
 //! absolute wikilinks [`crate::obsidian::link_or_text`] already wrote
 //! elsewhere in the vault; `Features/_archive/` would be invisible to
 //! [`crate::knowledge::list`] (which skips the `_` prefix — see
-//! [`crate::vault::NOTE_PREFIX`]), silently erasing from the index exactly the
+//! [`crate::models::constants::vault::NOTE_PREFIX`]), silently erasing from the index exactly the
 //! history `Decision::Supersede` exists to keep visible; and
 //! [`crate::obsidian::refresh_knowledge`] already covers re-indexing via
 //! `aidp knowledge index`.

@@ -441,7 +441,7 @@ fn reopening_the_store_parses_the_config_files_only_once_until_they_change() {
     let dir = first.config_dir().unwrap().to_path_buf();
     let config_path = dir.join("config.yaml");
     let parses = || {
-        *crate::store::CONFIG_PARSES
+        *crate::config::CONFIG_PARSES
             .lock()
             .unwrap()
             .get(&dir)

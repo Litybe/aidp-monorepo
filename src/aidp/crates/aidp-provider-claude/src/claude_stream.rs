@@ -2,14 +2,14 @@
 
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::{
-    output_text, AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, TokenUsage,
+    output_text, AgentEvent, AgentTask, AgentTaskStatus, PermissionMode, RateLimitWindow,
+    TokenUsage,
 };
 use aidp_util::sync::lock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
-use crate::claude_provider::QuestionCell;
 pub use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::constants::claude_stream::{
@@ -18,6 +18,7 @@ use crate::models::constants::claude_stream::{
     WORKFLOW_TOOL,
 };
 use crate::models::enums::{ContentBlockType, ControlSubtype, StreamMessageType};
+use crate::models::question_cell::QuestionCell;
 use crate::models::stream_block::StreamBlock;
 use crate::models::stream_control_request::StreamControlRequest;
 use crate::models::stream_line::StreamLine;
@@ -154,11 +155,14 @@ pub fn apply_task_result(tasks: &mut [AgentTask], tool_use_id: &str, content: &s
     true
 }
 
+/// The neutral spelling of a mode Claude Code reported, or the raw text when it is unknown.
+pub(crate) fn neutral_mode_name(reported: String) -> String {
+    PermissionMode::parse(&reported).map_or(reported, |mode| mode.as_wire_str().to_string())
+}
+
 fn system_events(line: StreamLine) -> Vec<AgentEvent> {
     let subtype = line.subtype.as_deref();
-    let permission_mode = line
-        .permission_mode
-        .map(crate::claude_provider::neutral_mode_name);
+    let permission_mode = line.permission_mode.map(neutral_mode_name);
     if subtype == Some(TurnSubtype::Init.as_str()) {
         let offered = [
             &line.slash_commands,

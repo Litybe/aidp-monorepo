@@ -11,9 +11,9 @@ use aidp_agents::{ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
 use serde_json::Value;
 use tiny_http::Method;
 
+use crate::app_state::{shutdown_peer_allowed, App};
 use crate::bus::Bus;
 use crate::health::{cached_provider_health, invalidate_provider_probe};
-use crate::http::{shutdown_peer_allowed, App};
 use crate::models::constants::provider_settings::{
     DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW,
     SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,

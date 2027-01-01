@@ -1,5 +1,6 @@
 use super::*;
 use aidp_memory::models::enums::Via;
+use aidp_testkit::fake_embedder::FakeEmbedder;
 use aidp_testkit::TempWorkspace;
 use std::fs;
 
@@ -227,27 +228,10 @@ const KNOWLEDGE_PROPOSALS: &str = r#"{ "proposals": [
   { "action": "add", "domain": "unity", "scope": "project", "slug": "fixed-update-physics",
     "title": "Physique en FixedUpdate", "body": "Les forces du rigidbody sappliquent dans FixedUpdate.",
     "tags": ["physics"], "evidence": "review du run" } ] }"#;
-const FAKE_MODEL: &str = "fake";
-const FAKE_DIM: usize = 4;
-
-struct ConstantEmbedder;
-
-impl Embedder for ConstantEmbedder {
-    fn model_id(&self) -> &str {
-        FAKE_MODEL
-    }
-
-    fn dim(&self) -> usize {
-        FAKE_DIM
-    }
-
-    fn embed(&self, texts: &[&str]) -> aidp_memory::Result<Vec<Vec<f32>>> {
-        Ok(texts.iter().map(|_| vec![1.0; FAKE_DIM]).collect())
-    }
-}
 
 fn vault_hub(state: &TempWorkspace, vault: &TempWorkspace, embedded: bool) -> Arc<MemoryHub> {
-    let embedder: Option<Arc<dyn Embedder>> = embedded.then(|| Arc::new(ConstantEmbedder) as _);
+    let embedder: Option<Arc<dyn Embedder>> =
+        embedded.then(|| Arc::new(FakeEmbedder { dim: 4 }) as _);
     MemoryHub::with_embedder(state.path(), vault.path(), Arc::new(Bus::new()), embedder)
 }
 

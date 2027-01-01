@@ -105,7 +105,7 @@ pub const GH_UPDATE_BRANCH: [&str; 2] = ["pr", "update-branch"];
 /// `gh` flag naming the repository.
 pub const GH_REPO_FLAG: &str = aidp_integrations::models::constants::gh_args::REPO_FLAG;
 /// Input of an investigation naming the vault run folder.
-pub const INPUT_FEATURE: &str = aidp_core::run::layout::INPUT_FEATURE;
+pub const INPUT_FEATURE: &str = aidp_core::models::constants::run_inputs::INPUT_FEATURE;
 /// Key of the effect id that holds a flow step's pipeline run: `<step>:<iteration>:start_pipeline`.
 pub const START_PIPELINE_SUFFIX: &str = "start_pipeline";
 /// Step id of the test flows that stops on the cap of bugs.

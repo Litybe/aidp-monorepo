@@ -2,7 +2,7 @@
 
 use crate::models::constants::legacy_archive::*;
 use crate::models::enums::NoteKind;
-use aidp_core::vault::NOTE_PREFIX;
+use aidp_core::models::constants::vault::NOTE_PREFIX;
 use aidp_util::text::FRONTMATTER_FENCE;
 
 /// The kind of generated note `text` is, when `file_name` in a folder named `parent_name`

@@ -52,7 +52,7 @@ aidp-provider-claude = { path = "../aidp-provider-claude" }
 aidp-gateway = { path = ".", features = ["ts"] }
 ts-rs.workspace = true
 aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
-aidp-testkit.workspace = true
+aidp-testkit = { workspace = true, features = ["embedder"] }
 tempfile.workspace = true
 tracing-subscriber = { workspace = true }
 

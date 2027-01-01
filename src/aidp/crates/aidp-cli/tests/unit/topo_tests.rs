@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::Payload;
+use crate::models::payload::Payload;
 use std::path::PathBuf;
 
 const MINIMAL_FIXTURE: &str = "tests/fixtures/t05-minimal.yaml";

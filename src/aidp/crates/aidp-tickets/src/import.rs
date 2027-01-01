@@ -1,7 +1,7 @@
 //! One-time import of a legacy `<vault>/TODO/` tree into the state database.
 //! Never deletes or modifies the legacy files.
 
-use crate::ledger::{self, Event};
+use crate::journal_rows;
 use crate::model::Ticket;
 use crate::models::bad_fragment::BadFragment;
 use crate::models::constants::sql::{
@@ -9,6 +9,7 @@ use crate::models::constants::sql::{
     TICKET_EXISTS,
 };
 use crate::models::constants::state_keys::*;
+use crate::models::event::Event;
 use crate::note;
 use crate::ticket_rows;
 use aidp_state::meta::{meta_get, meta_set};
@@ -449,9 +450,9 @@ fn read_journal(
         }
         for event in &parsed.events {
             let written = if skip_existing {
-                ledger::insert_if_absent(connection, event)?
+                journal_rows::insert_if_absent(connection, event)?
             } else {
-                ledger::insert(connection, event)?;
+                journal_rows::insert(connection, event)?;
                 true
             };
             outcome.inserted += usize::from(written);

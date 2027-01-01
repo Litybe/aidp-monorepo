@@ -1,6 +1,6 @@
 use super::Price;
 use crate::models::enums::ModelTier;
-use crate::run::StageUsage;
+use crate::models::run_state::StageUsage;
 use aidp_agents::models::token_usage::per_million;
 
 /// A named all-one-model baseline for counterfactual repricing.

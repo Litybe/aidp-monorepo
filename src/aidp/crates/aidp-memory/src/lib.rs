@@ -3,8 +3,9 @@
 //! One SQLite database (`<gateway>/memory/memory.db`, FTS5 with BM25) holds
 //! the chunks of the project corpus and the memories. Public entry points:
 //! [`MemoryStore`], [`Indexer`], [`Retriever`] ([`Bm25Retriever`]) and
-//! [`MemoryManager`]. This crate reads no environment variable and parses no
-//! arguments; the caller passes the gateway directory and the project.
+//! [`MemoryManager`]. This crate parses no arguments; the caller passes the
+//! gateway directory and the project. Only [`remote_embedder`](mod@remote_embedder) reads the
+//! environment, through `aidp-daemon-client` and `aidp-util`.
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 

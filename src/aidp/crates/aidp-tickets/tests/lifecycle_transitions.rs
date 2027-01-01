@@ -16,9 +16,9 @@
 use chrono::Utc;
 
 use aidp_tickets::config::DispatcherConfig;
-use aidp_tickets::ledger::Event;
 use aidp_tickets::lifecycle::{self, PrInfo, PrState, SessionOutcome};
 use aidp_tickets::model::{Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
+use aidp_tickets::models::event::Event;
 
 const PR_URL: &str = "https://github.com/example/aidp-viewer/pull/42";
 

@@ -1,7 +1,8 @@
 //! The manual status transition shared by the CLI and the gateway.
 
-use crate::ledger::{self, Event};
+use crate::ledger;
 use crate::model::{self, Actor, Status};
+use crate::models::event::Event;
 use crate::store::TicketStore;
 
 /// Guards, applies and journals one status transition; returns the status the ticket left.

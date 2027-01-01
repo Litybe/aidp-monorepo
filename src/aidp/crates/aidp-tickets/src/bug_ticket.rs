@@ -6,7 +6,8 @@
 //! source of truth for the sync: it gives the bug mirror its parent and its base branch, and makes
 //! the parent wait while the bug is open (the sync adds the bug to the parent's blockers).
 
-use crate::github_sync::{github_mirrors, github_of};
+use crate::mirrors::{github_mirrors, github_of};
+use crate::model::Ticket;
 use crate::models::blocker_link::BlockerLink;
 use crate::models::bug_rearm::BugRearm;
 use crate::models::constants::github::{
@@ -18,6 +19,7 @@ use crate::models::enums::budget_route::BudgetRoute;
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::github_issue::GithubIssue;
+use crate::models::github_meta::GithubMeta;
 use crate::models::github_port::GithubPort;
 use crate::store::TicketStore;
 use chrono::{DateTime, Duration, Utc};
@@ -157,6 +159,21 @@ pub struct BugOutcome {
     pub message: String,
 }
 
+/// The bugs a parent already holds: how many count, and the open one with its url.
+struct ParentBugs {
+    count: usize,
+    open: Option<(u64, String)>,
+}
+
+/// What the bug issue to raise says, and under which parent.
+struct NewBug<'a> {
+    parent_key: &'a str,
+    base: &'a str,
+    summary: &'a str,
+    written: &'a str,
+    report: &'a str,
+}
+
 /// Route family a bug inherits from its parent: `code` unless it is `art` or `map`.
 fn route_family(route: Option<&str>) -> BudgetRoute {
     match route.and_then(BudgetRoute::from_label) {
@@ -209,9 +226,50 @@ pub fn create_allowing(
     extra_bugs: usize,
 ) -> anyhow::Result<BugOutcome> {
     let (parent, meta) = github_of(store, parent_key)?;
+    let ParentBugs { count, open } = bugs_of_parent(store, port, parent_key, &meta)?;
     let cfg = &store.config().github;
-    let key_of = |number: u64| cfg.mirror_key(&meta.repo, number);
+    if let Some((number, url)) = open {
+        return Ok(BugOutcome {
+            bug: cfg.mirror_key(&meta.repo, number),
+            number,
+            url,
+            parent: parent_key.to_string(),
+            base: base.to_string(),
+            count,
+            message: format!("bug #{number} already open for {parent_key}"),
+            ..BugOutcome::default()
+        });
+    }
+    if count >= MAX_BUGS_PER_PARENT + extra_bugs {
+        return Ok(BugOutcome {
+            parent: parent_key.to_string(),
+            base: base.to_string(),
+            count,
+            capped: true,
+            message: format!(
+                "{parent_key} already raised {count} bugs (cap {MAX_BUGS_PER_PARENT})"
+            ),
+            ..BugOutcome::default()
+        });
+    }
 
+    let bug = NewBug {
+        parent_key,
+        base,
+        summary,
+        written,
+        report,
+    };
+    raise_bug(store, port, &parent, &meta, &bug, count)
+}
+
+/// The bugs `parent_key` holds, on GitHub and in the store, the forgiven closed ones left out.
+fn bugs_of_parent(
+    store: &TicketStore,
+    port: &dyn GithubPort,
+    parent_key: &str,
+    meta: &GithubMeta,
+) -> anyhow::Result<ParentBugs> {
     let remote = port.sub_issues(&meta.repo, meta.number)?;
     let remote_bugs: Vec<_> = remote.iter().filter(|sub| is_bug(&sub.labels)).collect();
     let local_children: Vec<_> = github_mirrors(store, None)?
@@ -251,35 +309,34 @@ pub fn create_allowing(
         .iter()
         .find(|local| local.state == IssueState::Open)
         .map(|local| local.number);
-    if let Some(number) = open_remote.or(open_local) {
-        return Ok(BugOutcome {
-            bug: key_of(number),
-            number,
-            url: local_children
-                .iter()
-                .find(|local| local.number == number)
-                .map(|local| local.url.clone())
-                .unwrap_or_default(),
-            parent: parent_key.to_string(),
-            base: base.to_string(),
-            count,
-            message: format!("bug #{number} already open for {parent_key}"),
-            ..BugOutcome::default()
-        });
-    }
-    if count >= MAX_BUGS_PER_PARENT + extra_bugs {
-        return Ok(BugOutcome {
-            parent: parent_key.to_string(),
-            base: base.to_string(),
-            count,
-            capped: true,
-            message: format!(
-                "{parent_key} already raised {count} bugs (cap {MAX_BUGS_PER_PARENT})"
-            ),
-            ..BugOutcome::default()
-        });
-    }
+    let open = open_remote.or(open_local).map(|number| {
+        let url = local_children
+            .iter()
+            .find(|local| local.number == number)
+            .map(|local| local.url.clone())
+            .unwrap_or_default();
+        (number, url)
+    });
+    Ok(ParentBugs { count, open })
+}
 
+/// Creates the bug issue, links and comments it on the parent, and blocks the parent on it.
+fn raise_bug(
+    store: &TicketStore,
+    port: &dyn GithubPort,
+    parent: &Ticket,
+    meta: &GithubMeta,
+    bug: &NewBug<'_>,
+    count: usize,
+) -> anyhow::Result<BugOutcome> {
+    let NewBug {
+        parent_key,
+        base,
+        summary,
+        written,
+        report,
+    } = *bug;
+    let cfg = &store.config().github;
     let family = route_family(parent.route.as_deref());
     let mut labels = vec![
         BUG_LABEL.to_string(),
@@ -296,7 +353,7 @@ pub fn create_allowing(
         .add_sub_issue(&meta.repo, meta.number, created.id)
         .inspect_err(|error| tracing::warn!("cannot link a bug under {parent_key}: {error:#}"))
         .is_ok();
-    let bug_key = key_of(created.number);
+    let bug_key = cfg.mirror_key(&meta.repo, created.number);
     let note = format!(
         "Le test de ce ticket a échoué : bug #{} créé (branche de base `{base}`). Ce ticket attend sa correction, puis repasse en test.",
         created.number

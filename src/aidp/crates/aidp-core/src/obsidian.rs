@@ -12,6 +12,7 @@ use crate::models::constants::obsidian::{
     NOTE_KIND_KNOWLEDGE, NOTE_KIND_KNOWLEDGE_FEATURES, NOTE_KIND_KNOWLEDGE_INDEX,
     TAG_KNOWLEDGE_INDEX,
 };
+use crate::text::yaml_str;
 use crate::vault;
 use std::path::{Path, PathBuf};
 
@@ -54,7 +55,7 @@ fn write_repo_notes(vault_root: &Path, dir: &Path, repo: &str) -> (PathBuf, usiz
 
 /// [`refresh_project_knowledge`] for the knowledge base of `state`; a no-op for a legacy run.
 /// Called once when a run ends, never on a state save.
-pub fn refresh_knowledge_of_run(state: &crate::run::RunState) {
+pub fn refresh_knowledge_of_run(state: &crate::models::run_state::RunState) {
     if let (Some(vault_root), Some(dir), Some(repo)) =
         (&state.vault_root, &state.knowledge_root, &state.repo)
     {
@@ -444,47 +445,6 @@ fn frontmatter(pairs: &[(&str, String)]) -> String {
 fn generated_footer() -> String {
     "\n---\n*Note générée par `aidp` — toute édition manuelle sera écrasée au prochain run.*\n"
         .to_string()
-}
-
-/// Quote a scalar only when YAML would otherwise mis-read it.
-pub(crate) fn yaml_str(s: &str) -> String {
-    let needs_quotes = s.is_empty()
-        || s.trim() != s
-        || s.contains(char::is_control)
-        || s.chars()
-            .next()
-            .map(|c| !c.is_ascii_alphanumeric())
-            .unwrap_or(true)
-        || s.contains(|c: char| {
-            matches!(
-                c,
-                ':' | '#'
-                    | '{'
-                    | '}'
-                    | '['
-                    | ']'
-                    | ','
-                    | '&'
-                    | '*'
-                    | '!'
-                    | '|'
-                    | '>'
-                    | '\''
-                    | '"'
-                    | '%'
-                    | '@'
-                    | '`'
-            )
-        })
-        || matches!(
-            s.to_ascii_lowercase().as_str(),
-            "true" | "false" | "null" | "yes" | "no" | "on" | "off"
-        );
-    if needs_quotes {
-        serde_json::Value::String(s.to_string()).to_string()
-    } else {
-        s.to_string()
-    }
 }
 
 fn yaml_list(items: &[String]) -> String {

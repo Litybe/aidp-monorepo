@@ -5,8 +5,8 @@ use crate::models::constants::refs::{
     HANDLEBARS_CLOSE, HANDLEBARS_OPEN, REF_OUTPUTS, REF_SIGNALS, REF_STAGES, STAGE_REF_PARTS,
 };
 use crate::models::enums::AgentRole;
+use crate::models::run_state::RunState;
 use crate::pipeline::{Pipeline, Stage};
-use crate::run::RunState;
 use std::path::PathBuf;
 
 /// The trimmed dotted parts of a reference, `{{ }}` removed.

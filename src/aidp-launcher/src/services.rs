@@ -1,12 +1,15 @@
 use crate::config::{data_dir, Config};
 use crate::graceful::{self, Outcome};
 use crate::jobs::{log, Msg, OpGuard, Tx};
+use crate::kind::Kind;
+use crate::last_error::append_last_error;
 use crate::launch_error::LaunchError;
 use crate::pidfile::{self, Attach, PidEntry};
 use crate::process_handle::{self, ProcHandle, TerminateResult, TreeJob, WaitResult};
 use crate::send_error::SendError;
 use crate::spec::{self, Spec};
 use crate::startup;
+use crate::sync::lock;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
@@ -15,50 +18,6 @@ use std::time::{Duration, Instant};
 
 /// How long a stopped process gets to disappear after `TerminateProcess`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Managed services.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Daemon,
-    Web,
-    Desk,
-}
-
-impl Kind {
-    pub const COUNT: usize = 3;
-    pub const ALL: [Kind; Self::COUNT] = [Kind::Daemon, Kind::Web, Kind::Desk];
-
-    /// Display name.
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::Daemon => "Daemon",
-            Kind::Web => "Web",
-            Kind::Desk => "Desk",
-        }
-    }
-
-    /// Index in status arrays.
-    pub fn idx(self) -> usize {
-        self as usize
-    }
-
-    /// Name of the job object holding the tree of this service (`Spec::job`).
-    fn job_name(self) -> Option<&'static str> {
-        match self {
-            Kind::Daemon => Some(spec::DAEMON_JOB),
-            Kind::Web => Some(spec::WEB_JOB),
-            Kind::Desk => None,
-        }
-    }
-
-    fn tag(self) -> &'static str {
-        match self {
-            Kind::Daemon => "daemon",
-            Kind::Web => "web",
-            Kind::Desk => "desk",
-        }
-    }
-}
 
 /// Live state of one service: present handle == running and managed.
 #[derive(Default)]
@@ -76,11 +35,6 @@ type Slots = Arc<[Mutex<Slot>; Kind::COUNT]>;
 #[derive(Default)]
 pub struct Services {
     slots: Slots,
-}
-
-/// Lock that survives a poisoned mutex.
-pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn snapshot(slots: &Slots) -> [bool; Kind::COUNT] {
@@ -382,7 +336,7 @@ impl Services {
                         cfg.ui_dir
                     );
                     log(tx, format!("[daemon] {note}"));
-                    crate::update_watch::append_last_error(cfg, &note);
+                    append_last_error(cfg, &note);
                 }
                 Ok(spec::daemon_spec(cfg, token.as_deref()))
             }

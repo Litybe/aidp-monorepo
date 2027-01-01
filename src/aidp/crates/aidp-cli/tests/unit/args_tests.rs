@@ -1,4 +1,5 @@
 use super::*;
+use crate::args::parsers::{parse_key_value, parse_overlap, parse_window};
 use clap::error::ErrorKind;
 
 fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
@@ -315,5 +316,33 @@ fn help_lists_every_exit_status_with_its_code() {
             "Exit codes: {}. See the \"Exit codes\" section of README.md.",
             table.join(", ")
         )
+    );
+}
+
+#[test]
+fn each_unity_patch_command_describes_its_own_fields() {
+    let help = |verb: &str, flag: &str| {
+        let cli = <Cli as clap::CommandFactory>::command();
+        let command = cli.find_subcommand("unity").expect("unity");
+        let text = command
+            .find_subcommand(verb)
+            .expect("verb")
+            .get_arguments()
+            .find(|argument| argument.get_id().as_str() == flag)
+            .and_then(|argument| argument.get_help())
+            .map(ToString::to_string);
+        text
+    };
+    assert_eq!(
+        help("prefab-patch", "property").as_deref(),
+        Some("Field, for example m_Name or m_LocalPosition.x")
+    );
+    assert_eq!(
+        help("scriptable-patch", "property").as_deref(),
+        Some("Field name, for example reward")
+    );
+    assert_eq!(
+        help("scriptable-patch", "file_id").as_deref(),
+        Some("fileID of the MonoBehaviour block (with --property and --value)")
     );
 }

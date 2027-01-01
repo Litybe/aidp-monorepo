@@ -1,5 +1,6 @@
 use super::*;
-use crate::test_support::{fixture_project, write, PROJECT};
+use crate::test_support::{fixture_project, PROJECT};
+use aidp_testkit::write_file::write_file;
 
 const AIDP_DOCUMENTS: [&str; 2] = ["skill/docs/agents-reference.md", "src/aidp/docs/flows.md"];
 
@@ -41,7 +42,7 @@ fn the_documents_of_the_aidp_repository_are_indexed() {
     let dir = tempfile::tempdir().unwrap();
     let project = fixture_project(dir.path());
     for path in AIDP_DOCUMENTS {
-        write(dir.path(), path, "# Pipelines\nCatalogue des pipelines.\n");
+        write_file(dir.path(), path, "# Pipelines\nCatalogue des pipelines.\n");
     }
     let store = MemoryStore::open_in_memory().unwrap();
     run(&store, &project, false);
@@ -77,7 +78,7 @@ fn edited_file_is_rechunked_and_deleted_file_loses_its_chunks() {
     let project = fixture_project(dir.path());
     let store = MemoryStore::open_in_memory().unwrap();
     run(&store, &project, false);
-    write(
+    write_file(
         dir.path(),
         "Docs/GameDesign/boss.md",
         "# Boss\nNouveau texte du gardien, plus long qu'avant.\n",
@@ -143,12 +144,12 @@ fn extra_roots_feed_knowledge_skipping_journals_and_missing_ones_are_reported() 
     let dir = tempfile::tempdir().unwrap();
     let vault = tempfile::tempdir().unwrap();
     let project = fixture_project(dir.path());
-    write(
+    write_file(
         vault.path(),
         "Knowledge/fixture/plan.md",
         "# Plan\nRefaire le saut.\n",
     );
-    write(
+    write_file(
         vault.path(),
         "Knowledge/fixture/_journal/2026-11/day.md",
         "# Journal\nRefaire le saut.\n",
@@ -216,10 +217,10 @@ fn chunk_count(store: &MemoryStore, pattern: &str) -> i64 {
 fn a_file_over_the_size_cap_keeps_its_indexed_chunks_and_is_not_counted_removed() {
     let dir = tempfile::tempdir().unwrap();
     let project = fixture_project(dir.path());
-    write(
+    write_file(
         dir.path(),
         OVERSIZED_PATH,
-        &"# Huge\nA line of design text that fills the file.\n".repeat(OVERSIZED_LINES),
+        "# Huge\nA line of design text that fills the file.\n".repeat(OVERSIZED_LINES),
     );
     let store = MemoryStore::open_in_memory().unwrap();
     run(&store, &project, false);
@@ -242,7 +243,7 @@ fn a_folder_that_cannot_be_listed_keeps_its_indexed_chunks() {
     let dir = tempfile::tempdir().unwrap();
     let vault = tempfile::tempdir().unwrap();
     let project = fixture_project(dir.path());
-    write(
+    write_file(
         vault.path(),
         "Knowledge/plan.md",
         "# Plan\nRefaire le saut.\n",

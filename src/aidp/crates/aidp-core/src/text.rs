@@ -16,6 +16,47 @@ pub fn levenshtein(a: &str, b: &str) -> usize {
     prev[m]
 }
 
+/// Quote a scalar only when YAML would otherwise mis-read it.
+pub(crate) fn yaml_str(s: &str) -> String {
+    let needs_quotes = s.is_empty()
+        || s.trim() != s
+        || s.contains(char::is_control)
+        || s.chars()
+            .next()
+            .map(|c| !c.is_ascii_alphanumeric())
+            .unwrap_or(true)
+        || s.contains(|c: char| {
+            matches!(
+                c,
+                ':' | '#'
+                    | '{'
+                    | '}'
+                    | '['
+                    | ']'
+                    | ','
+                    | '&'
+                    | '*'
+                    | '!'
+                    | '|'
+                    | '>'
+                    | '\''
+                    | '"'
+                    | '%'
+                    | '@'
+                    | '`'
+            )
+        })
+        || matches!(
+            s.to_ascii_lowercase().as_str(),
+            "true" | "false" | "null" | "yes" | "no" | "on" | "off"
+        );
+    if needs_quotes {
+        serde_json::Value::String(s.to_string()).to_string()
+    } else {
+        s.to_string()
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/text_tests.rs"]
 mod tests;

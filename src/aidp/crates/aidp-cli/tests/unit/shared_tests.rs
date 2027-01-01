@@ -1,6 +1,7 @@
 use super::*;
 use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
 use aidp_core::process_runner::{ScriptedOutput, ScriptedProcessRunner, SpawnedChild};
+use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_util::names::GEMINI_DIR;
 use std::io::Read;
 use std::process::Output;
@@ -18,19 +19,6 @@ struct RecordingRunner {
     fail_when_stdin_contains: Option<String>,
 }
 
-struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
-
-impl Write for SharedBuffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 struct RecordedChild {
     args: Vec<String>,
     stdin: Arc<Mutex<Vec<u8>>>,
@@ -44,7 +32,7 @@ impl SpawnedChild for RecordedChild {
     }
 
     fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        Some(Box::new(SharedBuffer(self.stdin.clone())))
+        Some(Box::new(RecordingWriter(self.stdin.clone())))
     }
 
     fn id(&self) -> Option<u32> {

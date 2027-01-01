@@ -1,5 +1,5 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::enums::shared_target::SharedTarget;
 use aidp_agents::config::{
     CLAUDE_HOME_DIR as CLAUDE_DIR, CLAUDE_HOME_JSON as CLAUDE_JSON, CLAUDE_PROGRAM,

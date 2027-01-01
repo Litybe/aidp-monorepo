@@ -2,6 +2,7 @@ use super::*;
 use crate::models::constants::process::GH_PROGRAM;
 use aidp_core::process_runner::SpawnedChild;
 use aidp_core::DomainError;
+use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_testkit::{RecordingWriter, TempWorkspace};
 use std::collections::{HashMap, VecDeque};
@@ -108,19 +109,6 @@ impl FakeTools {
 
     fn called(&self, args: &[&str]) -> bool {
         self.calls().contains(&git_line(args))
-    }
-}
-
-fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code << 8)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
     }
 }
 

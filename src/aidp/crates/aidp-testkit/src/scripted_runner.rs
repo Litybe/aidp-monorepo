@@ -1,10 +1,11 @@
-use std::process::{ExitStatus, Output};
+use std::process::Output;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use aidp_core::models::process::{ProcessSpec, ScriptedOutput};
 use aidp_core::process_runner::{ProcessRunner, SpawnedChild};
 use aidp_util::sync::lock;
 
+use crate::exit_status::exit_status;
 use crate::models::scripted_replies::ScriptedReplies;
 use crate::recording_writer::RecordingWriter;
 use crate::scripted_child::ScriptedChild;
@@ -24,6 +25,7 @@ pub struct ScriptedRunner {
     spawn_stdout: Option<Vec<u8>>,
     exit_code: i32,
     refuses_output: bool,
+    spawns: Arc<Mutex<Vec<ProcessSpec>>>,
     pub stdin: RecordingWriter,
 }
 
@@ -121,6 +123,11 @@ impl ScriptedRunner {
         self.state().specs.clone()
     }
 
+    /// Every spec spawned, in call order.
+    pub fn spawns(&self) -> Vec<ProcessSpec> {
+        lock(&self.spawns).clone()
+    }
+
     /// The arguments of every call.
     pub fn argvs(&self) -> Vec<Vec<String>> {
         self.state()
@@ -215,6 +222,7 @@ impl ProcessRunner for ScriptedRunner {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         self.record(spec);
+        lock(&self.spawns).push(spec.clone());
         let stdout = self
             .spawn_stdout
             .clone()
@@ -224,18 +232,6 @@ impl ProcessRunner for ScriptedRunner {
             stdin: self.stdin.clone(),
             exit_code: self.exit_code,
         }))
-    }
-}
-
-/// A process status whose `code()` is `code` on both families.
-fn exit_status(code: i32) -> ExitStatus {
-    #[cfg(unix)]
-    {
-        std::os::unix::process::ExitStatusExt::from_raw(code << 8)
-    }
-    #[cfg(windows)]
-    {
-        std::os::windows::process::ExitStatusExt::from_raw(code as u32)
     }
 }
 

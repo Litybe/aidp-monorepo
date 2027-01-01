@@ -1,14 +1,16 @@
 //! Typed entry points for every local `aidp ticket` verb.
 //! Each takes an open [`TicketStore`] and returns the value the verb reports.
 
-use crate::ledger::{self, Event};
+use crate::ledger;
 use crate::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use crate::models::archive_reply::ArchiveReply;
 use crate::models::constants::cli::{DEFAULT_CANCEL_REASON, DETAIL_PURGED_FIELD, UNROUTED_SERVICE};
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use crate::models::enums::cli_error::CliError;
+use crate::models::event::Event;
 use crate::models::import_notes_reply::ImportNotesReply;
 use crate::models::key_reply::KeyReply;
+use crate::models::list_filter::ListFilter;
 use crate::models::local_ticket::LocalTicket;
 use crate::models::route_batch_reply::RouteBatchReply;
 use crate::models::show_reply::ShowReply;
@@ -17,7 +19,7 @@ use crate::models::transition_reply::TransitionReply;
 use crate::note;
 use crate::plan;
 use crate::routing;
-use crate::store::{ListFilter, TicketStore};
+use crate::store::TicketStore;
 use crate::transition::transition;
 pub use aidp_core::render_value;
 use aidp_core::DomainError;

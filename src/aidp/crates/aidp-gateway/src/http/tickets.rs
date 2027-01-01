@@ -45,366 +45,414 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         body,
         ..
     } = request;
-    let qs = |key: &str| text_param(q, key);
-    let qn = |key: &str, default: usize| number_param(q, key, default);
     Ok(match (method.clone(), segs) {
-        (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => {
-            let keys: Option<Vec<String>> = qs("keys").map(|raw| {
-                aidp_util::text::comma_list(&raw)
-                    .map(str::to_string)
-                    .collect()
-            });
-            if keys.as_ref().is_some_and(Vec::is_empty) {
-                return Ok(Reply::Json(STATUS_OK, json!({})));
-            }
-            let all = app.sessions.stream(crate::models::SessionQuery {
-                tickets: keys.clone(),
-                with_ticket: true,
-                ..Default::default()
-            });
-            let report = crate::cost_routes::ticket_costs_report(
-                &all,
-                app.vault_root.as_deref(),
-                keys.as_deref(),
-            );
-            Reply::Json(STATUS_OK, json!(report))
-        }
+        (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => ticket_costs(app, q)?,
         (Method::Get, ["tickets", key, crate::routes::TICKET_COST_SEGMENT]) => {
-            let all = app.sessions.ticket_window_records(key);
-            let rate_limit = app.sessions.rate_limit();
-            match crate::cost_routes::ticket_cost_report(
-                key,
-                &all,
-                app.vault_root.as_deref(),
-                rate_limit.as_ref(),
-            ) {
-                Some(report) => Reply::Json(STATUS_OK, json!(report)),
-                None => err(STATUS_NOT_FOUND, "no session or note for this ticket"),
-            }
+            ticket_cost(app, key)
         }
         (
             Method::Get,
             ["tickets", key, crate::routes::TICKET_COST_SEGMENT, crate::issue_cost::DETAIL_SEGMENT],
-        ) => {
-            let all = app.sessions.query(&crate::models::SessionQuery {
-                ticket: Some(key.to_string()),
-                ..Default::default()
-            });
-            Reply::Json(
-                STATUS_OK,
-                json!(crate::issue_cost::issue_cost_report(
-                    app.vault_root.as_deref(),
-                    key,
-                    &all
-                )),
-            )
-        }
-        (Method::Get, ["tickets"]) => {
-            let store = ticket_store_or_503!(app);
-            let status = match qs(QUERY_STATUS) {
-                Some(s) => s
-                    .split(',')
-                    .map(str::parse::<Status>)
-                    .collect::<anyhow::Result<Vec<_>>>()?,
-                None => Vec::new(),
-            };
-            let source = match qs(QUERY_SOURCE) {
-                Some(s) => Some(s.parse::<Source>()?),
-                None => None,
-            };
-            let filter = ListFilter {
-                status,
-                service: qs(QUERY_SERVICE),
-                source,
-                archived: false,
-                updated_since_ms: None,
-            };
-            let names_finished = filter.status.iter().any(|status| status.is_finished());
-            let include_done = flag_param(q, "include_done", false);
-            let mut tickets = if include_done || names_finished {
-                store.list(&filter)?
-            } else {
-                store.list_live(&filter)?
-            };
-            order_to_test_lane(&mut tickets);
-            tickets.truncate(qn(QUERY_LIMIT, DEFAULT_TICKETS_LIMIT));
-            let mut views: Vec<_> = tickets
-                .iter()
-                .map(crate::ticket_sync::ticket_view)
-                .collect();
-            crate::ticket_links::attach_list(&store, &tickets, &mut views);
-            crate::ticket_flow_summary::attach_list(app.flows.as_ref(), &mut views);
-            Reply::Json(STATUS_OK, json!(views))
-        }
-        (Method::Post, ["tickets", "sync"]) => {
-            let store = ticket_store_or_503!(app);
-            let request = crate::ticket_sync::SyncRequest {
-                source: qs(QUERY_SOURCE),
-                repo: qs("repo"),
-                limit: qs("limit").and_then(|v| v.parse().ok()),
-                dry_run: flag_param(q, "dry_run", false),
-            };
-            match crate::ticket_sync::handle(&store, &request) {
-                Ok(report) => Reply::Json(STATUS_OK, report),
-                Err(e)
-                    if e.downcast_ref::<crate::ticket_sync::SyncRefused>()
-                        .is_some() =>
-                {
-                    err(STATUS_BAD_REQUEST, e)
-                }
-                Err(e) => api_err(e),
-            }
-        }
-        (Method::Post, ["tickets"]) => {
-            let store = ticket_store_or_503!(app);
-            match create_local_ticket(&store, &body) {
-                Ok(v) => Reply::Json(STATUS_OK, v),
-                Err(e) => api_err(e),
-            }
-        }
-        (Method::Get, ["tickets", key, "pr"]) => {
-            let store = ticket_store_or_503!(app);
-            let ticket = match store.get(key) {
-                Ok((ticket, _body, _extra)) => ticket,
-                Err(e) => return Ok(api_err(e)),
-            };
-            let Some(project) = app.projects.get(&ticket.service) else {
-                return Ok(err(
-                    STATUS_NOT_FOUND,
-                    format!("no project for service {}", ticket.service),
-                ));
-            };
-            let project_dir = PathBuf::from(project.path);
-            let refresh = flag_param(q, QUERY_REFRESH, false);
-            pr_reply(crate::prs::handle_ticket_pr_cached(
-                &app.pr_status,
-                &ticket,
-                key,
-                &project_dir,
-                refresh,
-            ))
-        }
-        (Method::Get, ["tickets", key, "worktree"]) => {
-            let store = ticket_store_or_503!(app);
-            match store.get(key) {
-                Ok((ticket, _body, _extra)) => {
-                    Reply::Json(STATUS_OK, json!(ticket_worktree(app, &store, &ticket)))
-                }
-                Err(e) => api_err(e),
-            }
-        }
-        (Method::Post, ["tickets", key, "terminal"]) => {
-            let store = ticket_store_or_503!(app);
-            match store.get(key) {
-                Ok((ticket, _body, _extra)) => {
-                    let ensured = ticket_terminal(app, &store, &ticket);
-                    app.route_caches.worktrees.clear();
-                    match ensured {
-                        Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
-                        Err(error) => api_err(error),
-                    }
-                }
-                Err(e) => api_err(e),
-            }
-        }
+        ) => ticket_cost_detail(app, key),
+        (Method::Get, ["tickets"]) => list_tickets(app, q)?,
+        (Method::Post, ["tickets", "sync"]) => sync_tickets(app, q)?,
+        (Method::Post, ["tickets"]) => create_ticket(app, body)?,
+        (Method::Get, ["tickets", key, "pr"]) => ticket_pr(app, key, q)?,
+        (Method::Get, ["tickets", key, "worktree"]) => get_ticket_worktree(app, key)?,
+        (Method::Post, ["tickets", key, "terminal"]) => open_ticket_terminal(app, key)?,
         (Method::Post, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
-            let Some(engine) = app.flows.as_ref() else {
-                return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
-            };
-            let store = ticket_store_or_503!(app);
-            let ticket = match store.get(key) {
-                Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
-                Err(e) => return Ok(api_err(e)),
-            };
-            if store.detail_purged(key)? {
-                return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
-            }
-            let request: TicketFlowRequest = match parse_body_or_default(body) {
-                Ok(request) => request,
-                Err(error) => return Ok(api_err(error)),
-            };
-            let reply = crate::flows::start_ticket_flow(engine, ticket, request);
-            Reply::Json(reply.status, reply.body)
+            post_ticket_flow(app, key, body)?
         }
         (Method::Get, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
-            let Some(engine) = app.flows.as_ref() else {
-                return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
-            };
-            let reply = crate::flows::read_ticket_flow(engine, key);
-            Reply::Json(reply.status, reply.body)
+            get_ticket_flow(app, key)?
         }
-        (Method::Get, ["tickets", key]) => {
-            let store = ticket_store_or_503!(app);
-            match store.get(key) {
-                Ok((stored, ticket_body, _extra)) => {
-                    let mut ticket = crate::ticket_sync::ticket_view(&stored);
-                    crate::ticket_links::attach_one(&store, &mut ticket);
-                    ticket.detail_purged = store.detail_purged(key)?;
-                    crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
-                    Reply::Json(STATUS_OK, json!({ "ticket": ticket, "body": ticket_body }))
-                }
-                Err(e) => api_err(e),
-            }
-        }
+        (Method::Get, ["tickets", key]) => get_ticket(app, key)?,
         (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
-            let store = ticket_store_or_503!(app);
-            let request = match parse_body(body) {
-                Ok(request) => request,
-                Err(error) => return Ok(api_err(error)),
-            };
-            match crate::ticket_links::put(&store, key, request) {
-                Ok(view) => Reply::Json(STATUS_OK, view),
-                Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::LinksError>() {
-                    Some(aidp_tickets::models::enums::LinksError::Cycle) => err(STATUS_CONFLICT, e),
-                    Some(_) => err(STATUS_BAD_REQUEST, e),
-                    None => api_err(&e),
-                },
-            }
+            put_ticket_links(app, key, body)?
         }
-        (Method::Post, ["tickets", key, "start"]) => {
-            let store = ticket_store_or_503!(app);
-            if store.detail_purged(key)? {
-                return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
-            }
-            let force = lenient_body::<StartTicketRequest>(&body).force;
-            let overrides = match StartOverrides::from_body(&body)
-                .and_then(|parsed| parsed.check_service(&store).map(|()| parsed))
-                .and_then(|parsed| match &parsed.flow {
-                    Some(flow) => {
-                        crate::manual_run::check_flow(app.sessions.configured_skill_root(), flow)
-                            .map(|()| parsed)
-                    }
-                    None => Ok(parsed),
-                }) {
-                Ok(parsed) => parsed,
-                Err(e) => return Ok(api_err(&e)),
-            };
-            match manual_start_ticket(app, &store, key, force, &overrides) {
-                Ok(StartOutcome::Ok(mut v)) => {
-                    crate::manual_run::attach_launch(&store, key, &mut v);
-                    Reply::Json(STATUS_OK, v)
-                }
-                Ok(StartOutcome::Refused { status, message }) => err(status, message),
-                Err(e) => ticket_refusal(&e),
-            }
-        }
-        (Method::Post, ["tickets", key, "adopt"]) => {
-            let store = ticket_store_or_503!(app);
-            let Some(reference) = serde_json::from_value::<AdoptRequest>(body)
-                .ok()
-                .and_then(|request| request.pr.gh_reference())
-            else {
-                return Ok(err(STATUS_BAD_REQUEST, "pr (url or number) is required"));
-            };
-            match app.dispatcher.adopt_ticket(&store, key, &reference) {
-                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(response)?),
-                Err(e) => api_err(&e),
-            }
-        }
-        (Method::Post, ["tickets", key, "cancel"]) => {
-            let store = ticket_store_or_503!(app);
-            let reason = lenient_body::<TicketCancelRequest>(&body)
-                .reason
-                .unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
-            match cancel_ticket_http(&store, &app.bus, app.flows.as_ref(), key, reason) {
-                Ok(v) => Reply::Json(STATUS_OK, v),
-                Err(e) => ticket_refusal(&e),
-            }
-        }
-        (Method::Post, ["tickets", key, "route"]) => {
-            let store = ticket_store_or_503!(app);
-            let asked: TicketRouteRequest = lenient_body(&body);
-            let Some(service) = asked.service.as_deref() else {
-                return Ok(err(STATUS_BAD_REQUEST, SERVICE_REQUIRED_MESSAGE));
-            };
-            match route_ticket_http(&store, key, service, asked.template.as_deref()) {
-                Ok(v) => Reply::Json(STATUS_OK, v),
-                Err(e) => api_err(e),
-            }
-        }
-        (Method::Post, ["tickets", key, "complexity"]) => {
-            let store = ticket_store_or_503!(app);
-            let asked: TicketComplexityRequest = lenient_body(&body);
-            let size = asked.complexity.as_deref();
-            if size.is_some_and(|size| {
-                !aidp_tickets::models::constants::complexity::COMPLEXITY_SIZES.contains(&size)
-            }) {
-                return Ok(err(
-                    STATUS_BAD_REQUEST,
-                    "complexity must be small, medium or large",
-                ));
-            }
-            match store.update_with(key, |ticket, _, _| {
-                aidp_tickets::complexity::set(ticket, size)
-            }) {
-                Ok((ticket, ())) => Reply::Json(STATUS_OK, json!(ticket)),
-                Err(e) => api_err(e),
-            }
-        }
-        (Method::Post, ["tickets", key, "status"]) => {
-            let store = ticket_store_or_503!(app);
-            let asked: TicketStatusRequest = lenient_body(&body);
-            let Some(status_str) = asked.status.as_deref() else {
-                return Ok(err(STATUS_BAD_REQUEST, "status is required"));
-            };
-            let to = match status_str.parse::<Status>() {
-                Ok(s) => s,
-                Err(e) => return Ok(api_err(e)),
-            };
-            let (reason, force) = (asked.reason, asked.force);
-            let phase = match asked.phase.as_deref() {
-                Some(text) => match model::Phase::parse(text) {
-                    Some(phase) => Some(phase),
-                    None => {
-                        return Ok(err(
-                            STATUS_BAD_REQUEST,
-                            "phase must be dev, to-test or testing",
-                        ))
-                    }
-                },
-                None => None,
-            };
-            let same_status = phase.is_some()
-                && store
-                    .get(key)
-                    .is_ok_and(|(current, _, _)| current.status == to);
-            let moved = if same_status {
-                Ok(json!({ "key": key, "from": to.as_str(), "to": to.as_str() }))
-            } else {
-                transition_ticket_http(&store, &app.bus, key, to, reason, force)
-            };
-            match moved.and_then(|mut v| {
-                if let Some(phase) = phase {
-                    apply_phase_http(&store, key, phase)?;
-                    v["phase"] = json!(phase.as_str());
-                }
-                Ok(v)
-            }) {
-                Ok(v) => Reply::Json(STATUS_OK, v),
-                Err(e) => ticket_refusal(&e),
-            }
-        }
+        (Method::Post, ["tickets", key, "start"]) => start_ticket(app, key, body)?,
+        (Method::Post, ["tickets", key, "adopt"]) => adopt_ticket(app, key, body)?,
+        (Method::Post, ["tickets", key, "cancel"]) => cancel_ticket(app, key, body)?,
+        (Method::Post, ["tickets", key, "route"]) => route_ticket(app, key, body)?,
+        (Method::Post, ["tickets", key, "complexity"]) => set_ticket_complexity(app, key, body)?,
+        (Method::Post, ["tickets", key, "status"]) => set_ticket_status(app, key, body)?,
 
-        (Method::Post, ["tickets", key, "force"]) => {
-            let store = ticket_store_or_503!(app);
-            let request: crate::models::TicketForceRequest = match parse_body(body) {
-                Ok(request) => request,
-                Err(error) => return Ok(api_err(error)),
-            };
-            match crate::ticket_force::force_ticket(
-                &store,
-                &app.bus,
-                app.flows.as_ref(),
-                key,
-                &request,
-            ) {
-                Ok(reply) => Reply::Json(STATUS_OK, serde_json::to_value(reply)?),
-                Err(e) => api_err(e),
-            }
-        }
+        (Method::Post, ["tickets", key, "force"]) => force_ticket(app, key, body)?,
 
         _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
     })
+}
+
+fn ticket_costs(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Result<Reply> {
+    let keys: Option<Vec<String>> = text_param(q, "keys").map(|raw| {
+        aidp_util::text::comma_list(&raw)
+            .map(str::to_string)
+            .collect()
+    });
+    if keys.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(Reply::Json(STATUS_OK, json!({})));
+    }
+    let all = app.sessions.stream(crate::models::SessionQuery {
+        tickets: keys.clone(),
+        with_ticket: true,
+        ..Default::default()
+    });
+    let report =
+        crate::cost_routes::ticket_costs_report(&all, app.vault_root.as_deref(), keys.as_deref());
+    Ok(Reply::Json(STATUS_OK, json!(report)))
+}
+
+fn ticket_cost(app: &Arc<App>, key: &str) -> Reply {
+    let all = app.sessions.ticket_window_records(key);
+    let rate_limit = app.sessions.rate_limit();
+    match crate::cost_routes::ticket_cost_report(
+        key,
+        &all,
+        app.vault_root.as_deref(),
+        rate_limit.as_ref(),
+    ) {
+        Some(report) => Reply::Json(STATUS_OK, json!(report)),
+        None => err(STATUS_NOT_FOUND, "no session or note for this ticket"),
+    }
+}
+
+fn ticket_cost_detail(app: &Arc<App>, key: &str) -> Reply {
+    let all = app.sessions.query(&crate::models::SessionQuery {
+        ticket: Some(key.to_string()),
+        ..Default::default()
+    });
+    Reply::Json(
+        STATUS_OK,
+        json!(crate::issue_cost::issue_cost_report(
+            app.vault_root.as_deref(),
+            key,
+            &all
+        )),
+    )
+}
+
+fn list_tickets(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let status = match text_param(q, QUERY_STATUS) {
+        Some(s) => s
+            .split(',')
+            .map(str::parse::<Status>)
+            .collect::<anyhow::Result<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    let source = match text_param(q, QUERY_SOURCE) {
+        Some(s) => Some(s.parse::<Source>()?),
+        None => None,
+    };
+    let filter = ListFilter {
+        status,
+        service: text_param(q, QUERY_SERVICE),
+        source,
+        archived: false,
+        updated_since_ms: None,
+    };
+    let names_finished = filter.status.iter().any(|status| status.is_finished());
+    let include_done = flag_param(q, "include_done", false);
+    let mut tickets = if include_done || names_finished {
+        store.list(&filter)?
+    } else {
+        store.list_live(&filter)?
+    };
+    order_to_test_lane(&mut tickets);
+    tickets.truncate(number_param(q, QUERY_LIMIT, DEFAULT_TICKETS_LIMIT));
+    let mut views: Vec<_> = tickets
+        .iter()
+        .map(crate::ticket_sync::ticket_view)
+        .collect();
+    crate::ticket_links::attach_list(&store, &tickets, &mut views);
+    crate::ticket_flow_summary::attach_list(app.flows.as_ref(), &mut views);
+    Ok(Reply::Json(STATUS_OK, json!(views)))
+}
+
+fn sync_tickets(app: &Arc<App>, q: &HashMap<String, String>) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let request = crate::ticket_sync::SyncRequest {
+        source: text_param(q, QUERY_SOURCE),
+        repo: text_param(q, "repo"),
+        limit: text_param(q, "limit").and_then(|v| v.parse().ok()),
+        dry_run: flag_param(q, "dry_run", false),
+    };
+    Ok(match crate::ticket_sync::handle(&store, &request) {
+        Ok(report) => Reply::Json(STATUS_OK, report),
+        Err(e)
+            if e.downcast_ref::<crate::ticket_sync::SyncRefused>()
+                .is_some() =>
+        {
+            err(STATUS_BAD_REQUEST, e)
+        }
+        Err(e) => api_err(e),
+    })
+}
+
+fn create_ticket(app: &Arc<App>, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    Ok(match create_local_ticket(&store, &body) {
+        Ok(v) => Reply::Json(STATUS_OK, v),
+        Err(e) => api_err(e),
+    })
+}
+
+fn ticket_pr(app: &Arc<App>, key: &str, q: &HashMap<String, String>) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let ticket = match store.get(key) {
+        Ok((ticket, _body, _extra)) => ticket,
+        Err(e) => return Ok(api_err(e)),
+    };
+    let Some(project) = app.projects.get(&ticket.service) else {
+        return Ok(err(
+            STATUS_NOT_FOUND,
+            format!("no project for service {}", ticket.service),
+        ));
+    };
+    let project_dir = PathBuf::from(project.path);
+    let refresh = flag_param(q, QUERY_REFRESH, false);
+    Ok(pr_reply(crate::prs::handle_ticket_pr_cached(
+        &app.pr_status,
+        &ticket,
+        key,
+        &project_dir,
+        refresh,
+    )))
+}
+
+fn get_ticket_worktree(app: &Arc<App>, key: &str) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    Ok(match store.get(key) {
+        Ok((ticket, _body, _extra)) => {
+            Reply::Json(STATUS_OK, json!(ticket_worktree(app, &store, &ticket)))
+        }
+        Err(e) => api_err(e),
+    })
+}
+
+fn open_ticket_terminal(app: &Arc<App>, key: &str) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    Ok(match store.get(key) {
+        Ok((ticket, _body, _extra)) => {
+            let ensured = ticket_terminal(app, &store, &ticket);
+            app.route_caches.worktrees.clear();
+            match ensured {
+                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
+                Err(error) => api_err(error),
+            }
+        }
+        Err(e) => api_err(e),
+    })
+}
+
+fn post_ticket_flow(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let Some(engine) = app.flows.as_ref() else {
+        return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
+    };
+    let store = ticket_store_or_503!(app);
+    let ticket = match store.get(key) {
+        Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
+        Err(e) => return Ok(api_err(e)),
+    };
+    if store.detail_purged(key)? {
+        return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
+    }
+    let request: TicketFlowRequest = match parse_body_or_default(body) {
+        Ok(request) => request,
+        Err(error) => return Ok(api_err(error)),
+    };
+    let reply = crate::flows::start_ticket_flow(engine, ticket, request);
+    Ok(Reply::Json(reply.status, reply.body))
+}
+
+fn get_ticket_flow(app: &Arc<App>, key: &str) -> anyhow::Result<Reply> {
+    let Some(engine) = app.flows.as_ref() else {
+        return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
+    };
+    let reply = crate::flows::read_ticket_flow(engine, key);
+    Ok(Reply::Json(reply.status, reply.body))
+}
+
+fn get_ticket(app: &Arc<App>, key: &str) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    Ok(match store.get(key) {
+        Ok((stored, ticket_body, _extra)) => {
+            let mut ticket = crate::ticket_sync::ticket_view(&stored);
+            crate::ticket_links::attach_one(&store, &mut ticket);
+            ticket.detail_purged = store.detail_purged(key)?;
+            crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
+            Reply::Json(STATUS_OK, json!({ "ticket": ticket, "body": ticket_body }))
+        }
+        Err(e) => api_err(e),
+    })
+}
+
+fn put_ticket_links(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let request = match parse_body(body) {
+        Ok(request) => request,
+        Err(error) => return Ok(api_err(error)),
+    };
+    Ok(match crate::ticket_links::put(&store, key, request) {
+        Ok(view) => Reply::Json(STATUS_OK, view),
+        Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::LinksError>() {
+            Some(aidp_tickets::models::enums::LinksError::Cycle) => err(STATUS_CONFLICT, e),
+            Some(_) => err(STATUS_BAD_REQUEST, e),
+            None => api_err(&e),
+        },
+    })
+}
+
+fn start_ticket(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    if store.detail_purged(key)? {
+        return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
+    }
+    let force = lenient_body::<StartTicketRequest>(&body).force;
+    let overrides = match StartOverrides::from_body(&body)
+        .and_then(|parsed| parsed.check_service(&store).map(|()| parsed))
+        .and_then(|parsed| match &parsed.flow {
+            Some(flow) => crate::manual_run::check_flow(app.sessions.configured_skill_root(), flow)
+                .map(|()| parsed),
+            None => Ok(parsed),
+        }) {
+        Ok(parsed) => parsed,
+        Err(e) => return Ok(api_err(&e)),
+    };
+    Ok(
+        match manual_start_ticket(app, &store, key, force, &overrides) {
+            Ok(StartOutcome::Ok(mut v)) => {
+                crate::manual_run::attach_launch(&store, key, &mut v);
+                Reply::Json(STATUS_OK, v)
+            }
+            Ok(StartOutcome::Refused { status, message }) => err(status, message),
+            Err(e) => ticket_refusal(&e),
+        },
+    )
+}
+
+fn adopt_ticket(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let Some(reference) = serde_json::from_value::<AdoptRequest>(body)
+        .ok()
+        .and_then(|request| request.pr.gh_reference())
+    else {
+        return Ok(err(STATUS_BAD_REQUEST, "pr (url or number) is required"));
+    };
+    Ok(match app.dispatcher.adopt_ticket(&store, key, &reference) {
+        Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(response)?),
+        Err(e) => api_err(&e),
+    })
+}
+
+fn cancel_ticket(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let reason = lenient_body::<TicketCancelRequest>(&body)
+        .reason
+        .unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
+    Ok(
+        match cancel_ticket_http(&store, &app.bus, app.flows.as_ref(), key, reason) {
+            Ok(v) => Reply::Json(STATUS_OK, v),
+            Err(e) => ticket_refusal(&e),
+        },
+    )
+}
+
+fn route_ticket(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let asked: TicketRouteRequest = lenient_body(&body);
+    let Some(service) = asked.service.as_deref() else {
+        return Ok(err(STATUS_BAD_REQUEST, SERVICE_REQUIRED_MESSAGE));
+    };
+    Ok(
+        match route_ticket_http(&store, key, service, asked.template.as_deref()) {
+            Ok(v) => Reply::Json(STATUS_OK, v),
+            Err(e) => api_err(e),
+        },
+    )
+}
+
+fn set_ticket_complexity(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let asked: TicketComplexityRequest = lenient_body(&body);
+    let size = asked.complexity.as_deref();
+    if size.is_some_and(|size| {
+        !aidp_tickets::models::constants::complexity::COMPLEXITY_SIZES.contains(&size)
+    }) {
+        return Ok(err(
+            STATUS_BAD_REQUEST,
+            "complexity must be small, medium or large",
+        ));
+    }
+    Ok(
+        match store.update_with(key, |ticket, _, _| {
+            aidp_tickets::complexity::set(ticket, size)
+        }) {
+            Ok((ticket, ())) => Reply::Json(STATUS_OK, json!(ticket)),
+            Err(e) => api_err(e),
+        },
+    )
+}
+
+fn set_ticket_status(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let asked: TicketStatusRequest = lenient_body(&body);
+    let Some(status_str) = asked.status.as_deref() else {
+        return Ok(err(STATUS_BAD_REQUEST, "status is required"));
+    };
+    let to = match status_str.parse::<Status>() {
+        Ok(s) => s,
+        Err(e) => return Ok(api_err(e)),
+    };
+    let (reason, force) = (asked.reason, asked.force);
+    let phase = match asked.phase.as_deref() {
+        Some(text) => match model::Phase::parse(text) {
+            Some(phase) => Some(phase),
+            None => {
+                return Ok(err(
+                    STATUS_BAD_REQUEST,
+                    "phase must be dev, to-test or testing",
+                ))
+            }
+        },
+        None => None,
+    };
+    let same_status = phase.is_some()
+        && store
+            .get(key)
+            .is_ok_and(|(current, _, _)| current.status == to);
+    let moved = if same_status {
+        Ok(json!({ "key": key, "from": to.as_str(), "to": to.as_str() }))
+    } else {
+        transition_ticket_http(&store, &app.bus, key, to, reason, force)
+    };
+    Ok(
+        match moved.and_then(|mut v| {
+            if let Some(phase) = phase {
+                apply_phase_http(&store, key, phase)?;
+                v["phase"] = json!(phase.as_str());
+            }
+            Ok(v)
+        }) {
+            Ok(v) => Reply::Json(STATUS_OK, v),
+            Err(e) => ticket_refusal(&e),
+        },
+    )
+}
+
+fn force_ticket(app: &Arc<App>, key: &str, body: Value) -> anyhow::Result<Reply> {
+    let store = ticket_store_or_503!(app);
+    let request: crate::models::TicketForceRequest = match parse_body(body) {
+        Ok(request) => request,
+        Err(error) => return Ok(api_err(error)),
+    };
+    Ok(
+        match crate::ticket_force::force_ticket(&store, &app.bus, app.flows.as_ref(), key, &request)
+        {
+            Ok(reply) => Reply::Json(STATUS_OK, serde_json::to_value(reply)?),
+            Err(e) => api_err(e),
+        },
+    )
 }
 
 /// The body of `GET /api/tickets/:key/worktree`.

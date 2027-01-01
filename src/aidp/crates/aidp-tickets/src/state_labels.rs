@@ -10,9 +10,8 @@
 //! alone. The family is every label starting with `github.label_prefix`;
 //! an edit removes every other member, so at most one stays.
 
-use crate::config::GithubConfig;
+use crate::config::{blocked_key, GithubConfig};
 use crate::model::{Phase, Status, Ticket};
-use crate::models::constants::github::STATUS_REASON_SEPARATOR;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::enums::BlockedReason;
 
@@ -90,13 +89,6 @@ fn status_label(cfg: &GithubConfig, key: &str) -> Option<String> {
         .get(key)
         .map(|label| label.trim().to_string())
         .filter(|label| !label.is_empty())
-}
-
-pub(crate) fn blocked_key(reason: &str) -> String {
-    format!(
-        "{}{STATUS_REASON_SEPARATOR}{reason}",
-        Status::Blocked.as_str()
-    )
 }
 
 /// The label `ticket` wants, from its status and blocked reason.

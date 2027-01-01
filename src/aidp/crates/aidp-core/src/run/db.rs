@@ -306,7 +306,7 @@ fn write_split(
     });
     let route_input = state
         .inputs
-        .get(crate::run::layout::INPUT_ROUTE)
+        .get(crate::models::constants::run_inputs::INPUT_ROUTE)
         .and_then(|value| value.as_str())
         .map(str::to_string);
     transaction.execute(

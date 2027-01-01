@@ -1,3 +1,4 @@
+use aidp_testkit::wait::wait_until;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -64,14 +65,11 @@ fn wait_for(
     ttl: Duration,
     name: &'static str,
 ) {
-    let deadline = Instant::now() + WAIT;
-    while cache
-        .get_or_start(Path::new(program), env, ttl, move || named(name))
-        .is_none_or(|catalog| catalog.models[0].0 != name)
-    {
-        assert!(Instant::now() < deadline, "{name} never listed");
-        std::thread::yield_now();
-    }
+    wait_until(&format!("{name} never listed"), WAIT, || {
+        cache
+            .get_or_start(Path::new(program), env, ttl, move || named(name))
+            .is_some_and(|catalog| catalog.models[0].0 == name)
+    });
 }
 
 #[test]

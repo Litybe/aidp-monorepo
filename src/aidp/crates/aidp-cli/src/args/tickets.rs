@@ -284,3 +284,13 @@ pub enum Op {
         url: DaemonUrl,
     },
 }
+
+/// How the ticket vault is located, filled from the global `--vault` and
+/// `--workspace-root` flags before a ticket command runs.
+#[derive(Clone)]
+pub struct TicketLoc {
+    /// The global `--vault` value.
+    pub vault: Option<PathBuf>,
+    /// The global `--workspace-root` value.
+    pub workspace_root: Option<PathBuf>,
+}

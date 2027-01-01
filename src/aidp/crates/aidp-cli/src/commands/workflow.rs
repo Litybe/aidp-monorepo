@@ -1,7 +1,7 @@
 use super::run_loader::load_run;
-use super::CommandOutput;
-use crate::args::WorkflowOp;
+use crate::args::workflow::WorkflowOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::{
     AWAITING_COMPOSITE_NOTE, AWAITING_PLAN_NOTE, PHASE_AWAITING_COMPOSITE, PHASE_AWAITING_PLAN,
     PHASE_PLAN_COMPILED,

@@ -1,6 +1,6 @@
 //! Names and limits of the compile-time knowledge block of a stage prompt.
 
-use crate::run::layout::{INPUT_JIRA_KEY, INPUT_PROMPT, INPUT_TARGET};
+use crate::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_PROMPT, INPUT_TARGET};
 
 /// Key of the knowledge block in the pipeline `settings`.
 pub const SETTINGS_KNOWLEDGE_KEY: &str = "knowledge";

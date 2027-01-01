@@ -1,6 +1,7 @@
 //! A gateway served on a free loopback port for one test, stopped when dropped.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use super::config::config;
+use aidp_gateway::http::{serve_on, ServeHandle};
 use serde_json::Value;
 use std::fs;
 use std::net::TcpListener;
@@ -21,14 +22,7 @@ impl TestDaemon {
         fs::write(state_dir.join(DEFAULTS_SEEDED_MARKER), "").unwrap();
         let listener = TcpListener::bind((LOOPBACK, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let config = HttpConfig {
-            state_dir,
-            vault_root: vault.to_path_buf(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        };
+        let config = config(state_dir, vault.to_path_buf());
         Self {
             port,
             handle: Some(serve_on(listener, config).unwrap()),
@@ -61,8 +55,11 @@ impl Drop for TestDaemon {
 }
 
 /// The status and JSON body of a call, whether it succeeded or was refused.
-fn reply(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-    let response = result.unwrap_or_else(|error| error.into_response().unwrap());
+pub fn reply(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
+    let response = match result {
+        Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+        Err(error) => panic!("request failed: {error}"),
+    };
     (
         response.status(),
         response.into_json().unwrap_or(Value::Null),

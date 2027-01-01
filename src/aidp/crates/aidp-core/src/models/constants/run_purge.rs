@@ -1,6 +1,8 @@
 //! SQL and JSON keys of the purge of the detail of old final daemon runs and of old legacy imports.
 
-use crate::run::layout::{INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_ROUTE, INPUT_TARGET};
+use crate::models::constants::run_inputs::{
+    INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_ROUTE, INPUT_TARGET,
+};
 
 /// Final daemon runs ended before `?1` whose detail is not purged yet, oldest first; `runs_purgeable` serves it.
 pub const SELECT_PURGEABLE_RUNS: &str = "SELECT num, run_id, run_dir, data, native, (SELECT request FROM run_cold WHERE run = runs.num) FROM runs WHERE is_final = 1 AND detail_purged = 0 AND native IS NOT NULL AND status IN ('done', 'failed', 'cancelled') AND ended_at_ms > 0 AND ended_at_ms < ?1 ORDER BY ended_at_ms LIMIT ?2";

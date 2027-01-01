@@ -1,16 +1,13 @@
 use super::*;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::strings::strings;
 
 const REVIEW_REPLY: &str = include_str!("fixtures/pr_writes/review_submitted.json");
 const COMMENT: &str = include_str!("fixtures/pr_writes/comment.json");
 
 const REPO: &str = "o/r";
 const HEAD: &str = "abc123";
-
-fn args(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| part.to_string()).collect()
-}
 
 fn draft(path: &str, line: u32, body: &str) -> ReviewDraft {
     ReviewDraft {
@@ -42,7 +39,7 @@ fn review_with_two_drafts_is_one_gh_call() {
     assert_eq!(calls.len(), 1);
     assert_eq!(
         calls[0][..4],
-        args(&["api", "-X", "POST", "repos/o/r/pulls/7/reviews"])[..]
+        strings(&["api", "-X", "POST", "repos/o/r/pulls/7/reviews"])[..]
     );
     assert_eq!(calls[0][4], "--input");
     assert_eq!(outcome.id, 4242);
@@ -98,15 +95,15 @@ fn global_comment_paths() {
     let calls = runner.argvs();
     assert_eq!(
         calls[0][..4],
-        args(&["api", "-X", "POST", "repos/o/r/issues/7/comments"])[..]
+        strings(&["api", "-X", "POST", "repos/o/r/issues/7/comments"])[..]
     );
     assert_eq!(
         calls[1][..4],
-        args(&["api", "-X", "PATCH", "repos/o/r/issues/comments/55"])[..]
+        strings(&["api", "-X", "PATCH", "repos/o/r/issues/comments/55"])[..]
     );
     assert_eq!(
         calls[2],
-        args(&["api", "-X", "DELETE", "repos/o/r/issues/comments/55"])
+        strings(&["api", "-X", "DELETE", "repos/o/r/issues/comments/55"])
     );
     assert_eq!(created.id, 55);
 }
@@ -122,7 +119,7 @@ fn review_comment_edit_delete_and_create_paths() {
     assert_eq!(calls[1][3], "repos/o/r/pulls/comments/55");
     assert_eq!(
         calls[2],
-        args(&["api", "-X", "DELETE", "repos/o/r/pulls/comments/55"])
+        strings(&["api", "-X", "DELETE", "repos/o/r/pulls/comments/55"])
     );
 }
 
@@ -146,6 +143,6 @@ fn comment_author_reads_user_login() {
     assert_eq!(login, "alice");
     assert_eq!(
         runner.argvs()[0],
-        args(&["api", "repos/o/r/issues/comments/55"])
+        strings(&["api", "repos/o/r/issues/comments/55"])
     );
 }

@@ -8,12 +8,13 @@ use crate::flows::registry::{
 };
 use crate::flows::FlowEngineConfig;
 use aidp_core::id::SystemIdGen;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, ScriptedProcessRunner, SpawnedChild};
+use aidp_core::models::process::ScriptedOutput;
+use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::model::IssueType;
 use serde::Serialize;
 use serde_json::json;
-use std::process::Output;
 use std::time::Duration;
 
 const CONFIG_FLOW: &str = include_str!("../fixtures/dispatcher_launch/config_flow.yaml");
@@ -590,28 +591,21 @@ fn the_test_lane_checkout_is_the_main_checkout_unless_a_test_checkout_is_set() {
 const GITHUB_ORIGIN: &[u8] = b"https://github.com/acme/svc.git\n";
 
 /// Answers `git remote get-url` with a GitHub origin and fails to start anything else, `gh` included.
-struct GhUnavailable;
-
-impl ProcessRunner for GhUnavailable {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+fn gh_unavailable() -> ScriptedRunner {
+    ScriptedRunner::new().answering(|spec| {
         if !spec.args.iter().any(|arg| arg == "get-url") {
             return Err(std::io::ErrorKind::NotFound.into());
         }
-        Ok(Output {
-            status: Default::default(),
+        Ok(ScriptedOutput {
             stdout: GITHUB_ORIGIN.to_vec(),
-            stderr: Vec::new(),
+            ..ScriptedOutput::default()
         })
-    }
-
-    fn spawn(&self, _: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::ErrorKind::Unsupported.into())
-    }
+    })
 }
 
 #[test]
 fn a_github_project_whose_pr_check_fails_is_not_launched() {
-    let _installed = aidp_core::host_runner::install(Arc::new(GhUnavailable));
+    let _installed = aidp_core::host_runner::install(gh_unavailable().runner());
     let rig = rig("pr-check-failed", CONFIG_SESSION);
     let project = rig._state.child(SERVICE);
     std::fs::create_dir_all(&project).unwrap();

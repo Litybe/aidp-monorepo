@@ -1,5 +1,6 @@
 //! `POST /api/worktrees/ensure` and `/remove` over an in-memory git.
 
+use crate::common::config;
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::ticket_terminal_response::TicketTerminalResponse;
@@ -134,12 +135,9 @@ impl Fixture {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let config = HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: vault.path().to_path_buf(),
             hook_token: HOOK_TOKEN.to_string(),
             ui_token: UI_TOKEN.to_string(),
-            read_only: false,
-            allowed_origins: vec![],
+            ..config::config(state.path().to_path_buf(), vault.path().to_path_buf())
         };
         let handle = serve_on(listener, config).unwrap();
         Fixture {

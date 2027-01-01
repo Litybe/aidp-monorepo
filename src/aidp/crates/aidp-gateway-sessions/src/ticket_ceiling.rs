@@ -2,13 +2,13 @@
 //! `budget.pixellab.per_ticket` (generations). The flow executor asks `exceeded` before it starts a
 //! pipeline step; an approved "continue?" calls `raise`, which lifts the ceilings of that ticket only.
 
-use crate::cost_routes::route_of_key_in;
 pub use crate::models::ceiling_hit::CeilingHit;
 use crate::models::ticket_budget_block::TicketBudgetBlock;
 use crate::models::ticket_pixellab_block::TicketPixellabBlock;
-use crate::run_costs::RunCosts;
+use crate::run_costs::{route_of_key_in, RunCosts};
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of};
+use crate::ticket_route::template_route_of;
 use aidp_tickets::budget_ticket::{check, exceeded_prompt, TicketBudgetCheck, TicketCeilings};
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::store::TicketStore;
@@ -29,7 +29,7 @@ fn usage_of(index: &RunCosts, vault: &Path, key: &str, records: &[SessionRecord]
     let store = TicketStore::open(vault).ok();
     TicketUse {
         route: route_of_key_in(index, store.as_ref(), key, || {
-            crate::cost_routes::template_route_of(records, key)
+            template_route_of(records, key)
         })
         .as_deref()
         .and_then(BudgetRoute::parse),

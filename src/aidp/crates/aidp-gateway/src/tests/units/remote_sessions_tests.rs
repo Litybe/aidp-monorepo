@@ -5,7 +5,7 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use std::io::Cursor;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const URL: &str = "https://claude.ai/code/session_abc";
 const WAIT: Duration = Duration::from_secs(10);
@@ -178,14 +178,9 @@ fn manager_with(behavior: ScriptedBehavior) -> Manager {
 }
 
 fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> RemoteSession {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if let Some(session) = manager.list().into_iter().find(&done) {
-            return session;
-        }
-        assert!(Instant::now() < deadline, "condition not reached");
-        thread::sleep(Duration::from_millis(20));
-    }
+    aidp_testkit::wait::wait_for("condition not reached", WAIT, || {
+        manager.list().into_iter().find(&done)
+    })
 }
 
 #[test]

@@ -1,15 +1,12 @@
 use super::*;
 use crate::models::constants::limits::MAX_QUERY_TERMS;
 use crate::text::match_expression_with;
+use aidp_testkit::strings::strings;
 
 const GLOSSARY: &str = include_str!("../fixtures/knowledge/Knowledge/_glossary.md");
 
 fn glossary() -> Glossary {
     Glossary::parse(GLOSSARY).unwrap()
-}
-
-fn words(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| part.to_string()).collect()
 }
 
 #[test]
@@ -33,7 +30,7 @@ fn a_missing_file_gives_no_glossary() {
 #[test]
 fn a_single_word_pulls_the_rest_of_its_group() {
     let added = glossary().expansions("le knockback est trop fort");
-    assert_eq!(added, [words(&["recul"])]);
+    assert_eq!(added, [strings(&["recul"])]);
 }
 
 #[test]
@@ -41,7 +38,7 @@ fn a_phrase_member_pulls_the_other_members() {
     let added = glossary().expansions("ajouter un coyote time au saut");
     assert_eq!(
         added,
-        [words(&["temps", "grace"]), words(&["grace", "time"])]
+        [strings(&["temps", "grace"]), strings(&["grace", "time"])]
     );
 }
 
@@ -54,7 +51,7 @@ fn half_a_phrase_does_not_match() {
 #[test]
 fn accents_case_and_plurals_do_not_block_a_match() {
     let added = glossary().expansions("TEMPS DE GRÂCE");
-    assert!(added.contains(&words(&["coyote", "time"])));
+    assert!(added.contains(&strings(&["coyote", "time"])));
     assert!(!glossary().expansions("des Knockbacks").is_empty());
 }
 

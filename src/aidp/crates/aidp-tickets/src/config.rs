@@ -10,8 +10,10 @@
 //! [`Config::default`].
 
 use crate::model::Status;
+use crate::models::constants::default_config::DEFAULT_CONFIG_YAML;
 use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
+    STATUS_REASON_SEPARATOR,
 };
 use crate::models::constants::state_keys::{CONFIG_HASH_MAX_BYTES, SETTING_PATH_SEPARATOR};
 use crate::models::enums::config_error::ConfigError;
@@ -20,11 +22,10 @@ use crate::models::enums::state_label::StateLabel;
 use crate::models::enums::unknown_policy::UnknownPolicy;
 use crate::models::enums::unknown_policy_setting::UnknownPolicySetting;
 use crate::models::enums::{BlockedReason, BudgetRoute};
+use crate::models::rule::Rule;
 use crate::models::token_amount::TokenAmount;
 use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
-use crate::state_labels::blocked_key;
-use crate::store::Stamp;
 use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
 use aidp_util::repo_slug::REPO_SEPARATOR;
 use aidp_util::sync::lock;
@@ -32,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::SystemTime;
 
 static UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -717,7 +719,7 @@ impl Config {
 /// `aidp ticket` invocation.
 pub fn load(vault_root: &Path) -> Config {
     match crate::state_access::state_dir(vault_root) {
-        Ok(dir) => crate::store::cached_config(&dir),
+        Ok(dir) => cached_config(&dir),
         Err(_) => Config::default(),
     }
 }
@@ -805,7 +807,7 @@ fn small_file_digest(file: &Path, stamp: Stamp) -> Option<[u8; 32]> {
 
 fn apply_dir(dir: &Path) -> bool {
     let file = dir.join(CONFIG_YAML_FILE);
-    let stamp = crate::store::stamp_of(&file);
+    let stamp = stamp_of(&file);
     let blank = stamp.is_none_or(|(_, length)| length == 0);
     let digest = small_file_digest(&file, stamp);
     let (known, cached) = with_apply_state(|state| {
@@ -960,8 +962,8 @@ fn check_routing_file(file: &Path) -> Result<(), ConfigError> {
 /// cannot: an unreadable file, or text that is not valid YAML (or not a valid `Config`).
 pub fn config_error_dir(config_dir: &Path) -> Option<String> {
     let stamps = (
-        crate::store::stamp_of(&config_dir.join(CONFIG_YAML_FILE)),
-        crate::store::stamp_of(&config_dir.join(ROUTING_FILE)),
+        stamp_of(&config_dir.join(CONFIG_YAML_FILE)),
+        stamp_of(&config_dir.join(ROUTING_FILE)),
     );
     let mut cache = lock(ERROR_CACHE.get_or_init(Mutex::default));
     if let Some((known, verdict)) = cache.get(config_dir) {
@@ -1009,96 +1011,7 @@ pub fn require_valid(vault_root: &Path) -> anyhow::Result<Config> {
 /// `default_yaml_parses_into_the_default_config`: this text must parse to
 /// exactly `Config::default()`.
 pub fn default_yaml() -> &'static str {
-    r#"# aidp ticket dispatcher configuration (vision §8). Edited by hand, read on
-# every tick; a missing or partial file behaves exactly like the defaults
-# shown here.
-
-dispatcher:
-  slots: 3                      # dev lane: flows (worktrees) running at once, across every service
-  test_slots: 1                 # test lane: test flows at once per project (main checkout, Unity editor)
-  bug_slots: 1                  # bug lane: bug tickets at once, beside the dev lane (never a dev slot)
-  tick_seconds: 60
-  permission_mode: bypass        # ask | accept_edits | plan | auto | bypass | deny_unlisted
-  model: claude-sonnet-5
-  auto_approve_gates: [pr]      # "*" approves every gate; anything else blocks the ticket (blocked: gate:<stage>)
-  max_attempts: 2
-  gate_timeout_hours: 12
-  paused: false
-  launch: session               # session | flow: how a queued ticket is launched
-  night:                        # heavy (opus) runs only in the night window
-    enabled: false
-    start: "22:00"              # local time
-    end: "07:00"
-    heavy_after_reset: true     # ...and only just after a 5h window reset
-    heavy_window_minutes: 30
-  # stop_at_7d_percent: 85      # no launch once the 7-day window reaches 85 %
-  max_worktrees_per_project: 3  # tickets of one project that may hold a worktree at once
-  worktree_copy:                # untracked files copied into each new worktree
-    - ".claude/settings.local.json"
-    - ".aidp/*.json"
-
-budget:
-  max_utilization_5h: 0.80
-  max_utilization_7d: 0.90
-  reserve_per_run_5h: 0.10       # estimated cost of one dev run on the 5h window
-  reserve_per_run_7d: 0.02
-  unknown_policy: conservative   # no snapshot yet: run one session at a time
-  learn: true                    # refine the reserve from observed deltas
-  rate_limit_patterns:           # substrings that mark a session killed by the usage limit
-    - "rate limit"
-    - "usage limit"
-    - "hit your limit"
-    - "429"
-    - "rate_limit"
-  per_ticket:                    # token ceiling of one ticket (3M, 500k or a number)
-    code: 3M
-    art: 1.5M
-    map: 2M
-    doc: 0.5M
-    audio: 1M
-    default: 2M
-  pixellab:
-    min_reserve: 0               # no art launch below this balance (0 = off)
-    per_ticket: 10               # generations one ticket may use
-
-local:
-  key_prefix: LOC
-  archive_after_days: 30         # done/cancelled moved to <service>/archive/
-
-github:                          # GitHub issues as the ticket source (aidp ticket sync)
-  repos: []                      # e.g. [Litybe/PixelHood] or [{ repo: Litybe/PixelHood, service: PixelHood, key_prefix: GH }]
-  sync_minutes: 10               # daemon sync rhythm; 0 = only the manual sync
-  limit: 200                     # open issues read per repository and sync
-  native_dependencies: true      # also read GitHub's blocked_by dependencies (one call per issue)
-  ready_required: true           # a complete issue waits for aidp:ready (blocked: not-ready)
-  label_prefix: "aidp:"          # state label family: one label at a time on an issue
-  status_labels:                 # ticket status (or blocked:<reason>) -> state label
-    todo: "aidp:ready"
-    queued: "aidp:queued"
-    in-progress: "aidp:in-progress"
-    in-review: "aidp:awaiting-merge"
-    done: "aidp:done"
-    blocked: "aidp:blocked"
-    "blocked:needs-refine": "aidp:triage"
-    "blocked:needs-routing": "aidp:triage"
-    "blocked:skip": "aidp:skip"
-  phase_labels:                  # set by a flow while the ticket stays in-progress
-    - "aidp:review"
-    - "aidp:fixing"
-    - "aidp:to-test"
-    - "aidp:testing"
-
-doctor:                          # investigates a failed, escalated or stuck flow by itself
-  enabled: true
-  stuck_minutes: 10              # a running step with no live run for this long is stuck
-  max_attempts_per_ticket: 2     # investigations per ticket over 24 h
-  # harness_ticket: GH-1          # issue under which bugs shared by several tickets are raised
-
-# Model policy, applied when a pipeline is compiled (CLI override, then this, then the template).
-# models:
-#   code: { report: low, review: medium }
-#   art: { review: medium }
-"#
+    DEFAULT_CONFIG_YAML
 }
 
 /// One entry of `routing.yaml`'s `repos:` table, named after a service (a local ticket) or
@@ -1139,7 +1052,7 @@ pub struct RoutingDefaults {
 /// Loading is tolerant **per section, and per rule** (see [`load_routing`]):
 /// `defaults:` and `repos:` are deserialized independently, so a mistake in
 /// one never costs the other; the raw `rules:` value is handed to
-/// [`crate::routing::compile_rules`], which validates each entry on its own
+/// [`compile_rules`], which validates each entry on its own
 /// and drops only the ones that do not compile (unknown criterion, bad
 /// `summary_regex`, wrong shape). A hand-written `rules:` from before this
 /// lot — whose `match` is a bare string rather than a criteria map — is
@@ -1152,7 +1065,7 @@ pub struct Routing {
     #[serde(default)]
     pub defaults: RoutingDefaults,
     #[serde(default)]
-    pub rules: Vec<crate::routing::Rule>,
+    pub rules: Vec<Rule>,
     #[serde(default)]
     pub repos: BTreeMap<String, RepoRoute>,
 }
@@ -1185,6 +1098,45 @@ impl Routing {
     }
 }
 
+/// Tolerantly compile the raw `rules:` YAML value into a list of [`Rule`]s.
+/// Never fails: an absent or non-sequence `rules:` yields an empty list (with
+/// a warning for the latter); each sequence entry is validated on its own —
+/// a malformed entry, an unknown criterion key, or an uncompilable
+/// `summary_regex` drops *that entry only*, with a warning naming its index
+/// and the reason. This is what keeps a bad `rules:` section from ever
+/// costing the file its `repos:` table (see [`load_routing`]).
+pub(crate) fn compile_rules(raw: Option<&serde_yaml::Value>) -> Vec<Rule> {
+    let Some(value) = raw else {
+        return Vec::new();
+    };
+    let Some(seq) = value.as_sequence() else {
+        tracing::warn!("'rules' is not a list; ignoring it (routing.repos is kept)");
+        return Vec::new();
+    };
+
+    let mut rules = Vec::with_capacity(seq.len());
+    for (idx, entry) in seq.iter().enumerate() {
+        match serde_yaml::from_value::<Rule>(entry.clone()) {
+            Ok(rule) => {
+                if let Some(pattern) = &rule.r#match.summary_regex {
+                    if let Err(e) = regex::Regex::new(pattern) {
+                        tracing::warn!(
+                            "rules[{idx}]: invalid summary_regex \
+                             '{pattern}': {e}; dropping this rule"
+                        );
+                        continue;
+                    }
+                }
+                rules.push(rule);
+            }
+            Err(e) => {
+                tracing::warn!("rules[{idx}]: malformed rule: {e}; dropping it");
+            }
+        }
+    }
+    rules
+}
+
 /// Load `routing.yaml` from the vault's state directory. A missing or empty file yields an empty
 /// [`Routing`] (same "never fatal" contract as [`load`]).
 ///
@@ -1192,7 +1144,7 @@ impl Routing {
 /// each top-level section is deserialized on its own: `defaults:` and
 /// `repos:` each fall back to their own default (plus a stderr warning
 /// naming the section) if malformed, and the raw `rules:` value is handed to
-/// [`crate::routing::compile_rules`], which drops only the individual rules
+/// [`compile_rules`], which drops only the individual rules
 /// that do not validate. This is what guarantees a bad or legacy `rules:`
 /// entry can never wipe out `repos:` — only a whole-file YAML syntax error
 /// (the text does not parse as YAML at all) keeps the old all-or-nothing
@@ -1255,13 +1207,63 @@ fn load_routing_file(file: &Path) -> Routing {
         })
         .unwrap_or_default();
 
-    let rules = crate::routing::compile_rules(value.get("rules"));
+    let rules = compile_rules(value.get("rules"));
 
     Routing {
         defaults,
         rules,
         repos,
     }
+}
+
+pub(crate) fn blocked_key(reason: &str) -> String {
+    format!(
+        "{}{STATUS_REASON_SEPARATOR}{reason}",
+        Status::Blocked.as_str()
+    )
+}
+
+/// How many times each config directory was parsed, for the tests proving the cache holds.
+#[cfg(test)]
+pub(crate) static CONFIG_PARSES: std::sync::LazyLock<Mutex<HashMap<PathBuf, usize>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+type Stamp = Option<(SystemTime, u64)>;
+type ConfigCache = HashMap<PathBuf, ((Stamp, Stamp), Config, Routing)>;
+
+/// Parsed `config.yaml` and `routing.yaml` by directory, with the stamps they were read at.
+static CONFIG_CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
+
+fn stamp_of(path: &Path) -> Stamp {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
+}
+
+/// `config.yaml` of `dir`, re-read only when its stamp changed.
+pub(crate) fn cached_config(dir: &Path) -> Config {
+    load_configs(dir).0
+}
+
+pub(crate) fn load_configs(dir: &Path) -> (Config, Routing) {
+    let stamps = (
+        stamp_of(&dir.join(CONFIG_YAML_FILE)),
+        stamp_of(&dir.join(ROUTING_FILE)),
+    );
+    let mut cache = lock(CONFIG_CACHE.get_or_init(Mutex::default));
+    if let Some((known, config, routing)) = cache.get(dir) {
+        if *known == stamps {
+            return (config.clone(), routing.clone());
+        }
+    }
+    #[cfg(test)]
+    {
+        *lock(&CONFIG_PARSES).entry(dir.to_path_buf()).or_default() += 1;
+    }
+    let config = load_dir(dir);
+    let routing = load_routing_dir(dir);
+    cache.insert(dir.to_path_buf(), (stamps, config.clone(), routing.clone()));
+    (config, routing)
 }
 
 #[cfg(test)]

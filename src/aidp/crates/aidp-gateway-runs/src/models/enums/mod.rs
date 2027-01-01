@@ -9,6 +9,7 @@ pub mod agent_job_reject;
 pub mod agent_outcome;
 pub mod agent_verdict;
 pub mod apply_verdict;
+pub mod gate_state;
 pub mod native_reason;
 pub mod native_reply_error;
 pub mod run_machine_effect;
@@ -19,6 +20,7 @@ pub mod session_outcome;
 pub mod stage_machine_effect;
 pub mod stage_machine_event;
 pub mod stage_machine_reject;
+pub mod task_tree;
 
 pub use agent_job_effect::AgentJobEffect;
 pub use agent_job_event::AgentJobEvent;

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::bus::Bus;
 use crate::models::enums::WorkspaceKind;
@@ -13,6 +13,7 @@ use crate::sessions::{
     EVENT_WORKTREE_CREATED,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::FakeGit;
 
 const KEY: &str = "LOC-62";
@@ -167,14 +168,6 @@ fn request(fx: &Fixture, origin: &str, worktree: Option<&str>) -> StartRequest {
     }
 }
 
-fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let deadline = Instant::now() + WAIT_LIMIT;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL_INTERVAL);
-    }
-}
-
 #[test]
 fn it_checkout_and_worktree_sessions_run_concurrently() {
     let fx = fixture();
@@ -237,7 +230,7 @@ fn it_second_session_on_one_worktree_queues_then_drains() {
     assert_eq!(fx.runner.cwds().len(), 1);
 
     fx.runner.release(0);
-    wait_until("the queued launch to start", || {
+    wait_until("the queued launch to start", WAIT_LIMIT, || {
         fx.manager.queue_depth() == 0 && fx.runner.cwds().len() == 2
     });
     assert_eq!(fx.runner.cwds()[0], fx.runner.cwds()[1]);

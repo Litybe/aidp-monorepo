@@ -4,11 +4,9 @@ use crate::common;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
-use serde_json::Value;
 use std::fs;
 use std::process::Output;
 
-const GH: &str = "gh";
 const NEEDLE_DISPATCH: &str = "workflow run ";
 const NEEDLE_LIST: &str = "run list";
 const NEEDLE_VIEW: &str = "run view 4242";
@@ -61,24 +59,15 @@ impl FakeGh {
     }
 
     fn run(&self, ws: &TempWorkspace, extra: &[&str]) -> Output {
-        aidp(ws)
-            .runner(self.mock.runner())
-            .args([
-                GH,
-                "workflow-run",
-                "--workflow",
-                WORKFLOW,
-                "--poll-seconds",
-                FAST_POLL,
-            ])
-            .args(extra)
-            .output()
-            .expect("run aidp gh workflow-run")
+        let fixed = [
+            "workflow-run",
+            "--workflow",
+            WORKFLOW,
+            "--poll-seconds",
+            FAST_POLL,
+        ];
+        run_gh(&self.mock, ws, &[&fixed[..], extra].concat())
     }
-}
-
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
 }
 
 #[test]
@@ -113,7 +102,7 @@ fn a_green_run_reports_its_outputs_and_merges_the_artifact_json() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report = stdout_json(&output);
+    let report = output.json();
     assert_eq!(report["run_id"], 4242);
     assert_eq!(report["url"], RUN_URL);
     assert_eq!(report["conclusion"], "success");
@@ -148,7 +137,7 @@ fn a_failed_run_is_an_ordinary_output_with_passed_false() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report = stdout_json(&output);
+    let report = output.json();
     assert_eq!(report["conclusion"], "failure");
     assert_eq!(report["passed"], false);
     assert!(report.get("artifact_dir").is_none());
@@ -161,7 +150,7 @@ fn a_run_that_never_finishes_is_a_technical_error() {
     let mut gh = FakeGh::new(&ws);
     gh.script_run("in_progress", "");
     let output = gh.run(&ws, &["--timeout-minutes", "0"]);
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("did not finish within the allowed time"),
@@ -176,7 +165,7 @@ fn a_dispatch_that_creates_no_run_is_an_error() {
     gh.rule(NEEDLE_DISPATCH, "");
     gh.rule(NEEDLE_LIST, "[]");
     let output = gh.run(&ws, &["--timeout-minutes", "0"]);
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(3));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("not found"), "{stderr}");
 }
@@ -219,7 +208,7 @@ fn a_completed_run_on_the_commit_with_the_artifact_is_reused_without_dispatch() 
     script_reuse(&mut gh, SUCCESS_LISTING, ARTIFACT_NAME);
     let output = run_reuse(&gh, &ws);
     assert_eq!(output.status.code(), Some(0));
-    let report = stdout_json(&output);
+    let report = output.json();
     assert_eq!(report["run_id"], 4242);
     assert_eq!(report["passed"], true);
     assert_eq!(report["artifact"]["tests"], 7);
@@ -233,7 +222,7 @@ fn an_active_run_on_the_commit_is_awaited_then_reused() {
     script_reuse(&mut gh, ACTIVE_LISTING, ARTIFACT_NAME);
     let output = run_reuse(&gh, &ws);
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stdout_json(&output)["run_id"], 4242);
+    assert_eq!(output.json()["run_id"], 4242);
     assert!(!dispatched(&gh), "{:?}", gh.calls());
 }
 
@@ -283,7 +272,7 @@ fn a_successful_run_of_another_workflow_on_the_commit_is_reused_without_workflow
     );
     let output = run_reuse(&gh, &ws);
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stdout_json(&output)["run_id"], 4242);
+    assert_eq!(output.json()["run_id"], 4242);
     assert!(!dispatched(&gh), "{:?}", gh.calls());
     let listing = gh
         .calls()

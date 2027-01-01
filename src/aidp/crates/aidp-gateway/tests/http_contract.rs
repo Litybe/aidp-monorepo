@@ -2,6 +2,7 @@
 //! These tests verify the HTTP API behavior by starting a ServeHandle on port 0,
 //! seeding fixtures, and making actual HTTP requests through ureq.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
@@ -194,14 +195,7 @@ fn boot_server_with_vault(vault_root: PathBuf) -> (PathBuf, ServeHandle, u16) {
     let port = listener.local_addr().expect("no local_addr").port();
     assert_ne!(port, 0, "port must be non-zero");
 
-    let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root,
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir.clone(), vault_root);
 
     let handle = serve_on(listener, config).expect("serve_on failed");
     assert_eq!(handle.port(), port, "returned port must match bound port");
@@ -264,12 +258,8 @@ fn scenario_2_read_only_mode() {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: true, // ← read-only mode
-        allowed_origins: vec![],
+        read_only: true,
+        ..config::config(state_dir, PathBuf::new())
     };
 
     let handle = serve_on(listener, config).expect("serve_on failed");
@@ -290,8 +280,7 @@ fn scenario_2_read_only_mode() {
         .set("X-Aidp-Token", "hook-secret")
         .send_json(json!({}))
         .unwrap_or_else(|e| e.into_response().unwrap());
-    // The /hooks route may return 404 (automation not found) or 200, but NOT 403.
-    assert_ne!(resp.status(), 403);
+    assert_eq!(resp.status(), 400);
 
     handle.stop();
 }
@@ -453,14 +442,7 @@ fn scenario_6_usage_aggregation() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -531,14 +513,7 @@ fn scenario_7_dispatcher_plan_no_vault() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(), // ← empty vault root = no-vault mode
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -588,14 +563,7 @@ fn scenario_8_export() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -673,14 +641,7 @@ fn scenario_9_cleanup() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir.clone(), PathBuf::new());
 
     let handle = serve_on(listener, config).expect("serve_on failed");
 
@@ -892,14 +853,7 @@ fn worktree_prune_does_not_purge_orphaned_sessions() {
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: vault.path().to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, vault.path().to_path_buf());
     let handle = serve_on(listener, config).expect("serve_on failed");
 
     let resp = ureq::post(&worktrees_prune_url(port))

@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::Payload;
+use crate::models::payload::Payload;
 
 fn point(run_id: &str, total_usd: f64) -> AnomalyPoint {
     AnomalyPoint {

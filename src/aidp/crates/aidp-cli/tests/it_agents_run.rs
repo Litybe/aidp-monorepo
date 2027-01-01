@@ -80,7 +80,7 @@ fn missing_source_variable_fails_naming_it() {
         ])
         .output()
         .unwrap();
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(7));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(SOURCE_VARIABLE), "{stderr}");
     assert!(output.stdout.is_empty());
@@ -91,12 +91,12 @@ fn missing_source_variable_fails_naming_it() {
 fn provider_without_a_runner_is_refused() {
     let ws = workspace();
     write_config(&ws);
-    for provider in [NO_RUNNER_PROVIDER, "ghost"] {
+    for (provider, code) in [(NO_RUNNER_PROVIDER, 1), ("ghost", 3)] {
         let output = aidp(&ws)
             .args(["agents", "run", "--provider", provider, "--prompt", "ping"])
             .output()
             .unwrap();
-        assert_ne!(output.status.code(), Some(0));
+        assert_eq!(output.status.code(), Some(code));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(provider), "{stderr}");
     }
@@ -209,7 +209,7 @@ fn gemini_task_without_the_cli_names_the_override() {
         ])
         .output()
         .unwrap();
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(5));
     assert!(String::from_utf8_lossy(&output.stderr).contains("AIDP_GEMINI_BIN"));
     assert!(output.stdout.is_empty());
 }
@@ -294,7 +294,7 @@ fn a_delegated_launch_logs_what_gemini_does_not_enforce_on_stderr() {
         ])
         .output()
         .unwrap();
-    assert_ne!(refused.status.code(), Some(0));
+    assert_eq!(refused.status.code(), Some(7));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("bypass"));
     assert!(refused.stdout.is_empty());
 

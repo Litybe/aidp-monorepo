@@ -1,9 +1,9 @@
 //! `aidp unity test`, `ready`, `sync` and `restore`: thin front over the `aidp-unity` crate.
 
-use super::CommandOutput;
 use crate::args::common::{PatchArgs, ProjectDir};
 use crate::args::unity::{UnityCowOp, UnityOp};
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use aidp_core::ExitStatus;
 use aidp_gateway::json_store::JsonStore;
 use aidp_unity::ci_runs::{default_root, progress_file, prune, run_dir};

@@ -1,7 +1,7 @@
 //! Graceful stop of the daemon: `POST /api/gateway/shutdown`, then a wait on the process
 //! handle, then `TerminateProcess` only as a last resort. The decision logic is pure.
 
-use crate::process_handle::TerminateResult;
+use crate::process_handle::{ProcHandle, TerminateResult};
 use crate::send_error::SendError;
 use aidp_daemon_client::{loopback_url, SHUTDOWN_PATH, TOKEN_HEADER};
 use std::time::Duration;
@@ -76,6 +76,16 @@ pub trait Stoppable {
     fn wait_exit(&self, timeout: Duration) -> bool;
     /// Hard kill.
     fn terminate(&self) -> TerminateResult;
+}
+
+impl Stoppable for ProcHandle {
+    fn wait_exit(&self, timeout: Duration) -> bool {
+        self.wait_timeout(Some(timeout))
+    }
+
+    fn terminate(&self) -> TerminateResult {
+        self.terminate_group()
+    }
 }
 
 /// How the stop ended.

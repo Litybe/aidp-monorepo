@@ -1,11 +1,13 @@
+use crate::models::command_output::CommandOutput;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
 
-use super::CommandOutput;
-use crate::args::AgentsOp;
+use crate::args::agents::AgentsOp;
 use crate::ctx::{agents_dir, Ctx};
+use crate::models::agent_route_args::AgentRouteArgs;
+use crate::models::agent_run_args::AgentRunArgs;
 use crate::models::constants::agent_delegation::{
     AGENT_EXTENSION, DEFAULT_ROLE, EVENT_POLL_MS, FAILURE_TAIL_CHARS, REFUSES_LAUNCH,
 };
@@ -31,63 +33,18 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             prompt,
             prompt_file,
             timeout_secs,
-        } => {
-            let config = ctx.providers_config()?;
-            let role = agent.clone().unwrap_or_else(|| DEFAULT_ROLE.to_string());
-            let persona = agent.map(|name| read_persona(ctx, &name)).transpose()?;
-            let task = read_task(prompt, prompt_file.as_deref())?;
-            let mode = parse_mode(&permission_mode)?;
-            let provider = if provider == AUTO_PROVIDER {
-                let request =
-                    route_request(&role, &model, RouteKind::Delegation, None, None, &task);
-                let screen = AgentSpec {
-                    permission_mode: mode,
-                    headless: true,
-                    ..AgentSpec::default()
-                };
-                let providers = aidp_gateway::builtin_providers::builtin_providers(
-                    aidp_gateway::builtin_providers::production_runner(),
-                    &config,
-                );
-                let refuses = |id: &str| {
-                    providers.get(id).and_then(|other| {
-                        other
-                            .validate_spec(&screen)
-                            .err()
-                            .map(|error| format!("{REFUSES_LAUNCH}: {error}"))
-                    })
-                };
-                let decision = route_delegation(&config, &request, ctx.clock.now_ms(), &refuses);
-                tracing::info!(
-                    rule = decision.rule,
-                    provider = decision.chosen,
-                    "auto provider chosen"
-                );
-                decision.chosen
-            } else {
-                provider
-            };
-            let (agent_provider, spec) = delegated_launch(
-                &config,
-                &DelegationRequest {
-                    provider: &provider,
-                    tier: &model,
-                    permission_mode: mode,
-                    persona: persona.as_deref(),
-                    work_dir: &ctx.cwd,
-                },
-            )?;
-            for rule in agent_provider.unenforced_restrictions(&spec) {
-                eprintln!("aidp: warning: {rule}");
-            }
-            let reply = run_delegated(
-                agent_provider.as_ref(),
-                spec,
-                &task,
-                Duration::from_secs(timeout_secs),
-            )?;
-            Ok(CommandOutput::text(reply.trim_end().to_string()))
-        }
+        } => run_task(
+            ctx,
+            AgentRunArgs {
+                provider,
+                agent,
+                model,
+                permission_mode,
+                prompt,
+                prompt_file,
+                timeout_secs,
+            },
+        ),
         AgentsOp::Route {
             role,
             model,
@@ -96,33 +53,121 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             stage,
             prompt,
             prompt_file,
-        } => {
-            let config = ctx.providers_config()?;
-            let text = match (prompt, prompt_file.as_deref()) {
-                (Some(text), _) => text,
-                (None, Some(path)) => std::fs::read_to_string(path)
-                    .with_context(|| format!("prompt file not readable: {}", path.display()))?,
-                (None, None) => String::new(),
-            };
-            let request = route_request(
-                &role,
-                &model,
+        } => print_route(
+            ctx,
+            AgentRouteArgs {
+                role,
+                model,
                 kind,
-                template.as_deref(),
-                stage.as_deref(),
-                &text,
-            );
-            let decision = aidp_gateway::routing::preview(
-                gateway_state_dir().as_deref(),
-                &config,
-                &request,
-                ctx.clock.now_ms(),
-            );
-            Ok(CommandOutput::text(serde_json::to_string_pretty(
-                &decision,
-            )?))
-        }
+                template,
+                stage,
+                prompt,
+                prompt_file,
+            },
+        ),
     }
+}
+
+fn run_task(ctx: &Ctx, args: AgentRunArgs) -> anyhow::Result<CommandOutput> {
+    let AgentRunArgs {
+        provider,
+        agent,
+        model,
+        permission_mode,
+        prompt,
+        prompt_file,
+        timeout_secs,
+    } = args;
+    let config = ctx.providers_config()?;
+    let role = agent.clone().unwrap_or_else(|| DEFAULT_ROLE.to_string());
+    let persona = agent.map(|name| read_persona(ctx, &name)).transpose()?;
+    let task = read_task(prompt, prompt_file.as_deref())?;
+    let mode = parse_mode(&permission_mode)?;
+    let provider = if provider == AUTO_PROVIDER {
+        let request = route_request(&role, &model, RouteKind::Delegation, None, None, &task);
+        let screen = AgentSpec {
+            permission_mode: mode,
+            headless: true,
+            ..AgentSpec::default()
+        };
+        let providers = aidp_gateway::builtin_providers::builtin_providers(
+            aidp_gateway::builtin_providers::production_runner(),
+            &config,
+        );
+        let refuses = |id: &str| {
+            providers.get(id).and_then(|other| {
+                other
+                    .validate_spec(&screen)
+                    .err()
+                    .map(|error| format!("{REFUSES_LAUNCH}: {error}"))
+            })
+        };
+        let decision = route_delegation(&config, &request, ctx.clock.now_ms(), &refuses);
+        tracing::info!(
+            rule = decision.rule,
+            provider = decision.chosen,
+            "auto provider chosen"
+        );
+        decision.chosen
+    } else {
+        provider
+    };
+    let (agent_provider, spec) = delegated_launch(
+        &config,
+        &DelegationRequest {
+            provider: &provider,
+            tier: &model,
+            permission_mode: mode,
+            persona: persona.as_deref(),
+            work_dir: &ctx.cwd,
+        },
+    )?;
+    for rule in agent_provider.unenforced_restrictions(&spec) {
+        eprintln!("aidp: warning: {rule}");
+    }
+    let reply = run_delegated(
+        agent_provider.as_ref(),
+        spec,
+        &task,
+        Duration::from_secs(timeout_secs),
+    )?;
+    Ok(CommandOutput::text(reply.trim_end().to_string()))
+}
+
+fn print_route(ctx: &Ctx, args: AgentRouteArgs) -> anyhow::Result<CommandOutput> {
+    let AgentRouteArgs {
+        role,
+        model,
+        kind,
+        template,
+        stage,
+        prompt,
+        prompt_file,
+    } = args;
+    let config = ctx.providers_config()?;
+    let text = match (prompt, prompt_file.as_deref()) {
+        (Some(text), _) => text,
+        (None, Some(path)) => std::fs::read_to_string(path)
+            .with_context(|| format!("prompt file not readable: {}", path.display()))?,
+        (None, None) => String::new(),
+    };
+    let request = route_request(
+        &role,
+        &model,
+        kind,
+        template.as_deref(),
+        stage.as_deref(),
+        &text,
+    );
+    let decision = aidp_gateway::routing::preview(
+        gateway_state_dir().as_deref(),
+        &config,
+        &request,
+        ctx.clock.now_ms(),
+    );
+    Ok(CommandOutput::text(serde_json::to_string_pretty(
+        &decision,
+    )?))
 }
 
 /// The matrix input of a launch described by its role, tier, kind, scope and text.
@@ -269,7 +314,7 @@ fn read_task(prompt: Option<String>, prompt_file: Option<&Path>) -> anyhow::Resu
         (Some(text), _) => text,
         (None, Some(path)) => std::fs::read_to_string(path)
             .with_context(|| format!("task file not readable: {}", path.display()))?,
-        (None, None) => crate::read_stdin_to_string()?,
+        (None, None) => crate::stdin::read_to_string()?,
     };
     if task.trim().is_empty() {
         bail!("no task: give --prompt, --prompt-file or the task on stdin");

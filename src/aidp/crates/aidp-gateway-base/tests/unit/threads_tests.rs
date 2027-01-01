@@ -91,8 +91,8 @@ fn snapshot_exposes_the_three_keys() {
 }
 
 mod poisoned_lock {
+    use aidp_testkit::captured_logs::captured_logs;
     use aidp_util::sync::lock;
-    use std::io::Write;
     use std::sync::{Arc, Mutex};
     use tracing::Level;
 
@@ -101,34 +101,6 @@ mod poisoned_lock {
     const MUTEX_TYPE_NAME: &str = "u32";
     const LEVEL_WARN: &str = "WARN";
     const POISON_PANIC: &str = "poison the mutex";
-
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Capture {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Runs `body` under a thread-local WARN subscriber and returns what it wrote.
-    fn captured_output(body: impl FnOnce()) -> String {
-        let capture = Capture::default();
-        let writer = capture.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(Level::WARN)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, body);
-        let bytes = capture.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
-    }
 
     /// Locking a poisoned mutex logs a warning and still returns the value.
     #[test]
@@ -143,7 +115,7 @@ mod poisoned_lock {
         assert!(mutex.is_poisoned());
 
         let mut value = 0;
-        let output = captured_output(|| value = *lock(&mutex));
+        let output = captured_logs(Level::WARN, || value = *lock(&mutex));
 
         assert_eq!(value, POISONED_VALUE);
         assert!(output.contains(LEVEL_WARN), "{output}");

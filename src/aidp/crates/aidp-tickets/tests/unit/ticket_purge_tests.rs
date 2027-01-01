@@ -1,7 +1,8 @@
 use super::*;
-use crate::ledger::{self, Event};
+use crate::ledger;
 use crate::model::Actor;
 use crate::model::Status;
+use crate::models::event::Event;
 use aidp_core::DomainError;
 use aidp_core::Format;
 #[path = "test_support.rs"]

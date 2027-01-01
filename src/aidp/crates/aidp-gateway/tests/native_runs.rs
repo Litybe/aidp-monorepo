@@ -28,6 +28,7 @@ use aidp_gateway::native_runs::state::RunStore;
 use aidp_gateway::native_runs::{http_routes, NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use fake_provider::{Behaviour, Call, Refusal, ScriptedProvider, BLOCKING_SIGNAL, PROVIDER_ID};
 use serde_json::Value;
@@ -90,7 +91,6 @@ const KEEP_FILE: &str = "allowed/keep.txt";
 const KEEP_CONTENTS: &str = "keep
 ";
 const SETTLE: Duration = Duration::from_secs(45);
-const POLL: Duration = Duration::from_millis(20);
 const RUN_POLL: Duration = Duration::from_millis(10);
 const APPROVE_PATH_PREFIX: &str = "/api/runs/";
 const OK_STATUS: u16 = 200;
@@ -218,14 +218,6 @@ fn autonomy_template() -> PathBuf {
 
 fn dev_exemple_template() -> PathBuf {
     aidp_testkit::fixtures::template(DEV_EXEMPLE_TEMPLATE_ID)
-}
-
-fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SETTLE;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(POLL);
-    }
 }
 
 fn build_stack(
@@ -359,12 +351,14 @@ impl Harness {
     }
 
     fn wait_for_status(&self, run_id: &str, status: RunStatus) -> NativeRunView {
-        wait_until("the run status", || self.view(run_id).status == status);
+        wait_until("the run status", SETTLE, || {
+            self.view(run_id).status == status
+        });
         self.view(run_id)
     }
 
     fn wait_for_session(&self, run_id: &str, label: &str) {
-        wait_until("a running session", || {
+        wait_until("a running session", SETTLE, || {
             self.view(run_id).stage(label).is_some_and(|row| {
                 row.status == NativeStageStatus::Running && !row.session_ids.is_empty()
             })
@@ -732,7 +726,7 @@ fn shutdown_joins_gated_executors_and_preserves_restart_state() {
     assert_eq!(harness.stack.manager.resume_all(), 0);
     let restarted = harness.restarted_stack();
     assert_eq!(restarted.manager.resume_all(), 1);
-    wait_until(GATE_STAGE, || {
+    wait_until(GATE_STAGE, SETTLE, || {
         restarted.manager.get(&run_id).unwrap().status == RunStatus::WaitingGate
     });
     restarted.manager.approve(&run_id, GATE_STAGE).unwrap();
@@ -799,7 +793,7 @@ fn ac6_cancel_stops_every_session_and_marks_the_run_cancelled() {
     assert_eq!(harness.provider.count(GATE_STAGE), 0);
     let session_ids = view.session_ids();
     assert!(!session_ids.is_empty());
-    wait_until("the sessions to stop", || {
+    wait_until("the sessions to stop", SETTLE, || {
         session_ids.iter().all(|id| {
             harness
                 .stack
@@ -1666,7 +1660,7 @@ fn lifecycle_restart_interrupts_a_running_stage_once_then_fails_it() {
     harness.wait_for_session(&run_id, FINISH_STAGE);
     let first = harness.restarted_stack();
     assert_eq!(first.manager.resume_all(), 1);
-    wait_until("the second launch", || {
+    wait_until("the second launch", SETTLE, || {
         harness.provider.count(FINISH_STAGE) == SECOND_LAUNCH
     });
     let second = harness.restarted_stack();
@@ -1927,7 +1921,7 @@ impl WorkspaceLock for HeldLock {
 
     fn release(&self, workspace_key: &str) {
         if !self.releasing.swap(true, Ordering::SeqCst) {
-            wait_until("the release to proceed", || {
+            wait_until("the release to proceed", SETTLE, || {
                 self.proceed.load(Ordering::SeqCst)
             });
         }
@@ -1952,7 +1946,7 @@ fn a_cancel_received_while_the_executor_leaves_a_paused_run_still_cancels_it() {
         lock.clone(),
     );
     let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
-    wait_until("the executor to release the run", || {
+    wait_until("the executor to release the run", SETTLE, || {
         lock.releasing.load(Ordering::SeqCst)
     });
     assert_eq!(harness.view(&run_id).status, RunStatus::Paused);

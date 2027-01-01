@@ -1,6 +1,7 @@
 //! The workspace side of the session manager: holds, lanes, scratch checkouts and launch workspace resolution.
 
 use super::*;
+use crate::models::ensure_request::EnsureRequest;
 
 impl SessionManager {
     /// Every workspace key with a live session; collects live ids first, then locks the index.
@@ -105,8 +106,7 @@ impl SessionManager {
                 workspace,
                 &self.workspace_dirs(),
                 &merged_oid,
-            )
-            .map(|_| ()),
+            ),
             WorkspaceKind::Path => worktrees::release_branch_worktree(
                 self.runner.as_ref(),
                 &thread::sleep,
@@ -234,24 +234,25 @@ impl SessionManager {
             let base = aidp_tickets::store::TicketStore::open(&vault.root)
                 .ok()
                 .and_then(|store| worktrees::ticket_base(&store, key));
-            let ensured = worktrees::ensure_based(
-                self.runner.as_ref(),
-                project_path,
-                &vault.root,
-                &repo,
+            let request = EnsureRequest {
+                project: project_path,
+                vault: &vault.root,
+                repo: &repo,
                 key,
-                &copy,
-                base.as_deref(),
-            )
-            .map_err(|error| match error {
-                worktrees::EnsureError::BranchCheckedOutElsewhere { .. } => {
-                    anyhow::Error::new(WorktreeRefused {
-                        slug: error.slug(),
-                        detail: error.to_string(),
-                    })
-                }
-                other => anyhow!(other),
-            })?;
+                copy: &copy,
+                base: base.as_deref(),
+            };
+            let ensured = worktrees::ensure_based(self.runner.as_ref(), &request).map_err(
+                |error| match error {
+                    worktrees::EnsureError::BranchCheckedOutElsewhere { .. } => {
+                        anyhow::Error::new(WorktreeRefused {
+                            slug: error.slug(),
+                            detail: error.to_string(),
+                        })
+                    }
+                    other => anyhow!(other),
+                },
+            )?;
             self.bus.emit(
                 EVENT_WORKTREE_CREATED,
                 json!({

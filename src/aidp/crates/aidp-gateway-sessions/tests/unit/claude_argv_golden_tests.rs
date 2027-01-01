@@ -8,6 +8,7 @@ use super::claude_argv_recorder::*;
 use crate::bus::Bus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 const PIPELINE_FIXTURE: &str = "tests/fixtures/claude_argv/pipeline_session.json";
@@ -26,7 +27,6 @@ const MCP_CONFIGURATION_ID: &str = "matrix";
 const RESUMED_CLAUDE_ID: &str = "11111111-2222-3333-4444-555555555555";
 const FIRST_SESSION_INIT: &str = r#"{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555","model":"opus","permissionMode":"default","tools":[]}"#;
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 #[test]
 fn it_pipeline_session_command_line_is_stable() {
@@ -123,24 +123,16 @@ fn recorded_resume() -> RecordedLaunch {
     let Launch::Started(first) = manager.start(prompt_request(project.id.clone())).unwrap() else {
         panic!("expected an immediate launch");
     };
-    let deadline = std::time::Instant::now() + WAIT;
-    while manager
-        .get(&first.id)
-        .is_none_or(|record| record.claude_session_id.as_deref() != Some(RESUMED_CLAUDE_ID))
-    {
-        assert!(std::time::Instant::now() < deadline, "no init seen");
-        std::thread::sleep(POLL);
-    }
-    while manager
-        .get(&first.id)
-        .is_some_and(|record| record.status == crate::models::enums::SessionStatus::Running)
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "first session never ended"
-        );
-        std::thread::sleep(POLL);
-    }
+    wait_until("no init seen", WAIT, || {
+        manager
+            .get(&first.id)
+            .is_some_and(|record| record.claude_session_id.as_deref() == Some(RESUMED_CLAUDE_ID))
+    });
+    wait_until("first session never ended", WAIT, || {
+        manager
+            .get(&first.id)
+            .is_none_or(|record| record.status != crate::models::enums::SessionStatus::Running)
+    });
     let request = StartRequest {
         resume_from: Some(first.id.clone()),
         ..prompt_request(project.id)
@@ -313,17 +305,11 @@ fn recorded_context_from() -> RecordedLaunch {
     else {
         panic!("expected an immediate launch");
     };
-    let deadline = std::time::Instant::now() + WAIT;
-    while manager
-        .get(&first.id)
-        .is_some_and(|record| record.status == crate::models::enums::SessionStatus::Running)
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "first session never ended"
-        );
-        std::thread::sleep(POLL);
-    }
+    wait_until("first session never ended", WAIT, || {
+        manager
+            .get(&first.id)
+            .is_none_or(|record| record.status != crate::models::enums::SessionStatus::Running)
+    });
     let Launch::Started(_) = manager
         .start(StartRequest {
             context_from: Some(first.id.clone()),

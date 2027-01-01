@@ -63,14 +63,16 @@ use aidp_tickets::budget;
 use aidp_tickets::dispatcher_state::{
     self, BudgetState, DispatcherState, LastPlan, RunningEntry, SkippedEntry, SlotsState,
 };
-use aidp_tickets::ledger::{self, Event};
+use aidp_tickets::ledger;
 use aidp_tickets::lifecycle;
 use aidp_tickets::model::{self, Actor, IssueType, Status};
 use aidp_tickets::models::enums::dispatcher_mode::DispatcherMode;
 use aidp_tickets::models::enums::verdict_kind::VerdictKind;
 use aidp_tickets::models::enums::{BlockedReason, DispatcherLaunch};
+use aidp_tickets::models::event::Event;
+use aidp_tickets::models::list_filter::ListFilter;
 use aidp_tickets::plan;
-use aidp_tickets::store::{or_warn, ListFilter, TicketStore};
+use aidp_tickets::store::{or_warn, TicketStore};
 use aidp_util::ascii_json::write_ascii_json;
 use aidp_util::names::PR_FILE;
 use aidp_util::paths::non_empty;
@@ -377,13 +379,9 @@ fn dispatcher_start_request(
     summary: &str,
     inputs_path: &Path,
     cfg: &aidp_tickets::config::DispatcherConfig,
-    epic_block: Option<String>,
-    engine: Option<&str>,
 ) -> StartRequest {
     StartRequest {
-        prompt: epic_block,
         project_id: project_id.to_string(),
-        engine: engine.map(str::to_string),
         template_id: Some(launch.template.clone()),
         target: Some(launch.key.clone()),
         inputs_file: Some(inputs_path.to_string_lossy().to_string()),
@@ -400,6 +398,32 @@ fn dispatcher_start_request(
         env: autonomous_env(),
         ..Default::default()
     }
+}
+
+/// Writes the inputs file of a launch and returns its path.
+fn write_launch_inputs(
+    store: &TicketStore,
+    l: &plan::Launch,
+    body: &str,
+) -> Result<PathBuf, LaunchAttemptOutcome> {
+    let inputs_value = match &l.demand {
+        plan::Demand::Issue { number } => {
+            json!({ INPUT_ISSUE: number.to_string(), INPUT_TRACK: l.track.as_str() })
+        }
+        plan::Demand::Prompt { feature, .. } => {
+            json!({ INPUT_PROMPT: body, INPUT_FEATURE: feature, INPUT_TRACK: l.track.as_str() })
+        }
+    };
+    let inputs_path = legacy_state_path(store.vault_root())
+        .with_file_name(LAUNCH_DIR)
+        .join(format!("{}{INPUTS_FILE_SUFFIX}", l.key));
+    if let Err(e) = write_ascii_json(&inputs_path, &inputs_value) {
+        error!("cannot write inputs file for {}: {e}", l.key);
+        return Err(skipped(
+            aidp_tickets::models::enums::LaunchFailure::InputsFileFailed,
+        ));
+    }
+    Ok(inputs_path)
 }
 
 /// The outcome of a `start()` that failed: a branch held elsewhere is its own skip reason.
@@ -1048,22 +1072,12 @@ impl Dispatcher {
         fresh
     }
 
-    /// Build the `DispatchPlan` a real tick would, with running entries and plan-time `updated` snapshots.
-    /// Shared by `tick` and `plan_only` so they never disagree about what would run.
-    fn build_plan(
+    /// The tickets this plan may start, and the keys left out because a flow run still holds them.
+    fn plan_candidates(
         &self,
         store: &TicketStore,
         in_progress: Option<Vec<aidp_tickets::model::Ticket>>,
-    ) -> BuiltPlan {
-        let running_records = self.sessions.live();
-
-        let native_runs = self.dispatcher_native_runs();
-        let running_slots = self.running_slots(&running_records, &native_runs);
-
-        let state_running = self.running_entries_from(&running_records, &native_runs);
-
-        let now = now_ms();
-
+    ) -> (Vec<aidp_tickets::model::Ticket>, Vec<String>) {
         let mut candidates = or_warn(store.list(&ListFilter {
             status: vec![Status::Todo, Status::Queued],
             ..ListFilter::default()
@@ -1086,6 +1100,69 @@ impl Dispatcher {
         };
         let flow_owned_keys: HashSet<&str> = flow_owned.iter().map(String::as_str).collect();
         candidates.retain(|t| !flow_owned_keys.contains(t.key.as_str()));
+        (candidates, flow_owned)
+    }
+
+    /// The worktree holders, the cap warnings of the manual starts and what the lanes already run.
+    fn lane_load<'a>(
+        &self,
+        store: &'a TicketStore,
+        candidates: &[aidp_tickets::model::Ticket],
+    ) -> (
+        HashMap<String, Vec<String>>,
+        HashMap<String, String>,
+        plan::LaneLoad<'a>,
+    ) {
+        let bug_keys = if candidates.is_empty() {
+            HashSet::new()
+        } else {
+            or_warn(store.bug_keys())
+        };
+        let mut holders = if candidates.is_empty() {
+            HashMap::new()
+        } else {
+            self.worktree_holders(store)
+        };
+        let manual_warnings = exempt_manual_starts(
+            candidates,
+            &mut holders,
+            store.config().dispatcher.max_worktrees_per_project,
+            &bug_keys,
+        );
+        let flows_engine = lock(&self.flows).clone();
+        let (dev_flows, bug_flows, test_flows) = flows_engine
+            .as_ref()
+            .map(|engine| engine.lane_load_with_bugs(&|| or_warn(store.bug_keys())))
+            .unwrap_or_default();
+        let statuses = or_warn(store.statuses_of(&aidp_tickets::links::blocker_keys(candidates)));
+        let lanes = plan::LaneLoad {
+            routing: Some(store.routing()),
+            dev_flows,
+            test_flows,
+            bug_flows,
+            bug_keys,
+            statuses,
+        };
+        (holders, manual_warnings, lanes)
+    }
+
+    /// Build the `DispatchPlan` a real tick would, with running entries and plan-time `updated` snapshots.
+    /// Shared by `tick` and `plan_only` so they never disagree about what would run.
+    fn build_plan(
+        &self,
+        store: &TicketStore,
+        in_progress: Option<Vec<aidp_tickets::model::Ticket>>,
+    ) -> BuiltPlan {
+        let running_records = self.sessions.live();
+
+        let native_runs = self.dispatcher_native_runs();
+        let running_slots = self.running_slots(&running_records, &native_runs);
+
+        let state_running = self.running_entries_from(&running_records, &native_runs);
+
+        let now = now_ms();
+
+        let (candidates, flow_owned) = self.plan_candidates(store, in_progress);
         let plan_updated_at: HashMap<String, DateTime<Utc>> = candidates
             .iter()
             .map(|t| (t.key.clone(), t.updated))
@@ -1109,28 +1186,7 @@ impl Dispatcher {
         let rich_verdict = eval.verdict;
 
         let catalog = self.catalog();
-        let bug_keys = if candidates.is_empty() {
-            HashSet::new()
-        } else {
-            or_warn(store.bug_keys())
-        };
-        let mut holders = if candidates.is_empty() {
-            HashMap::new()
-        } else {
-            self.worktree_holders(store)
-        };
-        let mut manual_warnings = exempt_manual_starts(
-            &candidates,
-            &mut holders,
-            store.config().dispatcher.max_worktrees_per_project,
-            &bug_keys,
-        );
-        let flows_engine = lock(&self.flows).clone();
-        let (dev_flows, bug_flows, test_flows) = flows_engine
-            .as_ref()
-            .map(|engine| engine.lane_load_with_bugs(&|| or_warn(store.bug_keys())))
-            .unwrap_or_default();
-        let statuses = or_warn(store.statuses_of(&aidp_tickets::links::blocker_keys(&candidates)));
+        let (holders, mut manual_warnings, lanes) = self.lane_load(store, &candidates);
         let mut dispatch_plan = plan::plan_with_lanes(
             &candidates,
             &running_slots,
@@ -1138,14 +1194,7 @@ impl Dispatcher {
             &catalog,
             &store.config().dispatcher,
             &holders,
-            &plan::LaneLoad {
-                routing: Some(store.routing()),
-                dev_flows,
-                test_flows,
-                bug_flows,
-                bug_keys,
-                statuses,
-            },
+            &lanes,
         );
         dispatch_plan.skipped.extend(
             flow_owned
@@ -1318,42 +1367,16 @@ impl Dispatcher {
             None if force_key.is_some() => lock(&self.tick_lock),
             None => return busy_report(reason),
         };
-        let Some(vault) = self.vault_root.as_deref() else {
-            if !self.warned_no_vault.swap(true, Ordering::SeqCst) {
-                warn!(
-                    "no vault configured (AIDP_VAULT / ~/.aidp/config.json); every tick is a no-op until one is set"
-                );
-            }
-            return idle_report(DispatcherMode::NoVault.as_str(), reason);
+        let store = match self.open_for_tick(reason) {
+            Ok(store) => store,
+            Err(report) => return report,
         };
-
-        let store = match TicketStore::open(vault) {
-            Ok(s) => s,
-            Err(e) => {
-                error!("cannot open the ticket store at {}: {e}", vault.display());
-                return report_value(DispatchErrorReport {
-                    error: e.to_string(),
-                });
-            }
-        };
-        aidp_tickets::config::apply_system_settings(vault);
-
-        if let Some(error) = self.refresh_config_error() {
-            return invalid_config_report(reason, &error);
-        }
-
-        crate::ticket_sync::after_tick(&store);
 
         let cfg = store.config().dispatcher.clone();
 
         if let Some(key) = force_key {
-            if let Some(report) = self.try_forced_during_wait(&store, reason, key) {
+            if let Some(report) = self.try_forced(&store, &cfg, reason, key) {
                 return report;
-            }
-            if cfg.paused {
-                if let Some(report) = self.try_forced_during_pause(&store, &cfg, reason, key) {
-                    return report;
-                }
             }
         }
 
@@ -1392,34 +1415,13 @@ impl Dispatcher {
             _ => None,
         };
 
-        if is_waiting && !was_waiting {
-            let (window, utilization, limit) = match &rich_verdict {
-                budget::Verdict::Wait {
-                    window,
-                    utilization,
-                    limit,
-                    ..
-                } => (Some(window.short_key().to_string()), *utilization, *limit),
-                _ => (None, budget_state.utilization_5h, budget_state.limit_5h),
-            };
-            self.bus.emit(
-                "dispatcher.waiting",
-                report_value(DispatcherWaitingEvent {
-                    until: wait_until.as_deref(),
-                    window: window.as_deref(),
-                    utilization,
-                    limit,
-                }),
-            );
-        } else if !is_waiting && was_waiting {
-            self.bus.emit(
-                "dispatcher.resumed",
-                report_value(DispatcherResumedEvent { reason: "budget" }),
-            );
-        }
+        self.announce_wait_change(
+            was_waiting,
+            &budget_state,
+            &rich_verdict,
+            wait_until.as_deref(),
+        );
 
-        let mut launched: Vec<String> = Vec::new();
-        let mut launched_sessions: Vec<LaunchedSession> = Vec::new();
         let mut skipped: Vec<SkippedEntry> = dispatch_plan
             .skipped
             .iter()
@@ -1430,23 +1432,12 @@ impl Dispatcher {
             })
             .collect();
 
-        for l in &dispatch_plan.launches {
-            match self.execute_launch(&store, l, &plan_updated_at) {
-                LaunchAttemptOutcome::Launched(session_id) => {
-                    launched.push(l.key.clone());
-                    launched_sessions.push(LaunchedSession {
-                        key: l.key.clone(),
-                        session_id,
-                        service: l.service.clone(),
-                    });
-                }
-                LaunchAttemptOutcome::Skipped { reason, detail } => skipped.push(SkippedEntry {
-                    key: l.key.clone(),
-                    reason: reason.to_string(),
-                    detail,
-                }),
-            }
-        }
+        let launched_sessions =
+            self.run_launches(&store, &dispatch_plan, &plan_updated_at, &mut skipped);
+        let launched: Vec<String> = launched_sessions
+            .iter()
+            .map(|session| session.key.clone())
+            .collect();
         let launch_warnings =
             self.record_launch_warnings(&mut state_running, &launched_sessions, &manual_warnings);
 
@@ -1471,24 +1462,140 @@ impl Dispatcher {
                 bug_max: dispatch_plan.bug_slots_max,
             },
             running: state_running,
-            last_plan: LastPlan {
-                launched: launched.clone(),
-                skipped: skipped.clone(),
-            },
+            last_plan: LastPlan { launched, skipped },
             budget: budget_state,
         };
-        self.write_state(&store, &state);
+        self.publish_tick(&store, &state, launch_warnings)
+    }
+
+    /// The ticket store of one tick with its settings applied, or the report that ends the tick.
+    fn open_for_tick(&self, reason: &str) -> Result<TicketStore, Value> {
+        let Some(vault) = self.vault_root.as_deref() else {
+            if !self.warned_no_vault.swap(true, Ordering::SeqCst) {
+                warn!(
+                    "no vault configured (AIDP_VAULT / ~/.aidp/config.json); every tick is a no-op until one is set"
+                );
+            }
+            return Err(idle_report(DispatcherMode::NoVault.as_str(), reason));
+        };
+
+        let store = match TicketStore::open(vault) {
+            Ok(s) => s,
+            Err(e) => {
+                error!("cannot open the ticket store at {}: {e}", vault.display());
+                return Err(report_value(DispatchErrorReport {
+                    error: e.to_string(),
+                }));
+            }
+        };
+        aidp_tickets::config::apply_system_settings(vault);
+
+        if let Some(error) = self.refresh_config_error() {
+            return Err(invalid_config_report(reason, &error));
+        }
+
+        crate::ticket_sync::after_tick(&store);
+        Ok(store)
+    }
+
+    /// The report of a forced start a wait or a pause lets through, `None` for a normal tick.
+    fn try_forced(
+        &self,
+        store: &TicketStore,
+        cfg: &aidp_tickets::config::DispatcherConfig,
+        reason: &str,
+        key: &str,
+    ) -> Option<Value> {
+        if let Some(report) = self.try_forced_during_wait(store, reason, key) {
+            return Some(report);
+        }
+        if cfg.paused {
+            return self.try_forced_during_pause(store, cfg, reason, key);
+        }
+        None
+    }
+
+    /// Emits `dispatcher.waiting` or `dispatcher.resumed` when the budget wait starts or ends.
+    fn announce_wait_change(
+        &self,
+        was_waiting: bool,
+        budget_state: &BudgetState,
+        verdict: &budget::Verdict,
+        wait_until: Option<&str>,
+    ) {
+        let is_waiting = holds_launches(budget_state.verdict);
+        if is_waiting && !was_waiting {
+            let (window, utilization, limit) = match verdict {
+                budget::Verdict::Wait {
+                    window,
+                    utilization,
+                    limit,
+                    ..
+                } => (Some(window.short_key().to_string()), *utilization, *limit),
+                _ => (None, budget_state.utilization_5h, budget_state.limit_5h),
+            };
+            self.bus.emit(
+                "dispatcher.waiting",
+                report_value(DispatcherWaitingEvent {
+                    until: wait_until,
+                    window: window.as_deref(),
+                    utilization,
+                    limit,
+                }),
+            );
+        } else if !is_waiting && was_waiting {
+            self.bus.emit(
+                "dispatcher.resumed",
+                report_value(DispatcherResumedEvent { reason: "budget" }),
+            );
+        }
+    }
+
+    /// Executes every planned launch, adding to `skipped` those that did not start.
+    fn run_launches(
+        &self,
+        store: &TicketStore,
+        dispatch_plan: &plan::DispatchPlan,
+        plan_updated_at: &HashMap<String, DateTime<Utc>>,
+        skipped: &mut Vec<SkippedEntry>,
+    ) -> Vec<LaunchedSession> {
+        let mut launched = Vec::new();
+        for l in &dispatch_plan.launches {
+            match self.execute_launch(store, l, plan_updated_at) {
+                LaunchAttemptOutcome::Launched(session_id) => launched.push(LaunchedSession {
+                    key: l.key.clone(),
+                    session_id,
+                    service: l.service.clone(),
+                }),
+                LaunchAttemptOutcome::Skipped { reason, detail } => skipped.push(SkippedEntry {
+                    key: l.key.clone(),
+                    reason: reason.to_string(),
+                    detail,
+                }),
+            }
+        }
+        launched
+    }
+
+    /// Persists the state of the tick, then emits and returns its report.
+    fn publish_tick(
+        &self,
+        store: &TicketStore,
+        state: &DispatcherState,
+        warnings: Vec<String>,
+    ) -> Value {
+        self.write_state(store, state);
 
         let report = report_value(DispatchReport {
-            mode: cfg
+            mode: state
                 .paused
                 .then(|| DispatcherMode::Paused.as_str().to_string()),
-            launched,
-            skipped,
+            launched: state.last_plan.launched.clone(),
+            skipped: state.last_plan.skipped.clone(),
             slots_used: Some(state.slots.used),
             slots_max: Some(state.slots.max),
             tickets_synced: Some(Value::Null),
-            warnings: launch_warnings,
+            warnings,
             ..DispatchReport::default()
         });
         self.bus.emit(EVENT_DISPATCHER_TICK, report.clone());
@@ -2071,25 +2178,9 @@ impl Dispatcher {
         plan_updated_at: &HashMap<String, DateTime<Utc>>,
         reason: &str,
     ) -> LaunchAttemptOutcome {
-        let (mut ticket, body, _extra) = match store.get(&l.key) {
-            Ok(v) => v,
-            Err(e) => {
-                error!("cannot re-read ticket {}: {e}", l.key);
-                return skipped(aidp_tickets::models::enums::LaunchFailure::Vanished);
-            }
-        };
-        if plan_updated_at.get(&l.key) != Some(&ticket.updated) {
-            return skipped(aidp_tickets::models::enums::LaunchFailure::ChangedSincePlan);
-        }
-
-        let Some(project) = self.projects.get(&l.service) else {
-            return skipped_with_detail(
-                aidp_tickets::models::enums::LaunchFailure::NeedsRouting,
-                format!(
-                    "no project named `{}` — run `aidp ticket route {} <service>`",
-                    l.service, l.key
-                ),
-            );
+        let (body, project) = match self.launchable(store, l, plan_updated_at) {
+            Ok(launchable) => launchable,
+            Err(outcome) => return outcome,
         };
 
         // A flow owns its PR, and a manual or forced start means "run it": neither is
@@ -2112,56 +2203,14 @@ impl Dispatcher {
             return skipped(aidp_tickets::models::enums::LaunchFailure::WorkspaceBusy);
         }
 
-        let queued_from = match store.update_with(&l.key, |fresh, _, _| {
-            let from = fresh.status;
-            if from == Status::Queued {
-                return Ok(Ok(from));
-            }
-            Ok(
-                model::guard(from, Status::Queued, Actor::Dispatcher, false).map(|()| {
-                    fresh.status = Status::Queued;
-                    from
-                }),
-            )
-        }) {
-            Ok((updated, Ok(from))) => {
-                ticket = updated;
-                from
-            }
-            Ok((_, Err(e))) => {
-                error!("cannot queue {}: {e}", l.key);
-                return skipped(aidp_tickets::models::enums::LaunchFailure::IllegalTransition);
-            }
-            Err(e) => {
-                error!("cannot save {} as queued: {e}", l.key);
-                return skipped(aidp_tickets::models::enums::LaunchFailure::SaveFailed);
-            }
+        let ticket = match self.queue_ticket(store, l, reason) {
+            Ok(ticket) => ticket,
+            Err(outcome) => return outcome,
         };
-        let queued_event = Event::new(
-            ticket.key.clone(),
-            Some(queued_from),
-            Status::Queued,
-            Actor::Dispatcher,
-        )
-        .with_reason(reason.to_string());
-        ledger::append(store.vault_root(), &queued_event);
-        emit_ticket_status(&self.bus, &ticket.key, Status::Queued.as_str());
-
-        let inputs_value = match &l.demand {
-            plan::Demand::Issue { number } => {
-                json!({ INPUT_ISSUE: number.to_string(), INPUT_TRACK: l.track.as_str() })
-            }
-            plan::Demand::Prompt { feature, .. } => {
-                json!({ INPUT_PROMPT: body, INPUT_FEATURE: feature, INPUT_TRACK: l.track.as_str() })
-            }
+        let inputs_path = match write_launch_inputs(store, l, &body) {
+            Ok(path) => path,
+            Err(outcome) => return outcome,
         };
-        let inputs_path = legacy_state_path(store.vault_root())
-            .with_file_name(LAUNCH_DIR)
-            .join(format!("{}{INPUTS_FILE_SUFFIX}", l.key));
-        if let Err(e) = write_ascii_json(&inputs_path, &inputs_value) {
-            error!("cannot write inputs file for {}: {e}", l.key);
-            return skipped(aidp_tickets::models::enums::LaunchFailure::InputsFileFailed);
-        }
 
         let req = dispatcher_start_request(
             &project.id,
@@ -2169,8 +2218,6 @@ impl Dispatcher {
             &ticket.summary,
             &inputs_path,
             &store.config().dispatcher,
-            None,
-            None,
         );
 
         let started = match self.launch_run(req) {
@@ -2195,33 +2242,120 @@ impl Dispatcher {
             })
         }) {
             LaunchOutcome::Started(session_id) => self.record_started(store, l, &session_id, None),
-            LaunchOutcome::Requeued(queue_id) => {
-                let requeued = store.update(&l.key, |fresh, _, _| {
-                    let from = fresh.status;
-                    let event = guard_and_build_event(
-                        "cannot requeue after queue-race",
-                        &fresh.key,
-                        from,
-                        Status::Todo,
-                        format!("queue-race:{queue_id}"),
-                        None,
-                    );
-                    if event.is_some() {
-                        fresh.status = Status::Todo;
-                    }
-                    Ok(event)
-                });
-                match requeued {
-                    Ok(Some(event)) => {
-                        ledger::append(store.vault_root(), &event);
-                        emit_ticket_status(&self.bus, &l.key, Status::Todo.as_str());
-                    }
-                    Ok(None) => {}
-                    Err(e) => error!("cannot save {} after queue-race: {e}", l.key),
-                }
-                skipped(aidp_tickets::models::enums::LaunchFailure::QueueRace)
-            }
+            LaunchOutcome::Requeued(queue_id) => self.requeue_after_race(store, &l.key, &queue_id),
         }
+    }
+
+    /// Re-reads a planned ticket: its body and project, unless it changed or names no project.
+    fn launchable(
+        &self,
+        store: &TicketStore,
+        l: &plan::Launch,
+        plan_updated_at: &HashMap<String, DateTime<Utc>>,
+    ) -> Result<(String, crate::projects::Project), LaunchAttemptOutcome> {
+        let (ticket, body, _extra) = match store.get(&l.key) {
+            Ok(v) => v,
+            Err(e) => {
+                error!("cannot re-read ticket {}: {e}", l.key);
+                return Err(skipped(
+                    aidp_tickets::models::enums::LaunchFailure::Vanished,
+                ));
+            }
+        };
+        if plan_updated_at.get(&l.key) != Some(&ticket.updated) {
+            return Err(skipped(
+                aidp_tickets::models::enums::LaunchFailure::ChangedSincePlan,
+            ));
+        }
+
+        let Some(project) = self.projects.get(&l.service) else {
+            return Err(skipped_with_detail(
+                aidp_tickets::models::enums::LaunchFailure::NeedsRouting,
+                format!(
+                    "no project named `{}` — run `aidp ticket route {} <service>`",
+                    l.service, l.key
+                ),
+            ));
+        };
+        Ok((body, project))
+    }
+
+    /// Moves the ticket to `queued`, journals `reason` and announces it.
+    fn queue_ticket(
+        &self,
+        store: &TicketStore,
+        l: &plan::Launch,
+        reason: &str,
+    ) -> Result<aidp_tickets::model::Ticket, LaunchAttemptOutcome> {
+        let (ticket, queued_from) = match store.update_with(&l.key, |fresh, _, _| {
+            let from = fresh.status;
+            if from == Status::Queued {
+                return Ok(Ok(from));
+            }
+            Ok(
+                model::guard(from, Status::Queued, Actor::Dispatcher, false).map(|()| {
+                    fresh.status = Status::Queued;
+                    from
+                }),
+            )
+        }) {
+            Ok((updated, Ok(from))) => (updated, from),
+            Ok((_, Err(e))) => {
+                error!("cannot queue {}: {e}", l.key);
+                return Err(skipped(
+                    aidp_tickets::models::enums::LaunchFailure::IllegalTransition,
+                ));
+            }
+            Err(e) => {
+                error!("cannot save {} as queued: {e}", l.key);
+                return Err(skipped(
+                    aidp_tickets::models::enums::LaunchFailure::SaveFailed,
+                ));
+            }
+        };
+        let queued_event = Event::new(
+            ticket.key.clone(),
+            Some(queued_from),
+            Status::Queued,
+            Actor::Dispatcher,
+        )
+        .with_reason(reason.to_string());
+        ledger::append(store.vault_root(), &queued_event);
+        emit_ticket_status(&self.bus, &ticket.key, Status::Queued.as_str());
+        Ok(ticket)
+    }
+
+    /// Puts a ticket whose queued launch was withdrawn back to `todo`.
+    fn requeue_after_race(
+        &self,
+        store: &TicketStore,
+        key: &str,
+        queue_id: &str,
+    ) -> LaunchAttemptOutcome {
+        let requeued = store.update(key, |fresh, _, _| {
+            let from = fresh.status;
+            let event = guard_and_build_event(
+                "cannot requeue after queue-race",
+                &fresh.key,
+                from,
+                Status::Todo,
+                format!("queue-race:{queue_id}"),
+                None,
+            );
+            if event.is_some() {
+                fresh.status = Status::Todo;
+            }
+            Ok(event)
+        });
+        match requeued {
+            Ok(Some(event)) => {
+                ledger::append(store.vault_root(), &event);
+                emit_ticket_status(&self.bus, key, Status::Todo.as_str());
+            }
+            Ok(None) => {}
+            Err(e) => error!("cannot save {key} after queue-race: {e}"),
+        }
+        skipped(aidp_tickets::models::enums::LaunchFailure::QueueRace)
     }
 
     /// Starts the routed flow of the ticket instead of a session, then moves it to `in-progress`.
@@ -2835,14 +2969,14 @@ impl Dispatcher {
             &self.sessions.workspace_dirs(),
         );
         match result {
-            Ok(removed) => {
+            Ok(()) => {
                 health::clear_worktree_remove_failure(key);
                 let payload = report_value(WorktreeRemovedEvent {
                     key,
-                    salvaged_ref: removed.salvaged_ref.as_deref(),
+                    salvaged_ref: None,
                 });
                 self.bus.emit("worktree.removed", payload);
-                WorktreeRemoval::Removed(removed.salvaged_ref)
+                WorktreeRemoval::Removed(None)
             }
             Err(error) => {
                 let failure = remove_failure(path, key, &error);

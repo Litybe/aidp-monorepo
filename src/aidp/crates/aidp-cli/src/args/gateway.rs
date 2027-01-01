@@ -1,7 +1,7 @@
 //! The `aidp gateway` subcommand tree.
 
 use crate::args::common::DaemonUrl;
-use crate::args::parse_key_value;
+use crate::args::parsers::parse_key_value;
 use crate::models::enums::engine_arg::EngineArg;
 use aidp_agents::models::constants::permission_mode::PERMISSION_MODE_HELP;
 use aidp_gateway::models::enums::WorkspaceKind;

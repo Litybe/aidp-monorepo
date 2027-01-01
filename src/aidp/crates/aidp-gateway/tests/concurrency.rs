@@ -3,12 +3,14 @@
 //! a stalled SSE subscriber stays bounded, shutdown is clean, and requests
 //! beyond the in-flight ceiling get `503`.
 
+use crate::common::config;
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::bus::{Bus, SUBSCRIBER_CAPACITY};
 use aidp_gateway::http::{
     serve_on, HttpConfig, ServeHandle, SSE_OVERFLOW_EVENT, TOO_MANY_REQUESTS_MESSAGE,
     TOO_MANY_STREAMS_MESSAGE,
 };
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, HeldAgentRunner, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
@@ -157,12 +159,9 @@ fn boot_daemon(tag: &str, seed: impl FnOnce(&Path)) -> Daemon {
     let listener = TcpListener::bind((LOOPBACK, 0)).expect("bind port 0");
     let port = listener.local_addr().expect("local addr").port();
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root: PathBuf::new(),
         hook_token: HOOK_TOKEN.to_string(),
         ui_token: UI_TOKEN.to_string(),
-        read_only: false,
-        allowed_origins: vec![],
+        ..config::config(state_dir.clone(), PathBuf::new())
     };
     let handle = serve_on(listener, config).expect("serve_on failed");
     Daemon {
@@ -189,15 +188,6 @@ fn post_json(daemon: &Daemon, path: &str, body: Value) -> (u16, Value) {
 
 fn get_json(daemon: &Daemon, path: &str) -> (u16, Value) {
     status_and_body(agent().get(&daemon.url(path)).call())
-}
-
-/// Poll `condition` until it holds; panics naming `what` once `deadline` elapses.
-fn wait_until(deadline: Duration, what: &str, mut condition: impl FnMut() -> bool) {
-    let end = Instant::now() + deadline;
-    while !condition() {
-        assert!(Instant::now() < end, "timed out after {deadline:?}: {what}");
-        thread::sleep(POLL_INTERVAL);
-    }
 }
 
 /// A fake agent runner installed for the whole daemon, and the home it reads its config from.
@@ -268,14 +258,14 @@ fn session_status(daemon: &Daemon, id: &str) -> Option<String> {
 
 /// Wait until the daemon spawned `count` agents, all of them alive.
 fn wait_for_agents(agents: &Agents, count: usize) {
-    wait_until(CHILD_DEADLINE, "agents spawned", || {
+    wait_until("agents spawned", CHILD_DEADLINE, || {
         agents.runner.launches().len() >= count
     });
     assert_eq!(agents.runner.alive(), count);
 }
 
 fn wait_until_dead(agents: &Agents) {
-    wait_until(SETTLE_DEADLINE, "every agent killed", || {
+    wait_until("every agent killed", SETTLE_DEADLINE, || {
         agents.runner.alive() == 0
     });
 }
@@ -293,7 +283,7 @@ fn scenario_2_admission_not_held_across_stdin_write() {
     let body_a = start_request(&project_a, &large_prompt);
     agents.runner.stall_next_stdin();
     let start_a = thread::spawn(move || status_and_body(agent().post(&url_a).send_json(body_a)));
-    wait_until(CHILD_DEADLINE, "first prompt write stalled", || {
+    wait_until("first prompt write stalled", CHILD_DEADLINE, || {
         agents.runner.stalled_writes() > 0
     });
 
@@ -337,7 +327,7 @@ fn assert_cancel_is_responsive(daemon: &Daemon, agents: &Agents, id: &str) {
     let elapsed = started.elapsed();
     assert_eq!(status, OK, "cancel answered {status}");
     assert!(elapsed < RESPONSIVE_BOUND, "cancel took {elapsed:?}");
-    wait_until(SETTLE_DEADLINE, "session status cancelled", || {
+    wait_until("session status cancelled", SETTLE_DEADLINE, || {
         session_status(daemon, id).as_deref() == Some(STATUS_CANCELLED)
     });
     wait_until_dead(agents);
@@ -353,7 +343,7 @@ fn scenario_3_cancel_is_responsive_with_closed_stdout() {
     let project = register_project(&daemon, "project");
     let id = start_session(&daemon, &project, SHORT_PROMPT);
     wait_for_agents(&agents, 1);
-    wait_until(CHILD_DEADLINE, "daemon waiting for the agent exit", || {
+    wait_until("daemon waiting for the agent exit", CHILD_DEADLINE, || {
         agents.runner.exit_polls() > 0
     });
 
@@ -538,7 +528,7 @@ fn scenario_5_stalled_sse_subscriber_stays_bounded() {
 
     let mut stalled = open_raw_event_stream(daemon.port);
     let log = spawn_event_reader(daemon.port);
-    wait_until(CONNECT_DEADLINE, "reading SSE client connected", || {
+    wait_until("reading SSE client connected", CONNECT_DEADLINE, || {
         log.connected.load(Ordering::SeqCst)
     });
 
@@ -606,7 +596,7 @@ fn scenario_6_clean_shutdown() {
     let elapsed = started.elapsed();
     assert!(elapsed < RESPONSIVE_BOUND, "stop() took {elapsed:?}");
 
-    wait_until(REBIND_DEADLINE, "listener port rebindable", || {
+    wait_until("listener port rebindable", REBIND_DEADLINE, || {
         TcpListener::bind((LOOPBACK, port)).is_ok()
     });
     wait_until_dead(&agents);

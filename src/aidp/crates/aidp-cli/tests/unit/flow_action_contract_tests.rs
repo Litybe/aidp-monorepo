@@ -5,12 +5,11 @@
 //! positionally while `jira issue-transition` takes `--key`, and failed with exit 7.
 
 use super::parse_cli_from;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::flows::registry::{ActionContext, BuiltinAction, FlowAction, Registry};
-use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const PROGRAM: &str = "aidp";
 const TICKET: &str = "PIXEL-12";
@@ -22,23 +21,6 @@ const NON_SPAWNING_ACTIONS: [BuiltinAction; 3] = [
     BuiltinAction::Fail,
     BuiltinAction::UnityRefresh,
 ];
-
-/// Records the spawned arguments and reports a clean exit.
-#[derive(Default)]
-struct RecordingRunner {
-    args: Mutex<Option<Vec<String>>>,
-}
-
-impl ProcessRunner for RecordingRunner {
-    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("output is not used by actions"))
-    }
-
-    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        *self.args.lock().unwrap() = Some(spec.args.clone());
-        Ok(Box::new(ScriptedChild::default()))
-    }
-}
 
 /// A value for every placeholder an action can name, plus the transition target.
 fn with_values() -> BTreeMap<String, Value> {
@@ -70,14 +52,14 @@ fn action(builtin: BuiltinAction) -> Arc<dyn FlowAction> {
 fn every_subprocess_action_spawns_a_command_the_cli_accepts() {
     let mut checked = 0;
     for builtin in BuiltinAction::ALL {
-        let runner = RecordingRunner::default();
+        let runner = ScriptedRunner::spawn_only("");
         let context = ActionContext {
             key: TICKET,
             workspace: None,
             runner: &runner,
         };
         action(builtin).run(&context, &with_values());
-        let Some(args) = runner.args.lock().unwrap().take() else {
+        let Some(args) = runner.argvs().pop() else {
             continue;
         };
         let argv = std::iter::once(PROGRAM.to_string()).chain(args.iter().cloned());

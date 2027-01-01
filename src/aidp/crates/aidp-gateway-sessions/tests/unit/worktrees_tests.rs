@@ -1,11 +1,12 @@
 use super::*;
 use crate::models::enums::dirty_reason::DirtyReason;
 use std::io;
-use std::process::{ExitStatus, Output};
+use std::process::Output;
 use std::sync::Mutex;
 
 use aidp_core::process_runner::SpawnedChild;
 use aidp_core::vault::WORKTREE_ROOT_ENV_VAR;
+use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::EnvGuard;
 
 const HOME_VARIABLES: [&str; 2] = ["HOME", "USERPROFILE"];
@@ -45,19 +46,6 @@ impl FakeRunner {
     }
 }
 
-fn status(code: i32) -> ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        ExitStatus::from_raw(code << 8)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        ExitStatus::from_raw(code as u32)
-    }
-}
-
 impl ProcessRunner for FakeRunner {
     fn output(&self, spec: &ProcessSpec) -> io::Result<Output> {
         let line = spec.args.join(" ");
@@ -78,7 +66,7 @@ impl ProcessRunner for FakeRunner {
             stdout.clone().into_bytes()
         };
         Ok(Output {
-            status: status(code),
+            status: exit_status(code),
             stdout: stdout.into_bytes(),
             stderr,
         })
@@ -343,8 +331,7 @@ fn remove_cleans_branch_and_registration_when_clean() {
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
         .rule("rev-list --count", 0, "0");
-    let removed = remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
-    assert_eq!(removed.salvaged_ref, None);
+    remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
     assert_eq!(runner.count("branch -d feat/K-1"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
 }
@@ -552,7 +539,7 @@ fn release_scratch_accepts_squash_merged_head_via_fallback() {
         looked_up.lock().unwrap().push(branch.to_string());
         Some(SQUASH_OID.to_string())
     };
-    let removed = release_scratch(
+    release_scratch(
         &runner,
         &no_sleep,
         &nowhere(),
@@ -561,7 +548,6 @@ fn release_scratch_accepts_squash_merged_head_via_fallback() {
         &merged_oid,
     )
     .unwrap();
-    assert_eq!(removed.salvaged_ref, None);
     assert_eq!(*looked_up.lock().unwrap(), vec![SCRATCH_BRANCH.to_string()]);
     assert_eq!(runner.count("branch -D scratch/idea"), 1);
 }

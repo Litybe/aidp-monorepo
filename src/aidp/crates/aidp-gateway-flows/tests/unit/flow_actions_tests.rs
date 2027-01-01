@@ -2,12 +2,12 @@ use super::register;
 use crate::flows::registry::{ActionContext, FlowAction, Registry, SubprocessAction};
 use crate::models::constants::flow_actions::*;
 use crate::models::enums::BuiltinAction;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_flows::ActionOutcome;
-use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::strings::strings;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const TICKET: &str = "PIXEL-12";
 const PR_NUMBER: u64 = 42;
@@ -24,49 +24,14 @@ const WITH_PR_BODY: &str = "pr_body";
 const BRANCH: &str = "feat/PIXEL-12";
 const PR_BODY_PATH: &str = "C:/vault/Pipelines/svc/PIXEL-12/run/commit_pr/pr-body.md";
 
-/// Replays one canned child and records every spec it was asked to spawn.
-struct RecordingRunner {
-    code: i32,
-    stdout: String,
-    specs: Mutex<Vec<ProcessSpec>>,
-}
-
-impl RecordingRunner {
-    fn new(code: i32, stdout: &str) -> Self {
-        RecordingRunner {
-            code,
-            stdout: stdout.to_string(),
-            specs: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn spawned_args(&self) -> Vec<String> {
-        self.specs.lock().unwrap()[0].args.clone()
-    }
-
-    fn spawn_count(&self) -> usize {
-        self.specs.lock().unwrap().len()
-    }
-}
-
-impl ProcessRunner for RecordingRunner {
-    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("output is not used by actions"))
-    }
-
-    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        self.specs.lock().unwrap().push(spec.clone());
-        Ok(Box::new(ScriptedChild {
-            stdout: self.stdout.clone().into_bytes(),
-            exit_code: self.code,
-            ..ScriptedChild::default()
-        }))
-    }
+/// Replays one canned child; `output` fails, as actions only spawn.
+fn recording(code: i32, stdout: &str) -> ScriptedRunner {
+    ScriptedRunner::spawn_only(stdout).exiting(code)
 }
 
 fn run_with(
     action: &dyn FlowAction,
-    runner: &RecordingRunner,
+    runner: &ScriptedRunner,
     key: &str,
     with: BTreeMap<String, Value>,
 ) -> ActionOutcome {
@@ -82,10 +47,6 @@ fn registered(name: BuiltinAction) -> Arc<dyn FlowAction> {
     Registry::with_builtins()
         .action(name.as_str())
         .expect("action is registered")
-}
-
-fn strings(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
 }
 
 #[test]
@@ -110,7 +71,7 @@ fn templating_reports_the_missing_value() {
 
 #[test]
 fn missing_value_is_a_technical_error_and_spawns_nothing() {
-    let runner = RecordingRunner::new(EXIT_OK, "");
+    let runner = recording(EXIT_OK, "");
     let outcome = run_with(
         registered(BuiltinAction::GhPrReady).as_ref(),
         &runner,
@@ -118,7 +79,7 @@ fn missing_value_is_a_technical_error_and_spawns_nothing() {
         BTreeMap::new(),
     );
     assert!(matches!(outcome, ActionOutcome::TechnicalError(_)));
-    assert_eq!(runner.spawn_count(), 0);
+    assert_eq!(runner.specs().len(), 0);
 }
 
 #[test]
@@ -150,14 +111,14 @@ fn only_the_workspace_writers_hold_the_workspace() {
 /// The publish runs on the flow's branch, read from the run's facts like every placeholder.
 #[test]
 fn git_push_publishes_the_flow_branch() {
-    let runner = RecordingRunner::new(EXIT_OK, "");
+    let runner = recording(EXIT_OK, "");
     let action = registered(BuiltinAction::GitPush);
     assert_eq!(action.placeholders(), strings(&[WITH_BRANCH]));
     let with = BTreeMap::from([(WITH_BRANCH.to_string(), json!(BRANCH))]);
     let outcome = run_with(action.as_ref(), &runner, TICKET, with);
     assert!(matches!(outcome, ActionOutcome::Ok(_)));
     assert_eq!(
-        runner.spawned_args()[..4],
+        runner.argvs().remove(0)[..4],
         strings(&[VERB_FLOW, VERB_FLOW_GIT_PUSH, FLAG_BRANCH, BRANCH])[..]
     );
 }
@@ -165,7 +126,7 @@ fn git_push_publishes_the_flow_branch() {
 /// The pull request opens as a draft on the flow's branch, with the body file a pipeline wrote.
 #[test]
 fn pr_create_opens_a_draft_from_the_pipeline_body() {
-    let runner = RecordingRunner::new(EXIT_OK, "");
+    let runner = recording(EXIT_OK, "");
     let action = registered(BuiltinAction::GhPrCreate);
     assert_eq!(action.placeholders(), strings(&[WITH_BRANCH, WITH_PR_BODY]));
     let with = BTreeMap::from([
@@ -174,7 +135,7 @@ fn pr_create_opens_a_draft_from_the_pipeline_body() {
     ]);
     run_with(action.as_ref(), &runner, TICKET, with);
     assert_eq!(
-        runner.spawned_args()[..8],
+        runner.argvs().remove(0)[..8],
         strings(&[
             VERB_FLOW,
             VERB_FLOW_PR_CREATE,
@@ -190,7 +151,7 @@ fn pr_create_opens_a_draft_from_the_pipeline_body() {
 
 #[test]
 fn merge_pins_the_head_sha() {
-    let runner = RecordingRunner::new(EXIT_OK, r#"{"merged":true}"#);
+    let runner = recording(EXIT_OK, r#"{"merged":true}"#);
     let with = BTreeMap::from([
         (WITH_PR.to_string(), json!(PR_NUMBER)),
         (WITH_SHA.to_string(), json!(SHA)),
@@ -202,7 +163,7 @@ fn merge_pins_the_head_sha() {
         with,
     );
     assert!(matches!(outcome, ActionOutcome::Ok(_)));
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     assert_eq!(
         args[..6],
         strings(&[
@@ -224,7 +185,7 @@ fn merge_adds_ignore_checks_only_when_with_says_true() {
         (None, false),
     ];
     for (value, expected) in cases {
-        let runner = RecordingRunner::new(EXIT_OK, r#"{"merged":true}"#);
+        let runner = recording(EXIT_OK, r#"{"merged":true}"#);
         let mut with = BTreeMap::from([
             (WITH_PR.to_string(), json!(PR_NUMBER)),
             (WITH_SHA.to_string(), json!(SHA)),
@@ -238,14 +199,14 @@ fn merge_adds_ignore_checks_only_when_with_says_true() {
             TICKET,
             with,
         );
-        let args = runner.spawned_args();
+        let args = runner.argvs().remove(0);
         assert_eq!(args.contains(&FLAG_IGNORE_CHECKS.to_string()), expected);
     }
 }
 
 #[test]
 fn merge_blocked_by_a_base_conflict_ends_the_step_with_the_conflict_output() {
-    let runner = RecordingRunner::new(
+    let runner = recording(
         EXIT_OK,
         r#"{"merged":false,"conflict":true,"detail":["this PR has merge conflicts"]}"#,
     );
@@ -277,7 +238,7 @@ fn merge_outputs_always_carry_both_flags_so_a_template_can_branch() {
         (r#"{"merged":true}"#, true, false),
     ];
     for (stdout, merged, conflict) in cases {
-        let runner = RecordingRunner::new(EXIT_OK, stdout);
+        let runner = recording(EXIT_OK, stdout);
         let outcome = run_with(
             registered(BuiltinAction::GhMerge).as_ref(),
             &runner,
@@ -294,7 +255,7 @@ fn merge_outputs_always_carry_both_flags_so_a_template_can_branch() {
 
 #[test]
 fn merge_that_did_not_merge_fails_the_step_with_its_outputs() {
-    let runner = RecordingRunner::new(
+    let runner = recording(
         EXIT_OK,
         r#"{"merged":false,"rebased":true,"branchDeleted":false}"#,
     );
@@ -318,7 +279,7 @@ fn merge_that_did_not_merge_fails_the_step_with_its_outputs() {
 #[test]
 fn business_exit_is_business_and_other_exit_is_technical() {
     let with = BTreeMap::from([(WITH_PR.to_string(), json!(PR_NUMBER))]);
-    let business = RecordingRunner::new(EXIT_BUSINESS, "gate is red");
+    let business = recording(EXIT_BUSINESS, "gate is red");
     let outcome = run_with(
         registered(BuiltinAction::GhPrReady).as_ref(),
         &business,
@@ -326,7 +287,7 @@ fn business_exit_is_business_and_other_exit_is_technical() {
         with.clone(),
     );
     assert!(matches!(outcome, ActionOutcome::BusinessError(_)));
-    let technical = RecordingRunner::new(EXIT_TECHNICAL, "boom");
+    let technical = recording(EXIT_TECHNICAL, "boom");
     let outcome = run_with(
         registered(BuiltinAction::GhPrReady).as_ref(),
         &technical,
@@ -338,7 +299,7 @@ fn business_exit_is_business_and_other_exit_is_technical() {
 
 #[test]
 fn changed_false_passes_through_as_an_output() {
-    let runner = RecordingRunner::new(EXIT_OK, CHANGED_FALSE_OUTPUT);
+    let runner = recording(EXIT_OK, CHANGED_FALSE_OUTPUT);
     let with = BTreeMap::from([(WITH_PR.to_string(), json!(PR_NUMBER))]);
     let outcome = run_with(
         registered(BuiltinAction::GhPrReady).as_ref(),
@@ -362,7 +323,7 @@ fn register_adds_every_action_to_a_bare_registry() {
 
 #[test]
 fn issue_label_replaces_the_state_label_through_the_ticket_verb() {
-    let runner = RecordingRunner::new(EXIT_OK, "{\"changed\":true}");
+    let runner = recording(EXIT_OK, "{\"changed\":true}");
     let with = BTreeMap::from([("state".to_string(), json!("review"))]);
     let outcome = run_with(
         registered(BuiltinAction::GhIssueLabel).as_ref(),
@@ -371,7 +332,7 @@ fn issue_label_replaces_the_state_label_through_the_ticket_verb() {
         with,
     );
     assert!(matches!(outcome, ActionOutcome::Ok(_)));
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let tail = &args[args.len() - 6..];
     assert_eq!(
         tail,
@@ -389,7 +350,7 @@ fn issue_label_replaces_the_state_label_through_the_ticket_verb() {
 
 #[test]
 fn issue_label_without_a_state_is_a_technical_error() {
-    let runner = RecordingRunner::new(EXIT_OK, "");
+    let runner = recording(EXIT_OK, "");
     let outcome = run_with(
         registered(BuiltinAction::GhIssueLabel).as_ref(),
         &runner,
@@ -397,12 +358,12 @@ fn issue_label_without_a_state_is_a_technical_error() {
         BTreeMap::new(),
     );
     assert!(matches!(outcome, ActionOutcome::TechnicalError(_)));
-    assert_eq!(runner.spawn_count(), 0);
+    assert_eq!(runner.specs().len(), 0);
 }
 
 #[test]
 fn issue_comment_posts_the_report_file_and_only_asks_for_the_footer_when_told() {
-    let plain = RecordingRunner::new(EXIT_OK, "{}");
+    let plain = recording(EXIT_OK, "{}");
     let dir = tempfile::tempdir().unwrap();
     let report = dir.path().join("report.md");
     std::fs::write(&report, "rapport").unwrap();
@@ -414,12 +375,12 @@ fn issue_comment_posts_the_report_file_and_only_asks_for_the_footer_when_told() 
         "GH-12",
         with.clone(),
     );
-    let args = plain.spawned_args();
+    let args = plain.argvs().remove(0);
     assert!(args.windows(5).any(|w| w
         == strings(&["ticket", "comment", "GH-12", "--body-file", report.as_str()]).as_slice()));
     assert!(!args.contains(&"--cost-footer".to_string()));
 
-    let footer = RecordingRunner::new(EXIT_OK, "{}");
+    let footer = recording(EXIT_OK, "{}");
     let mut with_footer = with;
     with_footer.insert("cost_footer".to_string(), json!(true));
     run_with(
@@ -428,12 +389,15 @@ fn issue_comment_posts_the_report_file_and_only_asks_for_the_footer_when_told() 
         "GH-12",
         with_footer,
     );
-    assert!(footer.spawned_args().contains(&"--cost-footer".to_string()));
+    assert!(footer
+        .argvs()
+        .remove(0)
+        .contains(&"--cost-footer".to_string()));
 }
 
 #[test]
 fn issue_comment_writes_a_text_body_to_a_file_for_body_file() {
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let with = BTreeMap::from([("body".to_string(), json!("Revue : done"))]);
     run_with(
         registered(BuiltinAction::GhIssueComment).as_ref(),
@@ -441,7 +405,7 @@ fn issue_comment_writes_a_text_body_to_a_file_for_body_file() {
         "GH-12",
         with,
     );
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let at = args.iter().position(|a| a == "--body-file").unwrap();
     assert_ne!(args[at + 1], "Revue : done");
     assert!(args[at + 1].contains("aidp-comment-"));
@@ -449,7 +413,7 @@ fn issue_comment_writes_a_text_body_to_a_file_for_body_file() {
 
 #[test]
 fn pr_comment_posts_a_report_named_in_the_stage_folder_on_the_pull_request() {
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let dir = tempfile::tempdir().unwrap();
     let nested = dir.path().join("review");
     std::fs::create_dir_all(&nested).unwrap();
@@ -470,7 +434,7 @@ fn pr_comment_posts_a_report_named_in_the_stage_folder_on_the_pull_request() {
         "GH-12",
         with,
     );
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let report = report.to_string_lossy().to_string();
     assert!(args.windows(6).any(|w| w
         == strings(&[
@@ -486,7 +450,7 @@ fn pr_comment_posts_a_report_named_in_the_stage_folder_on_the_pull_request() {
 
 #[test]
 fn pr_comment_without_a_pull_request_is_a_technical_error() {
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let with = BTreeMap::from([("body".to_string(), json!("Revue : done"))]);
     let outcome = run_with(
         registered(BuiltinAction::GhPrComment).as_ref(),
@@ -495,13 +459,13 @@ fn pr_comment_without_a_pull_request_is_a_technical_error() {
         with,
     );
     assert!(matches!(outcome, ActionOutcome::TechnicalError(_)));
-    assert_eq!(runner.spawn_count(), 0);
+    assert_eq!(runner.specs().len(), 0);
 }
 
 /// The refresh runs the flow verb alone: the checkout it works in is the action's workspace.
 #[test]
 fn unity_refresh_runs_the_flow_verb_without_placeholders() {
-    let runner = RecordingRunner::new(EXIT_OK, "{\"ok\":true,\"blocked\":false}");
+    let runner = recording(EXIT_OK, "{\"ok\":true,\"blocked\":false}");
     let action = registered(BuiltinAction::UnityRefresh);
     assert!(action.placeholders().is_empty());
     let outcome = run_with(action.as_ref(), &runner, TICKET, BTreeMap::new());
@@ -509,7 +473,7 @@ fn unity_refresh_runs_the_flow_verb_without_placeholders() {
         panic!("expected a successful outcome");
     };
     assert_eq!(outputs.get("ok"), Some(&json!(true)));
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let verb = strings(&[VERB_FLOW, VERB_FLOW_UNITY_REFRESH]);
     assert!(
         args.windows(verb.len())
@@ -521,7 +485,7 @@ fn unity_refresh_runs_the_flow_verb_without_placeholders() {
 /// A closed editor is no failure of the refresh: the step is skipped and the test stage decides.
 #[test]
 fn unity_refresh_skipped_when_the_verb_says_so() {
-    let runner = RecordingRunner::new(
+    let runner = recording(
         EXIT_OK,
         "{\"skipped\":true,\"reason\":\"unity-editor-closed\"}",
     );
@@ -539,7 +503,7 @@ fn unity_refresh_skipped_when_the_verb_says_so() {
 /// The ready gate runs the flow verb with the ticket key, in the project checkout.
 #[test]
 fn unity_ready_runs_the_flow_verb_with_the_ticket_key() {
-    let runner = RecordingRunner::new(EXIT_OK, "{\"ok\":true,\"blocked\":null}");
+    let runner = recording(EXIT_OK, "{\"ok\":true,\"blocked\":null}");
     let outcome = run_with(
         registered(BuiltinAction::UnityReady).as_ref(),
         &runner,
@@ -550,7 +514,7 @@ fn unity_ready_runs_the_flow_verb_with_the_ticket_key() {
         panic!("expected a successful outcome");
     };
     assert_eq!(outputs.get("ok"), Some(&json!(true)));
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let verb = strings(&[VERB_FLOW, VERB_FLOW_UNITY_READY, TICKET]);
     assert!(
         args.windows(verb.len())
@@ -575,7 +539,7 @@ fn unity_sync_and_restore_run_their_flow_verb_with_the_ticket_key() {
             ACTION_UNITY_RESTORE,
         ),
     ] {
-        let runner = RecordingRunner::new(EXIT_OK, "{\"passed\":true,\"blocked\":[]}");
+        let runner = recording(EXIT_OK, "{\"passed\":true,\"blocked\":[]}");
         let outcome = run_with(
             registered(action).as_ref(),
             &runner,
@@ -587,7 +551,7 @@ fn unity_sync_and_restore_run_their_flow_verb_with_the_ticket_key() {
         };
         assert_eq!(outputs.get("passed"), Some(&json!(true)));
         let wanted = strings(&[VERB_FLOW, verb, TICKET]);
-        let args = runner.spawned_args();
+        let args = runner.argvs().remove(0);
         assert!(
             args.windows(wanted.len())
                 .any(|window| window == wanted.as_slice()),
@@ -600,7 +564,7 @@ fn unity_sync_and_restore_run_their_flow_verb_with_the_ticket_key() {
 /// Without a Unity project the verb says `skipped`: the step is skipped, not failed.
 #[test]
 fn unity_ready_skipped_when_the_verb_says_so() {
-    let runner = RecordingRunner::new(
+    let runner = recording(
         EXIT_OK,
         "{\"skipped\":true,\"reason\":\"not-a-unity-project\"}",
     );
@@ -617,7 +581,7 @@ fn unity_ready_skipped_when_the_verb_says_so() {
 
 #[test]
 fn bug_create_sends_the_report_as_a_file_and_the_summary_whole() {
-    let runner = RecordingRunner::new(EXIT_OK, "{\"bug\":\"GH-300\",\"capped\":false}");
+    let runner = recording(EXIT_OK, "{\"bug\":\"GH-300\",\"capped\":false}");
     let action = registered(BuiltinAction::BugCreate);
     let with = BTreeMap::from([
         (WITH_REPORT.to_string(), json!("Le sprite {hero} manque")),
@@ -628,7 +592,7 @@ fn bug_create_sends_the_report_as_a_file_and_the_summary_whole() {
         panic!("{outcome:?}");
     };
     assert_eq!(outputs["bug"], json!("GH-300"));
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let at = |name: &str| args.iter().position(|arg| arg == name).unwrap();
     assert_eq!(args[at(VERB_FLOW_BUG_CREATE) + 1], TICKET);
     let report_file = &args[at(FLAG_REPORT_FILE) + 1];
@@ -641,11 +605,11 @@ fn bug_create_sends_the_report_as_a_file_and_the_summary_whole() {
 
 #[test]
 fn bug_create_leaves_out_an_empty_summary_and_an_absent_report() {
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let action = registered(BuiltinAction::BugCreate);
     let with = BTreeMap::from([(WITH_SUMMARY.to_string(), json!("  "))]);
     run_with(action.as_ref(), &runner, TICKET, with);
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     assert!(!args.iter().any(|arg| arg.starts_with(FLAG_SUMMARY_PREFIX)));
     assert!(!args.iter().any(|arg| arg == FLAG_REPORT_FILE));
 }
@@ -657,7 +621,7 @@ fn bug_create_finds_a_report_named_without_a_path_under_the_run_folder() {
     std::fs::create_dir_all(&stage).unwrap();
     let report = stage.join("test-report.md");
     std::fs::write(&report, "## Échec\nCA-1 ko").unwrap();
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let action = registered(BuiltinAction::BugCreate);
     let with = BTreeMap::from([
         (WITH_REPORT.to_string(), json!("test-report.md")),
@@ -667,7 +631,7 @@ fn bug_create_finds_a_report_named_without_a_path_under_the_run_folder() {
         ),
     ]);
     run_with(action.as_ref(), &runner, TICKET, with);
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let at = args.iter().position(|arg| arg == FLAG_REPORT_FILE).unwrap();
     assert_eq!(std::path::Path::new(&args[at + 1]), report.as_path());
     assert!(report.exists(), "the real report is never deleted");
@@ -681,7 +645,7 @@ fn bug_create_sends_the_written_body_found_under_its_own_run_folder() {
     std::fs::create_dir_all(&stage).unwrap();
     let body = stage.join("bug.md");
     std::fs::write(&body, "## Issue de base\nrésumé").unwrap();
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let action = registered(BuiltinAction::BugCreate);
     let with = BTreeMap::from([
         (WITH_BODY.to_string(), json!("bug.md")),
@@ -695,7 +659,7 @@ fn bug_create_sends_the_written_body_found_under_its_own_run_folder() {
         ),
     ]);
     run_with(action.as_ref(), &runner, TICKET, with);
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let at = args.iter().position(|arg| arg == FLAG_BODY_FILE).unwrap();
     assert_eq!(std::path::Path::new(&args[at + 1]), body.as_path());
     assert!(body.exists(), "the real body is never deleted");
@@ -705,7 +669,7 @@ fn bug_create_sends_the_written_body_found_under_its_own_run_folder() {
 fn bug_create_falls_back_when_the_written_body_is_absent() {
     let run_dir = tempfile::tempdir().unwrap();
     for body in ["bug.md", "   ", ""] {
-        let runner = RecordingRunner::new(EXIT_OK, "{}");
+        let runner = recording(EXIT_OK, "{}");
         let action = registered(BuiltinAction::BugCreate);
         let with = BTreeMap::from([
             (WITH_BODY.to_string(), json!(body)),
@@ -715,7 +679,7 @@ fn bug_create_falls_back_when_the_written_body_is_absent() {
             ),
         ]);
         run_with(action.as_ref(), &runner, TICKET, with);
-        let args = runner.spawned_args();
+        let args = runner.argvs().remove(0);
         assert!(
             !args.iter().any(|arg| arg == FLAG_BODY_FILE),
             "{body:?}: {args:?}"
@@ -725,11 +689,11 @@ fn bug_create_falls_back_when_the_written_body_is_absent() {
 
 #[test]
 fn bug_create_sends_a_written_body_given_as_text_through_a_temporary_file() {
-    let runner = RecordingRunner::new(EXIT_OK, "{}");
+    let runner = recording(EXIT_OK, "{}");
     let action = registered(BuiltinAction::BugCreate);
     let with = BTreeMap::from([(WITH_BODY.to_string(), json!("## Bug\nligne {x}"))]);
     run_with(action.as_ref(), &runner, TICKET, with);
-    let args = runner.spawned_args();
+    let args = runner.argvs().remove(0);
     let at = args.iter().position(|arg| arg == FLAG_BODY_FILE).unwrap();
     assert!(args[at + 1].contains("aidp-bug-body"), "{args:?}");
     assert!(!std::path::Path::new(&args[at + 1]).exists());
@@ -737,13 +701,13 @@ fn bug_create_sends_a_written_body_given_as_text_through_a_temporary_file() {
 
 #[test]
 fn issue_close_closes_the_issue_of_the_ticket() {
-    let runner = RecordingRunner::new(EXIT_OK, "{\"changed\":true}");
+    let runner = recording(EXIT_OK, "{\"changed\":true}");
     let action = registered(BuiltinAction::GhIssueClose);
     assert!(!action.writes());
     let outcome = run_with(action.as_ref(), &runner, TICKET, BTreeMap::new());
     assert!(matches!(outcome, ActionOutcome::Ok(_)));
     assert_eq!(
-        runner.spawned_args()[..3],
+        runner.argvs().remove(0)[..3],
         strings(&[VERB_TICKET, VERB_TICKET_CLOSE, TICKET])[..]
     );
 }
@@ -759,7 +723,7 @@ fn approvals_check_asks_the_policy_with_the_review_verdict_it_was_given() {
         (None, None),
     ];
     for (review, expected) in cases {
-        let runner = RecordingRunner::new(EXIT_OK, "{\"auto_merge\":false}");
+        let runner = recording(EXIT_OK, "{\"auto_merge\":false}");
         let mut with = BTreeMap::from([("pr".to_string(), json!(42))]);
         if let Some(verdict) = review {
             with.insert("review".to_string(), json!(verdict));
@@ -770,7 +734,7 @@ fn approvals_check_asks_the_policy_with_the_review_verdict_it_was_given() {
             "GH-12",
             with,
         );
-        let args = runner.spawned_args();
+        let args = runner.argvs().remove(0);
         assert!(
             args.windows(3)
                 .any(|w| w == strings(&["gh", "pr-policy", "42"]).as_slice()),
@@ -788,7 +752,7 @@ fn approvals_check_names_the_commit_the_review_read_when_it_is_given() {
         (Some("  "), None),
         (None, None),
     ] {
-        let runner = RecordingRunner::new(EXIT_OK, "{\"auto_merge\":false}");
+        let runner = recording(EXIT_OK, "{\"auto_merge\":false}");
         let mut with = BTreeMap::from([
             ("pr".to_string(), json!(42)),
             ("review".to_string(), json!("done")),
@@ -802,7 +766,7 @@ fn approvals_check_names_the_commit_the_review_read_when_it_is_given() {
             "GH-12",
             with,
         );
-        let args = runner.spawned_args();
+        let args = runner.argvs().remove(0);
         let flag = args
             .iter()
             .position(|argument| argument == "--reviewed-sha");

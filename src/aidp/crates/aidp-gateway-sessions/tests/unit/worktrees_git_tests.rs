@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::FakeGit;
 
 use crate::models::worktree_create_request::WorktreeCreateRequest;
@@ -190,7 +191,7 @@ fn it_modified_worktree_is_refused_and_kept() {
 fn it_clean_worktree_is_removed_without_a_wip_ref() {
     let fx = fixture();
     let ensured = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
-    let removed = remove(
+    remove(
         &fx.git,
         &no_sleep,
         &fx.project,
@@ -199,7 +200,6 @@ fn it_clean_worktree_is_removed_without_a_wip_ref() {
         &claude_dirs(),
     )
     .unwrap();
-    assert!(removed.salvaged_ref.is_none());
     assert!(fx
         .run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX])
         .is_empty());
@@ -271,9 +271,7 @@ fn it_releasing_a_clean_scratch_removes_it_directly() {
     let workspace = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH)
         .unwrap()
         .workspace;
-    let removed =
-        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[], &no_merged).unwrap();
-    assert!(removed.salvaged_ref.is_none());
+    release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[], &no_merged).unwrap();
     assert!(!workspace.path.exists());
     assert!(fx
         .run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX])
@@ -325,7 +323,7 @@ impl aidp_core::process_runner::ProcessRunner for LockedRunner<'_> {
             if self.failures.load(Ordering::SeqCst) > 0 {
                 self.failures.fetch_sub(1, Ordering::SeqCst);
                 return Ok(std::process::Output {
-                    status: failing_status(),
+                    status: exit_status(1),
                     stdout: Vec::new(),
                     stderr: self.stderr.as_bytes().to_vec(),
                 });
@@ -340,16 +338,6 @@ impl aidp_core::process_runner::ProcessRunner for LockedRunner<'_> {
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         self.git.spawn(spec)
     }
-}
-
-#[cfg(windows)]
-fn failing_status() -> std::process::ExitStatus {
-    std::os::windows::process::ExitStatusExt::from_raw(1)
-}
-
-#[cfg(unix)]
-fn failing_status() -> std::process::ExitStatus {
-    std::os::unix::process::ExitStatusExt::from_raw(1 << 8)
 }
 
 fn locked_runner<'a>(git: &'a FakeGit, failures: u32, stderr: &'static str) -> LockedRunner<'a> {
@@ -504,8 +492,7 @@ fn it_stale_dir_nested_in_another_repo_never_commits_there_and_is_cleaned() {
     let fx = fixture();
     let path = stale_dir_in_outer_repo(&fx);
     let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
-    let removed = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
-    assert_eq!(removed.salvaged_ref, None);
+    remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
     assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert!(fx.project.join("dirty.txt").exists());
     assert!(!path.exists());
@@ -773,7 +760,7 @@ impl aidp_core::process_runner::ProcessRunner for PartialRemoveRunner<'_> {
             "fatal: it is not a working tree"
         };
         Ok(std::process::Output {
-            status: failing_status(),
+            status: exit_status(1),
             stdout: Vec::new(),
             stderr: stderr.as_bytes().to_vec(),
         })

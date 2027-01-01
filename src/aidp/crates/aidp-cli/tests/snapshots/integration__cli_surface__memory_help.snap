@@ -1,0 +1,57 @@
+---
+source: crates/aidp-cli/tests/cli_surface.rs
+expression: normalized
+---
+Project memory: lessons and decisions injected into pipeline stages
+
+Usage: <BIN> memory [OPTIONS] <COMMAND>
+
+Commands:
+  context           Print the Markdown block of active memories and excerpts for a stage
+  recall            Answer a question from the memories and the corpus, project and global, under a budget
+  add               Add a memory (proposed unless `--status active`)
+  list              List memories
+  show              Show one memory
+  edit              Edit a memory
+  approve           Activate a proposed or stale memory
+  archive           Archive a memory
+  merge             Fold a memory into another: evidence adds up, the source is superseded
+  gc                Mark stale the active memories unused for 60 days (or `--days`)
+  hook              Answer a Claude Code hook: context in, session journal out. Reads the hook JSON on stdin
+  distill           Extract the durable memories of a session journal with a small model
+  sync              Synchronise the memories with their Markdown notes in the vault
+  prune             Delete the indexed run files and session journals from the database; run it by hand
+  model             Inspect the embedding model used by the hybrid search
+  ingest            Ingest memory-proposals.json files from a stage folder or a file
+  ingest-knowledge  Ingest a knowledge-proposals.json: add, merge, inbox, rewrite or supersede knowledge notes, then re-index them
+  inbox             Review the proposed knowledge notes waiting in `<vault>/Knowledge/_inbox`
+  help              Print this message or the help of the given subcommand(s)
+
+Options:
+      --workspace-root <PATH>
+          Workspace to act on instead of the current directory
+
+      --vault <PATH>
+          Obsidian vault to use instead of `AIDP_VAULT`, `~/.aidp/config.json` or auto-detection
+
+      --no-vault
+          Ignore any vault and keep artefacts in the repo (`.aidp/pipelines/`)
+
+      --no-knowledge
+          Leave the compile-time `## Knowledge` block out of the stage prompts
+
+      --format <FORMAT>
+          Output format. Each command keeps its own default when omitted
+
+          Possible values:
+          - json-compact: One compact JSON document on a single line
+          - json-pretty:  One indented JSON document
+          - ndjson:       One compact JSON value per line
+          - text:         Human-readable text
+          - footer:       The one-line cost footer of a report, for `<BIN> cost ticket`; text elsewhere
+
+  -v, --verbose...
+          More diagnostics on stderr; repeat for more (`-vv`)
+
+  -h, --help
+          Print help (see a summary with '-h')

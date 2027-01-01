@@ -174,8 +174,7 @@ fn line_straddling_a_chunk_boundary_is_reconstructed() {
 
 mod append_failure {
     use crate::store::{append_jsonl, APPEND_FAILED_MESSAGE};
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
+    use aidp_testkit::captured_logs::captured_logs;
     use tracing::Level;
 
     const LEVEL_WARN: &str = "WARN";
@@ -183,41 +182,13 @@ mod append_failure {
     const TARGET_FILE: &str = "log.jsonl";
     const APPENDED_VALUE: u32 = 7;
 
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Capture {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Runs `body` under a thread-local WARN subscriber and returns what it wrote.
-    fn captured_output(body: impl FnOnce()) -> String {
-        let capture = Capture::default();
-        let writer = capture.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(Level::WARN)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, body);
-        let bytes = capture.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
-    }
-
     #[test]
     fn an_unreadable_document_falls_back_and_is_logged() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(TARGET_FILE);
         std::fs::write(&file, "{ not json").unwrap();
 
-        let output = captured_output(|| {
+        let output = captured_logs(Level::WARN, || {
             assert_eq!(
                 crate::store::read_json(&file, APPENDED_VALUE),
                 APPENDED_VALUE
@@ -236,7 +207,7 @@ mod append_failure {
         std::fs::write(&blocker, "x").unwrap();
         let target = blocker.join(TARGET_FILE);
 
-        let output = captured_output(|| append_jsonl(&target, &APPENDED_VALUE));
+        let output = captured_logs(Level::WARN, || append_jsonl(&target, &APPENDED_VALUE));
 
         assert!(output.contains(LEVEL_WARN), "{output}");
         assert!(output.contains(APPEND_FAILED_MESSAGE), "{output}");

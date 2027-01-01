@@ -1,8 +1,8 @@
 //! `aidp flow bug-create`: the bug issue a failed test raises under the ticket it tested.
 
 use super::{branch_of, report_output};
-use crate::commands::CommandOutput;
 use crate::ctx::{require_vault_at, Ctx};
+use crate::models::command_output::CommandOutput;
 use aidp_core::{ExitStatus, TypedExit};
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::models::constants::github::EXTRA_BUGS_AFTER_CAP;

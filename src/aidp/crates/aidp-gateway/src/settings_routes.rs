@@ -3,7 +3,7 @@
 //! is written (temporary file, then rename); the dispatcher rereads both files on every tick, so
 //! no restart is ever needed.
 
-use crate::http::App;
+use crate::app_state::App;
 use crate::models::budget_settings::BudgetSettings;
 use crate::models::constants::http_status::STATUS_OK;
 use crate::models::constants::settings::{
@@ -29,10 +29,11 @@ use aidp_core::settings::{Limit, LIMITS};
 use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
 use aidp_tickets::models::enums::BudgetRoute;
+use aidp_tickets::models::rule::Rule;
 use aidp_tickets::models::token_amount::TokenAmount;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::night_mode::parse_hhmm;
-use aidp_tickets::routing::{summary_regex_error, Rule};
+use aidp_tickets::routing::summary_regex_error;
 use aidp_util::json_merge::merge_json;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};

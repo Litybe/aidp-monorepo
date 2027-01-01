@@ -22,7 +22,7 @@ fn holder_key(engine: &Arc<FlowEngine>) -> Option<String> {
 /// A step turns `running` before the executor takes the resource for it, so a test waits for the
 /// holder instead of reading it the moment the status changes.
 fn wait_for_holder(engine: &Arc<FlowEngine>, key: &str) {
-    wait_for("the editor to be held", || {
+    wait_until("the editor to be held", WAIT_LIMIT, || {
         holder_key(engine).as_deref() == Some(key)
     });
 }
@@ -74,7 +74,7 @@ fn it_second_flow_waits_for_the_editor_and_resumes_when_the_first_ends() {
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::Running);
     wait_for_holder(&engine, "LOC-2");
     assert_eq!(harness.sessions.launch_count(), 2);
-    wait_for("the first flow to finish", || {
+    wait_until("the first flow to finish", WAIT_LIMIT, || {
         run_status(&engine, "LOC-1") == FlowStatus::Done
     });
     assert!(!lock_events(&harness).is_empty());
@@ -183,7 +183,9 @@ fn it_restart_rebuilds_the_holder_and_the_waiter_does_not_take_the_editor() {
     wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Running);
     start_unity_flow(&engine, "LOC-2");
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::WaitingExternal);
-    wait_for("the engine to go idle", || engine.executor().is_idle());
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
 
     let restarted = harness.engine();
     assert_eq!(
@@ -207,7 +209,9 @@ fn it_restart_with_a_lost_session_leaves_no_phantom_lock() {
     let engine = harness.engine();
     start_unity_flow(&engine, "LOC-1");
     wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Running);
-    wait_for("the engine to go idle", || engine.executor().is_idle());
+    wait_until("the engine to go idle", WAIT_LIMIT, || {
+        engine.executor().is_idle()
+    });
     harness.sessions.forget(&harness.sessions.session_of(0));
 
     let restarted = harness.engine();
@@ -232,10 +236,10 @@ fn it_manual_release_frees_the_editor_and_the_waiter_takes_it() {
     // The waiter is woken on a worker thread that saves the step as Running before it takes the
     // lock: wait for the hand-over itself and for that worker to be done, not only for the status.
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::Running);
-    wait_for("LOC-2 to hold the editor", || {
+    wait_until("LOC-2 to hold the editor", WAIT_LIMIT, || {
         holder_key(&engine).as_deref() == Some("LOC-2")
     });
-    wait_for("the wake-up worker to finish", || {
+    wait_until("the wake-up worker to finish", WAIT_LIMIT, || {
         engine.executor().is_idle()
     });
     // The former holder still runs but is not claimed again while another flow holds the editor.

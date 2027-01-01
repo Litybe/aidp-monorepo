@@ -3,6 +3,7 @@
 //! Each scenario must fail loudly or degrade with a warning, never panic or pass silently.
 
 use crate::common;
+use aidp_testkit::write_file::write_file;
 use aidp_testkit::TempWorkspace;
 use common::*;
 use serde_json::Value;
@@ -61,13 +62,6 @@ const USAGE_FIELD: &str = "usage";
 const SOURCE_FIELD: &str = "source";
 const COST_FIELD: &str = "cost";
 
-/// Writes `content` to `name` at the workspace root and returns its absolute path.
-fn write_fixture(ws: &TempWorkspace, name: &str, content: &str) -> PathBuf {
-    let path = ws.child(name);
-    fs::write(&path, content).expect("writing the fixture should succeed");
-    path
-}
-
 /// Every file named `name` anywhere below `root`.
 fn files_named(root: &Path, name: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -85,23 +79,6 @@ fn files_named(root: &Path, name: &str) -> Vec<PathBuf> {
     found
 }
 
-fn stdout_text(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr_text(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-        panic!(
-            "stdout should be JSON ({error}), got: {}",
-            stdout_text(output)
-        )
-    })
-}
-
 /// Runs `aidp run start --no-vault` on the pipeline at `pipeline_path`.
 fn run_start(ws: &TempWorkspace, pipeline_path: &Path) -> Output {
     aidp(ws)
@@ -115,7 +92,7 @@ fn run_start(ws: &TempWorkspace, pipeline_path: &Path) -> Output {
 #[test]
 fn validate_rejects_a_cyclic_pipeline_naming_both_stages() {
     let ws = workspace();
-    write_fixture(&ws, CYCLIC_PIPELINE_FILE, CYCLIC_PIPELINE_YAML);
+    write_file(ws.path(), CYCLIC_PIPELINE_FILE, CYCLIC_PIPELINE_YAML);
 
     let output = aidp(&ws)
         .args([VALIDATE_CMD, &format!("./{CYCLIC_PIPELINE_FILE}")])
@@ -127,7 +104,7 @@ fn validate_rejects_a_cyclic_pipeline_naming_both_stages() {
         Some(1),
         "a cyclic pipeline is invalid"
     );
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     for fragment in [CYCLE_ERROR_FRAGMENT, CYCLIC_STAGE_A, CYCLIC_STAGE_B] {
         assert!(
             stderr.contains(fragment),
@@ -139,16 +116,16 @@ fn validate_rejects_a_cyclic_pipeline_naming_both_stages() {
 #[test]
 fn run_start_refuses_a_cyclic_pipeline() {
     let ws = workspace();
-    let pipeline_path = write_fixture(&ws, CYCLIC_PIPELINE_FILE, CYCLIC_PIPELINE_YAML);
+    let pipeline_path = write_file(ws.path(), CYCLIC_PIPELINE_FILE, CYCLIC_PIPELINE_YAML);
 
     let output = run_start(&ws, &pipeline_path);
 
-    assert_ne!(
+    assert_eq!(
         output.status.code(),
-        Some(0),
+        Some(1),
         "run start must refuse a cycle"
     );
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains(CYCLE_ERROR_FRAGMENT),
         "stderr should name the cycle, got: {stderr}"
@@ -163,17 +140,21 @@ fn run_start_refuses_a_cyclic_pipeline() {
 #[test]
 fn reconcile_degrades_on_an_invalid_price_grid() {
     let ws = workspace();
-    let pipeline_path = write_fixture(&ws, SINGLE_STAGE_PIPELINE_FILE, SINGLE_STAGE_PIPELINE_YAML);
-    let prices_path = write_fixture(&ws, INVALID_PRICES_FILE, INVALID_PRICES_JSON);
-    let result_path = write_fixture(&ws, RECONCILE_RESULT_FILE, RECONCILE_RESULT_JSON);
+    let pipeline_path = write_file(
+        ws.path(),
+        SINGLE_STAGE_PIPELINE_FILE,
+        SINGLE_STAGE_PIPELINE_YAML,
+    );
+    let prices_path = write_file(ws.path(), INVALID_PRICES_FILE, INVALID_PRICES_JSON);
+    let result_path = write_file(ws.path(), RECONCILE_RESULT_FILE, RECONCILE_RESULT_JSON);
 
     let started = run_start(&ws, &pipeline_path);
     assert!(
         started.status.success(),
         "run start should succeed, stderr: {}",
-        stderr_text(&started)
+        started.stderr_text()
     );
-    let envelope = stdout_json(&started);
+    let envelope = started.json();
     let run_id = envelope[RUN_ID_FIELD]
         .as_str()
         .expect("run start envelope should carry run_id")
@@ -196,13 +177,13 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
         .output()
         .expect("run reconcile should execute");
 
-    let stderr = stderr_text(&output);
+    let stderr = output.stderr_text();
     assert_eq!(
         output.status.code(),
         Some(0),
         "reconcile must degrade, not fail, stderr: {stderr}"
     );
-    let stdout = stdout_text(&output);
+    let stdout = output.stdout_text();
     assert!(
         stdout.starts_with(&format!("{SUMMARY_HEADING_PREFIX}{run_id}")),
         "the summary should still print, got: {stdout}"
@@ -249,7 +230,11 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
 #[test]
 fn a_run_started_in_a_vault_writes_no_note_and_no_state_file() {
     let ws = workspace();
-    let pipeline_path = write_fixture(&ws, SINGLE_STAGE_PIPELINE_FILE, SINGLE_STAGE_PIPELINE_YAML);
+    let pipeline_path = write_file(
+        ws.path(),
+        SINGLE_STAGE_PIPELINE_FILE,
+        SINGLE_STAGE_PIPELINE_YAML,
+    );
 
     let started = aidp(&ws)
         .args([RUN_CMD, START_OP, PIPELINE_FLAG])
@@ -260,9 +245,9 @@ fn a_run_started_in_a_vault_writes_no_note_and_no_state_file() {
     assert!(
         started.status.success(),
         "run start should succeed, stderr: {}",
-        stderr_text(&started)
+        started.stderr_text()
     );
-    let envelope = stdout_json(&started);
+    let envelope = started.json();
     let run_id = envelope[RUN_ID_FIELD]
         .as_str()
         .expect("run start envelope should carry run_id")
@@ -288,8 +273,8 @@ fn a_run_started_in_a_vault_writes_no_note_and_no_state_file() {
         ])
         .output()
         .expect("run show should execute");
-    assert!(shown.status.success(), "run show: {}", stderr_text(&shown));
-    assert_eq!(stdout_json(&shown)["run_id"], run_id.as_str());
+    assert!(shown.status.success(), "run show: {}", shown.stderr_text());
+    assert_eq!(shown.json()["run_id"], run_id.as_str());
 }
 
 #[test]
@@ -308,9 +293,9 @@ fn validate_all_keeps_every_template_green() {
         output.status.code(),
         Some(0),
         "every template should validate, stderr: {}",
-        stderr_text(&output)
+        output.stderr_text()
     );
-    let report = stdout_json(&output);
+    let report = output.json();
     assert_eq!(report[OK_FIELD], true, "report: {report}");
     assert_eq!(report[FAILED_FIELD], 0, "report: {report}");
 }

@@ -14,6 +14,7 @@ mod render;
 pub mod row;
 mod stage_knowledge;
 pub mod system_ports;
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 use crate::pipeline::Placement;
@@ -26,10 +27,14 @@ pub use crate::models::run_state::{
     GateDecision, LoopState, RunCost, RunPorts, RunState, StageState, StageStatus, StageUsage,
 };
 
+pub use crate::feature_key::feature_key;
+pub use crate::models::constants::run_inputs::{INPUT_JIRA_KEY, INPUT_TARGET};
+pub use crate::models::enums::complexity_bucket::ComplexityBucket;
 pub use crate::models::enums::envelope_status::EnvelopeStatus;
+pub use crate::models::enums::gate_decision_kind::GateDecisionKind;
 pub use crate::models::enums::run_status::RunStatus;
+pub use crate::models::enums::usage_source::UsageSource;
 pub use crate::models::enums::workflow_status::WorkflowStatus;
-pub use cost::{ComplexityBucket, UsageSource};
 pub use db::{
     count, create, create_in, database_for, find, find_by_client_request_id, find_by_dir,
     find_by_workflow_run_id, find_summary, list, list_ended_since, list_summaries, list_unsettled,
@@ -42,11 +47,10 @@ pub use gates::{
     anchor_not_persisted, apply_resume, approved_gates, mark_stage_complete, mark_stage_skipped,
     overall_status, parse_auto_approve_gates, parse_resume_anchor, read_resume_anchor,
     record_abort, record_resume, record_resume_with, resolve_approve_gates, stage_complete_noop,
-    stage_skip, GateDecisionKind, ResumeAnchor, WORKFLOW_RESULT_FILE,
+    stage_skip, ResumeAnchor, WORKFLOW_RESULT_FILE,
 };
 pub use import::{import_report, import_tree};
 pub use init::{ensure_knowledge_snapshot, init, init_with, init_with_mode, new_run_id};
-pub use layout::{feature_key, INPUT_JIRA_KEY, INPUT_TARGET};
 pub use purge::{purge_details, purge_legacy_documents};
 pub use reconcile::{
     carry_over_task_outcomes, merge_plan_schedules, reconcile, reconcile_reading, reconcile_with,

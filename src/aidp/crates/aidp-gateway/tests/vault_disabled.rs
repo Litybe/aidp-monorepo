@@ -1,7 +1,8 @@
 //! With `AIDP_VAULT` set to a disabling value, the gateway serves the no-vault
 //! answers and never creates a directory named after the value.
 
-use aidp_gateway::http::{serve_on, HttpConfig};
+use crate::common::config;
+use aidp_gateway::http::serve_on;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::Value;
 use std::fs;
@@ -41,14 +42,7 @@ fn check_disabling_value(value: &str) {
     ]);
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
-    let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir.clone(), PathBuf::new());
     let handle = serve_on(listener, config).expect("serve_on failed");
     let port = handle.port();
 

@@ -4,7 +4,8 @@
 //! Every request in this file is invalid on purpose: a fully valid request
 //! would spawn a real `claude` process on the developer machine.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use crate::common::config;
+use aidp_gateway::http::{serve_on, ServeHandle};
 use aidp_gateway::models::enums::WorkspaceKind;
 use aidp_gateway::models::WorkspaceRequest;
 use aidp_gateway::sessions::StartRequest;
@@ -43,14 +44,7 @@ fn boot_server_with_vault(vault: &Path) -> (PathBuf, ServeHandle, u16) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
     let port = listener.local_addr().expect("no local_addr").port();
 
-    let config = HttpConfig {
-        state_dir: state_dir.clone(),
-        vault_root: vault.to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir.clone(), vault.to_path_buf());
     let handle = serve_on(listener, config).expect("serve_on failed");
     (state_dir, handle, port)
 }

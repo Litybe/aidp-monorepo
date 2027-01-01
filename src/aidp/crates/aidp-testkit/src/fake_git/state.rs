@@ -89,6 +89,18 @@ fn scan_into(root: &Path, directory: &Path, files: &mut Files) {
     }
 }
 
+/// Creates `path` and its parents; a fake tree that cannot reach the disk fails the test.
+pub fn create_dirs(path: &Path) {
+    std::fs::create_dir_all(path)
+        .unwrap_or_else(|error| panic!("fake git cannot create {}: {error}", path.display()));
+}
+
+/// Writes `bytes` to `path`, failing the test like [`create_dirs`].
+pub fn write_disk(path: &Path, bytes: impl AsRef<[u8]>) {
+    std::fs::write(path, bytes)
+        .unwrap_or_else(|error| panic!("fake git cannot write {}: {error}", path.display()));
+}
+
 pub fn write_files(root: &Path, previous: &Files, next: &Files) {
     for path in previous.keys().filter(|path| !next.contains_key(*path)) {
         let _ = std::fs::remove_file(root.join(path));
@@ -96,9 +108,9 @@ pub fn write_files(root: &Path, previous: &Files, next: &Files) {
     for (path, bytes) in next {
         let target = root.join(path);
         if let Some(parent) = target.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            create_dirs(parent);
         }
-        let _ = std::fs::write(target, bytes);
+        write_disk(&target, bytes);
     }
 }
 

@@ -1,6 +1,6 @@
 //! `GET/POST /api/prs/comments/state` against a really-started gateway.
 
-use crate::http::{serve_on, HttpConfig, ServeHandle};
+use crate::http::{serve_on, ServeHandle};
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::enums::point_state::PointState;
 use aidp_testkit::TempWorkspace;
@@ -45,14 +45,7 @@ fn boot_daemon(vault_root: PathBuf) -> Daemon {
     fs::write(state_dir.join(DEFAULTS_SEEDED_FILE), "").unwrap();
     let listener = TcpListener::bind((LOOPBACK, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root,
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = crate::test_config::config(state_dir, vault_root);
     Daemon {
         handle: Some(serve_on(listener, config).unwrap()),
         port,

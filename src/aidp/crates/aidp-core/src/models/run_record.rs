@@ -1,4 +1,4 @@
-use crate::run::RunState;
+use crate::models::run_state::RunState;
 
 /// A run as the database stores it: the full state plus the columns queries use.
 #[derive(Debug, Clone)]

@@ -2,12 +2,13 @@
 
 use aidp_util::env::ALLOW_API_KEY_ENV;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use aidp_agents::{AgentProvider, ProviderEntry};
 use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 use aidp_core::models::process::ProcessSpec;
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
+use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::EnvGuard;
 
 use super::{default_removals, is_reserved, overrides_endpoint, removals};
@@ -119,38 +120,18 @@ fn validate_spec_names_a_missing_source() {
     assert!(error.contains(SOURCE), "{error}");
 }
 
-struct Recording {
-    inner: ScriptedProcessRunner,
-    specs: Mutex<Vec<ProcessSpec>>,
-}
-
-impl ProcessRunner for Recording {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.inner.output(spec)
-    }
-
-    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        self.specs.lock().unwrap().push(spec.clone());
-        self.inner.spawn(spec)
-    }
-}
-
 fn launched_with(
-    provider: impl FnOnce(Arc<Recording>) -> ClaudeCodeProvider,
+    provider: impl FnOnce(Arc<ScriptedRunner>) -> ClaudeCodeProvider,
     request_env: &[(&str, &str)],
 ) -> ProcessSpec {
-    let runner = Arc::new(Recording {
-        inner: ScriptedProcessRunner::new(),
-        specs: Mutex::new(Vec::new()),
-    });
+    let runner = ScriptedRunner::new().spawning("");
     let spec = aidp_agents::AgentSpec {
         env: env(request_env),
         work_dir: ".".into(),
         ..aidp_agents::AgentSpec::default()
     };
-    let _ = provider(runner.clone()).start(spec);
-    let launched = runner.specs.lock().unwrap().remove(0);
-    launched
+    let _ = provider(Arc::new(runner.clone())).start(spec);
+    runner.spawns().remove(0)
 }
 
 /// Reserved names are matched in any case, by prefix, by exact name and for the host login variables.
@@ -217,16 +198,12 @@ fn request_env_never_reaches_a_reserved_variable_of_the_child() {
 }
 
 fn launched_spec(
-    provider: impl FnOnce(Arc<Recording>) -> ClaudeCodeProvider,
+    provider: impl FnOnce(Arc<ScriptedRunner>) -> ClaudeCodeProvider,
     spec: aidp_agents::AgentSpec,
 ) -> ProcessSpec {
-    let runner = Arc::new(Recording {
-        inner: ScriptedProcessRunner::new(),
-        specs: Mutex::new(Vec::new()),
-    });
-    let _ = provider(runner.clone()).start(spec);
-    let launched = runner.specs.lock().unwrap().remove(0);
-    launched
+    let runner = ScriptedRunner::new().spawning("");
+    let _ = provider(Arc::new(runner.clone())).start(spec);
+    runner.spawns().remove(0)
 }
 
 /// New: the variables the host strips because another provider reserves them are removed from the

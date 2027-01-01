@@ -1,6 +1,7 @@
 //! Retrieval: the `Retriever` trait and its BM25 plus code-graph implementation.
 
 use crate::error::Result;
+use crate::glossary::match_expression;
 use crate::graph::CodeGraph;
 use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
@@ -13,7 +14,7 @@ use crate::models::enums::{Source, Via};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::store::MemoryStore;
-use crate::text::{match_expression, query_terms};
+use crate::text::query_terms;
 use rusqlite::{Connection, OptionalExtension, Row};
 use std::collections::HashMap;
 use std::path::PathBuf;

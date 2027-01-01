@@ -1,11 +1,6 @@
 use super::*;
+use aidp_testkit::write_file::write_file;
 use serde_json::json;
-
-fn write(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
 
 fn find<'a>(
     items: &'a [SlashCommandItem],
@@ -23,27 +18,27 @@ fn merges_events_and_disk_deduplicated_and_sorted() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let local = tempfile::tempdir().unwrap();
-    write(
+    write_file(
         cwd.path(),
         ".claude/skills/alpha/SKILL.md",
         "---\nname: Alpha\ndescription: from disk\n---\nbody",
     );
-    write(cwd.path(), ".claude/skills/beta/SKILL.md", "no frontmatter");
-    write(cwd.path(), ".claude/skills/a/b/c/SKILL.md", "too deep");
-    write(home.path(), ".claude/commands/deploy.md", "x");
-    write(home.path(), ".claude/commands/team/review.md", "x");
-    write(cwd.path(), ".mcp.json", r#"{"mcpServers":{"proj":{}}}"#);
+    write_file(cwd.path(), ".claude/skills/beta/SKILL.md", "no frontmatter");
+    write_file(cwd.path(), ".claude/skills/a/b/c/SKILL.md", "too deep");
+    write_file(home.path(), ".claude/commands/deploy.md", "x");
+    write_file(home.path(), ".claude/commands/team/review.md", "x");
+    write_file(cwd.path(), ".mcp.json", r#"{"mcpServers":{"proj":{}}}"#);
     let project_key = cwd.path().to_string_lossy().replace('\\', "\\\\");
     let user_json = format!(
         r#"{{"mcpServers":{{"user":{{}}}},"projects":{{"{project_key}":{{"mcpServers":{{"scoped":{{}}}}}}}}}}"#
     );
-    write(home.path(), ".claude.json", &user_json);
-    write(
+    write_file(home.path(), ".claude.json", &user_json);
+    write_file(
         home.path(),
         ".hermes/config.yaml",
         "mcp_servers:\n  hermes_one:\n    command: x\n",
     );
-    write(
+    write_file(
         local.path(),
         "hermes/config.yaml",
         "mcp_servers:\n  local_one: {}\n",
@@ -98,7 +93,7 @@ fn a_user_config_larger_than_a_skill_file_still_lists_its_servers() {
     let home = tempfile::tempdir().unwrap();
     let filler = "x".repeat(MAX_FILE_BYTES as usize);
     let user_json = format!(r#"{{"history":"{filler}","mcpServers":{{"large":{{}}}}}}"#);
-    write(home.path(), CLAUDE_HOME_JSON, &user_json);
+    write_file(home.path(), CLAUDE_HOME_JSON, &user_json);
     let sources = SlashCommandSources {
         cwd: cwd.path(),
         home: Some(home.path()),

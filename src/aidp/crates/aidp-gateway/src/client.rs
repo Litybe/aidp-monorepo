@@ -1,6 +1,5 @@
 //! One-shot CLI verbs: thin HTTP clients for the running daemon.
 
-use crate::cli_api::TextView;
 use crate::flows::http_routes::{FlowVerb, BODY_OK, BODY_REPORT, BODY_TICKET, STEPS_SEGMENT};
 use crate::models::constants::http_status::STATUS_UNAUTHORIZED;
 use crate::models::enums::{Engine, OriginKind, PrReference};
@@ -8,6 +7,7 @@ use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
 use crate::models::model_patch_body::ModelPatchBody;
 use crate::models::project_path_body::ProjectPathBody;
+use crate::models::text_view::TextView;
 use crate::models::{AdoptRequest, Origin, StartBody, WorkspaceRequest};
 use crate::projects::Project;
 use crate::routes::{

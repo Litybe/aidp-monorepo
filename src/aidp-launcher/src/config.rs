@@ -1,3 +1,5 @@
+use crate::write_private::write_private;
+use aidp_api_types::models::constants::update_package::UPDATES_DIR;
 use aidp_daemon_client::DEFAULT_GATEWAY_URL;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -116,6 +118,11 @@ pub fn config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("aidp-launcher.json"))
 }
 
+/// Where the daemon stages update packages for this launcher.
+pub fn updates_dir(cfg: &Config) -> PathBuf {
+    Path::new(&cfg.gateway_dir).join(UPDATES_DIR)
+}
+
 /// Directory for the launcher's own state (pid files of desk and web).
 pub fn data_dir() -> PathBuf {
     config_path()
@@ -204,7 +211,7 @@ impl Config {
     fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
         Self::read(path)?;
         let text = serde_json::to_string_pretty(self)?;
-        Ok(crate::spec::write_private(path, &text)?)
+        Ok(write_private(path, &text)?)
     }
 }
 

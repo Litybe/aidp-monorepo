@@ -2,7 +2,7 @@
 //! while the daemon shuts down (up to ~35 s): the close request is cancelled, the services
 //! are stopped in parallel on a worker, and the window closes when all of them are done.
 
-use crate::services::Kind;
+use crate::kind::Kind;
 
 /// Where the close sequence stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -300,53 +300,13 @@ pub fn ensure_with(
     }
 
     let graph_json = cache_dir.join(GRAPH_JSON_FILE);
-    let graph_report = cache_dir.join(GRAPH_REPORT_FILE);
-    let graph_html = cache_dir.join(GRAPH_HTML_FILE);
     let cache_present = graph_json.is_file();
 
-    // Always exclude the cache dir itself so the lazy mtime check never compares
-    // graph.json against the sibling files it just wrote.
-    let mut excludes = settings.exclude.clone();
-    excludes.extend(derive_cache_excludes(workspace_root, &cache_dir));
-    // v7: run artefacts live in the Obsidian vault, normally outside the
-    // workspace — in which case the walker never sees them and this adds
-    // nothing. It only matters when the vault sits *inside* the repo, where
-    // indexing generated notes would poison the graph the same way `.aidp/**`
-    // used to.
-    if let Some(v) = vault_root {
-        excludes.extend(derive_cache_excludes(workspace_root, v));
-    }
+    let excludes = excluded_globs(settings, workspace_root, &cache_dir, vault_root);
 
     let invalid = invalid_globs(&settings.include, &excludes);
     let mut state = match settings.refresh {
-        Refresh::Never => {
-            if cache_present && graph_is_usable(&graph_json) {
-                KnowledgeGraphState {
-                    graph_json: Some(graph_json.to_string_lossy().into_owned()),
-                    graph_report: opt_path(&graph_report),
-                    graph_html: opt_path(&graph_html),
-                    cache_dir: Some(cache_dir.to_string_lossy().into_owned()),
-                    built_at: file_mtime_iso(&graph_json),
-                    files_indexed: None,
-                    communities: None,
-                    status: KnowledgeGraphStatus::Skipped,
-                    reason: Some(
-                        "refresh=never: reusing existing cache without re-running graphify".into(),
-                    ),
-                    failure_kind: None,
-                }
-            } else if cache_present {
-                // A committed but empty/corrupt graph must not be injected as if
-                // usable — agents would be pointed at a dead graph (WI-P2-9).
-                KnowledgeGraphState::skipped(
-                    "refresh=never: committed graph.json is empty or unparseable; skipping injection",
-                )
-            } else {
-                KnowledgeGraphState::skipped(
-                    "refresh=never and no cache on disk: nothing to inject",
-                )
-            }
-        }
+        Refresh::Never => never_refreshed(&cache_dir),
         Refresh::Lazy
             if cache_present
                 && graph_is_usable(&graph_json)
@@ -358,18 +318,7 @@ pub fn ensure_with(
                     settings.code_only,
                 ) =>
         {
-            KnowledgeGraphState {
-                graph_json: Some(graph_json.to_string_lossy().into_owned()),
-                graph_report: opt_path(&graph_report),
-                graph_html: opt_path(&graph_html),
-                cache_dir: Some(cache_dir.to_string_lossy().into_owned()),
-                built_at: file_mtime_iso(&graph_json),
-                files_indexed: None,
-                communities: None,
-                status: KnowledgeGraphStatus::Reused,
-                reason: None,
-                failure_kind: None,
-            }
+            reused_graph(&cache_dir, KnowledgeGraphStatus::Reused, None)
         }
         Refresh::Lazy | Refresh::Always => run_graphify(
             &bin,
@@ -387,6 +336,66 @@ pub fn ensure_with(
         state.reason = Some(reasons.join("; "));
     }
     state
+}
+
+/// The configured exclusions plus the cache dir and, when inside the workspace, the vault.
+fn excluded_globs(
+    settings: &KnowledgeGraphSettings,
+    workspace_root: &Path,
+    cache_dir: &Path,
+    vault_root: Option<&Path>,
+) -> Vec<String> {
+    // Always exclude the cache dir itself so the lazy mtime check never compares
+    // graph.json against the sibling files it just wrote.
+    let mut excludes = settings.exclude.clone();
+    excludes.extend(derive_cache_excludes(workspace_root, cache_dir));
+    // v7: run artefacts live in the Obsidian vault, normally outside the
+    // workspace — in which case the walker never sees them and this adds
+    // nothing. It only matters when the vault sits *inside* the repo, where
+    // indexing generated notes would poison the graph the same way `.aidp/**`
+    // used to.
+    if let Some(v) = vault_root {
+        excludes.extend(derive_cache_excludes(workspace_root, v));
+    }
+    excludes
+}
+
+/// The snapshot of a graph taken from the cache as it is on disk.
+fn reused_graph(
+    cache_dir: &Path,
+    status: KnowledgeGraphStatus,
+    reason: Option<String>,
+) -> KnowledgeGraphState {
+    let graph_json = cache_dir.join(GRAPH_JSON_FILE);
+    KnowledgeGraphState {
+        graph_json: Some(graph_json.to_string_lossy().into_owned()),
+        graph_report: opt_path(&cache_dir.join(GRAPH_REPORT_FILE)),
+        graph_html: opt_path(&cache_dir.join(GRAPH_HTML_FILE)),
+        cache_dir: Some(cache_dir.to_string_lossy().into_owned()),
+        built_at: file_mtime_iso(&graph_json),
+        ..KnowledgeGraphState::bare(status, reason)
+    }
+}
+
+/// `refresh = never`: injects the committed graph when usable, skips otherwise.
+fn never_refreshed(cache_dir: &Path) -> KnowledgeGraphState {
+    let graph_json = cache_dir.join(GRAPH_JSON_FILE);
+    let cache_present = graph_json.is_file();
+    if cache_present && graph_is_usable(&graph_json) {
+        reused_graph(
+            cache_dir,
+            KnowledgeGraphStatus::Skipped,
+            Some("refresh=never: reusing existing cache without re-running graphify".into()),
+        )
+    } else if cache_present {
+        // A committed but empty/corrupt graph must not be injected as if
+        // usable — agents would be pointed at a dead graph (WI-P2-9).
+        KnowledgeGraphState::skipped(
+            "refresh=never: committed graph.json is empty or unparseable; skipping injection",
+        )
+    } else {
+        KnowledgeGraphState::skipped("refresh=never and no cache on disk: nothing to inject")
+    }
 }
 
 /// The reason for a missing graphify CLI; `place` says where it was looked for.

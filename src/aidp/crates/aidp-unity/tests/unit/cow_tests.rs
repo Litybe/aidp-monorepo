@@ -1,8 +1,9 @@
 use super::*;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::exit_status::exit_status;
 use std::collections::VecDeque;
 use std::io;
-use std::process::{ExitStatus, Output};
+use std::process::Output;
 use std::sync::Mutex;
 use tempfile::tempdir;
 
@@ -42,18 +43,8 @@ impl ProcessRunner for QueueRunner {
             String::new(),
             "unexpected call".to_string(),
         ));
-        #[cfg(unix)]
-        let status = {
-            use std::os::unix::process::ExitStatusExt;
-            ExitStatus::from_raw(code << 8)
-        };
-        #[cfg(windows)]
-        let status = {
-            use std::os::windows::process::ExitStatusExt;
-            ExitStatus::from_raw(code as u32)
-        };
         Ok(Output {
-            status,
+            status: exit_status(code),
             stdout: stdout.into_bytes(),
             stderr: stderr.into_bytes(),
         })

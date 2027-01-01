@@ -153,10 +153,11 @@ const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/aidp-core/src/skills.rs",
     "crates/aidp-core/src/toolset.rs",
     "crates/aidp-tickets/src/config.rs",
+    "crates/aidp-tickets/src/models/constants/default_config.rs",
     "crates/aidp-memory/src/context.rs",
     "crates/aidp-memory/src/models/constants/paths.rs",
-    "crates/aidp-cli/src/args.rs",
     "crates/aidp-cli/src/args/gh.rs",
+    "crates/aidp-cli/src/args/setup.rs",
     "crates/aidp-flows/src/models/constants/ai_reviewer.rs",
 ];
 /// The only source allowed to name a provider crate: the registry that launches them.

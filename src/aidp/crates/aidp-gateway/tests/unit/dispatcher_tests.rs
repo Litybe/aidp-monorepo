@@ -1464,13 +1464,15 @@ mod run_correlation {
     use crate::runs::resolve_run;
     use crate::sessions::SessionManager;
     use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+    use aidp_testkit::shared_logs::{install_shared_subscriber, shared_log_lines};
+    use aidp_testkit::wait::wait_for;
     use aidp_testkit::{EnvGuard, TempWorkspace};
     use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
     use aidp_tickets::store::TicketStore;
     use serde_json::{json, Value};
     use std::path::Path;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const VAULT_ENV: &str = "AIDP_VAULT";
     const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
@@ -1494,7 +1496,6 @@ mod run_correlation {
     const FIELD_SESSION_ID: &str = "session_id";
     const FIELD_LAUNCHED: &str = "launched";
     const OBSERVE_TIMEOUT: Duration = Duration::from_secs(20);
-    const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
     /// Writes the `run-state.json` of one run of [`REPO`] in `vault`.
     fn write_run(vault: &Path, run_id: &str, started_at: &str) {
@@ -1543,42 +1544,6 @@ mod run_correlation {
         let found = resolve_run(WORKSPACE, Some(RUN_UNKNOWN));
 
         assert!(found.is_none());
-    }
-
-    /// Appends every event of the process to one file so any thread is captured.
-    fn shared_log_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "aidp-gateway-test-log-{}.jsonl",
-            std::process::id()
-        ))
-    }
-
-    /// Installs the process-wide JSON subscriber once; later calls are no-ops.
-    fn install_shared_subscriber() {
-        static INSTALLED: std::sync::Once = std::sync::Once::new();
-        INSTALLED.call_once(|| {
-            let path = shared_log_path();
-            let subscriber = tracing_subscriber::fmt()
-                .json()
-                .with_writer(move || {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .expect("shared log file")
-                })
-                .finish();
-            let _ = tracing::subscriber::set_global_default(subscriber);
-        });
-    }
-
-    /// The JSON log lines written so far by the process.
-    fn shared_log_lines() -> Vec<serde_json::Value> {
-        std::fs::read_to_string(shared_log_path())
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
     }
 
     /// A user message whose tool result is the `aidp run start` envelope of `run_id`.
@@ -1665,14 +1630,11 @@ mod run_correlation {
         let report = dispatcher.tick_local(MANUAL_START);
 
         assert_eq!(report[FIELD_LAUNCHED], json!([TICKET_KEY]), "{report}");
-        let deadline = Instant::now() + OBSERVE_TIMEOUT;
-        let event = loop {
-            if let Some(event) = session_event_with_run_id() {
-                break event;
-            }
-            assert!(Instant::now() < deadline, "no sessions event with a run id");
-            std::thread::sleep(POLL_INTERVAL);
-        };
+        let event = wait_for(
+            "no sessions event with a run id",
+            OBSERVE_TIMEOUT,
+            session_event_with_run_id,
+        );
         assert_eq!(event[FIELD_FIELDS][FIELD_RUN_ID], json!(RUN_B));
         assert_eq!(event[FIELD_FIELDS][FIELD_TICKET_KEY], json!(TICKET_KEY));
         assert!(event[FIELD_FIELDS][FIELD_SESSION_ID]
@@ -1707,15 +1669,13 @@ fn sample_launch() -> plan::Launch {
     }
 }
 
-fn sample_request(engine: Option<&str>) -> StartRequest {
+fn sample_request() -> StartRequest {
     dispatcher_start_request(
         LAUNCH_PROJECT,
         &sample_launch(),
         LAUNCH_SUMMARY,
         Path::new(LAUNCH_INPUTS),
         &aidp_tickets::config::DispatcherConfig::default(),
-        None,
-        engine,
     )
 }
 
@@ -1750,21 +1710,12 @@ fn sample_todo_ticket() -> aidp_tickets::model::Ticket {
 /// A dispatcher launch is autonomous: its session environment carries the switch.
 #[test]
 fn dispatcher_start_request_is_autonomous() {
-    assert_eq!(sample_request(None).env, autonomous_env());
+    assert_eq!(sample_request().env, autonomous_env());
 }
 
 #[test]
 fn dispatcher_start_request_has_no_engine_by_default() {
-    assert_eq!(sample_request(None).engine, None);
-}
-
-#[test]
-fn dispatcher_start_request_keeps_the_workflow_engine_when_asked() {
-    let request = sample_request(Some(crate::models::constants::engine::ENGINE_WORKFLOW));
-    assert_eq!(
-        request.engine.as_deref(),
-        Some(crate::models::constants::engine::ENGINE_WORKFLOW)
-    );
+    assert_eq!(sample_request().engine, None);
 }
 
 #[test]

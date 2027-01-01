@@ -3,7 +3,6 @@
 use crate::error::{MemoryError, Result};
 use crate::files::{mtime_secs, upsert_file};
 use crate::graph::RawGraph;
-use crate::indexer::StoredFile;
 use crate::models::code_edge::CodeEdge;
 use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
@@ -17,6 +16,7 @@ use crate::models::graph_import_report::GraphImportReport;
 use crate::models::graph_query::GraphQuery;
 use crate::models::graph_result::GraphResult;
 use crate::models::project_ref::ProjectRef;
+use crate::models::stored_file::StoredFile;
 use crate::store::MemoryStore;
 use crate::text::short_hash_bytes;
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -288,20 +288,22 @@ pub fn query(store: &MemoryStore, q: &GraphQuery) -> Result<GraphResult> {
             paths: Vec::new(),
             truncated: false,
         };
+        let walk = GraphWalk {
+            connection,
+            project: &q.project,
+            depth,
+            limit,
+        };
         if q.action == GraphAction::Path {
             let target = q.target.as_deref().ok_or_else(|| {
                 MemoryError::Invalid("a path query needs a target symbol".to_string())
             })?;
             let targets = find(connection, &q.project, target)?;
-            find_paths(
-                connection,
-                &q.project,
-                &seeds,
-                &targets,
-                depth,
-                limit,
-                &mut result,
-            )?;
+            let ends = PathEnds {
+                seeds: &seeds,
+                targets: &targets,
+            };
+            find_paths(&walk, &ends, &mut result)?;
             return Ok(result);
         }
         result.truncated = seeds.len() > limit;
@@ -315,15 +317,7 @@ pub fn query(store: &MemoryStore, q: &GraphQuery) -> Result<GraphResult> {
                 (&[INCOMING, OUTGOING], &GraphEdgeKind::ALL, 1)
             }
         };
-        expand(
-            connection,
-            &q.project,
-            statements,
-            kinds,
-            depth,
-            limit,
-            &mut result,
-        )?;
+        expand(&GraphWalk { depth, ..walk }, statements, kinds, &mut result)?;
         Ok(result)
     })
 }
@@ -392,24 +386,38 @@ fn edges_of(
     Ok(edges)
 }
 
-/// Breadth-first walk from the nodes already in `result`.
-fn expand(
-    connection: &Connection,
-    project: &str,
-    statements: &[&str],
-    kinds: &[GraphEdgeKind],
+/// Where a walk of the graph reads, and how far and how large it may grow.
+struct GraphWalk<'a> {
+    connection: &'a Connection,
+    project: &'a str,
     depth: usize,
     limit: usize,
+}
+
+/// The symbols a path query joins.
+struct PathEnds<'a> {
+    seeds: &'a [CodeNode],
+    targets: &'a [CodeNode],
+}
+
+/// The edge each visited symbol was first reached by; `None` for a seed.
+type Parents = HashMap<String, Option<CodeEdge>>;
+
+/// Breadth-first walk from the nodes already in `result`.
+fn expand(
+    walk: &GraphWalk,
+    statements: &[&str],
+    kinds: &[GraphEdgeKind],
     result: &mut GraphResult,
 ) -> Result<()> {
     let mut included: HashSet<String> = result.nodes.iter().map(|node| node.id.clone()).collect();
     let mut frontier: Vec<String> = result.nodes.iter().map(|node| node.id.clone()).collect();
     let mut seen_edges: HashSet<(String, String, GraphEdgeKind)> = HashSet::new();
-    for _ in 0..depth {
+    for _ in 0..walk.depth {
         let mut next = Vec::new();
         for id in &frontier {
             for statement in statements {
-                for edge in edges_of(connection, project, statement, id)? {
+                for edge in edges_of(walk.connection, walk.project, statement, id)? {
                     if !kinds.contains(&edge.kind) {
                         continue;
                     }
@@ -419,11 +427,11 @@ fn expand(
                         &edge.source_id
                     };
                     if !included.contains(other) {
-                        if result.nodes.len() >= limit {
+                        if result.nodes.len() >= walk.limit {
                             result.truncated = true;
                             continue;
                         }
-                        let Some(node) = load_node(connection, project, other)? else {
+                        let Some(node) = load_node(walk.connection, walk.project, other)? else {
                             continue;
                         };
                         included.insert(other.clone());
@@ -442,34 +450,41 @@ fn expand(
     Ok(())
 }
 
-/// Shortest dependency chain from any seed to each target reached within `depth` edges.
-fn find_paths(
-    connection: &Connection,
-    project: &str,
-    seeds: &[CodeNode],
-    targets: &[CodeNode],
-    depth: usize,
-    limit: usize,
-    result: &mut GraphResult,
-) -> Result<()> {
-    let wanted: HashSet<&str> = targets.iter().map(|node| node.id.as_str()).collect();
-    let mut parents: HashMap<String, Option<CodeEdge>> =
-        seeds.iter().map(|node| (node.id.clone(), None)).collect();
-    let mut frontier: Vec<String> = seeds.iter().map(|node| node.id.clone()).collect();
+/// Shortest dependency chain from any seed to each target reached within the walk's depth.
+fn find_paths(walk: &GraphWalk, ends: &PathEnds, result: &mut GraphResult) -> Result<()> {
+    let (parents, mut reached) = search_targets(walk, ends, &mut result.truncated)?;
+    result.truncated |= reached.len() > walk.limit;
+    reached.truncate(walk.limit);
+    add_paths(walk, &parents, reached, result)
+}
+
+/// The targets in the order the seeds reach them; sets `truncated` when the visit cap stops the search.
+fn search_targets(
+    walk: &GraphWalk,
+    ends: &PathEnds,
+    truncated: &mut bool,
+) -> Result<(Parents, Vec<String>)> {
+    let wanted: HashSet<&str> = ends.targets.iter().map(|node| node.id.as_str()).collect();
+    let mut parents: Parents = ends
+        .seeds
+        .iter()
+        .map(|node| (node.id.clone(), None))
+        .collect();
+    let mut frontier: Vec<String> = ends.seeds.iter().map(|node| node.id.clone()).collect();
     let mut reached: Vec<String> = frontier
         .iter()
         .filter(|id| wanted.contains(id.as_str()))
         .cloned()
         .collect();
-    'bfs: for _ in 0..depth {
+    'bfs: for _ in 0..walk.depth {
         let mut next = Vec::new();
         for id in &frontier {
-            for edge in edges_of(connection, project, OUTGOING, id)? {
+            for edge in edges_of(walk.connection, walk.project, OUTGOING, id)? {
                 if parents.contains_key(&edge.target_id) {
                     continue;
                 }
                 if parents.len() >= MAX_PATH_VISITS {
-                    result.truncated = true;
+                    *truncated = true;
                     break 'bfs;
                 }
                 let target = edge.target_id.clone();
@@ -482,8 +497,16 @@ fn find_paths(
         }
         frontier = next;
     }
-    result.truncated |= reached.len() > limit;
-    reached.truncate(limit);
+    Ok((parents, reached))
+}
+
+/// Adds the chain to each reached target whose symbols still fit the limit.
+fn add_paths(
+    walk: &GraphWalk,
+    parents: &Parents,
+    reached: Vec<String>,
+    result: &mut GraphResult,
+) -> Result<()> {
     let mut included = HashSet::new();
     for end in reached {
         let mut path = vec![end];
@@ -494,7 +517,7 @@ fn find_paths(
         }
         path.reverse();
         let added = path.iter().filter(|id| !included.contains(*id)).count();
-        if result.nodes.len() + added > limit {
+        if result.nodes.len() + added > walk.limit {
             result.truncated = true;
             continue;
         }
@@ -505,7 +528,9 @@ fn find_paths(
         }
         for id in &path {
             if included.insert(id.clone()) {
-                result.nodes.extend(load_node(connection, project, id)?);
+                result
+                    .nodes
+                    .extend(load_node(walk.connection, walk.project, id)?);
             }
         }
         result.paths.push(path);

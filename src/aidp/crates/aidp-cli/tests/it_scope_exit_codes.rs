@@ -77,12 +77,6 @@ fn patch_run_state(run_dir: &std::path::Path, patch: impl FnOnce(&mut serde_json
         .expect("store the patched state");
 }
 
-/// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
-fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
-    fake.run(dir, args)
-        .unwrap_or_else(|err| panic!("fake git {:?} failed in {:?}: {err}", args, dir));
-}
-
 /// Data-driven test cases covering the 7 reachable exit code sites.
 #[test]
 fn scope_check_inside_stage_dir_exits_0() {

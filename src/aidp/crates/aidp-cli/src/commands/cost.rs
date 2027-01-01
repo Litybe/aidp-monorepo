@@ -1,8 +1,8 @@
 use super::run_loader::load_run;
-use super::CommandOutput;
 use crate::args::common::{DaemonUrl, StateDirArgs};
-use crate::args::CostOp;
+use crate::args::cost::CostOp;
 use crate::ctx::{home_path, provider_layout, Ctx};
+use crate::models::command_output::CommandOutput;
 use crate::models::cost_model_row::CostModelRow;
 use crate::models::cost_report::CostReport;
 use crate::models::cost_stage_row::CostStageRow;
@@ -108,7 +108,7 @@ pub(super) fn transcripts_dir(ctx: &Ctx) -> Option<PathBuf> {
 
 /// `aidp cost ticket <key>`: the daemon's cost report, or its footer line with `--format footer`.
 fn ticket(ctx: &Ctx, key: &str, url: &Option<String>) -> anyhow::Result<CommandOutput> {
-    let value = aidp_gateway::client::ticket_cost(url, key).map_err(super::flow::daemon_failure)?;
+    let value = aidp_gateway::client::ticket_cost(url, key).map_err(crate::exit::daemon_failure)?;
     if ctx.footer() {
         let cost: aidp_gateway::ticket_cost::TicketCost = serde_json::from_value(value)?;
         return Ok(CommandOutput::text(

@@ -1,5 +1,6 @@
-use crate::git::{Branch, GitInfo};
-use crate::services::Kind;
+use crate::branch::Branch;
+use crate::git_info::GitInfo;
+use crate::kind::Kind;
 use crate::tail_gate::OpId;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};

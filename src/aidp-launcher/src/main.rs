@@ -2,13 +2,17 @@
 
 mod app;
 mod auto_update;
+mod branch;
 mod builder;
 mod config;
 mod exit_plan;
 mod git;
 mod git_error;
+mod git_info;
 mod graceful;
 mod jobs;
+mod kind;
+mod last_error;
 mod launch_error;
 mod log_line;
 mod logtail;
@@ -22,9 +26,11 @@ mod services;
 mod spec;
 mod startup;
 mod swap;
+mod sync;
 mod tail_gate;
 mod theme;
 mod update_watch;
+mod write_private;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

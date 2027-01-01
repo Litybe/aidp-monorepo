@@ -14,20 +14,8 @@
 //!     unit tests (`tests/fixtures/gitlog/log-name-only.txt`).
 //!   * **impure** — [`crate::git::Git`] runs `git`; this module only parses what it prints.
 
-use crate::tool_client::ToolError;
-use aidp_util::paths::to_forward_slashes;
+use crate::models::git::Commit;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
-/// One commit as parsed from `git log`. `files` is the set of paths that
-/// commit's tree changed relative to its first parent (`--name-only`).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Commit {
-    pub sha: String,
-    pub subject: String,
-    pub files: BTreeSet<String>,
-    pub ts: String,
-}
 
 /// The later fate of a commit, as read back from history after the fact.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -91,55 +79,6 @@ pub fn parse_log(raw: &str) -> Vec<Commit> {
 /// segment itself contains a literal `\x1f`.
 fn looks_like_object_id(s: &str) -> bool {
     !s.is_empty() && s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-/// Every path changed relative to `base`, committed (`git diff --name-only`) or not
-/// (`git status`, gitignored files left out, a rename as its new path); parameterized over the `git` capture
-/// so [`crate::git::GitRunner`] owns the spawn and this module the parsing.
-pub(crate) fn changed_with(
-    workspace: &Path,
-    base: &str,
-    capture: impl Fn(&Path, &[&str]) -> Result<String, ToolError>,
-) -> Result<Vec<String>, ToolError> {
-    let mut set = BTreeSet::new();
-
-    // LOC-27: `base` reaches git as an argument; refuse anything that is not a
-    // plain commit id so it can never be parsed as an option (`--output=x`).
-    if let Err(e) = validate_base_sha(base) {
-        tracing::warn!(error = %e, "rejected base sha");
-        return Err(ToolError::Failed {
-            command: "git diff".to_string(),
-            stderr: e,
-        });
-    }
-
-    let diff = capture(workspace, &["diff", "--name-only", "-z", base, "--"])?;
-    for path in diff.split('\0').filter(|path| !path.is_empty()) {
-        set.insert(to_forward_slashes(path));
-    }
-
-    let status = capture(
-        workspace,
-        &["status", "--porcelain", "-z", "--untracked-files=all"],
-    )?;
-    for entry in crate::git::parse_porcelain_z(&status) {
-        set.insert(to_forward_slashes(&entry.path));
-    }
-
-    Ok(set.into_iter().collect())
-}
-
-/// LOC-27: a base revision must be 7-64 ASCII hex characters (an abbreviated
-/// or full SHA-1/SHA-256 commit id). Anything else is refused, naming it.
-pub(crate) fn validate_base_sha(base: &str) -> Result<(), String> {
-    let ok = (7..=64).contains(&base.len()) && base.bytes().all(|b| b.is_ascii_hexdigit());
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "invalid base revision {base:?}: expected 7-64 hex characters"
-        ))
-    }
 }
 
 fn fix_keyword_regex() -> &'static regex::Regex {

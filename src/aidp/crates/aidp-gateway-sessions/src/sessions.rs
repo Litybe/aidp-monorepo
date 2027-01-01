@@ -24,6 +24,7 @@ use crate::models::enums::WorkspaceKind;
 use crate::models::enums::{PermissionMode, SessionStatus};
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
 use crate::models::launch_provider::LaunchProvider;
+use crate::models::queued_launch::QueuedLaunch;
 use crate::models::routing_state::RoutingState;
 use crate::models::SessionMachineState;
 use crate::models::SessionQuery;
@@ -34,7 +35,7 @@ use crate::models::{
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::skill_root;
 use crate::projects::Projects;
-use crate::queue::{Admission, QueuedLaunch, WriterLane};
+use crate::queue::{Admission, WriterLane};
 use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
 use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
@@ -52,11 +53,11 @@ use aidp_agents::{
     resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentImage, AgentProvider,
     AgentSpec, ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
 };
+use aidp_core::models::constants::run_inputs::INPUT_FEATURE;
 use aidp_core::models::enums::{AgentRole, EffortLevel};
 use aidp_core::process_runner::ProcessRunner;
 #[cfg(test)]
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
-use aidp_core::run::layout::INPUT_FEATURE;
 use aidp_fsm::Machine;
 use aidp_util::env::{AUTO_APPROVE_GATES_ENV, MAX_CHAIN_DEPTH_ENV, SKILL_ROOT_ENV};
 use aidp_util::sync::lock;

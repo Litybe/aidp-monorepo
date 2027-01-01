@@ -1,4 +1,5 @@
 use super::*;
+use aidp_testkit::captured_logs::captured_logs;
 use aidp_testkit::TempWorkspace;
 
 const PROPOSAL_FIXTURE: &str = include_str!("../fixtures/model_update/proposal.json");
@@ -107,12 +108,6 @@ fn a_failed_proposal_that_cannot_be_saved_is_logged_with_its_path() {
     let ws = TempWorkspace::new("model-update-unsaved");
     let applying = sample_proposal(ModelUpdateStatus::Applying, None);
     save_proposal(ws.path(), &applying).unwrap();
-    let logs = TempWorkspace::new("model-update-unsaved-logs");
-    let log = logs.child("log");
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(Arc::new(std::fs::File::create(&log).unwrap()))
-        .finish();
     let locked = [proposal_path(ws.path()), ws.path().to_path_buf()].map(|path| {
         let writable = std::fs::metadata(&path).unwrap().permissions();
         let mut read_only = writable.clone();
@@ -121,12 +116,11 @@ fn a_failed_proposal_that_cannot_be_saved_is_logged_with_its_path() {
         (path, writable)
     });
 
-    tracing::subscriber::with_default(subscriber, || recover_interrupted(ws.path()));
+    let written = captured_logs(tracing::Level::INFO, || recover_interrupted(ws.path()));
 
     for (path, writable) in locked.into_iter().rev() {
         std::fs::set_permissions(path, writable).unwrap();
     }
-    let written = std::fs::read_to_string(&log).unwrap();
     assert!(
         written.contains("failed to save model update proposal"),
         "{written}"

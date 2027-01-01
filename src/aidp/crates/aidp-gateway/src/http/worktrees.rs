@@ -219,7 +219,7 @@ pub(super) fn remove_ticket_worktree(
             salvaged_ref: None,
         });
     }
-    let removed = crate::worktrees::remove(
+    crate::worktrees::remove(
         &*aidp_core::host_runner::current(),
         &thread::sleep,
         Path::new(&project.path),
@@ -230,7 +230,7 @@ pub(super) fn remove_ticket_worktree(
     .map_err(remove_error)?;
     Ok(WorktreeRemoveResponse {
         removed: true,
-        salvaged_ref: removed.salvaged_ref,
+        salvaged_ref: None,
     })
 }
 

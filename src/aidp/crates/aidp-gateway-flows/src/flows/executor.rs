@@ -52,6 +52,7 @@ use aidp_integrations::pr::PrStatus;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
+use aidp_tickets::models::event::Event as TicketEvent;
 use aidp_tickets::store::TicketStore;
 use aidp_util::ascii_json::write_ascii_json;
 use aidp_util::file_names::file_safe;
@@ -405,7 +406,7 @@ impl Executor {
         if let Some((from, true)) = from {
             ledger::append(
                 vault,
-                &ledger::Event::new(ticket_key, Some(from), target, Actor::Flow)
+                &TicketEvent::new(ticket_key, Some(from), target, Actor::Flow)
                     .with_reason(FlowTicketReason::StatusSync.as_str().to_string()),
             );
             self.ports.bus.emit(

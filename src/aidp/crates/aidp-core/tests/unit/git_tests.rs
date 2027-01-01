@@ -57,3 +57,40 @@ fn a_detached_head_is_no_branch_but_the_port_still_says_head() {
         Some("HEAD".to_string())
     );
 }
+
+#[test]
+fn validate_base_sha_refuses_non_hex() {
+    for bad in ["--output=x", "HEAD", ""] {
+        let err = super::validate_base_sha(bad).unwrap_err();
+        assert!(err.contains(&format!("{bad:?}")), "{err}");
+    }
+    assert!(super::validate_base_sha("abcdef1").is_ok());
+    assert!(super::validate_base_sha(&"a1".repeat(20)).is_ok());
+}
+
+#[test]
+fn changed_refuses_option_like_base() {
+    let started = |_: &std::path::Path, _: &[&str]| -> Result<String, super::ToolError> {
+        panic!("git must not run")
+    };
+    assert!(super::changed_with(std::path::Path::new("."), "--output=x", started).is_err());
+}
+
+/// A wholly untracked folder is listed file by file, as the committed diff lists it once the files are committed.
+#[test]
+fn changed_lists_the_files_of_an_untracked_folder() {
+    fn capture(_: &std::path::Path, args: &[&str]) -> Result<String, super::ToolError> {
+        Ok(match args.first() {
+            Some(&"status") if args.contains(&"--untracked-files=all") => {
+                "?? feature/a.cs\0?? feature/été.cs\0".to_string()
+            }
+            Some(&"status") => "?? feature/\0".to_string(),
+            _ => String::new(),
+        })
+    }
+    let changed = super::changed_with(std::path::Path::new("."), "abcdef1", capture).unwrap();
+    assert_eq!(
+        changed,
+        vec!["feature/a.cs".to_string(), "feature/été.cs".to_string()]
+    );
+}

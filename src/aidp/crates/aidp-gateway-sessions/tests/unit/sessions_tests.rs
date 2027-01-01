@@ -3,9 +3,10 @@ use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
 use crate::models::enums::PermissionMode;
 use crate::store::append_jsonl;
 use crate::store::write_json;
+use aidp_testkit::recording_writer::RecordingWriter;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{FakeGit, TempWorkspace};
 use std::io::Write;
-use std::time::Instant;
 
 /// Pause between two probes of a held child's release flag.
 const HELD_CHILD_POLL: Duration = Duration::from_millis(20);
@@ -843,19 +844,6 @@ impl std::io::Read for HeldStdout {
     }
 }
 
-struct RecordedStdin(Arc<Mutex<Vec<u8>>>);
-
-impl Write for RecordedStdin {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        lock(&self.0).extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 struct HeldChild {
     released: Arc<AtomicBool>,
     written: Arc<Mutex<Vec<u8>>>,
@@ -866,7 +854,7 @@ impl SpawnedChild for HeldChild {
         Some(Box::new(HeldStdout(self.released.clone())))
     }
     fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        Some(Box::new(RecordedStdin(self.written.clone())))
+        Some(Box::new(RecordingWriter(self.written.clone())))
     }
     fn id(&self) -> Option<u32> {
         None
@@ -1023,14 +1011,11 @@ fn an_oversize_attachment_is_refused_before_anything_reaches_stdin() {
     else {
         panic!("expected a started session");
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while lock(&lock(&runner.stdin_logs)[0]).is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "the first prompt was never written"
-        );
-        std::thread::sleep(HELD_CHILD_POLL);
-    }
+    wait_until(
+        "the first prompt was never written",
+        Duration::from_secs(5),
+        || !lock(&lock(&runner.stdin_logs)[0]).is_empty(),
+    );
     let written_before = lock(&lock(&runner.stdin_logs)[0]).len();
     let data = base64::engine::general_purpose::STANDARD.encode(vec![0u8; OVERSIZE_IMAGE_BYTES]);
     let error = manager
@@ -1970,14 +1955,6 @@ const JOURNAL_LAUNCH: &str = "launch";
 const JOURNAL_STARTED: &str = "started";
 const DEQUEUED_CANCELLED: &str = "cancelled";
 
-fn until(what: &str, mut probe: impl FnMut() -> bool) {
-    let deadline = Instant::now() + QUEUE_WAIT;
-    while !probe() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        thread::sleep(HELD_CHILD_POLL);
-    }
-}
-
 fn queue_rows(manager: &SessionManager) -> usize {
     crate::session_db::queued_launches(&manager.database)
         .unwrap()
@@ -2040,7 +2017,7 @@ fn the_dequeued_launch_starts_the_queued_session_itself() {
     let (_workspace, manager, running_id, queued_id) =
         queue_behind_a_running_session("gw-queued-start");
     manager.cancel(&running_id).expect("cancel");
-    until("the queued session to run", || {
+    wait_until("the queued session to run", QUEUE_WAIT, || {
         manager
             .get(&queued_id)
             .is_some_and(|rec| rec.status == SessionStatus::Running)
@@ -2059,7 +2036,7 @@ fn the_dequeued_launch_starts_the_queued_session_itself() {
     );
     assert_eq!(queue_rows(&manager), 0);
     assert_eq!(manager.queue_depth(), 0);
-    until("the dequeued event", || {
+    wait_until("the dequeued event", QUEUE_WAIT, || {
         !dequeued_events(&manager).is_empty()
     });
     let events = dequeued_events(&manager);
@@ -2263,7 +2240,7 @@ fn a_session_ending_while_a_launch_is_being_queued_still_drains_it() {
         let id = running.id.clone();
         thread::spawn(move || manager.cancel(&id))
     };
-    until("the running session to end", || {
+    wait_until("the running session to end", QUEUE_WAIT, || {
         !manager.is_running(&running.id)
     });
     let entry = enqueue_session(
@@ -2276,7 +2253,7 @@ fn a_session_ending_while_a_launch_is_being_queued_still_drains_it() {
     );
     drop(gate);
     canceller.join().unwrap().expect("cancel");
-    until("the late launch to run", || {
+    wait_until("the late launch to run", QUEUE_WAIT, || {
         manager
             .get(&entry.id)
             .is_some_and(|rec| rec.status == SessionStatus::Running)
@@ -2330,7 +2307,9 @@ fn claimed_launch(
     };
     let entry = manager.queue.take(&queued.id).expect("claimed");
     manager.cancel(&running.id).expect("cancel");
-    until("the blocker to end", || !manager.is_running(&running.id));
+    wait_until("the blocker to end", QUEUE_WAIT, || {
+        !manager.is_running(&running.id)
+    });
     (workspace, manager, runner, entry)
 }
 
@@ -2516,7 +2495,7 @@ fn a_patch_made_while_queued_survives_the_launch() {
         queue_behind_a_running_session("gw-queued-patch");
     manager.patch(&queued_id, &json!({ "title": "mine", "pinned": true }));
     manager.cancel(&running_id).expect("cancel");
-    until("the queued session to run", || {
+    wait_until("the queued session to run", QUEUE_WAIT, || {
         manager
             .get(&queued_id)
             .is_some_and(|rec| rec.status == SessionStatus::Running)
@@ -2741,7 +2720,7 @@ fn a_queued_launch_whose_provider_was_removed_fails_instead_of_running_on_anothe
     };
     manager.set_providers_config(config_with_alias(None));
     manager.cancel(&first.id).unwrap();
-    until("the queued launch to fail", || {
+    wait_until("the queued launch to fail", QUEUE_WAIT, || {
         manager
             .get(&queued.id)
             .is_some_and(|r| r.status == SessionStatus::Failed)

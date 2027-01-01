@@ -1,7 +1,7 @@
-use super::CommandOutput;
 use crate::args::common::StateDirArgs;
-use crate::args::StateOp;
+use crate::args::state::StateOp;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::state_db::existing_state_db;
 
 const VAULT_REQUIRED: &str = "pass --vault <path> (the vault's new location)";

@@ -1,7 +1,7 @@
 //! Live Unity test progress of the CI: the flow route and the watcher that announces writes.
 
+use crate::app_state::App;
 use crate::bus::Bus;
-use crate::http::App;
 use crate::models::ci_tests_changed_event::CiTestsChangedEvent;
 use crate::models::constants::ci_tests::*;
 use crate::models::constants::http_api::FLOWS_SEGMENT;

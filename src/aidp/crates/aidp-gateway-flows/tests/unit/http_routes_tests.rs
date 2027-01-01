@@ -15,12 +15,13 @@ use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_flows::ActionOutcome;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::TempWorkspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tiny_http::Method;
 
 const MANUAL_PIPELINE: &str = "pr-comments";
@@ -36,7 +37,6 @@ const STEP_FINISH: &str = "finish";
 const ENCODED_STEP_APPROVE: &str = "%61pprove";
 const ACTOR: &str = "alice";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
-const WAIT_POLL: Duration = Duration::from_millis(10);
 const LOCK_WAIT: Duration = Duration::from_millis(60);
 const FLOWS_PATH: &str = "/api/flows";
 const STATUS_OK: u16 = 200;
@@ -191,11 +191,9 @@ impl Api {
     }
 
     fn wait_for_run_status(&self, key: &str, wanted: &str) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        while self.get(&run_path(key)).body["status"] != wanted {
-            assert!(Instant::now() < deadline, "timed out waiting for {wanted}");
-            std::thread::sleep(WAIT_POLL);
-        }
+        wait_until(wanted, WAIT_LIMIT, || {
+            self.get(&run_path(key)).body["status"] == wanted
+        });
     }
 }
 

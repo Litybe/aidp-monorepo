@@ -5,18 +5,18 @@ use crate::expr::{self, EvalCtx};
 use crate::models::constants::knowledge_context::{
     KNOWLEDGE_BLOCK_HEADING, SETTINGS_KNOWLEDGE_KEY,
 };
+use crate::models::constants::run_inputs::{
+    INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET, INPUT_TARGETS, NO_TICKET_SEGMENT,
+};
 use crate::models::constants::skills::SKILL_CALL_PREFIX;
 use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::AgentRole;
 use crate::models::prompt_form::PromptForm;
+use crate::models::run_state::RunState;
 use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};
-use crate::run::layout::{
-    INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET, INPUT_TARGETS, NO_TICKET_SEGMENT,
-};
-use crate::run::RunState;
 use crate::skills;
 use aidp_util::env::{AGENT_SESSION_ENV, RUN_ENV, STAGE_ENV};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Build the full Task prompt for a stage as a string, without writing a file.
@@ -125,54 +125,12 @@ fn build_prompt_with_form(
     form: PromptForm,
 ) -> String {
     let ctx = EvalCtx::new(state, pipe).with_loop_body(active_loop_body(pipe, state, &stage.name));
-    let mut s = String::new();
-    s.push_str(&format!("# Stage `{}`\n\n", stage.name));
-    if let Some(agent) = &stage.agent {
-        s.push_str(&format!("**Agent:** `{agent}`\n\n"));
-    }
-    s.push_str(&format!(
-        "**Pipeline:** `{}` (run `{}`)\n\n",
-        pipe.id, state.run_id
-    ));
-
-    s.push_str("## Environment\n\n");
-    s.push_str(environment_intro(form));
-    s.push_str("Working environment variables for this stage:\n\n");
-    s.push_str("```\n");
-    s.push_str(&format!("{RUN_ENV}={}\n", state.run_id));
-    s.push_str(&format!("{STAGE_ENV}={}\n", stage.name));
-    s.push_str(&format!("{AGENT_SESSION_ENV}=1\n"));
-    s.push_str("```\n\n");
-    s.push_str(environment_outro(form));
-
-    s.push_str("## Goal\n\n");
-    s.push_str(&format!(
-        "Execute the `{}` stage of pipeline `{}`.\n\n",
-        stage.name, pipe.id
-    ));
-
-    if !stage.description.is_empty() {
-        s.push_str(&stage.description);
-        s.push_str("\n\n");
-    }
-
+    let mut s = heading_section(pipe, stage, state);
+    s.push_str(&environment_section(stage, state, form));
+    s.push_str(&goal_section(pipe, stage));
     s.push_str(&stage_knowledge_section(state, &stage.name));
-
-    if !pipe.policy.is_empty() {
-        s.push_str("## Règles non négociables (pipeline)\n\n");
-        for rule in &pipe.policy {
-            s.push_str(&format!("- {rule}\n"));
-        }
-        s.push('\n');
-    }
-
-    if !stage.policy.is_empty() {
-        s.push_str("## Règles non négociables (stage)\n\n");
-        for rule in &stage.policy {
-            s.push_str(&format!("- {rule}\n"));
-        }
-        s.push('\n');
-    }
+    s.push_str(&rules_section("pipeline", &pipe.policy));
+    s.push_str(&rules_section("stage", &stage.policy));
 
     if let Some(layer) = stage.knowledge_layer() {
         let max_note_bytes = knowledge_max_note_bytes(pipe);
@@ -189,17 +147,106 @@ fn build_prompt_with_form(
     }
 
     if stage.is_research() {
-        s.push_str("## Shared research — reuse across runs\n\n");
-        s.push_str(&format!(
-            "This is a research / discovery stage. Its output directory `{}` is at the **ticket root**, SHARED by every pipeline run for this ticket — not inside this run's folder. Before doing any new work, list and read the artifacts already there from previous runs. If they exist and are still relevant, REUSE them and only incrementally update what is stale or missing, instead of redoing the research from scratch. This is how repeated discovery/study over the same ticket avoids duplicated work.\n\n",
-            stage_dir.display()
-        ));
+        s.push_str(&shared_research_section(stage_dir));
     }
 
-    if !stage.with.is_empty() {
-        s.push_str("## With (resolved against {{ inputs.* }} and {{ stages.*.outputs.* }})\n\n");
-        for (k, v) in &stage.with {
-            let resolved = resolve_value(v, &ctx);
+    s.push_str(&values_section(
+        "With (resolved against {{ inputs.* }} and {{ stages.*.outputs.* }})",
+        &stage.with,
+        &ctx,
+    ));
+    s.push_str(&values_section(
+        "Inputs (paths or values)",
+        &stage.inputs,
+        &ctx,
+    ));
+    s.push_str(&needs_section(pipe, stage, state));
+    s.push_str(&skills_section(stage));
+    s.push_str(&knowledge_graph_section(state));
+    s.push_str(&vault_section(state));
+    s.push_str(&outputs_section(stage, stage_dir));
+    s.push_str(&scope_section(stage));
+    s.push_str(&reply_envelope_section(form, stage_dir));
+
+    s
+}
+
+/// Title, agent and pipeline lines that open the prompt.
+fn heading_section(pipe: &Pipeline, stage: &Stage, state: &RunState) -> String {
+    let mut s = format!("# Stage `{}`\n\n", stage.name);
+    if let Some(agent) = &stage.agent {
+        s.push_str(&format!("**Agent:** `{agent}`\n\n"));
+    }
+    s.push_str(&format!(
+        "**Pipeline:** `{}` (run `{}`)\n\n",
+        pipe.id, state.run_id
+    ));
+    s
+}
+
+/// The "## Environment" section.
+fn environment_section(stage: &Stage, state: &RunState, form: PromptForm) -> String {
+    let mut s = String::from("## Environment\n\n");
+    s.push_str(environment_intro(form));
+    s.push_str("Working environment variables for this stage:\n\n");
+    s.push_str("```\n");
+    s.push_str(&format!("{RUN_ENV}={}\n", state.run_id));
+    s.push_str(&format!("{STAGE_ENV}={}\n", stage.name));
+    s.push_str(&format!("{AGENT_SESSION_ENV}=1\n"));
+    s.push_str("```\n\n");
+    s.push_str(environment_outro(form));
+    s
+}
+
+/// The "## Goal" section, followed by the stage description.
+fn goal_section(pipe: &Pipeline, stage: &Stage) -> String {
+    let mut s = String::from("## Goal\n\n");
+    s.push_str(&format!(
+        "Execute the `{}` stage of pipeline `{}`.\n\n",
+        stage.name, pipe.id
+    ));
+
+    if !stage.description.is_empty() {
+        s.push_str(&stage.description);
+        s.push_str("\n\n");
+    }
+    s
+}
+
+/// The non-negotiable rules of one `level`; empty without rules.
+fn rules_section(level: &str, rules: &[String]) -> String {
+    let mut s = String::new();
+    if !rules.is_empty() {
+        s.push_str(&format!("## Règles non négociables ({level})\n\n"));
+        for rule in rules {
+            s.push_str(&format!("- {rule}\n"));
+        }
+        s.push('\n');
+    }
+    s
+}
+
+/// The reuse contract of a research stage's shared output directory.
+fn shared_research_section(stage_dir: &Path) -> String {
+    let mut s = String::from("## Shared research — reuse across runs\n\n");
+    s.push_str(&format!(
+        "This is a research / discovery stage. Its output directory `{}` is at the **ticket root**, SHARED by every pipeline run for this ticket — not inside this run's folder. Before doing any new work, list and read the artifacts already there from previous runs. If they exist and are still relevant, REUSE them and only incrementally update what is stale or missing, instead of redoing the research from scratch. This is how repeated discovery/study over the same ticket avoids duplicated work.\n\n",
+        stage_dir.display()
+    ));
+    s
+}
+
+/// A titled list of resolved stage values, untrusted ones framed; empty without values.
+fn values_section(
+    title: &str,
+    values: &BTreeMap<String, serde_yaml::Value>,
+    ctx: &EvalCtx,
+) -> String {
+    let mut s = String::new();
+    if !values.is_empty() {
+        s.push_str(&format!("## {title}\n\n"));
+        for (k, v) in values {
+            let resolved = resolve_value(v, ctx);
             let resolved = frame_untrusted_value(&format!("input.{k}"), &resolved)
                 .map(|f| format!("\n{f}"))
                 .unwrap_or(resolved);
@@ -207,19 +254,12 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
+    s
+}
 
-    if !stage.inputs.is_empty() {
-        s.push_str("## Inputs (paths or values)\n\n");
-        for (k, v) in &stage.inputs {
-            let resolved = resolve_value(v, &ctx);
-            let resolved = frame_untrusted_value(&format!("input.{k}"), &resolved)
-                .map(|f| format!("\n{f}"))
-                .unwrap_or(resolved);
-            s.push_str(&format!("- `{k}`: {resolved}\n"));
-        }
-        s.push('\n');
-    }
-
+/// The stage directories of the upstream stages.
+fn needs_section(pipe: &Pipeline, stage: &Stage, state: &RunState) -> String {
+    let mut s = String::new();
     if !stage.needs.is_empty() {
         s.push_str("## Needs (upstream stage_dirs)\n\n");
         for n in &stage.needs {
@@ -231,9 +271,12 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
+    s
+}
 
-    s.push_str(&skills_section(stage));
-
+/// The knowledge-graph pointers of the run; empty without a graph.
+fn knowledge_graph_section(state: &RunState) -> String {
+    let mut s = String::new();
     if let Some(kg) = &state.knowledge_graph {
         if kg.has_graph() {
             s.push_str("## Project context — knowledge graph\n\n");
@@ -258,7 +301,12 @@ fn build_prompt_with_form(
             s.push('\n');
         }
     }
+    s
+}
 
+/// Note-writing conventions, for a run whose stage folder lives in a vault.
+fn vault_section(state: &RunState) -> String {
+    let mut s = String::new();
     if let Some(vault_root) = &state.vault_root {
         s.push_str("## Vault Obsidian — conventions d'écriture\n\n");
         s.push_str(&format!(
@@ -273,7 +321,12 @@ fn build_prompt_with_form(
             "- N'édite aucune note `_*.md` existante : elles sont régénérées à chaque run.\n\n",
         );
     }
+    s
+}
 
+/// The declared output files; empty without outputs.
+fn outputs_section(stage: &Stage, stage_dir: &Path) -> String {
+    let mut s = String::new();
     if !stage.outputs.is_empty() {
         s.push_str(&format!(
             "## Outputs (write into `{}`)\n\n",
@@ -284,7 +337,12 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
+    s
+}
 
+/// The stage's write scope; empty without one.
+fn scope_section(stage: &Stage) -> String {
+    let mut s = String::new();
     if let Some(scope) = &stage.scope {
         s.push_str("## Scope\n\n");
         if let Some(m) = &scope.mode {
@@ -301,9 +359,6 @@ fn build_prompt_with_form(
         }
         s.push('\n');
     }
-
-    s.push_str(&reply_envelope_section(form, stage_dir));
-
     s
 }
 

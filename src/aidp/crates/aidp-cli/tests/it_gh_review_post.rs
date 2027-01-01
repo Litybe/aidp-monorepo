@@ -8,7 +8,6 @@ use serde_json::Value;
 use std::fs;
 use std::process::Output;
 
-const GH: &str = "gh";
 const CALLS_FILE: &str = "gh.calls";
 const INPUTS_FILE: &str = "gh.inputs";
 const REPO_SLUG: &str = "owner/name";
@@ -76,17 +75,8 @@ impl FakeGh {
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
-        aidp(ws)
-            .runner(self.mock.runner())
-            .arg(GH)
-            .args(args)
-            .output()
-            .expect("run aidp gh")
+        run_gh(&self.mock, ws, args)
     }
-}
-
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
 }
 
 fn review_post_args(findings: &str) -> Vec<&str> {
@@ -140,7 +130,7 @@ fn review_post_splits_inline_comments_from_the_body_entry() {
     let findings = write_findings(&ws);
     let output = gh.run(&ws, &review_post_args(&findings));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let outcome = stdout_json(&output);
+    let outcome = output.json();
     assert_eq!(outcome["posted"], true);
     assert_eq!(outcome["reviewId"], 99);
     let inputs = gh.lines(INPUTS_FILE);
@@ -160,7 +150,7 @@ fn review_post_replay_makes_no_new_post() {
     let findings = write_findings(&ws);
     let output = gh.run(&ws, &review_post_args(&findings));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let outcome = stdout_json(&output);
+    let outcome = output.json();
     assert_eq!(outcome["posted"], false);
     assert_eq!(outcome["threads"].as_array().expect("threads").len(), 2);
     assert!(gh.lines(INPUTS_FILE).is_empty());
@@ -184,7 +174,7 @@ fn thread_reopen_replies_then_unresolves() {
     let body_path = body_file.to_string_lossy().to_string();
     let output = gh.run(&ws, &[THREAD_REOPEN, THREAD_ID, BODY_FILE_FLAG, &body_path]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let outcome = stdout_json(&output);
+    let outcome = output.json();
     assert_eq!(outcome["threadId"], THREAD_ID);
     assert_eq!(outcome["replied"], true);
     assert_eq!(outcome["unresolved"], true);

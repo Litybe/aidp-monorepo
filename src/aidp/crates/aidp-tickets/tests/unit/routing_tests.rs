@@ -1,5 +1,6 @@
 use super::*;
-use crate::config::{Routing, RoutingDefaults};
+use crate::config::{compile_rules, Routing, RoutingDefaults};
+use crate::models::rule::Rule;
 use std::collections::BTreeMap;
 
 fn facts() -> RouteFacts {

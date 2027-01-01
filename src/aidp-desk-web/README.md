@@ -15,7 +15,7 @@ AIDP Desk : coquille desktop Tauri v2 (binaire `aidp-desk.exe`) qui embarque le 
 
 Un Desk lancé depuis une session Claude Code hérite de ses variables de connexion (`CLAUDECODE`,
 `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`, `CLAUDE_CODE_OAUTH_TOKEN`...), qui priment sur
-l'endpoint et le token d'un provider. Chaque terminal du Desk les vide (`HOST_AUTH_ENV`, `src-tauri/src/term/mod.rs`).
+l'endpoint et le token d'un provider. Chaque terminal du Desk les vide (`HOST_AUTH_ENV`, `src-tauri/src/term/child_env.rs`).
 Vérifier le compte utilisé avec `/status`.
 
 ## Dev

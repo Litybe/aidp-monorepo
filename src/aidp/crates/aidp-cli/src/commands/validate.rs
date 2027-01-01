@@ -1,5 +1,5 @@
-use super::CommandOutput;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::pipeline_validation_failure::PipelineValidationFailure;
 use crate::models::validate_all_summary::ValidateAllSummary;
 use crate::pipelines::{discover_pipelines, resolve_pipeline_ref, validate_pipeline_file};

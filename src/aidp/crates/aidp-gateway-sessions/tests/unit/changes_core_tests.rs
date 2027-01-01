@@ -7,10 +7,8 @@ fn linked_worktree_is_a_git_dir_apart_from_the_common_one() {
 }
 
 use aidp_core::host_runner::{install, RunnerGuard};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{FakeGit, TempWorkspace};
-use std::process::Output;
 use std::sync::Arc;
 
 /// A repository on `main` holding `files`, answered from memory for as long as the guard lives.
@@ -27,32 +25,11 @@ fn tmp_repo_with_git(label: &str, files: &[(&str, &str)]) -> (TempWorkspace, Arc
 }
 
 /// A git that reports one committed rename with a one-line change.
-struct RenameRunner {
-    patch: &'static str,
-}
-
-impl ProcessRunner for RenameRunner {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        let line = spec.args.join(" ");
-        let stdout = if line.contains("--numstat") {
-            "1\t1\t\0old.rs\0new.rs\0"
-        } else if line.contains("--name-status") {
-            "R050\0old.rs\0new.rs\0"
-        } else if line.contains("--src-prefix") {
-            self.patch
-        } else {
-            ""
-        };
-        Ok(Output {
-            status: std::process::ExitStatus::default(),
-            stdout: stdout.as_bytes().to_vec(),
-            stderr: Vec::new(),
-        })
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::ErrorKind::Unsupported.into())
-    }
+fn renaming(patch: &str) -> ScriptedRunner {
+    ScriptedRunner::new()
+        .rule("--numstat", 0, "1\t1\t\0old.rs\0new.rs\0")
+        .rule("--name-status", 0, "R050\0old.rs\0new.rs\0")
+        .rule("--src-prefix", 0, patch)
 }
 
 // --- pure: parse_numstat ----------------------------------------------
@@ -294,7 +271,7 @@ fn a_committed_file_has_a_status() {
 fn a_committed_rename_shows_its_change_only() {
     let patch = "diff --git a/old.rs b/new.rs\nrename from old.rs\nrename to new.rs\n\
                  --- a/old.rs\n+++ b/new.rs\n@@ -1 +1 @@\n-a\n+b\n";
-    let _runner = install(Arc::new(RenameRunner { patch }));
+    let _runner = install(renaming(patch).runner());
     let diff = build_structured_diff(Path::new("."), Some("base"));
     assert_eq!(diff.files[0].status, "R");
     assert_eq!(diff.files[0].previous_path.as_deref(), Some("old.rs"));

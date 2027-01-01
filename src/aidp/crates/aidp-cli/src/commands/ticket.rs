@@ -1,8 +1,8 @@
-use super::CommandOutput;
 use crate::args::common::DaemonUrl;
-use crate::args::tickets::Op;
-use crate::args::TicketLoc;
+use crate::args::tickets::{Op, TicketLoc};
 use crate::ctx::{require_vault_at, Ctx};
+use crate::exit::daemon_failure;
+use crate::models::command_output::CommandOutput;
 use aidp_core::Format;
 use aidp_tickets::cli as tickets;
 use aidp_tickets::models::enums::verdict_kind::VerdictKind;
@@ -32,7 +32,8 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
                 service.as_deref(),
                 template.as_deref(),
                 track.map(|track| track.as_str()),
-            )?;
+            )
+            .map_err(daemon_failure)?;
             Ok(CommandOutput::text(serde_json::to_string_pretty(
                 &response,
             )?))
@@ -42,7 +43,8 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
             pr,
             url: DaemonUrl { url },
         } => {
-            let response = aidp_gateway::client::adopt_ticket(&url, &key, &pr)?;
+            let response =
+                aidp_gateway::client::adopt_ticket(&url, &key, &pr).map_err(daemon_failure)?;
             let rendered = match fmt(ctx) {
                 Format::JsonCompact | Format::Ndjson => response.to_string(),
                 Format::JsonPretty | Format::Text => serde_json::to_string_pretty(&response)?,
@@ -53,7 +55,8 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
             dry_run,
             url: DaemonUrl { url },
         } => {
-            let response = aidp_gateway::client::dispatcher_tick(&url, dry_run)?;
+            let response =
+                aidp_gateway::client::dispatcher_tick(&url, dry_run).map_err(daemon_failure)?;
             Ok(CommandOutput::text(serde_json::to_string_pretty(
                 &response,
             )?))
@@ -61,7 +64,7 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
         Op::Budget {
             url: DaemonUrl { url },
         } => {
-            let budget = aidp_gateway::client::dispatcher_budget(&url)?;
+            let budget = aidp_gateway::client::dispatcher_budget(&url).map_err(daemon_failure)?;
             let rendered = match fmt(ctx) {
                 Format::JsonPretty => serde_json::to_string_pretty(&budget)?,
                 Format::JsonCompact | Format::Ndjson => budget.to_string(),

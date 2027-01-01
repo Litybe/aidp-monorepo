@@ -21,12 +21,12 @@
 //! its `blocked_reason`/`session_id` refreshed even though the status number
 //! does not move.
 
-use crate::ledger::Event;
 use crate::model::{Actor, Status, Ticket};
 use crate::models::adopted_pr::AdoptedPr;
 use crate::models::enums::adoption_reason::AdoptionReason;
 pub use crate::models::enums::pr_state::PrState;
 use crate::models::enums::BlockedReason;
+use crate::models::event::Event;
 use chrono::{DateTime, Utc};
 
 /// How a dispatched session finished, as reported by the daemon.

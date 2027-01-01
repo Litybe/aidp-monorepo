@@ -1,13 +1,14 @@
-use super::CommandOutput;
 use crate::args::common::DaemonUrl;
 use crate::args::gateway::{AutoOp, DispatcherOp, Op, PresetOp, ProjOp, QueueOp, WorktreesOp};
 use crate::args_io::apply_key_value_inputs;
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::enums::engine_arg::EngineArg;
 use crate::output;
 use aidp_core::Format;
-use aidp_gateway::cli_api::{self, Reply, StartParams, TextView};
+use aidp_gateway::cli_api::{self, Reply, StartParams};
 use aidp_gateway::client;
+use aidp_gateway::models::text_view::TextView;
 use std::ffi::OsString;
 use std::path::PathBuf;
 

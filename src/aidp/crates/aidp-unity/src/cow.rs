@@ -407,86 +407,66 @@ fn head_commit(runner: &dyn ProcessRunner, project: &Path) -> Option<String> {
 /// Probes whether `dir` supports ReFS block cloning via `robocopy` and `fsutil`, then cleans up.
 pub fn cow_probe(runner: &dyn ProcessRunner, dir: &Path) -> CowProbeReport {
     let probe_dir = dir.join(format!("{PROBE_DIR_PREFIX}{}", std::process::id()));
-    let src_dir = probe_dir.join("src");
-    let dst_dir = probe_dir.join(PROBE_DST_DIR);
-    let src_file = src_dir.join(PROBE_SRC_FILE);
-    let dst_file = dst_dir.join(PROBE_SRC_FILE);
-    let report = run_probe_inner(runner, dir, &src_dir, &dst_dir, &src_file, &dst_file);
+    let (robocopy_exit, refcount, detail) = match run_probe(runner, &probe_dir) {
+        Ok((exit, refcount)) => (Some(exit), Some(refcount), None),
+        Err(failure) => (failure.exit, failure.refcount, Some(failure.detail)),
+    };
     let _ = fs::remove_dir_all(&probe_dir);
-    report
+    CowProbeReport {
+        ok: detail.is_none(),
+        dir: dir.to_path_buf(),
+        robocopy_exit,
+        refcount,
+        detail,
+    }
 }
 
-fn run_probe_inner(
-    runner: &dyn ProcessRunner,
-    base_dir: &Path,
-    src_dir: &Path,
-    dst_dir: &Path,
-    src_file: &Path,
-    dst_file: &Path,
-) -> CowProbeReport {
-    if let Err(err) = fs::create_dir_all(src_dir).and_then(|()| fs::create_dir_all(dst_dir)) {
-        return CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: None,
+/// Why a probe did not prove cloning, with what it had measured by then.
+struct ProbeFailure {
+    exit: Option<i32>,
+    refcount: Option<u64>,
+    detail: String,
+}
+
+impl ProbeFailure {
+    fn before_copy(error: impl std::fmt::Display) -> Self {
+        Self {
+            exit: None,
             refcount: None,
-            detail: Some(err.to_string()),
-        };
-    }
-    if let Err(err) = fs::write(src_file, vec![0u8; PROBE_BYTES]) {
-        return CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: None,
-            refcount: None,
-            detail: Some(err.to_string()),
-        };
-    }
-    let output = match runner.output(&robocopy_spec(src_dir, dst_dir, &[], &[])) {
-        Ok(out) => out,
-        Err(err) => {
-            return CowProbeReport {
-                ok: false,
-                dir: base_dir.to_path_buf(),
-                robocopy_exit: None,
-                refcount: None,
-                detail: Some(err.to_string()),
-            };
+            detail: error.to_string(),
         }
-    };
+    }
+}
+
+/// The `robocopy` exit code and clone refcount of a probe that cloned.
+fn run_probe(runner: &dyn ProcessRunner, probe_dir: &Path) -> Result<(i32, u64), ProbeFailure> {
+    let src_dir = probe_dir.join("src");
+    let dst_dir = probe_dir.join(PROBE_DST_DIR);
+    fs::create_dir_all(&src_dir)
+        .and_then(|()| fs::create_dir_all(&dst_dir))
+        .and_then(|()| fs::write(src_dir.join(PROBE_SRC_FILE), vec![0u8; PROBE_BYTES]))
+        .map_err(ProbeFailure::before_copy)?;
+    let output = runner
+        .output(&robocopy_spec(&src_dir, &dst_dir, &[], &[]))
+        .map_err(ProbeFailure::before_copy)?;
     let exit = output.status.code().unwrap_or(-1);
+    let failed = |refcount, detail| ProbeFailure {
+        exit: Some(exit),
+        refcount,
+        detail,
+    };
     if !is_robocopy_success(exit) {
-        return CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: None,
-            detail: Some(format!("robocopy exited with {exit}")),
-        };
+        return Err(failed(None, format!("robocopy exited with {exit}")));
     }
-    match query_refcount(runner, dst_file) {
-        Ok(refcount) if refcount >= MIN_CLONE_REFCOUNT => CowProbeReport {
-            ok: true,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: Some(refcount),
-            detail: None,
-        },
-        Ok(refcount) => CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: Some(refcount),
-            detail: Some(format!("refcount {refcount} < {MIN_CLONE_REFCOUNT}")),
-        },
-        Err(err) => CowProbeReport {
-            ok: false,
-            dir: base_dir.to_path_buf(),
-            robocopy_exit: Some(exit),
-            refcount: None,
-            detail: Some(err.to_string()),
-        },
+    let refcount = query_refcount(runner, &dst_dir.join(PROBE_SRC_FILE))
+        .map_err(|err| failed(None, err.to_string()))?;
+    if refcount < MIN_CLONE_REFCOUNT {
+        return Err(failed(
+            Some(refcount),
+            format!("refcount {refcount} < {MIN_CLONE_REFCOUNT}"),
+        ));
     }
+    Ok((exit, refcount))
 }
 
 /// Reports copy-on-write readiness for `project` and its golden cache.

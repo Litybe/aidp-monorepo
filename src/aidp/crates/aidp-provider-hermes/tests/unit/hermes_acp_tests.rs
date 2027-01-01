@@ -13,6 +13,8 @@ use aidp_agents::{
     ProviderEntry,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::turn_runner::failed_turn;
+use aidp_testkit::wait::{drain_until, holds_within, wait_for, wait_until};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_util::env::HERMES_HOME_ENV;
 use serde_json::{json, Value};
@@ -340,21 +342,6 @@ fn spec_with(model: Option<&str>) -> AgentSpec {
     }
 }
 
-fn until(events: &Receiver<AgentEvent>, done: impl Fn(&AgentEvent) -> bool) -> Vec<AgentEvent> {
-    let deadline = Instant::now() + WAIT;
-    let mut seen = Vec::new();
-    while Instant::now() < deadline {
-        if let Ok(event) = events.recv_timeout(POLL) {
-            let stop = done(&event);
-            seen.push(event);
-            if stop {
-                return seen;
-            }
-        }
-    }
-    panic!("timed out; seen so far: {seen:?}");
-}
-
 fn turn_ended(event: &AgentEvent) -> bool {
     matches!(event, AgentEvent::TurnEnded { .. })
 }
@@ -366,7 +353,7 @@ fn session_started(event: &AgentEvent) -> bool {
 /// The error turn a failed handshake reports, after which the session is gone and failed.
 fn handshake_failure(acp: &mut Acp) -> String {
     let events = acp.handle().take_events();
-    let seen = until(&events, exited);
+    let seen = drain_until(&events, WAIT, exited);
     assert!(matches!(
         seen.last(),
         Some(AgentEvent::Exited {
@@ -375,16 +362,7 @@ fn handshake_failure(acp: &mut Acp) -> String {
         })
     ));
     assert!(!seen.iter().any(session_started));
-    seen.iter()
-        .find_map(|event| match event {
-            AgentEvent::TurnEnded {
-                is_error: true,
-                result,
-                ..
-            } => Some(result.clone()),
-            _ => None,
-        })
-        .expect("an error turn")
+    failed_turn(&seen).expect("an error turn").to_string()
 }
 
 fn without_prompt(groups: Vec<Group>) -> Vec<Group> {
@@ -403,7 +381,7 @@ fn a_new_session_runs_acp_with_the_model_and_the_session_edit_policy() {
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    let started = until(&events, |event| {
+    let started = drain_until(&events, WAIT, |event| {
         matches!(event, AgentEvent::SessionStarted { .. })
     });
     assert!(matches!(started.last(), Some(AgentEvent::SessionStarted {
@@ -475,7 +453,7 @@ fn a_resumed_session_loads_the_provider_session_without_replaying_history() {
     spec.resume_session_id = Some(SESSION_ID.to_string());
     let mut acp = start("hermes_acp_resume", groups_of(RESUME), spec, &[]);
     let events = acp.handle().take_events();
-    let seen = until(&events, |event| {
+    let seen = drain_until(&events, WAIT, |event| {
         matches!(event, AgentEvent::SessionStarted { .. })
     });
     assert!(!seen
@@ -496,7 +474,7 @@ fn a_prompt_runs_a_turn_and_the_session_stays_open() {
     );
     let events = acp.handle().take_events();
     acp.handle().send_prompt(PROMPT).unwrap();
-    let seen = until(&events, turn_ended);
+    let seen = drain_until(&events, WAIT, turn_ended);
     assert!(matches!(seen.last(), Some(AgentEvent::TurnEnded {
         is_error: false, result, ..
     }) if result == "secret"));
@@ -523,7 +501,7 @@ fn an_image_goes_out_as_an_acp_image_block_when_hermes_accepts_images() {
     );
     let events = acp.handle().take_events();
     acp.handle().send_message(PROMPT, &[picture()]).unwrap();
-    until(&events, turn_ended);
+    drain_until(&events, WAIT, turn_ended);
     let prompt = acp.sent().pop().unwrap();
     assert_eq!(prompt["method"], METHOD_PROMPT);
     assert_eq!(prompt["params"]["prompt"][0]["type"], "text");
@@ -545,11 +523,11 @@ fn an_image_is_refused_when_hermes_does_not_announce_image_prompts() {
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     match acp.handle().send_message(PROMPT, &[picture()]) {
         Err(error) => assert!(matches!(error, AgentError::InvalidReply(_))),
         Ok(()) => {
-            let seen = until(&events, turn_ended);
+            let seen = drain_until(&events, WAIT, turn_ended);
             assert!(seen.iter().any(|event| matches!(
                 event,
                 AgentEvent::TurnEnded {
@@ -574,9 +552,11 @@ fn an_interrupt_cancels_the_turn_without_killing_the_process() {
     );
     let events = acp.handle().take_events();
     acp.handle().send_prompt(PROMPT).unwrap();
-    until(&events, |event| matches!(event, AgentEvent::Text { .. }));
+    drain_until(&events, WAIT, |event| {
+        matches!(event, AgentEvent::Text { .. })
+    });
     acp.handle().interrupt().unwrap();
-    let seen = until(&events, turn_ended);
+    let seen = drain_until(&events, WAIT, turn_ended);
     assert!(matches!(seen.last(), Some(AgentEvent::TurnEnded {
         is_error: false, subtype: Some(subtype), ..
     }) if subtype == "interrupted"));
@@ -596,13 +576,12 @@ fn an_interrupt_ignored_by_hermes_kills_the_process() {
     );
     let events = acp.handle().take_events();
     acp.handle().send_prompt(PROMPT).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !acp.methods().iter().any(|method| method == METHOD_PROMPT) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    holds_within(WAIT, || {
+        acp.methods().iter().any(|method| method == METHOD_PROMPT)
+    });
     acp.handle().interrupt().unwrap();
     assert!(acp.runner.kills.load(Ordering::SeqCst) >= 1);
-    until(&events, exited);
+    drain_until(&events, WAIT, exited);
 }
 
 const FOLLOW_UP: &str = "also this";
@@ -631,7 +610,7 @@ fn joined_turn(tag: &str, frames: Vec<Value>) -> (Acp, Receiver<AgentEvent>, Vec
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     acp.handle().send_prompt(PROMPT).unwrap();
     reply_wait(&acp, |acp| {
         acp.methods().contains(&METHOD_PROMPT.to_string())
@@ -659,7 +638,7 @@ fn a_message_sent_during_a_turn_joins_it_and_the_turn_ends_once() {
     ));
     push(&acp, &agent_text(REPLY));
     push(&acp, &prompt_done(ids[0]));
-    let seen = until(&events, turn_ended);
+    let seen = drain_until(&events, WAIT, turn_ended);
     assert!(!seen
         .iter()
         .any(|event| matches!(event, AgentEvent::Text { text } if text == JOINED_NOTICE)));
@@ -675,10 +654,12 @@ fn a_message_that_missed_the_turn_keeps_the_session_working_until_its_own_reply(
     let (acp, events, ids) = joined_turn("hermes_acp_missed", Vec::new());
     push(&acp, &prompt_done(ids[0]));
     push(&acp, &agent_text(REPLY));
-    let seen = until(&events, |event| matches!(event, AgentEvent::Text { .. }));
+    let seen = drain_until(&events, WAIT, |event| {
+        matches!(event, AgentEvent::Text { .. })
+    });
     assert!(!seen.iter().any(turn_ended));
     push(&acp, &prompt_done(ids[1]));
-    until(&events, turn_ended);
+    drain_until(&events, WAIT, turn_ended);
 }
 
 #[test]
@@ -691,7 +672,7 @@ fn an_edit_permission_is_accepted_once_on_the_wire() {
     );
     let events = acp.handle().take_events();
     acp.handle().send_prompt(PROMPT).unwrap();
-    until(&events, turn_ended);
+    drain_until(&events, WAIT, turn_ended);
     let reply = acp
         .sent()
         .into_iter()
@@ -749,7 +730,7 @@ fn a_silent_prompt_is_failed_and_killed_after_the_inactivity_timeout() {
     );
     let events = acp.handle().take_events();
     acp.handle().send_prompt(PROMPT).unwrap();
-    let seen = until(&events, exited);
+    let seen = drain_until(&events, WAIT, exited);
     assert!(seen
         .iter()
         .any(|event| matches!(event, AgentEvent::TurnEnded {
@@ -774,11 +755,11 @@ fn the_process_dying_mid_prompt_ends_the_turn_in_error_and_the_session_failed() 
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     acp.handle().send_prompt(PROMPT).unwrap();
     let pipes = acp.runner.pipes.lock().unwrap().clone().unwrap();
     pipes.killed.store(true, Ordering::SeqCst);
-    let seen = until(&events, exited);
+    let seen = drain_until(&events, WAIT, exited);
     assert!(seen
         .iter()
         .any(|event| matches!(event, AgentEvent::TurnEnded { is_error: true, .. })));
@@ -813,26 +794,15 @@ fn push(acp: &Acp, frame: &Value) {
 }
 
 fn reply_wait(acp: &Acp, done: impl Fn(&Acp) -> bool) {
-    let deadline = Instant::now() + WAIT;
-    while !done(acp) {
-        assert!(Instant::now() < deadline, "condition not reached");
-        std::thread::sleep(POLL);
-    }
+    wait_until("condition not reached", WAIT, || done(acp));
 }
 
 fn reply_to(acp: &Acp, id: u64) -> Value {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if let Some(frame) = acp
-            .sent()
+    wait_for(&format!("no reply to request {id}"), WAIT, || {
+        acp.sent()
             .into_iter()
             .find(|frame| frame["id"] == id && frame.get("method").is_none())
-        {
-            return frame;
-        }
-        assert!(Instant::now() < deadline, "no reply to request {id}");
-        std::thread::sleep(POLL);
-    }
+    })
 }
 
 #[test]
@@ -845,7 +815,7 @@ fn a_clarify_card_is_answered_with_the_chosen_option_or_skipped() {
     );
     let events = acp.handle().take_events();
     push(&acp, &clarify_request(0));
-    let seen = until(&events, |event| {
+    let seen = drain_until(&events, WAIT, |event| {
         matches!(event, AgentEvent::Question { .. })
     });
     assert!(matches!(seen.last(), Some(AgentEvent::Question { id, .. }) if id == "0"));
@@ -861,7 +831,7 @@ fn a_clarify_card_is_answered_with_the_chosen_option_or_skipped() {
         "choice-0"
     );
     push(&acp, &clarify_request(1));
-    until(&events, |event| {
+    drain_until(&events, WAIT, |event| {
         matches!(event, AgentEvent::Question { .. })
     });
     acp.handle().answer_question("1", &[]).unwrap();
@@ -878,7 +848,7 @@ fn the_effort_is_set_when_the_spec_asks_for_one() {
         spec,
         &[PROVIDER_FLAG, PROVIDER],
     );
-    until(&acp.handle().take_events(), session_started);
+    drain_until(&acp.handle().take_events(), WAIT, session_started);
     assert!(acp.sent().iter().any(|frame| {
         frame["params"]["configId"] == "reasoning_effort" && frame["params"]["value"] == "low"
     }));
@@ -946,7 +916,7 @@ fn a_config_update_to_another_model_after_the_set_ends_the_session() {
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    let seen = until(&events, exited);
+    let seen = drain_until(&events, WAIT, exited);
     assert!(seen
         .iter()
         .any(|event| matches!(event, AgentEvent::TurnEnded {
@@ -964,7 +934,7 @@ fn a_cancel_does_not_wait_for_a_busy_writer() {
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     acp.handle().send_prompt(PROMPT).unwrap();
     let pipes = acp.runner.pipes.lock().unwrap().clone().unwrap();
     pipes.stall.store(true, Ordering::SeqCst);
@@ -996,7 +966,9 @@ fn a_process_that_survives_its_closed_input_is_killed_and_the_wait_returns() {
     acp.handle().close_input().unwrap();
     acp.handle().wait().unwrap();
     assert_eq!(acp.runner.kills.load(Ordering::SeqCst), 1);
-    let exited = until(&events, |event| matches!(event, AgentEvent::Exited { .. }));
+    let exited = drain_until(&events, WAIT, |event| {
+        matches!(event, AgentEvent::Exited { .. })
+    });
     assert!(matches!(
         exited.last(),
         Some(AgentEvent::Exited {
@@ -1054,7 +1026,7 @@ fn start_returns_before_the_handshake_and_a_message_sent_meanwhile_goes_out_afte
     reply_wait(&acp, |acp| acp.methods() == ["initialize"]);
     assert_eq!(acp.methods(), ["initialize"]);
     push(&acp, &json!({"jsonrpc": "2.0", "id": 1, "result": {}}));
-    let seen = until(&events, turn_ended);
+    let seen = drain_until(&events, WAIT, turn_ended);
     assert!(
         session_started(&seen[seen.len().saturating_sub(10)..][0])
             || seen.iter().any(session_started)
@@ -1081,9 +1053,9 @@ fn a_silent_model_fallback_ends_the_turn_in_error_and_the_session_failed() {
         &[PROVIDER_FLAG, PROVIDER],
     );
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     acp.handle().send_prompt(PROMPT).unwrap();
-    let seen = until(&events, exited);
+    let seen = drain_until(&events, WAIT, exited);
     let ends: Vec<&AgentEvent> = seen.iter().filter(|event| turn_ended(event)).collect();
     assert_eq!(ends.len(), 1, "{seen:?}");
     assert!(matches!(ends[0], AgentEvent::TurnEnded {
@@ -1120,7 +1092,7 @@ fn the_model_is_set_with_the_picker_value_of_the_entry_provider() {
         spec_with(Some(MODEL)),
         &[PROVIDER_FLAG, "antigravity"],
     );
-    until(&acp.handle().take_events(), session_started);
+    drain_until(&acp.handle().take_events(), WAIT, session_started);
     assert_eq!(acp.sent()[2]["params"]["value"], picked);
 }
 
@@ -1220,14 +1192,14 @@ fn a_resumed_session_bills_its_own_turns_and_sums_their_cost() {
     let (mut acp, database, _home) =
         resumed_with_history("hermes_acp_resume_cost", groups_of(RESUME));
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     spend(&database, 150, 7.0);
     acp.handle().send_prompt(PROMPT).unwrap();
-    let first = spent_by_the_turn(&until(&events, turn_ended));
+    let first = spent_by_the_turn(&drain_until(&events, WAIT, turn_ended));
     assert_eq!(first, (50, 2.0));
     spend(&database, 180, 9.0);
     acp.handle().send_prompt(PROMPT).unwrap();
-    let second = spent_by_the_turn(&until(&events, turn_ended));
+    let second = spent_by_the_turn(&drain_until(&events, WAIT, turn_ended));
     assert_eq!(second, (30, 4.0));
 }
 
@@ -1236,7 +1208,7 @@ fn a_turn_cut_by_the_death_of_the_process_is_still_billed() {
     let (mut acp, database, _home) =
         resumed_with_history("hermes_acp_cut_cost", silent_prompt(groups_of(RESUME)));
     let events = acp.handle().take_events();
-    until(&events, session_started);
+    drain_until(&events, WAIT, session_started);
     acp.handle().send_prompt(PROMPT).unwrap();
     reply_wait(&acp, |acp| {
         acp.methods().contains(&METHOD_PROMPT.to_string())
@@ -1244,7 +1216,7 @@ fn a_turn_cut_by_the_death_of_the_process_is_still_billed() {
     spend(&database, 150, 7.0);
     let pipes = acp.runner.pipes.lock().unwrap().clone().unwrap();
     pipes.killed.store(true, Ordering::SeqCst);
-    let seen = until(&events, turn_ended);
+    let seen = drain_until(&events, WAIT, turn_ended);
     assert_eq!(spent_by_the_turn(&seen), (50, 2.0));
 }
 
@@ -1273,7 +1245,7 @@ fn an_interrupt_during_the_handshake_ends_the_waiting_turn() {
     let events = acp.handle().take_events();
     acp.handle().send_prompt(PROMPT).unwrap();
     acp.handle().interrupt().unwrap();
-    let seen = until(&events, turn_ended);
+    let seen = drain_until(&events, WAIT, turn_ended);
     assert!(matches!(
         seen.last(),
         Some(AgentEvent::TurnEnded {

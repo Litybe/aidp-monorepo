@@ -1,7 +1,8 @@
 use crate::config::Config;
 use crate::jobs::{log, run_streamed, step, Tx};
+use crate::kind::Kind;
 use crate::proc_util;
-use crate::services::{Kind, Services};
+use crate::services::Services;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, SystemTime};

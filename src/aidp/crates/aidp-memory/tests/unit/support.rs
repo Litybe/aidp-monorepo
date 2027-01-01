@@ -2,6 +2,7 @@ use crate::indexer::Indexer;
 use crate::models::index_options::IndexOptions;
 use crate::models::project_ref::ProjectRef;
 use crate::store::MemoryStore;
+use aidp_testkit::write_file::write_file;
 use std::path::Path;
 
 pub const PROJECT: &str = "fixture";
@@ -46,32 +47,26 @@ pub const HEALTH_CS: &str = "public static class Health
 }
 ";
 
-pub fn write(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
-}
-
 pub fn fixture_project(root: &Path) -> ProjectRef {
-    write(
+    write_file(
         root,
         ".claude/BIBLE/03_heroine/capacites.md",
         "# Capacités de l'héroïne\n\n## Double saut\nL'héroïne peut effectuer un double saut après avoir quitté le sol.\n\n## Dash\nLe dash est une esquive rapide.\n",
     );
-    write(
+    write_file(
         root,
         "Docs/GameDesign/boss.md",
         "# Boss de la forêt\nLe gardien de la forêt attaque en trois phases.\n",
     );
-    write(root, "Assets/Scripts/PlayerMovement.cs", PLAYER_CS);
-    write(root, "Assets/Scripts/Health.cs", HEALTH_CS);
-    write(
+    write_file(root, "Assets/Scripts/PlayerMovement.cs", PLAYER_CS);
+    write_file(root, "Assets/Scripts/Health.cs", HEALTH_CS);
+    write_file(
         root,
         "Library/Cache/junk.cs",
         "class Junk { void Nope() {} }",
     );
-    write(root, "graphify-out/graph.json", GRAPH_JSON);
-    write(root, "README.md", "# Fixture\nUn mini projet.\n");
+    write_file(root, "graphify-out/graph.json", GRAPH_JSON);
+    write_file(root, "README.md", "# Fixture\nUn mini projet.\n");
     ProjectRef {
         key: PROJECT.to_string(),
         root: root.to_path_buf(),

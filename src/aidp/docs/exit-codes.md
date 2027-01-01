@@ -111,6 +111,11 @@ A daemon reply 401 or 403 exits 4 in every command that calls it for `flow`, `co
 `memory model` and `run exec`. Before, `flow` and `cost ticket` exited 1 on 403, `gh pr-fix` and
 `memory model` exited 1 on 401, and `run exec` exited 5 on both.
 
+`aidp ticket start|adopt|dispatch|budget` follow the same daemon statuses as `flow`: 401, 403 and 409 exit 4,
+404 exits 3, 400 exits 7, an unreachable daemon exits 5, and any other reply exits 1. Before, all of them exited 1.
+`aidp gateway worktrees` still exits 1 on every daemon failure: the flow actions that run it report `failed` on 1
+and would report `escalated` on 3 or 4.
+
 ## Flow action verbs
 
 `aidp flow git-branch|git-push|pr-create` exit:

@@ -41,7 +41,7 @@ ureq.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
-aidp-testkit.workspace = true
+aidp-testkit = { workspace = true, features = ["embedder"] }
 tempfile.workspace = true
 assert_cmd.workspace = true
 insta.workspace = true

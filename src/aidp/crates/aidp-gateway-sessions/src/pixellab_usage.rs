@@ -6,7 +6,6 @@ use crate::models::constants::pixellab::{
     BALANCE_KEYS, BALANCE_MAX_DEPTH, GENERATIONS_REMAINING_LABEL, MAX_RUNS_PER_TICKET,
     MAX_STAGE_DEPTH, META_PIXELLAB_BACKFILLED, USAGE_FILE,
 };
-use crate::models::pixellab_balance_report::PixellabBalanceReport;
 use crate::vault_database::database_of_vault;
 use aidp_state::meta::{meta_get, meta_set};
 use serde::{Deserialize, Serialize};
@@ -229,11 +228,6 @@ pub fn ticket_usage_of(
     }
 }
 
-/// The usage of ticket `key` as recorded on its runs in the state database.
-pub fn aggregate_ticket(vault: Option<&Path>, key: &str) -> TicketPixellabUsage {
-    crate::run_costs::RunCosts::open(vault).pixellab_of(key)
-}
-
 /// Writes the usage and the newest balance of `summary` on the row of run `run_id`.
 fn store_summary(
     database: &aidp_state::StateDb,
@@ -306,44 +300,6 @@ pub fn newest_of(candidates: impl Iterator<Item = BalanceSnapshot>) -> Option<Ba
         best = Some(candidate);
     }
     best
-}
-
-/// The newest balance any run recorded.
-pub fn latest_balance(vault: Option<&Path>) -> Option<BalanceSnapshot> {
-    crate::run_costs::RunCosts::open(vault).latest_balance()
-}
-
-/// `GET /api/pixellab/balance`: the last known balance, its date and the configured reserve.
-/// `balance` is `null` until an art stage has recorded one; the daemon never asks Pixellab itself.
-pub fn balance_report(vault: Option<&Path>) -> Value {
-    let reserve = vault.map_or(0.0, |vault| {
-        aidp_tickets::config::load(vault)
-            .budget
-            .pixellab
-            .min_reserve
-    });
-    let snapshot = latest_balance(vault);
-    let below_reserve = snapshot
-        .as_ref()
-        .and_then(|found| found.amount)
-        .is_some_and(|amount| reserve > 0.0 && amount < reserve);
-    let (balance, raw, recorded_at, run_id) = match snapshot {
-        Some(found) => (
-            found.amount,
-            Some(found.raw),
-            Some(found.recorded_at),
-            Some(found.run_id),
-        ),
-        None => (None, None, None, None),
-    };
-    serde_json::json!(PixellabBalanceReport {
-        balance,
-        below_reserve,
-        min_reserve: reserve,
-        raw,
-        recorded_at,
-        run_id,
-    })
 }
 
 #[cfg(test)]

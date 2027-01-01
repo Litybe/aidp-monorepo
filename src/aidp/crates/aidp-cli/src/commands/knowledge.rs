@@ -1,6 +1,6 @@
-use super::CommandOutput;
-use crate::args::{KnowledgeLoc, KnowledgeOp};
+use crate::args::knowledge::{KnowledgeLoc, KnowledgeOp};
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use aidp_core::knowledge;
 use aidp_core::ExitStatus;
 use aidp_memory::models::constants::knowledge_proposals::DATE_FORMAT;

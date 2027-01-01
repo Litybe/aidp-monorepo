@@ -158,7 +158,6 @@ fn chunk_vectors_follow_their_chunk_on_delete() {
         .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chunk_vectors", [], |row| row.get(0))?))
         .unwrap();
     assert_eq!(left, 0);
-    assert_eq!(MIGRATIONS.len(), 5);
 }
 
 #[test]

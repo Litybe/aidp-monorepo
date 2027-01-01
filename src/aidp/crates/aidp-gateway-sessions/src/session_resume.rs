@@ -2,8 +2,8 @@
 
 use crate::models::constants::session_resume::{RESUME_MISSING, RESUME_UNSUPPORTED};
 use crate::models::enums::SessionStatus;
+use crate::models::queued_launch::QueuedLaunch;
 use crate::projects::Projects;
-use crate::queue::QueuedLaunch;
 use crate::sessions::{workspace_key_of, SessionRecord, StartRequest};
 use crate::time::now_iso;
 use aidp_agents::config::LEGACY_PROVIDER;

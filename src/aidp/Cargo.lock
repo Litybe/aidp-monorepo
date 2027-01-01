@@ -349,6 +349,7 @@ dependencies = [
  "aidp-core",
  "aidp-daemon-client",
  "aidp-state",
+ "aidp-testkit",
  "aidp-tickets",
  "aidp-util",
  "aidp-workspace-hack",
@@ -482,11 +483,15 @@ version = "8.9.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
+ "aidp-memory",
  "aidp-state",
  "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
+ "serde_json",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

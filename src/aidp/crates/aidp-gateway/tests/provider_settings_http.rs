@@ -1,12 +1,15 @@
 //! `GET|PUT /api/settings/providers`, the routing preview and the cooldown reset on a really-started
 //! daemon over a temporary home, and the reload of a running session manager by a `PUT`.
 
+use crate::common::config;
+use crate::common::daemon::reply;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::provider_settings::replace;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_testkit::recording_writer::RecordingWriter;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
@@ -67,34 +70,21 @@ impl Daemon {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
-    fn call(&self, result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-        match result {
-            Ok(response) => (
-                response.status(),
-                response.into_json().unwrap_or(Value::Null),
-            ),
-            Err(ureq::Error::Status(code, response)) => {
-                (code, response.into_json().unwrap_or(Value::Null))
-            }
-            Err(error) => panic!("request failed: {error}"),
-        }
-    }
-
     fn get(&self, path: &str) -> (u16, Value) {
-        self.call(ureq::get(&self.url(path)).call())
+        reply(ureq::get(&self.url(path)).call())
     }
 
     fn put(&self, path: &str, body: &str) -> (u16, Value) {
         let body: Value = serde_json::from_str(body).unwrap();
-        self.call(ureq::put(&self.url(path)).send_json(body))
+        reply(ureq::put(&self.url(path)).send_json(body))
     }
 
     fn post(&self, path: &str, body: Value) -> (u16, Value) {
-        self.call(ureq::post(&self.url(path)).send_json(body))
+        reply(ureq::post(&self.url(path)).send_json(body))
     }
 
     fn delete(&self, path: &str) -> (u16, Value) {
-        self.call(ureq::delete(&self.url(path)).call())
+        reply(ureq::delete(&self.url(path)).call())
     }
 
     fn config_path(&self) -> PathBuf {
@@ -146,12 +136,10 @@ fn boot(tag: &str, seed: Seed) -> Daemon {
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir: state.clone(),
-            vault_root: PathBuf::new(),
             hook_token: String::new(),
             ui_token: String::new(),
             read_only: seed.read_only,
-            allowed_origins: Vec::new(),
+            ..config::config(state.clone(), PathBuf::new())
         },
     )
     .unwrap();
@@ -748,19 +736,6 @@ fn removing_the_default_provider_is_refused_and_nothing_changes() {
     assert_eq!(daemon.config_text(), before);
 }
 
-#[derive(Clone, Default)]
-struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogCapture {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_itself() {
     let workspace = TempWorkspace::new("provider-settings-leak");
@@ -806,7 +781,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
         }),
         Some(LEAK_SENTINEL),
     );
-    let capture = LogCapture::default();
+    let capture = RecordingWriter::default();
     let writer = capture.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)

@@ -2,6 +2,7 @@
 
 use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
+use crate::glossary::match_expression;
 use crate::models::add_outcome::AddOutcome;
 use crate::models::constants::limits::{
     AUTO_ACTIVATE_CONFIDENCE, AUTO_ACTIVATE_EVIDENCE, AUTO_ACTIVATE_ISSUES,
@@ -20,7 +21,7 @@ use crate::models::memory_patch::MemoryPatch;
 use crate::models::memory_ref::MemoryRef;
 use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
-use crate::text::{jaccard, match_expression, short_hash, word_set};
+use crate::text::{jaccard, short_hash, word_set};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection};
 
@@ -90,55 +91,11 @@ impl<'a> MemoryManager<'a> {
                 None => None,
             };
             if new.status == MemoryStatus::Proposed {
-                let by_vector = match &verdict {
-                    DuplicateVerdict::Same(id) => {
-                        load_if_present(connection, &new.project, parse_id(id)?)?
-                    }
-                    _ => None,
-                };
-                if let Some(mut existing) = find_duplicate(connection, &new)?.or(by_vector) {
-                    existing.evidence += 1;
-                    existing.confidence = existing.confidence.max(new.confidence);
-                    merge_refs(&mut existing.refs, &new.refs);
-                    existing.updated_at = now.clone();
-                    let activated = maybe_activate(connection, &mut existing, new.auto_activate)?;
-                    save(connection, &existing)?;
-                    sync_chunks(connection, &existing.project)?;
-                    return Ok(AddOutcome {
-                        memory: existing,
-                        deduplicated: true,
-                        activated,
-                        similar: None,
-                    });
+                if let Some(outcome) = absorb_duplicate(connection, &new, &verdict, &now)? {
+                    return Ok(outcome);
                 }
             }
-            let draft = Memory {
-                id: String::new(),
-                project: new.project.clone(),
-                kind: new.kind,
-                title: new.title.clone(),
-                text: new.text.clone(),
-                scope: new.scope.clone(),
-                refs: new.refs.clone(),
-                confidence: new.confidence,
-                evidence: 1,
-                status: new.status,
-                supersedes: supersedes.map(format_id),
-                created_at: now.clone(),
-                updated_at: now.clone(),
-                last_used_at: None,
-                uses: 0,
-            };
-            let number = insert_memory(connection, None, &draft)?;
-            let mut memory = load(connection, &new.project, number)?;
-            index_fts(connection, &memory)?;
-            if new.auto_activate && maybe_activate(connection, &mut memory, true)? {
-                save(connection, &memory)?;
-            }
-            if memory.status == MemoryStatus::Active {
-                supersede_previous(connection, &memory, &now)?;
-            }
-            sync_chunks(connection, &memory.project)?;
+            let memory = create(connection, &new, supersedes.map(format_id), &now)?;
             Ok(AddOutcome {
                 activated: memory.status == MemoryStatus::Active,
                 memory,
@@ -453,6 +410,72 @@ pub(crate) fn load(connection: &Connection, project: &str, number: i64) -> Resul
             )),
             other => other.into(),
         })
+}
+
+/// Grows the memory `new` repeats, if there is one.
+fn absorb_duplicate(
+    connection: &Connection,
+    new: &NewMemory,
+    verdict: &DuplicateVerdict,
+    now: &str,
+) -> Result<Option<AddOutcome>> {
+    let by_vector = match verdict {
+        DuplicateVerdict::Same(id) => load_if_present(connection, &new.project, parse_id(id)?)?,
+        _ => None,
+    };
+    let Some(mut existing) = find_duplicate(connection, new)?.or(by_vector) else {
+        return Ok(None);
+    };
+    existing.evidence += 1;
+    existing.confidence = existing.confidence.max(new.confidence);
+    merge_refs(&mut existing.refs, &new.refs);
+    existing.updated_at = now.to_string();
+    let activated = maybe_activate(connection, &mut existing, new.auto_activate)?;
+    save(connection, &existing)?;
+    sync_chunks(connection, &existing.project)?;
+    Ok(Some(AddOutcome {
+        memory: existing,
+        deduplicated: true,
+        activated,
+        similar: None,
+    }))
+}
+
+/// Inserts and indexes `new`, activating it and retiring what it supersedes as its status allows.
+fn create(
+    connection: &Connection,
+    new: &NewMemory,
+    supersedes: Option<String>,
+    now: &str,
+) -> Result<Memory> {
+    let draft = Memory {
+        id: String::new(),
+        project: new.project.clone(),
+        kind: new.kind,
+        title: new.title.clone(),
+        text: new.text.clone(),
+        scope: new.scope.clone(),
+        refs: new.refs.clone(),
+        confidence: new.confidence,
+        evidence: 1,
+        status: new.status,
+        supersedes,
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+        last_used_at: None,
+        uses: 0,
+    };
+    let number = insert_memory(connection, None, &draft)?;
+    let mut memory = load(connection, &new.project, number)?;
+    index_fts(connection, &memory)?;
+    if new.auto_activate && maybe_activate(connection, &mut memory, true)? {
+        save(connection, &memory)?;
+    }
+    if memory.status == MemoryStatus::Active {
+        supersede_previous(connection, &memory, now)?;
+    }
+    sync_chunks(connection, &memory.project)?;
+    Ok(memory)
 }
 
 /// Inserts `memory` under `number`, or the next free one; its id and last use are not read.

@@ -2,7 +2,7 @@
 
 use super::mcp::stdio::{serve, text_result, McpToolServer};
 use super::mcp_hub_daemon::DaemonHubSession;
-use super::CommandOutput;
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::mcp_hub::*;
 use crate::models::constants::mcp_rag::{CODE_INVALID_PARAMS, UNKNOWN_TOOL};
 use crate::models::hub_arguments::HubArguments;

@@ -2,7 +2,9 @@
 //! `POST /api/runs/start` refusals, and the inputs `GET /api/catalog/templates` serves.
 //! Nothing here launches a session: every start is refused or stopped before one exists.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use crate::common::config;
+use crate::common::daemon::reply;
+use aidp_gateway::http::{serve_on, ServeHandle};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
@@ -32,14 +34,6 @@ const SERVICE: &str = "game";
 
 fn url(port: u16, path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
-}
-
-fn reply(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-    match result {
-        Ok(resp) => (resp.status(), resp.into_json().unwrap_or(Value::Null)),
-        Err(ureq::Error::Status(code, resp)) => (code, resp.into_json().unwrap_or(Value::Null)),
-        Err(error) => panic!("request failed: {error}"),
-    }
 }
 
 fn get(port: u16, path: &str) -> (u16, Value) {
@@ -94,14 +88,7 @@ fn boot(env: &Env, projects: Vec<Value>) -> (ServeHandle, u16) {
     .unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: env.vault.path().to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
+    let config = config::config(state_dir, env.vault.path().to_path_buf());
     (serve_on(listener, config).unwrap(), port)
 }
 

@@ -1,5 +1,6 @@
 //! Integration tests for model update inbox entry, detail and decide routes.
 
+use crate::common::config;
 use aidp_core::host_runner::install;
 use aidp_core::process_runner::{
     ProcessRunner, ProcessSpec, ScriptedOutput, ScriptedProcessRunner, SpawnedChild,
@@ -79,12 +80,8 @@ fn spawn_server(
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
             read_only,
-            allowed_origins: vec![],
+            ..config::config(state.path().to_path_buf(), std::path::PathBuf::new())
         },
     )
     .unwrap();

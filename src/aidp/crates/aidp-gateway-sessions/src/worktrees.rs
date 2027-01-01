@@ -28,6 +28,7 @@ use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_core::vault::worktrees_root;
 
 use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
+use crate::models::ensure_request::EnsureRequest;
 use crate::models::enums::dirty_reason::DirtyReason;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::WorkspaceKind;
@@ -84,12 +85,6 @@ pub struct WorktreeEntry {
 pub struct Ensured {
     pub workspace: Workspace,
     pub reused: bool,
-}
-
-/// Outcome of [`remove`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Removed {
-    pub salvaged_ref: Option<String>,
 }
 
 /// Why a worktree could not be prepared.
@@ -478,27 +473,13 @@ pub fn ensure(
     ensure_with_sleeper(runner, &std::thread::sleep, project, vault, repo, key, copy)
 }
 
-/// [`ensure`] for a ticket that starts from `base` (a branch of `origin`) instead of the default branch.
+/// [`ensure`] for a ticket that starts from its `base` instead of the default branch.
 /// The base only matters while the ticket branch exists neither locally nor on `origin`.
 pub fn ensure_based(
     runner: &dyn ProcessRunner,
-    project: &Path,
-    vault: &Path,
-    repo: &str,
-    key: &str,
-    copy: &[String],
-    base: Option<&str>,
+    request: &EnsureRequest<'_>,
 ) -> Result<Ensured, EnsureError> {
-    ensure_with_sleeper_based(
-        runner,
-        &std::thread::sleep,
-        project,
-        vault,
-        repo,
-        key,
-        copy,
-        base,
-    )
+    ensure_with_sleeper_based(runner, &std::thread::sleep, request)
 }
 
 /// The worktree of `key` when its directory already holds the ticket branch: one git spawn, no
@@ -543,21 +524,24 @@ pub fn ensure_with_sleeper(
     key: &str,
     copy: &[String],
 ) -> Result<Ensured, EnsureError> {
-    ensure_with_sleeper_based(runner, sleeper, project, vault, repo, key, copy, None)
+    let request = EnsureRequest {
+        project,
+        vault,
+        repo,
+        key,
+        copy,
+        base: None,
+    };
+    ensure_with_sleeper_based(runner, sleeper, &request)
 }
 
 /// [`ensure_based`] with the pause between lock retries supplied by the caller.
-#[allow(clippy::too_many_arguments)]
 pub fn ensure_with_sleeper_based(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
-    project: &Path,
-    vault: &Path,
-    repo: &str,
-    key: &str,
-    copy: &[String],
-    base: Option<&str>,
+    request: &EnsureRequest<'_>,
 ) -> Result<Ensured, EnsureError> {
+    let &EnsureRequest { project, key, .. } = request;
     safe_name::check(KEY_FIELD, key).map_err(|error| EnsureError::InvalidKey(error.to_string()))?;
     // The fetch is outside the lock: it can be slow and does not touch the worktree being added.
     let fetch_started = std::time::Instant::now();
@@ -569,20 +553,22 @@ pub fn ensure_with_sleeper_based(
     );
     let project_mutex = project_lock(project);
     let _guard = lock(&project_mutex);
-    ensure_locked(runner, sleeper, project, vault, repo, key, copy, base)
+    ensure_locked(runner, sleeper, request)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_locked(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
-    project: &Path,
-    vault: &Path,
-    repo: &str,
-    key: &str,
-    copy: &[String],
-    base: Option<&str>,
+    request: &EnsureRequest<'_>,
 ) -> Result<Ensured, EnsureError> {
+    let &EnsureRequest {
+        project,
+        vault,
+        repo,
+        key,
+        copy,
+        base,
+    } = request;
     let path = worktree_path(vault, repo, key);
     let branch = branch_for(key);
     let mut entries = all_entries(runner, project);
@@ -863,11 +849,10 @@ pub fn remove_pr_worktree(
     path: &Path,
     pr_branch: &str,
     provider_dirs: &[String],
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     let branch = current_branch(runner, path).unwrap_or_else(|| pr_branch.to_string());
     ensure_clean_and_pushed(runner, project, path, Some(&branch), None)?;
-    delete_worktree(runner, sleeper, project, path, None, false, provider_dirs)?;
-    Ok(Removed { salvaged_ref: None })
+    delete_worktree(runner, sleeper, project, path, None, false, provider_dirs)
 }
 
 /// The branch ticket `key` starts from when it is not the default one (a bug ticket), read from its note.
@@ -1106,7 +1091,7 @@ pub fn release_scratch(
     workspace: &Workspace,
     provider_dirs: &[String],
     merged_oid: &dyn Fn(&str) -> Option<String>,
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     let name = workspace.name.as_deref().unwrap_or_default();
     let branch = scratch_branch_for(name);
     let force_branch =
@@ -1119,8 +1104,7 @@ pub fn release_scratch(
         Some(&branch),
         force_branch,
         provider_dirs,
-    )?;
-    Ok(Removed { salvaged_ref: None })
+    )
 }
 
 /// Remove a session-created worktree under `<project>/<dir>/worktrees/` when clean and pushed.
@@ -1432,7 +1416,7 @@ pub fn remove(
     path: &Path,
     key: &str,
     provider_dirs: &[String],
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     remove_with_merged_oid(runner, sleeper, project, path, key, None, provider_dirs)
 }
 
@@ -1445,7 +1429,7 @@ pub fn remove_with_merged_oid(
     key: &str,
     merged_oid: Option<&str>,
     provider_dirs: &[String],
-) -> Result<Removed, RemoveError> {
+) -> Result<(), RemoveError> {
     safe_name::check(KEY_FIELD, key).map_err(|error| RemoveError::InvalidKey(error.to_string()))?;
     let branch = branch_for(key);
     let force_branch = ensure_clean_and_pushed(runner, project, path, Some(&branch), merged_oid)?;
@@ -1457,8 +1441,7 @@ pub fn remove_with_merged_oid(
         Some(&branch),
         force_branch,
         provider_dirs,
-    )?;
-    Ok(Removed { salvaged_ref: None })
+    )
 }
 
 /// Prune stale git worktree registrations of `project`.

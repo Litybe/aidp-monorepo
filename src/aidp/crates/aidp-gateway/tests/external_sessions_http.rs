@@ -1,6 +1,7 @@
 //! `GET /api/external-sessions` and `/api/projects/:id/external-sessions`, plus their `claude-sessions` aliases, over a fixture home.
 
-use aidp_gateway::http::{serve_on, HttpConfig};
+use crate::common::config;
+use aidp_gateway::http::serve_on;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
@@ -86,14 +87,7 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
         listener,
-        HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
+        config::config(state.path().to_path_buf(), std::path::PathBuf::new()),
     )
     .unwrap();
     let registered = ureq::post(&format!("http://127.0.0.1:{port}/api/projects"))
@@ -164,14 +158,7 @@ fn provider_session_history_serves_neutral_events() {
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
         listener,
-        HttpConfig {
-            state_dir: state.path().to_path_buf(),
-            vault_root: Default::default(),
-            hook_token: "hook-secret".to_string(),
-            ui_token: "ui-secret".to_string(),
-            read_only: false,
-            allowed_origins: vec![],
-        },
+        config::config(state.path().to_path_buf(), std::path::PathBuf::new()),
     )
     .unwrap();
     ureq::post(&format!("http://127.0.0.1:{port}/api/projects"))

@@ -1,18 +1,13 @@
 use super::*;
 use crate::commands::flow::git_branch;
-use crate::commands::Payload;
+use crate::models::payload::Payload;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::write_file::write_file;
 use aidp_testkit::FakeGit;
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-fn write(dir: &Path, relative: &str, text: &str) {
-    let path = dir.join(relative);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 /// The in-memory `git` shared by a repository, its clones and the context under test.
 #[derive(Clone, Default)]
@@ -72,8 +67,8 @@ fn repo(unity: bool) -> Repo {
 #[test]
 fn untracked_meta_of_the_editor_is_not_dirty_in_a_unity_project() {
     let repo = repo(true);
-    write(&repo.dir, "Assets/Sprites/logo.png.meta", "guid");
-    write(&repo.dir, "Assets/Sprites/logo.aseprite.meta", "guid");
+    write_file(&repo.dir, "Assets/Sprites/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/Sprites/logo.aseprite.meta", "guid");
     assert_eq!(
         dirty_files(&repo.ctx, &repo.dir).unwrap(),
         Vec::<String>::new()
@@ -83,7 +78,7 @@ fn untracked_meta_of_the_editor_is_not_dirty_in_a_unity_project() {
 #[test]
 fn untracked_meta_is_dirty_outside_a_unity_project() {
     let repo = repo(false);
-    write(&repo.dir, "Assets/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/logo.png.meta", "guid");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files, ["?? Assets/logo.png.meta"]);
 }
@@ -91,9 +86,9 @@ fn untracked_meta_is_dirty_outside_a_unity_project() {
 #[test]
 fn other_untracked_and_modified_tracked_files_stay_dirty() {
     let repo = repo(true);
-    write(&repo.dir, "Assets/logo.png", "png");
-    write(&repo.dir, "Assets/a.txt", "changed");
-    write(&repo.dir, "Assets/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/logo.png", "png");
+    write_file(&repo.dir, "Assets/a.txt", "changed");
+    write_file(&repo.dir, "Assets/logo.png.meta", "guid");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(files.contains(&"?? Assets/logo.png".to_string()));
@@ -103,7 +98,7 @@ fn other_untracked_and_modified_tracked_files_stay_dirty() {
 #[test]
 fn a_line_ending_only_change_is_not_dirty_but_a_content_change_is() {
     let repo = repo(true);
-    write(
+    write_file(
         &repo.dir,
         "Assets/crlf.txt",
         "one
@@ -113,7 +108,7 @@ two
     repo.git(&["config", "core.autocrlf", "false"]);
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "crlf"]);
-    write(
+    write_file(
         &repo.dir,
         "Assets/crlf.txt",
         "one
@@ -121,7 +116,7 @@ two
 ",
     );
     assert!(dirty_files(&repo.ctx, &repo.dir).unwrap().is_empty());
-    write(
+    write_file(
         &repo.dir,
         "Assets/crlf.txt",
         "one
@@ -134,10 +129,10 @@ three
 #[test]
 fn a_modified_tracked_meta_is_dirty() {
     let repo = repo(true);
-    write(&repo.dir, "Assets/b.png.meta", "one");
+    write_file(&repo.dir, "Assets/b.png.meta", "one");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "meta"]);
-    write(&repo.dir, "Assets/b.png.meta", "two");
+    write_file(&repo.dir, "Assets/b.png.meta", "two");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files.len(), 1, "{files:?}");
 }
@@ -145,12 +140,12 @@ fn a_modified_tracked_meta_is_dirty() {
 #[test]
 fn editor_owned_files_are_not_dirty_in_a_unity_project() {
     let repo = repo(true);
-    write(
+    write_file(
         &repo.dir,
         "ProjectSettings/ProjectVersion.txt",
         "m_EditorVersion: 6001",
     );
-    write(&repo.dir, "Packages/packages-lock.json", "{}");
+    write_file(&repo.dir, "Packages/packages-lock.json", "{}");
     assert_eq!(
         dirty_files(&repo.ctx, &repo.dir).unwrap(),
         Vec::<String>::new()
@@ -161,7 +156,7 @@ fn editor_owned_files_are_not_dirty_in_a_unity_project() {
 fn restore_goes_back_to_base_despite_untracked_meta() {
     let repo = repo(true);
     repo.git(&["switch", "-c", "feat/GH-252"]);
-    write(&repo.dir, "Assets/logo.png.meta", "guid");
+    write_file(&repo.dir, "Assets/logo.png.meta", "guid");
     let output = git_restore(&repo.ctx, "GH-252").unwrap();
     assert!(
         matches!(output.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
@@ -174,11 +169,11 @@ fn restore_goes_back_to_base_despite_untracked_meta() {
 fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
     let repo = repo(true);
     repo.git(&["switch", "-c", "feat/GH-1"]);
-    write(&repo.dir, "Assets/logo.png.meta", "from the branch");
+    write_file(&repo.dir, "Assets/logo.png.meta", "from the branch");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "meta"]);
     repo.git(&["switch", "main"]);
-    write(&repo.dir, "Assets/logo.png.meta", "from the editor");
+    write_file(&repo.dir, "Assets/logo.png.meta", "from the editor");
     switch(&repo.ctx, &repo.dir, &[git::SWITCH, "feat/GH-1"]).unwrap();
     assert_eq!(repo.git(&["branch", "--show-current"]), "feat/GH-1");
     assert_eq!(
@@ -191,11 +186,11 @@ fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
 fn switch_keeps_the_failure_outside_a_unity_project() {
     let repo = repo(false);
     repo.git(&["switch", "-c", "feat/GH-1"]);
-    write(&repo.dir, "Assets/logo.png.meta", "from the branch");
+    write_file(&repo.dir, "Assets/logo.png.meta", "from the branch");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "meta"]);
     repo.git(&["switch", "main"]);
-    write(&repo.dir, "Assets/logo.png.meta", "mine");
+    write_file(&repo.dir, "Assets/logo.png.meta", "mine");
     assert!(switch(&repo.ctx, &repo.dir, &[git::SWITCH, "feat/GH-1"]).is_err());
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("Assets/logo.png.meta")).unwrap(),
@@ -223,7 +218,7 @@ fn checkout_takes_a_branch_that_exists_only_on_origin() {
     let origin = repo(true);
     let clone = clone_of(&origin);
     origin.git(&["switch", "-c", "feat/GH-9"]);
-    write(&origin.dir, "Assets/new.txt", "from the dev worktree");
+    write_file(&origin.dir, "Assets/new.txt", "from the dev worktree");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "work"]);
     origin.git(&["switch", "main"]);
@@ -243,7 +238,7 @@ fn checkout_reuses_a_local_branch_and_fast_forwards_it_to_origin() {
     origin.git(&["switch", "-c", "feat/GH-9"]);
     let clone = clone_of(&origin);
     clone.git(&["switch", "main"]);
-    write(&origin.dir, "Assets/fix.txt", "pushed fix");
+    write_file(&origin.dir, "Assets/fix.txt", "pushed fix");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "fix"]);
     origin.git(&["switch", "main"]);
@@ -257,7 +252,7 @@ fn checkout_reuses_a_local_branch_and_fast_forwards_it_to_origin() {
 fn checkout_creates_a_missing_branch_from_the_up_to_date_origin_base() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    write(&origin.dir, "Assets/later.txt", "merged after the clone");
+    write_file(&origin.dir, "Assets/later.txt", "merged after the clone");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "later"]);
 
@@ -272,7 +267,7 @@ fn restore_goes_back_to_base_and_pulls_it() {
     let origin = repo(true);
     let clone = clone_of(&origin);
     clone.git(&["switch", "-c", "feat/GH-9"]);
-    write(&origin.dir, "Assets/merged.txt", "merged on main");
+    write_file(&origin.dir, "Assets/merged.txt", "merged on main");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "merged"]);
 
@@ -286,8 +281,8 @@ fn restore_goes_back_to_base_and_pulls_it() {
 fn forced_checkout_discards_local_changes_but_keeps_the_editor_version() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    write(&clone.dir, "Assets/a.txt", "rewritten by the editor");
-    write(
+    write_file(&clone.dir, "Assets/a.txt", "rewritten by the editor");
+    write_file(
         &clone.dir,
         "ProjectSettings/ProjectVersion.txt",
         "m_EditorVersion: 6000.6.8f1",
@@ -349,7 +344,7 @@ fn forced_restore_detaches_on_origin_base_held_by_another_worktree() {
         &interactive.to_string_lossy(),
         BASE_BRANCH,
     ]);
-    write(&origin.dir, MERGED_FILE, "merged on main");
+    write_file(&origin.dir, MERGED_FILE, "merged on main");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "merged"]);
 
@@ -423,7 +418,7 @@ fn with_bug_ticket(repo: &mut Repo) {
 /// Pushes a commit adding `file` on a new branch `branch` of `origin`, then returns to `main`.
 fn push_branch_with(origin: &Repo, branch: &str, file: &str) {
     origin.git(&["switch", "-c", branch]);
-    write(&origin.dir, file, "content");
+    write_file(&origin.dir, file, "content");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "work"]);
     origin.git(&["switch", "main"]);
@@ -470,11 +465,11 @@ fn diverged_clone() -> (Repo, Repo) {
     let origin = repo(true);
     origin.git(&["switch", "-c", "feat/GH-9"]);
     let clone = clone_of(&origin);
-    write(&clone.dir, "Assets/local.txt", "local only");
+    write_file(&clone.dir, "Assets/local.txt", "local only");
     clone.git(&["add", "."]);
     clone.git(&["commit", "-m", "local"]);
     clone.git(&["switch", "main"]);
-    write(&origin.dir, "Assets/remote.txt", "pushed fix");
+    write_file(&origin.dir, "Assets/remote.txt", "pushed fix");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "remote"]);
     origin.git(&["switch", "main"]);
@@ -528,10 +523,10 @@ fn a_local_change_that_stops_the_fast_forward_is_reported_as_a_dirty_checkout() 
     let origin = repo(true);
     origin.git(&["switch", "-c", "feat/GH-9"]);
     let mut clone = clone_of(&origin);
-    write(&origin.dir, "Assets/a.txt", "pushed fix");
+    write_file(&origin.dir, "Assets/a.txt", "pushed fix");
     origin.git(&["add", "."]);
     origin.git(&["commit", "-m", "fix"]);
-    write(&clone.dir, "Assets/a.txt", "uncommitted");
+    write_file(&clone.dir, "Assets/a.txt", "uncommitted");
     clone.ctx.runner = Arc::new(RefusedMerge(clone.git.clone()));
 
     let output = checkout_in(&clone.ctx, "GH-9", false).unwrap();
@@ -603,11 +598,11 @@ impl ProcessRunner for CountingGit {
 #[test]
 fn modified_files_are_compared_with_one_diff() {
     let mut repo = repo(false);
-    write(&repo.dir, "Assets/b.txt", "b");
+    write_file(&repo.dir, "Assets/b.txt", "b");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "b"]);
-    write(&repo.dir, "Assets/a.txt", "changed");
-    write(&repo.dir, "Assets/b.txt", "changed");
+    write_file(&repo.dir, "Assets/a.txt", "changed");
+    write_file(&repo.dir, "Assets/b.txt", "changed");
     let diffs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     repo.ctx.runner = Arc::new(CountingGit {
         inner: repo.git.clone(),

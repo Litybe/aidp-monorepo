@@ -34,6 +34,7 @@ model2vec-rs.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
+aidp-testkit = { workspace = true, features = ["embedder"] }
 tempfile.workspace = true
 jsonschema.workspace = true
 tiny_http.workspace = true

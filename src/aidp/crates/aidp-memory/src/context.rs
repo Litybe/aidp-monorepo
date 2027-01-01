@@ -1,6 +1,7 @@
 //! `memory context`: the Markdown block of active memories and excerpts for a stage.
 
 use crate::error::{MemoryError, Result};
+use crate::glossary::match_expression;
 use crate::hook_context::memory_line;
 use crate::manager::{format_id, parse_id, MemoryManager};
 use crate::models::constants::limits::CHARS_PER_TOKEN;
@@ -13,7 +14,7 @@ use crate::models::memory::Memory;
 use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};
 use crate::retriever::Retriever;
-use crate::text::{estimate_tokens, match_expression};
+use crate::text::estimate_tokens;
 use aidp_util::identifier::{is_identifier_character, is_path_segment};
 use aidp_util::text::split_frontmatter;
 use regex::Regex;
@@ -38,51 +39,15 @@ impl MemoryManager<'_> {
         request: &ContextRequest,
         retriever: &dyn Retriever,
     ) -> Result<ContextBlock> {
-        let query_text = [
-            request.issue_text.as_deref(),
-            request.stage.as_deref(),
-            request.route.map(|route| route.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
+        let query_text = query_text(request);
         let memory_budget = (request.budget_tokens as f64 * MEMORY_BUDGET_SHARE) as usize;
-        let mut memories = self.relevant_memories(request, &query_text)?;
-        let mut used = estimate_tokens(HEADING_MEMORIES);
-        let mut kept: Vec<Memory> = Vec::new();
-        for mut memory in memories.drain(..) {
-            let mut cost = estimate_tokens(&memory_line(&memory, "**"));
-            if used + cost > memory_budget {
-                if !kept.is_empty() {
-                    continue;
-                }
-                let room = memory_budget.saturating_sub(
-                    used + estimate_tokens(&memory_line(
-                        &Memory {
-                            text: String::new(),
-                            ..memory.clone()
-                        },
-                        "**",
-                    )),
-                );
-                memory.text =
-                    aidp_util::text::head(&memory.text, room * CHARS_PER_TOKEN).to_string();
-                cost = estimate_tokens(&memory_line(&memory, "**"));
-            }
-            used += cost;
-            kept.push(memory);
-        }
+        let memories = self.relevant_memories(request, &query_text)?;
+        let (kept, mut used) = memories_within_budget(memories, memory_budget);
         if request.record_use {
             self.mark_used(&kept)?;
         }
-        let mut markdown = String::new();
-        if !kept.is_empty() {
-            markdown.push_str(&format!("{HEADING_MEMORIES} {}\n\n", request.project));
-            for memory in &kept {
-                markdown.push_str(&memory_line(memory, "**"));
-            }
-        } else {
+        let mut markdown = memories_markdown(&request.project, &kept);
+        if kept.is_empty() {
             used = 0;
         }
         let mut excerpts = Vec::new();
@@ -95,14 +60,7 @@ impl MemoryManager<'_> {
             .is_some_and(|text| !text.trim().is_empty())
             || request.stage.is_some()
         {
-            let mut query = SearchQuery::new(request.project.clone(), query_text);
-            query.k = EXCERPT_K;
-            query.domains = request.domains.clone();
-            query.agent_type = request.agent_type.clone();
-            query.sources = match request.route {
-                Some(route) => route.sources().to_vec(),
-                None => DEFAULT_SOURCES.to_vec(),
-            };
+            let query = excerpt_query(request, query_text);
             let packed = pack(retriever.search(&query)?, remaining);
             if !packed.hits.is_empty() {
                 if !markdown.is_empty() {
@@ -227,6 +185,70 @@ impl MemoryManager<'_> {
             Ok(())
         })
     }
+}
+
+fn query_text(request: &ContextRequest) -> String {
+    [
+        request.issue_text.as_deref(),
+        request.stage.as_deref(),
+        request.route.map(|route| route.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// The memories that fit `budget`, best first, and the tokens they take under their heading.
+/// The first one is cut short rather than dropped.
+fn memories_within_budget(memories: Vec<Memory>, budget: usize) -> (Vec<Memory>, usize) {
+    let mut used = estimate_tokens(HEADING_MEMORIES);
+    let mut kept: Vec<Memory> = Vec::new();
+    for mut memory in memories {
+        let mut cost = estimate_tokens(&memory_line(&memory, "**"));
+        if used + cost > budget {
+            if !kept.is_empty() {
+                continue;
+            }
+            let room = budget.saturating_sub(
+                used + estimate_tokens(&memory_line(
+                    &Memory {
+                        text: String::new(),
+                        ..memory.clone()
+                    },
+                    "**",
+                )),
+            );
+            memory.text = aidp_util::text::head(&memory.text, room * CHARS_PER_TOKEN).to_string();
+            cost = estimate_tokens(&memory_line(&memory, "**"));
+        }
+        used += cost;
+        kept.push(memory);
+    }
+    (kept, used)
+}
+
+fn memories_markdown(project: &str, memories: &[Memory]) -> String {
+    let mut markdown = String::new();
+    if !memories.is_empty() {
+        markdown.push_str(&format!("{HEADING_MEMORIES} {project}\n\n"));
+        for memory in memories {
+            markdown.push_str(&memory_line(memory, "**"));
+        }
+    }
+    markdown
+}
+
+fn excerpt_query(request: &ContextRequest, query_text: String) -> SearchQuery {
+    let mut query = SearchQuery::new(request.project.clone(), query_text);
+    query.k = EXCERPT_K;
+    query.domains = request.domains.clone();
+    query.agent_type = request.agent_type.clone();
+    query.sources = match request.route {
+        Some(route) => route.sources().to_vec(),
+        None => DEFAULT_SOURCES.to_vec(),
+    };
+    query
 }
 
 /// The searchable text of a mirrored ticket: its summary first, then its body, without frontmatter.

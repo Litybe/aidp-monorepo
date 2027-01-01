@@ -1,9 +1,13 @@
-use crate::commands::CommandOutput;
+use crate::models::command_output::CommandOutput;
 use aidp_agents::AgentError;
 use aidp_core::exit_status::classify_core;
 use aidp_core::models::enums::HasErrorKind;
 use aidp_core::DomainError;
 use aidp_core::ExitStatus;
+use aidp_core::TypedExit;
+use aidp_gateway::models::enums::api_status::ApiStatus;
+use aidp_gateway::models::gateway_http_error::GatewayHttpError;
+use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
 use aidp_integrations::IntegrationError;
 use aidp_memory::MemoryError;
 use aidp_unity::UnityError;
@@ -41,6 +45,24 @@ pub fn classify(e: &anyhow::Error) -> ExitStatus {
         }
     }
     ExitStatus::Internal
+}
+
+/// Maps a daemon failure to its exit status; the message is kept as is.
+pub(crate) fn daemon_failure(error: anyhow::Error) -> anyhow::Error {
+    let message = format!("{error}");
+    let status = match error.downcast_ref::<GatewayHttpError>() {
+        Some(refusal) => match ApiStatus::from_status(refusal.status) {
+            ApiStatus::Unauthorized | ApiStatus::Forbidden | ApiStatus::Conflict => {
+                ExitStatus::PolicyRefusal
+            }
+            ApiStatus::NotFound => ExitStatus::NotFound,
+            ApiStatus::BadRequest => ExitStatus::Usage,
+            _ => ExitStatus::Internal,
+        },
+        None if error.is::<GatewayUnreachable>() => ExitStatus::UpstreamFailure,
+        None => ExitStatus::Internal,
+    };
+    TypedExit { status, message }.into()
 }
 
 /// The exit status of a finished command: its failure classified, else its own status, else success.

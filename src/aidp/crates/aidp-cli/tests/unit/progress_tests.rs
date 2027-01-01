@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::payload::Payload;
 use aidp_core::run::StageState;
 
 fn state_with(stages: &[(&str, StageStatus, Option<u64>)]) -> RunState {
@@ -41,11 +42,11 @@ fn summary_value_counts_stages_and_tokens() {
 fn compact_view_is_one_line_and_text_is_unchanged() {
     let run_state = state_with(&[("plan", StageStatus::Success, None)]);
     let output = render_run_view(Some(Format::JsonCompact), &run_state, "md".into());
-    let crate::commands::Payload::Json { value, format } = output.payload else {
+    let Payload::Json { value, format } = output.payload else {
         panic!("expected json payload");
     };
     let line = crate::output::render_value(format.unwrap(), &value).unwrap();
     assert!(!line.contains('\n'));
     let text = render_run_view(None, &run_state, "md".into());
-    assert!(matches!(text.payload, crate::commands::Payload::Text(ref body) if body == "md"));
+    assert!(matches!(text.payload, Payload::Text(ref body) if body == "md"));
 }

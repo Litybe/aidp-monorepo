@@ -8,7 +8,7 @@ use aidp_core::models::constants::git::{
 use aidp_util::names::GIT_DIR;
 
 use super::commands::{fail, lines, ok, Call, Reply};
-use super::state::{key, scan, write_files, Context, Files, Head, Repo, State, Tree};
+use super::state::{create_dirs, key, scan, write_files, Context, Files, Head, Repo, State, Tree};
 use crate::models::constants::fake_git::*;
 
 impl State {
@@ -36,7 +36,7 @@ impl State {
         repo.remote_heads
             .insert(ORIGIN_REMOTE.to_string(), branch.clone());
         let files = self.files_of(&id);
-        let _ = std::fs::create_dir_all(target.join(GIT_DIR));
+        create_dirs(&target.join(GIT_DIR));
         write_files(target, &Files::new(), &files);
         let target = key(target);
         self.repos.insert(target.clone(), repo);

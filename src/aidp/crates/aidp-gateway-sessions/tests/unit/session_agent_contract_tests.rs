@@ -4,16 +4,15 @@ use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
 use aidp_agents::AgentHandle;
 use aidp_agents::{AgentControl, Capabilities, ExitReason};
 use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::wait::wait_until;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Instant;
 
 const VAULT: &str = "AIDP_VAULT";
 const OFF: &str = "off";
 const PROVIDER_ID: &str = "claude";
 const PROMPT: &str = "hello";
 const WAIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(10);
 const PROMPT_FAILURE: &str = "boom";
 const EXPECTED_PROMPT_FAILURE: &str = "Failed to send initial prompt: boom";
 const UNKNOWN_PROVIDER: &str = "no-such-provider";
@@ -226,11 +225,7 @@ impl Rig {
     }
 
     fn wait_for(&self, what: &str, condition: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + WAIT;
-        while !condition(self) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(POLL);
-        }
+        wait_until(what, WAIT, || condition(self));
     }
 }
 

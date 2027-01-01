@@ -2,6 +2,7 @@ use super::*;
 use crate::models::native_run_start::StartNativeRun;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_core::run::{RunState, StageState, StageUsage};
+use aidp_testkit::exit_status::exit_status;
 use aidp_testkit::FakeGit;
 use serde_json::json;
 
@@ -94,17 +95,13 @@ fn blocked_and_failed_replies_pause_the_run() {
 
 #[test]
 fn gate_pauses_unless_approved_or_auto_approved() {
-    assert!(gate_blocks(true, false, STAGE_PLAN, &[]));
-    assert!(!gate_blocks(true, true, STAGE_PLAN, &[]));
-    assert!(!gate_blocks(true, false, STAGE_PLAN, &gates(&[STAGE_PLAN])));
-    assert!(!gate_blocks(true, false, STAGE_PLAN, &gates(&["*"])));
-    assert!(gate_blocks(
-        true,
-        false,
-        STAGE_PLAN,
-        &gates(&[STAGE_REVIEW])
-    ));
-    assert!(!gate_blocks(false, false, STAGE_PLAN, &[]));
+    let pending = GateState::Pending;
+    assert!(gate_blocks(pending, STAGE_PLAN, &[]));
+    assert!(!gate_blocks(GateState::Approved, STAGE_PLAN, &[]));
+    assert!(!gate_blocks(pending, STAGE_PLAN, &gates(&[STAGE_PLAN])));
+    assert!(!gate_blocks(pending, STAGE_PLAN, &gates(&["*"])));
+    assert!(gate_blocks(pending, STAGE_PLAN, &gates(&[STAGE_REVIEW])));
+    assert!(!gate_blocks(GateState::Ungated, STAGE_PLAN, &[]));
 }
 
 #[test]
@@ -556,9 +553,11 @@ fn an_isolated_task_gets_no_peer_file_allowance() {
         Ok(TaskOutcome::succeeded(None, Vec::new()))
     };
     drive_tasks(&slots, &tasks, &never_cancelled, false, &worker);
-    assert!(peer_files(&tasks[0], &schedule, &slots, true).is_empty());
+    let tree = Path::new("tree");
+    let isolated = TaskTree::Isolated(tree);
+    assert!(peer_files(&tasks[0], &schedule, &slots, isolated).is_empty());
     assert_eq!(
-        peer_files(&tasks[0], &schedule, &slots, false),
+        peer_files(&tasks[0], &schedule, &slots, TaskTree::Shared(tree)),
         vec!["src/b.rs".to_string()]
     );
 }
@@ -584,7 +583,7 @@ impl ProcessRunner for ApplyRunner {
             (0, "", "")
         };
         Ok(std::process::Output {
-            status: exit_code(code),
+            status: exit_status(code),
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
         })
@@ -596,18 +595,6 @@ impl ProcessRunner for ApplyRunner {
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         Err(std::io::Error::other("not scripted"))
     }
-}
-
-#[cfg(windows)]
-fn exit_code(code: u32) -> std::process::ExitStatus {
-    use std::os::windows::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(code)
-}
-
-#[cfg(unix)]
-fn exit_code(code: i32) -> std::process::ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(code << 8)
 }
 
 fn apply_outcome(runner: &ApplyRunner) -> TaskOutcome {
@@ -677,14 +664,18 @@ fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/b.rs"), "peer file").unwrap();
     let mut outcome = TaskOutcome::succeeded(None, Vec::new());
+    let tree = if isolated {
+        TaskTree::Isolated(dir.path())
+    } else {
+        TaskTree::Shared(dir.path())
+    };
     verify_task_scope(
         &git,
-        dir.path(),
-        &tasks[0],
         &schedule,
         &slots,
+        &tasks[0],
+        tree,
         &baseline,
-        isolated,
         &mut outcome,
     )
     .unwrap();
@@ -837,6 +828,19 @@ fn settle_with_blocking(store: &RunStore, stage: &str, blocking: bool) {
     store.settle(stage, &envelope, None, 0).unwrap();
 }
 
+fn fix_loop(max: u32, body: &[Step]) -> LoopContext<'_> {
+    LoopContext {
+        container: "fix_loop",
+        has_condition: true,
+        source_stage: Some("review"),
+        signal: Some("has_blocking_findings"),
+        body_producer: Some("fix"),
+        max,
+        continue_when_exhausted: false,
+        body,
+    }
+}
+
 #[test]
 fn a_counted_iteration_with_every_row_pending_is_run_not_recounted() {
     let dir = aidp_testkit::bound_tempdir();
@@ -844,8 +848,17 @@ fn a_counted_iteration_with_every_row_pending_is_run_not_recounted() {
     store.transition(RunMachineEvent::Started, None).unwrap();
     store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
     let body = skipped_body(STAGE_PLAN);
-    exec.exec_loop("fix_loop", false, None, None, None, 1, false, &body)
-        .unwrap();
+    exec.exec_loop(&LoopContext {
+        container: "fix_loop",
+        has_condition: false,
+        source_stage: None,
+        signal: None,
+        body_producer: None,
+        max: 1,
+        continue_when_exhausted: false,
+        body: &body,
+    })
+    .unwrap();
     assert_eq!(
         store.row_status(STAGE_PLAN),
         Some(NativeStageStatus::Skipped)
@@ -861,18 +874,7 @@ fn a_resumed_loop_reads_the_signals_its_body_produced() {
     settle_with_blocking(&store, "review", true);
     settle_with_blocking(&store, "fix", false);
     store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
-    let status = exec
-        .exec_loop(
-            "fix_loop",
-            true,
-            Some("review"),
-            Some("has_blocking_findings"),
-            Some("fix"),
-            1,
-            false,
-            &skipped_body("fix"),
-        )
-        .unwrap();
+    let status = exec.exec_loop(&fix_loop(1, &skipped_body("fix"))).unwrap();
     assert_eq!(status, RunStatus::Running);
     assert_eq!(store.row_status("fix_loop"), Some(NativeStageStatus::Done));
 }
@@ -892,17 +894,7 @@ fn a_source_run_again_after_the_refresh_keeps_its_own_signals() {
         .set_loop_iteration("other_loop", 1, &["review".to_string()])
         .unwrap();
     settle_with_blocking(&store, "review", true);
-    exec.exec_loop(
-        "fix_loop",
-        true,
-        Some("review"),
-        Some("has_blocking_findings"),
-        Some("fix"),
-        2,
-        false,
-        &skipped_body("fix"),
-    )
-    .unwrap();
+    exec.exec_loop(&fix_loop(2, &skipped_body("fix"))).unwrap();
     assert_eq!(store.loop_iteration("fix_loop"), 2);
 }
 

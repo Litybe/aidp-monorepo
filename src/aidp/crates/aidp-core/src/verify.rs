@@ -16,7 +16,7 @@
 //! genuinely failed already shows up as `Cancel`; this catches the quieter
 //! failure mode where a stage *looks* done and is not.
 
-use crate::run::StageState;
+use crate::models::run_state::StageState;
 use std::path::Path;
 use std::path::PathBuf;
 

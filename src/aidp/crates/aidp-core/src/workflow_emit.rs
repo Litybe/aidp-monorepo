@@ -23,14 +23,15 @@ use crate::exec_plan::{
 use crate::guard;
 pub use crate::models::constants::pass::DEFAULT_MAX_STAGES_PER_PASS;
 use crate::models::enums::{AgentRole, Isolation, ItemFailurePolicy, WorkflowStatus};
+use crate::models::fanout_request::FanoutRequest;
 use crate::models::loop_request::LoopRequest;
 use crate::models::plan_request::PlanRequest;
 pub use crate::models::port::PlanSource;
+use crate::models::run_state::RunState;
 pub use crate::models::workflow_emit::{AwaitingComposite, AwaitingPlan, DiskPlanSource, Emitted};
 use crate::pipeline::{self, Pipeline, Stage};
 use crate::plan;
 use crate::prompt;
-use crate::run::RunState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -237,16 +238,13 @@ fn render_step(ctx: &EmitCtx, step: &Step, indent: &str, out: &mut EmitOut) -> a
             merge_hint,
         } => {
             out.body.push_str(&gate_guard(stage));
-            render_fanout_stage(
-                ctx,
-                stage,
+            let request = FanoutRequest {
                 items,
-                *max,
-                *fold,
-                merge_hint.as_deref(),
-                indent,
-                out,
-            )?;
+                max: *max,
+                fold: *fold,
+                merge_hint: merge_hint.as_deref(),
+            };
+            render_fanout_stage(ctx, stage, &request, indent, out)?;
             out.phases.push(stage.name.clone());
         }
         Step::PlanTasks {
@@ -373,14 +371,10 @@ pub fn render_seq_stage(
 }
 
 /// Render an intra-stage fan-out.
-#[allow(clippy::too_many_arguments)]
 fn render_fanout_stage(
     ctx: &EmitCtx,
     spec: &StageSpec,
-    items: &FanoutItems,
-    max: u32,
-    fold: bool,
-    merge_hint: Option<&str>,
+    request: &FanoutRequest,
     indent: &str,
     out: &mut EmitOut,
 ) -> anyhow::Result<()> {
@@ -388,19 +382,22 @@ fn render_fanout_stage(
     let id = ident(name);
     let prompt = stage_prompt(ctx, name)?;
     let continue_on_failure = ctx.pipe.settings.on_item_failure == ItemFailurePolicy::Continue;
-    let pool_size = max.max(1);
+    let pool_size = request.max.max(1);
     let floor = ctx.pipe.settings.budget_floor_tokens;
     let retries = spec.retries;
     let soft_arg = spec.soft_pause;
 
-    let src = match items {
+    let src = match request.items {
         FanoutItems::FromSignal(from) => {
             let (producer, prop) = parse_fanout_from(name, from)?;
             format!("sigArr({}, {})", js_str(&producer), js_str(&prop))
         }
         FanoutItems::Static(labels) => js_str_array(labels),
     };
-    let hint = merge_hint.map(js_str).unwrap_or_else(|| "null".to_string());
+    let hint = request
+        .merge_hint
+        .map(js_str)
+        .unwrap_or_else(|| "null".to_string());
 
     let shard_arg = format!(
         "{p} + up({needs}) + shardNote(__s, __i, __sh_{id}.length)",
@@ -424,7 +421,7 @@ fn render_fanout_stage(
         .push_str(&format!("{indent}phase({});\n", js_str(name)));
     out.body
         .push_str(&format!("{indent}const __b_{id} = spent();\n"));
-    let fold_arg = if fold { "" } else { ", false" };
+    let fold_arg = if request.fold { "" } else { ", false" };
     out.body.push_str(&format!(
         "{indent}const __sh_{id} = shards({src}, {pool_size}{fold_arg});\n"
     ));
@@ -580,8 +577,6 @@ fn render_plan_stage(
     indent: &str,
     out: &mut EmitOut,
 ) -> anyhow::Result<()> {
-    let pipe = ctx.pipe;
-    let retries = spec.retries;
     let name = &spec.name;
     let id = ident(name);
     let (producer, _) = parse_plan_from(name, request.from)?;
@@ -606,6 +601,33 @@ fn render_plan_stage(
         .push_str(&format!("{indent}const __base_{id} = {};\n", js_str(&base)));
     out.body
         .push_str(&format!("{indent}const __b_{id} = spent();\n"));
+    render_schedule_logs(name, &sched, &path, indent, out);
+    render_orphan_kinds_log(ctx, spec, &doc, indent, out);
+    let kind_bases = render_kind_bases(spec, &base, request.skills_by_kind, &sched, indent, out);
+
+    if sched.tasks.len() == 1 {
+        render_single_task(spec, request, &sched, &kind_bases, indent, out);
+    } else {
+        render_task_pool(ctx, spec, request, &sched, &kind_bases, indent, out);
+    }
+    out.body.push_str(&format!(
+        "{indent}withTokens(results[{n}], spent() - __b_{id});\n",
+        n = js_str(name)
+    ));
+    out.body.push_str(&pause_check(spec, indent));
+    out.body.push_str(&post_dispatch_guards(spec, indent));
+    out.schedules.push(sched.to_state(name, &path));
+    Ok(())
+}
+
+/// Logs what was scheduled: size, inserted orderings and plan warnings.
+fn render_schedule_logs(
+    name: &str,
+    sched: &plan::Schedule,
+    path: &Path,
+    indent: &str,
+    out: &mut EmitOut,
+) {
     out.body.push_str(&format!(
         "{indent}log({});\n",
         js_str(&format!(
@@ -634,9 +656,18 @@ fn render_plan_stage(
             js_str(&format!("plan `{name}` warning: {w}"))
         ));
     }
-    render_orphan_kinds_log(ctx, spec, &doc, indent, out);
+}
 
-    let by_kind = request.skills_by_kind;
+/// Declares one restricted base prompt per task kind that drops a skill; returns their names by kind.
+fn render_kind_bases(
+    spec: &StageSpec,
+    base: &str,
+    by_kind: &BTreeMap<String, Vec<String>>,
+    sched: &plan::Schedule,
+    indent: &str,
+    out: &mut EmitOut,
+) -> BTreeMap<String, String> {
+    let id = ident(&spec.name);
     let mut kind_bases: BTreeMap<String, String> = BTreeMap::new();
     if !by_kind.is_empty() {
         let all_skills: BTreeSet<&str> = spec.skills.iter().map(String::as_str).collect();
@@ -645,7 +676,7 @@ fn render_plan_stage(
         for kind in kinds_present {
             let keep = restrict_skills_for_kind(&spec.skills, by_kind, kind);
             if keep.len() != all_skills.len() {
-                let text = filtered_base(&base, &keep, &all_skills);
+                let text = filtered_base(base, &keep, &all_skills);
                 let cname = format!("__base_{id}_{}", ident(kind));
                 out.body
                     .push_str(&format!("{indent}const {cname} = {};\n", js_str(&text)));
@@ -653,117 +684,136 @@ fn render_plan_stage(
             }
         }
     }
-    let base_for = |kind: &str| -> String {
-        kind_bases
-            .get(kind)
-            .cloned()
-            .unwrap_or_else(|| format!("__base_{id}"))
-    };
-    let skills_for = |kind: &str| task_skills(&spec.skills, by_kind, kind);
+    kind_bases
+}
 
-    if sched.tasks.len() == 1 {
-        let t = &sched.tasks[0];
-        let suffix = task_section(&sched, t, true);
+/// The script constant holding the base prompt of a task of `kind`.
+fn base_for(id: &str, kind_bases: &BTreeMap<String, String>, kind: &str) -> String {
+    kind_bases
+        .get(kind)
+        .cloned()
+        .unwrap_or_else(|| format!("__base_{id}"))
+}
+
+/// Dispatches a one-task plan as the stage itself.
+fn render_single_task(
+    spec: &StageSpec,
+    request: &PlanRequest,
+    sched: &plan::Schedule,
+    kind_bases: &BTreeMap<String, String>,
+    indent: &str,
+    out: &mut EmitOut,
+) {
+    let name = &spec.name;
+    let id = ident(name);
+    let retries = spec.retries;
+    let t = &sched.tasks[0];
+    let suffix = task_section(sched, t, true);
+    let arg = format!(
+        "{base_ref} + {suf} + up({needs})",
+        base_ref = base_for(&id, kind_bases, t.task.kind.as_str()),
+        suf = js_str(&suffix),
+        needs = js_str_array(&spec.needs)
+    );
+    out.body.push_str(&format!(
+        "{indent}results[{n}] = await {expr};\n",
+        n = js_str(name),
+        expr = dispatch_expr_raw(
+            &arg,
+            &agent_opts_with_skills(
+                spec,
+                &task_label(name, &t.task),
+                &task_skills(&spec.skills, request.skills_by_kind, t.task.kind.as_str())
+            ),
+            retries
+        ),
+    ));
+    out.body.push_str(&format!(
+        "{indent}results[{n} + \"#\" + {tid}] = results[{n}];\n",
+        n = js_str(name),
+        tid = js_str(&t.task.id),
+    ));
+    out.body.push_str(&format!(
+        "{indent}logTasks({n}, [{{ id: {tid}, result: results[{n}] }}]);\n",
+        n = js_str(name),
+        tid = js_str(&t.task.id),
+    ));
+}
+
+/// Dispatches the tasks through a pool in dependency order, then the merge agent.
+fn render_task_pool(
+    ctx: &EmitCtx,
+    spec: &StageSpec,
+    request: &PlanRequest,
+    sched: &plan::Schedule,
+    kind_bases: &BTreeMap<String, String>,
+    indent: &str,
+    out: &mut EmitOut,
+) {
+    let name = &spec.name;
+    let id = ident(name);
+    let retries = spec.retries;
+    out.body
+        .push_str(&format!("{indent}const __tk_{id} = {{}};\n"));
+    out.body.push_str(&format!(
+        "{indent}const __sm_{id} = pool({}, {});\n",
+        sched.effective_parallel(),
+        ctx.pipe.settings.budget_floor_tokens
+    ));
+    for t in &sched.tasks {
+        let suffix = task_section(sched, t, false);
         let arg = format!(
             "{base_ref} + {suf} + up({needs})",
-            base_ref = base_for(t.task.kind.as_str()),
+            base_ref = base_for(&id, kind_bases, t.task.kind.as_str()),
             suf = js_str(&suffix),
             needs = js_str_array(&spec.needs)
         );
         out.body.push_str(&format!(
-            "{indent}results[{n}] = await {expr};\n",
-            n = js_str(name),
-            expr = dispatch_expr_raw(
-                &arg,
-                &agent_opts_with_skills(
-                    spec,
-                    &task_label(name, &t.task),
-                    &skills_for(t.task.kind.as_str())
-                ),
-                retries
-            ),
-        ));
-        out.body.push_str(&format!(
-            "{indent}results[{n} + \"#\" + {tid}] = results[{n}];\n",
-            n = js_str(name),
+            "{indent}__tk_{id}[{tid}] = runTask({tid}, {deps}, {mutex}, __tk_{id}, __sm_{id}, {arg}, {opts}, {retries});\n",
             tid = js_str(&t.task.id),
-        ));
-        out.body.push_str(&format!(
-            "{indent}logTasks({n}, [{{ id: {tid}, result: results[{n}] }}]);\n",
-            n = js_str(name),
-            tid = js_str(&t.task.id),
-        ));
-    } else {
-        out.body
-            .push_str(&format!("{indent}const __tk_{id} = {{}};\n"));
-        out.body.push_str(&format!(
-            "{indent}const __sm_{id} = pool({}, {});\n",
-            sched.effective_parallel(),
-            pipe.settings.budget_floor_tokens
-        ));
-        for t in &sched.tasks {
-            let suffix = task_section(&sched, t, false);
-            let arg = format!(
-                "{base_ref} + {suf} + up({needs})",
-                base_ref = base_for(t.task.kind.as_str()),
-                suf = js_str(&suffix),
-                needs = js_str_array(&spec.needs)
-            );
-            out.body.push_str(&format!(
-                "{indent}__tk_{id}[{tid}] = runTask({tid}, {deps}, {mutex}, __tk_{id}, __sm_{id}, {arg}, {opts}, {retries});\n",
-                tid = js_str(&t.task.id),
-                deps = js_str_array(&t.deps),
-                mutex = js_str_array(&t.mutex_after),
-                opts = agent_opts_with_skills(
-                    spec,
-                    &task_label(name, &t.task),
-                    &skills_for(t.task.kind.as_str())
-                ),
-            ));
-        }
-        let ids: Vec<String> = sched.tasks.iter().map(|t| t.task.id.clone()).collect();
-        out.body.push_str(&format!(
-            "{indent}const __tr_{id} = await settle(__tk_{id}, {});\n",
-            js_str_array(&ids)
-        ));
-        out.body.push_str(&format!(
-            "{indent}for (const __t of __tr_{id}) results[{n} + \"#\" + __t.id] = __t.result;\n",
-            n = js_str(name)
-        ));
-        out.body.push_str(&format!(
-            "{indent}logTasks({n}, __tr_{id});\n",
-            n = js_str(name)
-        ));
-        if pipe.settings.on_item_failure != ItemFailurePolicy::Continue {
-            out.body.push_str(&format!(
-                "{indent}for (const __t of __tr_{id}) {{ if (isPause(__t.result, true)) return pauseInfo({n} + \"#\" + __t.id, __t.result); }}\n",
-                n = js_str(name)
-            ));
-        }
-        let merge_suffix = merge_section(request.merge_hint, &sched);
-        let merge_arg = format!(
-            "__base_{id} + {suf} + up({needs}) + taskin(__tr_{id})",
-            suf = js_str(&merge_suffix),
-            needs = js_str_array(&spec.needs)
-        );
-        out.body.push_str(&format!(
-            "{indent}results[{n}] = await {expr};\n",
-            n = js_str(name),
-            expr = dispatch_expr_raw(
-                &merge_arg,
-                &agent_opts_with_label(spec, &js_str(&format!("{name} · merge"))),
-                retries
+            deps = js_str_array(&t.deps),
+            mutex = js_str_array(&t.mutex_after),
+            opts = agent_opts_with_skills(
+                spec,
+                &task_label(name, &t.task),
+                &task_skills(&spec.skills, request.skills_by_kind, t.task.kind.as_str())
             ),
         ));
     }
+    let ids: Vec<String> = sched.tasks.iter().map(|t| t.task.id.clone()).collect();
     out.body.push_str(&format!(
-        "{indent}withTokens(results[{n}], spent() - __b_{id});\n",
+        "{indent}const __tr_{id} = await settle(__tk_{id}, {});\n",
+        js_str_array(&ids)
+    ));
+    out.body.push_str(&format!(
+        "{indent}for (const __t of __tr_{id}) results[{n} + \"#\" + __t.id] = __t.result;\n",
         n = js_str(name)
     ));
-    out.body.push_str(&pause_check(spec, indent));
-    out.body.push_str(&post_dispatch_guards(spec, indent));
-    out.schedules.push(sched.to_state(name, &path));
-    Ok(())
+    out.body.push_str(&format!(
+        "{indent}logTasks({n}, __tr_{id});\n",
+        n = js_str(name)
+    ));
+    if ctx.pipe.settings.on_item_failure != ItemFailurePolicy::Continue {
+        out.body.push_str(&format!(
+            "{indent}for (const __t of __tr_{id}) {{ if (isPause(__t.result, true)) return pauseInfo({n} + \"#\" + __t.id, __t.result); }}\n",
+            n = js_str(name)
+        ));
+    }
+    let merge_suffix = merge_section(request.merge_hint, sched);
+    let merge_arg = format!(
+        "__base_{id} + {suf} + up({needs}) + taskin(__tr_{id})",
+        suf = js_str(&merge_suffix),
+        needs = js_str_array(&spec.needs)
+    );
+    out.body.push_str(&format!(
+        "{indent}results[{n}] = await {expr};\n",
+        n = js_str(name),
+        expr = dispatch_expr_raw(
+            &merge_arg,
+            &agent_opts_with_label(spec, &js_str(&format!("{name} · merge"))),
+            retries
+        ),
+    ));
 }
 
 /// Render a `parallel()` block for adjacent, independent stages.

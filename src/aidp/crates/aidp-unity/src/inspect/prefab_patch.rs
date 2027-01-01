@@ -1,4 +1,4 @@
-use super::prefabs::PREFAB_EXT;
+use super::prefab_nodes::PREFAB_EXT;
 use super::units::{invalid, safe_asset, CLASS_PREFAB_INSTANCE, HEADER_RE};
 use crate::UnityError;
 use regex::Regex;

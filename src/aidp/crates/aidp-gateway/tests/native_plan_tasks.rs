@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::native_runs::fake_provider::{
     Behaviour, Call, ScriptedProvider, BLOCKING_SIGNAL, PROVIDER_ID,
@@ -21,6 +21,7 @@ use aidp_gateway::models::LocalLock;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
+use aidp_testkit::wait::{holds_within, wait_until};
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use serde::Serialize;
 use serde_json::Value;
@@ -107,7 +108,6 @@ const FOUR_TASK_IDS: [&str; 4] = [TASK_ONE, TASK_TWO, TASK_THREE, TASK_FOUR];
 const FIX_IDS: [&str; 2] = [FIX_ONE, FIX_TWO];
 const HOLD: Duration = Duration::from_millis(300);
 const SETTLE: Duration = Duration::from_secs(45);
-const POLL: Duration = Duration::from_millis(5);
 const RUN_POLL: Duration = Duration::from_millis(10);
 const DEFAULT_CAP: u32 = 3;
 /// One task at a time: no isolated worktree, so a write outside a task's files fails the task.
@@ -281,8 +281,7 @@ impl Harness {
             peak: 0,
             snapshots: BTreeSet::new(),
         };
-        let deadline = Instant::now() + SETTLE;
-        loop {
+        holds_within(SETTLE, || {
             let view = self.view(run_id);
             let live: BTreeSet<String> = view
                 .stages
@@ -297,12 +296,8 @@ impl Harness {
             if !live.is_empty() {
                 observation.snapshots.insert(live);
             }
-            let settled = !matches!(view.status, RunStatus::Pending | RunStatus::Running);
-            if settled || Instant::now() > deadline {
-                break;
-            }
-            std::thread::sleep(POLL);
-        }
+            !matches!(view.status, RunStatus::Pending | RunStatus::Running)
+        });
         (observation, self.finish(run_id))
     }
 }
@@ -780,11 +775,9 @@ fn a_restart_after_a_failed_task_keeps_it_failed_and_finishes_the_stage() {
         ItemFailurePolicy::Continue,
     ));
     let run_id = harness.start(&template_path);
-    let deadline = Instant::now() + SETTLE;
-    while harness.provider.count(IMPLEMENTATION) == 0 {
-        assert!(Instant::now() < deadline, "the merge session never started");
-        std::thread::sleep(POLL);
-    }
+    wait_until("the merge session never started", SETTLE, || {
+        harness.provider.count(IMPLEMENTATION) != 0
+    });
 
     let failing = row(IMPLEMENTATION, TASK_ONE);
     let attempts = harness.provider.count(&failing);

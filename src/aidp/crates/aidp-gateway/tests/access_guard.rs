@@ -6,6 +6,7 @@
 //! the daemon sees a non-loopback peer. When the host has no such address, those
 //! tests print a notice and return.
 
+use crate::common::config;
 use aidp_gateway::crypto::hmac_sha256_hex;
 use aidp_gateway::http::{serve_on, serve_on_with_environment, HttpConfig, ServeHandle};
 use aidp_gateway::models::runtime_environment::RuntimeEnvironment;
@@ -56,12 +57,10 @@ fn boot(ip: IpAddr, tag: &str, vault_root: PathBuf, hook: &str, ui: &str) -> Opt
     let port = listener.local_addr().ok()?.port();
     let state_dir = state_dir(tag);
     let config = HttpConfig {
-        state_dir,
-        vault_root,
         hook_token: hook.to_string(),
         ui_token: ui.to_string(),
-        read_only: false,
         allowed_origins: vec![ALLOWED.to_string()],
+        ..config::config(state_dir, vault_root)
     };
     let handle = serve_on(listener, config).expect("serve_on failed");
     let host = format!("{ip}:{port}");
@@ -279,7 +278,7 @@ fn hook_query_token_is_ignored() {
         ureq::post(&d.url("/hooks/demo")).set("Authorization", "Bearer h00k"),
         body,
     );
-    assert_ne!(ok.status(), 401);
+    assert_eq!(ok.status(), 200);
     d.handle.stop();
 }
 
@@ -299,7 +298,7 @@ fn hook_signature_is_checked() {
         ureq::post(&d.url("/hooks/demo")).set("X-Hub-Signature-256", &sig),
         body,
     );
-    assert_ne!(good.status(), 401);
+    assert_eq!(good.status(), 200);
     d.handle.stop();
 }
 
@@ -434,12 +433,9 @@ fn boot_remote_with_ui(tag: &str, ui: &str) -> Option<(Daemon, IpAddr)> {
     let listener = TcpListener::bind((ip, 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
     let config = HttpConfig {
-        state_dir: state_dir(tag),
-        vault_root,
         hook_token: String::new(),
         ui_token: ui.to_string(),
-        read_only: false,
-        allowed_origins: vec![],
+        ..config::config(state_dir(tag), vault_root)
     };
     let environment = RuntimeEnvironment {
         ui_dir: Some(ui_dir),
@@ -501,12 +497,10 @@ fn provider_quotas_refresh_enforces_cors_and_returns_report() {
     let port = listener.local_addr().expect("addr").port();
     let tauri_origin = "http://tauri.localhost";
     let config = HttpConfig {
-        state_dir: state_dir("ag-quotas-refresh"),
-        vault_root: PathBuf::new(),
         hook_token: String::new(),
         ui_token: String::new(),
-        read_only: false,
         allowed_origins: vec![tauri_origin.to_string()],
+        ..config::config(state_dir("ag-quotas-refresh"), PathBuf::new())
     };
     let handle = serve_on(listener, config).expect("serve_on");
     let url = format!("http://127.0.0.1:{port}/api/usage/provider-quotas/refresh");

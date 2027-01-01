@@ -22,9 +22,9 @@ fn start_with(spec: &str) -> Option<i32> {
 #[test]
 fn valid_specs_pass_parsing() {
     for spec in VALID_SPECS {
-        assert_ne!(
+        assert_eq!(
             start_with(spec),
-            Some(ExitStatus::Usage.code() as i32),
+            Some(ExitStatus::Internal.code() as i32),
             "{spec}"
         );
     }

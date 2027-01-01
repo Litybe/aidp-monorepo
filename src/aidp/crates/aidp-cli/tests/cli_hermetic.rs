@@ -36,7 +36,7 @@ fn walk_dir(root: &Path) -> std::io::Result<Vec<String>> {
     Ok(files)
 }
 
-/// Test that running all 23 commands of the net (root + subcommands) writes nothing
+/// Test that running all commands of the net (root + subcommands) writes nothing
 /// into the fake home or vault directories.
 ///
 /// Rationale: `aidp vault init` writes `~/.aidp/config.json` unless `--no-config`,
@@ -53,9 +53,9 @@ fn no_write_into_fake_home() {
     assert!(output.status.success(), "root --help failed: {output:?}");
 
     // Run each subcommand with --help
-    for subcommand in common::SUBCOMMANDS {
+    for subcommand in aidp_cli::subcommand_names() {
         let mut cmd = common::aidp(&ws);
-        cmd.arg(subcommand).arg("--help");
+        cmd.arg(&subcommand).arg("--help");
         let output = cmd
             .output()
             .unwrap_or_else(|e| panic!("{subcommand} --help should run: {e}"));
@@ -135,7 +135,7 @@ fn home_dir_prefers_userprofile_over_home() {
 fn poisoned_parent_env_changes_nothing() {
     let ws = common::workspace();
 
-    // Collect output from all 23 commands with a clean parent environment
+    // Collect output from all commands with a clean parent environment
     let clean_outputs = {
         let mut outputs = BTreeMap::new();
 
@@ -151,9 +151,9 @@ fn poisoned_parent_env_changes_nothing() {
         outputs.insert("root".to_string(), common::normalize_output(&stdout, &ws));
 
         // Each subcommand --help
-        for subcommand in common::SUBCOMMANDS {
+        for subcommand in aidp_cli::subcommand_names() {
             let mut cmd = common::aidp(&ws);
-            cmd.arg(subcommand).arg("--help");
+            cmd.arg(&subcommand).arg("--help");
             let output = cmd
                 .output()
                 .unwrap_or_else(|e| panic!("{} --help should run: {}", subcommand, e));
@@ -193,7 +193,7 @@ fn poisoned_parent_env_changes_nothing() {
         ("AIDP_HOOK_TOKEN", Some("poison")),
     ]);
 
-    // Collect output from all 23 commands with poisoned parent environment
+    // Collect output from all commands with poisoned parent environment
     let poisoned_outputs = {
         let mut outputs = BTreeMap::new();
 
@@ -209,9 +209,9 @@ fn poisoned_parent_env_changes_nothing() {
         outputs.insert("root".to_string(), common::normalize_output(&stdout, &ws));
 
         // Each subcommand --help
-        for subcommand in common::SUBCOMMANDS {
+        for subcommand in aidp_cli::subcommand_names() {
             let mut cmd = common::aidp(&ws);
-            cmd.arg(subcommand).arg("--help");
+            cmd.arg(&subcommand).arg("--help");
             let output = cmd
                 .output()
                 .unwrap_or_else(|e| panic!("{} --help should run: {}", subcommand, e));

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aidp_agents::ProvidersConfig;
 use aidp_gateway::bus::Bus;
@@ -15,6 +15,7 @@ use aidp_gateway::sessions::{
     Launch, RateLimitInfo, RateLimitWindow, SessionManager, SessionRecord, StartRequest,
 };
 use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::wait::{holds_within, wait_for};
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use serde_json::Value;
 
@@ -133,31 +134,24 @@ fn run_to_end(manager: &Arc<SessionManager>, project_id: &str, provider: &str) -
     let Launch::Started(record) = manager.start(request(project_id, provider)).unwrap() else {
         panic!("session must start");
     };
-    let deadline = Instant::now() + WAIT;
-    loop {
+    wait_for("the end", WAIT, || {
         let session = manager.get(&record.id).expect("session is stored");
-        if session.status != SessionStatus::Running && session.ended_at.is_some() {
-            return session;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for the end");
-        std::thread::sleep(POLL);
-    }
+        (session.status != SessionStatus::Running && session.ended_at.is_some()).then_some(session)
+    })
 }
 
 fn wait_for_lines(state_directory: &Path, count: usize) -> Vec<Value> {
-    let deadline = Instant::now() + WAIT;
-    loop {
+    let mut lines: Vec<Value> = Vec::new();
+    let complete = holds_within(WAIT, || {
         let text = std::fs::read_to_string(decisions_file(state_directory)).unwrap_or_default();
-        let lines: Vec<Value> = text
+        lines = text
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        if lines.len() >= count {
-            return lines;
-        }
-        assert!(Instant::now() < deadline, "decision log has {lines:?}");
-        std::thread::sleep(POLL);
-    }
+        lines.len() >= count
+    });
+    assert!(complete, "decision log has {lines:?}");
+    lines
 }
 
 fn programs(runner: &ScriptedRunner) -> Vec<String> {

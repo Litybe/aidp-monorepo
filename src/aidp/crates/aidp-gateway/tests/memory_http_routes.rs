@@ -1,5 +1,7 @@
 //! `/api/memory` and `/api/rag` over HTTP, on a temporary store and a mini project.
 
+use crate::common::config;
+use crate::common::daemon::reply;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_memory::{import_graphify, MemoryStore};
 use aidp_testkit::{EnvGuard, TempWorkspace};
@@ -18,14 +20,6 @@ const GRAPH_FIXTURE: &str = r#"{"nodes":[
 
 fn url(port: u16, path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
-}
-
-fn reply(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
-    match result {
-        Ok(resp) => (resp.status(), resp.into_json().unwrap_or(Value::Null)),
-        Err(ureq::Error::Status(code, resp)) => (code, resp.into_json().unwrap_or(Value::Null)),
-        Err(error) => panic!("request failed: {error}"),
-    }
 }
 
 fn get(port: u16, path: &str) -> (u16, Value) {
@@ -53,12 +47,8 @@ fn boot(vault: &Path, projects: Vec<Value>, read_only: bool) -> Booted {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: state.path().to_path_buf(),
-        vault_root: vault.to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
         read_only,
-        allowed_origins: vec![],
+        ..config::config(state.path().to_path_buf(), vault.to_path_buf())
     };
     Booted {
         handle: serve_on(listener, config).unwrap(),

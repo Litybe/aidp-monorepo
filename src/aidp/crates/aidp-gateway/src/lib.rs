@@ -28,7 +28,14 @@ pub use aidp_gateway_sessions::{
     workflow_progress, workspace_resolver, worktrees,
 };
 
+#[cfg(test)]
+extern crate self as aidp_gateway;
+#[cfg(test)]
+#[path = "../tests/common/config.rs"]
+mod test_config;
+
 pub mod agent_tools;
+pub mod app_state;
 pub mod art_assets;
 pub mod attention;
 pub mod automation_command;
@@ -88,6 +95,7 @@ pub mod provider_settings;
 pub mod provider_settings_input;
 pub mod purge_loop;
 pub mod remote_sessions;
+mod request_project;
 pub mod route_caches;
 pub mod run_files;
 pub mod session_elements;
@@ -113,6 +121,7 @@ pub mod ticket_force;
 pub mod ticket_links;
 pub mod ticket_sync;
 pub mod ticket_text_feed;
+mod ticket_worktrees;
 pub mod unified_sessions;
 pub mod unity_captures;
 pub mod unity_inspect;
@@ -120,6 +129,7 @@ pub mod unity_routes;
 pub mod unity_status;
 pub mod unreadable_documents;
 pub mod update;
+mod update_routes;
 pub mod update_source;
 
 #[cfg(test)]

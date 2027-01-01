@@ -5,7 +5,6 @@ use crate::common;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
-use serde_json::Value;
 use std::fs;
 use std::process::Output;
 
@@ -49,17 +48,8 @@ impl FakeGh {
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
-        aidp(ws)
-            .runner(self.mock.runner())
-            .arg(GH)
-            .args(args)
-            .output()
-            .expect("run aidp gh")
+        run_gh(&self.mock, ws, args)
     }
-}
-
-fn stdout_json(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
 }
 
 /// The help of `gh` lists every PR page verb.
@@ -96,7 +86,7 @@ fn pr_files_prints_one_page_of_files() {
         ],
     );
     assert_eq!(output.status.code(), Some(0));
-    let page = stdout_json(&output);
+    let page = output.json();
     assert_eq!(page["page"], 2);
     assert_eq!(page["perPage"], 10);
     assert!(page["files"]

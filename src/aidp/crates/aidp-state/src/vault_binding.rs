@@ -1,20 +1,12 @@
 //! Process-wide binding of a vault root to the state database its code must use.
 
-use crate::db::StateDb;
+use crate::db::{bindings, StateDb};
 use crate::paths::{db_path, default_state_dir};
 use aidp_util::paths::plain_path;
 use aidp_util::sync::lock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-
-type Bindings = Vec<(PathBuf, Arc<StateDb>)>;
-
-static BINDINGS: OnceLock<Mutex<Bindings>> = OnceLock::new();
-
-fn bindings() -> std::sync::MutexGuard<'static, Bindings> {
-    lock(BINDINGS.get_or_init(|| Mutex::new(Vec::new())))
-}
 
 static CANONICAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
 
@@ -65,14 +57,6 @@ pub fn bind_vault(vault_root: &Path, database: Arc<StateDb>) {
     let mut bound = bindings();
     bound.retain(|(existing, _)| *existing != root);
     bound.push((root, database));
-}
-
-/// The databases currently bound to a vault.
-pub fn bound_databases() -> Vec<Arc<StateDb>> {
-    bindings()
-        .iter()
-        .map(|(_, database)| database.clone())
-        .collect()
 }
 
 /// Removes the binding of `vault_root`, if any.

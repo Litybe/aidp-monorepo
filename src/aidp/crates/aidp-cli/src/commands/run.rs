@@ -1,11 +1,11 @@
 use super::progress::{render_run_progress, render_run_view};
 use super::run_loader::load_run;
 use super::workflow::{clear_run_in_flight, emit_to_disk, in_flight_run_id, tally_task_statuses};
-use super::CommandOutput;
 use crate::args::common::DaemonUrl;
-use crate::args::RunOp;
+use crate::args::run::RunOp;
 use crate::args_io::{apply_key_value_inputs, parse_inputs_json, read_arg_or_stdin};
 use crate::ctx::Ctx;
+use crate::models::command_output::CommandOutput;
 use crate::models::envelopes::RecordResumeEnvelope;
 use crate::models::exec_request::ExecRequest;
 use crate::models::exec_summary::ExecSummary;

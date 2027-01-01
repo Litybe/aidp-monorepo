@@ -19,12 +19,10 @@ use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
     ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
-    PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout, QuotaReport,
-    QuotaSubscription, VoiceSetupReport, VoiceSupport,
+    PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout, QuotaReport, QuotaSubscription,
+    VoiceSetupReport, VoiceSupport,
 };
-use aidp_core::process_runner::{
-    for_each_line, wait_for_child, ProcessRunner, ProcessSpec, SpawnedChild,
-};
+use aidp_core::process_runner::{for_each_line, wait_for_child, ProcessRunner, ProcessSpec};
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use aidp_provider_stdio::streams::closed_input;
 use aidp_provider_stdio::ExitSignal;
@@ -34,6 +32,7 @@ use serde_json::Value;
 use crate::claude_paths;
 use crate::claude_stdin_lines;
 use crate::claude_stream::ClaudeStreamNormalizer;
+use crate::models::child_cell::ChildCell;
 use crate::models::claude_control::ClaudeControl;
 use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
@@ -47,13 +46,15 @@ use crate::models::constants::claude_workspace::{
 use crate::models::enums::{
     ContentBlockType, ControlSubtype, PermissionBehavior, StreamMessageType, TextBlockType,
 };
+use crate::models::permission_cell::PermissionCell;
+use crate::models::question_cell::QuestionCell;
+use crate::models::stdin_cell::StdinCell;
 use crate::models::stream_tool_input::StreamToolInput;
 use crate::models::tool_rules::ToolRules;
 pub use crate::models::ClaudeCodeProvider;
 use crate::models::{
-    ClaudeQuestionState, ContentBlock, ImageBlock, ImageSource, InterruptRequestBody,
-    InterruptRequestLine, PermissionDecision, QuestionAnswersInput, ReplyContent, TextBlock,
-    ToolResultBlock,
+    ContentBlock, ImageBlock, ImageSource, InterruptRequestBody, InterruptRequestLine,
+    PermissionDecision, QuestionAnswersInput, ReplyContent, TextBlock, ToolResultBlock,
 };
 
 /// Provider id of the Claude Code CLI.
@@ -129,11 +130,6 @@ fn alias_summaries(
         .collect()
 }
 const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
-
-pub type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
-pub type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
-pub type PermissionCell = Arc<Mutex<BTreeMap<String, Value>>>;
-pub type QuestionCell = Arc<Mutex<Vec<ClaudeQuestionState>>>;
 
 pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
     if let Some(branch) = spec
@@ -239,11 +235,6 @@ fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
         ]);
     }
     Ok(args)
-}
-
-/// The neutral spelling of a mode Claude Code reported, or the raw text when it is unknown.
-pub(crate) fn neutral_mode_name(reported: String) -> String {
-    PermissionMode::parse(&reported).map_or(reported, |mode| mode.as_wire_str().to_string())
 }
 
 /// The argv tail after [`BASE_CLAUDE_ARGS`]: mode, model, effort, budget, resume, the autonomous

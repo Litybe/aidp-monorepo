@@ -2,13 +2,18 @@
 //! `run_stages` tables with SQL. Nothing is cached in memory and no run file is read.
 
 use crate::models::constants::pixellab::MAX_RUNS_PER_TICKET;
+use crate::models::pixellab_balance_report::PixellabBalanceReport;
 use crate::pixellab_usage::{
     newest_of, ticket_usage_of, BalanceSnapshot, RunPixellabUsage, TicketPixellabUsage,
 };
 use crate::ticket_cost::{StageRow, TokenTotals};
+use crate::ticket_route::route_of_parts;
 use crate::vault_database::database_of_vault;
 use aidp_state::StateDb;
+use aidp_tickets::store::TicketStore;
+use aidp_tickets::ticket_route::route_of_ticket;
 use rusqlite::{params, OptionalExtension};
+use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -67,9 +72,7 @@ impl RunCosts {
             })?;
             for row in rows {
                 let (route_input, pipeline) = row?;
-                if let Some(route) =
-                    crate::cost_routes::route_of_parts(route_input.as_deref(), &pipeline)
-                {
+                if let Some(route) = route_of_parts(route_input.as_deref(), &pipeline) {
                     return Ok(Some(route));
                 }
             }
@@ -88,7 +91,7 @@ impl RunCosts {
                 )
                 .optional()?;
             Ok(found.and_then(|(route_input, pipeline)| {
-                crate::cost_routes::route_of_parts(route_input.as_deref(), &pipeline)
+                route_of_parts(route_input.as_deref(), &pipeline)
             }))
         })
     }
@@ -148,6 +151,56 @@ impl RunCosts {
                 .filter_map(|text| serde_json::from_str::<BalanceSnapshot>(text).ok()),
         )
     }
+}
+
+/// The route name of a ticket: its note when the vault has one, else the route of its latest
+/// run in the index, else `fallback` (its sessions' template).
+pub(crate) fn route_of_key_in(
+    index: &RunCosts,
+    store: Option<&TicketStore>,
+    key: &str,
+    fallback: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let from_note = store
+        .and_then(|store| {
+            let (ticket, _, _) = store.get(key).ok()?;
+            route_of_ticket(&ticket, &store.config().github.label_prefix)
+        })
+        .map(|route| route.as_str().to_string());
+    from_note.or_else(|| index.route_of(key)).or_else(fallback)
+}
+
+/// `GET /api/pixellab/balance`: the last known balance, its date and the configured reserve.
+/// `balance` is `null` until an art stage has recorded one; the daemon never asks Pixellab itself.
+pub fn balance_report(vault: Option<&Path>) -> Value {
+    let reserve = vault.map_or(0.0, |vault| {
+        aidp_tickets::config::load(vault)
+            .budget
+            .pixellab
+            .min_reserve
+    });
+    let snapshot = RunCosts::open(vault).latest_balance();
+    let below_reserve = snapshot
+        .as_ref()
+        .and_then(|found| found.amount)
+        .is_some_and(|amount| reserve > 0.0 && amount < reserve);
+    let (balance, raw, recorded_at, run_id) = match snapshot {
+        Some(found) => (
+            found.amount,
+            Some(found.raw),
+            Some(found.recorded_at),
+            Some(found.run_id),
+        ),
+        None => (None, None, None, None),
+    };
+    serde_json::json!(PixellabBalanceReport {
+        balance,
+        below_reserve,
+        min_reserve: reserve,
+        raw,
+        recorded_at,
+        run_id,
+    })
 }
 
 #[cfg(test)]

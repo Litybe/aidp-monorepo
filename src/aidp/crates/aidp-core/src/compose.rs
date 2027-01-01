@@ -136,27 +136,7 @@ fn expand_inner(
     depth: usize,
     mcp: &mut Vec<String>,
 ) -> anyhow::Result<(Vec<Stage>, HashSet<String>, AliasMap)> {
-    // Reject composites AND nested loops inside loop bodies (unsupported in v1).
-    // A nested loop would be silently flattened by the emitter into one-shot
-    // calls that never iterate, so fail loud at compose time instead.
-    for s in &pipe.stages {
-        if s.is_loop() {
-            for b in &s.body {
-                if b.is_composite() {
-                    anyhow::bail!(ComposeError::Invalid(format!(
-                        "pipeline '{}': `type: pipeline` inside a loop body is not supported (stage '{}')",
-                        pipe.id, b.name
-                    )));
-                }
-                if b.is_loop() {
-                    anyhow::bail!(ComposeError::Invalid(format!(
-                        "pipeline '{}': a `type: loop` nested inside a loop body is not supported (stage '{}') — it would never iterate",
-                        pipe.id, b.name
-                    )));
-                }
-            }
-        }
-    }
+    reject_nested_in_loops(pipe)?;
 
     let mut out: Vec<Stage> = Vec::new();
     // `pipe`'s own entry points, in the namespace of `out` — see the doc
@@ -177,69 +157,11 @@ fn expand_inner(
         }
 
         // --- composite stage ---
-        if s.agent.is_some() {
-            anyhow::bail!(ComposeError::Invalid(format!(
-                "composite stage '{}' must not set 'agent'",
-                s.name
-            )));
-        }
-        if !s.skills.is_empty() {
-            anyhow::bail!(ComposeError::Invalid(format!(
-                "composite stage '{}' must not set 'skills'",
-                s.name
-            )));
-        }
-        if !s.body.is_empty() {
-            anyhow::bail!(ComposeError::Invalid(format!(
-                "composite stage '{}' must not set 'body'",
-                s.name
-            )));
-        }
-        if depth + 1 > MAX_DEPTH {
-            let mut chain = visited.clone();
-            chain.push(format!("(uses {})", s.uses.clone().unwrap_or_default()));
-            anyhow::bail!(ComposeError::Invalid(format!(
-                "composition exceeds max depth {MAX_DEPTH}: {}",
-                chain.join(" -> ")
-            )));
-        }
+        check_composite_shape(s, visited, depth)?;
+        let (child_path, child) = load_child(s, roots)?;
+        check_cycle(visited, &child)?;
 
-        let reference = s.uses.as_deref().ok_or_else(|| {
-            anyhow::anyhow!(ComposeError::Invalid(format!(
-                "composite stage '{}' missing 'uses'",
-                s.name
-            )))
-        })?;
-        let child_path = resolve_ref(reference, roots).map_err(|e| {
-            anyhow::anyhow!(ComposeError::Invalid(format!(
-                "composite stage '{}': {e}",
-                s.name
-            )))
-        })?;
-        let child = pipeline::load(&child_path).map_err(|source| ComposeError::Child {
-            label: format!(
-                "composite stage '{}': uses '{reference}' -> {}",
-                s.name,
-                child_path.display()
-            ),
-            source,
-        })?;
-
-        if visited.contains(&child.id) {
-            let mut chain = visited.clone();
-            chain.push(child.id.clone());
-            anyhow::bail!(ComposeError::Invalid(format!(
-                "composition cycle detected: {}",
-                chain.join(" -> ")
-            )));
-        }
-
-        // Child search roots: the child file's own directory first, then inherited.
-        let mut child_roots: Vec<PathBuf> = Vec::new();
-        if let Some(p) = child_path.parent() {
-            child_roots.push(p.to_path_buf());
-        }
-        child_roots.extend(roots.iter().map(|p| p.to_path_buf()));
+        let child_roots = child_search_roots(&child_path, roots);
         let child_root_refs: Vec<&Path> = child_roots.iter().map(|p| p.as_path()).collect();
 
         visited.push(child.id.clone());
@@ -254,101 +176,10 @@ fn expand_inner(
 
         // Validate required child inputs are satisfied by the composite mapping.
         let input_map = build_input_map(s);
-        for (k, spec) in &child.inputs {
-            if spec.required && !input_map.contains_key(k) && spec.default.is_none() {
-                anyhow::bail!(ComposeError::Invalid(format!(
-                    "composite stage '{}' (uses '{}'): required input '{}' not provided via with:/inputs:",
-                    s.name, child.id, k
-                )));
-            }
-        }
-        // Reject inputs the child does NOT declare — these are silently dropped
-        // today (the root cause of the dev-composed `axes` drift), so fail loud.
-        for k in input_map.keys() {
-            if !child.inputs.contains_key(k) {
-                anyhow::bail!(ComposeError::Invalid(format!(
-                    "composite stage '{}' (uses '{}'): input '{}' is not declared by the referenced pipeline",
-                    s.name, child.id, k
-                )));
-            }
-        }
+        check_child_inputs(s, &child, &input_map)?;
 
-        // The set of stage names defined inside the child (top-level + bodies),
-        // used to decide which `stages.X` refs to namespace.
-        let child_names: HashSet<String> = child_flat
-            .iter()
-            .flat_map(|st| {
-                let mut v = vec![st.name.clone()];
-                v.extend(st.body.iter().map(|b| b.name.clone()));
-                v
-            })
-            .collect();
-
-        let ns = s.name.clone();
-        let child_inputs = child.inputs.clone();
-        // Carry the child's own settings so a reused sub-pipeline's
-        // `{{ settings.X }}` (e.g. a loop's max_correction_iterations) binds to
-        // the child's value, not the parent's (WI-P0-4).
-        let child_settings = child.settings.clone();
-        let rewriter: Box<Rewriter> = Box::new(|expr: &str| {
-            child_expr_rewrite(
-                expr,
-                &ns,
-                &child_names,
-                &input_map,
-                &child_inputs,
-                &child_settings,
-            )
-        });
-
-        // Namespace + rewrite every child stage.
-        let mut inlined: Vec<Stage> = child_flat
-            .iter()
-            .map(|cs| rewrite_child_stage(cs, &s.name, s.model, rewriter.as_ref()))
-            .collect();
-        for st in &mut inlined {
-            if st.is_loop() && st.max_iterations.is_none() {
-                st.max_iterations = Some(serde_yaml::Value::from(
-                    child.settings.max_correction_iterations,
-                ));
-            }
-            bind_skills_by(st, &input_map, &child.inputs);
-        }
-
-        // Entry stages (the child's own real entry points, resolved through
-        // any further nesting via `child_entries` — NOT `child.stages`
-        // filtered by empty `needs`, which only holds if the child's entry is
-        // not itself composite) inherit the composite stage's needs / gate /
-        // when.
-        let entry_set: HashSet<String> = child_entries
-            .iter()
-            .map(|e| format!("{}{SEP}{}", s.name, e))
-            .collect();
-        let gate_truthy = s.declares_gate();
-        for st in &mut inlined {
-            // LOC-51: the composite's `when:` reaches EVERY inlined stage, not
-            // just the entries — a skipped `needs` does not skip its successor,
-            // so a non-entry stage (e.g. `review__review`) would otherwise run.
-            // Loop bodies follow their container.
-            if let Some(w) = &s.when {
-                st.composite_when.push(w.clone());
-            }
-            if entry_set.contains(&st.name) {
-                st.needs = s.needs.clone();
-                // Unconditional overwrite (not `if st.composite_entry.is_none()`):
-                // a doubly-composite entry was already stamped by the recursive
-                // call that produced `child_flat`, and this outer level's stamp
-                // must win — one Workflow-pass boundary per top-level `uses:`,
-                // not per nesting level.
-                st.composite_entry = Some(s.name.clone());
-                if gate_truthy && st.gate.is_none() {
-                    st.gate = s.gate.clone();
-                }
-                if st.when.is_none() {
-                    st.when = s.when.clone();
-                }
-            }
-        }
+        let mut inlined = rewrite_child_stages(s, &child, &child_flat, &input_map);
+        let entry_set = inherit_composite_fields(s, &child_entries, &mut inlined);
         // If `s` itself has no `needs` declared in `pipe`, it is one of
         // `pipe`'s own entry points — and since `s` is composite, its
         // position in `out` is really held by `entry_set` (already
@@ -372,27 +203,255 @@ fn expand_inner(
         out.extend(inlined);
     }
 
-    // --- self-heal pass for this level ---
+    remap_composite_refs(&mut out, &composite_terminals, &alias_map);
+
+    Ok((out, entries, alias_map))
+}
+
+/// Refuses a composite or a loop inside a loop body.
+fn reject_nested_in_loops(pipe: &Pipeline) -> Result<(), ComposeError> {
+    // Reject composites AND nested loops inside loop bodies (unsupported in v1).
+    // A nested loop would be silently flattened by the emitter into one-shot
+    // calls that never iterate, so fail loud at compose time instead.
+    for s in &pipe.stages {
+        if s.is_loop() {
+            for b in &s.body {
+                if b.is_composite() {
+                    return Err(ComposeError::Invalid(format!(
+                        "pipeline '{}': `type: pipeline` inside a loop body is not supported (stage '{}')",
+                        pipe.id, b.name
+                    )));
+                }
+                if b.is_loop() {
+                    return Err(ComposeError::Invalid(format!(
+                        "pipeline '{}': a `type: loop` nested inside a loop body is not supported (stage '{}') — it would never iterate",
+                        pipe.id, b.name
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the fields a composite stage cannot carry, and nesting past `MAX_DEPTH`.
+fn check_composite_shape(s: &Stage, visited: &[String], depth: usize) -> Result<(), ComposeError> {
+    if s.agent.is_some() {
+        return Err(ComposeError::Invalid(format!(
+            "composite stage '{}' must not set 'agent'",
+            s.name
+        )));
+    }
+    if !s.skills.is_empty() {
+        return Err(ComposeError::Invalid(format!(
+            "composite stage '{}' must not set 'skills'",
+            s.name
+        )));
+    }
+    if !s.body.is_empty() {
+        return Err(ComposeError::Invalid(format!(
+            "composite stage '{}' must not set 'body'",
+            s.name
+        )));
+    }
+    if depth + 1 > MAX_DEPTH {
+        let mut chain = visited.to_vec();
+        chain.push(format!("(uses {})", s.uses.clone().unwrap_or_default()));
+        return Err(ComposeError::Invalid(format!(
+            "composition exceeds max depth {MAX_DEPTH}: {}",
+            chain.join(" -> ")
+        )));
+    }
+    Ok(())
+}
+
+/// Loads the pipeline the composite stage `uses:`, with the path it was found at.
+fn load_child(s: &Stage, roots: &[&Path]) -> Result<(PathBuf, Pipeline), ComposeError> {
+    let reference = s.uses.as_deref().ok_or_else(|| {
+        ComposeError::Invalid(format!("composite stage '{}' missing 'uses'", s.name))
+    })?;
+    let child_path = resolve_ref(reference, roots)
+        .map_err(|e| ComposeError::Invalid(format!("composite stage '{}': {e}", s.name)))?;
+    let child = pipeline::load(&child_path).map_err(|source| ComposeError::Child {
+        label: format!(
+            "composite stage '{}': uses '{reference}' -> {}",
+            s.name,
+            child_path.display()
+        ),
+        source,
+    })?;
+    Ok((child_path, child))
+}
+
+/// Refuses a child already on the composition chain.
+fn check_cycle(visited: &[String], child: &Pipeline) -> Result<(), ComposeError> {
+    if visited.contains(&child.id) {
+        let mut chain = visited.to_vec();
+        chain.push(child.id.clone());
+        return Err(ComposeError::Invalid(format!(
+            "composition cycle detected: {}",
+            chain.join(" -> ")
+        )));
+    }
+    Ok(())
+}
+
+/// Where the child resolves its own `uses:`.
+fn child_search_roots(child_path: &Path, roots: &[&Path]) -> Vec<PathBuf> {
+    // Child search roots: the child file's own directory first, then inherited.
+    let mut child_roots: Vec<PathBuf> = Vec::new();
+    if let Some(p) = child_path.parent() {
+        child_roots.push(p.to_path_buf());
+    }
+    child_roots.extend(roots.iter().map(|p| p.to_path_buf()));
+    child_roots
+}
+
+/// Refuses a missing required input and an input the child does not declare.
+fn check_child_inputs(
+    s: &Stage,
+    child: &Pipeline,
+    input_map: &BTreeMap<String, String>,
+) -> Result<(), ComposeError> {
+    for (k, spec) in &child.inputs {
+        if spec.required && !input_map.contains_key(k) && spec.default.is_none() {
+            return Err(ComposeError::Invalid(format!(
+                "composite stage '{}' (uses '{}'): required input '{}' not provided via with:/inputs:",
+                s.name, child.id, k
+            )));
+        }
+    }
+    // Reject inputs the child does NOT declare — these are silently dropped
+    // today (the root cause of the dev-composed `axes` drift), so fail loud.
+    for k in input_map.keys() {
+        if !child.inputs.contains_key(k) {
+            return Err(ComposeError::Invalid(format!(
+                "composite stage '{}' (uses '{}'): input '{}' is not declared by the referenced pipeline",
+                s.name, child.id, k
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The child's stages namespaced under the composite stage, their references and inputs bound.
+fn rewrite_child_stages(
+    s: &Stage,
+    child: &Pipeline,
+    child_flat: &[Stage],
+    input_map: &BTreeMap<String, String>,
+) -> Vec<Stage> {
+    // The set of stage names defined inside the child (top-level + bodies),
+    // used to decide which `stages.X` refs to namespace.
+    let child_names: HashSet<String> = child_flat
+        .iter()
+        .flat_map(|st| {
+            let mut v = vec![st.name.clone()];
+            v.extend(st.body.iter().map(|b| b.name.clone()));
+            v
+        })
+        .collect();
+
+    let ns = s.name.clone();
+    let child_inputs = child.inputs.clone();
+    // Carry the child's own settings so a reused sub-pipeline's
+    // `{{ settings.X }}` (e.g. a loop's max_correction_iterations) binds to
+    // the child's value, not the parent's (WI-P0-4).
+    let child_settings = child.settings.clone();
+    let rewriter: Box<Rewriter> = Box::new(|expr: &str| {
+        child_expr_rewrite(
+            expr,
+            &ns,
+            &child_names,
+            input_map,
+            &child_inputs,
+            &child_settings,
+        )
+    });
+
+    // Namespace + rewrite every child stage.
+    let mut inlined: Vec<Stage> = child_flat
+        .iter()
+        .map(|cs| rewrite_child_stage(cs, &s.name, s.model, rewriter.as_ref()))
+        .collect();
+    for st in &mut inlined {
+        if st.is_loop() && st.max_iterations.is_none() {
+            st.max_iterations = Some(serde_yaml::Value::from(
+                child.settings.max_correction_iterations,
+            ));
+        }
+        bind_skills_by(st, input_map, &child.inputs);
+    }
+    inlined
+}
+
+/// Carries the composite stage's `needs`, gate and `when` onto the inlined stages; returns the entry names.
+fn inherit_composite_fields(
+    s: &Stage,
+    child_entries: &HashSet<String>,
+    inlined: &mut [Stage],
+) -> HashSet<String> {
+    // Entry stages (the child's own real entry points, resolved through
+    // any further nesting via `child_entries` — NOT `child.stages`
+    // filtered by empty `needs`, which only holds if the child's entry is
+    // not itself composite) inherit the composite stage's needs / gate /
+    // when.
+    let entry_set: HashSet<String> = child_entries
+        .iter()
+        .map(|e| format!("{}{SEP}{}", s.name, e))
+        .collect();
+    let gate_truthy = s.declares_gate();
+    for st in inlined {
+        // LOC-51: the composite's `when:` reaches EVERY inlined stage, not
+        // just the entries — a skipped `needs` does not skip its successor,
+        // so a non-entry stage (e.g. `review__review`) would otherwise run.
+        // Loop bodies follow their container.
+        if let Some(w) = &s.when {
+            st.composite_when.push(w.clone());
+        }
+        if entry_set.contains(&st.name) {
+            st.needs = s.needs.clone();
+            // Unconditional overwrite (not `if st.composite_entry.is_none()`):
+            // a doubly-composite entry was already stamped by the recursive
+            // call that produced `child_flat`, and this outer level's stamp
+            // must win — one Workflow-pass boundary per top-level `uses:`,
+            // not per nesting level.
+            st.composite_entry = Some(s.name.clone());
+            if gate_truthy && st.gate.is_none() {
+                st.gate = s.gate.clone();
+            }
+            if st.when.is_none() {
+                st.when = s.when.clone();
+            }
+        }
+    }
+    entry_set
+}
+
+/// Self-heal pass of one level: points references to composites at their inlined stages.
+fn remap_composite_refs(
+    out: &mut [Stage],
+    composite_terminals: &BTreeMap<String, Vec<String>>,
+    alias_map: &AliasMap,
+) {
     if !composite_terminals.is_empty() {
-        for st in &mut out {
-            remap_stage_refs(st, &composite_terminals);
+        for st in out.iter_mut() {
+            remap_stage_refs(st, composite_terminals);
             for b in &mut st.body {
-                remap_stage_refs(b, &composite_terminals);
+                remap_stage_refs(b, composite_terminals);
             }
         }
     }
     if !alias_map.is_empty() {
         let alias_rewriter: Box<Rewriter> =
-            Box::new(|expr: &str| alias_expr_rewrite(expr, &alias_map));
-        for st in &mut out {
+            Box::new(|expr: &str| alias_expr_rewrite(expr, alias_map));
+        for st in out.iter_mut() {
             apply_templates(st, alias_rewriter.as_ref());
             for b in &mut st.body {
                 apply_templates(b, alias_rewriter.as_ref());
             }
         }
     }
-
-    Ok((out, entries, alias_map))
 }
 
 /// Build the composite stage's input mapping: `inputs` first, then `with`

@@ -5,13 +5,17 @@ mod automations;
 mod dispatcher;
 mod projects;
 mod prs;
+mod session_control;
+mod session_files;
 mod sessions;
 mod sse_sink;
 mod system;
+mod terminals;
 mod tickets;
 mod usage;
 mod worktrees;
 
+use crate::app_state::{shutdown_peer_allowed, App};
 use crate::automations::AutomationEngine;
 use crate::bus::Bus;
 use crate::crypto::{ct_eq, hmac_sha256_hex};
@@ -24,11 +28,16 @@ use crate::models::constants::routes::QUERY_REFRESH;
 use crate::models::constants::routes::QUERY_REPO;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
+use crate::models::engine_seeds::EngineSeeds;
+use crate::models::engines::Engines;
 use crate::models::enums::body_error::BodyError;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, OriginKind, SessionStatus};
+use crate::models::gate_context::GateContext;
+use crate::models::origin_check::OriginCheck;
 use crate::models::pr_detail_context::PrDetailContext;
-use crate::models::worktree_ensure_response::WorktreeEnsureResponse;
+use crate::models::pr_stores::PrStores;
+use crate::models::request_head::RequestHead;
 use crate::models::{AdoptRequest, ApiError};
 use crate::observability::loggable_path;
 use crate::path_segments::api_segments;
@@ -36,6 +45,7 @@ use crate::paths::{skill_root, state_dir};
 use crate::presets::Presets;
 use crate::projects::{Project, Projects};
 use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
+use crate::ticket_worktrees::{ensure_worktree, ticket_project, worktree_copy};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_daemon_client::TOKEN_HEADER;
@@ -51,9 +61,11 @@ use aidp_gateway_base::models::constants::http_api::SESSION_NOT_FOUND;
 use aidp_gateway_base::models::constants::static_ui::HEADER_VARY;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::{invalid_body, parse_body, parse_body_or_default};
-use aidp_tickets::ledger::{self, Event};
+use aidp_tickets::ledger;
 use aidp_tickets::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
-use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_tickets::models::event::Event;
+use aidp_tickets::models::list_filter::ListFilter;
+use aidp_tickets::store::TicketStore;
 use aidp_util::env::HOOK_TOKEN_ENV;
 use aidp_util::env::READ_ONLY_ENV;
 use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
@@ -107,91 +119,6 @@ const ROUTE_NOT_FOUND: &str = "not found";
 const UNAUTHORIZED_MESSAGE: &str = "unauthorized";
 const INVALID_JSON_MESSAGE: &str = "invalid JSON body";
 const FLOWS_UNAVAILABLE_MESSAGE: &str = "flows unavailable: no vault";
-
-pub struct App {
-    pub bus: Arc<Bus>,
-    pub projects: Arc<Projects>,
-    /// The remote-control servers this daemon spawned.
-    pub remote_sessions: crate::remote_sessions::RemoteSessions,
-    /// Daemon-hosted interactive PTY terminals.
-    pub terminals: crate::terminals::TerminalManager,
-    pub sessions: Arc<SessionManager>,
-    pub automations: Arc<AutomationEngine>,
-    pub presets: Arc<Presets>,
-    pub pr_status: Arc<crate::prs::PrStatusCache>,
-    pub squad_prs: crate::squad_prs::SquadPrsCache,
-    pub pr_marks: crate::pr_marks::PrMarks,
-    pub pr_attention: crate::pr_attention::PrAttention,
-    pub pr_comment_state: crate::pr_comment_state::PrCommentState,
-    pub pr_drafts: crate::pr_drafts::PrDrafts,
-    pub pr_viewed: crate::pr_viewed::PrViewed,
-    pub pr_fix_trackings: Arc<crate::pr_fix_tracking::PrFixTrackings>,
-    pub github_rate_limit: crate::github_rate_limit::RateLimitCache,
-    pub dispatcher: Arc<crate::dispatcher::Dispatcher>,
-    pub started_at: String,
-    pub started_ms: i64,
-    pub hook_token: String,
-    pub state_dir: PathBuf,
-    /// `None` when no vault is configured.
-    pub vault_root: Option<PathBuf>,
-    pub skill_root: Option<PathBuf>,
-    pub ui_token: String,
-    pub require_loopback_token: bool,
-    pub read_only: bool,
-    pub model_update_in_flight: Arc<std::sync::atomic::AtomicBool>,
-    pub max_body_bytes: usize,
-    /// Exact `Origin` values allowed to send mutating requests and to receive CORS headers
-    /// (`AIDP_ALLOWED_ORIGINS`, comma-separated), plus the daemon's own loopback origins for
-    /// its listening port, added at startup. Any other explicit Origin is refused.
-    pub allowed_origins: Vec<String>,
-    /// Single-use tokens minted by `POST /api/events/token` for `EventSource`, which cannot
-    /// send headers. Consumed on first use, valid [`SSE_TOKEN_TTL`].
-    pub sse_tokens: Mutex<HashMap<String, Instant>>,
-    /// Directories served by `GET /api/local-view/:token/*path`.
-    pub local_views: crate::models::local_views::LocalViews,
-    /// Request threads currently running, SSE connections included.
-    pub inflight_requests: Arc<AtomicUsize>,
-    /// Ceiling on [`App::inflight_requests`]; beyond it a request gets `503`.
-    pub max_inflight_requests: usize,
-    /// SSE streams currently open, capped by `gateway.max_open_streams`; they hold no request slot.
-    pub open_streams: Arc<AtomicUsize>,
-    /// The ticket flow engine; `None` when no vault is configured.
-    pub flows: Option<Arc<crate::flows::FlowEngine>>,
-    /// Executor of native runs served under `/api/runs`.
-    pub native_runs: Arc<crate::native_runs::NativeRunManager>,
-    /// Chooses between a native run and a legacy session for every template launch.
-    pub launcher: Arc<crate::launcher::RunLauncher>,
-    /// Shared memory store, background re-index and run-end ingestion.
-    pub memory: Arc<crate::memory_ingest::MemoryHub>,
-    /// Web UI build answering the non-API reads (`--ui-dir`); empty serves none.
-    pub static_ui: crate::static_ui::StaticUi,
-    /// The pipeline doctor; `None` without a flow engine.
-    pub doctor: Option<Arc<crate::doctor::Doctor>>,
-    /// Stale-while-revalidate caches of the worktree and memory listings.
-    pub route_caches: crate::route_caches::RouteCaches,
-    /// Feeds the stop channel the Ctrl-C handler and `POST /api/gateway/shutdown` share.
-    pub stop_requests: Sender<()>,
-    /// Set by the first stop request, so a repeated one is answered as already stopping.
-    pub stopping: AtomicBool,
-    /// Release check, package download and install request of the suite.
-    pub updater: Arc<crate::update::Updater>,
-}
-
-impl App {
-    /// Asks `serve()` to run its ordered stop; returns whether a stop was already requested.
-    pub fn request_stop(&self) -> bool {
-        let already = self.stopping.swap(true, Ordering::SeqCst);
-        if !already {
-            let _ = self.stop_requests.send(());
-        }
-        already
-    }
-}
-
-/// Whether a peer may call `POST /api/gateway/shutdown`: loopback addresses only.
-pub fn shutdown_peer_allowed(peer: Option<std::net::IpAddr>) -> bool {
-    peer.is_some_and(|ip| ip.is_loopback())
-}
 
 /// The JSON answer of a launch: a native run acknowledgement, or the session launch unchanged.
 fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
@@ -754,162 +681,55 @@ fn serve_locked(
     listener: TcpListener,
     mut config: HttpConfig,
     require_loopback_token: bool,
-    environment: crate::models::runtime_environment::RuntimeEnvironment,
+    mut environment: crate::models::runtime_environment::RuntimeEnvironment,
     daemon_lock: crate::daemon_lock::DaemonLock,
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
-    let mut purge_database = None;
-    if let Some(vault) = non_empty(&config.vault_root) {
-        let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
-        aidp_state::bind_vault(vault, database.clone());
-        aidp_tickets::config::apply_system_settings(vault);
-        import_legacy_state(&database, vault, &config.state_dir);
-        purge_database = Some(database.clone());
-        let backfill_database = database;
-        std::thread::spawn(move || {
-            match crate::pixellab_usage::backfill_runs(&backfill_database) {
-                Ok(filled) if filled > 0 => {
-                    tracing::info!("recorded the Pixellab usage of {filled} imported run(s)")
-                }
-                Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "Pixellab usage not backfilled"),
-            }
-        });
-    }
+    let purge_database = open_state(&config)?;
     let shutdown = Arc::new(crate::shutdown::Shutdown::new());
     let (stop_requests, stop_receiver) = channel::<()>();
 
-    let port = listener.local_addr()?.port();
-    let bound_ip = listener.local_addr()?.ip();
-    let lan_ips = if bound_ip.is_unspecified() {
-        detect_lan_ips()
-    } else {
-        Vec::new()
-    };
-    add_own_origins(&mut config.allowed_origins, port, bound_ip, &lan_ips);
-    let gateway_url = format!(
-        "{}:{port}",
-        if listener.local_addr()?.is_ipv6() {
-            crate::models::constants::flow_execution::LOOPBACK_HTTP_V6
-        } else {
-            crate::models::constants::flow_execution::LOOPBACK_HTTP
-        }
-    );
+    let (port, gateway_url) = advertise(&listener, &mut config.allowed_origins)?;
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&config.state_dir));
-    let mut child_environment = environment.child_environment;
-    if let Some(root) = &environment.skill_root {
-        child_environment.insert(
-            crate::models::constants::flow_execution::SKILL_ROOT_ENV.to_string(),
-            root.to_string_lossy().to_string(),
-        );
-    }
-    child_environment.extend(runtime_environment(&config, &gateway_url));
-    let sessions = SessionManager::try_load(&config.state_dir, bus.clone(), projects.clone())?
-        .with_runtime_environment(child_environment);
-    let sessions = match environment.mcp_catalog {
-        Some(reader) => sessions.with_mcp_catalog(reader),
-        None => sessions,
-    };
-    for (configuration_id, configuration) in environment.initial_mcp_configurations {
-        sessions
-            .mcp_configurations()
-            .upsert(configuration_id, configuration)?;
-    }
-    let model = match environment.model_loader.clone() {
-        Some(loader) => {
-            crate::model_service::ModelService::with_loader(&config.state_dir, bus.clone(), loader)
-        }
-        None => crate::model_service::ModelService::new(&config.state_dir, bus.clone()),
-    };
-    let native_runs = build_native_runs(&config, &sessions, &projects, &bus, &model);
-    let launcher = Arc::new(crate::launcher::RunLauncher::new(
-        sessions.clone(),
-        native_runs.clone(),
-    ));
-    let automations = AutomationEngine::load(
-        &config.state_dir,
-        sessions.clone(),
-        projects.clone(),
-        bus.clone(),
+    let sessions = build_sessions(&config, &gateway_url, &mut environment, &bus, &projects)?;
+    let model = build_model(&config, environment.model_loader.clone(), &bus);
+    let Engines {
+        native_runs,
+        launcher,
+        automations,
+        presets,
+        dispatcher,
+        pr_status,
+        flows,
+        flows_background,
+        purge_thread,
+    } = start_engines(
+        &config,
+        EngineSeeds {
+            sessions: &sessions,
+            projects: &projects,
+            bus: &bus,
+            model: &model,
+            shutdown: &shutdown,
+        },
+        purge_database,
     );
-    automations.set_launcher(launcher.clone());
-    automations.start_threads(shutdown.clone());
-    crate::runs::start_watcher(sessions.clone(), bus.clone(), shutdown.clone());
-    let warm_sessions = sessions.clone();
-    std::thread::spawn(move || {
-        for provider in warm_sessions.providers() {
-            provider.list_all_external_sessions(&[]);
-        }
-    });
-    let unity_roots: Vec<std::path::PathBuf> = projects
-        .list()
-        .iter()
-        .map(|project| project.checkout_path().into())
-        .collect();
-    std::thread::spawn(move || crate::unity_inspect::warm_indexes(&unity_roots));
-    let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
-    let dispatcher = crate::dispatcher::Dispatcher::new_with_launcher(
-        config.vault_root.clone(),
-        sessions.clone(),
-        launcher.clone(),
-        projects.clone(),
-        bus.clone(),
-    );
-    dispatcher.spawn(shutdown.clone());
-    let pr_status = Arc::new(crate::prs::PrStatusCache::new(Box::new(
-        aidp_core::clock::SystemClock,
-    )));
-    let (flows, flows_background) = start_flow_engine(
-        &config, &sessions, &projects, &bus, &shutdown, &pr_status, &launcher,
-    )
-    .unzip();
-    if let Some(engine) = flows.as_ref() {
-        dispatcher.attach_flows(engine.clone());
-    }
-
-    native_runs.resume_all();
-    sessions.drain_resumed();
-    let purge_thread = crate::purge_loop::spawn(
-        purge_steps(&native_runs, &sessions, flows.as_ref(), purge_database),
-        Default::default(),
-        shutdown.clone(),
-    );
-
-    let squad_prs = crate::squad_prs::SquadPrsCache::persisted(
-        Box::new(aidp_core::clock::SystemClock),
-        Box::new(crate::squad_prs::GhSquadFetcher::new(
-            projects.clone(),
-            &config.state_dir,
-        )),
-        config
-            .state_dir
-            .join(crate::squad_prs::SQUAD_REPOS_CACHE_DIR)
-            .join(crate::squad_prs::SQUAD_SNAPSHOT_FILE),
-    );
-    let pr_marks = crate::pr_marks::PrMarks::new(&config.state_dir);
-    let pr_attention = crate::pr_attention::PrAttention::new(&config.state_dir);
-    let pr_comment_state = crate::pr_comment_state::PrCommentState::new(&config.state_dir);
-    let pr_drafts = crate::pr_drafts::PrDrafts::new(&config.state_dir);
-    let pr_viewed = crate::pr_viewed::PrViewed::new(&config.state_dir);
-    let pr_fix_trackings = Arc::new(crate::pr_fix_tracking::PrFixTrackings::new(
-        &config.state_dir,
-    ));
+    let PrStores {
+        squad_prs,
+        pr_marks,
+        pr_attention,
+        pr_comment_state,
+        pr_drafts,
+        pr_viewed,
+        pr_fix_trackings,
+    } = open_pr_stores(&config.state_dir, &projects);
     let doctor = flows
         .as_ref()
         .map(|engine| build_doctor(&config, engine, &native_runs, &projects));
     let doctor_thread = doctor.as_ref().map(|doctor| doctor.spawn(shutdown.clone()));
-    let memory = crate::memory_ingest::MemoryHub::with_model(
-        &config.state_dir,
-        &config.vault_root,
-        bus.clone(),
-        model,
-    );
-    memory.model().start_if_autostart();
-    memory.spawn_listener(native_runs.clone(), projects.clone());
-    memory.spawn_catch_up(projects.clone());
-    memory.spawn_warm_vectors(projects.list());
+    let memory = start_memory(&config, &bus, model, &native_runs, &projects);
     let updater = crate::update::Updater::new(
         &config.state_dir,
         Arc::new(crate::update_source::GhReleaseSource),
@@ -973,22 +793,7 @@ fn serve_locked(
         Arc::new(Server::from_listener(listener, None).map_err(|e| anyhow!("from_listener: {e}"))?);
 
     let services = Arc::clone(&app);
-    let server_clone = Arc::clone(&server);
-    let refusals = Arc::new(AtomicUsize::new(0));
-    let overflow = spawn_overflow_refuser();
-    let accept_thread = std::thread::spawn(move || {
-        for request in server_clone.incoming_requests() {
-            if app.inflight_requests.load(Ordering::SeqCst) >= app.max_inflight_requests {
-                refuse_from_accept_thread(request, &refusals, &overflow);
-                continue;
-            }
-            let slot = CounterSlot::acquire(&app.inflight_requests);
-            let app = app.clone();
-            thread::spawn(move || {
-                handle(app, request, slot);
-            });
-        }
-    });
+    let accept_thread = spawn_accept_loop(app, Arc::clone(&server));
 
     Ok(ServeHandle {
         app: services,
@@ -1005,8 +810,246 @@ fn serve_locked(
     })
 }
 
-/// Drops the cached reads a bus event outdates: memory listings on a memory event, and the runs
-/// of the event's ticket in the vault index on a run event.
+/// Opens the state of the configured vault and imports what predates it; `None` without a vault.
+fn open_state(config: &HttpConfig) -> anyhow::Result<Option<Arc<aidp_state::StateDb>>> {
+    let Some(vault) = non_empty(&config.vault_root) else {
+        return Ok(None);
+    };
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
+    aidp_state::bind_vault(vault, database.clone());
+    aidp_tickets::config::apply_system_settings(vault);
+    import_legacy_state(&database, vault, &config.state_dir);
+    let backfill_database = database.clone();
+    std::thread::spawn(
+        move || match crate::pixellab_usage::backfill_runs(&backfill_database) {
+            Ok(filled) if filled > 0 => {
+                tracing::info!("recorded the Pixellab usage of {filled} imported run(s)")
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "Pixellab usage not backfilled"),
+        },
+    );
+    Ok(Some(database))
+}
+
+/// Allows the daemon's own origins and returns its port with the URL its children call.
+fn advertise(
+    listener: &TcpListener,
+    allowed_origins: &mut Vec<String>,
+) -> anyhow::Result<(u16, String)> {
+    let port = listener.local_addr()?.port();
+    let bound_ip = listener.local_addr()?.ip();
+    let lan_ips = if bound_ip.is_unspecified() {
+        detect_lan_ips()
+    } else {
+        Vec::new()
+    };
+    add_own_origins(allowed_origins, port, bound_ip, &lan_ips);
+    let gateway_url = format!(
+        "{}:{port}",
+        if listener.local_addr()?.is_ipv6() {
+            crate::models::constants::flow_execution::LOOPBACK_HTTP_V6
+        } else {
+            crate::models::constants::flow_execution::LOOPBACK_HTTP
+        }
+    );
+    Ok((port, gateway_url))
+}
+
+/// Loads the session manager with its child environment and MCP configurations, which it takes
+/// out of `environment`.
+fn build_sessions(
+    config: &HttpConfig,
+    gateway_url: &str,
+    environment: &mut crate::models::runtime_environment::RuntimeEnvironment,
+    bus: &Arc<Bus>,
+    projects: &Arc<Projects>,
+) -> anyhow::Result<Arc<SessionManager>> {
+    let mut child_environment = std::mem::take(&mut environment.child_environment);
+    if let Some(root) = &environment.skill_root {
+        child_environment.insert(
+            crate::models::constants::flow_execution::SKILL_ROOT_ENV.to_string(),
+            root.to_string_lossy().to_string(),
+        );
+    }
+    child_environment.extend(runtime_environment(config, gateway_url));
+    let sessions = SessionManager::try_load(&config.state_dir, bus.clone(), projects.clone())?
+        .with_runtime_environment(child_environment);
+    let sessions = match environment.mcp_catalog.take() {
+        Some(reader) => sessions.with_mcp_catalog(reader),
+        None => sessions,
+    };
+    for (configuration_id, configuration) in
+        std::mem::take(&mut environment.initial_mcp_configurations)
+    {
+        sessions
+            .mcp_configurations()
+            .upsert(configuration_id, configuration)?;
+    }
+    Ok(sessions)
+}
+
+fn build_model(
+    config: &HttpConfig,
+    loader: Option<Arc<dyn crate::model_service::ModelLoader>>,
+    bus: &Arc<Bus>,
+) -> Arc<crate::model_service::ModelService> {
+    match loader {
+        Some(loader) => {
+            crate::model_service::ModelService::with_loader(&config.state_dir, bus.clone(), loader)
+        }
+        None => crate::model_service::ModelService::new(&config.state_dir, bus.clone()),
+    }
+}
+
+/// Builds the run, automation, dispatch and flow engines, resumes what was in flight and starts
+/// the purge loop.
+fn start_engines(
+    config: &HttpConfig,
+    seeds: EngineSeeds<'_>,
+    purge_database: Option<Arc<aidp_state::StateDb>>,
+) -> Engines {
+    let EngineSeeds {
+        sessions,
+        projects,
+        bus,
+        model,
+        shutdown,
+    } = seeds;
+    let native_runs = build_native_runs(config, sessions, projects, bus, model);
+    let launcher = Arc::new(crate::launcher::RunLauncher::new(
+        sessions.clone(),
+        native_runs.clone(),
+    ));
+    let automations = AutomationEngine::load(
+        &config.state_dir,
+        sessions.clone(),
+        projects.clone(),
+        bus.clone(),
+    );
+    automations.set_launcher(launcher.clone());
+    automations.start_threads(shutdown.clone());
+    crate::runs::start_watcher(sessions.clone(), bus.clone(), shutdown.clone());
+    warm_caches(sessions, projects);
+    let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
+    let dispatcher = crate::dispatcher::Dispatcher::new_with_launcher(
+        config.vault_root.clone(),
+        sessions.clone(),
+        launcher.clone(),
+        projects.clone(),
+        bus.clone(),
+    );
+    dispatcher.spawn(shutdown.clone());
+    let pr_status = Arc::new(crate::prs::PrStatusCache::new(Box::new(
+        aidp_core::clock::SystemClock,
+    )));
+    let (flows, flows_background) = start_flow_engine(
+        config, sessions, projects, bus, shutdown, &pr_status, &launcher,
+    )
+    .unzip();
+    if let Some(engine) = flows.as_ref() {
+        dispatcher.attach_flows(engine.clone());
+    }
+
+    native_runs.resume_all();
+    sessions.drain_resumed();
+    let purge_thread = crate::purge_loop::spawn(
+        purge_steps(&native_runs, sessions, flows.as_ref(), purge_database),
+        Default::default(),
+        shutdown.clone(),
+    );
+    Engines {
+        native_runs,
+        launcher,
+        automations,
+        presets,
+        dispatcher,
+        pr_status,
+        flows,
+        flows_background,
+        purge_thread,
+    }
+}
+
+/// Reads the external sessions and indexes the Unity projects off the start path.
+fn warm_caches(sessions: &Arc<SessionManager>, projects: &Arc<Projects>) {
+    let warm_sessions = sessions.clone();
+    std::thread::spawn(move || {
+        for provider in warm_sessions.providers() {
+            provider.list_all_external_sessions(&[]);
+        }
+    });
+    let unity_roots: Vec<std::path::PathBuf> = projects
+        .list()
+        .iter()
+        .map(|project| project.checkout_path().into())
+        .collect();
+    std::thread::spawn(move || crate::unity_inspect::warm_indexes(&unity_roots));
+}
+
+fn open_pr_stores(state_dir: &Path, projects: &Arc<Projects>) -> PrStores {
+    let squad_prs = crate::squad_prs::SquadPrsCache::persisted(
+        Box::new(aidp_core::clock::SystemClock),
+        Box::new(crate::squad_prs::GhSquadFetcher::new(
+            projects.clone(),
+            state_dir,
+        )),
+        state_dir
+            .join(crate::squad_prs::SQUAD_REPOS_CACHE_DIR)
+            .join(crate::squad_prs::SQUAD_SNAPSHOT_FILE),
+    );
+    PrStores {
+        squad_prs,
+        pr_marks: crate::pr_marks::PrMarks::new(state_dir),
+        pr_attention: crate::pr_attention::PrAttention::new(state_dir),
+        pr_comment_state: crate::pr_comment_state::PrCommentState::new(state_dir),
+        pr_drafts: crate::pr_drafts::PrDrafts::new(state_dir),
+        pr_viewed: crate::pr_viewed::PrViewed::new(state_dir),
+        pr_fix_trackings: Arc::new(crate::pr_fix_tracking::PrFixTrackings::new(state_dir)),
+    }
+}
+
+/// Opens the memory hub, starts the model when set to and the background ingestion.
+fn start_memory(
+    config: &HttpConfig,
+    bus: &Arc<Bus>,
+    model: Arc<crate::model_service::ModelService>,
+    native_runs: &Arc<crate::native_runs::NativeRunManager>,
+    projects: &Arc<Projects>,
+) -> Arc<crate::memory_ingest::MemoryHub> {
+    let memory = crate::memory_ingest::MemoryHub::with_model(
+        &config.state_dir,
+        &config.vault_root,
+        bus.clone(),
+        model,
+    );
+    memory.model().start_if_autostart();
+    memory.spawn_listener(native_runs.clone(), projects.clone());
+    memory.spawn_catch_up(projects.clone());
+    memory.spawn_warm_vectors(projects.list());
+    memory
+}
+
+/// Serves each request on its own thread, refusing those past the in-flight ceiling.
+fn spawn_accept_loop(app: Arc<App>, server: Arc<Server>) -> thread::JoinHandle<()> {
+    let refusals = Arc::new(AtomicUsize::new(0));
+    let overflow = spawn_overflow_refuser();
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            if app.inflight_requests.load(Ordering::SeqCst) >= app.max_inflight_requests {
+                refuse_from_accept_thread(request, &refusals, &overflow);
+                continue;
+            }
+            let slot = CounterSlot::acquire(&app.inflight_requests);
+            let app = app.clone();
+            thread::spawn(move || {
+                handle(app, request, slot);
+            });
+        }
+    })
+}
+
+/// Drops the cached memory listings on a memory event.
 fn spawn_cache_invalidator(app: &Arc<App>) {
     let events = app.bus.subscribe();
     let app = Arc::clone(app);
@@ -1455,19 +1498,6 @@ fn is_mutating(m: &Method) -> bool {
     )
 }
 
-/// The request's `Origin` header (empty when absent) and the allowlist it is checked against.
-#[derive(Clone, Copy)]
-struct OriginCheck<'a> {
-    origin: &'a str,
-    allowed: &'a [String],
-}
-
-impl OriginCheck<'_> {
-    fn is_allowed(&self) -> bool {
-        !self.origin.is_empty() && self.allowed.iter().any(|o| o == self.origin)
-    }
-}
-
 /// The central auth and read-only decision, a pure function. Order: OPTIONS, `/hooks`
 /// exemption, read-only, Origin check, then loopback or token.
 #[derive(Debug, PartialEq)]
@@ -1486,16 +1516,16 @@ fn is_read_only_exempt(segs: &[&str]) -> bool {
         || segs == [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW]
 }
 
-#[allow(clippy::too_many_arguments)]
-fn gate(
-    origin: OriginCheck<'_>,
-    is_loopback: bool,
-    ui_token: &str,
-    given: &str,
-    read_only: bool,
-    m: &Method,
-    segs: &[&str],
-) -> Gate {
+fn gate(request: &GateContext<'_>) -> Gate {
+    let &GateContext {
+        origin,
+        is_loopback,
+        ui_token,
+        given,
+        read_only,
+        method: m,
+        segs,
+    } = request;
     if *m == Method::Options {
         return Gate::Allow;
     }
@@ -1659,39 +1689,59 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         path = %logged_path,
     );
     let _entered = span.enter();
+    let head = read_head(&req, method, &url);
+    let decision = authenticate(&app, &head, req.remote_addr().map(|peer| peer.ip()));
+    let (reply, stop_after_reply) = dispatch(&app, &mut req, &head, decision);
+    record_access(&reply, started, &head.method, &head.path);
+    let cors = cors_headers(&app.allowed_origins, &head);
+    let _slot = write_reply(&app, req, reply, cors, &head.accept_encoding, slot);
+    if stop_after_reply {
+        app.request_stop();
+    }
+}
+
+/// Copies out of the request what authentication, routing and the response headers read.
+fn read_head(req: &Request, method: Method, url: &str) -> RequestHead {
     let (path, query) = match url.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
-        None => (url.clone(), String::new()),
+        None => (url.to_string(), String::new()),
     };
-    let auth = header_value(&req, AUTHORIZATION);
-    let xtoken = header_value(&req, TOKEN_HEADER);
-    let origin_hdr = header_value(&req, HEADER_ORIGIN);
-    let hub_sig = header_value(&req, "X-Hub-Signature-256");
-    let github_event = header_value(&req, "X-GitHub-Event");
-    let accept_encoding = header_value(
-        &req,
-        crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
-    );
+    RequestHead {
+        method,
+        path,
+        query,
+        auth: header_value(req, AUTHORIZATION),
+        xtoken: header_value(req, TOKEN_HEADER),
+        origin: header_value(req, HEADER_ORIGIN),
+        hub_sig: header_value(req, "X-Hub-Signature-256"),
+        github_event: header_value(req, "X-GitHub-Event"),
+        accept_encoding: header_value(
+            req,
+            crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+        ),
+        host: header_value(req, "Host"),
+    }
+}
+
+/// Decides whether the request may be served, consuming its SSE token if it carries one.
+fn authenticate(app: &App, head: &RequestHead, peer: Option<IpAddr>) -> Gate {
+    let method = &head.method;
     let origin = OriginCheck {
-        origin: &origin_hdr,
+        origin: &head.origin,
         allowed: &app.allowed_origins,
     };
-    let origin_allowed = origin.is_allowed();
-
-    let host_hdr = header_value(&req, "Host");
-    let is_loopback = req
-        .remote_addr()
-        .map(|a| a.ip().is_loopback() && !app.require_loopback_token)
+    let is_loopback = peer
+        .map(|ip| ip.is_loopback() && !app.require_loopback_token)
         .unwrap_or(false)
-        && loopback_host_trusted(&host_hdr, &app.allowed_origins);
-    let gate_names = api_segments(&path);
+        && loopback_host_trusted(&head.host, &app.allowed_origins);
+    let gate_names = api_segments(&head.path);
     let segs_for_gate: Vec<&str> = gate_names.iter().map(String::as_str).collect();
-    let query_for_gate = parse_query(&query);
-    let mut given = bearer_token(&auth, &xtoken);
+    let query_for_gate = parse_query(&head.query);
+    let mut given = bearer_token(&head.auth, &head.xtoken);
     let mut es_invalid = false;
-    if method == Method::Get && segs_for_gate.as_slice() == ["events"] {
+    if *method == Method::Get && segs_for_gate.as_slice() == ["events"] {
         if let Some(es) = query_for_gate.get("es").filter(|v| !v.is_empty()) {
-            if consume_sse_token(&app, es) {
+            if consume_sse_token(app, es) {
                 given = app.ui_token.clone();
             } else {
                 es_invalid = !is_loopback;
@@ -1706,11 +1756,11 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         ];
     // The UI build holds no data: it is served without a token, off-loopback too. Every
     // `/api/*` route keeps the gate below.
-    let static_public = matches!(method, Method::Get | Method::Head)
+    let static_public = matches!(*method, Method::Get | Method::Head)
         && app.static_ui.root().is_some()
-        && !crate::static_ui::is_api_path(&path);
-    let local_view_public = crate::local_view::is_view_get(&method, &path);
-    let decision = if static_public || local_view_public {
+        && !crate::static_ui::is_api_path(&head.path);
+    let local_view_public = crate::local_view::is_view_get(method, &head.path);
+    if static_public || local_view_public {
         Gate::Allow
     } else if es_invalid
         || (confidential_configuration
@@ -1718,35 +1768,47 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     {
         Gate::Unauthorized
     } else {
-        gate(
+        gate(&GateContext {
             origin,
             is_loopback,
-            &app.ui_token,
-            &given,
-            app.read_only,
-            &method,
-            &segs_for_gate,
-        )
-    };
+            ui_token: &app.ui_token,
+            given: &given,
+            read_only: app.read_only,
+            method,
+            segs: &segs_for_gate,
+        })
+    }
+}
+
+/// Answers a gated request; the flag asks the caller to stop the daemon once the reply is sent.
+fn dispatch(
+    app: &Arc<App>,
+    req: &mut Request,
+    head: &RequestHead,
+    decision: Gate,
+) -> (Reply, bool) {
+    let method = &head.method;
+    let gate_names = api_segments(&head.path);
+    let segs_for_gate: Vec<&str> = gate_names.iter().map(String::as_str).collect();
     let mut stop_after_reply = false;
     let reply = match decision {
         Gate::ForbiddenOrigin => {
-            drain_body(&mut req);
+            drain_body(req);
             err(STATUS_FORBIDDEN, "forbidden origin")
         }
         Gate::Unauthorized => {
-            drain_body(&mut req);
+            drain_body(req);
             err(STATUS_UNAUTHORIZED, UNAUTHORIZED_MESSAGE)
         }
         Gate::ReadOnly => {
-            drain_body(&mut req);
+            drain_body(req);
             err(
                 STATUS_FORBIDDEN,
                 "read-only mode: set AIDP_READ_ONLY=0 to allow writes",
             )
         }
-        Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
-            drain_body(&mut req);
+        Gate::Allow if is_shutdown_route(method, &segs_for_gate) => {
+            drain_body(req);
             if shutdown_peer_allowed(req.remote_addr().map(|peer| peer.ip())) {
                 stop_after_reply = true;
                 let already_stopping = app.stopping.load(Ordering::SeqCst);
@@ -1768,25 +1830,25 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
             }
         }
         Gate::Allow => {
-            let limit = route_body_limit(&method, &segs_for_gate, app.max_body_bytes);
-            let body = read_body(&mut req, &method, limit);
-            drain_body(&mut req);
+            let limit = route_body_limit(method, &segs_for_gate, app.max_body_bytes);
+            let body = read_body(req, method, limit);
+            drain_body(req);
             match body {
                 Err(r) => r,
                 Ok((body_json, raw)) => {
                     let creds = ReqAuth {
-                        auth: &auth,
-                        xtoken: &xtoken,
-                        hub_sig: &hub_sig,
-                        github_event: &github_event,
+                        auth: &head.auth,
+                        xtoken: &head.xtoken,
+                        hub_sig: &head.hub_sig,
+                        github_event: &head.github_event,
                         raw_body: &raw,
-                        accept_encoding: &accept_encoding,
+                        accept_encoding: &head.accept_encoding,
                         peer: req.remote_addr().map(|peer| peer.ip()).filter(|ip| {
                             !ip.is_loopback()
-                                || loopback_host_trusted(&host_hdr, &app.allowed_origins)
+                                || loopback_host_trusted(&head.host, &app.allowed_origins)
                         }),
                     };
-                    match route(&app, &method, &path, &query, body_json, &creds) {
+                    match route(app, method, &head.path, &head.query, body_json, &creds) {
                         Ok(r) => r,
                         Err(e) => api_err(e),
                     }
@@ -1794,138 +1856,169 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
             }
         }
     };
-    record_access(&reply, started, &method, &path);
+    (reply, stop_after_reply)
+}
+
+/// The CORS headers owed to the request's origin.
+fn cors_headers(allowed: &[String], head: &RequestHead) -> Vec<Header> {
+    let origin_allowed = OriginCheck {
+        origin: &head.origin,
+        allowed,
+    }
+    .is_allowed();
     let mut cors: Vec<Header> = Vec::new();
     if origin_allowed {
-        cors.push(hdr("Access-Control-Allow-Origin", &origin_hdr));
+        cors.push(hdr("Access-Control-Allow-Origin", &head.origin));
         cors.push(hdr(HEADER_VARY, HEADER_ORIGIN));
     }
-    if origin_hdr.is_empty() || origin_allowed {
+    if head.origin.is_empty() || origin_allowed {
         cors.push(hdr("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS));
         cors.push(hdr("Access-Control-Allow-Methods", CORS_METHODS));
-        if method == Method::Options {
+        if head.method == Method::Options {
             cors.push(hdr("Access-Control-Max-Age", CORS_MAX_AGE));
         }
     }
+    cors
+}
+
+/// Sends the reply. A stream gives the request slot back as soon as it starts; every other reply
+/// returns it, for the caller to hold until the request is over.
+fn write_reply(
+    app: &App,
+    req: Request,
+    reply: Reply,
+    cors: Vec<Header>,
+    accept_encoding: &str,
+    slot: CounterSlot,
+) -> Option<CounterSlot> {
     match reply {
-        Reply::Json(code, v) => {
-            let (body, encoding) = crate::static_ui::encode_json(v.to_string(), &accept_encoding);
-            let mut r = Response::from_data(body).with_status_code(StatusCode(code));
-            r.add_header(hdr(CONTENT_TYPE, APPLICATION_JSON));
-            r.add_header(hdr(
-                HEADER_VARY,
-                crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
-            ));
-            if let Some(encoding) = encoding {
-                r.add_header(hdr(
-                    crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
-                    encoding.token(),
-                ));
-            }
-            for h in cors {
-                r.add_header(h);
-            }
-            let _ = req.respond(r);
-        }
-        Reply::Empty(code) => {
-            let mut r = Response::empty(StatusCode(code));
-            for h in cors {
-                r.add_header(h);
-            }
-            let _ = req.respond(r);
-        }
+        Reply::Json(code, v) => send_json(req, code, v, accept_encoding, cors),
+        Reply::Empty(code) => send_with(req, Response::empty(StatusCode(code)), cors),
         Reply::Text(code, body, content_type) => {
             let mut r = Response::from_string(body).with_status_code(StatusCode(code));
             r.add_header(hdr(CONTENT_TYPE, content_type));
-            for h in cors {
-                r.add_header(h);
-            }
-            let _ = req.respond(r);
+            send_with(req, r, cors);
         }
-        Reply::Asset(asset) => {
-            let mut r = Response::from_data(asset.bytes).with_status_code(StatusCode(STATUS_OK));
-            r.add_header(hdr(CONTENT_TYPE, &asset.content_type));
-            r.add_header(hdr(HEADER_CACHE_CONTROL, CACHE_PRIVATE_DAY));
-            r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, CSP_SANDBOX));
-            r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
-            for h in cors {
-                r.add_header(h);
-            }
-            let _ = req.respond(r);
-        }
-        Reply::Static(file) => {
-            use crate::models::constants::session_media::*;
-            use crate::session_media::{parse_range, RangeSpan};
-            let total = file.bytes.len() as u64;
-            let span = if file.content_encoding.is_none() {
-                parse_range(&header_value(&req, "Range"), total)
-            } else {
-                None
-            };
-            let (status, bytes, content_range) = match span {
-                Some(RangeSpan::Satisfiable(start, end)) => (
-                    STATUS_PARTIAL_CONTENT,
-                    file.bytes[start as usize..=end as usize].to_vec(),
-                    Some(format!("{ACCEPT_RANGES_BYTES} {start}-{end}/{total}")),
-                ),
-                Some(RangeSpan::Unsatisfiable) => (
-                    STATUS_RANGE_NOT_SATISFIABLE,
-                    Vec::new(),
-                    Some(format!("{RANGE_UNSATISFIED_PREFIX}{total}")),
-                ),
-                None => (STATUS_OK, file.bytes, None),
-            };
-            let mut r = Response::from_data(bytes).with_status_code(StatusCode(status));
-            r.add_header(hdr("Accept-Ranges", ACCEPT_RANGES_BYTES));
-            if let Some(value) = content_range {
-                r.add_header(hdr("Content-Range", &value));
-            }
-            if let Some(value) = &file.content_disposition {
-                r.add_header(hdr("Content-Disposition", value));
-            }
-            r.add_header(hdr(CONTENT_TYPE, file.content_type));
-            r.add_header(hdr(HEADER_CACHE_CONTROL, file.cache_control));
-            r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
-            if let Some(policy) = file.content_security_policy {
-                r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, policy));
-            }
-            r.add_header(hdr(
-                HEADER_VARY,
-                crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
-            ));
-            if let Some(encoding) = file.content_encoding {
-                r.add_header(hdr(
-                    crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
-                    encoding.token(),
-                ));
-            }
-            for h in cors {
-                r.add_header(h);
-            }
-            let _ = req.respond(r);
-        }
+        Reply::Asset(asset) => send_asset(req, asset, cors),
+        Reply::Static(file) => send_static(req, file, cors),
         Reply::Stream(reader) => {
-            let stream_ceiling = aidp_core::settings::current().gateway.max_open_streams();
-            let Some(_stream_slot) = CounterSlot::try_acquire(&app.open_streams, stream_ceiling)
-            else {
-                drop(reader);
-                drop(slot);
-                refuse_unavailable(req, TOO_MANY_STREAMS_MESSAGE);
-                return;
-            };
-            drop(slot);
-            let mut headers = vec![
-                hdr(CONTENT_TYPE, EVENT_STREAM),
-                hdr(HEADER_CACHE_CONTROL, CACHE_NO_CACHE),
-            ];
-            headers.extend(cors);
-            let r = Response::new(StatusCode(STATUS_OK), headers, reader, None, None);
-            let _ = req.respond(r);
+            send_stream(app, req, reader, cors, slot);
+            return None;
         }
     }
-    if stop_after_reply {
-        app.request_stop();
+    Some(slot)
+}
+
+fn send_with<R: Read>(req: Request, mut response: Response<R>, cors: Vec<Header>) {
+    for h in cors {
+        response.add_header(h);
     }
+    let _ = req.respond(response);
+}
+
+fn send_json(req: Request, code: u16, v: Value, accept_encoding: &str, cors: Vec<Header>) {
+    let (body, encoding) = crate::static_ui::encode_json(v.to_string(), accept_encoding);
+    let mut r = Response::from_data(body).with_status_code(StatusCode(code));
+    r.add_header(hdr(CONTENT_TYPE, APPLICATION_JSON));
+    r.add_header(hdr(
+        HEADER_VARY,
+        crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+    ));
+    if let Some(encoding) = encoding {
+        r.add_header(hdr(
+            crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
+            encoding.token(),
+        ));
+    }
+    send_with(req, r, cors);
+}
+
+fn send_asset(
+    req: Request,
+    asset: aidp_integrations::models::github_asset::GithubAsset,
+    cors: Vec<Header>,
+) {
+    let mut r = Response::from_data(asset.bytes).with_status_code(StatusCode(STATUS_OK));
+    r.add_header(hdr(CONTENT_TYPE, &asset.content_type));
+    r.add_header(hdr(HEADER_CACHE_CONTROL, CACHE_PRIVATE_DAY));
+    r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, CSP_SANDBOX));
+    r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
+    send_with(req, r, cors);
+}
+
+/// Serves a file of the web UI, a single byte range of it when asked.
+fn send_static(req: Request, file: crate::models::static_file::StaticFile, cors: Vec<Header>) {
+    use crate::models::constants::session_media::*;
+    use crate::session_media::{parse_range, RangeSpan};
+    let total = file.bytes.len() as u64;
+    let span = if file.content_encoding.is_none() {
+        parse_range(&header_value(&req, "Range"), total)
+    } else {
+        None
+    };
+    let (status, bytes, content_range) = match span {
+        Some(RangeSpan::Satisfiable(start, end)) => (
+            STATUS_PARTIAL_CONTENT,
+            file.bytes[start as usize..=end as usize].to_vec(),
+            Some(format!("{ACCEPT_RANGES_BYTES} {start}-{end}/{total}")),
+        ),
+        Some(RangeSpan::Unsatisfiable) => (
+            STATUS_RANGE_NOT_SATISFIABLE,
+            Vec::new(),
+            Some(format!("{RANGE_UNSATISFIED_PREFIX}{total}")),
+        ),
+        None => (STATUS_OK, file.bytes, None),
+    };
+    let mut r = Response::from_data(bytes).with_status_code(StatusCode(status));
+    r.add_header(hdr("Accept-Ranges", ACCEPT_RANGES_BYTES));
+    if let Some(value) = content_range {
+        r.add_header(hdr("Content-Range", &value));
+    }
+    if let Some(value) = &file.content_disposition {
+        r.add_header(hdr("Content-Disposition", value));
+    }
+    r.add_header(hdr(CONTENT_TYPE, file.content_type));
+    r.add_header(hdr(HEADER_CACHE_CONTROL, file.cache_control));
+    r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
+    if let Some(policy) = file.content_security_policy {
+        r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, policy));
+    }
+    r.add_header(hdr(
+        HEADER_VARY,
+        crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+    ));
+    if let Some(encoding) = file.content_encoding {
+        r.add_header(hdr(
+            crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
+            encoding.token(),
+        ));
+    }
+    send_with(req, r, cors);
+}
+
+/// Holds a stream slot instead of a request slot for as long as the event stream lasts.
+fn send_stream(
+    app: &App,
+    req: Request,
+    reader: Box<dyn Read + Send + 'static>,
+    cors: Vec<Header>,
+    slot: CounterSlot,
+) {
+    let stream_ceiling = aidp_core::settings::current().gateway.max_open_streams();
+    let Some(_stream_slot) = CounterSlot::try_acquire(&app.open_streams, stream_ceiling) else {
+        drop(reader);
+        drop(slot);
+        refuse_unavailable(req, TOO_MANY_STREAMS_MESSAGE);
+        return;
+    };
+    drop(slot);
+    let mut headers = vec![
+        hdr(CONTENT_TYPE, EVENT_STREAM),
+        hdr(HEADER_CACHE_CONTROL, CACHE_NO_CACHE),
+    ];
+    headers.extend(cors);
+    let r = Response::new(StatusCode(STATUS_OK), headers, reader, None, None);
+    let _ = req.respond(r);
 }
 
 /// True for `POST /api/gateway/shutdown`.
@@ -2098,111 +2191,6 @@ macro_rules! ticket_store_or_503 {
 }
 use ticket_store_or_503;
 
-/// The project of a ticket and the repo segment its worktrees live under.
-fn ticket_project(
-    app: &App,
-    store: &TicketStore,
-    key: &str,
-) -> Result<(Project, String), ApiError> {
-    let local = store.get(key).ok().map(|(ticket, _, _)| ticket.service);
-    let external = app
-        .flows
-        .as_ref()
-        .and_then(|engine| engine.get(key).ok())
-        .and_then(|state| {
-            crate::flows::ticket_snapshot::project_name(&state.ticket).map(str::to_string)
-        });
-    let project_name = local.or(external).ok_or_else(|| ApiError {
-        status: ApiStatus::NotFound,
-        message: format!("no such ticket {key}"),
-    })?;
-    let project = app.projects.get(&project_name).ok_or_else(|| ApiError {
-        status: ApiStatus::NotFound,
-        message: format!("no project registered for the ticket {key}"),
-    })?;
-    let repo = aidp_core::vault::repo_segment(Path::new(&project.path));
-    Ok((project, repo))
-}
-
-/// Worktrees the project holds under the vault that exist on disk.
-fn held_worktrees(project: &Project, vault: &Path) -> usize {
-    crate::worktrees::list(
-        &*aidp_core::host_runner::current(),
-        Path::new(&project.path),
-        vault,
-    )
-    .iter()
-    .filter(|entry| crate::worktrees::worktree_owner(&entry.path).is_some() && entry.path.exists())
-    .count()
-}
-
-/// The local files a ticket worktree receives.
-fn worktree_copy(app: &App) -> Result<Vec<String>, ApiError> {
-    let provider = app.sessions.default_provider().map_err(|error| ApiError {
-        status: ApiStatus::Config,
-        message: error.to_string(),
-    })?;
-    Ok(crate::worktrees::default_copy(provider.as_ref()))
-}
-
-/// `POST /api/worktrees/ensure`: creates or reuses the ticket worktree.
-/// Past the project's `caps.worktrees` the reply asks the step to wait instead.
-fn ensure_worktree(
-    app: &App,
-    store: &TicketStore,
-    key: &str,
-) -> Result<WorktreeEnsureResponse, ApiError> {
-    let (project, repo) = ticket_project(app, store, key)?;
-    let project_path = Path::new(&project.path);
-    let vault = store.vault_root();
-    let path = crate::worktrees::worktree_path(vault, &repo, key);
-    if !path.exists() {
-        let config =
-            aidp_integrations::flow_repo::load(project_path).map_err(|error| ApiError {
-                status: ApiStatus::Config,
-                message: error.to_string(),
-            })?;
-        if held_worktrees(&project, vault) >= config.caps.worktrees as usize {
-            return Ok(WorktreeEnsureResponse {
-                path: None,
-                base_sha: None,
-                reused: false,
-                waiting_external: true,
-                reason: Some("worktree_cap".to_string()),
-            });
-        }
-    }
-    let copy = worktree_copy(app)?;
-    let base = crate::worktrees::ticket_base(store, key);
-    let ensured = crate::worktrees::ensure_based(
-        &*aidp_core::host_runner::current(),
-        project_path,
-        vault,
-        &repo,
-        key,
-        &copy,
-        base.as_deref(),
-    )
-    .map_err(ApiError::from)?;
-    let base_sha = crate::worktrees::base_sha_from(
-        &*aidp_core::host_runner::current(),
-        project_path,
-        &ensured.workspace.path,
-        base.as_deref(),
-    )
-    .map_err(|message| ApiError {
-        status: ApiStatus::Upstream,
-        message,
-    })?;
-    Ok(WorktreeEnsureResponse {
-        path: Some(ensured.workspace.path.display().to_string()),
-        base_sha: Some(base_sha),
-        reused: ensured.reused,
-        waiting_external: false,
-        reason: None,
-    })
-}
-
 /// The files below `root`, the checkout of a session or of a project; `missing` when there is none.
 fn workspace_files(
     root: Option<String>,
@@ -2258,7 +2246,7 @@ fn domain_modules(
                 .map(Reply::from)
         })
         .or_else(|| crate::ci_tests::handle(app, m, path).map(Reply::from))
-        .or_else(|| crate::update::handle(app, m, path, body, creds.peer).map(Reply::from))
+        .or_else(|| crate::update_routes::handle(app, m, path, body, creds.peer).map(Reply::from))
         .or_else(|| {
             crate::provider_settings::handle(app, m, path, body, creds.peer).map(Reply::from)
         })

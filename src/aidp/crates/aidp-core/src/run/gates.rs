@@ -5,12 +5,12 @@ use super::system_ports::SystemPorts;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::{Clock, SystemClock};
 use crate::git::GitCli;
+use crate::models::enums::gate_decision_kind::GateDecisionKind;
 use crate::models::enums::pipeline_error::PipelineError;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::{GateDecision, RunPorts};
 use crate::usage_reader::NoUsage;
-use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// One-word verdict for the whole run, shared by `aidp status`, the summary
@@ -186,17 +186,6 @@ pub fn approved_gates(state: &RunState) -> Vec<String> {
         .filter(|g| g.decision == GateDecisionKind::Approve)
         .map(|g| g.after_stage.clone())
         .collect()
-}
-
-aidp_util::string_enum! {
-    /// Outcome of a gate: `approve`, `revise` and `abort` are persisted, `pending` is only echoed.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    pub enum GateDecisionKind {
-        Approve = "approve",
-        Revise = "revise",
-        Abort = "abort",
-        Pending = "pending",
-    }
 }
 
 pub const WORKFLOW_RESULT_FILE: &str = "workflow-result.json";

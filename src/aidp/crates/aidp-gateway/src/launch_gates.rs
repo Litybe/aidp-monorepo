@@ -3,7 +3,7 @@
 //! A held candidate stays queued and shows in the plan with the reason; a manual start is never held.
 
 use crate::models::constants::catalog::YAML_EXTENSION;
-use crate::pixellab_usage::latest_balance;
+use crate::run_costs::RunCosts;
 use aidp_core::models::enums::ModelTier;
 use aidp_tickets::budget::RateSnapshot;
 use aidp_tickets::config::{BudgetConfig, DispatcherConfig};
@@ -67,7 +67,11 @@ pub fn held_candidates(candidates: &[Ticket], inputs: &GateInputs<'_>) -> Vec<(S
         return Vec::new();
     }
     let balance = (reserve > 0.0)
-        .then(|| latest_balance(Some(inputs.vault)).and_then(|snapshot| snapshot.amount))
+        .then(|| {
+            RunCosts::open(Some(inputs.vault))
+                .latest_balance()
+                .and_then(|snapshot| snapshot.amount)
+        })
         .flatten();
     let resets_at = inputs
         .snapshot

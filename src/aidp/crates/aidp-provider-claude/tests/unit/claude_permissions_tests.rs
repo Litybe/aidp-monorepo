@@ -1,10 +1,12 @@
 use super::*;
+use crate::claude_stream::neutral_mode_name;
 use crate::models::constants::{claude_permissions, claude_profile, launch_policy};
 use aidp_agents::models::constants::launch_policy::{
     HEADLESS_DENIAL_GUIDANCE, HEADLESS_DENIED_COMMANDS,
 };
 use aidp_agents::PermissionMode;
-use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_core::process_runner::SpawnedChild;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::RecordingWriter;
 use serde_json::json;
 
@@ -351,20 +353,6 @@ fn send_prompt_writes_one_user_line_even_when_empty() {
     }
 }
 
-struct WriterRunner(RecordingWriter);
-
-impl aidp_core::process_runner::ProcessRunner for WriterRunner {
-    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("unused"))
-    }
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Ok(Box::new(ScriptedChild {
-            stdin: self.0.clone(),
-            ..ScriptedChild::default()
-        }))
-    }
-}
-
 /// A first prompt for an input that is already closed has nobody to reach and is not an error.
 #[test]
 fn send_prompt_on_a_closed_input_is_a_no_op() {
@@ -379,8 +367,9 @@ fn send_prompt_on_a_closed_input_is_a_no_op() {
 /// Starting a session writes nothing: the first prompt is the caller's to send.
 #[test]
 fn start_writes_no_prompt() {
-    let writer = RecordingWriter::default();
-    let provider = ClaudeCodeProvider::new(Arc::new(WriterRunner(writer.clone())));
+    let runner = ScriptedRunner::spawn_only("");
+    let writer = runner.stdin.clone();
+    let provider = ClaudeCodeProvider::new(Arc::new(runner));
     let handle = provider.start(AgentSpec::default()).unwrap();
     handle.wait().unwrap();
     assert!(writer.0.lock().unwrap().is_empty());

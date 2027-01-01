@@ -12,9 +12,9 @@ use crate::native_runs::NativeRunManager;
 use crate::path_segments::api_segments;
 use crate::projects::Project;
 use crate::sessions::Origin;
+use aidp_core::models::constants::run_inputs::INPUT_TRACK;
 use aidp_core::models::enums::pipeline_kind::PipelineKind;
 use aidp_core::pipeline;
-use aidp_core::run::layout::INPUT_TRACK;
 use aidp_core::DomainError;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::store::TicketStore;
@@ -155,7 +155,7 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
 
 /// Answers `POST /api/runs/start`; `None` for any other route.
 pub(crate) fn handle(
-    app: &crate::http::App,
+    app: &crate::app_state::App,
     method: &Method,
     path: &str,
     body: &Value,
@@ -170,7 +170,7 @@ pub(crate) fn handle(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|name| !name.is_empty());
-    let project = match crate::unity_routes::resolve_project(app, requested) {
+    let project = match crate::request_project::resolve_project(app, requested) {
         Ok(project) => project,
         Err(reply) => return Some(reply),
     };

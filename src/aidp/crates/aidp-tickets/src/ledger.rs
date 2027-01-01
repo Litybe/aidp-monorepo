@@ -12,86 +12,12 @@
 //! dispatcher (lot 9a) and the Jira sync (lot 8a); nothing in this lot ever
 //! constructs them.
 
-use crate::model::{Actor, Status};
-use crate::models::constants::sql::{
-    INSERT_EVENT, INSERT_EVENT_IF_ABSENT, SELECT_EVENTS, SELECT_EVENTS_OF,
-};
+use crate::journal_rows::insert;
+use crate::models::constants::sql::{SELECT_EVENTS, SELECT_EVENTS_OF};
+use crate::models::event::Event;
 use crate::state_access;
-use chrono::{DateTime, Utc};
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use chrono::DateTime;
 use std::path::Path;
-
-/// One journalled transition. `from` is `None` for a ticket's very first
-/// event (creation has no prior status); every other field is required.
-/// `reason` and `session_id` use `skip_serializing_if` (alongside `from`) so
-/// the common case — a `Cli`-actor transition with no reason and no session —
-/// stays a short line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Event {
-    pub ts: DateTime<Utc>,
-    pub key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<Status>,
-    pub to: Status,
-    pub actor: Actor,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-}
-
-impl Event {
-    /// An event stamped now, without reason or session.
-    pub fn new(key: impl Into<String>, from: Option<Status>, to: Status, actor: Actor) -> Self {
-        Self {
-            ts: Utc::now(),
-            key: key.into(),
-            from,
-            to,
-            actor,
-            reason: None,
-            session_id: None,
-        }
-    }
-
-    /// The same event carrying `reason`.
-    pub fn with_reason(mut self, reason: impl Into<Option<String>>) -> Self {
-        self.reason = reason.into();
-        self
-    }
-
-    /// The same event carrying `session_id`.
-    pub fn with_session(mut self, session_id: impl Into<Option<String>>) -> Self {
-        self.session_id = session_id.into();
-        self
-    }
-}
-
-/// Writes one event on an open connection or transaction.
-pub(crate) fn insert(connection: &Connection, event: &Event) -> anyhow::Result<()> {
-    execute(connection, INSERT_EVENT, event).map(|_| ())
-}
-
-/// Writes one event unless an identical one exists; whether it was written.
-pub(crate) fn insert_if_absent(connection: &Connection, event: &Event) -> anyhow::Result<bool> {
-    execute(connection, INSERT_EVENT_IF_ABSENT, event).map(|changed| changed > 0)
-}
-
-fn execute(connection: &Connection, sql: &str, event: &Event) -> anyhow::Result<usize> {
-    Ok(connection.execute(
-        sql,
-        rusqlite::params![
-            event.ts.timestamp_millis(),
-            event.key,
-            event.from.map(Status::as_str),
-            event.to.as_str(),
-            event.actor.as_str(),
-            event.reason,
-            event.session_id,
-        ],
-    )?)
-}
 
 /// Append `event` to the journal. Best effort: a failure is reported with `tracing` and
 /// swallowed, since a journalling problem must never fail the caller's own write.

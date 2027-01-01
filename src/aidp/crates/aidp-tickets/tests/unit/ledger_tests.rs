@@ -1,5 +1,7 @@
 use super::*;
+use crate::model::{Actor, Status};
 use aidp_testkit::TempWorkspace;
+use chrono::Utc;
 
 fn event(key: &str, to: Status) -> Event {
     Event {

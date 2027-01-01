@@ -1,6 +1,8 @@
 use super::*;
 use crate::models::UnityProcess;
 use crate::status::ProcessSource;
+use aidp_testkit::wait::wait_for;
+use aidp_testkit::write_file::write_file;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -44,11 +46,6 @@ fn environment<'a>(
     }
 }
 
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
-
 #[test]
 fn a_plain_repository_is_skipped() {
     let dir = tempfile::tempdir().unwrap();
@@ -77,23 +74,20 @@ fn the_compile_result_of_the_request_is_reported() {
     let workspace = dir.path().to_path_buf();
     let bridge = std::thread::spawn(move || {
         let requests = dir_of(&workspace, &COMPILE_REQUESTS_DIR);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(request) = first_json(&requests) {
-                let id = request.file_stem().unwrap().to_string_lossy().to_string();
-                assert_eq!(
-                    std::fs::read_to_string(&request).unwrap(),
-                    EMPTY_REQUEST_BODY
-                );
-                write(
-                    &result_file(&workspace, &id),
-                    &json!({ "id": id, "ok": false, "errors": [{ "file": "Assets/A.cs", "line": 3, "message": "CS0103" }], "warnings": 2, "durationMs": 840 }).to_string(),
-                );
-                return id;
-            }
-            assert!(Instant::now() < deadline, "no request written");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let request = wait_for("no request written", Duration::from_secs(5), || {
+            first_json(&requests)
+        });
+        let id = request.file_stem().unwrap().to_string_lossy().to_string();
+        assert_eq!(
+            std::fs::read_to_string(&request).unwrap(),
+            EMPTY_REQUEST_BODY
+        );
+        write_file(
+            &workspace,
+            result_file(&workspace, &id),
+            json!({ "id": id, "ok": false, "errors": [{ "file": "Assets/A.cs", "line": 3, "message": "CS0103" }], "warnings": 2, "durationMs": 840 }).to_string(),
+        );
+        id
     });
 
     let report = run(dir.path(), &environment(&editors, 5000));
@@ -115,9 +109,10 @@ fn a_silent_editor_is_blocked_after_the_timeout_with_its_heartbeat() {
     let dir = unity_project();
     let editors = editor_on(dir.path());
     let live = aidp_util::time::iso_millis(chrono::Utc::now());
-    write(
-        &heartbeat_file(dir.path()),
-        &json!({ "at": live, "state": "idle" }).to_string(),
+    write_file(
+        dir.path(),
+        heartbeat_file(dir.path()),
+        json!({ "at": live, "state": "idle" }).to_string(),
     );
 
     let report = run(dir.path(), &environment(&editors, 50));
@@ -133,7 +128,7 @@ fn a_silent_editor_is_blocked_after_the_timeout_with_its_heartbeat() {
 fn a_stale_heartbeat_blocks_before_the_timeout() {
     let dir = unity_project();
     let editors = editor_on(dir.path());
-    write(&heartbeat_file(dir.path()), HEARTBEAT_LIVE);
+    write_file(dir.path(), heartbeat_file(dir.path()), HEARTBEAT_LIVE);
 
     let started = Instant::now();
     let report = run(dir.path(), &environment(&editors, 60_000));

@@ -1,10 +1,11 @@
 //! Per-task write attribution: flagging, restoring and dirty-before handling.
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::native_runs::scope_guard::{
     capture_task_baseline, changed_since, overlapping_writes, restore_task_violations,
     verify_task_writes,
 };
+use aidp_testkit::scripted_runner::ScriptedRunner;
+use aidp_testkit::write_file::write_file;
 use aidp_testkit::FakeGit;
 use std::path::Path;
 
@@ -26,12 +27,6 @@ const STRAY_CONTENT: &str = "stray\n";
 const INITIAL_SRC: &str = "fn a() {}\n";
 const CRLF: &str = "\r\n";
 const LF: &str = "\n";
-
-fn write(dir: &Path, relative: &str, content: &str) {
-    let target = dir.join(relative);
-    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    std::fs::write(target, content).unwrap();
-}
 
 fn read(dir: &Path, relative: &str) -> String {
     std::fs::read_to_string(dir.join(relative)).unwrap()
@@ -58,7 +53,7 @@ fn a_file_unreadable_before_the_task_is_never_deleted() {
     std::fs::create_dir(workspace.join(DOCS_FILE)).unwrap();
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
     std::fs::remove_dir(workspace.join(DOCS_FILE)).unwrap();
-    write(workspace, DOCS_FILE, DIRTY_DOCS);
+    write_file(workspace, DOCS_FILE, DIRTY_DOCS);
 
     let violations = owned(&[DOCS_FILE]);
     restore_task_violations(workspace, &violations, &baseline, &git).unwrap();
@@ -72,8 +67,8 @@ fn task_write_outside_its_files_is_flagged_and_restored() {
     let (repo, git) = repo_with_docs();
     let workspace = repo.path();
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
-    write(workspace, SRC_FILE, SRC_EDIT_ONE);
-    write(workspace, DOCS_FILE, TAMPERED_DOCS);
+    write_file(workspace, SRC_FILE, SRC_EDIT_ONE);
+    write_file(workspace, DOCS_FILE, TAMPERED_DOCS);
 
     let changed = changed_since(workspace, &baseline, &git).unwrap();
     let verdict = verify_task_writes(&changed, &owned(&[SRC_FILE]), &[], &[]);
@@ -90,8 +85,8 @@ fn sibling_file_is_untouched_by_restore() {
     let (repo, git) = repo_with_docs();
     let workspace = repo.path();
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
-    write(workspace, SIBLING_FILE, SIBLING_WORK);
-    write(workspace, NEW_DOCS_FILE, STRAY_CONTENT);
+    write_file(workspace, SIBLING_FILE, SIBLING_WORK);
+    write_file(workspace, NEW_DOCS_FILE, STRAY_CONTENT);
 
     let changed = changed_since(workspace, &baseline, &git).unwrap();
     let verdict = verify_task_writes(&changed, &owned(&[SRC_FILE]), &[], &[]);
@@ -133,9 +128,9 @@ fn allowed_extra_is_not_a_violation() {
 fn file_dirty_before_and_unchanged_is_not_attributed() {
     let (repo, git) = repo_with_docs();
     let workspace = repo.path();
-    write(workspace, DOCS_FILE, DIRTY_DOCS);
+    write_file(workspace, DOCS_FILE, DIRTY_DOCS);
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
-    write(workspace, SRC_FILE, SRC_EDIT_THREE);
+    write_file(workspace, SRC_FILE, SRC_EDIT_THREE);
 
     let changed = changed_since(workspace, &baseline, &git).unwrap();
 
@@ -147,9 +142,9 @@ fn file_dirty_before_and_unchanged_is_not_attributed() {
 fn dirty_file_edited_again_is_attributed() {
     let (repo, git) = repo_with_docs();
     let workspace = repo.path();
-    write(workspace, DOCS_FILE, DIRTY_DOCS);
+    write_file(workspace, DOCS_FILE, DIRTY_DOCS);
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
-    write(workspace, DOCS_FILE, SECOND_EDIT_DOCS);
+    write_file(workspace, DOCS_FILE, SECOND_EDIT_DOCS);
 
     assert_eq!(
         changed_since(workspace, &baseline, &git).unwrap(),
@@ -162,9 +157,9 @@ fn dirty_file_edited_again_is_attributed() {
 fn dirty_before_file_written_out_of_scope_is_restored_to_its_pre_task_content() {
     let (repo, git) = repo_with_docs();
     let workspace = repo.path();
-    write(workspace, DOCS_FILE, DIRTY_DOCS);
+    write_file(workspace, DOCS_FILE, DIRTY_DOCS);
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
-    write(workspace, DOCS_FILE, TAMPERED_DOCS);
+    write_file(workspace, DOCS_FILE, TAMPERED_DOCS);
 
     let changed = changed_since(workspace, &baseline, &git).unwrap();
     let verdict = verify_task_writes(&changed, &owned(&[SRC_FILE]), &[], &[]);
@@ -191,18 +186,6 @@ fn overlapping_writes_returns_paths_changed_by_both_tasks() {
     assert!(overlapping_writes(&first, &[]).is_empty());
 }
 
-struct NoGit;
-
-impl ProcessRunner for NoGit {
-    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("no git"))
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("no git"))
-    }
-}
-
 /// An empty list would read every dirty file of the baseline as changed and restore it.
 #[test]
 fn a_git_failure_is_an_error_not_an_empty_work_tree() {
@@ -210,6 +193,7 @@ fn a_git_failure_is_an_error_not_an_empty_work_tree() {
     let workspace = repo.path();
     let baseline = capture_task_baseline(workspace, &git, None).unwrap();
 
-    assert!(changed_since(workspace, &baseline, &NoGit).is_err());
-    assert!(capture_task_baseline(workspace, &NoGit, None).is_err());
+    let no_git = ScriptedRunner::new().answering(|_| Err(std::io::Error::other("no git")));
+    assert!(changed_since(workspace, &baseline, &no_git).is_err());
+    assert!(capture_task_baseline(workspace, &no_git, None).is_err());
 }

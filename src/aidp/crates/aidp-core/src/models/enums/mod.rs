@@ -2,6 +2,7 @@ pub mod agent_role;
 pub mod auto_answer_reason;
 #[cfg(test)]
 pub(crate) mod case_kind;
+pub mod complexity_bucket;
 pub mod compose_error;
 pub mod contract_flag;
 pub mod diff_side;
@@ -12,6 +13,7 @@ pub mod expression_kind;
 pub mod fanout_items;
 pub mod findings_error;
 pub(crate) mod flow;
+pub mod gate_decision_kind;
 pub mod input_kind;
 pub mod knowledge_route;
 pub(crate) mod loop_producer;
@@ -37,6 +39,7 @@ pub mod skip_reason;
 pub mod stack;
 pub mod step;
 pub mod task_kind;
+pub mod usage_source;
 pub(crate) mod vault_setting;
 pub mod workflow_status;
 

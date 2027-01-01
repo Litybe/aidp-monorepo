@@ -10,6 +10,7 @@ pub mod exec_loop;
 pub mod external_session;
 pub mod http_routes;
 pub mod knowledge_block;
+pub mod plan_slots;
 pub mod recovery;
 pub mod reply;
 pub mod scope_guard;

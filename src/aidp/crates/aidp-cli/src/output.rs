@@ -1,5 +1,6 @@
-use crate::commands::{CommandOutput, Payload};
+use crate::models::command_output::CommandOutput;
 use crate::models::constants::embedded_command::{ERROR_PREFIX, LINE_ENDING};
+use crate::models::payload::Payload;
 use aidp_core::Format;
 use std::io::Write;
 

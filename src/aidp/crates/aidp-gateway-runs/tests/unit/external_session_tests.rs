@@ -5,6 +5,7 @@ use crate::models::agent_session_report::AgentSessionReport;
 use crate::models::constants::agent_jobs::AGENT_JOBS_DIR;
 use crate::native_runs::agent_job_builder::fixture::{sample_job, VALID_REPLY};
 use crate::native_runs::reply::REPLY_FILE;
+use aidp_testkit::wait::wait_for;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -48,15 +49,10 @@ fn report(token: &str, session: &str) -> AgentSessionReport {
 }
 
 fn wait_for_pending(board: &AgentBoard) -> String {
-    let started = Instant::now();
-    loop {
+    wait_for("no job was published", HOST_WAIT, || {
         let pending = board.summaries(crate::time::now_ms()).unwrap();
-        if let Some(first) = pending.first() {
-            return first.id.clone();
-        }
-        assert!(started.elapsed() < HOST_WAIT, "no job was published");
-        std::thread::sleep(HOST_STEP);
-    }
+        pending.first().map(|first| first.id.clone())
+    })
 }
 
 fn play(

@@ -2,8 +2,12 @@
 //! a stable process cwd during a CI probe, scheduler re-entrancy and the local
 //! dispatcher tick. Every scenario holds an `EnvGuard`, so they run one at a time.
 
+#[path = "common/config.rs"]
+mod config;
+
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use aidp_testkit::wait::holds_within;
 use aidp_testkit::{EnvGuard, HeldAgentRunner, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
@@ -27,8 +31,6 @@ const UI_TOKEN: &str = "ui-secret";
 const CLIENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Read timeout of the test's own HTTP client; covers a cold health probe.
 const CLIENT_READ_TIMEOUT: Duration = Duration::from_secs(120);
-/// Pause between two polls of a condition.
-const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Pause between two accept attempts on a non-blocking stub listener.
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -112,12 +114,9 @@ impl Daemon {
         fs::write(state_dir.join(DEFAULTS_SEEDED_MARKER), "").expect("write defaults marker");
         let listener = TcpListener::bind((LOOPBACK, 0)).expect("bind an ephemeral port");
         let config = HttpConfig {
-            state_dir,
-            vault_root,
             hook_token: HOOK_TOKEN.to_string(),
             ui_token: UI_TOKEN.to_string(),
-            read_only: false,
-            allowed_origins: vec![],
+            ..config::config(state_dir, vault_root)
         };
         let handle = serve_on(listener, config).expect("serve_on failed");
         let port = handle.port();
@@ -168,20 +167,6 @@ fn client() -> ureq::Agent {
         .timeout_connect(CLIENT_CONNECT_TIMEOUT)
         .timeout_read(CLIENT_READ_TIMEOUT)
         .build()
-}
-
-/// Polls `condition` until it holds or `deadline` elapses; returns whether it held.
-fn wait_until(deadline: Duration, mut condition: impl FnMut() -> bool) -> bool {
-    let start = Instant::now();
-    loop {
-        if condition() {
-            return true;
-        }
-        if start.elapsed() >= deadline {
-            return false;
-        }
-        thread::sleep(POLL_INTERVAL);
-    }
 }
 
 /// Connection counters of a stub server.
@@ -441,7 +426,7 @@ fn scenario_10_scheduler_never_overlaps_one_automation() {
         .expect("automation id")
         .to_string();
 
-    let skipped = wait_until(SKIP_EVENT_DEADLINE, || {
+    let skipped = holds_within(SKIP_EVENT_DEADLINE, || {
         let (status, events) = daemon.get(RECENT_EVENTS_PATH);
         status == 200 && has_skipped_event(&events, &automation_id)
     });

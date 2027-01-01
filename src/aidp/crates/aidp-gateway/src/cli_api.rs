@@ -8,6 +8,7 @@ use crate::client::{
 use crate::models::constants::http_status::STATUS_NOT_FOUND;
 use crate::models::enums::engine::Engine;
 use crate::models::gateway_http_error::GatewayHttpError;
+use crate::models::text_view::TextView;
 use crate::models::WorkspaceRequest;
 use crate::routes::{
     AUTOMATIONS, AUTOMATION_RUNS, DISPATCHER, DISPATCHER_PAUSE, DISPATCHER_RESUME, EVENTS_RECENT,
@@ -16,19 +17,6 @@ use crate::routes::{
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-/// Which human-readable rendering applies to a reply's JSON value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextView {
-    Status,
-    Sessions,
-    Automations,
-    Presets,
-    Queue,
-    Dispatcher,
-    StartedSession,
-    Raw,
-}
 
 /// A daemon answer plus the view its `text` format uses.
 #[derive(Debug)]

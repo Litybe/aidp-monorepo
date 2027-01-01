@@ -1,5 +1,6 @@
 //! A clean stop folds the write-ahead logs of the state and memory databases into their files.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_testkit::TempWorkspace;
 use std::net::TcpListener;
@@ -28,12 +29,9 @@ fn a_clean_stop_leaves_no_write_ahead_log() {
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir: state_dir.clone(),
-            vault_root: PathBuf::new(),
             hook_token: String::new(),
             ui_token: String::new(),
-            read_only: false,
-            allowed_origins: Vec::new(),
+            ..config::config(state_dir.clone(), PathBuf::new())
         },
     )
     .expect("serve");

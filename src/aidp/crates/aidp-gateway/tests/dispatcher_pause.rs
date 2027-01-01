@@ -1,5 +1,6 @@
 //! HTTP contract of the dispatcher pause routes, against a really-started daemon.
 
+use crate::common::config;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_testkit::TempWorkspace;
 use serde_json::Value;
@@ -87,12 +88,9 @@ fn boot(tag: &str) -> Daemon {
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir,
-            vault_root,
             hook_token: String::new(),
             ui_token: String::new(),
-            read_only: false,
-            allowed_origins: Vec::new(),
+            ..config::config(state_dir, vault_root)
         },
     )
     .expect("serve_on failed");

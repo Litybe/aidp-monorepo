@@ -1,5 +1,7 @@
 use super::*;
 use crate::models::constants::ready::{COMPILE_REQUESTS_DIR, COMPILE_RESULTS_DIR};
+use aidp_testkit::strings::strings;
+use aidp_testkit::write_file::write_file;
 use aidp_testkit::FakeGit;
 use aidp_util::join_parts::join_parts;
 
@@ -14,16 +16,6 @@ const META: &str = "Assets/a.cs.meta";
 const EOL_FILE: &str = "Assets/eol.txt";
 const SETTINGS_ASSET: &str = "ProjectSettings/Foo.asset";
 const RENAMED_CODE: &str = "Assets/c.cs";
-
-fn write(dir: &Path, name: &str, body: &str) {
-    let path = dir.join(name);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, body).unwrap();
-}
-
-fn paths(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| name.to_string()).collect()
-}
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -49,7 +41,7 @@ impl Fixture {
             &self.work,
             &["worktree", "add", "--detach", other_text, MAIN],
         );
-        write(&other, name, body);
+        write_file(&other, name, body);
         self.run(&other, &["add", "--", name]);
         self.run(&other, &["commit", "-m", branch]);
         let refspec = format!("{PUSH_REFSPEC_PREFIX}{branch}");
@@ -108,7 +100,7 @@ fn sync(fixture: &Fixture, mode: UnitySyncMode, target: Option<&str>) -> UnitySy
 
 #[test]
 fn classification_sorts_noise_metas_eol_only_and_the_rest() {
-    let changed = paths(&[
+    let changed = strings(&[
         NEVER_COMMIT,
         PACKAGES_LOCK,
         "ProjectSettings/Foo.asset",
@@ -119,7 +111,7 @@ fn classification_sorts_noise_metas_eol_only_and_the_rest() {
         EOL_FILE,
         OTHER_CODE,
     ]);
-    let real = paths(&[
+    let real = strings(&[
         "ProjectSettings/sub/Bar.asset",
         "Assets/orphan.cs.meta",
         META,
@@ -129,25 +121,25 @@ fn classification_sorts_noise_metas_eol_only_and_the_rest() {
     let classes = classify_changes(&changed, &real);
     assert_eq!(
         classes.discard,
-        paths(&[
+        strings(&[
             NEVER_COMMIT,
             PACKAGES_LOCK,
             "ProjectSettings/Foo.asset",
             EOL_FILE
         ])
     );
-    assert_eq!(classes.metas, paths(&["Assets/orphan.cs.meta"]));
+    assert_eq!(classes.metas, strings(&["Assets/orphan.cs.meta"]));
     assert_eq!(
         classes.other,
-        paths(&["ProjectSettings/sub/Bar.asset", META, CODE, OTHER_CODE])
+        strings(&["ProjectSettings/sub/Bar.asset", META, CODE, OTHER_CODE])
     );
 }
 
 #[test]
 fn tracked_changes_skip_untracked_and_follow_renames() {
     let fixture = fixture();
-    write(&fixture.work, "Assets/new.cs", "n\n");
-    write(&fixture.work, CODE, "changed\n");
+    write_file(&fixture.work, "Assets/new.cs", "n\n");
+    write_file(&fixture.work, CODE, "changed\n");
     std::fs::rename(
         fixture.work.join(OTHER_CODE),
         fixture.work.join(RENAMED_CODE),
@@ -156,28 +148,28 @@ fn tracked_changes_skip_untracked_and_follow_renames() {
     fixture.run(&fixture.work, &["add", "--", OTHER_CODE, RENAMED_CODE]);
     let mut changed = tracked_changes(&fixture.git, &fixture.work).unwrap();
     changed.sort();
-    assert_eq!(changed, paths(&[CODE, RENAMED_CODE]));
+    assert_eq!(changed, strings(&[CODE, RENAMED_CODE]));
 }
 
 #[test]
 fn eol_only_changes_are_not_real_changes() {
     let fixture = fixture();
-    write(&fixture.work, EOL_FILE, "x\ny\n");
-    write(&fixture.work, CODE, "changed\n");
+    write_file(&fixture.work, EOL_FILE, "x\ny\n");
+    write_file(&fixture.work, CODE, "changed\n");
     assert_eq!(
         non_eol_changes(&fixture.git, &fixture.work).unwrap(),
-        paths(&[CODE])
+        strings(&[CODE])
     );
 }
 
 #[test]
 fn checkout_mode_puts_the_checkout_on_the_ref_and_discards_noise() {
     let fixture = fixture();
-    write(&fixture.work, EOL_FILE, "x\ny\n");
-    write(&fixture.work, SETTINGS_ASSET, "edited\n");
+    write_file(&fixture.work, EOL_FILE, "x\ny\n");
+    write_file(&fixture.work, SETTINGS_ASSET, "edited\n");
     let report = sync(&fixture, UnitySyncMode::Checkout, Some(FEATURE));
     assert!(report.passed, "{:?}", report.error);
-    assert_eq!(report.discarded, paths(&[EOL_FILE, SETTINGS_ASSET]));
+    assert_eq!(report.discarded, strings(&[EOL_FILE, SETTINGS_ASSET]));
     assert_eq!(fixture.current_branch(), FEATURE);
     assert_eq!(
         report.head_sha,
@@ -198,10 +190,10 @@ fn restore_mode_gives_the_checkout_back_to_the_base_branch() {
 #[test]
 fn an_orphan_meta_on_the_base_branch_is_committed_and_pushed() {
     let fixture = fixture();
-    write(&fixture.work, META, "guid\n");
+    write_file(&fixture.work, META, "guid\n");
     let report = sync(&fixture, UnitySyncMode::Checkout, Some(FEATURE));
     assert!(report.passed, "{:?}", report.error);
-    assert_eq!(report.committed_meta, paths(&[META]));
+    assert_eq!(report.committed_meta, strings(&[META]));
     let pushed = fixture.run(&fixture.bare, &["log", "-1", "--format=%s", MAIN]);
     assert_eq!(pushed, META_COMMIT_MESSAGE);
 }
@@ -210,20 +202,20 @@ fn an_orphan_meta_on_the_base_branch_is_committed_and_pushed() {
 fn an_orphan_meta_off_the_base_branch_is_discarded() {
     let fixture = fixture();
     fixture.run(&fixture.work, &["checkout", "-b", FEATURE, "origin/feat/x"]);
-    write(&fixture.work, META, "guid\n");
+    write_file(&fixture.work, META, "guid\n");
     let report = sync(&fixture, UnitySyncMode::Restore, None);
     assert!(report.passed, "{:?}", report.error);
     assert!(report.committed_meta.is_empty());
-    assert_eq!(report.discarded, paths(&[META]));
+    assert_eq!(report.discarded, strings(&[META]));
 }
 
 #[test]
 fn a_dirty_file_outside_the_list_blocks_without_checkout() {
     let fixture = fixture();
-    write(&fixture.work, CODE, "dirty\n");
+    write_file(&fixture.work, CODE, "dirty\n");
     let report = sync(&fixture, UnitySyncMode::Checkout, Some(FEATURE));
     assert!(!report.passed);
-    assert_eq!(report.blocked, paths(&[CODE]));
+    assert_eq!(report.blocked, strings(&[CODE]));
     assert!(report.error.is_some());
     assert_eq!(fixture.current_branch(), "main");
     assert_eq!(
@@ -244,10 +236,10 @@ fn an_unknown_ref_fails_without_panicking() {
 #[test]
 fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
     let fixture = fixture();
-    write(
+    write_file(
         &fixture.work,
         ".aidp/editor/heartbeat.json",
-        &format!(
+        format!(
             r#"{{"at":"{}","state":"idle","staleAfterSeconds":60}}"#,
             aidp_util::time::iso_millis(Utc::now())
         ),
@@ -303,10 +295,10 @@ fn restore_fast_forwards_despite_several_merge_heads() {
 fn an_editor_silent_for_135_seconds_is_still_asked_to_compile() {
     let fixture = fixture();
     let at = Utc::now() - chrono::TimeDelta::seconds(135);
-    write(
+    write_file(
         &fixture.work,
         ".aidp/editor/heartbeat.json",
-        &format!(
+        format!(
             r#"{{"at":"{}","state":"reloading"}}"#,
             aidp_util::time::iso_millis(at)
         ),

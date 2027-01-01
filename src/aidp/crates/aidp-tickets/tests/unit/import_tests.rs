@@ -1,8 +1,11 @@
 use super::*;
 use crate::budget::BudgetStats;
 use crate::budget_ticket::TicketCeilings;
+use crate::ledger;
 use crate::model::Status;
-use crate::store::{ListFilter, TicketStore};
+use crate::models::list_filter::ListFilter;
+use crate::store::TicketStore;
+use aidp_testkit::write_file::write_file;
 use aidp_testkit::TempWorkspace;
 use std::collections::BTreeMap;
 
@@ -40,32 +43,28 @@ const CONFIG: &str = include_str!("../fixtures/legacy_todo/config.yaml");
 const ROUTING: &str = include_str!("../fixtures/legacy_todo/routing.yaml");
 const GOOD_EVENTS: usize = 13;
 
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
 fn legacy_tree(vault: &Path) -> PathBuf {
     let todo = vault.join(LEGACY_TODO_DIR);
     for (name, text) in LIVE_FILES {
-        write(&todo.join(SERVICE).join(name), text);
+        write_file(&todo.join(SERVICE), name, text);
     }
-    write(
-        &todo.join(SERVICE).join("archive").join("LOC-3.md"),
+    write_file(
+        &todo.join(SERVICE).join("archive"),
+        "LOC-3.md",
         ARCHIVED_NOTE,
     );
-    write(&todo.join("unrouted").join("GH-900.md"), UNROUTED_NOTE);
-    write(&todo.join(SERVICE).join("broken.md"), BROKEN_NOTE);
-    write(&todo.join(SERVICE).join("_PixelHood.md"), BOARD_NOTE);
-    write(&todo.join("_TODO.md"), BOARD_NOTE);
+    write_file(&todo.join("unrouted"), "GH-900.md", UNROUTED_NOTE);
+    write_file(&todo.join(SERVICE), "broken.md", BROKEN_NOTE);
+    write_file(&todo.join(SERVICE), "_PixelHood.md", BOARD_NOTE);
+    write_file(&todo, "_TODO.md", BOARD_NOTE);
     let state = todo.join(LEGACY_STATE_DIR);
-    write(&state.join(LEGACY_EVENTS_FILE), EVENTS);
-    write(&state.join(LEGACY_COUNTER_FILE), COUNTER);
-    write(&state.join(LEGACY_BUDGET_STATS_FILE), BUDGET_STATS);
-    write(&state.join(LEGACY_TICKET_BUDGET_FILE), TICKET_BUDGET);
-    write(&state.join(LEGACY_GITHUB_SYNC_FILE), GITHUB_SYNC);
-    write(&todo.join(CONFIG_YAML_FILE), CONFIG);
-    write(&todo.join(ROUTING_FILE), ROUTING);
+    write_file(&state, LEGACY_EVENTS_FILE, EVENTS);
+    write_file(&state, LEGACY_COUNTER_FILE, COUNTER);
+    write_file(&state, LEGACY_BUDGET_STATS_FILE, BUDGET_STATS);
+    write_file(&state, LEGACY_TICKET_BUDGET_FILE, TICKET_BUDGET);
+    write_file(&state, LEGACY_GITHUB_SYNC_FILE, GITHUB_SYNC);
+    write_file(&todo, CONFIG_YAML_FILE, CONFIG);
+    write_file(&todo, ROUTING_FILE, ROUTING);
     todo
 }
 
@@ -212,9 +211,10 @@ fn a_second_open_never_imports_again() {
     let todo = legacy_tree(workspace.path());
     let store = TicketStore::open(workspace.path()).unwrap();
     store.move_to_service("LOC-7", "other").unwrap();
-    write(
-        &todo.join(SERVICE).join("GH-5000.md"),
-        &LIVE_FILES[0].1.replace("GH-401", "GH-5000"),
+    write_file(
+        &todo.join(SERVICE),
+        "GH-5000.md",
+        LIVE_FILES[0].1.replace("GH-401", "GH-5000"),
     );
     store
         .database()
@@ -250,7 +250,7 @@ fn an_existing_config_in_the_state_directory_is_not_overwritten() {
         .parent()
         .unwrap()
         .to_path_buf();
-    write(&dir.join(CONFIG_YAML_FILE), "local:\n  key_prefix: ZED\n");
+    write_file(&dir, CONFIG_YAML_FILE, "local:\n  key_prefix: ZED\n");
 
     let store = TicketStore::open(workspace.path()).unwrap();
 
@@ -274,11 +274,8 @@ fn stored_report(store: &TicketStore) -> serde_json::Value {
 fn vault_with_journal(name: &str, journal: &str) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
     let todo = workspace.path().join(LEGACY_TODO_DIR);
-    write(&todo.join(SERVICE).join(LIVE_FILES[0].0), LIVE_FILES[0].1);
-    write(
-        &todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE),
-        journal,
-    );
+    write_file(&todo.join(SERVICE), LIVE_FILES[0].0, LIVE_FILES[0].1);
+    write_file(&todo.join(LEGACY_STATE_DIR), LEGACY_EVENTS_FILE, journal);
     workspace
 }
 
@@ -405,7 +402,7 @@ fn an_unreadable_journal_leaves_the_import_to_be_run_again() {
     drop(store);
 
     fs::remove_dir(&journal).unwrap();
-    write(&journal, EVENTS);
+    write_file(&todo.join(LEGACY_STATE_DIR), LEGACY_EVENTS_FILE, EVENTS);
     let database =
         std::sync::Arc::new(aidp_state::StateDb::open_in(workspace.state_dir()).unwrap());
     let store = TicketStore::open_with(workspace.path(), database).unwrap();
