@@ -6,10 +6,10 @@
 
 use crate::models::state_rebind_report::StateRebindReport;
 use aidp_state::models::constants::plain_path::PATH_KEYED_PREFIXES;
-use aidp_state::plain_path::{path_under, plain_path_str, repair_stored_path, trim_separators};
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::META_VAULT_ROOT;
 use aidp_tickets::state_access::{meta_get, meta_set};
+use aidp_util::paths::{path_under, plain_path_str, repair_stored_path, trim_separators};
 use anyhow::{bail, Context};
 use rusqlite::Connection;
 use std::path::Path;

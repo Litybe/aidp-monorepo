@@ -4,7 +4,7 @@ use aidp_core::clock::FixedClock;
 
 const RATE_LIMIT: &str = include_str!("../fixtures/github_rate_limit/rate_limit.json");
 const NOW: &str = "2026-10-09T08:00:00Z";
-const GRAPHQL_RESET: &str = "2026-10-09T09:30:00Z";
+const GRAPHQL_RESET: &str = "2026-10-09T09:30:00.000Z";
 const GRAPHQL_REMAINING: u64 = 3760;
 const GRAPHQL_USED: u64 = 1240;
 const CORE_REMAINING: u64 = 4988;

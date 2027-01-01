@@ -12,8 +12,6 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 1800;
 pub const EVENT_POLL_MS: u64 = 250;
 /// Extension of a registered agent file.
 pub const AGENT_EXTENSION: &str = "md";
-/// Line opening and closing the front matter of a registered agent file.
-pub const FRONT_MATTER_FENCE: &str = "---";
 /// Characters of a failed agent's output kept in the error message.
 pub const FAILURE_TAIL_CHARS: usize = 600;
 /// Exit code of a delegated task stopped by Ctrl-C or SIGTERM: 128 plus SIGINT.

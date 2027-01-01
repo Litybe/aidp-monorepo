@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 use aidp_agents::AgentSpec;
 use aidp_core::process_runner::ProcessSpec;
 
-use crate::models::constants::child_process::PERSONA_SEPARATOR;
 use crate::models::constants::launch::{
     ALL_TOOLS, ALL_TOOLS_LABEL, DENIED_MCP_NOTE_PREFIX, RULE_SEPARATOR,
 };

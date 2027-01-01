@@ -28,6 +28,6 @@ expression: normalized
       "tokens_used": null
     }
   ],
-  "started_at": "2026-01-01T00:00:00+00:00",
+  "started_at": "2026-01-01T00:00:00.000Z",
   "workspace_root": "<WORKSPACE>"
 }

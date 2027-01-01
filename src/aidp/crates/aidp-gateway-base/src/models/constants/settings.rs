@@ -13,8 +13,6 @@ pub const ROUTING_FILE: &str = "routing.yaml";
 pub const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 /// Key of the changed section in the event.
 pub const EVENT_SECTION_KEY: &str = "section";
-/// Extension suffix of the file written before the rename.
-pub const TEMP_SUFFIX: &str = "settings-tmp";
 
 pub const KEY_MODELS: &str = "models";
 pub const KEY_SYSTEM: &str = "system";

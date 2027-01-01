@@ -2,6 +2,7 @@
 //! A report that carries a subscription snapshot feeds the rate-limit snapshot the dispatcher routes on.
 
 use crate::models::constants::http_status::{STATUS_FORBIDDEN, STATUS_UNAUTHORIZED};
+use aidp_util::sync::{lock, try_lock};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,12 +41,6 @@ fn cache() -> &'static Cache {
 fn flights() -> &'static Flights {
     static FLIGHTS: std::sync::OnceLock<Flights> = std::sync::OnceLock::new();
     FLIGHTS.get_or_init(Flights::default)
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The `--provider` value of an entry's fixed arguments.
@@ -169,7 +164,7 @@ fn failed_quota(config: &ProvidersConfig, id: &str, message: &str) -> ProviderQu
             .map(|runner| runner.as_str().to_string())
             .unwrap_or_default(),
         report: QuotaReport::failed(message),
-        fetched_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        fetched_at: aidp_util::time::iso_millis(chrono::Utc::now()),
     }
 }
 
@@ -187,7 +182,7 @@ fn cache_key(config: &ProvidersConfig, id: &str) -> String {
 
 /// The cached read of `key` when it began later than `newer_than`, or than `CACHE_TTL` without one.
 fn fresh(key: &str, newer_than: Option<Instant>) -> Option<Option<ProviderQuota>> {
-    let guard = locked(cache());
+    let guard = lock(cache());
     let (at, quota) = guard.get(key)?;
     newer_than
         .map_or(at.elapsed() < CACHE_TTL, |asked| *at > asked)
@@ -255,18 +250,14 @@ fn shown_quota_for_key(
     key: String,
     fetch: impl FnOnce() -> Option<ProviderQuota> + Send + 'static,
 ) -> Option<ProviderQuota> {
-    let stale = locked(cache())
+    let stale = lock(cache())
         .get(&key)
         .filter(|(at, _)| (CACHE_TTL..STALE_LIMIT).contains(&at.elapsed()))
         .map(|(_, quota)| quota.clone());
     let Some(quota) = stale else {
         return cached_quota_for_key(&key, None, fetch);
     };
-    let idle = locked(flights())
-        .entry(key.clone())
-        .or_default()
-        .try_lock()
-        .is_ok();
+    let idle = try_lock(lock(flights()).entry(key.clone()).or_default()).is_some();
     if idle {
         let _ = std::thread::Builder::new().spawn(move || cached_quota_for_key(&key, None, fetch));
     }
@@ -281,14 +272,14 @@ fn cached_quota_for_key(
     if let Some(quota) = fresh(key, newer_than) {
         return quota;
     }
-    let flight = Arc::clone(locked(flights()).entry(key.to_string()).or_default());
-    let _in_flight = locked(&flight);
+    let flight = Arc::clone(lock(flights()).entry(key.to_string()).or_default());
+    let _in_flight = lock(&flight);
     if let Some(quota) = fresh(key, newer_than) {
         return quota;
     }
     let started = Instant::now();
     let fetched = fetch();
-    let mut guard = locked(cache());
+    let mut guard = lock(cache());
     let previous = guard.get(key).and_then(|(_, quota)| quota.clone());
     let quota = keep_last_known(previous, fetched);
     guard.insert(key.to_string(), (started, quota.clone()));
@@ -311,7 +302,7 @@ fn fetch_quota(
         provider: id.to_string(),
         runner: runner.as_str().to_string(),
         report,
-        fetched_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        fetched_at: aidp_util::time::iso_millis(chrono::Utc::now()),
     })
 }
 

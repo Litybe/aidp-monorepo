@@ -1,10 +1,9 @@
 use super::*;
 use crate::gh::with_runner;
-use aidp_core::models::process::{ProcessSpec, ScriptedOutput};
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
+use aidp_core::models::process::ScriptedOutput;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
 use std::fs;
-use std::sync::Arc;
 use tempfile::TempDir;
 
 const WORKFLOW: &str = "unity-tests.yml";
@@ -227,26 +226,17 @@ fn the_commit_lookups_use_the_ref_the_sha_and_the_repo() {
 }
 
 /// Downloads like `gh run download`, which refuses to write over an existing file.
-struct NoOverwriteDownload(PathBuf);
-
-impl ProcessRunner for NoOverwriteDownload {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        let taken = self.0.exists();
+fn no_overwrite_download(file: PathBuf) -> ScriptedRunner {
+    ScriptedRunner::new().answering(move |_| {
+        let taken = file.exists();
         if !taken {
-            fs::write(&self.0, r#"{"tests":7}"#)?;
+            fs::write(&file, r#"{"tests":7}"#)?;
         }
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: i32::from(taken),
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("spawn is not scripted"))
-    }
+        Ok(ScriptedOutput {
+            status_code: i32::from(taken),
+            ..ScriptedOutput::default()
+        })
+    })
 }
 
 #[test]
@@ -256,7 +246,7 @@ fn a_report_already_downloaded_is_read_again() {
     request.artifact = Some(ARTIFACT.to_string());
     request.download_root = root.path().to_path_buf();
     let file = artifact_dir(&request, RUN_ID).join("result.json");
-    let runner: Arc<dyn ProcessRunner> = Arc::new(NoOverwriteDownload(file));
+    let runner = no_overwrite_download(file).runner();
     let read = || {
         fetch_report(
             &request,

@@ -1,52 +1,12 @@
 use super::*;
 use aidp_core::models::enums::diff_side::DiffSide;
-use aidp_core::models::process::ScriptedOutput;
-use aidp_core::process_runner::ProcessSpec;
-use aidp_core::process_runner::{ScriptedProcessRunner, SpawnedChild};
-use std::collections::VecDeque;
-use std::sync::Mutex;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 
 const REVIEW_REPLY: &str = include_str!("fixtures/pr_writes/review_submitted.json");
 const COMMENT: &str = include_str!("fixtures/pr_writes/comment.json");
 
 const REPO: &str = "o/r";
 const HEAD: &str = "abc123";
-
-struct RecordingRunner {
-    replies: Mutex<VecDeque<String>>,
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl RecordingRunner {
-    fn new(replies: &[&str]) -> Self {
-        Self {
-            replies: Mutex::new(replies.iter().map(|reply| reply.to_string()).collect()),
-            calls: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
-    }
-}
-
-impl ProcessRunner for RecordingRunner {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        let reply = self.replies.lock().unwrap().pop_front().unwrap_or_default();
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: 0,
-                stdout: reply.into_bytes(),
-                stderr: Vec::new(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("spawn is not scripted"))
-    }
-}
 
 fn args(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| part.to_string()).collect()
@@ -66,7 +26,7 @@ fn draft(path: &str, line: u32, body: &str) -> ReviewDraft {
 
 #[test]
 fn review_with_two_drafts_is_one_gh_call() {
-    let runner = RecordingRunner::new(&[REVIEW_REPLY]);
+    let runner = ScriptedRunner::new().replies([REVIEW_REPLY]);
     let drafts = vec![draft("a.rs", 3, "first"), draft("b.rs", 9, "second")];
     let outcome = review_submit(
         &runner,
@@ -78,7 +38,7 @@ fn review_with_two_drafts_is_one_gh_call() {
         &drafts,
     )
     .unwrap();
-    let calls = runner.calls();
+    let calls = runner.argvs();
     assert_eq!(calls.len(), 1);
     assert_eq!(
         calls[0][..4],
@@ -131,11 +91,11 @@ fn review_events_serialize_to_github_names() {
 
 #[test]
 fn global_comment_paths() {
-    let runner = RecordingRunner::new(&[COMMENT, COMMENT, ""]);
+    let runner = ScriptedRunner::new().replies([COMMENT, COMMENT, ""]);
     let created = comment_create(&runner, REPO, 7, "hi").unwrap();
     comment_edit(&runner, REPO, CommentKind::Conversation, 55, "edited").unwrap();
     comment_delete(&runner, REPO, CommentKind::Conversation, 55).unwrap();
-    let calls = runner.calls();
+    let calls = runner.argvs();
     assert_eq!(
         calls[0][..4],
         args(&["api", "-X", "POST", "repos/o/r/issues/7/comments"])[..]
@@ -153,11 +113,11 @@ fn global_comment_paths() {
 
 #[test]
 fn review_comment_edit_delete_and_create_paths() {
-    let runner = RecordingRunner::new(&[COMMENT, COMMENT, ""]);
+    let runner = ScriptedRunner::new().replies([COMMENT, COMMENT, ""]);
     inline_comment_create(&runner, REPO, 7, HEAD, &draft("a.rs", 3, "x")).unwrap();
     comment_edit(&runner, REPO, CommentKind::Review, 55, "edited").unwrap();
     comment_delete(&runner, REPO, CommentKind::Review, 55).unwrap();
-    let calls = runner.calls();
+    let calls = runner.argvs();
     assert_eq!(calls[0][3], "repos/o/r/pulls/7/comments");
     assert_eq!(calls[1][3], "repos/o/r/pulls/comments/55");
     assert_eq!(
@@ -181,11 +141,11 @@ fn inline_payload_flattens_anchor_beside_commit() {
 
 #[test]
 fn comment_author_reads_user_login() {
-    let runner = RecordingRunner::new(&[COMMENT]);
+    let runner = ScriptedRunner::new().replies([COMMENT]);
     let login = comment_author(&runner, REPO, CommentKind::Conversation, 55).unwrap();
     assert_eq!(login, "alice");
     assert_eq!(
-        runner.calls()[0],
+        runner.argvs()[0],
         args(&["api", "repos/o/r/issues/comments/55"])
     );
 }

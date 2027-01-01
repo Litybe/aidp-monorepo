@@ -4,7 +4,6 @@ use std::fs;
 
 const CONFIG: &str = include_str!("../fixtures/settings/config.yaml");
 const ROUTING: &str = include_str!("../fixtures/settings/routing.yaml");
-const TEMP_FILE: &str = "config.yaml.settings-tmp";
 
 fn vault_with(config: Option<&str>, routing: Option<&str>) -> TempWorkspace {
     let vault = TempWorkspace::new("settings-vault");
@@ -79,7 +78,14 @@ fn a_budget_put_changes_only_the_given_keys_and_keeps_the_comments() {
     assert!(text.contains("# tickets in-progress at once"));
     assert!(text.contains("dispatcher_extra_note: kept"));
     assert!(text.contains("    code: 4M"));
-    assert!(!todo_file(vault.path(), TEMP_FILE).exists());
+    let config = todo_file(vault.path(), CONFIG_FILE);
+    assert!(fs::read_dir(config.parent().unwrap())
+        .unwrap()
+        .all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
 }
 
 #[test]

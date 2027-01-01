@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use aidp_core::models::constants::skills::SKILL_ROOT_ENV;
 use aidp_core::process_runner::{kill_tree, wait_for_exit};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 use anyhow::{anyhow, bail};
 
 use crate::models::constants::process::CLAUDE_BIN_ENV;

@@ -89,7 +89,8 @@ Run from `src/aidp`.
 
 ## Shared pieces: use them, do not write another
 
-- Text, dates, URLs, home folder, frontmatter, env variable and folder names: `aidp-util`.
+- Text, dates, URLs, home folder, frontmatter, env variable and folder names: `aidp-util`. Comparing or spelling a path (`path_key`, `same_path`, `to_forward_slashes`): `aidp_util::paths`.
+- Locks: `aidp_util::sync`, which recovers a poisoned lock; clippy bans `Mutex::lock` and `RwLock::read`/`write` elsewhere.
 - Run a command with a time limit: `aidp_core::bounded_process`; call `git` or `gh`: `aidp_core::tool_client`.
 - A failure with an HTTP status and an exit code: `aidp_core::DomainError`. State of a run: `RunStatus`.
 - A JSON file of the daemon: `JsonStore`. A CLI argument with a closed list of values: `Choices`.
@@ -102,9 +103,9 @@ Run from `src/aidp`.
 
 - No `clap` in `aidp-integrations`, `aidp-gateway`, its four layers, `aidp-tickets`; no `derive(Subcommand)` there.
 - `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`; the leaf `aidp-fsm` (the `Machine` trait) is allowed.
-- No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing).
+- No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing). `deny.toml` bans it, and `clap` outside `aidp-cli`.
 - `cargo deny check` and `cargo hakari verify` pass. Copied blocks stay under the ceiling of `.jscpd.json`.
-- `aidp-util` depends on no other workspace crate; `aidp-agents` only on `aidp-util` and `aidp-api-types`. `aidp-provider-claude`, `aidp-provider-gemini`, `aidp-provider-antigravity` and `aidp-provider-hermes` implement its traits, never depend on `aidp-gateway` nor on each other (`aidp-provider-stdio` is a shared base); in the gateway and the cli only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name them.
+- `aidp-util` depends on no other workspace crate; `aidp-agents` only on `aidp-util` and `aidp-api-types`; `aidp-flows` only on `aidp-fsm`, `aidp-api-types` and `aidp-util`. `aidp-provider-claude`, `aidp-provider-gemini`, `aidp-provider-antigravity` and `aidp-provider-hermes` implement its traits, never depend on `aidp-gateway` nor on each other (`aidp-provider-stdio` is a shared base); in the gateway and the cli only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name them.
 - Every crate inherits workspace lints and has `license.workspace = true`.
 
 ## Changing schemas or behavior

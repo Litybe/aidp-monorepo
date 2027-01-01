@@ -7,7 +7,7 @@ use crate::models::constants::doctor::{
 use crate::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use crate::models::{DoctorActionOutcome, DoctorCandidate, DoctorIncident};
 use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
-use crate::sync::lock;
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 

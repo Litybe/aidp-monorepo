@@ -1,9 +1,8 @@
-use crate::models::constants::mcp_configuration::{
-    INVALID_CONFIGURATION, INVALID_ID, MAX_ID_BYTES, UNKNOWN_REFERENCE,
-};
+use crate::models::constants::mcp_configuration::{INVALID_ID, MAX_ID_BYTES, UNKNOWN_REFERENCE};
 use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
-use crate::sync::lock;
+use aidp_agents::models::constants::mcp::INVALID_CONFIGURATION;
 pub use aidp_agents::McpConfiguration;
+use aidp_util::sync::lock;
 use std::sync::Arc;
 
 impl McpConfigurationRegistry {

@@ -28,8 +28,6 @@ pub const META_DISPATCHER_STATE: &str = "dispatcher_state";
 pub const META_TICKETS_REPORT: &str = "tickets_import_report";
 /// Extension of the legacy session records.
 pub const SESSION_RECORD_SUFFIX: &str = ".json";
-/// Name prefix of every generated note.
-pub const NOTE_PREFIX: &str = "_";
 /// Extension of a note.
 pub const NOTE_SUFFIX: &str = ".md";
 /// Name of the generated dashboard note, directly under `Pipelines`.

@@ -17,7 +17,7 @@ const REPLY_TEXT: &str = "429 rate limit reached";
 const PASS_STATEMENT_BUDGET: usize = 6;
 
 fn paused_art_run(root: &std::path::Path) -> (RunState, NativeRunView) {
-    let started_at = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let started_at = aidp_util::time::iso_millis(chrono::Utc::now() - chrono::Duration::hours(1));
     let run_dir = root.join("art-run");
     let stage_dir = run_dir.join(STAGE);
     std::fs::create_dir_all(&stage_dir).unwrap();

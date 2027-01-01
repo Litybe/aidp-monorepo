@@ -1,6 +1,8 @@
 //! Unity test runs (batchmode and file bridge), NUnit results, known failures and editor readiness.
 //! Pure of any CLI or daemon concern: the `aidp` front ends call it.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod batch;
 pub mod bridge_file;
 pub mod captures;
@@ -39,3 +41,7 @@ pub use models::{
 pub use ready::ensure_ready;
 pub use runner::run_tests;
 pub use sync::sync_project;
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

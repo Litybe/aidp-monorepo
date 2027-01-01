@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, Once};
 
 use aidp_agents::AgentControl;
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 
 use super::constants::agent_delegation::INTERRUPTED_EXIT_CODE;
 

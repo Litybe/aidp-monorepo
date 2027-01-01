@@ -24,3 +24,15 @@ proptest! {
         let _ = (decode_query(&raw), decode_path_strict(&raw));
     }
 }
+
+#[test]
+fn encode_segment_escapes_everything_but_unreserved() {
+    assert_eq!(encode_segment("aidp:ready"), "aidp%3Aready");
+    assert_eq!(encode_segment("good first issue"), "good%20first%20issue");
+    assert_eq!(encode_segment("a-b_c.d~e"), "a-b_c.d~e");
+}
+
+#[test]
+fn file_names_are_percent_encoded() {
+    assert_eq!(encode_segment("a b é.html"), "a%20b%20%C3%A9.html");
+}

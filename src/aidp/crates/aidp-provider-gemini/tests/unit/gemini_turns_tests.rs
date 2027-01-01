@@ -15,7 +15,7 @@ use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::gemini_provider::GeminiProvider;
 use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
-use aidp_provider_stdio::models::constants::child_process::PERSONA_SEPARATOR;
+use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 
 const SUCCESS: &str = include_str!("../fixtures/gemini/success.jsonl");
 const SESSION_ID: &str = "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60";
@@ -313,6 +313,18 @@ fn a_good_turn_keeps_the_session_waiting() {
     assert_eq!(stdin_of(&session, 0), format!("{PERSONA}\n\n{PROMPT}"));
     assert!(!args_of(&session, 0).contains(&"--resume".to_string()));
     assert!(session.events.recv_timeout(SILENCE).is_err());
+}
+
+/// A byte order mark before the first line, as a redirected Windows console writes it, is ignored.
+#[test]
+fn a_byte_order_mark_before_the_first_line_is_ignored() {
+    let session = session(
+        "gemini_turns_mark",
+        vec![turn(&format!("\u{feff}{SUCCESS}"), 0)],
+    );
+    session.handle.send_prompt(PROMPT).unwrap();
+    let events = until(&session.events, turn_ended);
+    assert!(matches!(events[0], AgentEvent::SessionStarted { .. }));
 }
 
 /// New: a second message starts a new process that resumes the provider session, without the persona.

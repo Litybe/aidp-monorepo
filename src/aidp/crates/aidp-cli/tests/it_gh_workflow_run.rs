@@ -1,8 +1,8 @@
 //! `aidp gh workflow-run` against a scripted fake `gh`.
 
 use crate::common;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
-use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde_json::Value;
 use std::fs;
@@ -30,18 +30,18 @@ const SUCCESS_LISTING: &str = r#"[{"databaseId":4242,"workflowName":"w","status"
 const ACTIVE_LISTING: &str = r#"[{"databaseId":4242,"workflowName":"w","status":"in_progress","conclusion":"","headSha":"0123456789abcdef0123456789abcdef01234567","url":"https://github.com/o/r/actions/runs/4242","createdAt":"2026-01-01T00:00:00Z"}]"#;
 
 struct FakeGh {
-    mock: MockGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: MockGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, stdout: &str) {
-        self.mock.rule(needle, 0, stdout);
+        self.mock.add(needle, 0, stdout, "");
     }
 
     fn script_run(&mut self, status: &str, conclusion: &str) {

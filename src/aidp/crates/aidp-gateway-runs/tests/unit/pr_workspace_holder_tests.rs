@@ -140,3 +140,15 @@ fn a_release_keeps_the_holder_another_run_wrote() {
     release(workspace.path(), REPO_SEGMENT, NUMBER, &other);
     assert_eq!(read(workspace.path(), REPO_SEGMENT, NUMBER), None);
 }
+
+/// The temporary file has a name of its own: nothing sitting next to the holder blocks a write.
+#[test]
+fn a_leftover_named_like_the_old_temporary_file_does_not_block_a_write() {
+    let workspace = TempWorkspace::new("gw-holder-leftover");
+    let path = holder_path(workspace.path(), REPO_SEGMENT, NUMBER);
+    std::fs::create_dir_all(path.with_file_name(format!("{HOLDER_FILE_NAME}.tmp"))).unwrap();
+
+    write(workspace.path(), REPO_SEGMENT, NUMBER, &holder()).unwrap();
+
+    assert_eq!(read(workspace.path(), REPO_SEGMENT, NUMBER), Some(holder()));
+}

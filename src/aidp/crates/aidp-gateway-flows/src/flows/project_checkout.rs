@@ -19,6 +19,7 @@ use crate::unity_lock::{self, Acquire};
 use aidp_flows::models::constants::resource;
 use aidp_flows::models::enums::WorkspaceMode;
 use aidp_flows::{ActionOutcome, FlowState, FlowStatus, StepStatus, MANUAL_PREFIX};
+use aidp_util::sync::lock;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -334,7 +335,7 @@ impl Executor {
     /// Under the key lock: a transition of the run saves its state from a copy loaded earlier.
     pub(super) fn set_released(&self, repo: &str, key: &str, released: bool) {
         let guard = self.key_lock(key);
-        let _held = crate::sync::lock(&guard);
+        let _held = lock(&guard);
         self.write_released(repo, key, released);
     }
 
@@ -365,7 +366,7 @@ impl Executor {
         let ended = job.effect_id == END_RESTORE_EFFECT;
         if is_restore_action(&job.name) && ended && !ok {
             // The checkout may still be dirty: keep it held (no release), say so once, retry later.
-            let first = crate::sync::lock(&self.restore_failed).insert(job.key.clone());
+            let first = lock(&self.restore_failed).insert(job.key.clone());
             tracing::warn!(key = %job.key, "end-of-run git.restore failed: test checkout may be dirty, retrying");
             if first {
                 self.journal(
@@ -377,7 +378,7 @@ impl Executor {
             return;
         }
         if is_restore_action(&job.name) && (ok || ended) {
-            crate::sync::lock(&self.restore_failed).remove(&job.key);
+            lock(&self.restore_failed).remove(&job.key);
             self.set_released(&job.repo, &job.key, true);
             if let Ok((_, state)) = self.load(&job.key) {
                 self.sync_resources(&state);
@@ -387,21 +388,18 @@ impl Executor {
 
     /// Keys of the ended project runs whose checkout restore is still to be redone.
     pub fn failed_restores(&self) -> Vec<String> {
-        crate::sync::lock(&self.restore_failed)
-            .iter()
-            .cloned()
-            .collect()
+        lock(&self.restore_failed).iter().cloned().collect()
     }
 
     /// Redoes, once, the end-of-run restore of every project run whose restore failed.
     pub fn retry_failed_restores(self: &Arc<Self>) {
         for key in self.failed_restores() {
             let Ok((repo, state)) = self.load(&key) else {
-                crate::sync::lock(&self.restore_failed).remove(&key);
+                lock(&self.restore_failed).remove(&key);
                 continue;
             };
             if state.effects_applied.contains(RELEASED_MARKER) {
-                crate::sync::lock(&self.restore_failed).remove(&key);
+                lock(&self.restore_failed).remove(&key);
                 continue;
             }
             self.spawn_action(ActionJob {

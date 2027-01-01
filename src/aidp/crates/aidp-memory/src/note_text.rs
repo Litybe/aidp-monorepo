@@ -6,6 +6,7 @@ use crate::models::constants::knowledge_proposals::{
 };
 use crate::models::constants::notes::FRONTMATTER_FENCE;
 use crate::models::note_draft::NoteDraft;
+use aidp_util::text::upsert_frontmatter;
 
 const LINE_BREAK: &str = "\n";
 const FIELD_SEPARATOR: char = ':';
@@ -107,16 +108,7 @@ fn has_key(line: &str, key: &str) -> bool {
 
 /// Sets a frontmatter field to a raw YAML value, adding it when absent; a file without frontmatter is returned unchanged.
 pub fn set_field(content: &str, key: &str, value: &str) -> String {
-    let Some((yaml, body)) = split_frontmatter(content) else {
-        return content.to_string();
-    };
-    let line = format!("{key}{FIELD_SEPARATOR} {value}");
-    let mut lines: Vec<String> = yaml.lines().map(str::to_string).collect();
-    match lines.iter_mut().find(|existing| has_key(existing, key)) {
-        Some(existing) => *existing = line,
-        None => lines.push(line),
-    }
-    rebuild(&lines, &body)
+    upsert_frontmatter(content, &[(key, value)]).unwrap_or_else(|| content.to_string())
 }
 
 /// Drops the frontmatter lines of the given keys.
@@ -223,7 +215,7 @@ pub fn append_evidence(content: &str, text: &str) -> String {
         }
         None => format!(
             "{}{LINE_BREAK}{LINE_BREAK}{EVIDENCE_HEADING}{LINE_BREAK}{bullet}{LINE_BREAK}",
-            content.trim_end()
+            content.replace("\r\n", LINE_BREAK).trim_end()
         ),
     }
 }

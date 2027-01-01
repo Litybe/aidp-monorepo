@@ -5,13 +5,13 @@ use crate::models::code_edge::CodeEdge;
 use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::UNKNOWN_KIND;
-use crate::models::constants::paths::{BACKSLASH, SEPARATOR};
 use crate::models::constants::scip::*;
 use crate::models::enums::GraphEdgeKind;
 use crate::models::scip_document::ScipDocument;
 use crate::models::scip_occurrence::ScipOccurrence;
 use crate::models::scip_symbol::ScipSymbol;
 use crate::models::wire_field::WireField;
+use aidp_util::paths::to_forward_slashes;
 use std::collections::{HashMap, HashSet};
 
 const TRUNCATED: &str = "invalid SCIP index: truncated or malformed protobuf";
@@ -108,8 +108,7 @@ fn document(bytes: &[u8]) -> Result<ScipDocument> {
     for field in fields(bytes)? {
         match field.number {
             DOCUMENT_PATH => {
-                document.relative_path =
-                    text(payload(&field)?).replace(BACKSLASH, &SEPARATOR.to_string());
+                document.relative_path = to_forward_slashes(&text(payload(&field)?));
             }
             DOCUMENT_OCCURRENCES => document.occurrences.push(occurrence(payload(&field)?)?),
             DOCUMENT_SYMBOLS => document.symbols.push(symbol_information(payload(&field)?)?),

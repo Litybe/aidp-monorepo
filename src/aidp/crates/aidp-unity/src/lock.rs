@@ -5,7 +5,7 @@
 
 pub use crate::models::enums::Acquire;
 pub use crate::models::{Change, ResourceHolder};
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 

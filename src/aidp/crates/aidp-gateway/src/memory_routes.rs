@@ -27,6 +27,7 @@ use aidp_memory::{
     pack, GraphAction, GraphQuery, Hit, Memory, MemoryError, MemoryKind, MemoryManager,
     MemoryStatus, NewMemory, ProjectRef, Route, SearchQuery, Source,
 };
+use aidp_util::text::comma_list;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -39,8 +40,6 @@ const QUERY_PROJECT: &str = "project";
 const QUERY_DOMAIN: &str = "domain";
 const QUERY_AGENT_TYPE: &str = "agentType";
 const QUERY_LEXICAL: &str = "lexical";
-const DOMAIN_SEPARATOR: char = ',';
-const FLAG_TRUE: [&str; 2] = ["1", "true"];
 const DEFAULT_BUDGET: usize = 1500;
 const TRIGGER_API: &str = "api";
 const NO_SCIP_INDEX: &str = "SCIP index not found";
@@ -60,7 +59,9 @@ fn memory_failure(error: MemoryError) -> Reply {
     let code = match &error {
         MemoryError::NotFound(_) => STATUS_NOT_FOUND,
         MemoryError::Conflict(_) => STATUS_CONFLICT,
-        MemoryError::Invalid(_) | MemoryError::Json(_) => STATUS_BAD_REQUEST,
+        MemoryError::Invalid(_) | MemoryError::UnknownVariant(_) | MemoryError::Json(_) => {
+            STATUS_BAD_REQUEST
+        }
         MemoryError::Io(_) | MemoryError::Database(_) | MemoryError::Embedding(_) => {
             STATUS_INTERNAL
         }
@@ -316,13 +317,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
         .filter(|agent| !agent.is_empty());
     let domains: Vec<String> = query
         .get(QUERY_DOMAIN)
-        .map(|raw| {
-            raw.split(DOMAIN_SEPARATOR)
-                .map(str::trim)
-                .filter(|domain| !domain.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
+        .map(|raw| comma_list(raw).map(str::to_string).collect())
         .unwrap_or_default();
     request.domains = match parse_domains(&domains, agent_type.as_deref()) {
         Ok(parsed) => parsed,
@@ -331,7 +326,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
     request.agent_type = agent_type;
     let lexical = query
         .get(QUERY_LEXICAL)
-        .is_some_and(|value| FLAG_TRUE.contains(&value.as_str()));
+        .is_some_and(|value| aidp_util::env::is_enabled(value));
     let retriever = scope.hub.retriever(
         &scope.store,
         scope
@@ -556,31 +551,5 @@ pub fn handle(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn patch_body_prefers_the_scope_object() {
-        let body: PatchBody = serde_json::from_value(json!({
-            "title": "t", "paths": ["a/**"], "scope": { "paths": ["b/**"], "route": "code" }
-        }))
-        .unwrap();
-        let patch: MemoryPatch = body.into();
-        assert_eq!(patch.paths, Some(vec!["b/**".to_string()]));
-        assert_eq!(patch.route, Some(Route::Code));
-        assert_eq!(patch.title.as_deref(), Some("t"));
-    }
-
-    #[test]
-    fn filter_rejects_an_unknown_status() {
-        let query = HashMap::from([("status".to_string(), "bogus".to_string())]);
-        assert_eq!(parse_filter(&query).unwrap_err().0, STATUS_BAD_REQUEST);
-    }
-
-    #[test]
-    fn memory_errors_map_to_http_codes() {
-        assert_eq!(memory_failure(MemoryError::NotFound("x".into())).0, 404);
-        assert_eq!(memory_failure(MemoryError::Conflict("x".into())).0, 409);
-        assert_eq!(memory_failure(MemoryError::Invalid("x".into())).0, 400);
-    }
-}
+#[path = "../tests/unit/memory_routes_tests.rs"]
+mod tests;

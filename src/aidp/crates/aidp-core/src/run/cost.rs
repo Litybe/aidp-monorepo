@@ -15,57 +15,25 @@ fn table_pricing_version(prices: &PriceTable) -> Option<String> {
     }
 }
 
-/// Where a stage's usage counters came from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageSource {
-    Jsonl,
-    Budget,
-    #[default]
-    Unavailable,
-}
-
-impl std::fmt::Display for UsageSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+aidp_util::string_enum! {
+    /// Where a stage's usage counters came from.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum UsageSource {
+        Jsonl = "jsonl",
+        Budget = "budget",
+        #[default]
+        Unavailable = "unavailable",
     }
 }
 
-impl UsageSource {
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Jsonl => "jsonl",
-            Self::Budget => "budget",
-            Self::Unavailable => "unavailable",
-        }
-    }
-}
-
-/// Deterministic complexity bucket of a stage.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ComplexityBucket {
-    Small,
-    #[default]
-    Medium,
-    Large,
-}
-
-impl std::fmt::Display for ComplexityBucket {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl ComplexityBucket {
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Small => "small",
-            Self::Medium => "medium",
-            Self::Large => "large",
-        }
+aidp_util::string_enum! {
+    /// Deterministic complexity bucket of a stage.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum ComplexityBucket {
+        Small = "small",
+        #[default]
+        Medium = "medium",
+        Large = "large",
     }
 }
 

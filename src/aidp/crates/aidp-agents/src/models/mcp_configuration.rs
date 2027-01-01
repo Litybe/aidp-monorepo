@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use aidp_util::env;
 use serde::{Deserialize, Serialize};
 
 use crate::{AgentError, McpServerConfig, McpTransport};
 
 use super::constants::mcp::{
-    CONFIGURATION_DEBUG, HTTPS_SCHEME, HTTP_SCHEME, INVALID_CONFIGURATION, VARIABLE_DEFAULT,
+    CONFIGURATION_DEBUG, HTTPS_SCHEME, HTTP_SCHEME, INVALID_CONFIGURATION,
 };
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -71,23 +72,10 @@ impl McpConfiguration {
     }
 
     pub fn expand(&self, value: &str) -> Result<String, AgentError> {
-        let mut expanded = String::new();
-        let mut remaining = value;
-        while let Some(start) = remaining.find("${") {
-            expanded.push_str(&remaining[..start]);
-            let placeholder = &remaining[start + 2..];
-            let end = placeholder.find('}').ok_or_else(Self::invalid)?;
-            let reference = &placeholder[..end];
-            let (name, fallback) = match reference.split_once(VARIABLE_DEFAULT) {
-                Some((name, fallback)) => (name, Some(fallback)),
-                None => (reference, None),
-            };
-            let value = self.environment.get(name).map(String::as_str).or(fallback);
-            expanded.push_str(value.ok_or_else(Self::invalid)?);
-            remaining = &placeholder[end + 1..];
+        if env::has_unclosed_reference(value) {
+            return Err(Self::invalid());
         }
-        expanded.push_str(remaining);
-        Ok(expanded)
+        env::expand(value, &|name| self.environment.get(name).cloned()).map_err(|_| Self::invalid())
     }
 
     fn invalid() -> AgentError {

@@ -10,6 +10,7 @@ use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::mcp_hub_enable_input::McpHubEnableInput;
 use crate::models::mcp_hub_list_input::McpHubListInput;
+use aidp_util::paths::{path_key, path_under};
 
 pub(super) const CONTENT_TYPE_MARKDOWN: &str = "text/markdown; charset=utf-8";
 pub(super) const CONTENT_TYPE_TEXT: &str = "text/plain; charset=utf-8";
@@ -180,7 +181,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let want = Some(qn(QUERY_LIMIT, 200)).filter(|n| *n > 0).unwrap_or(200);
             let status = qs(QUERY_STATUS)
                 .map(|text| {
-                    SessionStatus::parse(&text)
+                    SessionStatus::from_label(&text)
                         .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
                 })
                 .transpose()?;
@@ -744,10 +745,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let download = qs(crate::models::constants::session_media::QUERY_DOWNLOAD)
-                    .is_some_and(|flag| {
-                        crate::models::constants::session_media::DOWNLOAD_FLAGS
-                            .contains(&flag.as_str())
-                    });
+                    .is_some_and(|flag| aidp_util::env::is_enabled(&flag));
                 let roots = session_file_roots(app, id, &rec.cwd, download);
                 match crate::session_media::read_session_file(
                     &qs("path").unwrap_or_default(),
@@ -967,15 +965,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 
 /// True when `cwd` is a registered project path or a folder under one (worktrees); never with `..`.
 pub(super) fn cwd_in_registered_project(projects: &[Project], cwd: &str) -> bool {
-    let cwd = cwd.replace('\\', "/").to_lowercase();
+    let cwd = path_key(cwd);
     !cwd.split('/').any(|part| part == "..")
         && projects.iter().any(|project| {
-            let root = project.path.replace('\\', "/").to_lowercase();
-            let root = root.trim_end_matches('/');
-            cwd == root
-                || cwd
-                    .strip_prefix(root)
-                    .is_some_and(|rest| rest.starts_with('/'))
+            let root = path_key(&project.path);
+            !root.is_empty() && path_under(&cwd, &root).is_some()
         })
 }
 

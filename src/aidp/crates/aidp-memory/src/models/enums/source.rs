@@ -1,14 +1,16 @@
-string_enum!(
+aidp_util::string_enum! {
     /// A family of indexed documents.
-    Source, "source", {
-        Bible => "bible",
-        Doc => "doc",
-        Code => "code",
-        Ticket => "ticket",
-        Knowledge => "knowledge",
-        Memory => "memory",
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub enum Source ("source", crate::error::MemoryError) {
+        Bible = "bible",
+        Doc = "doc",
+        Code = "code",
+        Ticket = "ticket",
+        Knowledge = "knowledge",
+        Memory = "memory",
     }
-);
+}
 
 use crate::models::constants::limits::RETIRED_RUN_SOURCE;
 

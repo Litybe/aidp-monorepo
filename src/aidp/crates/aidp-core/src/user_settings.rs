@@ -4,8 +4,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use aidp_util::text::BYTE_ORDER_MARK;
+
 const BACKUP_SUFFIX: &str = ".bak";
-const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// The text of the file, without its byte order mark.
 pub fn read_text(path: &Path) -> io::Result<String> {

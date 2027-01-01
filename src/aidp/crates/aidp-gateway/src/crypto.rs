@@ -19,7 +19,7 @@ pub fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
         .chain_update(&opad)
         .chain_update(inner)
         .finalize();
-    outer.iter().map(|b| format!("{b:02x}")).collect()
+    aidp_util::hash::hex(&outer)
 }
 
 /// Constant-time string comparison for the webhook token.

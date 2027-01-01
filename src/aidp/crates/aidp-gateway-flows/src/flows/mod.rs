@@ -41,11 +41,11 @@ use crate::models::inbox_entry::InboxEntry;
 pub use crate::models::FlowEngineConfig;
 use crate::models::{ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest};
 use crate::routes::FLOWS;
-use crate::sync::lock as mutex_lock;
 use aidp_flows::{
     validate, Event, FlowDef, FlowError, FlowState, HumanDecision, ManualRequest, RejectReason,
     FLOW_LABEL,
 };
+use aidp_util::sync::lock as mutex_lock;
 use executor::{Executor, Ports};
 use registry::Registry;
 use serde_json::{json, Value};

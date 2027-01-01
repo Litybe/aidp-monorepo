@@ -4,17 +4,20 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 pub fn ensure_dir(dir: &Path) {
     let _ = fs::create_dir_all(dir);
 }
 
+/// The document at `file`, `fallback` when it does not exist or, with a warning, cannot be read.
 pub fn read_json<T: DeserializeOwned>(file: &Path, fallback: T) -> T {
-    match aidp_state::read_text_file(file) {
-        Ok(txt) => serde_json::from_str(&txt).unwrap_or(fallback),
-        Err(_) => fallback,
+    match read_json_checked(file) {
+        Ok(document) => document.unwrap_or(fallback),
+        Err(error) => {
+            tracing::warn!("{} cannot be read: {error}", file.display());
+            fallback
+        }
     }
 }
 
@@ -31,7 +34,7 @@ pub fn read_json_checked<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, 
     if !file.exists() {
         return Ok(None);
     }
-    let text = aidp_state::read_text_file(file).map_err(|error| error.to_string())?;
+    let text = aidp_util::text::read_text_file(file).map_err(|error| error.to_string())?;
     serde_json::from_str(&text)
         .map(Some)
         .map_err(|error| error.to_string())
@@ -76,51 +79,17 @@ pub fn document_error_of<T: DeserializeOwned>(
         })
 }
 
-/// Extension appended to every temporary document written by [`write_json`].
-const TMP_EXTENSION: &str = "tmp";
-
-/// Per-process sequence number making each [`write_json`] temp file unique.
-static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Numeric part of the current thread's id, without the `ThreadId(...)`
-/// decoration, so it is safe inside a Windows file name.
-fn current_thread_number() -> String {
-    format!("{:?}", std::thread::current().id())
-        .chars()
-        .filter(char::is_ascii_digit)
-        .collect()
-}
-
-/// Temp path next to `file`, unique per process, thread and write call.
-fn unique_tmp_path(file: &Path) -> PathBuf {
-    let sequence = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let file_name = file.file_name().unwrap_or_default().to_string_lossy();
-    let tmp_name = format!(
-        "{file_name}.{}.{}.{sequence}.{TMP_EXTENSION}",
-        std::process::id(),
-        current_thread_number()
-    );
-    file.with_file_name(tmp_name)
-}
-
-/// tmp + rename so a crash never leaves a half-written document; the temp
-/// name is unique per call, and a failed rename removes it. `std::fs::rename`
-/// replaces an existing target on every platform, Windows included.
+/// Writes `data` as pretty JSON through [`write_text`].
 pub fn write_json<T: Serialize>(file: &Path, data: &T) -> anyhow::Result<()> {
     write_text(file, &serde_json::to_string_pretty(data)?)
 }
 
-/// Writes `text` to `file` the way [`write_json`] does: tmp + rename.
+/// Writes `text` to `file` atomically, creating its folder.
 pub fn write_text(file: &Path, text: &str) -> anyhow::Result<()> {
     if let Some(dir) = file.parent() {
         ensure_dir(dir);
     }
-    let tmp = unique_tmp_path(file);
-    fs::write(&tmp, text)?;
-    if let Err(rename_error) = fs::rename(&tmp, file) {
-        let _ = fs::remove_file(&tmp);
-        return Err(rename_error.into());
-    }
+    aidp_util::fs::write_atomic(file, text.as_bytes())?;
     Ok(())
 }
 

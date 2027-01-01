@@ -6,12 +6,13 @@ use crate::models::constants::remote_sessions::{
 use crate::models::enums::remote_session_status::RemoteSessionStatus;
 use crate::models::remote_session::RemoteSession;
 use crate::projects::Project;
-use crate::sync::lock;
 use crate::time::now_iso;
 use aidp_agents::{AgentError, AgentProvider};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::process_runner::{for_each_line, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_util::sync::lock;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -65,10 +66,10 @@ fn read_lines(
 ) -> Option<thread::JoinHandle<()>> {
     let stream = stream?;
     Some(thread::spawn(move || {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        for_each_line(stream, |line| {
             with_entry(&entries, &id, |entry| {
                 if entry.session.url.is_none() {
-                    if let Some(url) = provider.remote_control_url(&line) {
+                    if let Some(url) = provider.remote_control_url(line) {
                         entry.session.url = Some(url);
                         entry.session.status = RemoteSessionStatus::Running;
                     }
@@ -80,7 +81,8 @@ fn read_lines(
                     }
                 }
             });
-        }
+            ControlFlow::Continue(())
+        });
     }))
 }
 

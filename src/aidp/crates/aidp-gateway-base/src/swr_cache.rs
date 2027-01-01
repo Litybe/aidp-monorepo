@@ -5,9 +5,9 @@ use crate::models::constants::swr_cache::{
     EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, MAX_ENTRIES, REFRESH_THREAD_NAME,
     SWEEP_ABOVE_ENTRIES,
 };
-use crate::sync::lock;
 use crate::threads::guarded;
 use aidp_core::settings::current;
+use aidp_util::sync::lock;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};

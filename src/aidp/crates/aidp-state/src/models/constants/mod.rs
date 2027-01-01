@@ -6,4 +6,3 @@ pub mod plain_path;
 pub mod pragmas;
 pub mod schema;
 pub mod sql_functions;
-pub mod text_decode;

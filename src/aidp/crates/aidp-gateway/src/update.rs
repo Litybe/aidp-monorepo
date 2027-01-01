@@ -8,20 +8,16 @@ use crate::models::update_last_error::UpdateLastError;
 use crate::models::update_manifest::UpdateManifest;
 use crate::update_source::ReleaseSource;
 use aidp_api_types::{UpdateApplyFile, UpdateState, UpdateStatus, UpdateWhen};
+use aidp_util::hash::hex;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// `x.y.z` (a leading `v` allowed) as comparable numbers.
 pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
@@ -47,13 +43,13 @@ pub fn is_idle(running: usize, queued: usize) -> bool {
 fn sha256_hex(path: &Path) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex(&hasher.finalize()))
 }
 
 /// Reads `manifest.json` of `dir` and checks every listed file exists with the listed size and sha256.
 pub fn verify_package(dir: &Path) -> anyhow::Result<UpdateManifest> {
-    let text = std::fs::read_to_string(dir.join(MANIFEST_FILE))?;
-    let manifest: UpdateManifest = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    let text = aidp_util::text::read_text_file(dir.join(MANIFEST_FILE))?;
+    let manifest: UpdateManifest = serde_json::from_str(&text)?;
     for file in &manifest.files {
         let relative = Path::new(&file.path);
         let safe = relative
@@ -162,8 +158,7 @@ impl Updater {
     }
 
     fn read_json<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
-        let text = std::fs::read_to_string(self.dir.join(name)).ok()?;
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+        crate::store::read_json(&self.dir.join(name), None)
     }
 
     /// Starts a check on a thread when the cache is stale and none runs.
@@ -306,10 +301,8 @@ impl Updater {
             when,
             applying: false,
         };
-        let temp = self.dir.join(format!("{APPLY_FILE}{TEMP_SUFFIX}"));
-        std::fs::write(&temp, serde_json::to_vec_pretty(&file)?)?;
         let _ = std::fs::remove_file(self.dir.join(LAST_ERROR_FILE));
-        std::fs::rename(&temp, self.dir.join(APPLY_FILE))?;
+        crate::store::write_json(&self.dir.join(APPLY_FILE), &file)?;
         lock(&self.inner).error = None;
         Ok(())
     }

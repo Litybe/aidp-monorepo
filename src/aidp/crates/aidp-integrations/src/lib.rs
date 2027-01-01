@@ -5,6 +5,8 @@
 //!
 //! All commands honor `--projection` (lean by default) so I/O is token-frugal.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod branch_key;
 pub mod branch_publish;
 pub mod diff_hunks;

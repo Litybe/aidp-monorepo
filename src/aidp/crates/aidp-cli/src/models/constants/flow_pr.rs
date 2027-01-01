@@ -10,7 +10,6 @@ pub const PR_HEAD_SHA_FIELD: &str = "head_sha";
 pub const TITLE_SEPARATOR: &str = ": ";
 pub const NO_BRANCH_MESSAGE: &str = "the worktree is on no branch; pass --branch";
 pub const NO_OPENED_PR_MESSAGE: &str = "the pull request was created but cannot be read back";
-pub const FRONT_MATTER_FENCE: &str = "---";
 pub const WIKILINK_OPEN: &str = "[[";
 pub const WIKILINK_CLOSE: &str = "]]";
 pub const WIKILINK_ALIAS_SEPARATOR: char = '|';

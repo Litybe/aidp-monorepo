@@ -10,7 +10,6 @@ use aidp_tickets::Track;
 
 pub(super) const NO_PROJECT_MESSAGE_PREFIX: &str = "no project for service ";
 pub(super) const QUERY_INCLUDE_DONE: &str = "include_done";
-pub(super) const QUERY_INCLUDE_DONE_ON: &str = "true";
 pub(super) const QUERY_KEYS: &str = "keys";
 pub(super) const QUERY_SERVICE: &str = "service";
 pub(super) const QUERY_SOURCE: &str = "source";
@@ -46,9 +45,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     Ok(match (method.clone(), segs) {
         (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => {
             let keys: Option<Vec<String>> = qs(QUERY_KEYS).map(|raw| {
-                raw.split(',')
-                    .map(str::trim)
-                    .filter(|key| !key.is_empty())
+                aidp_util::text::comma_list(&raw)
                     .map(str::to_string)
                     .collect()
             });
@@ -118,7 +115,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .status
                 .iter()
                 .any(|status| matches!(status, Status::Done | Status::Cancelled));
-            let include_done = qs(QUERY_INCLUDE_DONE).is_some_and(|v| v == QUERY_INCLUDE_DONE_ON);
+            let include_done =
+                qs(QUERY_INCLUDE_DONE).is_some_and(|v| aidp_util::env::is_enabled(&v));
             let mut tickets = if include_done || names_finished {
                 store.list(&filter)
             } else {
@@ -141,7 +139,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 source: qs(QUERY_SOURCE),
                 repo: qs("repo"),
                 limit: qs("limit").and_then(|v| v.parse().ok()),
-                dry_run: qs("dry_run").is_some_and(|v| v == "1" || v == "true"),
+                dry_run: qs("dry_run").is_some_and(|v| aidp_util::env::is_enabled(&v)),
             };
             match crate::ticket_sync::handle(&store, &request) {
                 Ok(report) => Reply::Json(STATUS_OK, report),
@@ -850,7 +848,7 @@ pub(super) fn manual_start_ticket(
             .unwrap_or(REASON_SKIPPED)
             .to_string();
         if matches!(
-            AdoptionReason::from_wire(&reason),
+            AdoptionReason::from_label(&reason),
             Some(AdoptionReason::Adopted | AdoptionReason::AdoptedMerged)
         ) {
             return Ok(StartOutcome::Ok(report));

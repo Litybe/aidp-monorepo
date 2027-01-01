@@ -14,8 +14,10 @@ use crate::models::constants::mcp_servers::{
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::agent_kind::AgentKind;
 use crate::models::enums::agent_mcp_state::AgentMcpState;
-use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config};
+use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config, read_json};
 use aidp_agents::{McpServerConfig, McpTransport};
+use aidp_util::env;
+use aidp_util::paths::path_key;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,10 +51,6 @@ fn project_directories<'a>(sources: &AgentToolsSources<'a>) -> impl Iterator<Ite
         .take_while(move |directory| boundary.is_none_or(|limit| directory.starts_with(limit)))
 }
 
-pub(crate) fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read_config(path)?).ok()
-}
-
 pub(crate) fn read_yaml(path: &Path) -> Option<Value> {
     serde_yaml::from_str(&read_config(path)?).ok()
 }
@@ -68,15 +66,6 @@ fn strings<'a>(value: Option<&'a Value>, key: &str) -> impl Iterator<Item = &'a 
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-}
-
-fn path_key(path: &str) -> String {
-    let key = path.replace('\\', "/").trim_end_matches('/').to_string();
-    if cfg!(windows) {
-        key.to_lowercase()
-    } else {
-        key
-    }
 }
 
 fn claude_project<'a>(user: Option<&'a Value>, directory: &Path) -> Option<&'a Value> {
@@ -271,13 +260,10 @@ fn shown_command<'a>(mut words: impl Iterator<Item = &'a str>) -> String {
 fn referenced_variables(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::String(text) => {
-            for part in text.split(VARIABLE_OPEN).skip(1) {
-                let Some((name, _)) = part.split_once(VARIABLE_CLOSE) else {
-                    continue;
-                };
+            for (name, fallback) in env::references(text) {
                 let identifier =
                     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if identifier {
+                if fallback.is_none() && identifier {
                     found.insert(name.to_string());
                 }
             }
@@ -385,12 +371,8 @@ pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(Strin
 }
 
 fn dotenv_names(path: &Path) -> BTreeSet<String> {
-    read_config(path)
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .filter_map(|line| line.split_once('='))
-        .map(|(name, _)| name.trim().to_string())
+    env::parse_dotenv(&read_config(path).unwrap_or_default())
+        .into_keys()
         .collect()
 }
 

@@ -9,7 +9,7 @@ use crate::models::github_rate_bucket::GithubRateBucket;
 use crate::models::github_rate_limit::GithubRateLimit;
 use crate::squad::GhRunner;
 use aidp_core::clock::Clock;
-use chrono::{DateTime, SecondsFormat};
+use chrono::DateTime;
 use serde_json::Value;
 
 fn bucket(response: &Value, pointer: &str) -> Option<GithubRateBucket> {
@@ -20,7 +20,7 @@ fn bucket(response: &Value, pointer: &str) -> Option<GithubRateBucket> {
         limit: number(KEY_LIMIT)?,
         remaining: number(KEY_REMAINING)?,
         used: number(KEY_USED).unwrap_or_default(),
-        reset_at: DateTime::from_timestamp(reset, 0)?.to_rfc3339_opts(SecondsFormat::Secs, true),
+        reset_at: aidp_util::time::iso_millis(DateTime::from_timestamp(reset, 0)?),
     })
 }
 

@@ -3,6 +3,7 @@
 
 use aidp_util::names::AIDP_DIR;
 use aidp_util::programs::GIT_PROGRAM;
+use aidp_util::sync::lock;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -408,10 +409,7 @@ fn project_lock(project: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     static LOCKS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
     > = std::sync::OnceLock::new();
-    let mut locks = LOCKS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut locks = lock(LOCKS.get_or_init(Default::default));
     locks.entry(normalize_path(project)).or_default().clone()
 }
 
@@ -632,8 +630,8 @@ pub fn ensure_with_sleeper_based(
         elapsed_ms = fetch_started.elapsed().as_millis() as u64,
         "worktree: git fetch"
     );
-    let lock = project_lock(project);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let project_mutex = project_lock(project);
+    let _guard = lock(&project_mutex);
     ensure_locked(runner, sleeper, project, vault, repo, key, copy, base)
 }
 
@@ -797,8 +795,8 @@ pub fn ensure_pr_worktree(
 ) -> Result<Ensured, EnsureError> {
     let path = pr_worktree_path(vault, repo, number);
     let _ = git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]);
-    let lock = project_lock(project);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let project_mutex = project_lock(project);
+    let _guard = lock(&project_mutex);
     let mut entries = all_entries(runner, project);
     if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
         if modified_count(runner, &path) == 0 {
@@ -1027,8 +1025,8 @@ pub fn ensure_scratch(
     if !path.join(GIT_DIR_ENTRY).exists() {
         git_checked(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]).map_err(EnsureError::Git)?;
     }
-    let lock = project_lock(project);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let project_mutex = project_lock(project);
+    let _guard = lock(&project_mutex);
     let mut entries = all_entries(runner, project);
     if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
         let mut workspace = scratch_workspace(path, name);
@@ -1754,8 +1752,8 @@ pub fn create_branch_worktree(
     let local_ref = format!("{HEADS_REF_PREFIX}{branch}");
     let start = (!ref_exists(runner, &project, &local_ref))
         .then(|| new_branch_start(runner, &project, branch, base));
-    let lock = project_lock(&project);
-    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let project_mutex = project_lock(&project);
+    let _guard = lock(&project_mutex);
     let mut entries = all_entries(runner, &project);
     if let Some(entry) = live_entry(runner, &project, &mut entries, &path) {
         let existing = entry

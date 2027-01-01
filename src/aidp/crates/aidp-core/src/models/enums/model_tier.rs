@@ -1,17 +1,18 @@
 use serde::{Deserialize, Serialize};
 
-/// Capability tier of a stage's sub-agent; the provider maps it to a model. Legacy Claude aliases still deserialize.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelTier {
-    #[serde(alias = "sonnet")]
-    Medium,
-    #[serde(alias = "opus")]
-    High,
-    #[serde(alias = "haiku")]
-    Low,
-    #[serde(alias = "fable")]
-    Fabulous,
+aidp_util::string_enum! {
+    /// Capability tier of a stage's sub-agent; the provider maps it to a model. Legacy Claude aliases still deserialize.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum ModelTier {
+        #[serde(alias = "sonnet")]
+        Medium = "medium",
+        #[serde(alias = "opus")]
+        High = "high",
+        #[serde(alias = "haiku")]
+        Low = "low",
+        #[serde(alias = "fable")]
+        Fabulous = "fabulous",
+    }
 }
 
 impl ModelTier {
@@ -23,16 +24,6 @@ impl ModelTier {
         }
     }
 
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Low => "low",
-            Self::Fabulous => "fabulous",
-        }
-    }
-
     /// The Claude Code `--model` alias of the tier, for the places that talk to Claude Code directly.
     pub const fn claude_alias(self) -> &'static str {
         match self {
@@ -41,11 +32,5 @@ impl ModelTier {
             Self::Low => "haiku",
             Self::Fabulous => "fable",
         }
-    }
-}
-
-impl std::fmt::Display for ModelTier {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
     }
 }

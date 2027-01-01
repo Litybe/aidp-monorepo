@@ -3,6 +3,7 @@
 use crate::models::constants::console::*;
 use crate::status::{last_compile, last_heartbeat};
 use aidp_api_types::{UnityConsoleEntry, UnityConsoleLevel, UnityConsoleResponse};
+use aidp_util::paths::to_forward_slashes;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::File;
@@ -81,7 +82,7 @@ fn parse_compiler_line(
                     .split(',')
                     .next()
                     .and_then(|s| s.parse::<u32>().ok());
-                (Some(f.trim().replace('\\', "/")), num)
+                (Some(to_forward_slashes(f.trim())), num)
             } else {
                 (None, None)
             };
@@ -212,7 +213,7 @@ pub fn collect_console(
                 let file = err
                     .get(KEY_COMPILE_FILE)
                     .and_then(Value::as_str)
-                    .map(|s| s.replace('\\', "/"));
+                    .map(to_forward_slashes);
                 let line = err
                     .get(KEY_COMPILE_LINE)
                     .and_then(Value::as_u64)
@@ -257,7 +258,7 @@ pub fn collect_console(
 
     let editor_log_path = editor_log
         .filter(|path| path.is_file())
-        .map(|path| path.to_string_lossy().replace('\\', "/"));
+        .map(|path| to_forward_slashes(&path.to_string_lossy()));
     if let Some(path) = editor_log.filter(|path| path.is_file()) {
         if let Some(text) = read_tail(path, EDITOR_LOG_TAIL_BYTES) {
             let mut parsed = parse_editor_log(&text);

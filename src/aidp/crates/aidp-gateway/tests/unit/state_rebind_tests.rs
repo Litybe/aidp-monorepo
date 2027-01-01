@@ -125,7 +125,7 @@ fn a_new_root_that_extends_the_old_one_is_applied_once_and_siblings_are_left_alo
     let (dir, data, revision) = run_row(&database, "run-a");
     assert_eq!(dir, stored_new.join("Pipelines").display().to_string());
     let parsed: serde_json::Value = serde_json::from_str(&data).unwrap();
-    assert!(aidp_state::same_path(
+    assert!(aidp_util::paths::same_path(
         parsed["run_dir"].as_str().unwrap(),
         &stored_new.join("Pipelines").display().to_string()
     ));
@@ -433,7 +433,7 @@ fn verbatim_spellings_inside_escaped_json_are_rewritten_and_read_back_as_values(
         "raw text holds escaped backslashes: {moved}"
     );
     let value: serde_json::Value = serde_json::from_str(&moved).unwrap();
-    assert!(aidp_state::same_path(
+    assert!(aidp_util::paths::same_path(
         value["run_dir"].as_str().unwrap(),
         "E:\\Moved\\Pipelines\\x"
     ));

@@ -531,3 +531,24 @@ fn gc_refuses_a_number_of_days_outside_the_calendar() {
 
     assert!(matches!(error, crate::error::MemoryError::Invalid(_)));
 }
+
+#[test]
+fn a_row_stored_in_the_older_whole_second_form_still_ages_next_to_new_rows() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    let mut first = proposal("Vieille", "mémoire ancienne jamais utilisée", &[], 0.7);
+    first.status = MemoryStatus::Active;
+    let added = manager.add(first).unwrap();
+    assert_eq!(added.memory.updated_at, "2026-01-01T00:00:00.000Z");
+    store
+        .write(|connection| {
+            connection.execute(
+                "UPDATE memories SET updated_at = '2026-01-01T00:00:00Z'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    *now.lock().unwrap() = "2026-03-10T00:00:00Z".parse().unwrap();
+    assert_eq!(manager.gc(PROJECT).unwrap()[0].id, "M-1");
+}

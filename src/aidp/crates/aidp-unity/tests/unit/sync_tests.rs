@@ -247,7 +247,7 @@ fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
         ".aidp/editor/heartbeat.json",
         &format!(
             r#"{{"at":"{}","state":"idle","staleAfterSeconds":60}}"#,
-            Utc::now().to_rfc3339()
+            aidp_util::time::iso_millis(Utc::now())
         ),
     );
     let editor = |_: Duration| {
@@ -304,7 +304,10 @@ fn an_editor_silent_for_135_seconds_is_still_asked_to_compile() {
     write(
         &fixture.work,
         ".aidp/editor/heartbeat.json",
-        &format!(r#"{{"at":"{}","state":"reloading"}}"#, at.to_rfc3339()),
+        &format!(
+            r#"{{"at":"{}","state":"reloading"}}"#,
+            aidp_util::time::iso_millis(at)
+        ),
     );
     let editor = |_: Duration| {
         let results = join_parts(&fixture.work, &COMPILE_RESULTS_DIR);

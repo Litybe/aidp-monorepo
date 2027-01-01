@@ -45,3 +45,19 @@ fn terms_are_trimmed_unique_and_capped() {
         .collect();
     assert_eq!(vocabulary(&many, &[]).len(), MAX_TERMS);
 }
+
+#[test]
+fn a_key_saved_as_utf16_is_read_like_any_other() {
+    let workspace = TempWorkspace::new("dictation-utf16");
+    let bytes: Vec<u8> = format!("\u{feff}{KEY}\r\n")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(workspace.child(KEY_FILE), bytes).unwrap();
+    let session = open_session(&workspace.child(""), &[], &|key| {
+        assert_eq!(key, KEY);
+        Ok(TOKEN.to_string())
+    })
+    .unwrap_or_else(|(_, message)| panic!("{message}"));
+    assert_eq!(session.token, TOKEN);
+}

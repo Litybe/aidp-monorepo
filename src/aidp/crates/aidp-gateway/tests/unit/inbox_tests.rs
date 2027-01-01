@@ -25,7 +25,7 @@ fn mk_session(
         model: None,
         effort: None,
         max_budget_usd: None,
-        status: match SessionStatus::parse(status).expect("known session status") {
+        status: match SessionStatus::from_label(status).expect("known session status") {
             SessionStatus::Running if pending => SessionStatus::WaitingUser,
             other => other,
         },

@@ -2,8 +2,9 @@
 
 use crate::ids::new_id;
 use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
-use crate::sync::lock;
 use aidp_util::names::{GIT_DIR, PROJECTS_FILE};
+use aidp_util::paths::to_forward_slashes;
+use aidp_util::sync::lock;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -12,7 +13,6 @@ const MAX_RECORDED_WORKSPACES: usize = 50;
 const GENERATED_PREFIX: char = '_';
 const BACKSLASH: char = '\\';
 const SLASH: char = '/';
-const SLASH_STR: &str = "/";
 const PATH_BLANK: &str = "path must not be blank";
 
 /// Outcome of a discovery pass (roots + vault).
@@ -54,11 +54,6 @@ pub struct Projects {
     file: PathBuf,
     load_error: Option<String>,
     list: Mutex<Vec<Project>>,
-}
-
-/// Stored with forward slashes so UI, vault `workspace_root` and root scans agree.
-fn to_forward_slashes(path: &str) -> String {
-    path.replace(BACKSLASH, SLASH_STR)
 }
 
 /// A checkout path as stored: forward slashes, no trailing slash; `None` when blank.

@@ -24,7 +24,7 @@ impl Clock for TickingClock {
         chrono::DateTime::from_timestamp_millis(self.0.load(Ordering::SeqCst)).unwrap()
     }
     fn now_rfc3339(&self) -> String {
-        self.now_utc().to_rfc3339()
+        aidp_util::time::iso_millis(self.now_utc())
     }
     fn now_ms(&self) -> i64 {
         self.0.load(Ordering::SeqCst)

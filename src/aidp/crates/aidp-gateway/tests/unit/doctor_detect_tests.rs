@@ -325,10 +325,10 @@ fn a_long_external_wait_is_an_incident_and_a_short_one_is_not() {
     let found = detect_with(&[long], &[], DoctorLiveRun::Running);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].trigger, DoctorTrigger::WaitingTooLong);
-    let short_start =
+    let short_start = aidp_util::time::iso_millis(
         chrono::DateTime::from_timestamp_millis(now_ms() - (WAITING_EXTERNAL_MINUTES - 1) * 60_000)
-            .unwrap()
-            .to_rfc3339();
+            .unwrap(),
+    );
     let short = flow(
         FlowStatus::WaitingExternal,
         WAIT_CI,

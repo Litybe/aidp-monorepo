@@ -203,31 +203,14 @@ pub fn approved_gates(state: &RunState) -> Vec<String> {
         .collect()
 }
 
-/// Outcome of a gate: `approve`, `revise` and `abort` are persisted, `pending` is only echoed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GateDecisionKind {
-    Approve,
-    Revise,
-    Abort,
-    Pending,
-}
-
-impl std::fmt::Display for GateDecisionKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl GateDecisionKind {
-    /// Wire value, identical to the serialized form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Approve => "approve",
-            Self::Revise => "revise",
-            Self::Abort => "abort",
-            Self::Pending => "pending",
-        }
+aidp_util::string_enum! {
+    /// Outcome of a gate: `approve`, `revise` and `abort` are persisted, `pending` is only echoed.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum GateDecisionKind {
+        Approve = "approve",
+        Revise = "revise",
+        Abort = "abort",
+        Pending = "pending",
     }
 }
 
@@ -290,7 +273,7 @@ pub fn parse_resume_anchor(raw: &str) -> anyhow::Result<ResumeAnchor> {
 pub fn read_resume_anchor(run_dir: &Path) -> anyhow::Result<Option<ResumeAnchor>> {
     use anyhow::Context;
     let path = run_dir.join(WORKFLOW_RESULT_FILE);
-    let raw = match crate::text::read_text_lenient(&path) {
+    let raw = match aidp_util::text::read_text_file(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -360,9 +343,7 @@ pub fn resolve_approve_gates(
 /// Parse the comma-joined gate list the ticket dispatcher writes into
 /// `AIDP_AUTO_APPROVE_GATES` (including the single value `"*"`).
 pub fn parse_auto_approve_gates(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+    aidp_util::text::comma_list(raw)
+        .map(str::to_string)
         .collect()
 }

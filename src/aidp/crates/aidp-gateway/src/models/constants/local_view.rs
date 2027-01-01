@@ -16,4 +16,3 @@ pub const INVALID_BODY: &str = "body must be {path}";
 pub const NO_FILE: &str = "file not found";
 pub const DENIED_FILE: &str = "file is not served";
 pub const TOO_LARGE: &str = "file too large";
-pub const PERCENT_SAFE: &[u8] = b"-_.~";

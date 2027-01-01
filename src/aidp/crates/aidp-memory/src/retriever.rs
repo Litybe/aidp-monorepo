@@ -59,7 +59,7 @@ impl<'a> Bm25Retriever<'a> {
     /// match scan, so the cost follows the matches, not a per-rowid lookup.
     fn candidates(&self, query: &SearchQuery, expression: &str, limit: usize) -> Result<Vec<Hit>> {
         let wanted = if query.sources.is_empty() {
-            Source::ALL
+            &Source::ALL[..]
         } else {
             &query.sources
         };

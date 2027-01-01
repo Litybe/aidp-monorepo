@@ -315,9 +315,9 @@ pub fn query(store: &MemoryStore, q: &GraphQuery) -> Result<GraphResult> {
         let (statements, kinds, depth): (&[&str], &[GraphEdgeKind], usize) = match q.action {
             GraphAction::Callers => (&[INCOMING], CALL_KINDS, depth),
             GraphAction::Callees => (&[OUTGOING], CALL_KINDS, depth),
-            GraphAction::Impact => (&[INCOMING], GraphEdgeKind::ALL, depth),
+            GraphAction::Impact => (&[INCOMING], &GraphEdgeKind::ALL, depth),
             GraphAction::Symbol | GraphAction::Path => {
-                (&[INCOMING, OUTGOING], GraphEdgeKind::ALL, 1)
+                (&[INCOMING, OUTGOING], &GraphEdgeKind::ALL, 1)
             }
         };
         expand(

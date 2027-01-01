@@ -75,7 +75,10 @@ pub fn seed_once(database: &StateDb) -> anyhow::Result<bool> {
         let queued = transaction.execute(SEED_PENDING, [])?;
         transaction.execute(
             UPSERT_META,
-            [META_TICKET_TEXT_SEEDED, &chrono::Utc::now().to_rfc3339()],
+            [
+                META_TICKET_TEXT_SEEDED,
+                &aidp_util::time::iso_millis(chrono::Utc::now()),
+            ],
         )?;
         tracing::info!(tickets = queued, "ticket texts queued for the memory index");
         Ok(true)

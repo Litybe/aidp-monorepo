@@ -5,6 +5,7 @@ use crate::error::{MemoryError, Result};
 use crate::models::constants::embedding::{EMBED_BATCH, EMBED_MAX_CHARS, EMBED_MAX_EXTRA_SWEEPS};
 use crate::models::enums::Source;
 use crate::store::MemoryStore;
+use crate::vector_cache::vector_generation;
 use crate::vectors::encode_vector;
 use rusqlite::{params, Connection};
 
@@ -177,6 +178,22 @@ pub fn vector_counts(connection: &Connection, model: &str) -> Result<(usize, usi
     let chunks: usize =
         connection.query_row("SELECT COUNT(*) FROM chunks", [], |row| row.get(0))?;
     Ok((embedded, other, chunks))
+}
+
+/// The key under which [`vector_counts`] may be cached: the vector generation and the newest chunk.
+pub fn coverage_generation(connection: &Connection) -> Result<(i64, i64)> {
+    let newest: i64 =
+        connection.query_row("SELECT COALESCE(MAX(rowid), 0) FROM chunks", [], |row| {
+            row.get(0)
+        })?;
+    Ok((vector_generation(connection)?, newest))
+}
+
+/// Every project that holds at least one chunk.
+pub fn chunk_projects(connection: &Connection) -> Result<Vec<String>> {
+    let mut statement = connection.prepare("SELECT DISTINCT project FROM chunks")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
 #[cfg(test)]

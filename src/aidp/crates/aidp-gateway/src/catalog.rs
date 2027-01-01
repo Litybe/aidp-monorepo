@@ -14,10 +14,12 @@ use aidp_core::pipeline::{self, Pipeline, MAX_PIPELINE_BYTES};
 use aidp_core::settings::current;
 use aidp_core::DomainError;
 use aidp_flows::FlowDef;
+use aidp_util::fs::{read_text_capped, ReadCappedError};
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tiny_http::Method;
@@ -131,7 +133,7 @@ impl PipelineCatalog {
         aidp_core::safe_name::check(TEMPLATE_LABEL, id)?;
         let pipeline = parse_pipeline(content)?;
         anyhow::ensure!(pipeline.id == id, ID_MISMATCH);
-        let _guard = crate::sync::lock(&WRITE_GUARD);
+        let _guard = lock(&WRITE_GUARD);
         let directory = self.directory(false);
         fs::create_dir_all(&directory)?;
         self.contained(&directory)?;
@@ -156,12 +158,7 @@ impl PipelineCatalog {
                 .open(&path)?
                 .write_all(content.as_bytes())?;
         } else {
-            let temporary = directory.join(format!("{}{UPDATE_SUFFIX}", uuid::Uuid::new_v4()));
-            fs::write(&temporary, content)?;
-            if let Err(error) = fs::rename(&temporary, &path) {
-                let _ = fs::remove_file(&temporary);
-                return Err(error.into());
-            }
+            aidp_util::fs::write_atomic(&path, content.as_bytes())?;
         }
         Ok(CatalogSaved {
             success: true,
@@ -197,12 +194,10 @@ fn collect_bounded<T>(
 }
 
 fn read_bounded(path: &Path) -> anyhow::Result<String> {
-    let mut raw = String::new();
-    fs::File::open(path)?
-        .take(MAX_PIPELINE_BYTES + 1)
-        .read_to_string(&mut raw)?;
-    anyhow::ensure!(raw.len() as u64 <= MAX_PIPELINE_BYTES, FILE_TOO_LARGE);
-    Ok(raw)
+    read_text_capped(path, MAX_PIPELINE_BYTES).map_err(|error| match error {
+        ReadCappedError::TooLarge => anyhow::anyhow!(FILE_TOO_LARGE),
+        ReadCappedError::Io(error) => error.into(),
+    })
 }
 
 fn parse_pipeline(content: &str) -> anyhow::Result<Pipeline> {

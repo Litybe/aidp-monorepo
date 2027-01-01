@@ -9,19 +9,20 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use aidp_agents::models::constants::child_process::{INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE};
 use aidp_agents::models::constants::mcp::HUB_SERVER_NAME;
 use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentSpec,
     ExitReason, McpConfiguration, McpTransport, PermissionMode, TokenUsage,
 };
-use aidp_core::sync::lock;
 use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_denied_mcp_note};
 use aidp_provider_stdio::models::constants::child_process::{
-    EXIT_GRACE, INPUT_CLOSED_MESSAGE, INTERRUPTED_RESULT, NO_STDOUT_MESSAGE, PUMP_POLL,
+    EXIT_GRACE, INTERRUPTED_RESULT, PUMP_POLL,
 };
 use aidp_provider_stdio::streams::{collect_stderr_lines, join_within, read_lines};
 use aidp_provider_stdio::ExitSignal;
+use aidp_util::sync::{lock, recover, try_lock};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -307,10 +308,8 @@ impl HermesAcpSession {
     fn try_write_frame(&self, frame: &Value) -> Result<(), AgentError> {
         let mut line = frame.to_string();
         line.push('\n');
-        let mut guard = self
-            .writer
-            .try_lock()
-            .map_err(|_| AgentError::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock)))?;
+        let mut guard = try_lock(&self.writer)
+            .ok_or_else(|| AgentError::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock)))?;
         let writer = guard.as_mut().ok_or_else(closed_input)?;
         writer.write_all(line.as_bytes())?;
         Ok(writer.flush()?)
@@ -318,10 +317,9 @@ impl HermesAcpSession {
 
     /// Closes stdin without waiting for a busy writer; false when it could not.
     fn try_close_writer(&self) -> bool {
-        self.writer
-            .try_lock()
+        try_lock(&self.writer)
             .map(|mut guard| *guard = None)
-            .is_ok()
+            .is_some()
     }
 
     /// Closes stdin and arms the exit deadline; a writer that stays busy gets the process killed.
@@ -391,14 +389,11 @@ impl HermesAcpSession {
         deadline: Instant,
     ) -> Result<Value, AgentError> {
         let id = self.send_request(method, params)?;
-        let (mut state, _) = self
-            .changed
-            .wait_timeout_while(
-                lock(&self.state),
-                deadline.saturating_duration_since(Instant::now()),
-                |state| !state.replies.contains_key(&id) && !state.ended,
-            )
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut state, _) = recover(self.changed.wait_timeout_while(
+            lock(&self.state),
+            deadline.saturating_duration_since(Instant::now()),
+            |state| !state.replies.contains_key(&id) && !state.ended,
+        ));
         let ended = state.ended;
         let reply = state.replies.remove(&id);
         drop(state);
@@ -908,12 +903,11 @@ impl AgentControl for HermesAcpControl {
                 session.kill_child();
                 return Ok(());
             }
-            let (state, _) = session
-                .changed
-                .wait_timeout_while(lock(&session.state), CANCEL_REPLY_WAIT, |state| {
-                    state.translator.prompt_in_flight() && !state.ended
-                })
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (state, _) = recover(session.changed.wait_timeout_while(
+                lock(&session.state),
+                CANCEL_REPLY_WAIT,
+                |state| state.translator.prompt_in_flight() && !state.ended,
+            ));
             let replied = !state.translator.prompt_in_flight() || state.ended;
             drop(state);
             if !replied {
@@ -943,10 +937,7 @@ impl AgentControl for HermesAcpControl {
             if let Some(reason) = *reason {
                 return Ok(reason);
             }
-            reason = exit
-                .ended
-                .wait(reason)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            reason = recover(exit.ended.wait(reason));
         }
     }
 
@@ -1024,12 +1015,11 @@ impl AgentControl for HermesAcpControl {
             state.translator.prompt_id()
         };
         session.write_frame(&session.cancel_frame()?)?;
-        let (state, _) = session
-            .changed
-            .wait_timeout_while(lock(&session.state), CANCEL_EXIT_WAIT, |state| {
-                state.translator.prompt_id() == stopped_prompt && !state.ended
-            })
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (state, _) = recover(session.changed.wait_timeout_while(
+            lock(&session.state),
+            CANCEL_EXIT_WAIT,
+            |state| state.translator.prompt_id() == stopped_prompt && !state.ended,
+        ));
         let stopped = state.translator.prompt_id() != stopped_prompt || state.ended;
         drop(state);
         if !stopped {
@@ -1073,10 +1063,11 @@ impl HermesAcpControl {
     /// Waits for the process to leave after its input closed, then kills what is left.
     fn finish_cancel(&self) -> Result<(), AgentError> {
         let session = &self.session;
-        let (state, _) = session
-            .changed
-            .wait_timeout_while(lock(&session.state), CANCEL_EXIT_WAIT, |state| !state.ended)
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (state, _) = recover(session.changed.wait_timeout_while(
+            lock(&session.state),
+            CANCEL_EXIT_WAIT,
+            |state| !state.ended,
+        ));
         let ended = state.ended;
         drop(state);
         if !ended {

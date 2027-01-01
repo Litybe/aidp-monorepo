@@ -8,6 +8,7 @@ use crate::models::workflow_run_report::WorkflowRunReport;
 use crate::models::workflow_run_request::WorkflowRunRequest;
 use crate::models::workflow_run_view::WorkflowRunView;
 use crate::IntegrationError;
+use aidp_util::paths::file_stem_string;
 use chrono::{DateTime, Duration as SkewDuration, SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -113,10 +114,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
         match value {
             Value::Object(object) => merged.extend(object),
             other => {
-                let stem = file
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let stem = file_stem_string(&file);
                 merged.insert(stem, other);
             }
         }
@@ -135,6 +133,10 @@ pub fn find_poll_interval(poll_interval: Duration) -> Duration {
 }
 
 /// The not-found detail: workflow, ref, cutoff and what the last listing showed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a GitHub search bound and its message, in whole seconds"
+)]
 pub fn run_not_found_message(
     request: &WorkflowRunRequest,
     since: DateTime<Utc>,

@@ -418,17 +418,15 @@ fn artifact_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Immediate sub-directories, sorted, excluding Obsidian's own folders.
 fn child_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut v: Vec<PathBuf> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| e.file_name().to_str().is_some_and(|n| !n.starts_with('.')))
-        .map(|e| e.path())
-        .collect();
-    v.sort();
-    v
+    let mut children = aidp_util::paths::child_dirs(dir);
+    children.retain(|path| {
+        !path.is_symlink()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !name.starts_with('.'))
+    });
+    children
 }
 
 fn frontmatter(pairs: &[(&str, String)]) -> String {
@@ -559,107 +557,10 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(describe)?;
     }
-    std::fs::write(path, content).map_err(describe)?;
+    aidp_util::fs::write_atomic(path, content.as_bytes()).map_err(describe)?;
     Ok(true)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn yaml_scalars_are_quoted_only_when_needed() {
-        assert_eq!(yaml_str("PIXEL-1234"), "PIXEL-1234");
-        assert_eq!(yaml_str("dev-csharp"), "dev-csharp");
-        // A leading underscore starts no YAML construct, but `_no-ticket` next
-        // to `[a, b]` lists reads better quoted, and `off`/`no` are YAML booleans.
-        assert_eq!(yaml_str("_no-ticket"), "\"_no-ticket\"");
-        assert_eq!(yaml_str("off"), "\"off\"");
-        assert_eq!(yaml_str("a: b"), "\"a: b\"");
-    }
-
-    #[test]
-    fn tags_drop_characters_obsidian_cannot_parse() {
-        assert_eq!(tag_safe("dev-csharp"), "dev-csharp");
-        assert_eq!(tag_safe("aidp/repo/cheat alerts"), "aidp/repo/cheat-alerts");
-        assert_eq!(tag_safe("PIXEL+1234"), "PIXEL-1234");
-    }
-
-    // Stage folders repeat across runs, so a bare `[[plan]]` would be ambiguous:
-    // links must carry the full vault-relative path.
-    #[test]
-    fn links_are_vault_absolute_and_drop_the_md_extension() {
-        let vault = Path::new("/vault");
-        let note = Path::new("/vault/Pipelines/repo/PIXEL-1/run-x/plan/_plan.md");
-        assert_eq!(
-            link_or_text(vault, note, "plan"),
-            "[[Pipelines/repo/PIXEL-1/run-x/plan/_plan|plan]]"
-        );
-    }
-
-    #[test]
-    fn multiline_summaries_cannot_break_the_surrounding_markdown() {
-        assert_eq!(inline("a\nb | c"), "a b \\| c");
-    }
-
-    #[test]
-    fn write_if_changed_leaves_identical_files_untouched() {
-        let dir = std::env::temp_dir().join(format!("aidp-obs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("n.md");
-
-        assert_eq!(write_if_changed(&f, "one"), Ok(true));
-        let first = std::fs::metadata(&f).unwrap().modified().unwrap();
-        assert_eq!(write_if_changed(&f, "one"), Ok(false));
-        assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), first);
-
-        assert_eq!(write_if_changed(&f, "two"), Ok(true));
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "two");
-    }
-
-    #[test]
-    fn features_index_splits_active_from_superseded_with_a_replacement_link() {
-        let root = std::env::temp_dir().join(format!(
-            "aidp-obs-features-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let vault_root = root.join("vault");
-        let knowledge_dir = vault_root.join("Knowledge").join("repo");
-        let features_dir = crate::knowledge::features_dir(&knowledge_dir);
-        std::fs::create_dir_all(&features_dir).unwrap();
-
-        std::fs::write(
-            features_dir.join("plafond-de-retrait-v2.md"),
-            "---\nfeature: Plafond de retrait v2\nslug: plafond-de-retrait-v2\nstatus: active\n---\n\n# Plafond de retrait v2\n",
-        )
-        .unwrap();
-        std::fs::write(
-            features_dir.join("plafond-de-retrait.md"),
-            "---\nfeature: Plafond de retrait\nslug: plafond-de-retrait\nstatus: deprecated\nvalid_until: 2026-02-01\nsuperseded_by: plafond-de-retrait-v2\n---\n\n# Plafond de retrait\n",
-        )
-        .unwrap();
-
-        write_knowledge_features_note(&vault_root, &knowledge_dir, "repo", &SystemClock).unwrap();
-
-        let note = std::fs::read_to_string(vault::index_note(&features_dir)).unwrap();
-        assert!(note.contains("## Features actives"));
-        assert!(note.contains("## Historique — supersédées"));
-        assert!(note.contains("Remplacée par"));
-
-        // The active feature must not appear in the history table, and vice
-        // versa — cheaply checked by section-relative position.
-        let active_pos = note.find("## Features actives").unwrap();
-        let history_pos = note.find("## Historique").unwrap();
-        assert!(note[active_pos..history_pos].contains("Plafond de retrait v2"));
-        assert!(!note[active_pos..history_pos].contains("Plafond de retrait\n"));
-        assert!(note[history_pos..].contains("Plafond de retrait v2")); // as the replacement link
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+#[path = "../tests/unit/obsidian_core_tests.rs"]
+mod tests;

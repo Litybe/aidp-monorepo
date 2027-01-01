@@ -7,9 +7,9 @@
 use super::parse_cli_from;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::flows::registry::{ActionContext, BuiltinAction, FlowAction, Registry};
+use aidp_testkit::scripted_child::ScriptedChild;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
 const PROGRAM: &str = "aidp";
@@ -29,34 +29,6 @@ struct RecordingRunner {
     args: Mutex<Option<Vec<String>>>,
 }
 
-struct DoneChild;
-
-impl SpawnedChild for DoneChild {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        None
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        None
-    }
-
-    fn id(&self) -> Option<u32> {
-        None
-    }
-
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 impl ProcessRunner for RecordingRunner {
     fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
         Err(std::io::Error::other("output is not used by actions"))
@@ -64,7 +36,7 @@ impl ProcessRunner for RecordingRunner {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         *self.args.lock().unwrap() = Some(spec.args.clone());
-        Ok(Box::new(DoneChild))
+        Ok(Box::new(ScriptedChild::default()))
     }
 }
 

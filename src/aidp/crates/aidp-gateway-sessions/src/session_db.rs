@@ -244,8 +244,9 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                         tracing::warn!(session_id = %record.id, %error, "queued request unreadable")
                     })
                     .ok()?;
-                let queued_at = chrono::DateTime::from_timestamp_millis(queued_at_ms)?
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let queued_at = aidp_util::time::iso_millis(
+                    chrono::DateTime::from_timestamp_millis(queued_at_ms)?,
+                );
                 Some(QueuedLaunch {
                     id: record.id,
                     project_id: record.project_id,
@@ -753,7 +754,10 @@ fn import_pass(
     database.write(|transaction| {
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [META_SESSIONS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
+            [
+                META_SESSIONS_IMPORTED,
+                &aidp_util::time::iso_millis(chrono::Utc::now()),
+            ],
         )?;
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",

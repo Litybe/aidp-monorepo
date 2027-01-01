@@ -124,3 +124,15 @@ fn a_source_already_cited_is_found() {
     assert!(evidence_has_source(NOTE, "run:a"));
     assert!(!evidence_has_source(NOTE, "run:b"));
 }
+
+#[test]
+fn set_field_leaves_nested_keys_and_line_ends_alone() {
+    assert_eq!(
+        set_field(
+            "---\r\nm:\r\n  status: a\r\n---\r\nCorps.\r\n",
+            "status",
+            "b"
+        ),
+        "---\r\nm:\r\n  status: a\r\nstatus: b\r\n---\r\nCorps.\r\n"
+    );
+}

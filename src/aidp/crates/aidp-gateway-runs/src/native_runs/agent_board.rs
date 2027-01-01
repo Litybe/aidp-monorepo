@@ -28,11 +28,11 @@ use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::{AgentJobEffect, AgentJobEvent, AgentJobPhase, AgentJobReject};
 use crate::models::AgentJobMachineState;
 use crate::store::write_text;
-use crate::sync::lock;
 use aidp_core::models::enums::agent_role::AgentRole;
 use aidp_core::DomainError;
 use aidp_fsm::Machine;
-use sha2::{Digest, Sha256};
+use aidp_util::hash::sha256_hex;
+use aidp_util::sync::lock;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -77,7 +77,7 @@ pub fn parse_job_id(job_id: &str) -> Option<(&str, u32)> {
 
 fn iso_of(millis: i64) -> String {
     chrono::DateTime::from_timestamp_millis(millis)
-        .map(|moment| moment.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .map(aidp_util::time::iso_millis)
         .unwrap_or_default()
 }
 
@@ -91,10 +91,7 @@ fn digest_of(result: &AgentJobResult) -> String {
         session.and_then(|report| report.usage.as_ref()),
     ))
     .unwrap_or_default();
-    Sha256::digest(body.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sha256_hex(body)
 }
 
 fn with_note(mut job: AgentJob, heading: &str, note: &str) -> AgentJob {
@@ -167,7 +164,7 @@ fn load(directory: &Path) -> std::io::Result<(BTreeMap<u32, AgentJobRecord>, u32
             continue;
         };
         last_file_seq = last_file_seq.max(seq);
-        let parsed = aidp_core::text::read_text_lenient(&path)
+        let parsed = aidp_util::text::read_text_file(&path)
             .map_err(anyhow::Error::from)
             .and_then(|text| Ok(serde_json::from_str::<AgentJobRecord>(&text)?));
         match parsed {

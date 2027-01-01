@@ -7,9 +7,10 @@
 //! - port traits: each port trait is declared once and implemented at least twice
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
-//! - agents leaf: `aidp-agents` depends on no other workspace crate but the leaves `aidp-api-types` and `aidp-util`
+//! - crate boundaries: the leaves, `aidp-flows` and the providers depend only on the workspace crates listed for them
 //! - test process: no test starts a program, real or fake; it mocks the port instead
 //! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
+//! - inline tests: no production source holds a test module body, it lives in its own test file
 
 use regex::Regex;
 use std::fs;
@@ -23,6 +24,7 @@ const GIT_DIR: &str = ".git";
 const TARGET_DIR_PREFIX: &str = "target";
 const SOURCE_DIR: &str = "src";
 const TESTS_DIR: &str = "tests";
+const MANIFEST: &str = "Cargo.toml";
 const READ_THREADS: usize = 16;
 const LEADING_SEPARATOR: char = '/';
 
@@ -36,10 +38,13 @@ const RULE_PORT_TRAITS: &str = "port-traits";
 const RULE_UREQ: &str = "ureq-free-functions";
 const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
 const RULE_PROVIDER_LITERALS: &str = "provider-literals";
-const RULE_AGENTS_LEAF: &str = "agents-leaf";
+const RULE_CRATE_BOUNDARIES: &str = "crate-boundaries";
 const RULE_HTTP_ROUTES: &str = "http-routes";
 const RULE_PROCESS_LAUNCH: &str = "process-launch";
 const RULE_TEST_PROCESS: &str = "test-process";
+const RULE_INLINE_TESTS: &str = "inline-tests";
+/// A `cfg(test)` attribute, any further attributes, then a module with a body.
+const INLINE_TEST_MODULE_PATTERN: &str = r"(?m)^[ \t]*#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{";
 
 const PROCESS_LAUNCH_CALL: &str = "Command::new(";
 /// Sources that build a process themselves; the others go through `bounded_process`, `tool_client` or
@@ -55,8 +60,6 @@ const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
     "crates/aidp-provider-hermes/src/hermes_usage.rs",
     "crates/aidp-provider-stdio/src/streams.rs",
     "crates/aidp-unity/src/batch.rs",
-    "crates/aidp-unity/src/focus.rs",
-    "crates/aidp-unity/src/status.rs",
 ];
 
 /// What a test would start a program with: the process API, the runners of the real system and the
@@ -82,9 +85,28 @@ const HTTP_ROUTE_PATTERN: &str = r"Method::(?:Get|Post|Put|Delete|Patch),";
 /// Routes matched in [`HTTP_ROUTER`] itself: none, each one lives in the module of its domain.
 const HTTP_ROUTER_ROUTES: usize = 0;
 
-const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
-const AGENTS_LEAF_ALLOWED: &[&str] = &["aidp-api-types", "aidp-util"];
+/// What a provider and the base they share may depend on: never a gateway layer nor another provider.
+const PROVIDER_DEPENDENCIES: &[&str] = &[
+    "aidp-agents",
+    "aidp-api-types",
+    "aidp-core",
+    "aidp-provider-stdio",
+    "aidp-testkit",
+    "aidp-util",
+    "aidp-workspace-hack",
+];
+/// Each bounded crate with the only workspace crates its manifest may name.
+const CRATE_BOUNDARIES: &[(&str, &[&str])] = &[
+    ("aidp-util", &[]),
+    ("aidp-agents", &["aidp-api-types", "aidp-util"]),
+    ("aidp-flows", &["aidp-api-types", "aidp-fsm", "aidp-util"]),
+    ("aidp-provider-antigravity", PROVIDER_DEPENDENCIES),
+    ("aidp-provider-claude", PROVIDER_DEPENDENCIES),
+    ("aidp-provider-gemini", PROVIDER_DEPENDENCIES),
+    ("aidp-provider-hermes", PROVIDER_DEPENDENCIES),
+    ("aidp-provider-stdio", PROVIDER_DEPENDENCIES),
+];
 /// Sources that read the Studio checkout on purpose: the generated TypeScript bindings test.
 const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindings_tests.rs"];
 
@@ -162,7 +184,7 @@ const TEST_HARNESS_CRATE_DIR: &str = "aidp-testkit";
 /// supervisor, which counts and logs every panic instead of hiding it.
 const RESIDENT_LOOP_SUPERVISOR: &str = "aidp-gateway-base/src/threads.rs";
 
-/// Marker line after which a file's own test module begins.
+/// Attribute of an item that only test builds compile.
 const TEST_MODULE_MARKER: &str = "#[cfg(test)]";
 /// Source file names allowed to call the wall clock, `git`, or spawn a process directly.
 const PORT_OWNER_FILE_NAMES: &[&str] = &["clock.rs", "id.rs", "git.rs", "process_runner.rs"];
@@ -386,12 +408,71 @@ fn panic_net_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
-/// The part of `content` before the file's own test module.
-fn production_slice(content: &str) -> &str {
-    match content.find(TEST_MODULE_MARKER) {
-        Some(offset) => &content[..offset],
-        None => content,
+/// Where a line stands relative to a test-only item, with the indentation of that item.
+#[derive(Clone, Copy)]
+enum TestItem {
+    Outside,
+    Attribute(usize),
+    Block(usize),
+    Statement(usize),
+}
+
+/// `content` as (production, test-only items), each blanking the other's lines to keep numbers.
+fn split_test_items(content: &str) -> (String, String) {
+    let mut production = String::new();
+    let mut tests = String::new();
+    let mut item = TestItem::Outside;
+    for line in content.lines() {
+        let code = line.trim_start();
+        let indent = line.len() - code.len();
+        if let TestItem::Statement(depth) = item {
+            let continues = code.is_empty()
+                || indent > depth
+                || (indent == depth
+                    && (code.starts_with([')', ']', '}', '{']) || code.starts_with("where")));
+            if !continues {
+                item = TestItem::Outside;
+            }
+        }
+        let in_test = match item {
+            TestItem::Outside if code.starts_with(TEST_MODULE_MARKER) => {
+                item = TestItem::Attribute(indent);
+                true
+            }
+            TestItem::Outside => false,
+            TestItem::Attribute(depth) => {
+                if indent == depth && !code.is_empty() && !code.starts_with(['#', '/', ')', ']']) {
+                    item = if line.trim_end().ends_with('{') {
+                        TestItem::Block(depth)
+                    } else {
+                        TestItem::Statement(depth)
+                    };
+                }
+                true
+            }
+            TestItem::Block(depth) => {
+                if indent == depth && code.starts_with('}') {
+                    item = TestItem::Outside;
+                }
+                true
+            }
+            TestItem::Statement(_) => true,
+        };
+        let (kept, blanked) = if in_test {
+            (&mut tests, &mut production)
+        } else {
+            (&mut production, &mut tests)
+        };
+        kept.push_str(line);
+        kept.push('\n');
+        blanked.push('\n');
     }
+    (production, tests)
+}
+
+/// `content` without its test-only items, each left as blank lines.
+fn production_slice(content: &str) -> String {
+    split_test_items(content).0
 }
 
 fn impure_calls_rule(sources: &[SourceFile]) -> Vec<String> {
@@ -400,7 +481,8 @@ fn impure_calls_rule(sources: &[SourceFile]) -> Vec<String> {
         .filter(|source| under(source, AIDP_CORE_SRC_DIR))
         .filter(|source| !PORT_OWNER_FILE_NAMES.contains(&file_name(source)))
         .flat_map(|source| {
-            production_slice(&source.content)
+            let production = production_slice(&source.content);
+            let found: Vec<String> = production
                 .lines()
                 .enumerate()
                 .flat_map(move |(index, line)| {
@@ -418,6 +500,8 @@ fn impure_calls_rule(sources: &[SourceFile]) -> Vec<String> {
                             )
                         })
                 })
+                .collect();
+            found
         })
         .collect()
 }
@@ -542,18 +626,17 @@ fn provider_literals_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
-/// `aidp-agents` stays a leaf: no manifest line may depend on another `aidp-*` crate.
-fn agents_leaf_rule(manifest: &str) -> Vec<String> {
+/// No manifest line of `krate` may depend on an `aidp-*` crate outside `allowed`.
+fn crate_boundary_rule(krate: &str, manifest: &str, allowed: &[&str]) -> Vec<String> {
     manifest
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with(WORKSPACE_CRATE_PREFIX) && line.contains('='))
         .filter(|line| {
-            !AGENTS_LEAF_ALLOWED
-                .iter()
-                .any(|allowed| line.starts_with(allowed))
+            let name = line.split(['.', ' ', '=']).next().unwrap_or_default();
+            !allowed.contains(&name)
         })
-        .map(|line| violation_line(RULE_AGENTS_LEAF, line.to_string()))
+        .map(|line| violation_line(RULE_CRATE_BOUNDARIES, format!("{krate}: {line}")))
         .collect()
 }
 
@@ -564,8 +647,7 @@ fn http_routes_rule(sources: &[SourceFile], expected: usize) -> Vec<String> {
         .iter()
         .filter(|source| source.relative == Path::new(HTTP_ROUTER))
         .filter_map(|source| {
-            let production = source.content.split(TEST_MODULE_MARKER).next()?;
-            let found = route.find_iter(production).count();
+            let found = route.find_iter(&production_slice(&source.content)).count();
             let advice = match found.cmp(&expected) {
                 std::cmp::Ordering::Equal => return None,
                 std::cmp::Ordering::Greater => "add the route to the module of its domain",
@@ -605,9 +687,9 @@ fn process_launch_rule(sources: &[SourceFile], allowed: &[&str]) -> Vec<String> 
         .collect()
 }
 
-/// The part of `content` from the file's own test module on.
-fn test_slice(content: &str) -> &str {
-    &content[production_slice(content).len()..]
+/// The test-only items of `content`, at their own line numbers.
+fn test_slice(content: &str) -> String {
+    split_test_items(content).1
 }
 
 /// No test, nor the test toolkit, starts a program: neither a real one nor a fake one.
@@ -625,13 +707,9 @@ fn test_process_rule(sources: &[SourceFile]) -> Vec<String> {
             let tested = if is_production_source(source) && !in_toolkit {
                 test_slice(&source.content)
             } else {
-                source.content.as_str()
+                source.content.clone()
             };
-            let first_line = source.content[..source.content.len() - tested.len()]
-                .matches('\n')
-                .count()
-                + 1;
-            tested
+            let found: Vec<String> = tested
                 .lines()
                 .enumerate()
                 .filter(|(_, line)| !line.trim_start().starts_with("//"))
@@ -646,11 +724,33 @@ fn test_process_rule(sources: &[SourceFile]) -> Vec<String> {
                         format!(
                             "{}:{}: mock the port instead of starting a program",
                             source.relative.display(),
-                            first_line + index
+                            index + 1
                         ),
                     )
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            found
+        })
+        .collect()
+}
+
+/// Unit tests live in `tests/unit/`, attached with `#[path]`: never in the source they test.
+fn inline_tests_rule(sources: &[SourceFile]) -> Vec<String> {
+    let module = Regex::new(INLINE_TEST_MODULE_PATTERN).unwrap();
+    sources
+        .iter()
+        .filter(|source| is_production_source(source))
+        .flat_map(|source| {
+            module.find_iter(&source.content).map(|found| {
+                let line = source.content[..found.start()].matches('\n').count() + 1;
+                violation_line(
+                    RULE_INLINE_TESTS,
+                    format!(
+                        "{}:{line}: move the test module to tests/unit/",
+                        source.relative.display()
+                    ),
+                )
+            })
         })
         .collect()
 }
@@ -671,12 +771,15 @@ fn repository_sources_respect_every_gate() {
     violations.extend(ureq_rule(&sources));
     violations.extend(provider_isolation_rule(&sources));
     violations.extend(provider_literals_rule(&sources));
-    violations.extend(agents_leaf_rule(
-        &fs::read_to_string(root.join(AGENTS_MANIFEST)).unwrap_or_default(),
-    ));
+    for (krate, allowed) in CRATE_BOUNDARIES {
+        let manifest = fs::read_to_string(root.join(CRATES_DIR).join(krate).join(MANIFEST))
+            .unwrap_or_else(|error| panic!("manifest of {krate}: {error}"));
+        violations.extend(crate_boundary_rule(krate, &manifest, allowed));
+    }
     violations.extend(http_routes_rule(&sources, HTTP_ROUTER_ROUTES));
     violations.extend(process_launch_rule(&sources, PROCESS_LAUNCH_ALLOWLIST));
     violations.extend(test_process_rule(&sources));
+    violations.extend(inline_tests_rule(&sources));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -743,6 +846,30 @@ fn impure_calls_rule_reports_a_call_outside_the_port_files() {
     let found = impure_calls_rule(&[offender, owner, in_tests, elsewhere]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains(":2:"));
+}
+
+#[test]
+fn a_test_only_item_does_not_hide_the_code_after_it() {
+    let sources = [fake(
+        "crates/aidp-core/src/run.rs",
+        "#[cfg(test)]
+use a::{
+    b,
+};
+impl A {
+    #[cfg(test)]
+    fn t() {
+        Utc::now();
+    }
+    fn p() {
+        Utc::now();
+    }
+}
+",
+    )];
+    let found = impure_calls_rule(&sources);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains(":11:"), "{found:?}");
 }
 
 #[test]
@@ -884,7 +1011,7 @@ fn test_process_rule_reports_a_launch_in_tests_only() {
         fake("crates/aidp-testkit/src/c.rs", launch),
         fake(
             "crates/x/src/d.rs",
-            &format!("{TEST_MODULE_MARKER}\n{launch}"),
+            &format!("{TEST_MODULE_MARKER}\nmod t {{\nfn b() {{ Command::new(PROGRAM); }}\n}}\n"),
         ),
         fake("crates/x/src/e.rs", launch),
         fake("crates/x/tests/f.rs", "/// `Command::new(PROGRAM)`\n"),
@@ -896,13 +1023,42 @@ fn test_process_rule_reports_a_launch_in_tests_only() {
 }
 
 #[test]
-fn agents_leaf_rule_reports_a_workspace_dependency() {
-    let manifest =
-        "[dependencies]\nserde.workspace = true\naidp-core = { path = \"../aidp-core\" }\n";
+fn crate_boundary_rule_reports_a_workspace_dependency_outside_the_list() {
+    let manifest = "[package]
+name = \"aidp-flows\"
+[dependencies]
+serde.workspace = true
+aidp-fsm = { path = \"../aidp-fsm\" }
+aidp-fsm-extra.workspace = true
+aidp-core = { path = \"../aidp-core\" }
+";
     assert_eq!(
-        agents_leaf_rule(manifest),
-        vec!["[agents-leaf] aidp-core = { path = \"../aidp-core\" }".to_string()]
+        crate_boundary_rule("aidp-flows", manifest, &["aidp-fsm"]),
+        vec![
+            "[crate-boundaries] aidp-flows: aidp-fsm-extra.workspace = true".to_string(),
+            "[crate-boundaries] aidp-flows: aidp-core = { path = \"../aidp-core\" }".to_string(),
+        ]
     );
-    assert!(agents_leaf_rule("[dependencies]\nserde.workspace = true\n").is_empty());
-    assert!(agents_leaf_rule("aidp-api-types = { path = \"../aidp-api-types\" }\n").is_empty());
+}
+
+#[test]
+fn inline_tests_rule_reports_a_module_body_but_not_an_attached_file() {
+    let inline = "fn a() {}\n#[cfg(test)]\nmod tests {}\n";
+    let decorated = "#[cfg(all(test, windows))]\n#[allow(dead_code)]\npub(crate) mod fakes {\n}\n";
+    let attached = "#[cfg(test)]\n#[path = \"../tests/unit/a_tests.rs\"]\nmod tests;\n";
+    let item = "#[cfg(test)]\nfn helper() {}\nmod real {}\n";
+    let found = inline_tests_rule(&[
+        fake("crates/x/src/a.rs", inline),
+        fake("crates/x/src/b.rs", decorated),
+        fake("crates/x/src/c.rs", attached),
+        fake("crates/x/src/d.rs", item),
+        fake("crates/x/tests/common/mod.rs", inline),
+    ]);
+    assert_eq!(
+        found,
+        vec![
+            "[inline-tests] crates/x/src/a.rs:2: move the test module to tests/unit/".to_string(),
+            "[inline-tests] crates/x/src/b.rs:1: move the test module to tests/unit/".to_string(),
+        ]
+    );
 }

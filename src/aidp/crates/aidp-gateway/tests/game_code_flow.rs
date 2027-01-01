@@ -3,7 +3,6 @@
 //! `aidp` verbs the actions spawn answered by [`FakeAidp`] against the GitHub mock server.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,6 +26,7 @@ use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
 use aidp_integrations::mock::{serve_on, MockHandle};
+use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use serde_json::{json, Value};
 
@@ -82,32 +82,6 @@ struct FakeAidp {
     verbs: Mutex<Vec<String>>,
     /// The `aidp:*` labels the issue showed after each label call.
     snapshots: Mutex<Vec<Vec<String>>>,
-}
-
-struct Finished {
-    stdout: Vec<u8>,
-    code: i32,
-}
-
-impl SpawnedChild for Finished {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(Cursor::new(std::mem::take(&mut self.stdout))))
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        None
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(self.code)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(self.code))
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 impl FakeAidp {
@@ -305,9 +279,10 @@ impl ProcessRunner for FakeAidp {
         } else {
             value.as_str().unwrap_or_default().to_string()
         };
-        Ok(Box::new(Finished {
+        Ok(Box::new(ScriptedChild {
             stdout: stdout.into_bytes(),
-            code,
+            exit_code: code,
+            ..ScriptedChild::default()
         }))
     }
 }

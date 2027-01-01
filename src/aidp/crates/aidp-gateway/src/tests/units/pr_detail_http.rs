@@ -1,7 +1,6 @@
 //! Pull-request page routes served over HTTP with `gh` replaced by a recording shim.
 
 use aidp_core::models::enums::diff_side::DiffSide;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway::models::file_blob::FileBlob;
@@ -14,12 +13,12 @@ use aidp_gateway::pr_viewed::PrViewed;
 use aidp_integrations::gh::{install_runner, GhRunnerGuard};
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::review_draft::ReviewDraft;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde::Serialize;
 use serde_json::Value;
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 const HOOK_TOKEN: &str = "hook-secret";
 const LOOPBACK_HOST: &str = "127.0.0.1";
@@ -89,54 +88,16 @@ fn send(method: &str, url: &str, body: Option<Value>) -> (u16, Value) {
     )
 }
 
-struct FakeGh {
-    stdout: Mutex<String>,
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl FakeGh {
-    fn set_stdout(&self, stdout: &str) {
-        *self.stdout.lock().unwrap() = stdout.to_string();
-    }
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
-    }
-}
-
-impl ProcessRunner for FakeGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
-        Ok(std::process::Output {
-            status,
-            stdout: self.stdout.lock().unwrap().as_bytes().to_vec(),
-            stderr: Vec::new(),
-        })
-    }
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "fake gh does not spawn",
-        ))
-    }
-}
-
 /// A `gh` mock that answers every call with `stdout`.
-fn fake_gh(stdout: &str) -> (Arc<FakeGh>, GhRunnerGuard) {
-    let shim = Arc::new(FakeGh {
-        stdout: Mutex::new(stdout.to_string()),
-        calls: Mutex::new(Vec::new()),
-    });
-    let guard = install_runner(shim.clone());
+fn fake_gh(stdout: &str) -> (ScriptedRunner, GhRunnerGuard) {
+    let shim = ScriptedRunner::new().with_default_stdout(stdout);
+    let guard = install_runner(shim.runner());
     (shim, guard)
 }
 
 /// True when some recorded `gh` call is a mutating REST call.
-fn wrote_to_github(shim: &FakeGh) -> bool {
-    shim.calls()
+fn wrote_to_github(shim: &ScriptedRunner) -> bool {
+    shim.argvs()
         .iter()
         .flatten()
         .any(|arg| WRITE_METHODS.contains(&arg.as_str()))
@@ -230,7 +191,7 @@ fn it_approving_your_own_pr_is_a_conflict_with_no_github_write() {
         body["reason"],
         serde_json::to_value(PrRefusalReason::OwnPr).unwrap()
     );
-    assert!(!wrote_to_github(&shim), "calls: {:?}", shim.calls());
+    assert!(!wrote_to_github(&shim), "calls: {:?}", shim.argvs());
     handle.stop();
 }
 
@@ -245,7 +206,7 @@ fn it_changing_a_colleagues_comment_is_forbidden_with_no_github_write() {
     let (deleted, _) = send("DELETE", &comment_url(port, "review-comments"), None);
 
     assert_eq!((patched, deleted), (STATUS_FORBIDDEN, STATUS_FORBIDDEN));
-    assert!(!wrote_to_github(&shim), "calls: {:?}", shim.calls());
+    assert!(!wrote_to_github(&shim), "calls: {:?}", shim.argvs());
     handle.stop();
 }
 
@@ -337,7 +298,7 @@ fn it_read_only_mode_refuses_every_write_route() {
         assert_eq!(status, STATUS_FORBIDDEN, "{method} {url}");
     }
 
-    assert!(shim.calls().is_empty(), "calls: {:?}", shim.calls());
+    assert!(shim.argvs().is_empty(), "calls: {:?}", shim.argvs());
     handle.stop();
 }
 
@@ -355,7 +316,7 @@ fn it_comment_create_invalidates_the_status_cache_and_publishes_its_event() {
     );
 
     let events = event_types(port);
-    assert_eq!(status, STATUS_OK, "body: {body} calls: {:?}", shim.calls());
+    assert_eq!(status, STATUS_OK, "body: {body} calls: {:?}", shim.argvs());
     assert!(
         events.iter().any(|name| name == COMMENT_CREATED_EVENT),
         "events: {events:?}"
@@ -436,7 +397,7 @@ fn it_files_route_reports_viewed_state_and_changes_since_the_review() {
     );
 
     let (_, before) = send("GET", &files_url, None);
-    shim.set_stdout(FILES_AFTER_PUSH);
+    shim.set_default_stdout(FILES_AFTER_PUSH);
     let (_, after) = send("GET", &files_url, None);
 
     let viewed_flags = |reply: &Value| -> Vec<(String, bool)> {

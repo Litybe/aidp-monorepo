@@ -15,7 +15,6 @@ pub const INVALID_BODY: &str = "content must be a YAML string";
 pub const OUTSIDE_ROOT: &str = "catalogue path escapes the configured skill directory";
 pub const SKILL_UNAVAILABLE: &str = "catalogue unavailable: configure AIDP_SKILL_ROOT";
 pub const FILE_TOO_LARGE: &str = "catalogue document exceeds the pipeline byte limit";
-pub const UPDATE_SUFFIX: &str = ".catalog-update";
 pub const MAX_COLLECTION_FILES: usize = 256;
 pub const MAX_COLLECTION_BYTES: usize = 4 * 1024 * 1024;
 pub const COLLECTION_TOO_LARGE: &str = "catalogue collection exceeds its file or byte limit";

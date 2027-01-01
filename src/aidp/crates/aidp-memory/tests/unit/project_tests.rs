@@ -75,7 +75,10 @@ fn a_linked_worktree_resolves_to_its_registered_project() {
     )
     .unwrap();
     assert_eq!(found.key, REGISTERED_NAME);
-    assert_eq!(comparable(&found.root.to_string_lossy()), comparable(&path));
+    assert!(aidp_util::paths::same_path(
+        &found.root.to_string_lossy(),
+        &path
+    ));
 }
 
 #[test]

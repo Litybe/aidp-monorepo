@@ -3,40 +3,17 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::Command;
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use aidp_agents::redact::redact_text;
 use aidp_core::bounded_process::run_bounded;
-use aidp_core::process_runner::SpawnedChild;
-use aidp_core::sync::lock;
 use aidp_util::text;
 
 use crate::models::constants::child_process::{
-    CHILD_EXIT_POLL_INTERVAL, PUMP_POLL, STDERR_LINE_BYTES, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
+    PUMP_POLL, STDERR_LINE_BYTES, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };
-
-/// Waits for the child in `slot` to exit, holding its mutex only for each poll so a cancel can still kill it.
-/// `None` when the slot is empty or `try_wait` fails.
-pub fn wait_for_child(slot: &Mutex<Option<Box<dyn SpawnedChild>>>) -> Option<i32> {
-    loop {
-        let polled = {
-            let mut guard = lock(slot);
-            let running = guard.as_mut()?;
-            let polled = running.try_wait();
-            if !matches!(polled, Ok(None)) {
-                guard.take();
-            }
-            polled
-        };
-        match polled {
-            Ok(Some(code)) => return Some(code),
-            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
-            Err(_) => return None,
-        }
-    }
-}
 
 /// Keeps the end of the child's stderr, draining it so the child never blocks on it.
 pub fn collect_stderr(

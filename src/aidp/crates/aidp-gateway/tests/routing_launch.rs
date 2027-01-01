@@ -14,10 +14,9 @@ use aidp_gateway::routing::{cooldowns_file, decisions_file, load_cooldowns};
 use aidp_gateway::sessions::{
     Launch, RateLimitInfo, RateLimitWindow, SessionManager, SessionRecord, StartRequest,
 };
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use serde_json::Value;
-
-use crate::common_scripted::scripted_runner::ScriptedRunner;
 
 const CONFIG: &str = include_str!("fixtures/routing/config.json");
 const GEMINI_COMPLETED: &str =
@@ -83,7 +82,7 @@ fn load_manager(
 }
 
 fn stack(tag: &str, stdout: &str, before_load: impl FnOnce(&Path)) -> Stack {
-    stack_with(tag, ScriptedRunner::new(stdout), before_load)
+    stack_with(tag, ScriptedRunner::spawn_only(stdout), before_load)
 }
 
 fn stack_with(tag: &str, runner: ScriptedRunner, before_load: impl FnOnce(&Path)) -> Stack {
@@ -163,9 +162,7 @@ fn wait_for_lines(state_directory: &Path, count: usize) -> Vec<Value> {
 
 fn programs(runner: &ScriptedRunner) -> Vec<String> {
     runner
-        .specs
-        .lock()
-        .unwrap()
+        .specs()
         .iter()
         .map(|spec| {
             let name = Path::new(&spec.program).file_name().unwrap();
@@ -455,7 +452,10 @@ fn claude_chosen(tag: &str, runner: ScriptedRunner) -> Stack {
 #[test]
 fn assistant_text_about_rate_limits_with_an_unrelated_failure_starts_no_cooldown() {
     let stdout = format!("{CLAUDE_ASSISTANT_ABOUT_LIMITS}{CLAUDE_UNRELATED_FAILURE}");
-    let stack = claude_chosen("routing_assistant_text", ScriptedRunner::new(&stdout));
+    let stack = claude_chosen(
+        "routing_assistant_text",
+        ScriptedRunner::spawn_only(&stdout),
+    );
     let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
     assert_eq!(session.provider.as_deref(), Some(CLAUDE));
     assert_eq!(session.status, SessionStatus::Failed);
@@ -470,7 +470,10 @@ fn assistant_text_about_rate_limits_with_an_unrelated_failure_starts_no_cooldown
 #[test]
 fn a_failed_turn_with_a_precise_provider_error_starts_a_cooldown() {
     let stdout = format!("{CLAUDE_ASSISTANT_ABOUT_LIMITS}{CLAUDE_PROVIDER_QUOTA}");
-    let stack = claude_chosen("routing_provider_error", ScriptedRunner::new(&stdout));
+    let stack = claude_chosen(
+        "routing_provider_error",
+        ScriptedRunner::spawn_only(&stdout),
+    );
     let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
     assert_eq!(session.provider.as_deref(), Some(CLAUDE));
     assert!(load_cooldowns(&stack.state_directory, now_ms()).contains_key(CLAUDE));
@@ -484,7 +487,7 @@ fn a_failed_turn_with_a_precise_provider_error_starts_a_cooldown() {
 fn a_non_zero_exit_without_a_failed_turn_starts_no_cooldown() {
     let stack = claude_chosen(
         "routing_exit_only",
-        ScriptedRunner::new(CLAUDE_ASSISTANT_ABOUT_LIMITS).failing(1),
+        ScriptedRunner::spawn_only(CLAUDE_ASSISTANT_ABOUT_LIMITS).exiting(1),
     );
     let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
     assert_eq!(session.provider.as_deref(), Some(CLAUDE));

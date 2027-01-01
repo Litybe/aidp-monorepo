@@ -1,6 +1,8 @@
 //! aidp — single multi-command binary for ai-dev-pipeline.
 //! Composition root: parse, build the context, dispatch, print, exit.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 use aidp_core::ExitStatus;
 use aidp_gateway::models::constants::launch_policy;
 use clap::{CommandFactory, FromArgMatches};

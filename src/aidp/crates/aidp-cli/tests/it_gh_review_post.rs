@@ -1,6 +1,7 @@
 //! `aidp gh review-post` and `thread-reopen` against a scripted fake `gh`.
 
 use crate::common;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
 use serde_json::Value;
@@ -46,19 +47,19 @@ const MARKED_THREADS: &str = r#"{"data":{"viewer":{"login":"bot"},"repository":{
 ]}}}}}"#;
 const MARKED_REVIEWS: &str = r#"[{"id":99,"body":"aidp review pass 1\n- <!-- aidp:finding id=F-3 run=run-7 pass=1 --> `src/a.rs:99` x"}]"#;
 struct FakeGh {
-    mock: common::gh_mock::FakeGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: common::gh_mock::FakeGh::new().strict(),
+            mock: ScriptedRunner::new().strict(),
         }
     }
 
     fn script(&self, replies: &[(&str, &str)]) {
         for (needle, stdout) in replies {
-            self.mock.rule(needle, 0, stdout);
+            self.mock.add(needle, 0, stdout, "");
         }
     }
 

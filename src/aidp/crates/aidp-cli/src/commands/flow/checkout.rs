@@ -9,6 +9,7 @@ use super::{
 use crate::models::constants::flow_git::*;
 use aidp_core::ExitStatus;
 use aidp_gateway::native_runs::scope_guard::{is_unity_editor_owned, is_unity_project};
+use aidp_util::paths::path_key;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -205,19 +206,12 @@ fn is_test_checkout(workspace: &Path) -> bool {
     let Ok(state_dir) = aidp_gateway::paths::state_dir() else {
         return false;
     };
-    let wanted = normalized(workspace);
+    let wanted = path_key(&workspace.to_string_lossy());
     aidp_gateway::projects::Projects::load(&state_dir)
         .list()
         .iter()
         .filter_map(|project| project.test_checkout.as_deref())
-        .any(|path| normalized(Path::new(path)) == wanted)
-}
-
-fn normalized(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_lowercase()
+        .any(|path| path_key(path) == wanted)
 }
 
 /// Runs `body`; with `force`, the editor's `ProjectSettings/ProjectVersion.txt` survives the

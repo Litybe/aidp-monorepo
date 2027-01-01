@@ -15,6 +15,7 @@ use crate::projects::Project;
 use crate::routes::{
     DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, MEMORY_MODEL, PROJECTS, TICKETS,
 };
+use aidp_util::text::head;
 use anyhow::anyhow;
 use serde_json::{json, Value};
 
@@ -354,10 +355,6 @@ pub(crate) fn text_dispatcher(v: &Value) -> String {
     }
 
     lines.join("\n")
-}
-
-fn head(x: &str, n: usize) -> String {
-    x.chars().take(n).collect()
 }
 
 pub(crate) fn resolve_project(url: &Option<String>, id_or_name: &str) -> anyhow::Result<String> {

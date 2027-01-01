@@ -16,7 +16,7 @@ use crate::models::constants::settings::{
     MESSAGE_NEGATIVE, MESSAGE_NOT_WHOLE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY,
     REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT,
     SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS,
-    TEMP_SUFFIX, TRACK_NAMES,
+    TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -34,7 +34,6 @@ use aidp_tickets::models::track::Track;
 use aidp_tickets::night_mode::parse_hhmm;
 use aidp_tickets::routing::{summary_regex_error, Rule};
 use serde_json::{json, Map, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
 
@@ -235,20 +234,7 @@ fn persist(file: &Path, text: &str) -> Result<(), SettingsFailure> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
-    let mut temporary = file.as_os_str().to_owned();
-    temporary.push(format!(".{TEMP_SUFFIX}"));
-    let temporary = PathBuf::from(temporary);
-    let written = std::fs::File::create(&temporary)
-        .and_then(|mut handle| {
-            handle.write_all(text.as_bytes())?;
-            handle.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, file));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(io(error));
-    }
-    Ok(())
+    aidp_util::fs::write_atomic(file, text.as_bytes()).map_err(io)
 }
 
 /// The patched text when it parses back to `expected`, else `expected` serialized whole.

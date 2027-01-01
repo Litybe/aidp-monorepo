@@ -56,8 +56,7 @@ fn stage_dir(view: &NativeRunView, name: &str) -> PathBuf {
 }
 
 fn read_object(path: &std::path::Path) -> Option<Map<String, Value>> {
-    let value: Value =
-        serde_json::from_str(&aidp_core::text::read_text_lenient(path).ok()?).ok()?;
+    let value: Value = serde_json::from_str(&aidp_util::text::read_text_file(path).ok()?).ok()?;
     match value {
         Value::Object(map) => Some(map),
         _ => None,

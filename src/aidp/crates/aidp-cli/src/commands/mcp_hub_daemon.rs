@@ -5,8 +5,8 @@ use aidp_gateway::models::constants::mcp_hub::HUB_SERVER;
 use aidp_gateway::models::mcp_hub_enable_input::McpHubEnableInput;
 use aidp_gateway::models::mcp_hub_grants::McpHubGrants;
 use aidp_gateway::models::mcp_hub_view::McpHubView;
-use aidp_integrations::github_issues::encode_segment;
 use aidp_memory::models::constants::remote::BEARER_PREFIX;
+use aidp_util::url::encode_segment;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 

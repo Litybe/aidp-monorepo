@@ -162,20 +162,12 @@ fn walk(root: &Path) -> Vec<(PathBuf, usize)> {
 }
 
 pub(crate) fn read_bounded(path: &Path) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    if size > MAX_FILE_BYTES {
-        return None;
-    }
-    std::fs::read_to_string(path).ok()
+    aidp_util::fs::read_text_capped(path, MAX_FILE_BYTES).ok()
 }
 
 /// An agent configuration file: `~/.claude.json` alone outgrows the cap of a skill file.
 pub(crate) fn read_config(path: &Path) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    if size > MAX_CONFIG_BYTES {
-        return None;
-    }
-    std::fs::read_to_string(path).ok()
+    aidp_util::fs::read_text_capped(path, MAX_CONFIG_BYTES).ok()
 }
 
 pub(crate) fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
@@ -253,8 +245,11 @@ fn json_servers(value: &Value, merged: &mut Merged) {
     }
 }
 
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read_config(path)?).ok()
+/// A JSON config file within the size cap of [`read_config`]; one that does not parse is logged.
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&read_config(path)?)
+        .inspect_err(|error| tracing::warn!("{} cannot be read: {error}", path.display()))
+        .ok()
 }
 
 fn yaml_servers(path: &Path, merged: &mut Merged) {

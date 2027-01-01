@@ -193,6 +193,7 @@ What makes it fast, and what must stay true:
 - On a network that intercepts TLS, `cargo install cargo-nextest` (or `cargo-hakari`) can fail with `CRYPT_E_NO_REVOCATION_CHECK`; the one-off workaround is `CARGO_HTTP_CHECK_REVOKE=false` on that command only.
 - Tests that loop over templates run them on a bounded `std::thread::scope` pool: at most 4 workers, one temp workspace each, no environment mutation inside a worker. Failures are collected and reported in a single panic that lists every failing template.
 - **Source rules live in one test**, `repository_sources_respect_every_gate`, which walks the repository once, reads files in parallel and reports every violation as `[rule] path:line`. Add a new rule there, not a new scanning test.
+- **No inline test module** in a source under `src/`: it goes to `tests/unit/<file>_tests.rs`, attached with `#[path]` (rule `inline-tests`).
 - **No test starts a program**, real or fake: `repository_sources_respect_every_gate` refuses it (rule `test-process`). Git answers from memory with `aidp_testkit::FakeGit`; a new git command needs its branch there. Other programs use a scripted `ProcessRunner`.
 - **Code that receives no runner uses `aidp_core::host_runner::current()`**, never `OsProcessRunner`; a test replaces it with `host_runner::install`, for the whole process.
 - **Never call `wait_for` while a run sits at a gate**: wait for the `WaitingGate` status instead.

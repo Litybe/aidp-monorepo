@@ -145,7 +145,7 @@ pub fn load_profiler_snapshots(path: &Path) -> Result<Vec<ProfilerSnapshot>, Uni
         path: path.to_path_buf(),
         reason,
     };
-    let text = match aidp_core::text::read_text_lenient(path) {
+    let text = match aidp_util::text::read_text_file(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(unreadable(error.to_string())),
@@ -194,7 +194,7 @@ fn folder_of(path: &str) -> String {
 }
 
 fn read_text(root: &Path, rel: &str) -> Option<String> {
-    aidp_core::text::read_text_lenient(root.join(rel)).ok()
+    aidp_util::text::read_text_file(root.join(rel)).ok()
 }
 
 fn build_scenes(root: &Path) -> Vec<BuildSceneEntry> {

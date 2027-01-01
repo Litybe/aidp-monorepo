@@ -46,7 +46,7 @@ pub fn run(options: &LegacyArchiveOptions) -> anyhow::Result<LegacyArchiveReport
         force: options.force,
         vault_root: options.vault_root.clone(),
         state_dir: options.state_dir.clone(),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: aidp_util::time::iso_millis(chrono::Utc::now()),
         archive_dir: None,
         totals: totals_of(&entries),
         total_size: entries.iter().map(|entry| entry.size).sum(),

@@ -26,7 +26,6 @@ use crate::sessions::{
     Launch, Origin, SessionManager, StartRequest, WorktreeRefused, EVENT_RATE_LIMIT,
     EVENT_SESSION_ENDED,
 };
-use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_core::clock::{Clock, SystemClock};
@@ -46,6 +45,7 @@ use aidp_tickets::models::enums::DispatcherLaunch;
 use aidp_tickets::plan;
 use aidp_tickets::store::{ListFilter, TicketStore};
 use aidp_util::names::PR_FILE;
+use aidp_util::sync::{lock, try_lock};
 use aidp_util::time::{iso_of_millis, millis_of};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -53,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration as StdDuration;
 use tracing::{error, info, warn};
@@ -612,7 +612,7 @@ fn ascii_escape_json(text: &str) -> String {
     out
 }
 
-/// Write `value` as ASCII-escaped pretty JSON to `path` atomically (tmp + rename).
+/// Write `value` as ASCII-escaped pretty JSON to `path` atomically.
 /// Accented or emoji ticket bodies are otherwise mangled on the Windows command line.
 fn write_inputs_file(path: &Path, value: &Value) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
@@ -620,12 +620,7 @@ fn write_inputs_file(path: &Path, value: &Value) -> anyhow::Result<()> {
     }
     let text = serde_json::to_string_pretty(value)?;
     let escaped = ascii_escape_json(&text);
-    let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
-    std::fs::write(&tmp, &escaped)?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    std::fs::rename(&tmp, path)?;
+    aidp_util::fs::write_atomic(path, escaped.as_bytes())?;
     Ok(())
 }
 
@@ -646,7 +641,7 @@ fn invalid_config_report(reason: &str, error: &str) -> Value {
 /// The existing `config.yaml` text with only `dispatcher.paused` changed, comments kept.
 /// `None` when the file is missing, out of the patch's reach, or does not read back as asked.
 fn patched_paused_text(path: &Path, paused: bool) -> Option<String> {
-    let text = aidp_state::read_text_file(path).ok()?;
+    let text = aidp_util::text::read_text_file(path).ok()?;
     let edit = crate::settings_yaml::LeafEdit {
         path: vec![PAUSE_SECTION_KEY.to_string(), PAUSE_LEAF_KEY.to_string()],
         value: Some(serde_yaml::Value::Bool(paused)),
@@ -1042,10 +1037,8 @@ impl Dispatcher {
 
     /// Re-evaluates the persisted budget alone. A tick in flight evaluates it itself.
     fn refresh_budget(&self) {
-        let _tick_guard = match self.tick_lock.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) => return,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        let Some(_tick_guard) = try_lock(&self.tick_lock) else {
+            return;
         };
         if self.vault_root.as_os_str().is_empty() {
             return;
@@ -1381,11 +1374,10 @@ impl Dispatcher {
 
     fn tick_inner(&self, reason: &str, run_housekeeping: bool, force_key: Option<&str>) -> Value {
         // A forced start is a human's intent that no later tick would replay: it waits its turn.
-        let _tick_guard = match self.tick_lock.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) if force_key.is_some() => lock(&self.tick_lock),
-            Err(TryLockError::WouldBlock) => return busy_report(reason),
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        let _tick_guard = match try_lock(&self.tick_lock) {
+            Some(guard) => guard,
+            None if force_key.is_some() => lock(&self.tick_lock),
+            None => return busy_report(reason),
         };
         if self.vault_root.as_os_str().is_empty() {
             if !self.warned_no_vault.swap(true, Ordering::SeqCst) {

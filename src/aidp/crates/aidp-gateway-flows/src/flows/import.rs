@@ -8,6 +8,7 @@ use crate::store::{read_json, read_jsonl};
 use crate::time::now_iso;
 use aidp_flows::FlowState;
 use aidp_state::{import_state, StateDb};
+use aidp_util::paths::child_dirs;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -213,7 +214,7 @@ fn import_pass(
         }
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [marker, &chrono::Utc::now().to_rfc3339()],
+            [marker, &aidp_util::time::iso_millis(chrono::Utc::now())],
         )?;
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
@@ -289,14 +290,6 @@ fn write_flow(
     Ok(Some(flow.journal.len()))
 }
 
-fn child_dirs(dir: &Path) -> Vec<PathBuf> {
-    let mut children: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default();
-    children.sort();
-    children
-}
-
 fn name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -327,7 +320,7 @@ fn load(repo_dir: &Path, flow_dir: &Path, report: &mut FlowImportReport) -> Opti
     let documents = [LEGACY_STATE_FILE, LEGACY_RUNTIME_FILE]
         .into_iter()
         .filter_map(|name| {
-            let text = aidp_core::text::read_text_lenient(flow_dir.join(name)).ok()?;
+            let text = aidp_util::text::read_text_file(flow_dir.join(name)).ok()?;
             Some((name.to_string(), text))
         })
         .collect();

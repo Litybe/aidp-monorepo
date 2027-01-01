@@ -1,8 +1,9 @@
 //! Project lookup: registered key or id, else a direct path.
 
 use crate::error::{MemoryError, Result};
-use crate::models::constants::paths::{BACKSLASH, PROJECTS_FILE, SEPARATOR};
+use crate::models::constants::paths::PROJECTS_FILE;
 use crate::models::project_ref::ProjectRef;
+use aidp_util::paths::{path_key, same_path};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -19,12 +20,12 @@ struct Registered {
 }
 
 impl Registered {
-    fn owns(&self, comparable_path: &str) -> bool {
-        comparable(&self.path) == comparable_path
+    fn owns(&self, directory: &str) -> bool {
+        same_path(&self.path, directory)
             || self
                 .test_checkout
                 .as_deref()
-                .is_some_and(|checkout| comparable(checkout) == comparable_path)
+                .is_some_and(|checkout| same_path(checkout, directory))
     }
 }
 
@@ -33,12 +34,6 @@ fn registry(gateway_dir: Option<&Path>) -> Vec<Registered> {
         .and_then(|dir| std::fs::read_to_string(dir.join(PROJECTS_FILE)).ok())
         .and_then(|content| serde_json::from_str(&content).ok())
         .unwrap_or_default()
-}
-
-fn comparable(path: &str) -> String {
-    path.replace(BACKSLASH, &SEPARATOR.to_string())
-        .trim_end_matches(SEPARATOR)
-        .to_lowercase()
 }
 
 /// Resolves `--project`: a registered id or name, a directory, or the current directory.
@@ -80,7 +75,7 @@ pub fn resolve_project(
         )));
     }
     let anchor = aidp_core::vault::main_worktree_root(&directory);
-    let wanted = comparable(&anchor.to_string_lossy());
+    let wanted = path_key(&anchor.to_string_lossy());
     if let Some(found) = projects.iter().find(|project| project.owns(&wanted)) {
         return Ok(ProjectRef {
             key: found.name.clone(),

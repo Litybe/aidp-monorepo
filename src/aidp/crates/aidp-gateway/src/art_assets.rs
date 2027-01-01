@@ -8,6 +8,7 @@ use crate::models::constants::swr_cache::MAX_ART_SCANS;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::NativeRunManager;
 use crate::run_files::{list_files, FileKind};
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -178,11 +179,8 @@ fn find_score(value: &Value, depth: usize) -> Option<f64> {
 fn read_score(run_dir: &std::path::Path) -> Option<f64> {
     SCORE_FILES.iter().find_map(|file| {
         let path = run_dir.join(file);
-        let meta = std::fs::metadata(&path).ok()?;
-        if meta.len() > MAX_SCORE_FILE_BYTES {
-            return None;
-        }
-        let value: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let bytes = aidp_util::fs::read_capped(&path, MAX_SCORE_FILE_BYTES).ok()?;
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
         find_score(&value, 0)
     })
 }
@@ -214,11 +212,8 @@ fn scan(run: &NativeRunView) -> Scan {
     );
     let terminal = run.status.is_terminal();
     if terminal {
-        if let Some(hit) = cache()
-            .lock()
-            .ok()
-            .and_then(|c| c.get(&run.run_id).cloned())
-        {
+        let cached = lock(cache()).get(&run.run_id).cloned();
+        if let Some(hit) = cached {
             if hit.stamp == stamp {
                 return hit;
             }
@@ -227,9 +222,12 @@ fn scan(run: &NativeRunView) -> Scan {
     let mut fresh = scan_dir(run);
     fresh.stamp = stamp;
     if terminal {
-        if let Ok(mut c) = cache().lock() {
-            remember(&mut c, &run.run_id, fresh.clone(), MAX_ART_SCANS);
-        }
+        remember(
+            &mut lock(cache()),
+            &run.run_id,
+            fresh.clone(),
+            MAX_ART_SCANS,
+        );
     }
     fresh
 }

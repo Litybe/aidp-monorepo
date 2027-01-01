@@ -2,7 +2,7 @@
 //! spelling to the plain one. Recorded by its own `meta` marker.
 
 use crate::models::constants::plain_path::META_SESSION_PATHS_DONE;
-use crate::plain_path::plain_path_str;
+use aidp_util::paths::{plain_path_str, to_forward_slashes};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 
@@ -66,7 +66,7 @@ fn marked(connection: &Connection) -> anyhow::Result<bool> {
 
 /// A workspace key (a lowercase path with `/` separators) without its verbatim prefix.
 fn plain_key(key: &str) -> String {
-    plain_path_str(key).replace('\\', "/")
+    to_forward_slashes(&plain_path_str(key))
 }
 
 /// The record JSON with `cwd` and `workspace.path` plain; `None` when nothing changed.

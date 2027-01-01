@@ -1,9 +1,9 @@
 //! Images shown inline in a session chat: inline MCP image blocks written to disk, local image
 //! paths cited in a text, and the confined route that serves them.
 
+use aidp_util::hash::sha256_hex;
 use base64::Engine;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -103,7 +103,7 @@ pub fn save_inline(dir: &Path, image: &InlineImage) -> Option<PathBuf> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
         return None;
     }
-    let name = format!("{:x}.{ext}", Sha256::digest(&bytes));
+    let name = format!("{}.{ext}", sha256_hex(&bytes));
     std::fs::create_dir_all(dir).ok()?;
     let path = dir.join(name);
     if !path.exists() {
@@ -201,7 +201,7 @@ pub fn guard_path(
         .ok()
         .filter(|found| found.is_file())
         .ok_or(Refusal::NotFound)?;
-    let plain = aidp_state::plain_path(&resolved);
+    let plain = aidp_util::paths::plain_path(&resolved);
     let inside = roots
         .iter()
         .filter_map(|root| std::fs::canonicalize(root).ok())

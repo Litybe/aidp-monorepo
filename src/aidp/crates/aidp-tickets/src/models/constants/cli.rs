@@ -43,9 +43,6 @@ pub const NO_TEMPLATE_FLAG: &str = " [no-template]";
 /// Placeholder printed when a journal event has no previous status.
 pub const NO_PREVIOUS_STATUS: &str = "-";
 
-/// Separator between the values of a comma-separated argument.
-pub const CSV_SEPARATOR: char = ',';
-
 /// Error raised when `route` is given neither `--from-unrouted` nor KEY and `--service`.
 pub const ROUTE_ARGS_REQUIRED: &str =
     "`route` requires either --from-unrouted, or both a KEY and --service";
@@ -65,23 +62,11 @@ pub fn skill_root_unreadable_warning(root: &str) -> String {
     )
 }
 
-/// Status token `todo`.
-pub const STATUS_TODO: &str = "todo";
-
-/// Status token `queued`.
-pub const STATUS_QUEUED: &str = "queued";
-
-/// Status token `in-progress`.
-pub const STATUS_IN_PROGRESS: &str = "in-progress";
-
 /// Snake-case spelling of `in-progress`.
 pub const STATUS_IN_PROGRESS_SNAKE: &str = "in_progress";
 
 /// Flat spelling of `in-progress`.
 pub const STATUS_IN_PROGRESS_FLAT: &str = "inprogress";
-
-/// Status token `in-review`.
-pub const STATUS_IN_REVIEW: &str = "in-review";
 
 /// Snake-case spelling of `in-review`.
 pub const STATUS_IN_REVIEW_SNAKE: &str = "in_review";
@@ -89,26 +74,11 @@ pub const STATUS_IN_REVIEW_SNAKE: &str = "in_review";
 /// Flat spelling of `in-review`.
 pub const STATUS_IN_REVIEW_FLAT: &str = "inreview";
 
-/// Status token `done`.
-pub const STATUS_DONE: &str = "done";
-
-/// Status token `blocked`.
-pub const STATUS_BLOCKED: &str = "blocked";
-
-/// Status token `cancelled`.
-pub const STATUS_CANCELLED: &str = "cancelled";
-
 /// American spelling of `cancelled`.
 pub const STATUS_CANCELED: &str = "canceled";
 
 /// Status list quoted by the unknown-status error.
 pub const STATUS_EXPECTED: &str = "todo/queued/in-progress/in-review/done/blocked/cancelled";
-
-/// Source token `github`.
-pub const SOURCE_GITHUB: &str = "github";
-
-/// Source token `local`.
-pub const SOURCE_LOCAL: &str = "local";
 
 /// Source list quoted by the unknown-source error.
 pub const SOURCE_EXPECTED: &str = "github/local";

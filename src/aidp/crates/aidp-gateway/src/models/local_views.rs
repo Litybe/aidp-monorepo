@@ -1,5 +1,6 @@
 use crate::models::constants::local_view::{MAX_TOKENS, TOKEN_TTL};
 use crate::models::local_view_entry::LocalViewEntry;
+use aidp_util::sync::lock;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +17,7 @@ pub struct LocalViews {
 impl LocalViews {
     /// Token of `directory`: the live one when it has one, else a fresh random one. A full table evicts its least recently used entry.
     pub fn register(&self, directory: PathBuf) -> String {
-        let mut entries = crate::sync::lock(&self.entries);
+        let mut entries = lock(&self.entries);
         entries.retain(|_, entry| entry.last_used.elapsed() <= TOKEN_TTL);
         if let Some((token, entry)) = entries
             .iter_mut()
@@ -49,7 +50,7 @@ impl LocalViews {
 
     /// The directory of a live token, which stays alive for another [`TOKEN_TTL`].
     pub fn directory(&self, token: &str) -> Option<PathBuf> {
-        let mut entries = crate::sync::lock(&self.entries);
+        let mut entries = lock(&self.entries);
         entries.retain(|_, entry| entry.last_used.elapsed() <= TOKEN_TTL);
         let entry = entries.get_mut(token)?;
         entry.last_used = Instant::now();

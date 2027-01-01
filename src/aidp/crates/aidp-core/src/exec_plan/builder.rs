@@ -556,7 +556,7 @@ fn contract_flags(ctx: &BuildCtx, st: &Stage) -> Vec<ContractFlag> {
         .inputs
         .get(AXIS_INPUT)
         .and_then(|v| v.as_str())
-        .and_then(ReviewAxis::parse);
+        .and_then(ReviewAxis::from_label);
     match axis {
         Some(ReviewAxis::Synthesis) => flags.push(ContractFlag::ReviewSynthesis),
         Some(dimension) if dimension.is_dimension() => flags.push(ContractFlag::ReviewDimension),

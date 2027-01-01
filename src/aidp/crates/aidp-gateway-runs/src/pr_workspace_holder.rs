@@ -2,8 +2,8 @@
 
 use crate::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
 use crate::models::constants::pr_workspace_holder::{
-    HOLDER_FILE_NAME, HOLDER_TEMP_SUFFIX, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET,
-    PR_REFERENCE_PREFIX, PULL_URL_SEGMENT,
+    HOLDER_FILE_NAME, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET, PR_REFERENCE_PREFIX,
+    PULL_URL_SEGMENT,
 };
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use serde_json::Value;
@@ -48,7 +48,7 @@ pub fn holder_path(vault: &Path, repo_segment: &str, number: u64) -> PathBuf {
         .join(HOLDER_FILE_NAME)
 }
 
-/// Writes the holder file atomically: a temporary sibling renamed over the target.
+/// Writes the holder file atomically.
 pub fn write(
     vault: &Path,
     repo_segment: &str,
@@ -59,9 +59,7 @@ pub fn write(
     if let Some(directory) = target.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let temporary = target.with_file_name(format!("{HOLDER_FILE_NAME}{HOLDER_TEMP_SUFFIX}"));
-    std::fs::write(&temporary, serde_json::to_vec_pretty(holder)?)?;
-    std::fs::rename(&temporary, &target)
+    aidp_util::fs::write_atomic(&target, &serde_json::to_vec_pretty(holder)?)
 }
 
 /// The recorded holder, `None` when the file is absent or unreadable.

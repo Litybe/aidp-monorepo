@@ -127,7 +127,7 @@ pub fn balance_amount(raw: &Value) -> Option<f64> {
 
 /// Reads one usage file; `None` when it is missing or not the expected JSON.
 pub fn read_usage_file(path: &Path) -> Option<PixellabUsageFile> {
-    serde_json::from_str(&aidp_core::text::read_text_lenient(path).ok()?).ok()
+    serde_json::from_str(&aidp_util::text::read_text_file(path).ok()?).ok()
 }
 
 fn collect_files(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
@@ -300,7 +300,10 @@ pub fn backfill_runs(database: &aidp_state::StateDb) -> anyhow::Result<usize> {
     database.write(|transaction| {
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [META_PIXELLAB_BACKFILLED, &chrono::Utc::now().to_rfc3339()],
+            [
+                META_PIXELLAB_BACKFILLED,
+                &aidp_util::time::iso_millis(chrono::Utc::now()),
+            ],
         )?;
         Ok(())
     })?;

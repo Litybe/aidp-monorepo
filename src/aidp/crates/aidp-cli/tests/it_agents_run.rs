@@ -3,8 +3,9 @@
 use crate::common::*;
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_core::sync::lock;
-use std::io::{Cursor, Read, Write};
+use aidp_testkit::recording_writer::RecordingWriter;
+use aidp_testkit::scripted_child::ScriptedChild;
+use aidp_util::sync::lock;
 use std::path::PathBuf;
 use std::process::Output;
 use std::sync::{Arc, Mutex};
@@ -123,7 +124,7 @@ const GEMINI_EVENTS: &str = r#"{"type":"init","session_id":"s-1","model":"pro"}
 #[derive(Default)]
 struct FakeGemini {
     launches: Mutex<Vec<ProcessSpec>>,
-    prompt: Arc<Mutex<Vec<u8>>>,
+    prompt: RecordingWriter,
 }
 
 impl FakeGemini {
@@ -150,55 +151,11 @@ impl ProcessRunner for FakeGemini {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         lock(&self.launches).push(spec.clone());
-        Ok(Box::new(GeminiChild {
-            prompt: self.prompt.clone(),
+        Ok(Box::new(ScriptedChild {
+            stdout: GEMINI_EVENTS.into(),
+            stdin: self.prompt.clone(),
+            ..ScriptedChild::default()
         }))
-    }
-}
-
-struct GeminiChild {
-    prompt: Arc<Mutex<Vec<u8>>>,
-}
-
-impl SpawnedChild for GeminiChild {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(Cursor::new(GEMINI_EVENTS)))
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        Some(Box::new(PromptPipe(self.prompt.clone())))
-    }
-
-    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(std::io::empty()))
-    }
-
-    fn id(&self) -> Option<u32> {
-        None
-    }
-
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-struct PromptPipe(Arc<Mutex<Vec<u8>>>);
-
-impl Write for PromptPipe {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        lock(&self.0).write(buffer)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 
@@ -230,7 +187,7 @@ fn gemini_task_prints_the_reply_through_the_neutral_contract() {
     );
     assert_eq!(launch.envs["GOOGLE_GENAI_USE_GCA"], "true");
     assert_eq!(
-        String::from_utf8_lossy(&lock(&gemini.prompt)).trim(),
+        String::from_utf8_lossy(&lock(&gemini.prompt.0)).trim(),
         "ping"
     );
 }

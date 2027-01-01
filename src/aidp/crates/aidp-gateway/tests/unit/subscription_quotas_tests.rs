@@ -79,7 +79,7 @@ fn claude_comes_from_the_subscription_snapshot() {
     assert_eq!(result[0].subscription, "claude");
     let five = result[0].five_hour.as_ref().expect("five hour");
     assert_eq!((five.used_percent, five.level), (90, UsageLevel::Critical));
-    assert_eq!(five.resets_at.as_deref(), Some("2023-11-14T22:13:20Z"));
+    assert_eq!(five.resets_at.as_deref(), Some("2023-11-14T22:13:20.000Z"));
     assert!(result[0].weekly.is_none());
 }
 

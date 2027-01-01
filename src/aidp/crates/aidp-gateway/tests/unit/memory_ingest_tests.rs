@@ -444,8 +444,8 @@ fn catch_up_ingests_recent_ended_runs_and_reindexes_once() {
     let projects = Projects::load(state.path());
     projects.add(workspace.path().to_str().unwrap());
     let repo = aidp_core::vault::repo_segment(workspace.path());
-    let recent = (Utc::now() - Duration::days(2)).to_rfc3339();
-    let stale = (Utc::now() - Duration::days(40)).to_rfc3339();
+    let recent = aidp_util::time::iso_millis(Utc::now() - Duration::days(2));
+    let stale = aidp_util::time::iso_millis(Utc::now() - Duration::days(40));
     let fresh_dir = write_native_run(&vault, &repo, "run-recent", Some(recent));
     let old_dir = write_native_run(&vault, &repo, "run-old", Some(stale));
     let live_dir = write_native_run(&vault, &repo, "run-live", None);

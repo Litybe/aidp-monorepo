@@ -1193,7 +1193,7 @@ pub fn pr_status_with_rules(
         _ => None,
     };
     let branch_rules = rules(repo, &base);
-    let read_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let read_at = aidp_util::time::iso_millis(chrono::Utc::now());
     build_status(repo, &data, behind_by, branch_rules, read_at)
         .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
 }

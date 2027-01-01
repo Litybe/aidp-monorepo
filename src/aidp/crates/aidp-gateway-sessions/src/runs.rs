@@ -7,6 +7,7 @@ use crate::models::{AidpCommand, CurrentGate};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_state::{RunState, StageStatus};
 use aidp_core::run::{read_resume_anchor, ResumeAnchor, WORKFLOW_RESULT_FILE};
+use aidp_util::paths::same_path;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -46,18 +47,6 @@ pub struct RunRef {
     pub workflow_run_id: Option<String>,
 }
 
-/// Compare two paths loosely: separators, trailing slash and case are ignored.
-fn same_path(a: &str, b: &str) -> bool {
-    fn norm(s: &str) -> String {
-        let mut s = s.replace('\\', "/");
-        if s.len() > 1 && s.ends_with('/') {
-            s.pop();
-        }
-        s.to_lowercase()
-    }
-    norm(a) == norm(b)
-}
-
 struct Candidate {
     run_ref: RunRef,
     started_at_parsed: Option<chrono::DateTime<chrono::FixedOffset>>,
@@ -84,15 +73,12 @@ pub fn read_run_state(run_dir: &Path) -> Option<RunState> {
 /// Read `path` as UTF-8 text, at most `max_bytes` of it.
 /// Invalid UTF-8 from a mid-character cut is lossily repaired.
 fn read_bounded(path: &Path, max_bytes: usize) -> Option<String> {
-    use std::io::Read;
-    let meta = std::fs::metadata(path).ok()?;
-    if (meta.len() as usize) <= max_bytes {
-        return std::fs::read_to_string(path).ok();
+    let mut bytes = aidp_util::fs::read_prefix(path, max_bytes as u64 + 1).ok()?;
+    if bytes.len() <= max_bytes {
+        return String::from_utf8(bytes).ok();
     }
-    let file = std::fs::File::open(path).ok()?;
-    let mut buf = Vec::with_capacity(max_bytes);
-    file.take(max_bytes as u64).read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
+    bytes.truncate(max_bytes);
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn candidate_of(state: RunState) -> Option<Candidate> {
@@ -345,12 +331,7 @@ pub const CHAIN_BLOCK_MAX_CHARS: usize = 24_000;
 
 /// Truncate `s` to at most `max` characters (never bytes, to respect char boundaries).
 fn truncate_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(max).collect();
-    out.push_str(TRUNCATION_MARKER);
-    out
+    aidp_util::text::ellipsize(s, max, TRUNCATION_MARKER)
 }
 
 /// Render `a` into the markdown block injected into a chained prompt.

@@ -4,20 +4,26 @@ use crate::models::enums::shared_target::SharedTarget;
 use aidp_agents::config::{
     CLAUDE_HOME_DIR as CLAUDE_DIR, CLAUDE_HOME_JSON as CLAUDE_JSON, CLAUDE_PROGRAM,
 };
+use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::ExitStatus;
+use aidp_util::fs::write_atomic;
+use aidp_util::paths::path_key;
+#[cfg(windows)]
+use aidp_util::paths::plain_path_str;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// How long one `claude mcp` call may run.
+const CLAUDE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 const AGENTS_DIR: &str = ".agents";
 const SKILLS_DIR: &str = "skills";
 const MCP_FILE: &str = "mcp.json";
 const AGY_CONFIG_DIR: [&str; 2] = [".gemini", "config"];
 const AGY_MCP_FILE: &str = "mcp_config.json";
 const AGY_BACKUP_EXTENSION: &str = "json.bak";
-const AGY_TEMP_EXTENSION: &str = "json.tmp";
 const SERVERS_KEY: &str = "mcpServers";
 const SKIPPED_SKILL_ENTRIES: [&str; 2] = ["synced", ".trash"];
 const TYPE_KEY: &str = "type";
@@ -27,7 +33,6 @@ const URL_KEY: &str = "url";
 const SERVER_URL_KEY: &str = "serverUrl";
 const HEADERS_KEY: &str = "headers";
 const STDIO_KEYS: [&str; 4] = [COMMAND_KEY, "args", "env", "cwd"];
-const VERBATIM_PREFIX: &str = r"\\?\";
 const AGENTS_FILE: &str = "AGENTS.md";
 const GEMINI_DIR: &str = ".gemini";
 const CLAUDE_MD: &str = "CLAUDE.md";
@@ -77,20 +82,13 @@ pub fn sync(home: &Path, runner: &dyn ProcessRunner, apply: bool) -> anyhow::Res
         apply_skills(home, &skills, runner)?;
         apply_mcp(home, runner, &mcp, &mut report)?;
         if let Some((path, text)) = instructions {
-            write_atomic(&path, &text)?;
+            if let Some(directory) = path.parent() {
+                std::fs::create_dir_all(directory)?;
+            }
+            write_atomic(&path, text.as_bytes())?;
         }
     }
     Ok(report)
-}
-
-fn write_atomic(path: &Path, text: &str) -> anyhow::Result<()> {
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    let temp = path.with_extension(AGY_TEMP_EXTENSION);
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, path)?;
-    Ok(())
 }
 
 /// Plans the shared `AGENTS.md`: a generated copy for Antigravity, a warning when Claude lacks the import.
@@ -145,14 +143,6 @@ fn claude_skills(home: &Path) -> PathBuf {
     home.join(CLAUDE_DIR).join(SKILLS_DIR)
 }
 
-fn normalize(path: &Path) -> String {
-    path.to_string_lossy()
-        .trim_start_matches(VERBATIM_PREFIX)
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_lowercase()
-}
-
 fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
@@ -182,7 +172,7 @@ fn unsafe_name(name: &str, report: &mut SharedReport) -> bool {
 fn plan_skills(home: &Path, report: &mut SharedReport) -> SkillsPlan {
     let agents = agents_skills(home);
     let claude = claude_skills(home);
-    let agents_prefix = format!("{}/", normalize(&agents));
+    let agents_prefix = format!("{}/", path_key(&agents.to_string_lossy()));
     let mut moves = Vec::new();
     let mut names = BTreeSet::new();
     for (name, path) in entries(&claude) {
@@ -190,7 +180,7 @@ fn plan_skills(home: &Path, report: &mut SharedReport) -> SkillsPlan {
             continue;
         }
         if let Ok(target) = std::fs::read_link(&path) {
-            if normalize(&target).starts_with(&agents_prefix) {
+            if path_key(&target.to_string_lossy()).starts_with(&agents_prefix) {
                 continue;
             }
         }
@@ -220,8 +210,9 @@ fn plan_skills(home: &Path, report: &mut SharedReport) -> SkillsPlan {
     let mut links = Vec::new();
     for name in names {
         let link = claude.join(&name);
-        let expected = normalize(&agents.join(&name));
-        let linked = std::fs::read_link(&link).is_ok_and(|target| normalize(&target) == expected);
+        let expected = path_key(&agents.join(&name).to_string_lossy());
+        let linked = std::fs::read_link(&link)
+            .is_ok_and(|target| path_key(&target.to_string_lossy()) == expected);
         if moves.contains(&name) || link.symlink_metadata().is_err() {
             report
                 .lines
@@ -259,11 +250,7 @@ fn apply_skills(home: &Path, plan: &SkillsPlan, runner: &dyn ProcessRunner) -> a
 
 #[cfg(windows)]
 fn make_link(link: &Path, target: &Path, runner: &dyn ProcessRunner) -> std::io::Result<()> {
-    let plain = |path: &Path| {
-        path.to_string_lossy()
-            .trim_start_matches(VERBATIM_PREFIX)
-            .to_string()
-    };
+    let plain = |path: &Path| plain_path_str(&path.to_string_lossy());
     let spec = ProcessSpec {
         program: "cmd".to_string(),
         args: vec![
@@ -517,18 +504,13 @@ fn claude_run(runner: &dyn ProcessRunner, args: &[&str], stdin: Option<&str>) ->
     spec.piped_stdin = stdin.is_some();
     spec.piped_stdout = true;
     spec.piped_stderr = true;
+    spec.owned_process_group = true;
     let mut child = runner.spawn(&spec).ok()?;
     if let Some(text) = stdin {
         let mut writer = child.take_stdin()?;
         writer.write_all(text.as_bytes()).ok()?;
     }
-    for mut stream in [child.take_stdout(), child.take_stderr()]
-        .into_iter()
-        .flatten()
-    {
-        let _ = std::io::copy(&mut stream, &mut std::io::sink());
-    }
-    child.wait().ok()
+    finish_within(&mut *child, CLAUDE_TIMEOUT).ok()?.code
 }
 
 fn claude_add(runner: &dyn ProcessRunner, name: &str, json: &Value) -> anyhow::Result<Option<i32>> {
@@ -588,11 +570,9 @@ fn apply_antigravity(write: &AgyWrite) -> anyhow::Result<()> {
     }
     let backup = file.with_extension(AGY_BACKUP_EXTENSION);
     if let (Some(existing), false) = (&write.backup, backup.exists()) {
-        std::fs::write(backup, existing)?;
+        write_atomic(&backup, existing.as_ref())?;
     }
-    let temp = file.with_extension(AGY_TEMP_EXTENSION);
-    std::fs::write(&temp, &write.text)?;
-    std::fs::rename(&temp, file)?;
+    write_atomic(file, write.text.as_bytes())?;
     Ok(())
 }
 

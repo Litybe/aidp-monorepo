@@ -42,6 +42,7 @@ use crate::models::mock_requested_reviewers_response::RequestedReviewersResponse
 use crate::models::mock_reviewers_view::ReviewersView;
 use crate::models::mock_seed_request::SeedRequest;
 use crate::models::mock_team_slug::TeamSlug;
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -484,7 +485,7 @@ pub fn handle(
         .split('/')
         .collect();
 
-    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = lock(state);
 
     let is_internal = parts
         .first()
@@ -540,9 +541,6 @@ pub fn handle(
         _ => Ok((404, json!({"error":"no route", "url": url}))),
     }
 }
-
-#[cfg(test)]
-mod tests {}
 
 #[cfg(test)]
 #[path = "tests/units/mock_flow_tests.rs"]

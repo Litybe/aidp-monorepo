@@ -4,6 +4,7 @@
 pub use crate::models::vault::{Vault, VaultSource};
 use aidp_util::names::{GIT_DIR, OBSIDIAN_DIR};
 pub use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
+use aidp_util::paths::to_forward_slashes;
 use std::path::{Path, PathBuf};
 
 /// Name of the "run underway in this repo" marker inside [`STATE_DIR`].
@@ -192,7 +193,7 @@ pub fn config_file() -> Option<PathBuf> {
 
 fn from_config() -> Option<PathBuf> {
     let path = config_file()?;
-    let text = aidp_state::read_text_file(&path).ok()?;
+    let text = aidp_util::text::read_text_file(&path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let raw = match v.get(CONFIG_VAULT_KEY)? {
         serde_json::Value::String(s) => s.clone(),
@@ -233,7 +234,7 @@ pub fn worktrees_root_from(
 }
 
 fn config_string(path: &Path, key: &str) -> Option<String> {
-    let text = aidp_state::read_text_file(path).ok()?;
+    let text = aidp_util::text::read_text_file(path).ok()?;
     let document: serde_json::Value = serde_json::from_str(&text).ok()?;
     let raw = document.get(key)?.as_str()?.trim();
     (!raw.is_empty()).then(|| raw.to_string())
@@ -508,7 +509,7 @@ pub fn rel_to(base: &Path, path: &Path) -> Option<String> {
             cp.strip_prefix(&cb).ok()?.to_path_buf()
         }
     };
-    Some(stripped.to_string_lossy().replace('\\', "/"))
+    Some(to_forward_slashes(&stripped.to_string_lossy()))
 }
 
 /// Sanitize one raw identifier into a filesystem/branch-safe segment: unsafe characters become `-`.

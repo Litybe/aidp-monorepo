@@ -334,7 +334,7 @@ pub(super) fn review_contracts(pipe: &Pipeline) -> BTreeMap<String, String> {
             .inputs
             .get(AXIS_INPUT)
             .and_then(|v| v.as_str())
-            .and_then(ReviewAxis::parse)
+            .and_then(ReviewAxis::from_label)
         else {
             continue;
         };

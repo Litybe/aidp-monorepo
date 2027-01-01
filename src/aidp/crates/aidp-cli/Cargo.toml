@@ -42,7 +42,6 @@ aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 aidp-testkit.workspace = true
 tempfile.workspace = true
 assert_cmd.workspace = true
-predicates.workspace = true
 insta.workspace = true
 ureq.workspace = true
 

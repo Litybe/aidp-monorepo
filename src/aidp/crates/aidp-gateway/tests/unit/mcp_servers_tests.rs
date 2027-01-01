@@ -204,3 +204,10 @@ fn mcp_servers_that_are_not_an_object_are_refused_and_left_on_disk() {
     }
     assert_eq!(file_text(root), text);
 }
+
+#[test]
+fn mcp_server_names_are_never_dot_entries() {
+    assert!(!valid_name("."));
+    assert!(!valid_name(".."));
+    assert!(valid_name(".hidden-server_1"));
+}

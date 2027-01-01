@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod models;
 
 pub use models::diff_alert::DiffAlert;

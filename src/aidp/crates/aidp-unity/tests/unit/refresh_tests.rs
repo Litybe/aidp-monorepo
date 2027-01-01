@@ -114,7 +114,7 @@ fn the_compile_result_of_the_request_is_reported() {
 fn a_silent_editor_is_blocked_after_the_timeout_with_its_heartbeat() {
     let dir = unity_project();
     let editors = editor_on(dir.path());
-    let live = chrono::Utc::now().to_rfc3339();
+    let live = aidp_util::time::iso_millis(chrono::Utc::now());
     write(
         &heartbeat_file(dir.path()),
         &json!({ "at": live, "state": "idle" }).to_string(),

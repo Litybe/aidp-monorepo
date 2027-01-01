@@ -7,8 +7,7 @@ use super::CommandOutput;
 use crate::args::AgentsOp;
 use crate::ctx::{agents_dir, Ctx};
 use crate::models::constants::agent_delegation::{
-    AGENT_EXTENSION, DEFAULT_ROLE, EVENT_POLL_MS, FAILURE_TAIL_CHARS, FRONT_MATTER_FENCE,
-    REFUSES_LAUNCH,
+    AGENT_EXTENSION, DEFAULT_ROLE, EVENT_POLL_MS, FAILURE_TAIL_CHARS, REFUSES_LAUNCH,
 };
 use crate::models::running_agent::RunningAgent;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
@@ -16,6 +15,7 @@ use aidp_agents::{
     resolve_provider, AgentEvent, AgentProvider, AgentSpec, PermissionMode, ProvidersConfig,
     ResolveRequest, RouteKind, RouteRequest, RoutingDecision,
 };
+use aidp_util::text::split_frontmatter;
 
 pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -251,20 +251,7 @@ pub(crate) fn delegated_launch(
 
 /// The body of a registered agent file, without its front matter.
 pub(crate) fn persona_body(source: &str) -> &str {
-    let Some(after_opening) = source.strip_prefix(FRONT_MATTER_FENCE).and_then(|rest| {
-        rest.strip_prefix("\r\n")
-            .or_else(|| rest.strip_prefix('\n'))
-    }) else {
-        return source;
-    };
-    let mut offset = 0;
-    for line in after_opening.split_inclusive('\n') {
-        offset += line.len();
-        if line.trim_end() == FRONT_MATTER_FENCE {
-            return &after_opening[offset..];
-        }
-    }
-    source
+    split_frontmatter(source).map_or(source, |(_, body)| body)
 }
 
 fn read_persona(ctx: &Ctx, name: &str) -> anyhow::Result<String> {
@@ -290,13 +277,7 @@ fn read_task(prompt: Option<String>, prompt_file: Option<&Path>) -> anyhow::Resu
 
 /// The last `FAILURE_TAIL_CHARS` characters of what the agent wrote, trimmed.
 pub(crate) fn output_tail(output: &str) -> &str {
-    let trimmed = output.trim();
-    let start = trimmed
-        .char_indices()
-        .rev()
-        .nth(FAILURE_TAIL_CHARS - 1)
-        .map_or(0, |(index, _)| index);
-    &trimmed[start..]
+    aidp_util::text::tail(output.trim(), FAILURE_TAIL_CHARS)
 }
 
 fn failure(headline: &str, output: &str) -> anyhow::Error {

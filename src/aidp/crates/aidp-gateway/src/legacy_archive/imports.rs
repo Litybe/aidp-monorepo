@@ -264,7 +264,7 @@ fn import_dispatcher(
         if !file.is_file() {
             continue;
         }
-        let text = aidp_core::text::read_text_lenient(&file).unwrap_or_default();
+        let text = aidp_util::text::read_text_file(&file).unwrap_or_default();
         if serde_json::from_str::<serde_json::Value>(&text).is_err() {
             failures.push(issue(
                 category,

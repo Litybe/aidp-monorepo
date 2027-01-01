@@ -8,9 +8,11 @@
 //!
 //! `aidp gateway serve` runs the daemon; [`cli_api`] holds the one-shot HTTP client verbs.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub use aidp_gateway_base::{
     bus, hermes_home, ids, observability, path_segments, paths, purge_paths, retention, routes,
-    shutdown, store, swr_cache, sync, threads, time, unity_lock,
+    shutdown, store, swr_cache, threads, time, unity_lock,
 };
 pub use aidp_gateway_flows::{flows, prs};
 pub use aidp_gateway_runs::{
@@ -116,3 +118,7 @@ pub mod unity_status;
 pub mod unreadable_documents;
 pub mod update;
 pub mod update_source;
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

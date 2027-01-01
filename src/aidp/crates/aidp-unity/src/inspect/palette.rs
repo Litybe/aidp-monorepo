@@ -4,6 +4,7 @@ use super::kinds::PaletteMode;
 use super::sprites::is_normal_map;
 use super::{extension, ProjectIndex};
 use crate::UnityError;
+use aidp_util::paths::to_forward_slashes;
 use png::{ColorType, Decoder, Transformations};
 use rayon::prelude::*;
 use serde::Serialize;
@@ -176,7 +177,7 @@ fn read_palette_file(path: &Path) -> Option<Vec<String>> {
     if std::fs::metadata(path).ok()?.len() > MAX_PALETTE_BYTES {
         return None;
     }
-    let text = aidp_core::text::read_text_lenient(path).ok()?;
+    let text = aidp_util::text::read_text_file(path).ok()?;
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(parse_palette_file(&ext, &text))
 }
@@ -203,11 +204,7 @@ fn discover_sources(root: &Path) -> Vec<PaletteSource> {
         .filter(|p| is_palette_file(&p.to_string_lossy()) && p.is_file())
         .filter_map(|p| {
             let colors = read_palette_file(&p)?;
-            let path = p
-                .strip_prefix(root)
-                .unwrap_or(&p)
-                .to_string_lossy()
-                .replace('\\', "/");
+            let path = to_forward_slashes(&p.strip_prefix(root).unwrap_or(&p).to_string_lossy());
             let name = p.file_stem()?.to_string_lossy().into_owned();
             Some(PaletteSource {
                 path,

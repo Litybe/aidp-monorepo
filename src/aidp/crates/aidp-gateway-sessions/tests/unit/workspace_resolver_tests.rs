@@ -53,7 +53,7 @@ fn existing_path_is_canonicalized() {
     let resolved = check_path(inner.to_str().unwrap()).unwrap();
     assert_eq!(
         resolved,
-        aidp_state::plain_path(&std::fs::canonicalize(&inner).unwrap())
+        aidp_util::paths::plain_path(&std::fs::canonicalize(&inner).unwrap())
     );
 }
 

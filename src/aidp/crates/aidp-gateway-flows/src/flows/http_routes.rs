@@ -181,7 +181,7 @@ fn run_control(engine: &FlowEngine, key: &str, verb: &str, body: &Value) -> Opti
             Err(reply) => reply,
         });
     }
-    let result = match FlowVerb::parse(verb)? {
+    let result = match FlowVerb::from_label(verb)? {
         FlowVerb::Pause => engine.pause(key, &actor),
         FlowVerb::Resume => engine.resume(key, &actor),
         FlowVerb::Abort => engine.abort(key, &actor),
@@ -198,7 +198,7 @@ fn step_decision(
     body: &Value,
 ) -> Option<FlowReply> {
     let actor = actor_of(body);
-    let result = match FlowVerb::parse(verb)? {
+    let result = match FlowVerb::from_label(verb)? {
         FlowVerb::Retry => engine.retry(key, step, &actor),
         FlowVerb::Skip => engine.skip(key, step, &actor),
         FlowVerb::Approve => engine.approve(key, step, &actor),

@@ -184,6 +184,23 @@ mod append_failure {
         String::from_utf8(bytes).unwrap()
     }
 
+    #[test]
+    fn an_unreadable_document_falls_back_and_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(TARGET_FILE);
+        std::fs::write(&file, "{ not json").unwrap();
+
+        let output = captured_output(|| {
+            assert_eq!(
+                crate::store::read_json(&file, APPENDED_VALUE),
+                APPENDED_VALUE
+            );
+        });
+
+        assert!(output.contains(LEVEL_WARN), "{output}");
+        assert!(output.contains("cannot be read"), "{output}");
+    }
+
     /// Appending below a regular file fails and the failure is logged as a warning.
     #[test]
     fn append_jsonl_failure_is_logged() {

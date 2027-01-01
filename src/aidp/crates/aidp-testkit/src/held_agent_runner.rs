@@ -1,5 +1,6 @@
 //! A runner for tests that launch a session: `git` in memory, and a `claude` that stays alive.
 
+use aidp_agents::config::CLAUDE_PROGRAM;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Output;
@@ -8,9 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 
-use crate::models::constants::agent_programs::CLAUDE_PROGRAM;
 use crate::FakeGit;
 
 const HELD_POLL: Duration = Duration::from_millis(20);

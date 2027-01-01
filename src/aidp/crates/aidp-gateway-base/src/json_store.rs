@@ -1,7 +1,7 @@
 //! One JSON document owned by a store: serialized atomic writes that never replace an unreadable file.
 
 use crate::store::{ensure_writable, read_json_checked, write_json};
-use crate::sync::lock;
+use aidp_util::sync::lock;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::marker::PhantomData;

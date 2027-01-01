@@ -150,3 +150,9 @@ fn an_expression_at_the_operator_cap_parses_and_evaluates_on_a_small_stack_and_o
     let too_long = "x".repeat(MAX_SOURCE_BYTES + 1);
     assert!(matches!(parse(&too_long), Err(FlowError::Parse(m)) if m == SOURCE_TOO_LONG));
 }
+
+#[test]
+fn the_text_spellings_of_false_are_false_in_a_condition() {
+    assert!(!is_truthy(&json!("false")));
+    assert!(!is_truthy(&json!("0")));
+}

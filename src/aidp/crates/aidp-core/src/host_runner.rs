@@ -1,6 +1,7 @@
 //! The runner of the code that receives none: the system one, unless a test installed another.
 
 use crate::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_util::sync::lock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 type Slot = Option<Arc<dyn ProcessRunner>>;
@@ -8,9 +9,7 @@ type Slot = Option<Arc<dyn ProcessRunner>>;
 static INSTALLED: Mutex<Slot> = Mutex::new(None);
 
 fn slot() -> MutexGuard<'static, Slot> {
-    INSTALLED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(&INSTALLED)
 }
 
 /// Puts the previous runner back when dropped.

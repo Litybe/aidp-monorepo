@@ -10,12 +10,14 @@ use std::time::Instant;
 
 use aidp_agents::redact::redact_event;
 use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, ExitReason};
-use aidp_core::sync::lock;
+use aidp_core::process_runner::wait_for_child;
+use aidp_util::sync::{lock, recover};
+use aidp_util::text::strip_bom;
 
 use crate::dialect::{StdioDialect, TurnTranslator};
 use crate::launch::{first_persona, process_spec};
 use crate::models::constants::child_process::{
-    ERROR_SUBTYPE, EXIT_GRACE, FOLLOW_UP_WAIT, INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE, PUMP_POLL,
+    ERROR_SUBTYPE, EXIT_GRACE, FOLLOW_UP_WAIT, PUMP_POLL,
 };
 use crate::models::enums::SessionPhase;
 use crate::models::exit_signal::ExitSignal;
@@ -23,7 +25,8 @@ use crate::models::session_setup::SessionSetup;
 use crate::models::stdio_control::StdioControl;
 use crate::models::stdio_session::StdioSession;
 use crate::models::turn_state::TurnState;
-use crate::streams::{collect_stderr, join_within, read_lines, wait_for_child};
+use crate::streams::{collect_stderr, join_within, read_lines};
+use aidp_agents::models::constants::child_process::{INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE};
 
 /// Opens a session with no process: each message, the first included, runs the CLI once.
 pub fn start_session<D: StdioDialect>(setup: SessionSetup) -> AgentHandle {
@@ -206,7 +209,7 @@ fn forward_line<D: StdioDialect>(
     bytes: &[u8],
 ) {
     let line = String::from_utf8_lossy(bytes);
-    let trimmed = line.trim();
+    let trimmed = strip_bom(&line).trim();
     if trimmed.is_empty() {
         return;
     }
@@ -311,10 +314,7 @@ impl<D: StdioDialect> AgentControl for StdioControl<D> {
             if let Some(reason) = *reason {
                 return Ok(reason);
             }
-            reason = exit
-                .ended
-                .wait(reason)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            reason = recover(exit.ended.wait(reason));
         }
     }
 
@@ -325,12 +325,11 @@ impl<D: StdioDialect> AgentControl for StdioControl<D> {
             ));
         }
         let session = &self.session;
-        let (mut state, _) = session
-            .changed
-            .wait_timeout_while(session.lock_state(), FOLLOW_UP_WAIT, |state| {
-                state.phase == SessionPhase::Running && state.turn_reported
-            })
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut state, _) = recover(session.changed.wait_timeout_while(
+            session.lock_state(),
+            FOLLOW_UP_WAIT,
+            |state| state.phase == SessionPhase::Running && state.turn_reported,
+        ));
         match state.phase {
             SessionPhase::Ended => Err(closed_input()),
             SessionPhase::Running => Err(AgentError::Busy(D::MESSAGES.turn_running.to_string())),

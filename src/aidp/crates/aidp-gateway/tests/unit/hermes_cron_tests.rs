@@ -68,3 +68,10 @@ fn id_validation_refuses_options_and_unsafe_characters() {
         assert!(!is_valid_id(bad), "{bad}");
     }
 }
+
+#[test]
+fn a_job_id_is_never_a_dot_entry() {
+    assert!(!is_valid_id("."));
+    assert!(!is_valid_id(".."));
+    assert!(is_valid_id("_a.b-c"));
+}

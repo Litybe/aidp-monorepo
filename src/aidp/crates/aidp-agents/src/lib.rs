@@ -1,12 +1,13 @@
 //! Provider-neutral agent runtime contract: trait, events, config and resolution.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod config;
 pub mod handle;
 pub mod identifier;
 pub mod model_catalog;
 pub mod models;
 pub mod output_text;
-pub mod path_key;
 pub mod provider;
 pub mod redact;
 pub mod resolve;
@@ -66,3 +67,7 @@ pub use routing::{
     has_quota_marker, resolve_routed, resolve_screened, route, route_pinned, route_screened,
 };
 pub use tier::{canonical_models, canonical_tier, claude_alias};
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

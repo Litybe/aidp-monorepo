@@ -7,6 +7,8 @@
 //! `GithubIssue` value; adapters (`aidp-integrations`) implement the port and
 //! depend on this crate, never the reverse.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod blockers;
 pub mod budget;
 pub mod budget_ticket;
@@ -42,3 +44,7 @@ pub use aidp_core::Format as Fmt;
 pub use cli::{BodySource, ListQuery, NewTicket, PlanOutput, TicketEdit};
 pub use models::enums::SkipReason;
 pub use models::track::Track;
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

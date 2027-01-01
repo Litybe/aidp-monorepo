@@ -5,15 +5,14 @@ use crate::bus::Bus;
 use crate::http::{serve_on, HttpConfig};
 use crate::prs::PrStatusCache;
 use aidp_core::clock::SystemClock;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_integrations::gh::{install_runner, GhRunnerGuard};
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::model::{Autopilot, IssueType, Pr, Priority, Source};
 use serde_json::json;
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 const GRAPHQL_OPEN: &str = include_str!(
     "../../../aidp-integrations/src/tests/units/fixtures/pr/graphql_open_pending.json"
@@ -44,48 +43,10 @@ const ACTION_ROUTES: [&str; 5] = [
     "/api/prs/threads/resolve",
 ];
 
-struct FakeGh {
-    stdout: Mutex<String>,
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl FakeGh {
-    fn new(stdout: &str) -> Self {
-        Self {
-            stdout: Mutex::new(stdout.to_string()),
-            calls: Mutex::new(Vec::new()),
-        }
-    }
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
-    }
-}
-
-impl ProcessRunner for FakeGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
-        Ok(std::process::Output {
-            status,
-            stdout: self.stdout.lock().unwrap().as_bytes().to_vec(),
-            stderr: Vec::new(),
-        })
-    }
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "fake gh does not spawn",
-        ))
-    }
-}
-
 struct Fixture {
     _vault: TempWorkspace,
     _gh_guard: GhRunnerGuard,
-    shim: Arc<FakeGh>,
+    shim: ScriptedRunner,
     cache: PrStatusCache,
     bus: Bus,
     vault_root: PathBuf,
@@ -94,8 +55,8 @@ struct Fixture {
 impl Fixture {
     fn new(gh_stdout: &str, write_back: bool) -> Self {
         let vault = TempWorkspace::new("gw-pr-actions-vault");
-        let shim = Arc::new(FakeGh::new(gh_stdout));
-        let gh_guard = install_runner(shim.clone());
+        let shim = ScriptedRunner::new().with_default_stdout(gh_stdout);
+        let gh_guard = install_runner(shim.runner());
         let vault_root = vault.path().to_path_buf();
         if write_back {
             aidp_tickets::testing::write_config(&vault_root, WRITE_BACK_CONFIG);
@@ -174,7 +135,7 @@ impl Fixture {
 
     fn gh_called_with(&self, needle: &str) -> bool {
         self.shim
-            .calls()
+            .argvs()
             .iter()
             .any(|call| call.iter().any(|arg| arg == needle))
     }
@@ -216,7 +177,7 @@ fn merge_moves_the_in_review_ticket_to_done() {
     assert!(
         fixture.gh_called_with(PR_MERGE_ARG),
         "{:?}",
-        fixture.shim.calls()
+        fixture.shim.argvs()
     );
     let store = TicketStore::open(&fixture.vault_root).unwrap();
     let (ticket, _, _) = store.get(TICKET_KEY).unwrap();

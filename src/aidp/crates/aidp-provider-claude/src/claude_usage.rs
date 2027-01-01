@@ -8,6 +8,7 @@ use crate::models::usage_line::UsageLine;
 use crate::models::usage_root_line::UsageRootLine;
 use aidp_core::tokens::{AgentUsage, TokenUsage};
 use aidp_core::usage_reader::UsageReader;
+use aidp_util::paths::same_path;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::io::BufRead;
@@ -391,9 +392,7 @@ fn confirm_cwd(jsonl_path: &Path, workspace_root: &str) -> bool {
     let Some(cwd) = extract_cwd(&prefix) else {
         return false;
     };
-    let norm_cwd = cwd.replace('\\', "/");
-    let norm_root = workspace_root.replace('\\', "/");
-    norm_cwd.eq_ignore_ascii_case(&norm_root)
+    same_path(&cwd, workspace_root)
 }
 
 /// The first `"cwd":"<json string>"` of a possibly truncated JSONL prefix, JSON escapes decoded.

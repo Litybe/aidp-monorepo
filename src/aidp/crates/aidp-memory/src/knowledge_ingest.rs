@@ -29,6 +29,7 @@ use crate::retriever::{Bm25Retriever, Retriever};
 use crate::store::MemoryStore;
 use crate::text::{jaccard, word_set};
 use crate::vectors::{cosine, decode_vector};
+use aidp_util::paths::file_stem_string;
 use rusqlite::params;
 use std::collections::HashSet;
 use std::path::Path;
@@ -322,10 +323,7 @@ impl<'a> KnowledgeIngestor<'a> {
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| {
-                let stem = path
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let stem = file_stem_string(path);
                 path.is_file()
                     && (stem == slug
                         || stem.strip_prefix(&collision).is_some_and(|suffix| {

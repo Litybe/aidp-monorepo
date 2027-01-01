@@ -1,13 +1,15 @@
-string_enum!(
+aidp_util::string_enum! {
     /// The kind of work a memory or a context block is for.
-    Route, "route", {
-        Code => "code",
-        Art => "art",
-        Map => "map",
-        Doc => "doc",
-        Tooling => "tooling",
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub enum Route ("route", crate::error::MemoryError) {
+        Code = "code",
+        Art = "art",
+        Map = "map",
+        Doc = "doc",
+        Tooling = "tooling",
     }
-);
+}
 
 impl Route {
     /// Sources worth searching for this route.

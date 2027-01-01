@@ -4,6 +4,7 @@
 //! gather those facts from the filesystem and the environment.
 
 pub use aidp_util::env::SKILL_ROOT_ENV;
+use aidp_util::paths::path_key;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -37,10 +38,6 @@ const WORKSPACE_LEVELS_UP: usize = 2;
 const CARGO_TOML: &str = "Cargo.toml";
 const CARGO_LOCK: &str = "Cargo.lock";
 const RUST_SOURCE_EXT: &str = "rs";
-const VERBATIM_UNC_PREFIX: &str = r"\\?\UNC\";
-const VERBATIM_PREFIX: &str = r"\\?\";
-const UNC_PREFIX: &str = r"\\";
-const WINDOWS_SEPARATOR: char = '\\';
 const UNIX_SEPARATOR: char = '/';
 
 /// A reason the `aidp` on `PATH` is not the one to trust.
@@ -118,7 +115,7 @@ fn path_json(path: &Option<PathBuf>) -> serde_json::Value {
 
 fn time_json(time: Option<SystemTime>) -> serde_json::Value {
     match time {
-        Some(t) => chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339().into(),
+        Some(t) => aidp_util::time::iso_millis(t.into()).into(),
         None => serde_json::Value::Null,
     }
 }
@@ -129,14 +126,14 @@ fn time_json(time: Option<SystemTime>) -> serde_json::Value {
 pub fn evaluate(facts: AidpBinaryFacts) -> AidpBinaryReport {
     let mut issues = Vec::new();
     if let Some(resolved) = &facts.resolved {
-        let resolved_key = normalize(resolved);
+        let resolved_key = path_key(&resolved.to_string_lossy());
         if is_target_build(&resolved_key) {
             issues.push(AidpBinaryIssue::TargetBuild);
         }
         let mismatch = facts
             .running
             .as_deref()
-            .is_some_and(|running| normalize(running) != resolved_key);
+            .is_some_and(|running| path_key(&running.to_string_lossy()) != resolved_key);
         if mismatch {
             issues.push(AidpBinaryIssue::Mismatch);
             if is_older(facts.resolved_modified, facts.running_modified) {
@@ -163,25 +160,6 @@ fn is_older(candidate: Option<SystemTime>, reference: Option<SystemTime>) -> boo
     matches!((candidate, reference), (Some(c), Some(r)) if c < r)
 }
 
-/// Strips a Windows verbatim prefix, unifies separators to `/` and lowercases
-/// on Windows.
-fn normalize(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let without_prefix = if let Some(rest) = raw.strip_prefix(VERBATIM_UNC_PREFIX) {
-        format!("{UNC_PREFIX}{rest}")
-    } else if let Some(rest) = raw.strip_prefix(VERBATIM_PREFIX) {
-        rest.to_string()
-    } else {
-        raw.into_owned()
-    };
-    let unified = without_prefix.replace(WINDOWS_SEPARATOR, &UNIX_SEPARATOR.to_string());
-    if cfg!(windows) {
-        unified.to_lowercase()
-    } else {
-        unified
-    }
-}
-
 /// True for a `target/debug` build, or any `target` directory below a
 /// `worktrees` directory. The canonical `rust/target/release` install is not
 /// a target build.
@@ -202,7 +180,9 @@ fn is_target_build(normalized: &str) -> bool {
 
 /// `std::fs::canonicalize` without the Windows verbatim prefix, or the input itself when that fails.
 pub fn canonical_or_self(path: &Path) -> PathBuf {
-    aidp_state::plain_path(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    aidp_util::paths::plain_path(
+        &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+    )
 }
 
 /// The modification time of `path`, when readable.

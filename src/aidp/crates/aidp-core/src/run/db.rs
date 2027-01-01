@@ -43,7 +43,7 @@ fn now_ms() -> i64 {
 }
 
 fn path_text(path: &Path) -> String {
-    aidp_state::plain_path_str(&path.to_string_lossy())
+    aidp_util::paths::plain_path_str(&path.to_string_lossy())
 }
 
 fn plain_columns(state: &RunState) -> (String, bool) {

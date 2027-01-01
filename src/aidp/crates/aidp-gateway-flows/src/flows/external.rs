@@ -16,13 +16,13 @@ use crate::models::enums::{
     BuiltinAction, BuiltinProbe, ExternalJobKind, ExternalOutcome, FlowExecutorMode,
 };
 use crate::models::{ActionJob, ExternalDigest, ExternalJob, ExternalManualEntry, ExternalResult};
-use crate::sync::lock;
 use aidp_flows::{
     effect_id, step_at_cursor, ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind,
     StepReason, StepStatus, MANUAL_PREFIX,
 };
+use aidp_util::hash::sha256_hex;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -92,10 +92,7 @@ fn digest_of(result: &ExternalResult) -> String {
         "state": result.state,
     })
     .to_string();
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sha256_hex(text)
 }
 
 fn conflict(message: String) -> anyhow::Error {

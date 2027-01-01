@@ -6,7 +6,6 @@ use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
 use crate::swr_cache::SwrCache;
-use crate::sync::lock;
 use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
@@ -22,6 +21,7 @@ use aidp_integrations::pr::{
 };
 use aidp_integrations::IntegrationError;
 use aidp_tickets::model::{Status, Ticket};
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

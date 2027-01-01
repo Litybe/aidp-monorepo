@@ -5,7 +5,7 @@
 use crate::config::Config;
 use crate::graceful;
 use crate::jobs::{log, Msg, Tx};
-use crate::services::{Kind, Services};
+use crate::services::{lock, Kind, Services};
 use crate::swap::{self, Undo};
 use aidp_api_types::{UpdateApplyFile, UpdateWhen};
 use serde::{Deserialize, Serialize};
@@ -397,7 +397,7 @@ fn replace_launcher(package: &Path, tx: &Tx) {
 }
 
 fn tick(shared: &Mutex<Config>, svc: &Services, tx: &Tx) {
-    let cfg = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let cfg = lock(shared).clone();
     if let Ok(current) = std::env::current_exe() {
         swap::clean_old(&current);
     }

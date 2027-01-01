@@ -1,12 +1,9 @@
 use super::*;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::models::process::ScriptedOutput;
-use aidp_core::process_runner::ProcessSpec;
-use aidp_core::process_runner::{ScriptedProcessRunner, SpawnedChild};
 use aidp_core::DomainError;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use std::cell::{Cell, RefCell};
-use std::process::Output;
-use std::sync::Mutex;
 
 const FILES: &str = include_str!("fixtures/review_post/pr_files.json");
 const FINDINGS: &str = include_str!("fixtures/review_post/findings.json");
@@ -27,67 +24,31 @@ const REVIEWS_SUFFIX: &str = "/reviews?per_page=100";
 const REVIEW_ID: u64 = 99;
 const MARKER_TEXT: &str = "<!-- aidp:finding id=F-1 run=run-7 pass=2 -->";
 const NOT_JSON: &str = "not json";
-const NOT_SCRIPTED: &str = "spawn is not scripted";
-
-struct RouterRunner {
-    reviews: &'static str,
-    calls: Mutex<Vec<Vec<String>>>,
-    submitted: Mutex<Vec<Value>>,
-}
-
-impl RouterRunner {
-    fn new(reviews: &'static str) -> Self {
-        Self {
-            reviews,
-            calls: Mutex::new(Vec::new()),
-            submitted: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn submitted(&self) -> Vec<Value> {
-        self.submitted.lock().unwrap().clone()
-    }
-
-    fn call_count(&self) -> usize {
-        self.calls.lock().unwrap().len()
-    }
-
-    fn reply_for(&self, args: &[String]) -> String {
-        if let Some(position) = args.iter().position(|arg| arg == INPUT_FLAG) {
-            let body = std::fs::read_to_string(&args[position + 1]).unwrap();
-            self.submitted
-                .lock()
-                .unwrap()
-                .push(serde_json::from_str(&body).unwrap());
-            return SUBMIT_REPLY.to_string();
-        }
-        let path = args.last().unwrap();
-        if path.contains(FILES_NEEDLE) {
-            FILES.to_string()
+fn router(reviews: &'static str) -> ScriptedRunner {
+    ScriptedRunner::new().answering(move |spec| {
+        let path = spec.args.last().unwrap();
+        let reply = if spec.args.iter().any(|arg| arg == INPUT_FLAG) {
+            SUBMIT_REPLY
+        } else if path.contains(FILES_NEEDLE) {
+            FILES
         } else if path.ends_with(REVIEWS_SUFFIX) {
-            self.reviews.to_string()
+            reviews
         } else {
-            HEAD_REPLY.to_string()
-        }
-    }
+            HEAD_REPLY
+        };
+        Ok(ScriptedOutput {
+            stdout: reply.into(),
+            ..ScriptedOutput::default()
+        })
+    })
 }
 
-impl ProcessRunner for RouterRunner {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        let reply = self.reply_for(&spec.args);
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: 0,
-                stdout: reply.into_bytes(),
-                stderr: Vec::new(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other(NOT_SCRIPTED))
-    }
+fn submitted(runner: &ScriptedRunner) -> Vec<Value> {
+    runner
+        .inputs()
+        .iter()
+        .map(|body| serde_json::from_str(body).unwrap())
+        .collect()
 }
 
 fn findings_file(content: &str) -> tempfile::NamedTempFile {
@@ -119,7 +80,7 @@ fn review_post_marker_round_trips() {
 
 #[test]
 fn review_post_splits_inline_and_out_of_diff() {
-    let runner = RouterRunner::new(NO_REVIEWS);
+    let runner = router(NO_REVIEWS);
     let file = findings_file(FINDINGS);
     let read = reads(vec![NO_THREADS, THREADS]);
     let outcome =
@@ -127,7 +88,7 @@ fn review_post_splits_inline_and_out_of_diff() {
     assert!(outcome.posted);
     assert_eq!(outcome.review_id, Some(REVIEW_ID));
     assert_eq!(outcome.threads.len(), 2);
-    let submitted = runner.submitted();
+    let submitted = submitted(&runner);
     assert_eq!(submitted.len(), 1);
     let review = &submitted[0];
     assert_eq!(review["event"], "COMMENT");
@@ -152,7 +113,7 @@ fn review_post_splits_inline_and_out_of_diff() {
 
 #[test]
 fn review_post_replay_posts_nothing() {
-    let runner = RouterRunner::new(REVIEWS_WITH_MARKER);
+    let runner = router(REVIEWS_WITH_MARKER);
     let file = findings_file(FINDINGS);
     let read = reads(vec![THREADS]);
     let outcome =
@@ -165,23 +126,23 @@ fn review_post_replay_posts_nothing() {
         .map(|thread| thread.thread_id.as_str())
         .collect();
     assert_eq!(thread_ids, vec!["T-1", "T-2"]);
-    assert!(runner.submitted().is_empty());
-    assert_eq!(runner.call_count(), 1);
+    assert!(submitted(&runner).is_empty());
+    assert_eq!(runner.calls().len(), 1);
 }
 
 #[test]
 fn review_post_new_pass_posts_again() {
-    let runner = RouterRunner::new(REVIEWS_WITH_MARKER);
+    let runner = router(REVIEWS_WITH_MARKER);
     let file = findings_file(FINDINGS);
     let read = reads(vec![THREADS]);
     let outcome = review_post_with(&runner, &read, REPO, NUMBER, file.path(), 2, RUN_ID).unwrap();
     assert!(outcome.posted);
-    assert_eq!(runner.submitted().len(), 1);
+    assert_eq!(submitted(&runner).len(), 1);
 }
 
 #[test]
 fn review_post_rejects_invalid_findings_file() {
-    let runner = RouterRunner::new(NO_REVIEWS);
+    let runner = router(NO_REVIEWS);
     let file = findings_file(NOT_JSON);
     let read = reads(vec![NO_THREADS]);
     let error =

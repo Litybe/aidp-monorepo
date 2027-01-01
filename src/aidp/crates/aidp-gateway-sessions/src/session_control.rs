@@ -603,14 +603,5 @@ pub fn sanitize_filename(raw: &str) -> String {
 }
 
 #[cfg(test)]
-mod upload_tests {
-    use super::sanitize_filename;
-
-    #[test]
-    fn upload_names_cannot_traverse() {
-        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_filename("..\\x\\a:b.txt"), "a_b.txt");
-        assert_eq!(sanitize_filename(".."), "file");
-        assert_eq!(sanitize_filename("ok.png"), "ok.png");
-    }
-}
+#[path = "../tests/unit/session_control_tests.rs"]
+mod upload_tests;

@@ -2,6 +2,7 @@ use crate::error::FlowError;
 use crate::models::enums::Token;
 pub use crate::models::enums::{BinaryOp, Expr};
 pub use crate::models::Context;
+use aidp_util::truth::is_truthy;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -270,18 +271,6 @@ pub fn parse(source: &str) -> Result<Expr, FlowError> {
     match parser.peek() {
         None => Ok(expr),
         Some(token) => Err(FlowError::Parse(format!("unexpected token {token:?}"))),
-    }
-}
-
-/// Truthiness used by `!`, `&&`, `||` and conditions.
-pub fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(map) => !map.is_empty(),
     }
 }
 

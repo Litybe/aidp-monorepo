@@ -2,9 +2,9 @@
 
 use crate::models::enums::PointState;
 use crate::models::pr_comment_state_file::PrCommentStateFile;
-use crate::sync::lock;
 use aidp_core::safe_name;
 use aidp_gateway_base::json_store::JsonStore;
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 

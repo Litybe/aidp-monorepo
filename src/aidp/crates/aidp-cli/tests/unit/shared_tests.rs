@@ -60,7 +60,7 @@ impl SpawnedChild for RecordedChild {
     }
 
     fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(None)
+        self.wait().map(Some)
     }
 
     fn kill(&mut self) -> std::io::Result<()> {

@@ -18,6 +18,7 @@ use crate::models::constants::task_scope::{
 use crate::models::enums::apply_verdict::ApplyVerdict;
 use crate::models::task_worktree::TaskWorktree;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tracing::warn;
@@ -353,10 +354,7 @@ impl<'a> IsolatedTask<'a> {
 
 impl Drop for IsolatedTask<'_> {
     fn drop(&mut self) {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = lock(self.lock);
         release(self.ticket, &self.tree.path, self.runner);
     }
 }

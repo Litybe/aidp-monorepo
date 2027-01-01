@@ -1,7 +1,7 @@
 //! Compares the legacy `TODO/` notes with the database after the one-time import. The only
 //! automatic action is inserting a note whose key the database lacks; a note never updates a row.
 
-use crate::import::{hash_text, legacy_notes, read_note, record_hash};
+use crate::import::{legacy_notes, read_note, record_hash};
 use crate::models::constants::sql::{
     SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS, UPSERT_META,
 };
@@ -15,6 +15,7 @@ use crate::models::note_sync::NoteSync;
 use crate::state_access::meta_get;
 use crate::ticket_rows;
 use aidp_state::StateDb;
+use aidp_util::hash::sha256_hex;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,7 +49,7 @@ fn compare(
 ) -> anyhow::Result<()> {
     let mut claimed: BTreeMap<String, String> = BTreeMap::new();
     for (path, archived) in legacy_notes(todo).0 {
-        let shown = aidp_state::plain_path_str(&path.display().to_string());
+        let shown = aidp_util::paths::plain_path_str(&path.display().to_string());
         let (ticket, body, extra, text) = match read_note(&path) {
             Ok(note) => note,
             Err(error) => {
@@ -79,7 +80,7 @@ fn compare(
             })
             .optional()?;
         let reason = match recorded {
-            Some((key, hash)) if key == ticket.key && hash == hash_text(&text) => continue,
+            Some((key, hash)) if key == ticket.key && hash == sha256_hex(&text) => continue,
             Some((key, _)) if key == ticket.key => REASON_EDITED.to_string(),
             _ => match claimed.get(&ticket.key) {
                 Some(other) => duplicate_reason(other),

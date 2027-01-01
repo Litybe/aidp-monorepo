@@ -39,7 +39,9 @@ try {
     exit 0
 } catch { exit 1 }
 } "#;
-/// How long a bounded run sleeps between two exit polls.
+/// The shortest pause between two exit polls of a bounded run: a quick child is not kept waiting.
+pub const FIRST_EXIT_POLL: Duration = Duration::from_millis(1);
+/// How long a bounded run sleeps between two exit polls, at most.
 pub const BOUNDED_EXIT_POLL: Duration = Duration::from_millis(50);
 /// How long a bounded run waits for its output streams once the child has ended.
 pub const DRAIN_GRACE: Duration = Duration::from_secs(2);

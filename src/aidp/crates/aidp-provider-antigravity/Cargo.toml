@@ -23,4 +23,3 @@ aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
 aidp-testkit.workspace = true
-tempfile.workspace = true

@@ -3,6 +3,7 @@
 use super::*;
 use crate::models::constants::session_elements::{IMAGES_ONLY_PROMPT, UPLOADED_FILES_HEADING};
 use crate::models::constants::session_project as project_const;
+use aidp_util::paths::{path_key, path_under};
 
 impl SessionManager {
     /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
@@ -884,22 +885,6 @@ fn route_request(req: &StartRequest) -> RouteRequest {
     }
 }
 
-fn comparable_path(path: &str) -> String {
-    let slashed = path.replace(project_const::BACKSLASH, &project_const::SLASH.to_string());
-    let trimmed = slashed.trim_end_matches(project_const::SLASH);
-    trimmed
-        .strip_prefix(project_const::VERBATIM_PREFIX)
-        .unwrap_or(trimmed)
-        .to_lowercase()
-}
-
-fn is_inside(path: &str, root: &str) -> bool {
-    path == root
-        || path
-            .strip_prefix(root)
-            .is_some_and(|rest| rest.starts_with(project_const::SLASH))
-}
-
 /// The project of a launch: the registered `projectId`, else the project holding the workspace
 /// path (or its main git root), else an ad-hoc project for that folder.
 pub(super) fn launch_project(
@@ -922,13 +907,16 @@ pub(super) fn launch_project(
     let list = projects.list();
     let holding = |wanted: &str| {
         list.iter()
-            .filter(|project| is_inside(wanted, &comparable_path(&project.path)))
+            .filter(|project| {
+                let root = path_key(&project.path);
+                !root.is_empty() && path_under(wanted, &root).is_some()
+            })
             .max_by_key(|project| project.path.len())
             .cloned()
     };
     let root = aidp_core::vault::main_worktree_root(Path::new(path));
-    Ok(holding(&comparable_path(path))
-        .or_else(|| holding(&comparable_path(&root.to_string_lossy())))
+    Ok(holding(&path_key(path))
+        .or_else(|| holding(&path_key(&root.to_string_lossy())))
         .unwrap_or_else(|| crate::projects::Project {
             id: String::new(),
             name: Path::new(path).file_name().map_or_else(

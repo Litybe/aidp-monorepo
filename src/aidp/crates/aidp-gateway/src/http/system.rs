@@ -9,6 +9,7 @@ use crate::models::constants::mcp_hub::{
 use crate::models::mcp_hub_list_input::McpHubListInput;
 use crate::models::mcp_workflow_override_input::McpWorkflowOverrideInput;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
+use aidp_util::sync::lock;
 
 pub(super) const QUERY_SINCE: &str = "since";
 /// `stream` value of an overflow event raised by `GET /api/events`.
@@ -38,7 +39,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             match request {
                 Ok(request) => match app.sessions.mcp_configurations().upsert(request.id.clone(), request.configuration) {
                     Ok(()) => Reply::Json(STATUS_OK, serde_json::to_value(crate::models::mcp_configuration_registered::McpConfigurationRegistered { id: request.id })?),
-                    Err(_) => err(STATUS_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_CONFIGURATION),
+                    Err(_) => err(STATUS_BAD_REQUEST, aidp_agents::models::constants::mcp::INVALID_CONFIGURATION),
                 },
                 Err(_) => err(STATUS_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_REQUEST),
             }
@@ -233,7 +234,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 ),
                 Some(cwd) => {
                     let registered_servers =
-                        crate::sync::lock(&app.sessions.mcp_configurations().configurations)
+                        lock(&app.sessions.mcp_configurations().configurations)
                             .values()
                             .flat_map(|configuration| configuration.servers.clone())
                             .collect();
@@ -366,7 +367,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 /// Mint a single-use SSE token, evicting expired ones first.
 pub(super) fn mint_sse_token(app: &App) -> Option<String> {
     let t = crate::ids::new_id().replace('-', "");
-    let mut m = crate::sync::lock(&app.sse_tokens);
+    let mut m = lock(&app.sse_tokens);
     m.retain(|_, at| at.elapsed() <= SSE_TOKEN_TTL);
     if m.len() >= MAX_SSE_TOKENS {
         return None;

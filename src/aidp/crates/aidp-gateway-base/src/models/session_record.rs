@@ -141,9 +141,9 @@ impl SessionRecord {
 
     /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.
     pub fn use_plain_paths(&mut self) {
-        self.cwd = aidp_state::plain_path_str(&self.cwd);
+        self.cwd = aidp_util::paths::plain_path_str(&self.cwd);
         if let Some(workspace) = self.workspace.as_mut() {
-            workspace.path = aidp_state::plain_path(&workspace.path);
+            workspace.path = aidp_util::paths::plain_path(&workspace.path);
         }
     }
 

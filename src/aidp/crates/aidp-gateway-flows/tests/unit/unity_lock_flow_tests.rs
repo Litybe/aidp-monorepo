@@ -68,7 +68,7 @@ fn it_second_flow_waits_for_the_editor_and_resumes_when_the_first_ends() {
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), RUN_DONE);
-    tick(&engine);
+    resume_all(&engine);
 
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::Running);
     wait_for_holder(&engine, "LOC-2");
@@ -94,10 +94,10 @@ fn it_waiters_are_served_in_arrival_order() {
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), RUN_DONE);
-    tick(&engine);
+    resume_all(&engine);
 
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::Running);
-    tick(&engine);
+    resume_all(&engine);
     assert_eq!(
         step_status(&engine, "LOC-3", STEP_DEVELOP),
         Some(StepStatus::WaitingExternal)
@@ -152,7 +152,7 @@ fn it_failed_pipeline_releases_the_editor() {
     harness
         .sessions
         .finish(&harness.sessions.session_of(0), "failed");
-    tick(&engine);
+    resume_all(&engine);
 
     wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Failed);
     assert_eq!(holder_key(&engine), None);
@@ -238,7 +238,7 @@ fn it_manual_release_frees_the_editor_and_the_waiter_takes_it() {
         engine.executor().is_idle()
     });
     // The former holder still runs but is not claimed again while another flow holds the editor.
-    tick(&engine);
+    resume_all(&engine);
     assert_eq!(holder_key(&engine).as_deref(), Some("LOC-2"));
     assert!(engine
         .executor()

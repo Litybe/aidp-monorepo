@@ -2,17 +2,19 @@
 //! [`OsProcessRunner`] spawns them, [`ScriptedProcessRunner`] replays canned
 //! output for tests.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::ControlFlow;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
 use std::thread;
 
-use crate::models::constants::process::{LAUNCH_IN_TEST_REFUSED, SCRIPTED_RUNNER_POISONED};
+use crate::bounded_process::finish_whole;
+use crate::models::constants::process::LAUNCH_IN_TEST_REFUSED;
 use crate::models::constants::process_tree::CHILD_EXIT_POLL_INTERVAL;
 use crate::models::port::SharedPort;
-use crate::sync::lock;
 use aidp_state::models::constants::paths::CARGO_MANIFEST_DIR_ENV;
 use aidp_state::paths::is_cargo_test_binary;
+use aidp_util::sync::lock;
 
 pub use crate::models::process::{ProcessSpec, ScriptedOutput};
 
@@ -53,8 +55,8 @@ pub trait SpawnedChild: Send {
 
 /// A source of child processes.
 pub trait ProcessRunner: SharedPort {
-    /// Run `spec` to completion, capturing its output — the equivalent of
-    /// [`std::process::Command::output`].
+    /// Run `spec` to completion, capturing its whole output, like [`std::process::Command::output`]
+    /// but within `spec.timeout`.
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output>;
 
     /// Start `spec` without waiting for it, returning a handle to interact
@@ -180,7 +182,20 @@ impl ProcessRunner for OsProcessRunner {
         refuse_in_tests(spec.program.as_ref())?;
         let mut command = build_command(spec);
         hide_window(&mut command);
-        command.output()
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = OsSpawnedChild {
+            child: command.spawn()?,
+            owned_process_group: cfg!(windows) || spec.owned_process_group,
+        };
+        let finished = finish_whole(&mut child, spec)?;
+        Ok(Output {
+            status: child.child.wait()?,
+            stdout: finished.stdout,
+            stderr: finished.stderr,
+        })
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
@@ -339,20 +354,20 @@ impl ScriptedProcessRunner {
 
     /// What [`ProcessRunner::output`] returns for every call.
     pub fn with_output(self, out: ScriptedOutput) -> Self {
-        *self.scripted_output.lock().expect(SCRIPTED_RUNNER_POISONED) = out;
+        *lock(&self.scripted_output) = out;
         self
     }
 
     /// What a spawned child's stdout reader yields.
     pub fn with_spawn_stdout(self, bytes: Vec<u8>) -> Self {
-        *self.spawn_stdout.lock().expect(SCRIPTED_RUNNER_POISONED) = bytes;
+        *lock(&self.spawn_stdout) = bytes;
         self
     }
 }
 
 impl ProcessRunner for ScriptedProcessRunner {
     fn output(&self, _spec: &ProcessSpec) -> std::io::Result<Output> {
-        let scripted = self.scripted_output.lock().expect(SCRIPTED_RUNNER_POISONED);
+        let scripted = lock(&self.scripted_output);
         #[cfg(unix)]
         let status = {
             use std::os::unix::process::ExitStatusExt;
@@ -371,16 +386,8 @@ impl ProcessRunner for ScriptedProcessRunner {
     }
 
     fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        let stdout = self
-            .spawn_stdout
-            .lock()
-            .expect(SCRIPTED_RUNNER_POISONED)
-            .clone();
-        let status_code = self
-            .scripted_output
-            .lock()
-            .expect(SCRIPTED_RUNNER_POISONED)
-            .status_code;
+        let stdout = lock(&self.spawn_stdout).clone();
+        let status_code = lock(&self.scripted_output).status_code;
         Ok(Box::new(ScriptedChild {
             stdout: Some(std::io::Cursor::new(stdout)),
             status_code,
@@ -403,6 +410,49 @@ pub fn kill_tree(child: &mut Child) {
             .status();
     }
     let _ = child.kill();
+}
+
+/// Hands each line of `stream` to `on_line`, end stripped and invalid UTF-8 replaced,
+/// until the stream ends or fails, or `on_line` breaks.
+pub fn for_each_line(stream: impl Read, mut on_line: impl FnMut(&str) -> ControlFlow<()>) {
+    let mut reader = BufReader::new(stream);
+    let mut bytes = Vec::new();
+    while reader
+        .read_until(b'\n', &mut bytes)
+        .is_ok_and(|read| read > 0)
+    {
+        if bytes.ends_with(b"\n") {
+            bytes.pop();
+            if bytes.ends_with(b"\r") {
+                bytes.pop();
+            }
+        }
+        if on_line(&String::from_utf8_lossy(&bytes)).is_break() {
+            break;
+        }
+        bytes.clear();
+    }
+}
+
+/// Waits for the child in `slot` to exit, holding its mutex only for each poll so a cancel can still
+/// kill it. `None` when the slot is empty or `try_wait` fails.
+pub fn wait_for_child(slot: &Mutex<Option<Box<dyn SpawnedChild>>>) -> Option<i32> {
+    loop {
+        let polled = {
+            let mut guard = lock(slot);
+            let running = guard.as_mut()?;
+            let polled = running.try_wait();
+            if !matches!(polled, Ok(None)) {
+                guard.take();
+            }
+            polled
+        };
+        match polled {
+            Ok(Some(code)) => return Some(code),
+            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Wait for `child` to exit without holding its mutex, so `cancel` and `shutdown` can kill it.

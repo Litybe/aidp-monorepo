@@ -1,6 +1,7 @@
 //! Every daemon launch path creates a native run; the workflow engine stays a session.
 
 use crate::native_runs::fake_provider;
+use aidp_util::names::TEMPLATES_DIR;
 #[path = "common_native/mcp_recording_provider.rs"]
 mod mcp_recording_provider;
 use mcp_recording_provider::McpRecordingProvider;
@@ -44,7 +45,6 @@ const MCP_SECRET: &str = "runtime-only-private-value";
 
 const TEMPLATE_SOURCE: &str = include_str!("fixtures/autonomy/launch_paths.yaml");
 const TEMPLATE_ID: &str = "native-autonomous";
-const TEMPLATES_DIR: &str = "templates";
 const TEMPLATE_EXTENSION: &str = "yaml";
 const VAULT_ENV: &str = "AIDP_VAULT";
 const HOME_ENV: &str = "HOME";
@@ -97,7 +97,7 @@ struct Stack {
 
 /// The canonical form of an existing directory, so two spellings of one path compare equal.
 fn same_dir(path: &Path) -> PathBuf {
-    aidp_state::plain_path(&std::fs::canonicalize(path).expect("the directory exists"))
+    aidp_util::paths::plain_path(&std::fs::canonicalize(path).expect("the directory exists"))
 }
 
 /// A stub `claude` that stays alive without doing anything.

@@ -22,6 +22,11 @@ ignore = ["RUSTSEC-2025-0134", "RUSTSEC-2026-0543"]
 # deduplicated.
 multiple-versions = "warn"
 wildcards = "warn"
+# Only `aidp-cli` parses arguments; the daemon and every library run without an async runtime.
+deny = [
+    { crate = "tokio" },
+    { crate = "clap", wrappers = ["aidp-cli"] },
+]
 
 [licenses]
 version = 2

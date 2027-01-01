@@ -25,16 +25,17 @@ use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
 use crate::state_labels::blocked_key;
 use crate::store::Stamp;
+use aidp_util::sync::lock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Held from the read to the write of every rewrite of `config.yaml` or `routing.yaml`.
 pub fn lock_updates() -> MutexGuard<'static, ()> {
-    UPDATE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&UPDATE_LOCK)
 }
 
 /// Default cap on live worktrees per project.
@@ -742,9 +743,7 @@ struct ApplyState {
 static APPLY: Mutex<Option<ApplyState>> = Mutex::new(None);
 
 fn with_apply_state<R>(action: impl FnOnce(&mut ApplyState) -> R) -> R {
-    let mut guard = APPLY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = lock(&APPLY);
     action(guard.get_or_insert_with(ApplyState::default))
 }
 
@@ -752,9 +751,7 @@ static RESOLVED_DIRS: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None
 
 /// The state directory of the vault; only an answer from a bound database is remembered.
 fn resolved_state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
-    let known = RESOLVED_DIRS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    let known = lock(&RESOLVED_DIRS)
         .as_ref()
         .and_then(|dirs| dirs.get(vault_root).cloned());
     if let Some(dir) = known {
@@ -762,9 +759,7 @@ fn resolved_state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
     }
     let (dir, bound) = crate::state_access::state_dir_path(vault_root)?;
     if bound {
-        RESOLVED_DIRS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&RESOLVED_DIRS)
             .get_or_insert_with(HashMap::new)
             .insert(vault_root.to_path_buf(), dir.clone());
     }
@@ -901,7 +896,7 @@ pub fn unknown_system_settings(vault_root: &Path) -> Vec<String> {
 
 /// The decoded text of a hand-edited file; `None` when it is missing or blank.
 fn read_decoded(file: &Path) -> Result<Option<String>, String> {
-    match aidp_state::read_text_file(file) {
+    match aidp_util::text::read_text_file(file) {
         Ok(text) if text.trim().is_empty() => Ok(None),
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -947,10 +942,7 @@ pub fn config_error_dir(config_dir: &Path) -> Option<String> {
         crate::store::stamp_of(&config_dir.join(CONFIG_FILE)),
         crate::store::stamp_of(&config_dir.join(ROUTING_FILE)),
     );
-    let mut cache = ERROR_CACHE
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = lock(ERROR_CACHE.get_or_init(Mutex::default));
     if let Some((known, verdict)) = cache.get(config_dir) {
         if *known == stamps {
             return verdict.clone();

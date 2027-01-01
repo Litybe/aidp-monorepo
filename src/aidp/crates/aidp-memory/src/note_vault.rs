@@ -14,6 +14,7 @@ use crate::note_text::{
     append_evidence, body_of, evidence_has_source, evidence_of, render_body, replace_body,
     set_field, without_evidence,
 };
+use aidp_util::paths::file_stem_string;
 use std::path::{Path, PathBuf};
 
 const NO_DATE: &str = "undated";
@@ -140,10 +141,7 @@ impl NoteVault {
 
     /// Moves a file into `dir` under a free name; returns its new path.
     pub fn move_to(&self, file: &Path, dir: &Path) -> Result<PathBuf> {
-        let stem = file
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let stem = file_stem_string(file);
         std::fs::create_dir_all(dir)?;
         let target = free_path(dir, &stem);
         std::fs::rename(file, &target)?;

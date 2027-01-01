@@ -1,8 +1,8 @@
 //! `aidp gh` pull request action verbs against a scripted fake `gh`.
 
 use crate::common;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
-use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;
@@ -54,18 +54,18 @@ const EXPECTED_HEAD_FLAG: &str = "--expected-head-sha";
 const REFUSED_EXIT: i32 = 1;
 
 struct FakeGh {
-    mock: MockGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: MockGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        self.mock.rule(needle, exit_code, stdout);
+        self.mock.add(needle, exit_code, stdout, "");
     }
 
     fn calls(&self) -> Vec<String> {

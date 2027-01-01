@@ -85,8 +85,8 @@ fn antigravity(quotas: &[ProviderQuota]) -> Option<SubscriptionQuota> {
 }
 
 fn claude_window(label: &str, window: &RateLimitWindow) -> Option<SubscriptionWindow> {
-    let resets_at = chrono::DateTime::from_timestamp(window.resets_at, 0)
-        .map(|instant| instant.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let resets_at =
+        chrono::DateTime::from_timestamp(window.resets_at, 0).map(aidp_util::time::iso_millis);
     window
         .utilization
         .is_finite()

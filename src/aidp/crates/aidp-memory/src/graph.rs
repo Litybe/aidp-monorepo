@@ -1,6 +1,7 @@
 //! Reader of the graphify code graph (`graphify-out/graph.json`).
 
-use crate::models::constants::paths::{BACKSLASH, GRAPH_FILE, SEPARATOR};
+use crate::models::constants::paths::GRAPH_FILE;
+use aidp_util::paths::to_forward_slashes;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -48,7 +49,7 @@ impl RawNode {
             .as_ref()
             .zip(self.source_location.as_ref())?;
         let line = location.trim_start_matches(LINE_PREFIX).parse().ok()?;
-        Some((file.replace(BACKSLASH, &SEPARATOR.to_string()), line))
+        Some((to_forward_slashes(file), line))
     }
 }
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use aidp_agents::{AgentProvider, AgentSpec, ExitReason, McpConfiguration};
 use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
 
-use crate::common_scripted::scripted_runner::ScriptedRunner;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 
 const CONFIGURATION: &str =
     include_str!("../../aidp-provider-claude/tests/fixtures/mcp/configuration.json");
@@ -23,11 +23,11 @@ fn spec() -> AgentSpec {
 
 #[test]
 fn claude_handoff_excludes_secret_values_from_command_arguments() {
-    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let runner = Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED));
     let provider = ClaudeCodeProvider::new(runner.clone());
     let handle = provider.start(spec()).unwrap();
     assert_eq!(handle.wait().unwrap(), ExitReason::Completed);
-    let processes = runner.specs.lock().unwrap();
+    let processes = runner.specs();
     assert!(processes[0].args.iter().any(|value| value == MCP_FLAG));
     assert!(processes[0].args.iter().any(|value| value == STRICT_FLAG));
     assert!(!processes[0].args.join(" ").contains(SECRET));
@@ -37,7 +37,7 @@ fn claude_handoff_excludes_secret_values_from_command_arguments() {
 
 #[test]
 fn additional_configuration_is_passed_without_strict_mode() {
-    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let runner = Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED));
     let provider = ClaudeCodeProvider::new(runner.clone());
     let additional = AgentSpec {
         additional_mcp_configuration: spec().mcp_configuration,
@@ -45,7 +45,7 @@ fn additional_configuration_is_passed_without_strict_mode() {
     };
     let handle = provider.start(additional).unwrap();
     assert_eq!(handle.wait().unwrap(), ExitReason::Completed);
-    let processes = runner.specs.lock().unwrap();
+    let processes = runner.specs();
     assert!(processes[0].args.iter().any(|value| value == MCP_FLAG));
     assert!(!processes[0].args.iter().any(|value| value == STRICT_FLAG));
     assert!(!processes[0].args.join(" ").contains(SECRET));

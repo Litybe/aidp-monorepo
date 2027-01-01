@@ -133,7 +133,7 @@ pub fn failure_text(view: &NativeRunView, max_bytes: u64) -> String {
         if !small {
             continue;
         }
-        if let Ok(body) = aidp_core::text::read_text_lenient(&reply) {
+        if let Ok(body) = aidp_util::text::read_text_file(&reply) {
             if !holds_envelope(&body) {
                 text.push('\n');
                 text.push_str(&body);

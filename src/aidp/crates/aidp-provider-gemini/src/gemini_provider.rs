@@ -1,5 +1,6 @@
 //! Gemini CLI provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
+use aidp_util::sync::lock;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -125,7 +126,7 @@ impl AgentProvider for GeminiProvider {
         let models = list_models(&self.executable()?, &env)
             .ok_or_else(|| AgentError::Spawn(LIST_MODELS_FAILED.to_string()))?;
         self.listing_started.store(true, Ordering::SeqCst);
-        *aidp_core::sync::lock(&self.listed_models) = models;
+        *lock(&self.listed_models) = models;
         Ok(())
     }
 
@@ -141,7 +142,7 @@ impl AgentProvider for GeminiProvider {
                     let started = Arc::clone(&self.listing_started);
                     let env: Vec<(String, String)> = env.into_iter().collect();
                     std::thread::spawn(move || match list_models(&program, &env) {
-                        Some(models) => *aidp_core::sync::lock(&listed) = models,
+                        Some(models) => *lock(&listed) = models,
                         None => {
                             started.store(false, Ordering::SeqCst);
                             tracing::warn!("{LIST_MODELS_FAILED}");
@@ -154,7 +155,7 @@ impl AgentProvider for GeminiProvider {
                 }
             }
         }
-        let listed = aidp_core::sync::lock(&self.listed_models).clone();
+        let listed = lock(&self.listed_models).clone();
         gemini_catalog(&self.entry, &listed)
     }
 

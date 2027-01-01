@@ -6,7 +6,7 @@ use crate::models::enums::queue_reason::QueueReason;
 pub use crate::models::queued_launch::QueuedLaunch;
 use crate::sessions::SessionRecord;
 use crate::store::{document_error_of, UnreadableDocument};
-use crate::sync::lock;
+use aidp_util::sync::lock;
 use serde_json::json;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

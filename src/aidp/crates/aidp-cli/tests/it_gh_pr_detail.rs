@@ -2,8 +2,8 @@
 
 use crate::common;
 
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
-use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde_json::Value;
 use std::fs;
@@ -34,18 +34,18 @@ const FILES_PAYLOAD: &str =
     include_str!("../../aidp-integrations/src/tests/units/fixtures/pr_detail/files.json");
 
 struct FakeGh {
-    mock: MockGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: MockGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        self.mock.rule(needle, exit_code, stdout);
+        self.mock.add(needle, exit_code, stdout, "");
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
@@ -118,7 +118,7 @@ fn pr_files_exits_five_when_gh_fails() {
 #[test]
 fn review_submit_posts_one_request_to_the_reviews_endpoint() {
     let ws = workspace();
-    let gh = MockGh::new();
+    let gh = ScriptedRunner::new();
     let body = ws.path().join(REVIEW_BODY_FILE);
     let drafts = ws.path().join(COMMENTS_FILE);
     fs::write(&body, REVIEW_BODY).expect("write body");

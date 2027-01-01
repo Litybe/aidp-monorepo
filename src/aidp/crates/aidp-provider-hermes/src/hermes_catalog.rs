@@ -2,14 +2,16 @@
 //!
 //! Any failure (no binary, timeout, bad reply) yields `None`: callers fall back to `config.yaml`.
 
-use std::io::{BufRead, BufReader, Write};
+use aidp_util::sync::lock;
+use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use aidp_core::process_runner::spawn_owned;
+use aidp_core::process_runner::{for_each_line, spawn_owned};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -47,7 +49,7 @@ impl CatalogCache {
         ttl: Duration,
         probe: impl FnOnce() -> Option<AcpCatalog>,
     ) -> Option<AcpCatalog> {
-        let mut slot = self.entry.lock().unwrap_or_else(|error| error.into_inner());
+        let mut slot = lock(&self.entry);
         if let Some((cached, at, catalog)) = slot.as_ref() {
             if cached == program && at.elapsed() < ttl {
                 return catalog.clone();
@@ -63,7 +65,7 @@ impl CatalogCache {
         let Some(catalog) = probe() else {
             return false;
         };
-        let mut slot = self.entry.lock().unwrap_or_else(|error| error.into_inner());
+        let mut slot = lock(&self.entry);
         *slot = Some((program.to_path_buf(), Instant::now(), Some(catalog)));
         true
     }
@@ -161,11 +163,10 @@ pub fn probe_acp(
     let stdout = child.take_stdout()?;
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
+        for_each_line(stdout, |line| match sender.send(line.to_string()) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(_) => ControlFlow::Break(()),
+        });
     });
     let mut catalog = None;
     if stdin.write_all(input.as_bytes()).is_ok() && stdin.flush().is_ok() {

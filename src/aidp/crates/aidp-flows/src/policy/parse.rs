@@ -81,7 +81,7 @@ fn mode(map: &Mapping, inherited: PolicyMode, at: &str) -> Result<PolicyMode, Po
         None => Ok(inherited),
         Some(value) => value
             .as_str()
-            .and_then(PolicyMode::parse)
+            .and_then(PolicyMode::from_label)
             .ok_or_else(|| invalid(at, "`mode` is `enforce` or `observe`")),
     }
 }
@@ -199,7 +199,7 @@ fn verdict(value: &Value, at: &str) -> Result<PolicyVerdict, PolicyError> {
         None => AiReviewVerdict::default(),
         Some((_, found)) => found
             .as_str()
-            .and_then(AiReviewVerdict::parse)
+            .and_then(AiReviewVerdict::from_label)
             .ok_or_else(|| invalid(at, format!("`{key}` is `approves`, `comments` or `blocks`")))?,
     };
     let seats = match map.get(KEY_SEATS) {

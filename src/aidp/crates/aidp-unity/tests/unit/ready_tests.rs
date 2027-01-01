@@ -12,7 +12,9 @@ const SELF_STALE_SECONDS: i64 = 100;
 
 fn heartbeat(age_seconds: i64, state: Option<&str>, stale_after: Option<i64>) -> Heartbeat {
     Heartbeat {
-        at: Some((Utc::now() - ChronoDuration::seconds(age_seconds)).to_rfc3339()),
+        at: Some(aidp_util::time::iso_millis(
+            Utc::now() - ChronoDuration::seconds(age_seconds),
+        )),
         state: state.map(str::to_string),
         stale_after_seconds: stale_after,
     }

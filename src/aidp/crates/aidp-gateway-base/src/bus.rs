@@ -1,8 +1,8 @@
 //! In-process event bus: every session, gate, CI and cron event flows through here.
 //! A ring buffer lets late subscribers catch up.
 
-use crate::sync::lock;
 use crate::time::now_ms;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};

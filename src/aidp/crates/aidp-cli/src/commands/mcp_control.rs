@@ -11,6 +11,8 @@ use crate::models::http_failure::HttpFailure;
 use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::tool_call_params::ToolCallParams;
 use aidp_memory::models::constants::remote::{BEARER_PREFIX, ENV_UI_TOKEN};
+use aidp_util::identifier::{is_identifier_character, is_path_segment};
+use aidp_util::paths::path_key;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::Duration;
@@ -294,14 +296,14 @@ impl McpControlServer<'_> {
         let cwd = required(&arguments.cwd, "cwd")?;
         let prompt = required(&arguments.prompt, "prompt")?;
         let projects = self.fetch(get(PROJECTS_PATH))?;
-        let wanted = normalize_path(cwd);
+        let wanted = path_key(cwd);
         let project_id = projects
             .as_array()
             .and_then(|projects| {
                 projects.iter().find(|project| {
                     project["path"]
                         .as_str()
-                        .is_some_and(|path| normalize_path(path) == wanted)
+                        .is_some_and(|path| path_key(path) == wanted)
                 })
             })
             .and_then(|project| project["id"].as_str())
@@ -344,8 +346,8 @@ fn required<'a>(value: &'a Option<String>, name: &str) -> Result<&'a str, String
 }
 
 fn safe<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
-    let allowed = |character: char| character.is_ascii_alphanumeric() || "._:-".contains(character);
-    if !value.is_empty() && value.chars().all(allowed) && !value.contains("..") && value != "." {
+    let allowed = |character: char| is_identifier_character(character) || character == ':';
+    if is_path_segment(value) && value.chars().all(allowed) && !value.contains("..") {
         Ok(value)
     } else {
         Err(format!(
@@ -356,10 +358,6 @@ fn safe<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
 
 fn safe_id(arguments: &ControlArguments) -> Result<&str, String> {
     safe(required(&arguments.id, "id")?, "id")
-}
-
-fn normalize_path(path: &str) -> String {
-    path.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
 /// The first `limit` entries of a list answer: a bare array or `{ "entries": [...] }`.
@@ -379,12 +377,8 @@ fn cap_list(mut value: Value, limit: usize) -> Value {
 fn truncate(value: &Value) -> String {
     let text = serde_json::to_string(value).unwrap_or_default();
     let total = text.chars().count();
-    if total <= MAX_TEXT_CHARS {
-        return text;
-    }
-    let mut cut: String = text.chars().take(MAX_TEXT_CHARS).collect();
-    cut.push_str(&format!("{TRUNCATED_MARKER}{total} chars in all]"));
-    cut
+    let mark = format!("{TRUNCATED_MARKER}{total} chars in all]");
+    aidp_util::text::ellipsize(&text, MAX_TEXT_CHARS, &mark)
 }
 
 fn tools_list_result() -> Value {

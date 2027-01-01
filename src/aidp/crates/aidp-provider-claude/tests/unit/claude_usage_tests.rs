@@ -141,7 +141,7 @@ fn it_scan_run_agents_since_skips_transcripts_older_than_the_run() {
     let all = scan_run_agents_since(&tmp.join("projects"), &ws, "20260101-000000-0001", None);
     assert_eq!(all.len(), 1, "fallback scan still attributes by cwd");
 
-    let future = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+    let future = aidp_util::time::iso_millis(chrono::Utc::now() + chrono::Duration::days(1));
     let none = scan_run_agents_since(
         &tmp.join("projects"),
         &ws,

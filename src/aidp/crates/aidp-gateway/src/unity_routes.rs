@@ -208,7 +208,6 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
     );
     let dir = test_dir(&project).join(REQUESTS_DIR);
     let file = dir.join(format!("{id}-{mode}.json"));
-    let tmp = dir.join(format!("{id}-{mode}.json{TMP_EXTENSION}"));
     let filter = test_filter(body);
     let content = if filter.is_empty() {
         json!({})
@@ -216,8 +215,7 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
         json!({ KEY_FILTER: filter })
     };
     let written = std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&tmp, content.to_string()))
-        .and_then(|()| std::fs::rename(&tmp, &file));
+        .and_then(|()| aidp_util::fs::write_atomic(&file, content.to_string().as_bytes()));
     match written {
         Ok(()) => (STATUS_ACCEPTED, json!({ KEY_ID: id, KEY_MODE: mode })),
         Err(error) => internal_failure(&error),

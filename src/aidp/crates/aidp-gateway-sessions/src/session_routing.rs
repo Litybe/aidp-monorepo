@@ -292,9 +292,8 @@ impl SessionManager {
                         .filter(|rec| {
                             rec.origin.kind
                                 == crate::models::constants::multi_budget::DISPATCHER_ORIGIN_KIND
-                                && chrono::DateTime::parse_from_rfc3339(&rec.started_at)
-                                    .map(|dt| dt.timestamp_millis() > info.observed_at)
-                                    .unwrap_or(false)
+                                && aidp_util::time::millis_of(&rec.started_at)
+                                    .is_some_and(|at| at > info.observed_at)
                                 && if isolated {
                                     rec.provider.as_deref() == Some(provider.as_str())
                                 } else {

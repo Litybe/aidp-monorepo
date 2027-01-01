@@ -1,8 +1,8 @@
 //! `aidp gh pr-policy` against a scripted fake `gh`: the policy of the default branch decides.
 
 use crate::common;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
-use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;
@@ -82,13 +82,13 @@ struct GraphqlEnvelope {
 }
 
 struct FakeGh {
-    mock: MockGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: MockGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
@@ -101,7 +101,7 @@ impl FakeGh {
     }
 
     fn scripted(&mut self, needle: &str, exit_code: i32, stdout: &str, stderr: &str) {
-        self.mock.scripted(needle, exit_code, stdout, stderr);
+        self.mock.add(needle, exit_code, stdout, stderr);
     }
 
     fn calls(&self) -> Vec<String> {

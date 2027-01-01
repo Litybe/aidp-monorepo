@@ -47,3 +47,8 @@ fn github_body_converts_links_after_an_unclosed_one() {
     let body = "Range [[1, 2 is open.\nSee [[a/b/plan.md|plan]].";
     assert_eq!(github_body(body), "Range [[1, 2 is open.\nSee plan.");
 }
+
+#[test]
+fn github_body_strips_front_matter_behind_a_byte_order_mark() {
+    assert_eq!(github_body("\u{feff}---\na: 1\n---\ntext\n"), "text\n");
+}

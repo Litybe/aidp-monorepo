@@ -103,12 +103,9 @@ impl SessionManager {
                 .or_else(|| Some(record.permission_mode.clone())),
             model: change.model.or_else(|| record.model.clone()),
             effort: change.effort.or_else(|| record.effort.clone()),
-            workspace: Some(WorkspaceRequest {
-                kind: WorkspaceKind::Path,
-                ticket: None,
-                name: None,
-                path: Some(record.cwd.clone()),
-            }),
+            workspace: Some(crate::worktrees::path_workspace_request(Path::new(
+                &record.cwd,
+            ))),
             origin: Some(record.origin.clone()),
             mcp_config_id: record.mcp_config_id.clone(),
             headless: record.headless,

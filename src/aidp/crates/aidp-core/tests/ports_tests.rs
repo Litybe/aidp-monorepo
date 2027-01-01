@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 #[test]
 fn fixed_clock_returns_a_fixed_rfc3339_and_matching_epoch_millis() {
     let clock = FixedClock::from_rfc3339("2026-01-01T00:00:00Z");
-    assert_eq!(clock.now_rfc3339(), "2026-01-01T00:00:00+00:00");
+    assert_eq!(clock.now_rfc3339(), "2026-01-01T00:00:00.000Z");
     assert_eq!(clock.now_ms(), 1_767_225_600_000);
 }
 

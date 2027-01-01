@@ -11,7 +11,7 @@ pub trait Clock: SharedPort {
     /// The current instant, in UTC.
     fn now_utc(&self) -> chrono::DateTime<chrono::Utc>;
 
-    /// The current instant, formatted as RFC 3339 (e.g. `started_at`,
+    /// The current instant in the stored form, [`aidp_util::time::iso_millis`] (e.g. `started_at`,
     /// `finished_at` fields in the stored run state).
     fn now_rfc3339(&self) -> String;
 
@@ -28,7 +28,7 @@ impl Clock for SystemClock {
     }
 
     fn now_rfc3339(&self) -> String {
-        chrono::Utc::now().to_rfc3339()
+        aidp_util::time::iso_millis(chrono::Utc::now())
     }
 
     fn now_ms(&self) -> i64 {
@@ -60,7 +60,7 @@ impl Clock for FixedClock {
     }
 
     fn now_rfc3339(&self) -> String {
-        self.0.to_rfc3339()
+        aidp_util::time::iso_millis(self.0)
     }
 
     fn now_ms(&self) -> i64 {

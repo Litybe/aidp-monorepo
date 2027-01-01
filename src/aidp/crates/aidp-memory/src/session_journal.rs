@@ -9,6 +9,7 @@ use crate::models::constants::sessions::{
 use crate::models::session_journal::SessionJournal;
 use crate::models::transcript_cursor::TranscriptCursor;
 use crate::text::short_hash;
+use aidp_util::text::ellipsize_trimmed;
 use regex::Regex;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -63,7 +64,11 @@ impl SessionJournal {
             self.started.as_deref().unwrap_or_default(),
             self.ended.as_deref().unwrap_or_default(),
             self.prompt_count,
-            clipped(self.prompts.first().map_or("", String::as_str), JOURNAL_HEADING_CHARS)
+            ellipsize_trimmed(
+                self.prompts.first().map_or("", String::as_str),
+                JOURNAL_HEADING_CHARS,
+                ELLIPSIS,
+            )
                 .replace('\n', " "),
         );
         push_section(&mut note, "Demandes", &self.prompts);
@@ -84,14 +89,6 @@ fn push_section(note: &mut String, heading: &str, items: &[String]) {
     for item in items {
         note.push_str(&format!("- {}\n", item.replace('\n', " ")));
     }
-}
-
-fn clipped(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(limit).collect();
-    format!("{}{ELLIPSIS}", kept.trim_end())
 }
 
 /// Builds the journal of a transcript; unreadable lines are skipped.
@@ -210,7 +207,9 @@ fn read_user(entry: &Value, journal: &mut SessionJournal) {
     stamp(entry, journal);
     journal.prompt_count += 1;
     if journal.prompts.len() < JOURNAL_MAX_PROMPTS {
-        journal.prompts.push(clipped(&text, JOURNAL_PROMPT_CHARS));
+        journal
+            .prompts
+            .push(ellipsize_trimmed(&text, JOURNAL_PROMPT_CHARS, ELLIPSIS));
     }
 }
 
@@ -226,7 +225,11 @@ fn read_assistant(entry: &Value, journal: &mut SessionJournal) {
                     .as_str()
                     .filter(|text| !text.trim().is_empty())
                 {
-                    journal.last_reply = Some(clipped(text.trim(), JOURNAL_REPLY_CHARS));
+                    journal.last_reply = Some(ellipsize_trimmed(
+                        text.trim(),
+                        JOURNAL_REPLY_CHARS,
+                        ELLIPSIS,
+                    ));
                 }
             }
             Some(TYPE_TOOL_USE) => read_tool(block, journal),

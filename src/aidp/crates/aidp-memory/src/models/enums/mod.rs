@@ -1,8 +1,5 @@
 //! Closed sets of this crate, one enum per file.
 
-#[macro_use]
-mod string_enum;
-
 pub mod distill_trigger;
 pub mod domain;
 pub mod graph_action;

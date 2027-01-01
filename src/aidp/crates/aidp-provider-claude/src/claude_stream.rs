@@ -3,7 +3,7 @@
 use aidp_agents::{
     output_text, AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, TokenUsage,
 };
-use aidp_core::sync::lock;
+use aidp_util::sync::lock;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 

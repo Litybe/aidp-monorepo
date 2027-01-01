@@ -7,6 +7,7 @@ use crate::models::constants::expr::{
 use crate::models::enums::expression_kind::ExpressionKind;
 use crate::pipeline::{self, Pipeline, Placement, Stage};
 use crate::run::RunState;
+use aidp_util::truth::is_truthy;
 use serde_json::Value as Json;
 
 pub use crate::models::expr::EvalCtx;
@@ -203,7 +204,7 @@ fn eval_bool_expr(expr: &str, ctx: &EvalCtx) -> Option<bool> {
             return None; // operator present but operands aren't numeric
         }
     }
-    Some(truthy(&eval_value(e, ctx)))
+    Some(is_truthy(&eval_value(e, ctx)))
 }
 
 /// The characters of `s` outside quoted literals. An apostrophe inside a bare word opens nothing.
@@ -474,18 +475,6 @@ fn json_scalar_string(v: &Json) -> String {
         Json::Number(n) => n.to_string(),
         Json::Null => String::new(),
         other => other.to_string(),
-    }
-}
-
-/// The engine's single notion of truth, shared by `when:` guards and alias coercion.
-pub(crate) fn truthy(v: &Json) -> bool {
-    match v {
-        Json::Null => false,
-        Json::Bool(b) => *b,
-        Json::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
-        Json::String(s) => !s.is_empty() && s != "false" && s != "0",
-        Json::Array(a) => !a.is_empty(),
-        Json::Object(m) => !m.is_empty(),
     }
 }
 

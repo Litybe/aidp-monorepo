@@ -9,6 +9,7 @@ use crate::models::workflow_run_request::WorkflowRunRequest;
 use crate::pr_comments::count_conversation_comments;
 use crate::workflow_run::artifact_names_args;
 use crate::IntegrationError;
+use aidp_util::paths::file_stem_string;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -83,10 +84,7 @@ fn download(
             .map_err(|error| IntegrationError::upstream(error.to_string()))?
             .into_path();
         if path.extension().is_some_and(|found| found == extension) {
-            let stem = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let stem = file_stem_string(&path);
             files.insert(stem, std::fs::read_to_string(&path)?);
         }
     }

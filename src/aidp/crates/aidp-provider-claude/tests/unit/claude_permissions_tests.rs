@@ -5,6 +5,7 @@ use aidp_agents::models::constants::launch_policy::{
     HEADLESS_DENIAL_GUIDANCE, HEADLESS_DENIED_COMMANDS,
 };
 use aidp_agents::PermissionMode;
+use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_testkit::RecordingWriter;
 use serde_json::json;
 
@@ -326,35 +327,15 @@ fn send_prompt_writes_one_user_line_even_when_empty() {
 
 struct WriterRunner(RecordingWriter);
 
-struct WriterChild(RecordingWriter);
-
-impl SpawnedChild for WriterChild {
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        Some(Box::new(std::io::Cursor::new(Vec::new())))
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        Some(Box::new(self.0.clone()))
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 impl aidp_core::process_runner::ProcessRunner for WriterRunner {
     fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
         Err(std::io::Error::other("unused"))
     }
     fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Ok(Box::new(WriterChild(self.0.clone())))
+        Ok(Box::new(ScriptedChild {
+            stdin: self.0.clone(),
+            ..ScriptedChild::default()
+        }))
     }
 }
 

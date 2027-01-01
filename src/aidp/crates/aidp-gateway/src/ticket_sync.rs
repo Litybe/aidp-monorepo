@@ -9,6 +9,7 @@ use aidp_tickets::github_sync::{self, SyncOptions};
 use aidp_tickets::model::Source;
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::TicketStore;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -45,9 +46,7 @@ const PUSH_BACKOFF_CAP: Duration = Duration::from_secs(3600);
 
 fn watermark_of(store: &TicketStore) -> Option<i64> {
     let vault_root = store.vault_root();
-    let known = PUSH_WATERMARKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    let known = lock(&PUSH_WATERMARKS)
         .as_ref()
         .and_then(|marks| marks.get(vault_root).copied());
     if known.is_some() {
@@ -71,9 +70,7 @@ fn watermark_of(store: &TicketStore) -> Option<i64> {
 }
 
 fn remember_watermark(vault_root: &Path, at_ms: i64) {
-    PUSH_WATERMARKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(&PUSH_WATERMARKS)
         .get_or_insert_with(HashMap::new)
         .insert(vault_root.to_path_buf(), at_ms);
 }
@@ -100,7 +97,7 @@ fn backoff_after(failures: u32) -> Duration {
 }
 
 fn record_push_result(vault_root: &Path, succeeded: bool, now: Instant) {
-    let mut backoffs = PUSH_BACKOFFS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut backoffs = lock(&PUSH_BACKOFFS);
     let map = backoffs.get_or_insert_with(HashMap::new);
     if succeeded {
         map.remove(vault_root);
@@ -114,9 +111,7 @@ fn record_push_result(vault_root: &Path, succeeded: bool, now: Instant) {
 }
 
 fn backing_off(vault_root: &Path, now: Instant) -> bool {
-    PUSH_BACKOFFS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(&PUSH_BACKOFFS)
         .as_ref()
         .and_then(|map| map.get(vault_root))
         .is_some_and(|(_, retry_at)| *retry_at > now)
@@ -228,7 +223,7 @@ pub fn after_tick(store: &TicketStore) {
         return;
     }
     let pull_due = cfg.sync_minutes > 0 && {
-        let last = LAST_PULL.lock().unwrap_or_else(|e| e.into_inner());
+        let last = lock(&LAST_PULL);
         last.is_none_or(|at| at.elapsed() >= Duration::from_secs(u64::from(cfg.sync_minutes) * 60))
     };
     let push_due = push_wanted(store, Instant::now());
@@ -256,7 +251,7 @@ pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> 
     };
     if pull {
         let result = github_sync::sync(&store, port, &SyncOptions::default());
-        *LAST_PULL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        *lock(&LAST_PULL) = Some(Instant::now());
         return match result {
             Ok(report) => json!({ "sync": report }),
             Err(e) => json!({ "error": format!("{e:#}") }),

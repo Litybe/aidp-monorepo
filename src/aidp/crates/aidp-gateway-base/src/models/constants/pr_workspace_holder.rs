@@ -1,7 +1,5 @@
 /// State file recording who holds a pull request branch, inside `<vault>/Pipelines/<repo>/PR-<n>/`.
 pub const HOLDER_FILE_NAME: &str = "workspace-holder.json";
-/// Suffix of the temporary file renamed over the holder file.
-pub const HOLDER_TEMP_SUFFIX: &str = ".tmp";
 /// Input and action parameter naming the pull request a run or action works on.
 pub const INPUT_PR_NUMBER: &str = "pr_number";
 /// Input naming the pull request, as the pull request pipelines receive it.

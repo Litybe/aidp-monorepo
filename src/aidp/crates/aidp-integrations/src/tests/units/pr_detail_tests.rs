@@ -1,13 +1,10 @@
 use super::*;
 use crate::pr::{build_status, BranchRules};
 use aidp_core::models::process::ScriptedOutput;
-use aidp_core::process_runner::ProcessSpec;
-use aidp_core::process_runner::{ScriptedProcessRunner, SpawnedChild};
+use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_core::DomainError;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
-use std::collections::VecDeque;
-use std::process::Output;
-use std::sync::Mutex;
 
 const DETAIL: &str = include_str!("fixtures/pr_detail/detail.json");
 const FILES: &str = include_str!("fixtures/pr_detail/files.json");
@@ -18,46 +15,6 @@ const READ_AT: &str = "2026-09-28T14:00:00Z";
 const PATCH: &str =
     "@@ -10,4 +10,5 @@\n ctx10\n-del11\n+add11\n+add12\n ctx12\n@@ -40,2 +41,2 @@\n c40\n c41";
 const COMMENTS_PER_PAGE: usize = 100;
-
-struct QueuedRunner {
-    replies: Mutex<VecDeque<String>>,
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl QueuedRunner {
-    fn new(replies: Vec<String>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into()),
-            calls: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn call_count(&self) -> usize {
-        self.calls.lock().unwrap().len()
-    }
-
-    fn args_of(&self, call: usize) -> Vec<String> {
-        self.calls.lock().unwrap()[call].clone()
-    }
-}
-
-impl ProcessRunner for QueuedRunner {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        let reply = self.replies.lock().unwrap().pop_front().unwrap_or_default();
-        ScriptedProcessRunner::new()
-            .with_output(ScriptedOutput {
-                status_code: 0,
-                stdout: reply.into_bytes(),
-                stderr: Vec::new(),
-            })
-            .output(spec)
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other("spawn is not scripted"))
-    }
-}
 
 fn scripted(stdout: &str) -> ScriptedProcessRunner {
     ScriptedProcessRunner::new().with_output(ScriptedOutput {
@@ -123,19 +80,18 @@ fn a_configured_bot_is_flagged_on_reviews_and_comments() {
 
 #[test]
 fn two_hundred_comments_cost_one_paginated_query() {
-    let runner = QueuedRunner::new(vec![
+    let runner = ScriptedRunner::new().replies([
         comment_page(1, true, "cursor-1"),
         comment_page(101, false, ""),
     ]);
     let detail = pr_detail_with_status(&runner, REPO, 7, status(), &[]).unwrap();
     assert_eq!(detail.comments.len(), 200);
-    assert_eq!(runner.call_count(), 2);
-    assert!(!runner
-        .args_of(0)
+    assert_eq!(runner.calls().len(), 2);
+    assert!(!runner.argvs()[0]
         .iter()
         .any(|arg| arg.starts_with("cursor=")));
-    assert!(runner.args_of(1).contains(&"cursor=cursor-1".to_string()));
-    assert_eq!(runner.args_of(0)[3], runner.args_of(1)[3]);
+    assert!(runner.argvs()[1].contains(&"cursor=cursor-1".to_string()));
+    assert_eq!(runner.argvs()[0][3], runner.argvs()[1][3]);
 }
 
 #[test]
@@ -150,13 +106,13 @@ fn missing_pull_request_is_not_found() {
 
 #[test]
 fn malformed_slug_is_rejected_before_any_call() {
-    let runner = QueuedRunner::new(Vec::new());
+    let runner = ScriptedRunner::new();
     let error = pr_detail_with_status(&runner, "norepo", 7, status(), &[]).unwrap_err();
     assert!(matches!(
         error,
         IntegrationError::Domain(DomainError::NotFound(_))
     ));
-    assert_eq!(runner.call_count(), 0);
+    assert_eq!(runner.calls().len(), 0);
 }
 
 #[test]
@@ -206,11 +162,11 @@ fn files_flag_patch_over_one_mebibyte() {
 
 #[test]
 fn files_request_clamps_paging() {
-    let runner = QueuedRunner::new(vec!["[]".to_string()]);
+    let runner = ScriptedRunner::new().replies(["[]".to_string()]);
     let page = pr_files(&runner, REPO, 7, 0, 500).unwrap();
     assert_eq!((page.page, page.per_page), (1, 100));
     assert_eq!(
-        runner.args_of(0)[1],
+        runner.argvs()[0][1],
         "repos/o/r/pulls/7/files?per_page=100&page=1"
     );
 }
@@ -295,7 +251,7 @@ fn threads_past_the_first_page_are_read() {
         }}}})
     };
     let every = json!([page("T1", true), page("T101", false)]);
-    let runner = QueuedRunner::new(vec![first.to_string(), every.to_string()]);
+    let runner = ScriptedRunner::new().replies([first.to_string(), every.to_string()]);
     let detail = pr_detail_with_status(&runner, REPO, 7, status(), &[]).unwrap();
     assert_eq!(detail.threads.len(), 2);
     assert_eq!(detail.threads[1].thread_id.as_deref(), Some("T101"));

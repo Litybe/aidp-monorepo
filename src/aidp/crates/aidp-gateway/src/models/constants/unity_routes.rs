@@ -24,7 +24,6 @@ pub const MODES: [&str; 2] = [MODE_EDIT, MODE_PLAY];
 pub const REQUEST_ID_PREFIX: &str = "ut-";
 pub const TEST_RESULTS_DIR: &str = "test-results";
 pub const REQUESTS_DIR: &str = "requests";
-pub const TMP_EXTENSION: &str = ".tmp";
 pub const FILTER_SEPARATOR: char = ';';
 pub const KEY_FILTER: &str = "filter";
 pub const KEY_MODE: &str = "mode";

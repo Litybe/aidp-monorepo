@@ -23,11 +23,12 @@ use crate::sessions::{
     SESSION_RELAUNCHING_KEY,
 };
 use crate::store::{append_jsonl, read_json_checked, read_jsonl, write_json, UnreadableDocument};
-use crate::sync::lock;
 use crate::template::{render, render_map};
 use crate::time::now_iso;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_util::sync::lock;
+use aidp_util::text::head;
 use anyhow::{anyhow, bail};
 use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -636,10 +637,6 @@ pub fn event_trigger_matches(
     Ok(())
 }
 
-fn head(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
-
 /// The automation run status of an ended native run, `None` while it is still live.
 fn ended_run_status(status: RunStatus) -> Option<&'static str> {
     match status {
@@ -1217,9 +1214,7 @@ impl AutomationEngine {
         automations
             .into_iter()
             .map(|mut a| {
-                a.next_run_at = next
-                    .get(&a.id)
-                    .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                a.next_run_at = next.get(&a.id).copied().map(aidp_util::time::iso_millis);
                 a
             })
             .collect()
@@ -1395,7 +1390,7 @@ impl AutomationEngine {
             return None;
         }
         let reset = DateTime::<Utc>::from_timestamp(w.resets_at, 0)
-            .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .map(aidp_util::time::iso_millis)
             .unwrap_or_else(|| "?".into());
         Some(format!(
             "5h window at {}% ≥ {}% (resets {reset})",
@@ -1720,7 +1715,7 @@ impl AutomationEngine {
                     }
                 } else if let Some(lt) = &s.last_text {
                     t.push('\n');
-                    t.push_str(&head(lt, 300));
+                    t.push_str(head(lt, 300));
                 }
                 t
             }

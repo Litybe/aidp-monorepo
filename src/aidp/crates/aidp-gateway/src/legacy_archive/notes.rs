@@ -2,6 +2,7 @@
 
 use crate::models::constants::legacy_archive::*;
 use crate::models::enums::NoteKind;
+use aidp_core::vault::NOTE_PREFIX;
 
 /// The kind of generated note `text` is, when `file_name` in a folder named `parent_name`
 /// `depth` levels under `Pipelines` is exactly where a generator put one.

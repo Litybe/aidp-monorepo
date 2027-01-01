@@ -57,5 +57,6 @@ fn write_findings(out: &Path, findings: &aidp_core::findings::Findings) -> anyho
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(out, text).map_err(|error| anyhow::anyhow!("write {}: {error}", out.display()))
+    aidp_util::fs::write_atomic(out, text.as_bytes())
+        .map_err(|error| anyhow::anyhow!("write {}: {error}", out.display()))
 }

@@ -272,7 +272,7 @@ fn an_expired_quota_is_shown_at_once_and_read_again_behind() {
     let expired = std::time::Instant::now()
         .checked_sub(super::CACHE_TTL)
         .expect("uptime over the cache TTL");
-    super::locked(super::cache()).insert(key.to_string(), (expired, Some(old.clone())));
+    super::lock(super::cache()).insert(key.to_string(), (expired, Some(old.clone())));
     let (release, held) = std::sync::mpsc::channel::<()>();
     let (done, read) = std::sync::mpsc::channel();
     let new = sample_quota(0.2, "2026-01-01T00:01:00Z");

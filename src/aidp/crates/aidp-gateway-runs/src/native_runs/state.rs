@@ -16,7 +16,6 @@ use crate::models::native_stage_view::NativeStageView;
 use crate::models::NativeStageMachineState;
 use crate::native_run_machine::NativeRunMachine;
 use crate::native_stage_machine::NativeStageMachine;
-use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
@@ -29,6 +28,7 @@ use aidp_core::run::{self, GateDecisionKind, RunCost, RunState, StageStatus, Sta
 use aidp_core::DomainError;
 use aidp_fsm::Machine;
 use aidp_state::StateDb;
+use aidp_util::sync::lock;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;

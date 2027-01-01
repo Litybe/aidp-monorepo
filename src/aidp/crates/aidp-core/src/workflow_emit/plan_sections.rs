@@ -67,7 +67,7 @@ pub(super) fn filtered_base(base: &str, keep: &BTreeSet<&str>, all: &BTreeSet<&s
 pub(super) fn task_label(stage: &str, t: &plan::Task) -> String {
     let mut title = t.title.trim().to_string();
     if title.chars().count() > 48 {
-        title = title.chars().take(45).collect::<String>() + "…";
+        title = aidp_util::text::ellipsize(&title, 45, "…");
     }
     js_str(&format!("{stage} · {} {title}", t.id))
 }

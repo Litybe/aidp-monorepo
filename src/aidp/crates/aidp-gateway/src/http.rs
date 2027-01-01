@@ -38,6 +38,7 @@ use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, S
 use aidp_tickets::note;
 use aidp_tickets::store::{ListFilter, TicketStore};
 use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
+use aidp_util::sync::lock;
 use aidp_util::url::decode_query;
 use anyhow::anyhow;
 use serde::Serialize;
@@ -123,7 +124,6 @@ const PATH_REQUIRED_MESSAGE: &str = "path is required";
 const FLOWS_SEGMENT: &str = "flows";
 const FLOWS_UNAVAILABLE_MESSAGE: &str = "flows unavailable: no vault";
 const DEFAULT_RESUME_PROMPT: &str = "Continue the pipeline from where it stopped.";
-const READ_ONLY_TRUE_VALUES: &[&str] = &["1", "true", "yes", "on"];
 
 pub struct App {
     pub bus: Arc<Bus>,
@@ -407,13 +407,13 @@ fn refuse_from_accept_thread(
     let spawned = thread::Builder::new()
         .name(REFUSAL_THREAD_NAME.to_string())
         .spawn(move || {
-            let taken = thread_slot.lock().ok().and_then(|mut g| g.take());
+            let taken = lock(&thread_slot).take();
             if let Some((request, _guard)) = taken {
                 refuse_saturated(request);
             }
         });
     if spawned.is_err() {
-        let taken = slot.lock().ok().and_then(|mut g| g.take());
+        let taken = lock(&slot).take();
         if let Some((request, _guard)) = taken {
             if let Err(SendError(request)) = overflow.send(request) {
                 refuse_saturated(request);
@@ -1317,12 +1317,7 @@ pub fn serve(
     if ui_token.is_empty() {
         warn!("AIDP_UI_TOKEN not set — off-loopback callers get 401 on every route");
     }
-    let read_only = READ_ONLY_TRUE_VALUES.contains(
-        &std::env::var(ENV_READ_ONLY)
-            .unwrap_or_default()
-            .to_lowercase()
-            .as_str(),
-    );
+    let read_only = aidp_util::env::is_enabled(&std::env::var(ENV_READ_ONLY).unwrap_or_default());
     if read_only {
         info!("AIDP_READ_ONLY — POST/PUT/PATCH/DELETE refused outside /api/hooks");
     }
@@ -1472,9 +1467,7 @@ fn check_lan_bind_token(bind: IpAddr, token: &str) -> anyhow::Result<()> {
 
 /// `AIDP_ALLOWED_ORIGINS` split on `,`, trimmed, empties dropped.
 fn parse_allowed_origins(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|o| !o.is_empty())
+    aidp_util::text::comma_list(raw)
         .map(str::to_string)
         .collect()
 }
@@ -1653,7 +1646,7 @@ fn read_body(req: &mut Request, method: &Method, max: usize) -> Result<(Value, V
 
 /// Consume an SSE token: true when it existed and was still fresh. Always single use.
 fn consume_sse_token(app: &App, t: &str) -> bool {
-    let mut m = crate::sync::lock(&app.sse_tokens);
+    let mut m = lock(&app.sse_tokens);
     m.retain(|_, at| at.elapsed() <= SSE_TOKEN_TTL);
     m.remove(t).is_some()
 }

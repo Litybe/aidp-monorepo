@@ -3,6 +3,8 @@
 //! The CLI contract (`hermes chat --oneshot --format stream-json`) comes from the official docs and
 //! is NOT yet verified against a real install; the fixtures are doc-derived.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod hermes_acp;
 pub mod hermes_acp_events;
 pub mod hermes_catalog;

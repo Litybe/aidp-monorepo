@@ -9,6 +9,7 @@ use crate::models::run_import_progress::RunImportProgress;
 use crate::models::run_import_report::{RunImportFailure, RunImportReport};
 use crate::models::run_record::NativeColumns;
 use aidp_state::{import_state, StateDb};
+use aidp_util::sync::lock;
 use rusqlite::OptionalExtension;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,9 +22,7 @@ const NATIVE_FINAL_STATUSES: [&str; 3] = ["done", "failed", "cancelled"];
 static DONE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn done_keys() -> std::sync::MutexGuard<'static, HashSet<String>> {
-    DONE.get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(DONE.get_or_init(|| Mutex::new(HashSet::new())))
 }
 
 /// Imports the run trees of the vault and of the workspace once per database; failures are
@@ -311,7 +310,7 @@ type Imported = (RunState, Option<NativeColumns>, i64, Vec<(String, String)>);
 
 fn read_run(run_dir: &Path, current_vault: Option<&Path>) -> anyhow::Result<Imported> {
     let state_path = run_dir.join(LEGACY_RUN_STATE_FILE);
-    let text = crate::text::read_text_lenient(&state_path)?;
+    let text = aidp_util::text::read_text_file(&state_path)?;
     let mut state: RunState = serde_json::from_str(&text)?;
     use_plain_paths(&mut state);
     rebase_onto_vault(&mut state, current_vault);
@@ -332,7 +331,7 @@ fn read_run(run_dir: &Path, current_vault: Option<&Path>) -> anyhow::Result<Impo
 
 /// Rewrites every path of a legacy state in its plain form, never `\\?\...`.
 fn use_plain_paths(state: &mut RunState) {
-    let plain = |path: &mut PathBuf| *path = aidp_state::plain_path(path);
+    let plain = |path: &mut PathBuf| *path = aidp_util::paths::plain_path(path);
     plain(&mut state.pipeline_path);
     plain(&mut state.workspace_root);
     plain(&mut state.run_dir);
@@ -357,15 +356,15 @@ fn rebase_onto_vault(state: &mut RunState, current_vault: Option<&Path>) {
     let (Some(current), Some(old)) = (current_vault, state.vault_root.clone()) else {
         return;
     };
-    let current = aidp_state::plain_path(current).display().to_string();
+    let current = aidp_util::paths::plain_path(current).display().to_string();
     let old = old.display().to_string();
-    if aidp_state::same_path(&old, &current) {
+    if aidp_util::paths::same_path(&old, &current) {
         return;
     }
-    let current_trimmed = aidp_state::plain_path::trim_separators(&current);
+    let current_trimmed = aidp_util::paths::trim_separators(&current);
     let rebase = |path: &mut PathBuf| {
         let text = path.display().to_string();
-        if let Some(rest) = aidp_state::plain_path::path_under(&text, &old) {
+        if let Some(rest) = aidp_util::paths::path_under(&text, &old) {
             *path = PathBuf::from(format!("{current_trimmed}{rest}"));
         }
     };

@@ -1064,7 +1064,7 @@ impl Run<'_> {
         decision: &str,
         actor: &str,
     ) -> Result<(), FlowError> {
-        let approved = HumanDecision::parse(decision).is_some_and(HumanDecision::is_ok);
+        let approved = HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok);
         if approved && self.state.pause_requested {
             return Err(rejected(
                 RejectReason::WrongState,
@@ -1121,7 +1121,7 @@ impl Run<'_> {
         let held_by_ceiling = self.state.steps.get(step).and_then(|s| s.reason.as_deref())
             == Some(StepReason::TicketBudget.as_str());
         if held_by_ceiling {
-            if HumanDecision::parse(decision).is_none() {
+            if HumanDecision::from_label(decision).is_none() {
                 return Err(rejected(
                     RejectReason::InvalidChoice,
                     format!("`{decision}` is not a decision"),
@@ -1161,9 +1161,9 @@ impl Run<'_> {
         outputs.insert(OUTPUT_REPORT.to_string(), json!(report));
         outputs.insert(
             OUTPUT_OK.to_string(),
-            json!(HumanDecision::parse(decision).is_some_and(HumanDecision::is_ok)),
+            json!(HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok)),
         );
-        if HumanDecision::parse(decision) == Some(HumanDecision::Reject) {
+        if HumanDecision::from_label(decision) == Some(HumanDecision::Reject) {
             if let Some(step_state) = self.state.steps.get_mut(step) {
                 step_state.outputs = outputs;
             }

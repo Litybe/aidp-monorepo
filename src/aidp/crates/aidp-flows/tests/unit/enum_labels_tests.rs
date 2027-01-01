@@ -1,0 +1,82 @@
+use crate::models::enums::{
+    AiReviewVerdict, EffectName, FlowEvent, FlowStatus, PolicyMode, StepReason, StepStatus,
+};
+
+#[test]
+fn journal_and_bus_spellings_are_frozen() {
+    assert_eq!(AiReviewVerdict::LABELS, ["approves", "comments", "blocks"]);
+    assert_eq!(
+        EffectName::LABELS,
+        [
+            "run_action",
+            "start_pipeline",
+            "cancel_session",
+            "create_inbox",
+            "resolve_inbox",
+            "start_wait",
+            "journal",
+            "emit",
+        ]
+    );
+    assert_eq!(
+        FlowEvent::LABELS,
+        [
+            "flow.started",
+            "flow.step_changed",
+            "flow.waiting_you",
+            "flow.ended"
+        ]
+    );
+    assert_eq!(
+        FlowStatus::LABELS,
+        [
+            "running",
+            "paused",
+            "pausing",
+            "waiting_human",
+            "waiting_external",
+            "done",
+            "failed",
+            "escalated",
+            "aborted",
+        ]
+    );
+    assert_eq!(PolicyMode::LABELS, ["enforce", "observe"]);
+    assert_eq!(
+        StepReason::LABELS,
+        [
+            "when-false",
+            "skip-on",
+            "manual-skip",
+            "action-skipped",
+            "action-waiting",
+            "expression-error",
+            "technical-error",
+            "business-error",
+            "orphaned",
+            "budget",
+            "max-iterations",
+            "run-status",
+            "pipeline-failed",
+            "aborted",
+            "rejected",
+            "ticket-budget",
+            "forced",
+            "merge-not-done",
+            "agent-question",
+        ]
+    );
+    assert_eq!(
+        StepStatus::LABELS,
+        [
+            "pending",
+            "running",
+            "waiting_human",
+            "waiting_external",
+            "done",
+            "skipped",
+            "failed",
+            "escalated",
+        ]
+    );
+}

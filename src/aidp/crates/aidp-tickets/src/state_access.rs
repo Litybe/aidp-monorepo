@@ -14,6 +14,7 @@ use crate::models::constants::state_keys::{
     META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
 };
 use aidp_state::{import_state, StateDb};
+use aidp_util::sync::lock;
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
@@ -43,9 +44,9 @@ pub fn prepare(
         .file_path()
         .and_then(Path::parent)
         .map(Path::to_path_buf);
-    let vault_root = aidp_state::plain_path(vault_root);
+    let vault_root = aidp_util::paths::plain_path(vault_root);
     let vault_root = vault_root.as_path();
-    let expected = aidp_state::plain_path_str(&binding_root.display().to_string());
+    let expected = aidp_util::paths::plain_path_str(&binding_root.display().to_string());
     let ready_key = format!("{}|{expected}", vault_root.display());
     if database.is_ready(&ready_key) {
         return finish(config_dir, database);
@@ -54,7 +55,7 @@ pub fn prepare(
     let recorded = database.read(|connection| Ok(meta_get(connection, META_VAULT_ROOT)?))?;
     if let Some(existing) = recorded
         .as_ref()
-        .filter(|existing| !aidp_state::same_path(existing, &expected))
+        .filter(|existing| !aidp_util::paths::same_path(existing, &expected))
     {
         anyhow::bail!(
             "the state database {} serves the vault {existing}, not {expected}: if the vault moved, run `aidp state rebind --vault {expected}`; otherwise pass --state-dir (or set AIDP_GATEWAY_DIR) to a directory of its own for this vault",
@@ -149,7 +150,7 @@ fn finish(config_dir: Option<PathBuf>, database: Arc<StateDb>) -> anyhow::Result
 static CONFIGURED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
-    let mut checked = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut checked = lock(&CONFIGURED);
     if checked.iter().any(|known| known == dir) {
         return Ok(());
     }

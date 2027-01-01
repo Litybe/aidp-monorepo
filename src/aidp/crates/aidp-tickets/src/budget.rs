@@ -24,7 +24,7 @@ use crate::models::constants::state_keys::META_BUDGET_STATS;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{SecondsFormat, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 /// One rate-limit window's live state.
@@ -383,7 +383,7 @@ impl BudgetStats {
         self.updated_at = Utc
             .timestamp_millis_opt(now_ms)
             .single()
-            .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
+            .map(aidp_util::time::iso_millis)
             .unwrap_or_default();
 
         true

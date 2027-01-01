@@ -4,9 +4,9 @@ use crate::models::constants::flow_actions::*;
 use crate::models::enums::BuiltinAction;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_flows::ActionOutcome;
+use aidp_testkit::scripted_child::ScriptedChild;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
 use std::sync::{Arc, Mutex};
 
 const TICKET: &str = "PIXEL-12";
@@ -49,39 +49,6 @@ impl RecordingRunner {
     }
 }
 
-struct CannedChild {
-    code: i32,
-    stdout: Option<Cursor<Vec<u8>>>,
-}
-
-impl SpawnedChild for CannedChild {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        self.stdout
-            .take()
-            .map(|cursor| Box::new(cursor) as Box<dyn Read + Send>)
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        None
-    }
-
-    fn id(&self) -> Option<u32> {
-        None
-    }
-
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(self.code)
-    }
-
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(self.code))
-    }
-
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 impl ProcessRunner for RecordingRunner {
     fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
         Err(std::io::Error::other("output is not used by actions"))
@@ -89,9 +56,10 @@ impl ProcessRunner for RecordingRunner {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         self.specs.lock().unwrap().push(spec.clone());
-        Ok(Box::new(CannedChild {
-            code: self.code,
-            stdout: Some(Cursor::new(self.stdout.clone().into_bytes())),
+        Ok(Box::new(ScriptedChild {
+            stdout: self.stdout.clone().into_bytes(),
+            exit_code: self.code,
+            ..ScriptedChild::default()
         }))
     }
 }

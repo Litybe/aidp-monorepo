@@ -1,6 +1,7 @@
 //! `aidp gh pr-comments` and the enriched `pr-review-threads --all` against a scripted fake `gh`.
 
 use crate::common;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
 use serde_json::Value;
@@ -23,18 +24,18 @@ const THREADS_PAYLOAD: &str =
 const PR_VIEW_PAYLOAD: &str = r#"{"number":1,"url":"https://github.com/owner/name/pull/1"}"#;
 
 struct FakeGh {
-    mock: common::gh_mock::FakeGh,
+    mock: ScriptedRunner,
 }
 
 impl FakeGh {
     fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            mock: common::gh_mock::FakeGh::new(),
+            mock: ScriptedRunner::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        self.mock.rule(needle, exit_code, stdout);
+        self.mock.add(needle, exit_code, stdout, "");
     }
 
     fn run(&self, ws: &TempWorkspace, gateway_dir: &std::path::Path, args: &[&str]) -> Output {

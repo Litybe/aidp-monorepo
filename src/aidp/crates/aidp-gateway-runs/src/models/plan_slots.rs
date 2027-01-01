@@ -2,6 +2,7 @@ use crate::models::constants::plan_slots::WAKE_INTERVAL;
 use crate::models::plan_slot_state::PlanSlotState;
 use crate::models::task_window::TaskWindow;
 use aidp_core::plan::{ScheduledTask, TaskStatus};
+use aidp_util::sync::{lock, recover};
 use std::collections::HashSet;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
@@ -32,9 +33,7 @@ impl PlanSlots {
     }
 
     fn lock(&self) -> MutexGuard<'_, PlanSlotState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.state)
     }
 
     /// Blocks until a task may start and returns its index; `None` once nothing more can start.
@@ -59,11 +58,7 @@ impl PlanSlots {
             if guard.running.is_empty() {
                 return None;
             }
-            guard = self
-                .changed
-                .wait_timeout(guard, WAKE_INTERVAL)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
+            guard = recover(self.changed.wait_timeout(guard, WAKE_INTERVAL)).0;
         }
     }
 

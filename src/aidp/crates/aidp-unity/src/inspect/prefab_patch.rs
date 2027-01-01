@@ -254,11 +254,7 @@ pub(super) fn patch_file(
     }
     let diff = diff_of(rel_path, &old, &lines, &found);
     if !dry_run && applied > 0 {
-        let tmp = file.with_extension(format!("{}.aidp-tmp", ext.trim_start_matches('.')));
-        std::fs::write(&tmp, lines.concat())?;
-        std::fs::rename(&tmp, &file).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })?;
+        aidp_util::fs::write_atomic(&file, lines.concat().as_bytes())?;
     }
     Ok(PrefabPatchResult {
         path: rel_path.to_string(),

@@ -6,6 +6,7 @@ use super::units::{
 };
 use super::{ProjectIndex, SpriteRef};
 use crate::UnityError;
+use aidp_util::paths::file_stem_string;
 use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::{json, Value as Json};
@@ -407,13 +408,6 @@ fn build_gizmos(
     gizmos
 }
 
-fn stem(path: &str) -> String {
-    Path::new(path)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 fn missing_scripts(nodes: &[PrefabNode]) -> usize {
     nodes
         .iter()
@@ -433,7 +427,7 @@ fn names(
     let root_name = root_node
         .map(|n| n.name.clone())
         .or_else(|| source.as_ref().and_then(|s| s.name.clone()))
-        .unwrap_or_else(|| stem(path));
+        .unwrap_or_else(|| file_stem_string(Path::new(path)));
     let source_path = source.as_ref().and_then(|s| s.path.clone());
     (root_name, source.is_some(), source_path)
 }

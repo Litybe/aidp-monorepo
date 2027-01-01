@@ -14,6 +14,7 @@ use crate::models::constants::github_asset::{
 use crate::models::github_asset::GithubAsset;
 use crate::net::asset_agent;
 use crate::squad::GhRunner;
+use aidp_util::sync::lock;
 use std::io::Read;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -95,7 +96,7 @@ pub fn signed_attachment_url(url: &Url, repo: &str, runner: &dyn GhRunner) -> Re
 pub fn gh_token() -> Result<String, String> {
     static TOKEN: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
     let cell = TOKEN.get_or_init(|| Mutex::new(None));
-    let mut cached = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cached = lock(cell);
     if let Some((token, read_at)) = cached.as_ref() {
         if read_at.elapsed() < TOKEN_TTL {
             return Ok(token.clone());

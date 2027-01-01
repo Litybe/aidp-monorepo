@@ -105,7 +105,7 @@ impl MemoryManager<'_> {
         let mut report = IngestReport::default();
         for file in files {
             report.files += 1;
-            let outcome = aidp_core::text::read_text_lenient(&file)
+            let outcome = aidp_util::text::read_text_file(&file)
                 .map_err(MemoryError::from)
                 .and_then(|content| parse(&content))
                 .and_then(|drafts| {

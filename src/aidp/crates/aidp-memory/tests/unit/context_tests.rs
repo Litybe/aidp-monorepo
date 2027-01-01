@@ -227,3 +227,15 @@ fn a_route_line_in_a_text_is_found() {
     assert_eq!(route_in_text("route: 'code'"), Some(Route::Code));
     assert_eq!(route_in_text("route: nothing\nno route"), None);
 }
+
+#[test]
+fn a_single_dot_is_not_an_issue_key() {
+    assert_eq!(safe_issue("."), None);
+}
+
+#[test]
+fn a_byte_order_mark_does_not_hide_the_ticket_frontmatter() {
+    let mirror = "\u{feff}---\nsummary: 'Saut'\nroute: art\n---\nCorps.\n";
+    assert_eq!(ticket_route(mirror), Some(Route::Art));
+    assert_eq!(issue_query_text(mirror), "Saut\nCorps.");
+}

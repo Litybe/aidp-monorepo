@@ -3,7 +3,7 @@
 #[path = "../../../tests/common/mod.rs"]
 mod common;
 
-use common::gh_mock::FakeGh;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use common::*;
 
 const GH: &str = "gh";
@@ -53,7 +53,7 @@ fn closed_fixture_carries_the_closed_state() {
 #[test]
 fn pr_status_never_calls_compare_through_the_gh_shim() {
     let ws = workspace();
-    let gh = FakeGh::new();
+    let gh = ScriptedRunner::new();
     let _ = aidp(&ws)
         .runner(gh.runner())
         .args([GH, VERB, PR_NUMBER, REPO_FLAG, REPO_SLUG])

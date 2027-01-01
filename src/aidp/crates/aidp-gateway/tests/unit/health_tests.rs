@@ -416,36 +416,9 @@ impl aidp_core::process_runner::ProcessRunner for RecordingProbeRunner {
         spec: &aidp_core::process_runner::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
         self.calls.lock().unwrap().push(spec.args.clone());
-        Ok(Box::new(ExitedProbe))
-    }
-}
-
-/// A probe that already exited with success and printed nothing.
-struct ExitedProbe;
-
-impl aidp_core::process_runner::SpawnedChild for ExitedProbe {
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        None
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        None
-    }
-
-    fn id(&self) -> Option<u32> {
-        None
-    }
-
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
+        Ok(Box::new(
+            aidp_testkit::scripted_child::ScriptedChild::default(),
+        ))
     }
 }
 
@@ -471,4 +444,63 @@ fn it_login_state_runs_the_claude_auth_status_probe() {
     assert_eq!(login["state"], json!("ok"));
     assert_eq!(login["source"], json!("probe"));
     assert_eq!(login["detail"], Value::Null);
+}
+
+struct HungChild(Arc<AtomicUsize>);
+
+impl aidp_core::process_runner::SpawnedChild for HungChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        None
+    }
+
+    fn id(&self) -> Option<u32> {
+        None
+    }
+
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(1)
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(None)
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+struct HungRunner(Arc<AtomicUsize>);
+
+impl aidp_core::process_runner::ProcessRunner for HungRunner {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        Err(std::io::Error::other("a version probe spawns"))
+    }
+
+    fn spawn(
+        &self,
+        _spec: &ProcessSpec,
+    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
+        Ok(Box::new(HungChild(self.0.clone())))
+    }
+}
+
+#[test]
+fn a_hung_provider_version_probe_is_stopped_at_its_limit() {
+    let kills = Arc::new(AtomicUsize::new(0));
+    let _installed = aidp_core::host_runner::install(Arc::new(HungRunner(kills.clone())));
+    let program = std::env::current_exe().unwrap();
+    let version = probe_provider_version(
+        &aidp_agents::ProvidersConfig::default(),
+        "unlisted-provider",
+        &program.to_string_lossy(),
+        Duration::from_millis(10),
+    );
+    assert_eq!(version, None);
+    assert_eq!(kills.load(Ordering::SeqCst), 1);
 }

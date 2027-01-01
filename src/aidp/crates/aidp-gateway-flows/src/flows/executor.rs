@@ -34,7 +34,6 @@ use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
 use crate::models::{ActionJob, ExternalManualEntry, IndexEntry};
 use crate::pr_workspace_holder;
-use crate::sync::lock;
 use crate::threads;
 use crate::time::now_iso_with;
 use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
@@ -50,6 +49,7 @@ use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
 use aidp_tickets::store::TicketStore;
+use aidp_util::sync::{lock, read, write};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -231,10 +231,7 @@ impl Executor {
 
     pub(super) fn transition(&self) -> anyhow::Result<RwLockReadGuard<'_, ()>> {
         self.require_running()?;
-        let guard = self
-            .transitions
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = read(&self.transitions);
         self.require_running()?;
         Ok(guard)
     }
@@ -242,10 +239,7 @@ impl Executor {
     pub(super) fn shutdown(&self) -> anyhow::Result<()> {
         self.stopping.store(true, Ordering::SeqCst);
         {
-            let _transitions = self
-                .transitions
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _transitions = write(&self.transitions);
             let _admission = lock(&self.action_admission);
             self.store.freeze();
         }
@@ -595,17 +589,14 @@ impl Executor {
             threads::guarded(FlowWorker::Action.as_str(), || executor.run_job(&job));
             lock(&executor.inflight).remove(&job.inflight_id());
         });
+        self.track_worker(worker);
+    }
+
+    /// Keeps `worker` to be joined at shutdown, forgetting the ones that finished.
+    fn track_worker(&self, worker: JoinHandle<()>) {
         let mut workers = lock(&self.action_workers);
-        let mut running = Vec::new();
-        for completed in workers.drain(..) {
-            if completed.is_finished() {
-                let _ = completed.join();
-            } else {
-                running.push(completed);
-            }
-        }
-        running.push(worker);
-        *workers = running;
+        workers.retain(|worker| !worker.is_finished());
+        workers.push(worker);
     }
 
     fn run_job(self: &Arc<Self>, job: &ActionJob) {
@@ -1179,7 +1170,7 @@ impl Executor {
             held.status == StepStatus::WaitingHuman
                 && held.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
         });
-        let approved = HumanDecision::parse(decision).is_some_and(HumanDecision::is_ok);
+        let approved = HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok);
         if held && approved {
             self.ports
                 .budget
@@ -1471,9 +1462,7 @@ impl Executor {
                 }
             }
         });
-        let mut workers = lock(&self.action_workers);
-        workers.retain(|worker| !worker.is_finished());
-        workers.push(worker);
+        self.track_worker(worker);
     }
 
     /// Frees a resource whoever holds it, journals it on the holder's run and publishes the change.

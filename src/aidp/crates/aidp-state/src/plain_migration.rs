@@ -5,7 +5,7 @@
 use crate::models::constants::plain_path::{
     META_PLAIN_PATHS_DONE, META_VAULT_ROOT, PATH_KEYED_PREFIXES,
 };
-use crate::plain_path::repair_stored_path;
+use aidp_util::paths::repair_stored_path;
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 

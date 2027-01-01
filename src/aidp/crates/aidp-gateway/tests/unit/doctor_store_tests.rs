@@ -126,12 +126,12 @@ fn one_investigation_at_a_time_is_visible() {
 fn resumptions_are_counted_per_ticket_over_all_its_incidents_for_24_hours() {
     let root = TempWorkspace::new("doctor-store-retries");
     let store = IncidentStore::load(root.path());
-    let recent = chrono::DateTime::from_timestamp_millis(NOW_MS - HOUR_MS)
-        .unwrap()
-        .to_rfc3339();
-    let old = chrono::DateTime::from_timestamp_millis(NOW_MS - 30 * HOUR_MS)
-        .unwrap()
-        .to_rfc3339();
+    let recent = aidp_util::time::iso_millis(
+        chrono::DateTime::from_timestamp_millis(NOW_MS - HOUR_MS).unwrap(),
+    );
+    let old = aidp_util::time::iso_millis(
+        chrono::DateTime::from_timestamp_millis(NOW_MS - 30 * HOUR_MS).unwrap(),
+    );
     for (step, at, action) in [
         ("a", &recent, DoctorAction::RetryStep),
         ("b", &recent, DoctorAction::RetryStep),

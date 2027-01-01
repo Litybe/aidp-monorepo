@@ -72,7 +72,7 @@ fn init_with_fixed_ports_produces_the_golden_run_state() {
     .unwrap();
 
     assert_eq!(state.run_id, FIXED_RUN_ID);
-    assert_eq!(state.started_at, "2026-01-01T00:00:00+00:00");
+    assert_eq!(state.started_at, "2026-01-01T00:00:00.000Z");
 
     let written =
         serde_json::to_value(aidp_core::run::load_in(None, &workspace, &state.run_id).unwrap())
@@ -223,7 +223,7 @@ fn a_second_init_with_the_same_run_id_is_refused_and_keeps_the_first_run() {
         Some(aidp_core::Error::Conflict(_))
     ));
     let kept = aidp_core::run::load_in(None, &workspace, FIXED_RUN_ID).unwrap();
-    assert_eq!(kept.started_at, "2026-01-01T00:00:00+00:00");
+    assert_eq!(kept.started_at, "2026-01-01T00:00:00.000Z");
 }
 
 #[test]

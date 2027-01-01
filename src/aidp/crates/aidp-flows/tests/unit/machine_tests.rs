@@ -1063,10 +1063,10 @@ fn human_decisions_have_stable_wire_strings_and_positive_set() {
     for (decision, text, positive) in expected {
         assert_eq!(decision.as_str(), text);
         assert_wire(decision, text);
-        assert_eq!(HumanDecision::parse(text), Some(decision));
+        assert_eq!(HumanDecision::from_label(text), Some(decision));
         assert_eq!(decision.is_ok(), positive);
     }
-    assert_eq!(HumanDecision::parse("custom"), None);
+    assert_eq!(HumanDecision::from_label("custom"), None);
 }
 
 #[test]

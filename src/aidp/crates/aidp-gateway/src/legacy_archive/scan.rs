@@ -13,6 +13,7 @@ use crate::models::{LegacyArchiveEntry, LegacyArchiveIssue, LegacyArchivePlan};
 use aidp_core::models::constants::run_sql::{
     IMPORT_MAX_DEPTH, LEGACY_NATIVE_RUN_FILE, LEGACY_RUN_STATE_FILE, RUN_EXISTS,
 };
+use aidp_core::vault::NOTE_PREFIX;
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::{
     LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
@@ -299,7 +300,7 @@ impl Scanner<'_> {
         }
         let small = fs::metadata(path).is_ok_and(|meta| meta.len() <= NOTE_MAX_BYTES);
         let text = small
-            .then(|| aidp_core::text::read_text_lenient(path).ok())
+            .then(|| aidp_util::text::read_text_file(path).ok())
             .flatten();
         match text.and_then(|text| notes::recognise(name, parent_name, depth, &text)) {
             Some(_) => self.add(ArchiveCategory::GeneratedNotes, self.vault_root, path),
@@ -347,13 +348,13 @@ impl Scanner<'_> {
 }
 
 fn json_text_field(path: &Path, field: &str) -> Option<String> {
-    let text = aidp_core::text::read_text_lenient(path).ok()?;
+    let text = aidp_util::text::read_text_file(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     value.get(field)?.as_str().map(str::to_string)
 }
 
 fn flow_state_key(path: &Path) -> FlowStateFile {
-    let Some(text) = aidp_core::text::read_text_lenient(path).ok() else {
+    let Some(text) = aidp_util::text::read_text_file(path).ok() else {
         return FlowStateFile::Unreadable;
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {

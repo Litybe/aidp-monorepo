@@ -30,7 +30,7 @@ use aidp_memory::models::transcript_cursor::TranscriptCursor;
 use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
 use aidp_memory::MemoryManager;
-use aidp_unity::models::constants::bridge::TEMP_EXTENSION;
+use aidp_util::fs::write_atomic;
 use anyhow::Context;
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
@@ -168,12 +168,12 @@ fn record_session(
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
+    write_atomic(&target, journal.render(&opened.project.key).as_bytes())?;
     if let Some(parent) = cursor_path.parent() {
         std::fs::create_dir_all(parent)?;
         prune_stale_cursors(parent);
     }
-    write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
+    write_atomic(&cursor_path, &serde_json::to_vec(&cursor)?)?;
     launch_distill_if_due(ctx.runner.as_ref(), payload, journal, &target, trigger)
 }
 
@@ -193,13 +193,6 @@ fn prune_stale_cursors(dir: &Path) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-}
-
-/// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.
-fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    let temporary = path.with_extension(TEMP_EXTENSION);
-    std::fs::write(&temporary, content)?;
-    std::fs::rename(&temporary, path)
 }
 
 fn memory_dir() -> anyhow::Result<PathBuf> {
@@ -260,7 +253,7 @@ fn claim_distill(
     }
     launch()?;
     ledger.insert(session.to_string(), prompt_count);
-    write_whole(ledger_path, &serde_json::to_vec(&ledger)?)?;
+    write_atomic(ledger_path, &serde_json::to_vec(&ledger)?)?;
     Ok(())
 }
 

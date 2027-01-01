@@ -5,6 +5,8 @@ use crate::models::constants::captures::{FIELD_ID, FIELD_PASSED};
 use crate::models::constants::ready::{COMPILE_RESULTS_DIR, HEARTBEAT_FILE};
 use crate::models::constants::status::*;
 use crate::ready::join_parts;
+use aidp_core::process_runner::ProcessSpec;
+use aidp_util::paths::path_key;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::SystemTime;
@@ -29,33 +31,21 @@ impl ProcessSource for SystemProcesses {
 #[cfg(windows)]
 fn system_processes() -> Vec<UnityProcess> {
     use aidp_core::models::constants::settings_programs::PROGRAM_POWERSHELL;
-    use std::os::windows::process::CommandExt;
-    let output =
-        aidp_core::process_runner::refuse_in_tests(PROGRAM_POWERSHELL.as_ref()).and_then(|()| {
-            std::process::Command::new(aidp_core::program::configured_now(PROGRAM_POWERSHELL))
-                .args(POWERSHELL_CIM_ARGS)
-                .arg(CIM_SCRIPT)
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-        });
-    match output {
-        Ok(output) => parse_cim_json(&String::from_utf8_lossy(&output.stdout)),
-        Err(error) => {
-            tracing::warn!(%error, "{LISTING_FAILED}");
-            Vec::new()
-        }
-    }
+    let spec = ProcessSpec::new(PROGRAM_POWERSHELL)
+        .args(POWERSHELL_CIM_ARGS)
+        .arg(CIM_SCRIPT);
+    listed(spec, parse_cim_json)
 }
 
 #[cfg(not(windows))]
 fn system_processes() -> Vec<UnityProcess> {
-    let output = aidp_core::process_runner::refuse_in_tests(PS_PROGRAM.as_ref()).and_then(|()| {
-        std::process::Command::new(PS_PROGRAM)
-            .args(PS_ARGS)
-            .output()
-    });
-    match output {
-        Ok(output) => parse_ps(&String::from_utf8_lossy(&output.stdout)),
+    listed(ProcessSpec::new(PS_PROGRAM).args(PS_ARGS), parse_ps)
+}
+
+fn listed(mut spec: ProcessSpec, parse: fn(&str) -> Vec<UnityProcess>) -> Vec<UnityProcess> {
+    spec.timeout = Some(LISTING_TIMEOUT);
+    match aidp_core::host_runner::current().output(&spec) {
+        Ok(output) => parse(&String::from_utf8_lossy(&output.stdout)),
         Err(error) => {
             tracing::warn!(%error, "{LISTING_FAILED}");
             Vec::new()
@@ -103,14 +93,6 @@ pub fn parse_ps(text: &str) -> Vec<UnityProcess> {
         .collect()
 }
 
-/// Case and separators ignored: `D:\Foo\Bar\` and `d:/foo/bar` compare equal.
-pub fn normalize_path(path: &str) -> String {
-    path.trim()
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_lowercase()
-}
-
 /// The value of `-projectPath` in a command line, quoted or not.
 pub fn project_path_of(command_line: &str) -> Option<String> {
     let lowered = command_line.to_lowercase();
@@ -127,9 +109,9 @@ pub fn find_editor<'a>(
     processes: &'a [UnityProcess],
     project_path: &str,
 ) -> Option<&'a UnityProcess> {
-    let wanted = normalize_path(project_path);
+    let wanted = path_key(project_path.trim());
     processes.iter().find(|process| {
-        project_path_of(&process.command_line).is_some_and(|path| normalize_path(&path) == wanted)
+        project_path_of(&process.command_line).is_some_and(|path| path_key(path.trim()) == wanted)
     })
 }
 
@@ -148,7 +130,7 @@ fn newest_json(dir: &Path) -> Option<(Value, SystemTime)> {
         .collect();
     files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
     files.into_iter().find_map(|(path, modified)| {
-        let text = aidp_core::text::read_text_lenient(path).ok()?;
+        let text = aidp_util::text::read_text_file(path).ok()?;
         Some((serde_json::from_str(&text).ok()?, modified))
     })
 }
@@ -159,7 +141,7 @@ pub fn playtest_results_dir(project: &Path) -> std::path::PathBuf {
 }
 
 fn iso(time: SystemTime) -> String {
-    chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    aidp_util::time::iso_millis(time.into())
 }
 
 /// The latest compile gate result (C1) as written, `null` when there is none.
@@ -187,7 +169,7 @@ pub fn last_playtest(project: &Path) -> Value {
 /// two seconds) as written, `null` when there is none. A reader compares `at` with `staleAfterSeconds`.
 pub fn last_heartbeat(project: &Path) -> Value {
     let path = join_parts(project, &HEARTBEAT_FILE);
-    aidp_core::text::read_text_lenient(&path)
+    aidp_util::text::read_text_file(&path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null)

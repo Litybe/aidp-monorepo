@@ -81,3 +81,45 @@ fn a_symbolic_link_stays_a_link_and_its_target_keeps_its_mode() {
     let mode = fs::metadata(&target).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_device_is_written_in_place() {
+    write_atomic(Path::new("/dev/null"), b"x").unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_private_file_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("private");
+    let path = folder.0.join("secrets.json");
+
+    write_atomic_private(&path, b"data").unwrap();
+
+    assert_eq!(fs::read(&path).unwrap(), b"data");
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_file_over_the_cap_is_refused_and_one_at_the_cap_is_read() {
+    let folder = Folder::new("capped");
+    let file = folder.0.join("a");
+    fs::write(&file, "abcd").unwrap();
+    assert_eq!(read_capped(&file, 4).unwrap(), b"abcd");
+    assert!(matches!(
+        read_capped(&file, 3),
+        Err(ReadCappedError::TooLarge)
+    ));
+    assert_eq!(read_prefix(&file, 3).unwrap(), b"abc");
+    assert!(matches!(
+        read_capped(&folder.0.join("none"), 4),
+        Err(ReadCappedError::Io(error)) if error.kind() == io::ErrorKind::NotFound
+    ));
+    fs::write(&file, [0xff]).unwrap();
+    assert!(matches!(
+        read_text_capped(&file, 4),
+        Err(ReadCappedError::Io(error)) if error.kind() == io::ErrorKind::InvalidData
+    ));
+}

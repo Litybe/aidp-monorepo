@@ -5,6 +5,7 @@ use crate::models::enums::hermes_cron_error::HermesCronError;
 use aidp_api_types::HermesCronJob;
 use aidp_core::bounded_process::run_bounded;
 use aidp_core::process_runner::ProcessSpec;
+use aidp_util::identifier::{is_identifier_character, is_path_segment};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
@@ -63,12 +64,10 @@ pub fn list_jobs() -> Vec<HermesCronJob> {
 
 /// A job id Hermes can take as one argument: short, alphanumeric plus `-_.`, never starting with `-`.
 pub fn is_valid_id(id: &str) -> bool {
-    !id.is_empty()
+    is_path_segment(id)
         && id.len() <= MAX_ID_LEN
         && !id.starts_with('-')
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ID_EXTRA_CHARS.contains(c))
+        && id.chars().all(is_identifier_character)
 }
 
 fn hermes_binary() -> Option<PathBuf> {

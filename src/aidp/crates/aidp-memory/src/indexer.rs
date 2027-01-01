@@ -7,8 +7,7 @@ use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
 use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::paths::{
-    BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIRS, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
-    SEPARATOR,
+    BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIRS, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE, SEPARATOR,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::Source;
@@ -20,6 +19,7 @@ use crate::models::project_ref::ProjectRef;
 use crate::models::raw_chunk::RawChunk;
 use crate::store::MemoryStore;
 use crate::text::{identifier_tokens, short_hash};
+use aidp_util::paths::{file_stem_string, to_forward_slashes};
 use rusqlite::{params, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -381,16 +381,14 @@ fn list_files(target: &Target) -> (Vec<(PathBuf, String)>, bool) {
             continue;
         }
         if let Ok(relative) = entry.path().strip_prefix(&target.dir) {
-            found.push((entry.path().to_path_buf(), normalize(relative)));
+            found.push((
+                entry.path().to_path_buf(),
+                to_forward_slashes(&relative.to_string_lossy()),
+            ));
         }
     }
     found.sort_by(|left, right| left.1.cmp(&right.1));
     (found, complete)
-}
-
-fn normalize(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace(BACKSLASH, &SEPARATOR.to_string())
 }
 
 fn join_prefix(prefix: &str, relative: &str) -> String {
@@ -402,10 +400,7 @@ fn join_prefix(prefix: &str, relative: &str) -> String {
 }
 
 fn chunk_file(path: &Path, content: &str) -> Vec<RawChunk> {
-    let stem = path
-        .file_stem()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let stem = file_stem_string(path);
     let is_code = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(CSHARP_EXT));
@@ -425,10 +420,7 @@ fn chunk_source_file(
     if source != Source::Knowledge {
         return (raw, None);
     }
-    let stem = path
-        .file_stem()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let stem = file_stem_string(path);
     let note = parse_knowledge(content, &stem);
     if !note.is_indexable() {
         return (Vec::new(), None);

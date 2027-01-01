@@ -7,6 +7,7 @@
 //! - `normalize`: Normalize command output for snapshot comparison
 //! - `FakeGit`: In-memory `git` behind the `ProcessRunner` and `Git` ports
 //! - `HeldAgentRunner`: `FakeGit` plus a `claude` that stays alive until killed
+//! - `scripted_runner::ScriptedRunner`: canned replies behind the `ProcessRunner` port
 
 pub mod env_guard;
 pub mod fake_git;
@@ -20,6 +21,8 @@ pub mod hermetic;
 pub mod models;
 pub mod normalize;
 pub mod recording_writer;
+pub mod scripted_child;
+pub mod scripted_runner;
 pub mod snapshot_tree;
 pub mod temp_workspace;
 

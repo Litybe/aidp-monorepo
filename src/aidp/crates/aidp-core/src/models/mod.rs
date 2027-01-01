@@ -28,6 +28,7 @@ pub(crate) mod plan_request;
 pub mod porcelain_entry;
 pub mod port;
 pub mod process;
+pub mod process_timed_out;
 pub mod programs_settings;
 pub mod prompt_form;
 pub mod purged_run;

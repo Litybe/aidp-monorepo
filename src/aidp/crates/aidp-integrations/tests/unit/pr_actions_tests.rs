@@ -1,10 +1,9 @@
 use super::*;
 use crate::gh::{install_runner, GhRunnerGuard};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::DomainError;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
-use std::process::{ExitStatus, Output};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 const VIEW_DRAFT: &str = include_str!("../../src/tests/units/fixtures/pr_actions_view.json");
 const REPO_ALLOWS_SQUASH: &str =
@@ -40,10 +39,6 @@ const UPDATE_CONFLICT_ERROR: &str =
 
 const MERGE_CONFLICT_ERROR: &str = "GraphQL: Pull Request has merge conflicts (mergePullRequest)";
 
-const NO_RULE_STDERR: &str = "no rule matches";
-const NO_RULE_CODE: i32 = 99;
-const NO_SPAWN: &str = "the gh fake only answers `output`";
-
 static RUNNER_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone)]
@@ -72,45 +67,9 @@ fn failure(needle: &'static str, stderr: &'static str) -> Rule {
     }
 }
 
-#[cfg(windows)]
-fn exit_status(code: i32) -> ExitStatus {
-    std::os::windows::process::ExitStatusExt::from_raw(code as u32)
-}
-
-#[cfg(unix)]
-fn exit_status(code: i32) -> ExitStatus {
-    std::os::unix::process::ExitStatusExt::from_raw(code << 8)
-}
-
-/// Logs each argv and replays the first rule whose needle it contains.
-struct GhScript {
-    rules: Vec<Rule>,
-    calls: Mutex<Vec<String>>,
-}
-
-impl ProcessRunner for GhScript {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        let line = spec.args.join(" ");
-        let rule = self.rules.iter().find(|rule| line.contains(rule.needle));
-        self.calls.lock().unwrap().push(line);
-        let (code, stdout, stderr) = rule.map_or((NO_RULE_CODE, "", NO_RULE_STDERR), |rule| {
-            (rule.code, rule.stdout.as_str(), rule.stderr)
-        });
-        Ok(Output {
-            status: exit_status(code),
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        })
-    }
-
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::other(NO_SPAWN))
-    }
-}
-
 /// An in-memory `gh`, installed for the lifetime of the value.
 struct FakeGh {
-    script: Arc<GhScript>,
+    script: ScriptedRunner,
     _runner: GhRunnerGuard,
     _lock: MutexGuard<'static, ()>,
 }
@@ -120,19 +79,19 @@ impl FakeGh {
         let lock = RUNNER_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let script = Arc::new(GhScript {
-            rules: rules.to_vec(),
-            calls: Mutex::default(),
-        });
+        let script = ScriptedRunner::new().strict();
+        for rule in rules {
+            script.add(rule.needle, rule.code, &rule.stdout, rule.stderr);
+        }
         FakeGh {
-            _runner: install_runner(script.clone()),
+            _runner: install_runner(script.runner()),
             script,
             _lock: lock,
         }
     }
 
     fn calls(&self) -> Vec<String> {
-        self.script.calls.lock().unwrap().clone()
+        self.script.calls()
     }
 
     fn called(&self, needle: &str) -> bool {

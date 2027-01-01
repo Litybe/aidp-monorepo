@@ -59,6 +59,10 @@ rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "function
 # "invalid peer certificate: UnknownIssuer".
 ureq = { version = "2", features = ["json", "native-certs"] }
 url = "2"
+base64 = "0.22"
+tiny_http = "0.12"
+ts-rs = "12"
+uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 # Static embeddings, loaded from a local folder only: no hub download, no tokio.
@@ -78,7 +82,8 @@ aidp-testkit = { path = "crates/aidp-testkit" }
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
-all = "warn"
+all = { level = "warn", priority = -1 }
+disallowed_methods = "allow"
 
 [profile.dev]
 # Full debuginfo made every test binary carry a ~150 MB PDB (target/debug hit 60 GB).

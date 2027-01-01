@@ -16,8 +16,9 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::tool_client::ToolError;
 
 use crate::models::constants::fake_git as constants;
+use aidp_util::programs::GIT_PROGRAM;
 use commands::Reply;
-use constants::{GIT_PROGRAM, WORKTREE_LINE};
+use constants::WORKTREE_LINE;
 use state::{Files, State};
 
 #[cfg(windows)]

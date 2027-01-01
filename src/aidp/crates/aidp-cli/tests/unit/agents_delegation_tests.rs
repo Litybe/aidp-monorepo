@@ -254,3 +254,8 @@ fn a_refused_spec_never_starts_an_agent() {
     assert!(error.contains("no"), "{error}");
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+#[test]
+fn persona_body_drops_front_matter_behind_a_byte_order_mark() {
+    assert_eq!(persona_body("\u{feff}---\na: 1\n---\ntext\n"), "text\n");
+}

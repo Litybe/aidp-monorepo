@@ -1,6 +1,5 @@
 //! The words of the in-memory `git`.
 
-pub const GIT_PROGRAM: &str = "git";
 pub const GIT_MARKER: &str = ".git";
 pub const GITDIR_PREFIX: &str = "gitdir: ";
 pub const UNC_PREFIX: &str = "\\\\?\\";

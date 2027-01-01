@@ -22,8 +22,8 @@ use crate::models::routing_decision_record::RoutingDecisionRecord;
 use crate::models::routing_outcome_record::RoutingOutcomeRecord;
 use crate::sessions::{RateLimitInfo, RateLimitWindow};
 use crate::store::{append_jsonl, read_json, write_json, write_text};
-use crate::sync::lock;
 use crate::time::now_iso;
+use aidp_util::sync::lock;
 
 const AT_KEY: &str = "at";
 

@@ -366,7 +366,7 @@ pub fn rearm(
             parent: parent_key.to_string(),
             message: format!(
                 "{parent_key} was re-armed at {}: once per {BUG_REARM_WINDOW_HOURS} h",
-                last.at.to_rfc3339()
+                aidp_util::time::iso_millis(last.at)
             ),
             ..RearmOutcome::default()
         });

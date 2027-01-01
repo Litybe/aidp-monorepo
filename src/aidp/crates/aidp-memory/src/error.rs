@@ -1,4 +1,5 @@
 use aidp_core::models::enums::{ErrorKind, HasErrorKind};
+use aidp_util::unknown_variant::UnknownVariant;
 use thiserror::Error;
 
 /// Typed failures of the memory crate, recovered by the CLI through `downcast_ref`.
@@ -10,6 +11,8 @@ pub enum MemoryError {
     Conflict(String),
     #[error("{0}")]
     Invalid(String),
+    #[error(transparent)]
+    UnknownVariant(#[from] UnknownVariant),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("memory database: {0}")]
@@ -28,7 +31,7 @@ impl HasErrorKind for MemoryError {
         match self {
             MemoryError::NotFound(_) => ErrorKind::NotFound,
             MemoryError::Conflict(_) => ErrorKind::Conflict,
-            MemoryError::Invalid(_) => ErrorKind::Config,
+            MemoryError::Invalid(_) | MemoryError::UnknownVariant(_) => ErrorKind::Config,
             MemoryError::Io(_)
             | MemoryError::Database(_)
             | MemoryError::Json(_)

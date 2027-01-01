@@ -12,6 +12,8 @@ use aidp_api_types::{
     SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
     SessionSearchResponse, SessionSearchRole,
 };
+use aidp_util::paths::{path_key, path_under};
+use aidp_util::text::comma_list;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -49,9 +51,8 @@ impl SearchParams {
 fn split_csv(values: &[String]) -> Vec<String> {
     values
         .iter()
-        .flat_map(|v| v.split(','))
-        .map(|s| s.trim().to_lowercase())
-        .filter(|s| !s.is_empty())
+        .flat_map(|v| comma_list(v))
+        .map(str::to_lowercase)
         .collect()
 }
 
@@ -60,8 +61,8 @@ pub fn parse_roles(raw: Option<&str>) -> Vec<SessionSearchRole> {
     let Some(raw) = raw else {
         return Vec::new();
     };
-    raw.split(',')
-        .filter_map(|part| match part.trim().to_lowercase().as_str() {
+    comma_list(raw)
+        .filter_map(|part| match part.to_lowercase().as_str() {
             "user" | "vous" => Some(SessionSearchRole::User),
             "assistant" | "agent" => Some(SessionSearchRole::Assistant),
             "tool" | "outil" => Some(SessionSearchRole::Tool),
@@ -72,18 +73,14 @@ pub fn parse_roles(raw: Option<&str>) -> Vec<SessionSearchRole> {
 
 /// Resolves `(project_id, project_name)` for a session `cwd` against registered projects.
 pub fn resolve_project(cwd: &str, projects: &[Project]) -> (Option<String>, Option<String>) {
-    let norm_cwd = cwd.replace('\\', "/").to_lowercase();
+    let cwd = path_key(cwd);
     let mut best: Option<(&Project, usize)> = None;
     for project in projects {
-        let root = project.path.replace('\\', "/").to_lowercase();
-        let root = root.trim_end_matches('/');
+        let root = path_key(&project.path);
         if root.is_empty() {
             continue;
         }
-        let matches = norm_cwd == root
-            || norm_cwd
-                .strip_prefix(root)
-                .is_some_and(|rest| rest.starts_with('/'));
+        let matches = path_under(&cwd, &root).is_some();
         if matches && best.is_none_or(|(_, len)| root.len() > len) {
             best = Some((project, root.len()));
         }

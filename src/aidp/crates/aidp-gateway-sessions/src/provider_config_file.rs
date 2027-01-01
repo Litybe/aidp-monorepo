@@ -1,9 +1,10 @@
 //! `~/.aidp/config.json` as one JSON document: read as is, rewritten whole with a `.bak` of the
 //! previous copy (secrets included, like the file), every key but the ones the caller replaces kept.
 
+use aidp_util::sync::lock;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use aidp_agents::ProvidersConfig;
 use serde_json::Value;
@@ -12,7 +13,6 @@ use crate::models::constants::provider_settings::{BACKUP_SUFFIX, MESSAGE_NO_HOME
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure, SettingsFailure};
 
 const EMPTY_DOCUMENT: &str = "{}";
-const TMP_SUFFIX: &str = ".tmp";
 #[cfg(unix)]
 const OWNER_ONLY_MODE: u32 = 0o600;
 #[cfg(unix)]
@@ -24,7 +24,7 @@ static UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Held from the read to the write of every rewrite of `config.json`, whichever page asks for it.
 pub fn lock_updates() -> MutexGuard<'static, ()> {
-    UPDATE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&UPDATE_LOCK)
 }
 
 /// The config file of the user, `None` when there is no home directory.
@@ -39,7 +39,7 @@ pub fn require_config_file() -> Result<PathBuf, Failure> {
 
 /// The text of `file`, `fallback` when it does not exist; `409` when it is not text.
 pub fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
-    match aidp_state::read_text_file(file) {
+    match aidp_util::text::read_text_file(file) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fallback.to_string()),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(SettingsFailure::Api(
@@ -116,14 +116,7 @@ pub fn write_document(file: &Path, document: &Value) -> Result<(), Failure> {
         let previous = std::fs::read(&target).map_err(io)?;
         write_private(&backup_path(&target), &previous, permissions.as_ref()).map_err(io)?;
     }
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(TMP_SUFFIX);
-    let tmp = PathBuf::from(tmp);
-    write_private(&tmp, text.as_bytes(), permissions.as_ref()).map_err(io)?;
-    std::fs::rename(&tmp, &target).map_err(|error| {
-        let _ = std::fs::remove_file(&tmp);
-        io(error)
-    })
+    aidp_util::fs::write_atomic_private(&target, text.as_bytes()).map_err(io)
 }
 
 #[cfg(test)]

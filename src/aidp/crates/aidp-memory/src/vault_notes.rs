@@ -174,7 +174,7 @@ fn note_files(notes_dir: &Path) -> Listing {
     listing.notes = files
         .into_iter()
         .map(|file| {
-            let content = aidp_core::text::read_text_lenient(&file);
+            let content = aidp_util::text::read_text_file(&file);
             (file, content)
         })
         .collect();

@@ -39,7 +39,7 @@ pub fn read_reply(
     if !reply_path.is_file() {
         return Err(NativeReplyError::Missing(reply_path));
     }
-    let text = aidp_core::text::read_text_lenient(&reply_path)
+    let text = aidp_util::text::read_text_file(&reply_path)
         .map_err(|e| NativeReplyError::Unreadable(e.to_string()))?;
     let value = extract_json(&text)?;
     validate_schema(&value)?;

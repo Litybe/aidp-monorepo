@@ -65,6 +65,15 @@ fn a_rewrite_keeps_the_other_keys_and_one_backup_of_the_previous_copy() {
     assert_eq!(backup, second);
 }
 
+#[test]
+fn a_leftover_named_like_the_old_temporary_file_does_not_block_a_rewrite() {
+    let workspace = TempWorkspace::new("provider-config-leftover");
+    let file = workspace.child(CONFIG_NAME);
+    std::fs::create_dir_all(workspace.child("config.json.tmp")).unwrap();
+    write_document(&file, &json!({ "a": 1 })).unwrap();
+    assert_eq!(load_document(&file).unwrap(), json!({ "a": 1 }));
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -84,7 +93,13 @@ mod unix {
         write_document(&file, &json!({ "a": 2 })).unwrap();
         assert_eq!(mode(&file), 0o640);
         assert_eq!(mode(&backup_path(&file)), 0o640);
-        assert!(!workspace.child("config.json.tmp").exists());
+        assert!(std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")));
     }
 
     #[test]

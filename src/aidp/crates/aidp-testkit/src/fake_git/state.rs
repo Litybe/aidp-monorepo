@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use crate::models::constants::fake_git::*;
+use aidp_util::paths::to_forward_slashes;
 
 pub type Files = BTreeMap<String, Vec<u8>>;
 
@@ -57,11 +58,9 @@ pub struct Context {
 pub fn key(path: &Path) -> PathBuf {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let text = resolved.to_string_lossy();
-    PathBuf::from(
-        text.strip_prefix(UNC_PREFIX)
-            .unwrap_or(&text)
-            .replace('\\', "/"),
-    )
+    PathBuf::from(to_forward_slashes(
+        text.strip_prefix(UNC_PREFIX).unwrap_or(&text),
+    ))
 }
 
 pub fn scan(root: &Path) -> Files {
@@ -82,7 +81,7 @@ fn scan_into(root: &Path, directory: &Path, files: &mut Files) {
         if path.is_dir() {
             scan_into(root, &path, files);
         } else if let (Ok(relative), Ok(bytes)) = (path.strip_prefix(root), std::fs::read(&path)) {
-            files.insert(relative.to_string_lossy().replace('\\', "/"), bytes);
+            files.insert(to_forward_slashes(&relative.to_string_lossy()), bytes);
         }
     }
 }

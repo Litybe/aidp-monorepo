@@ -297,16 +297,6 @@ impl SessionManager {
     }
 }
 
-/// The checkout of a project, as a workspace.
-pub(super) fn project_workspace(path: &str) -> Workspace {
-    Workspace {
-        kind: WorkspaceKind::Project,
-        path: PathBuf::from(path),
-        branch: None,
-        name: None,
-    }
-}
-
 /// The test checkout a flow pipeline step works in: a step of a `workspace: project` flow (origin
 /// `flow`, no ticket worktree, no explicit workspace) of a project that has one.
 pub(super) fn flow_test_checkout(

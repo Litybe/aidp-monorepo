@@ -12,6 +12,7 @@ use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_issue::{GithubIssue, IssueDependency};
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::models::milestone::Milestone;
+use aidp_util::url::encode_segment;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
@@ -94,20 +95,6 @@ impl GhIssuePort {
             Err(e) => Err(e.into()),
         }
     }
-}
-
-/// Percent-encodes `text` for one URL path segment.
-pub fn encode_segment(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char)
-            }
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
 }
 
 fn timestamp(value: &Value, key: &str) -> Option<DateTime<Utc>> {
@@ -355,4 +342,4 @@ impl GithubPort for GhIssuePort {
 
 #[cfg(test)]
 #[path = "tests/units/github_issues_tests.rs"]
-pub(crate) mod tests;
+mod tests;

@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-pub mod gh_mock;
-
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

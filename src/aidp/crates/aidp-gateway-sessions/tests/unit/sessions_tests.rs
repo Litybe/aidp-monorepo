@@ -1264,7 +1264,7 @@ fn an_explicit_workspace_on_a_project_test_checkout_is_accepted() {
         .expect("test checkout is accepted");
     assert_eq!(
         resolved.workspace.path,
-        aidp_state::plain_path(&checkout.canonicalize().expect("canonical checkout"))
+        aidp_util::paths::plain_path(&checkout.canonicalize().expect("canonical checkout"))
     );
 }
 
@@ -1276,7 +1276,7 @@ fn an_explicit_workspace_on_an_unrelated_path_is_accepted() {
         .expect("any existing directory is accepted");
     assert_eq!(
         resolved.workspace.path,
-        aidp_state::plain_path(&unrelated.canonicalize().expect("canonical dir"))
+        aidp_util::paths::plain_path(&unrelated.canonicalize().expect("canonical dir"))
     );
 }
 

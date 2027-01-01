@@ -24,20 +24,12 @@ use aidp_core::models::enums::{AgentRole, ToolEnforcement};
 use aidp_core::pipeline::Pipeline;
 use aidp_core::run::RunState;
 use aidp_core::skills;
-use sha2::{Digest, Sha256};
+use aidp_util::hash::sha256_hex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The first attempt of an agent job; the board numbers it and gives it an id.
 const FIRST_ATTEMPT: u32 = 1;
-
-/// Lowercase hexadecimal SHA-256 of `text`.
-pub fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
 
 /// The prompt block for `text`, with its fingerprint and length.
 pub fn prompt_of(text: &str) -> AgentJobPrompt {

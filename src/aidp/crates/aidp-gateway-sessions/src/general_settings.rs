@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use aidp_agents::PermissionMode;
+use aidp_util::text::comma_list;
 use serde_json::{json, Map, Value};
 use tiny_http::Method;
 
@@ -150,11 +151,7 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
 fn from_env(kind: Kind, raw: &str) -> Option<Value> {
     match kind {
         Kind::Path | Kind::Mode => Some(json!(raw)),
-        Kind::OriginList => Some(json!(raw
-            .split(',')
-            .map(str::trim)
-            .filter(|o| !o.is_empty())
-            .collect::<Vec<_>>())),
+        Kind::OriginList => Some(json!(comma_list(raw).collect::<Vec<_>>())),
         Kind::Int(_) => raw.trim().parse::<u64>().ok().map(Value::from),
         Kind::Float(_) => raw.trim().parse::<f64>().ok().map(Value::from),
         Kind::Bool => raw.trim().parse::<bool>().ok().map(Value::from),

@@ -27,8 +27,8 @@ thiserror.workspace = true
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
-ts-rs = { version = "12", optional = true }
-uuid = { version = "1", features = ["v4"] }
+ts-rs = { workspace = true, optional = true }
+uuid.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]

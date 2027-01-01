@@ -13,6 +13,7 @@ use crate::models::inbox_frontmatter::InboxFrontmatter;
 use crate::note_paths::{ensure_note_target, knowledge_rel_path, note_rel_path, vault_relative};
 use crate::note_text::{body_of, remove_fields, set_field, without_evidence};
 use crate::note_vault::NoteVault;
+use aidp_util::paths::{file_stem_string, to_forward_slashes};
 use std::path::{Path, PathBuf};
 
 const QUOTE: char = '"';
@@ -57,7 +58,7 @@ impl KnowledgeInbox {
 
     fn entry_of(&self, path: &Path) -> Result<InboxEntry> {
         let content = std::fs::read_to_string(path)?;
-        let stem = stem_of(path);
+        let stem = file_stem_string(path);
         let front = front_of(&content);
         Ok(InboxEntry {
             path: vault_relative(&self.vault.root, path),
@@ -106,7 +107,7 @@ impl KnowledgeInbox {
             .map(ProposalScope::parse)
             .transpose()?
             .unwrap_or(ProposalScope::Project);
-        let destination = note_rel_path(scope, &self.vault.repo, domain, &stem_of(file));
+        let destination = note_rel_path(scope, &self.vault.repo, domain, &file_stem_string(file));
         if self.vault.exists(&destination) {
             return Err(MemoryError::Conflict(format!(
                 "a note already exists at {destination}"
@@ -156,7 +157,7 @@ impl KnowledgeInbox {
                 MemoryError::Invalid("an inbox update needs a target".to_string())
             })?))?;
         ensure_note_target(&target, &self.vault.repo)?;
-        let title = parse_knowledge(content, &stem_of(file)).title;
+        let title = parse_knowledge(content, &file_stem_string(file)).title;
         let source = front.source.clone().unwrap_or_default();
         let entry = format!("{} {source} (approved)", self.vault.today);
         let body = without_evidence(&body_of(content));
@@ -183,7 +184,7 @@ impl KnowledgeInbox {
     }
 
     fn resolve(&self, name: &str) -> Result<PathBuf> {
-        let unified = name.replace('\\', &FOLDER_SEPARATOR.to_string());
+        let unified = to_forward_slashes(name);
         let file_name = unified.rsplit(FOLDER_SEPARATOR).next().unwrap_or_default();
         if file_name.is_empty() || file_name == ".." {
             return Err(MemoryError::Invalid(format!("invalid inbox note `{name}`")));
@@ -208,12 +209,6 @@ fn is_note(path: &Path) -> bool {
         && path
             .extension()
             .is_some_and(|extension| extension == NOTE_EXTENSION)
-}
-
-fn stem_of(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_default()
 }
 
 fn front_of(content: &str) -> InboxFrontmatter {

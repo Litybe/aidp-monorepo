@@ -12,8 +12,9 @@ workspace = true
 ts = ["dep:ts-rs"]
 
 [dependencies]
-ts-rs = { version = "12", optional = true }
+ts-rs = { workspace = true, optional = true }
 aidp-fsm = { path = "../aidp-fsm" }
+aidp-util = { path = "../aidp-util" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true

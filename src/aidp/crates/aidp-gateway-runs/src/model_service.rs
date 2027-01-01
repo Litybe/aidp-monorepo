@@ -9,7 +9,6 @@ use crate::models::constants::model_service::{
     RELOAD_POLL_MILLIS,
 };
 use crate::models::model_settings_file::ModelSettingsFile;
-use crate::sync::lock;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, MODEL_SETTINGS_FILE};
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_chunks::ModelChunks;
@@ -17,6 +16,7 @@ use aidp_memory::models::model_status_body::ModelStatusBody;
 use aidp_memory::{
     model_dir, model_weights_bytes, resolve_model, Embedder, MemoryError, Model2VecEmbedder,
 };
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -146,7 +146,7 @@ impl ModelService {
             inner.state = ModelState::Running;
             inner.dim = Some(embedder.dim());
             inner.model = Some(configured_model());
-            inner.loaded_at = Some(chrono::Utc::now().to_rfc3339());
+            inner.loaded_at = Some(aidp_util::time::iso_millis(chrono::Utc::now()));
             inner.embedder = Some(embedder);
         }
         service
@@ -319,7 +319,7 @@ impl ModelService {
                     inner.dim = Some(embedder.dim());
                     inner.embedder = Some(embedder);
                     inner.state = ModelState::Running;
-                    inner.loaded_at = Some(chrono::Utc::now().to_rfc3339());
+                    inner.loaded_at = Some(aidp_util::time::iso_millis(chrono::Utc::now()));
                     inner.last_used = Instant::now();
                     loaded = true;
                 }
@@ -369,7 +369,7 @@ impl ModelService {
             autostart,
             idle_unload_minutes,
         })?;
-        std::fs::write(dir.join(MODEL_SETTINGS_FILE), text)?;
+        aidp_util::fs::write_atomic(&dir.join(MODEL_SETTINGS_FILE), text.as_bytes())?;
         self.publish();
         Ok(())
     }

@@ -10,13 +10,12 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
-ts-rs = { version = "12", optional = true }
+ts-rs = { workspace = true, optional = true }
 aidp-api-types = { path = "../aidp-api-types" }
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 
 [lints]
 workspace = true

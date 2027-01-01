@@ -15,6 +15,7 @@ use crate::models::memory_settings::MemorySettings;
 use crate::models::network_settings::NetworkSettings;
 use crate::models::programs_settings::ProgramsSettings;
 use crate::models::system_settings::SystemSettings;
+use aidp_util::sync::{read, write};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
@@ -23,9 +24,7 @@ static CURRENT: LazyLock<RwLock<Arc<SystemSettings>>> =
 
 /// The settings in force.
 pub fn current() -> Arc<SystemSettings> {
-    let guard = CURRENT
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = read(&CURRENT);
     Arc::clone(&guard)
 }
 
@@ -35,9 +34,7 @@ pub fn install(settings: SystemSettings) {
     if unchanged {
         return;
     }
-    let mut guard = CURRENT
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = write(&CURRENT);
     if **guard != settings {
         *guard = Arc::new(settings);
     }

@@ -1,30 +1,24 @@
 //! Which external sessions the session lists hide: those living in the vault or in the app-data folders.
 
 use crate::models::constants::hermes_home::LOCAL_APP_DATA_ENV;
+use aidp_util::paths::path_key;
 use std::path::{Path, PathBuf};
 
 const APPDATA_ENV: &str = "APPDATA";
 
-fn path_components(path: &str) -> Vec<String> {
-    let plain = aidp_state::plain_path_str(path);
-    plain
-        .split(['/', '\\'])
+fn key_components(path: &str) -> Vec<String> {
+    path_key(path)
+        .split('/')
         .filter(|part| !part.is_empty())
-        .map(|part| {
-            if cfg!(windows) {
-                part.to_lowercase()
-            } else {
-                part.to_string()
-            }
-        })
+        .map(str::to_owned)
         .collect()
 }
 
-/// True when `cwd` is one of `roots` or inside it, compared by path components.
+/// True when `cwd` is one of `roots` or inside it, at a component boundary.
 pub fn is_under_any(cwd: &str, roots: &[&Path]) -> bool {
-    let cwd = path_components(cwd);
+    let cwd = key_components(cwd);
     roots.iter().any(|root| {
-        let root = path_components(&root.to_string_lossy());
+        let root = key_components(&root.to_string_lossy());
         !root.is_empty() && cwd.starts_with(&root)
     })
 }

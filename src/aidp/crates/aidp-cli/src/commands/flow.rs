@@ -18,6 +18,7 @@ use aidp_integrations::models::flow_pr_report::FlowPrReport;
 use aidp_integrations::{branch_publish, gh};
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_util::text::split_frontmatter;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -669,19 +670,8 @@ fn read_pr_body(body_file: &Path) -> anyhow::Result<String> {
 
 /// The body as GitHub shows it: no leading YAML front matter, wikilinks turned into plain text.
 pub(crate) fn github_body(markdown: &str) -> String {
-    let mut lines = markdown.split_inclusive('\n');
-    let body = match lines.next() {
-        Some(first) if first.trim_end() == FRONT_MATTER_FENCE => {
-            let mut rest = lines.clone();
-            if rest.any(|line| line.trim_end() == FRONT_MATTER_FENCE) {
-                rest.collect()
-            } else {
-                markdown.to_string()
-            }
-        }
-        _ => markdown.to_string(),
-    };
-    unlink_wikilinks(&body)
+    let body = split_frontmatter(markdown).map_or(markdown, |(_, body)| body);
+    unlink_wikilinks(body)
 }
 
 /// `[[target|label]]` becomes `label`; `[[target]]` becomes the last segment of `target`, extension dropped.

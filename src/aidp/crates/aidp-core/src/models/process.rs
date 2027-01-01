@@ -2,9 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::models::constants::process::DEFAULT_PROCESS_TIMEOUT;
 
 /// A process to run, as plain data; the runner decides how to execute it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ProcessSpec {
     pub program: String,
     pub args: Vec<String>,
@@ -22,6 +25,28 @@ pub struct ProcessSpec {
     pub pinned_program: bool,
     /// Spawned to outlive this process: no stdio, and no console unless `owned_process_group` hides one.
     pub detached: bool,
+    /// Longest `output` waits before it stops the tree; `None` waits for ever. `spawn` ignores it.
+    pub timeout: Option<Duration>,
+}
+
+impl Default for ProcessSpec {
+    fn default() -> Self {
+        Self {
+            program: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            envs: BTreeMap::new(),
+            env_remove: Vec::new(),
+            piped_stdin: false,
+            piped_stdout: false,
+            piped_stderr: false,
+            owned_process_group: false,
+            exact_program: false,
+            pinned_program: false,
+            detached: false,
+            timeout: Some(DEFAULT_PROCESS_TIMEOUT),
+        }
+    }
 }
 
 impl ProcessSpec {

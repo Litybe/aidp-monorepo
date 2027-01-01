@@ -32,8 +32,8 @@ use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
 use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
-use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
+use crate::workspace_resolver::project_workspace;
 use crate::worktrees;
 use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
@@ -48,6 +48,7 @@ use aidp_core::process_runner::ProcessRunner;
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
 use aidp_fsm::Machine;
 use aidp_util::env::{AUTO_APPROVE_GATES_ENV, SKILL_ROOT_ENV};
+use aidp_util::sync::lock;
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -227,7 +228,7 @@ use session_queue::import_queue_file;
 #[path = "session_workspace.rs"]
 mod session_workspace;
 pub(crate) use session_workspace::workspace_key_of;
-use session_workspace::{project_workspace, ResolvedWorkspace};
+use session_workspace::ResolvedWorkspace;
 
 #[path = "session_lifecycle.rs"]
 mod session_lifecycle;

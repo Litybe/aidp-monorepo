@@ -1,6 +1,8 @@
 //! Pure ticket workflow engine: flow model, validation, condition
 //! evaluator and the `advance` state machine. No I/O of any kind.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod approval;
 pub mod error;
 pub mod expr;
@@ -24,3 +26,7 @@ pub use model::{
 };
 pub use models::constants::failure::FAILURE_REASON_OUTPUT;
 pub use validate::{validate, Catalog, Issue, IssueCode, Report};
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

@@ -1,5 +1,7 @@
 //! The Claude Code provider: argv, stdin lines, control and stream normalizer behind `aidp-agents`.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod claude_cost;
 pub mod claude_credentials;
 pub mod claude_history;
@@ -16,3 +18,7 @@ mod claude_voice;
 mod mcp_provider;
 pub mod models;
 pub mod workflow_launch;
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

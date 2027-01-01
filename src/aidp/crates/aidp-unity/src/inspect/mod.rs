@@ -63,6 +63,7 @@ pub use sprites::{
 };
 
 use crate::UnityError;
+use aidp_util::paths::to_forward_slashes;
 use index_cache::{Entry, Listing, Parsed};
 use regex::Regex;
 use serde_yaml::Value;
@@ -261,12 +262,13 @@ impl ProjectIndex {
             let Some(meta) = meta else {
                 continue;
             };
-            let rel = source
-                .path
-                .strip_prefix(project_root)
-                .unwrap_or(&source.path)
-                .to_string_lossy()
-                .replace('\\', "/");
+            let rel = to_forward_slashes(
+                &source
+                    .path
+                    .strip_prefix(project_root)
+                    .unwrap_or(&source.path)
+                    .to_string_lossy(),
+            );
             let ext = extension(&rel);
             if !source.is_dir
                 && source.stamp.0 <= MAX_TEXT_BYTES
@@ -346,7 +348,7 @@ impl ProjectIndex {
     }
 
     pub fn find_path(&self, path: &str) -> Option<usize> {
-        let wanted = path.replace('\\', "/");
+        let wanted = to_forward_slashes(path);
         self.assets.iter().position(|a| a.path == wanted)
     }
 

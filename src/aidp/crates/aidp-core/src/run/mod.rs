@@ -92,17 +92,11 @@ impl RunState {
 /// Fallback segment for a stage name that cannot be sanitized. Never
 /// `_`-prefixed: that prefix is reserved for generated index notes.
 const INVALID_STAGE_SEGMENT: &str = "invalid-stage";
+const MAX_STAGE_NAME_LENGTH: usize = 64;
 
-/// The stage-name rule `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, char-based.
-/// Every declared stage name, `<composite>__<stage>` included, satisfies it.
+/// The stage-name rule, which every declared stage name, `<composite>__<stage>` included, satisfies.
 fn is_safe_stage_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    first.is_ascii_alphanumeric()
-        && name.len() <= 64
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    aidp_util::identifier::is_safe_identifier(name, MAX_STAGE_NAME_LENGTH)
 }
 
 /// One safe path segment for `stage_name`, disambiguated when the name is invalid.

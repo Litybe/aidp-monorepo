@@ -1,9 +1,11 @@
 //! The session layer of the gateway daemon: headless agent sessions, their queue and database,
 //! projects, git worktrees, run states and costs.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 use aidp_gateway_base::{
     bus, hermes_home, ids, json_store, observability, paths, purge_paths, retention, shutdown,
-    store, sync, threads, time,
+    store, threads, time,
 };
 
 pub mod models;

@@ -8,7 +8,6 @@ use crate::process_runner::ProcessRunner;
 use crate::usage_reader::UsageReader;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
 
 /// The clock, id, git, pricing and usage ports the `*_with` run functions read.
@@ -21,45 +20,30 @@ pub struct RunPorts<'a> {
     pub runner: &'a dyn ProcessRunner,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum StageStatus {
-    #[default]
-    Pending,
-    InProgress,
-    Success,
-    Cancel,
-    /// Not run because its `when:` was false; terminal, non-failing.
-    Skipped,
-}
-
-impl fmt::Display for StageStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Pending => write!(f, "pending"),
-            Self::InProgress => write!(f, "in_progress"),
-            Self::Success => write!(f, "success"),
-            Self::Cancel => write!(f, "cancel"),
-            Self::Skipped => write!(f, "skipped"),
-        }
+aidp_util::string_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+    pub enum StageStatus {
+        #[default]
+        Pending = "pending",
+        InProgress = "in_progress",
+        Success = "success",
+        Cancel = "cancel",
+        /// Not run because its `when:` was false; terminal, non-failing.
+        Skipped = "skipped",
     }
 }
 
 impl<'de> Deserialize<'de> for StageStatus {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
+        if let Some(status) = Self::from_label(&raw) {
+            return Ok(status);
+        }
         Ok(match raw.as_str() {
-            "pending" => Self::Pending,
-            "in_progress" | "running" => Self::InProgress,
-            "success" | "done" | "completed" => Self::Success,
-            "cancel" | "failed" | "blocked" => Self::Cancel,
-            "skipped" => Self::Skipped,
-            other => {
-                return Err(serde::de::Error::unknown_variant(
-                    other,
-                    &["pending", "in_progress", "success", "cancel", "skipped"],
-                ))
-            }
+            "running" => Self::InProgress,
+            "done" | "completed" => Self::Success,
+            "failed" | "blocked" => Self::Cancel,
+            other => return Err(serde::de::Error::unknown_variant(other, Self::LABELS)),
         })
     }
 }

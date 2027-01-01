@@ -3,6 +3,10 @@
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 
 /// `2026-12-22T10:00:00.000Z`: the format to store and to compare as text.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that writes an instant"
+)]
 pub fn iso_millis(instant: DateTime<Utc>) -> String {
     instant.to_rfc3339_opts(SecondsFormat::Millis, true)
 }

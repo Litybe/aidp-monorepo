@@ -3,8 +3,8 @@ use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
 use crate::models::mcp_server_invalid::McpServerInvalid;
 use crate::models::mcp_server_summary::McpServerSummary;
 use crate::models::mcp_server_upsert_request::McpServerUpsertRequest;
-use crate::sync::lock;
 use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
+use aidp_util::sync::lock;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -23,7 +23,10 @@ fn read_document(root: &Path) -> anyhow::Result<Map<String, Value>> {
 
 fn write_document(root: &Path, document: Map<String, Value>) -> anyhow::Result<()> {
     let text = serde_json::to_string_pretty(&Value::Object(document))?;
-    Ok(std::fs::write(root.join(MCP_FILE), text)?)
+    Ok(aidp_util::fs::write_atomic(
+        &root.join(MCP_FILE),
+        text.as_bytes(),
+    )?)
 }
 
 /// The `mcpServers` of `document`, added when absent or null; any other value is refused, never replaced.
@@ -87,10 +90,10 @@ fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
 }
 
 fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
-        })
+    aidp_util::identifier::is_path_segment(name)
+        && name
+            .chars()
+            .all(aidp_util::identifier::is_identifier_character)
 }
 
 fn merged_secrets(
@@ -280,7 +283,7 @@ pub fn sync_registry(
         Some(value)
     };
     for text in declared.iter().flat_map(expandable) {
-        crate::mcp_hub_config::expand(text, &lookup, &mut Vec::new());
+        let _ = aidp_util::env::expand(text, &lookup);
     }
     let environment = referenced.into_inner();
     let (servers, refused): (Vec<_>, Vec<_>) = declared.into_iter().partition(|server| {

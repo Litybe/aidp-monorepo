@@ -6,9 +6,9 @@ use crate::models::flow_split_state::FlowSplitState;
 use crate::models::flow_store_error::FlowStoreError;
 pub use crate::models::Runtime;
 pub use crate::models::{InboxItem, IndexEntry, JournalLine, WaitRecord};
-use crate::sync::lock;
 use aidp_flows::{FlowDef, FlowState, FlowStatus, StepStatus};
 use aidp_state::StateDb;
+use aidp_util::sync::lock;
 use rusqlite::{params, OptionalExtension, Row};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -397,7 +397,7 @@ impl FlowStore {
             number += 1;
             path = dir.join(format!("{number}.{REPORT_EXTENSION}"));
         }
-        std::fs::write(&path, text)?;
+        aidp_util::fs::write_atomic(&path, text.as_bytes())?;
         Ok(path)
     }
 

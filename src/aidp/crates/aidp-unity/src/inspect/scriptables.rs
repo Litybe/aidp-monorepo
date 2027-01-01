@@ -2,6 +2,7 @@ use super::kinds::ScriptableColumnKind;
 use super::prefab_patch::{patch_file, PrefabFieldPatch, PrefabPatchResult};
 use super::units::{guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of};
 use super::{ProjectIndex, UnityError};
+use aidp_util::paths::file_stem_string;
 use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;
@@ -140,12 +141,7 @@ fn load_asset(root: &Path, index: &ProjectIndex, at: usize) -> Option<Loaded> {
         .get("m_Name")
         .filter(|n| !n.is_empty())
         .cloned()
-        .unwrap_or_else(|| {
-            Path::new(&asset.path)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        });
+        .unwrap_or_else(|| file_stem_string(Path::new(&asset.path)));
     let broken = index
         .broken
         .iter()

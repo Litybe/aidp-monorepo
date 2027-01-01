@@ -316,6 +316,7 @@ fn robocopy_spec(
         .arg(src.to_string_lossy().to_string())
         .arg(dst.to_string_lossy().to_string())
         .args(ROBOCOPY_BASE_FLAGS);
+    spec.timeout = None;
     if !exclude_dirs.is_empty() {
         spec = spec
             .arg(ROBOCOPY_EXCLUDE_DIRS_FLAG)
@@ -658,7 +659,7 @@ pub fn seed(
         commit: head_commit(runner, project),
         unity_version: read_unity_version(project),
         source: Some(project.display().to_string()),
-        created_at: Some(chrono::Utc::now().to_rfc3339()),
+        created_at: Some(aidp_util::time::iso_millis(chrono::Utc::now())),
         files: clone.files.len() as u64,
         bytes: clone.files.iter().map(|(bytes, _)| bytes).sum(),
     };
@@ -728,7 +729,7 @@ pub fn hydrate(
     let marker_content = format!(
         "golden={}\nhydrated_at={}\nmax_refcount={max_refcount}\n",
         golden.display(),
-        chrono::Utc::now().to_rfc3339()
+        aidp_util::time::iso_millis(chrono::Utc::now())
     );
     fs::write(&marker, marker_content)?;
     Ok(CowHydrateReport {

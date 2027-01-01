@@ -30,7 +30,7 @@ use crate::models::constants::doctor::{
     DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR, DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
     EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT,
     INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PARAM_PATTERN,
-    PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, SLICE, START_PIPELINE_SUFFIX,
+    PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, START_PIPELINE_SUFFIX,
     TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
@@ -50,6 +50,7 @@ use aidp_flows::ActionOutcome;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::store::TicketStore;
 use aidp_util::names::PIPELINES_DIR;
+use aidp_util::sync::{lock, recover, try_lock};
 use converge::{Git, ReportText};
 use detect::DetectInput;
 use policy::Decision;
@@ -151,14 +152,7 @@ impl Doctor {
         std::thread::spawn(move || {
             let _loop = crate::threads::enter_loop(DOCTOR_LOOP);
             let mut wait = doctor.deps.first_delay;
-            let mut elapsed = Duration::ZERO;
-            while !shutdown.is_set() {
-                std::thread::sleep(SLICE);
-                elapsed += SLICE;
-                if elapsed < wait {
-                    continue;
-                }
-                elapsed = Duration::ZERO;
+            while !shutdown.is_set() && shutdown.sleep(wait) {
                 wait = aidp_core::settings::current().doctor_tuning.tick_interval();
                 crate::threads::guarded(DOCTOR_LOOP, || doctor.tick());
             }
@@ -168,7 +162,7 @@ impl Doctor {
     /// One pass: detect, follow the running investigation or start the next one.
     /// A pass already running makes this one return at once.
     pub fn tick(&self) {
-        let Ok(_pass) = self.pass.try_lock() else {
+        let Some(_pass) = try_lock(&self.pass) else {
             return;
         };
         let settings = self.settings();
@@ -297,8 +291,8 @@ impl Doctor {
         let now_ms = self.now_ms();
         let touched = Mutex::new(BTreeMap::new());
         let first_seen = |id: &str| {
-            let at = *crate::sync::lock(&self.seen).get(id).unwrap_or(&now_ms);
-            crate::sync::lock(&touched).insert(id.to_string(), at);
+            let at = *lock(&self.seen).get(id).unwrap_or(&now_ms);
+            lock(&touched).insert(id.to_string(), at);
             at
         };
         let run_text = |view: &NativeRunView| self.run_text(view);
@@ -312,7 +306,7 @@ impl Doctor {
             run_text: &run_text,
         });
         // Only the conditions seen in this pass are remembered.
-        *crate::sync::lock(&self.seen) = touched.into_inner().unwrap_or_default();
+        *lock(&self.seen) = recover(touched.into_inner());
         found
     }
 
@@ -321,7 +315,7 @@ impl Doctor {
     fn runs_for_detection(&self, flows: &[DoctorFlowSnapshot]) -> Vec<NativeRunView> {
         let listing = self.deps.runs.list_unsettled();
         let now_ms = self.now_ms();
-        let mut recent = crate::sync::lock(&self.recent_final);
+        let mut recent = lock(&self.recent_final);
         for view in listing.newly_settled {
             recent.insert(view.run_id.clone(), trimmed(view));
         }
@@ -387,7 +381,7 @@ impl Doctor {
                     let named = path.extension().is_some_and(|ext| ext == "json")
                         || path.file_name().is_some_and(|name| name == "reply.md");
                     if small && named {
-                        if let Ok(body) = aidp_core::text::read_text_lenient(&path) {
+                        if let Ok(body) = aidp_util::text::read_text_file(&path) {
                             text.push('\n');
                             text.push_str(&body);
                         }
@@ -1364,7 +1358,7 @@ fn report_text(view: &NativeRunView) -> String {
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with('_'));
             if small && readable {
-                if let Ok(body) = aidp_core::text::read_text_lenient(&path) {
+                if let Ok(body) = aidp_util::text::read_text_file(&path) {
                     text.push('\n');
                     text.push_str(&body);
                 }
@@ -1408,7 +1402,7 @@ fn find_file(run_dir: &Path, name: &str) -> Option<PathBuf> {
 pub fn read_diagnosis(run_dir: &Path) -> anyhow::Result<DoctorDiagnosis> {
     let file = find_file(run_dir, DIAGNOSIS_FILE)
         .ok_or_else(|| anyhow::anyhow!("{DIAGNOSIS_FILE} not found"))?;
-    Ok(serde_json::from_str(&aidp_core::text::read_text_lenient(
+    Ok(serde_json::from_str(&aidp_util::text::read_text_file(
         file,
     )?)?)
 }

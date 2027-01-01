@@ -9,6 +9,8 @@ use crate::models::dictation_session::DictationSession;
 use crate::models::enums::ApiStatus;
 use crate::models::gemini_auth_token::GeminiAuthToken;
 use crate::models::gemini_auth_token_request::GeminiAuthTokenRequest;
+use aidp_util::text::read_text_file;
+use aidp_util::text::strip_bom;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -21,7 +23,7 @@ fn vocabulary(user_terms: &str, projects: &[String]) -> Vec<String> {
         .lines()
         .chain(projects.iter().map(String::as_str))
         .chain(DEFAULT_TERMS.iter().copied())
-        .map(|term| term.trim_start_matches('\u{feff}').trim())
+        .map(|term| strip_bom(term).trim())
         .filter(|term| !term.is_empty() && seen.insert(term.to_lowercase()))
         .take(MAX_TERMS)
         .map(str::to_string)
@@ -34,12 +36,12 @@ pub fn open_session(
     projects: &[String],
     mint: &dyn Fn(&str) -> Result<String, Failure>,
 ) -> Result<DictationSession, Failure> {
-    let stored = std::fs::read_to_string(directory.join(KEY_FILE)).unwrap_or_default();
-    let key = stored.trim_start_matches('\u{feff}').trim();
+    let stored = read_text_file(directory.join(KEY_FILE)).unwrap_or_default();
+    let key = stored.trim();
     if key.is_empty() {
         return Err((ApiStatus::NotFound, NOT_CONFIGURED.to_string()));
     }
-    let user_terms = std::fs::read_to_string(directory.join(VOCABULARY_FILE)).unwrap_or_default();
+    let user_terms = read_text_file(directory.join(VOCABULARY_FILE)).unwrap_or_default();
     Ok(DictationSession {
         token: mint(key)?,
         vocabulary: vocabulary(&user_terms, projects),

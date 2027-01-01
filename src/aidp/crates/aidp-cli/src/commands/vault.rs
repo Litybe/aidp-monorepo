@@ -119,21 +119,12 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
 }
 
 fn read_child_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut paths: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .map(|n| !n.starts_with('.'))
-                .unwrap_or(false)
-        })
-        .collect();
-    paths.sort();
+    let mut paths = aidp_util::paths::child_dirs(dir);
+    paths.retain(|p| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| !n.starts_with('.'))
+    });
     paths
 }
 

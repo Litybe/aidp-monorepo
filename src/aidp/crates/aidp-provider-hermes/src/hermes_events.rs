@@ -4,6 +4,7 @@
 use aidp_agents::{AgentEvent, TokenUsage};
 use aidp_provider_stdio::models::constants::child_process::INTERRUPTED_RESULT;
 use aidp_provider_stdio::TurnTranslator;
+use aidp_util::text::strip_bom;
 use serde_json::Value;
 
 use crate::models::constants::hermes_launch::{EXIT_ARGUMENTS, EXIT_RESUME_REFUSED};
@@ -13,8 +14,8 @@ use crate::models::constants::hermes_messages::{
     RESUME_REFUSED_MESSAGE,
 };
 use crate::models::constants::hermes_stream::{
-    BYTE_ORDER_MARK, ERROR_SUBTYPE, INIT_SUBTYPE, INTERRUPTED_SUBTYPE, MESSAGE_SEPARATOR,
-    SUCCESS_SUBTYPE, TOOL_ID_PREFIX,
+    ERROR_SUBTYPE, INIT_SUBTYPE, INTERRUPTED_SUBTYPE, MESSAGE_SEPARATOR, SUCCESS_SUBTYPE,
+    TOOL_ID_PREFIX,
 };
 use crate::models::enums::HermesEvent;
 use crate::models::{HermesResult, HermesTokens, HermesTranslator};
@@ -193,7 +194,7 @@ impl TurnTranslator for HermesTranslator {
     /// The events of one stdout line: a line that is not JSON becomes a log line, a message
     /// that is not a known event is kept as it is. Text deltas wait for the next event.
     fn translate(&mut self, line: &str) -> Vec<AgentEvent> {
-        let line = line.trim_start_matches(BYTE_ORDER_MARK);
+        let line = strip_bom(line);
         let parsed = serde_json::from_str::<Value>(line).ok();
         let event = parsed
             .as_ref()

@@ -16,6 +16,7 @@ use crate::state_access::{self, meta_get, meta_set};
 use crate::{safe_name, ticket_rows};
 use aidp_state::StateDb;
 use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
+use aidp_util::sync::lock;
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -538,10 +539,7 @@ fn load_configs(dir: &Path) -> (Config, Routing) {
         stamp_of(&dir.join(CONFIG_FILE)),
         stamp_of(&dir.join(ROUTING_FILE)),
     );
-    let mut cache = CONFIG_CACHE
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = lock(CONFIG_CACHE.get_or_init(Mutex::default));
     if let Some((known, config, routing)) = cache.get(dir) {
         if *known == stamps {
             return (config.clone(), routing.clone());
@@ -549,11 +547,7 @@ fn load_configs(dir: &Path) -> (Config, Routing) {
     }
     #[cfg(test)]
     {
-        *CONFIG_PARSES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(dir.to_path_buf())
-            .or_default() += 1;
+        *lock(&CONFIG_PARSES).entry(dir.to_path_buf()).or_default() += 1;
     }
     let config = config::load_dir(dir);
     let routing = config::load_routing_dir(dir);

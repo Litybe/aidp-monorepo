@@ -17,4 +17,3 @@ pub const WORKTREE: &str = "worktree";
 pub const LIST: &str = "list";
 pub const PORCELAIN_FLAG: &str = "--porcelain";
 pub const WORKTREE_LINE_PREFIX: &str = "worktree ";
-pub const RECORDING_GIT_POISONED: &str = "RecordingGit mutex must not be poisoned";

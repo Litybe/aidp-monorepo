@@ -15,10 +15,11 @@ use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
 use crate::projects::{Project, Projects};
 use crate::store::{document_error_of, read_json_checked, write_text, UnreadableDocument};
-use crate::sync::lock;
 use crate::ticket_text_feed;
 use aidp_core::knowledge::is_ticket_key;
-use aidp_memory::embedding_index::{embed_projects, vector_counts};
+use aidp_memory::embedding_index::{
+    chunk_projects, coverage_generation, embed_projects, vector_counts,
+};
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
 };
@@ -30,16 +31,18 @@ use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
 use aidp_memory::models::ticket_text::TicketText;
 use aidp_memory::ticket_text::index_ticket_texts;
-use aidp_memory::vector_cache::{matrix_for, vector_generation};
+use aidp_memory::vector_cache::matrix_for;
 use aidp_memory::{
     build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
     Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
     Retriever, SharedEmbedder, Source,
 };
+use aidp_util::hash::sha256_hex;
 use aidp_util::names::GIT_DIR;
+use aidp_util::paths::{path_key, same_path, to_forward_slashes};
+use aidp_util::sync::lock;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -244,16 +247,7 @@ impl MemoryHub {
     fn chunk_coverage(&self) -> ModelChunks {
         let generation = self
             .store()
-            .and_then(|store| {
-                store.read(|connection| {
-                    let newest: i64 = connection.query_row(
-                        "SELECT COALESCE(MAX(rowid), 0) FROM chunks",
-                        [],
-                        |row| row.get(0),
-                    )?;
-                    Ok((vector_generation(connection)?, newest))
-                })
-            })
+            .and_then(|store| store.read(coverage_generation))
             .ok();
         let mut memo = lock(&self.coverage_memo);
         if let (Some((seen, at, chunks)), Some(generation)) = (memo.as_ref(), generation) {
@@ -502,11 +496,7 @@ impl MemoryHub {
         let embedder = self.worker_embedder().ok_or_else(|| {
             MemoryError::Embedding("the embedding model is not running".to_string())
         })?;
-        let projects: Vec<String> = store.read(|connection| {
-            let mut statement = connection.prepare("SELECT DISTINCT project FROM chunks")?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })?;
+        let projects = store.read(chunk_projects)?;
         let keys: Vec<&str> = projects.iter().map(String::as_str).collect();
         let embedded = embed_projects(store, embedder.as_ref(), &keys, None)?;
         Ok(IndexReport {
@@ -1121,14 +1111,10 @@ fn ended_runs(
 }
 
 fn signature_of(path: &Path, bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
     format!(
         "{}#{}",
-        path.to_string_lossy().replace('\\', "/").to_lowercase(),
-        digest
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
+        to_forward_slashes(&path.to_string_lossy()).to_lowercase(),
+        sha256_hex(bytes)
     )
 }
 
@@ -1179,18 +1165,14 @@ fn complete_refs(bytes: &[u8], facts: &RunFacts) -> Vec<u8> {
     serde_json::to_vec(&document).unwrap_or_else(|_| bytes.to_vec())
 }
 
-fn comparable(path: &str) -> String {
-    path.replace('\\', "/").trim_end_matches('/').to_lowercase()
-}
-
 /// The registered project of a workspace, else a key made from the folder name of its repository;
 /// none when the workspace is no repository (a run worktree whose `.git` is gone).
 fn project_for_workspace(projects: &Projects, workspace: &Path) -> Option<ProjectRef> {
-    let wanted = comparable(&workspace.to_string_lossy());
+    let wanted = path_key(&workspace.to_string_lossy());
     let list = projects.list();
     let found = list
         .iter()
-        .find(|project| comparable(&project.path) == wanted)
+        .find(|project| same_path(&project.path, &wanted))
         .or_else(|| {
             let segment = aidp_core::vault::repo_segment(workspace);
             list.iter()

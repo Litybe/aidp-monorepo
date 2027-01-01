@@ -185,7 +185,7 @@ pub fn emit_to_disk(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok();
     }
-    std::fs::write(&path, &emitted.script)
+    aidp_util::fs::write_atomic(&path, emitted.script.as_bytes())
         .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
     mark_run_in_flight(ctx, workspace, &run_state.run_id, &run_state.run_dir);
     if !emitted.plan_schedules.is_empty() {

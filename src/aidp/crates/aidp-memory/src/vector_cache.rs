@@ -7,6 +7,7 @@ use crate::models::enums::Source;
 use crate::retriever::project_scope;
 use crate::store::MemoryStore;
 use crate::vectors::{cosine_row, norm};
+use aidp_util::sync::lock;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -203,9 +204,7 @@ impl VectorCache {
     }
 
     fn slots(&self) -> MutexGuard<'_, HashMap<CacheKey, Arc<Slot>>> {
-        self.slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.slots)
     }
 
     /// The matrix of `project` and `model`, reloaded only when a write changed the vectors since it
@@ -234,10 +233,7 @@ impl VectorCache {
         );
         let slot = self.slots().entry(key).or_default().clone();
         self.touch(&slot);
-        let mut guard = slot
-            .matrix
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = lock(&slot.matrix);
         let matrix = store.read(|connection| {
             let generation = vector_generation(connection)?;
             if let Some((cached, matrix)) = guard.as_ref() {

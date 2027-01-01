@@ -6,6 +6,8 @@
 //! [`MemoryManager`]. This crate reads no environment variable and parses no
 //! arguments; the caller passes the gateway directory and the project.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod agent_knowledge;
 pub mod agent_roles;
 pub mod chunking;
@@ -96,3 +98,7 @@ pub use store::{db_path, MemoryStore};
 #[cfg(test)]
 #[path = "../tests/unit/support.rs"]
 mod test_support;
+
+#[cfg(test)]
+#[path = "../tests/unit/enum_labels_tests.rs"]
+mod enum_labels_tests;

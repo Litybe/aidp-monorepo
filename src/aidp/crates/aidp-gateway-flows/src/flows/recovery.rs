@@ -17,24 +17,18 @@ const EVENT_TYPE_KEY: &str = "type";
 const EVENT_DATA_KEY: &str = "data";
 const SESSION_ID_KEY: &str = "sessionId";
 const RUN_ID_KEY: &str = "runId";
-const SLICE: Duration = Duration::from_millis(200);
 const BUS_RECV_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Reloads every active run and re-attaches its sessions and waits.
-/// Returns how many runs were examined. Call once, when the daemon starts.
+/// Polls every active run (sessions, waits, budget retries): at start, on the timer, on a webhook.
+/// Returns how many runs were examined.
 pub fn resume_all(engine: &Arc<FlowEngine>) -> usize {
-    engine.executor().reconcile_all()
-}
-
-/// One poll of every active run: finished sessions, waits, budget retries.
-pub fn tick(engine: &Arc<FlowEngine>) -> usize {
     engine.executor().reconcile_all()
 }
 
 /// The hook point for the GitHub webhook: any delivery re-polls the waits.
 /// `payload` is the webhook body; its content is not needed to decide.
 pub fn wake_from_webhook(engine: &Arc<FlowEngine>, _payload: &Value) -> usize {
-    tick(engine)
+    resume_all(engine)
 }
 
 /// The resident threads of the flow engine.
@@ -72,15 +66,8 @@ pub fn spawn_background(
 
 fn run_timer(engine: &Arc<FlowEngine>, shutdown: &Shutdown, interval: Duration) {
     let _loop = threads::enter_loop(FlowWorker::Timer.as_str());
-    let mut elapsed = Duration::ZERO;
-    while !shutdown.is_set() {
-        std::thread::sleep(SLICE);
-        elapsed += SLICE;
-        if elapsed < interval {
-            continue;
-        }
-        elapsed = Duration::ZERO;
-        threads::guarded(FlowWorker::Timer.as_str(), || tick(engine));
+    while !shutdown.is_set() && shutdown.sleep(interval) {
+        threads::guarded(FlowWorker::Timer.as_str(), || resume_all(engine));
     }
 }
 

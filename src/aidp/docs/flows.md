@@ -119,6 +119,8 @@ Used by `when` and `until`. Operators: `==`, `!=`, `<`, `>`, `&&`, `||`, `!`. Li
 - `inputs.*`
 - `ticket.*` (a plain object built by the executor)
 
+`!`, `&&`, `||` and a bare path read as false: null, `false`, `0`, `""`, `"false"`, `"0"` and an empty list or object.
+
 ### Step outputs of a pipeline step
 
 When a `kind: pipeline` step ends, the daemon reads `result.json` in the stage directory of the last stage the run executed (a flat JSON object) and exposes each top-level key as `steps.<id>.outputs.<key>`, typed as in the file (booleans, numbers, strings, lists, objects). Without `result.json`, the `signals` of that stage's reply envelope are used. Shards and plan tasks (`<stage>#<id>`) are never the last stage.

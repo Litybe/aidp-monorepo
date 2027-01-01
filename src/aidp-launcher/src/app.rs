@@ -5,7 +5,7 @@ use crate::git::{self, Branch, GitInfo};
 use crate::jobs::{log, step, Msg, Tx};
 use crate::logtail::Tail;
 use crate::logview;
-use crate::services::{self, Kind, Services};
+use crate::services::{self, lock, Kind, Services};
 use crate::tail_gate::Gate;
 use crate::theme::{self, Palette};
 use eframe::egui;
@@ -154,7 +154,7 @@ impl App {
     }
 
     fn config(&self) -> Config {
-        self.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        lock(&self.cfg).clone()
     }
 
     fn job<F>(&mut self, name: &str, f: F)
@@ -284,7 +284,7 @@ impl App {
     fn set_theme(&mut self, ctx: &egui::Context, t: Theme) {
         self.theme = t;
         self.draft.theme = t;
-        let mut c = self.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = lock(&self.cfg);
         c.theme = t;
         if let Err(e) = c.save() {
             log(&self.tx, format!("[launcher] thème non enregistré : {e}"));
@@ -638,7 +638,7 @@ impl App {
                     format!("[launcher] échec de l'enregistrement : {e}"),
                 ),
             }
-            *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = self.draft.clone();
+            *lock(&self.cfg) = self.draft.clone();
             self.tails = build_tails(&self.draft);
             self.refresh_git();
         }

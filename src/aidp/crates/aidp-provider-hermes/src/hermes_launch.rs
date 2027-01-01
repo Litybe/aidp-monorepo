@@ -18,14 +18,7 @@ use crate::models::constants::hermes_usage::{PROVIDER_FLAG, PROVIDER_FLAG_PREFIX
 /// True for a Hermes session id safe on argv: `local-` and 64 hex digits is longer than the shared
 /// identifier limit, so only the length differs from `aidp_agents::identifier::is_safe_identifier`.
 pub fn is_hermes_session_id(value: &str) -> bool {
-    value.len() <= SESSION_ID_MAX_LENGTH
-        && value
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric())
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    aidp_util::identifier::is_safe_identifier(value, SESSION_ID_MAX_LENGTH)
 }
 
 /// The restrictions of `spec` the CLI cannot honour: a launch carrying one is refused unless the entry allows it.

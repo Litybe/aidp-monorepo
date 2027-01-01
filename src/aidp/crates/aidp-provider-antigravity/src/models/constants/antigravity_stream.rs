@@ -6,4 +6,3 @@ pub const MESSAGE_SEPARATOR: &str = ": ";
 pub const INTERRUPTED_SUBTYPE: &str = "interrupted";
 /// Prefix of the tool call id: the index of the step that ran the tool.
 pub const TOOL_ID_PREFIX: &str = "step-";
-pub const BYTE_ORDER_MARK: char = '\u{feff}';

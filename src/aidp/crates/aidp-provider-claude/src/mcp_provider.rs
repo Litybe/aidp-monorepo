@@ -48,13 +48,13 @@ pub(crate) fn drain_stderr(
             if confidential {
                 let _ = std::io::copy(&mut stderr, &mut std::io::sink());
             } else {
-                use std::io::{BufRead, BufReader};
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                aidp_core::process_runner::for_each_line(stderr, |line| {
                     if !line.trim().is_empty() {
-                        let line = aidp_agents::redact::redact_text(&secrets, &line);
+                        let line = aidp_agents::redact::redact_text(&secrets, line);
                         tracing::info!(line = %line, "{PROVIDER_STDERR}");
                     }
-                }
+                    std::ops::ControlFlow::Continue(())
+                });
             }
         });
     }

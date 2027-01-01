@@ -1,5 +1,6 @@
 //! Pipeline YAML loader, schema validation, topo-sort.
 
+use aidp_util::fs::{read_text_capped, ReadCappedError};
 use once_cell::sync::Lazy;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -125,15 +126,12 @@ pub const MAX_PIPELINE_BYTES: u64 = 1024 * 1024;
 
 /// Read at most `cap` bytes of `path`; a larger file is an error naming the cap.
 fn read_capped(path: &Path, cap: u64) -> anyhow::Result<String> {
-    use std::io::Read;
-    let mut buf = String::new();
-    std::fs::File::open(path)?
-        .take(cap + 1)
-        .read_to_string(&mut buf)?;
-    if buf.len() as u64 > cap {
-        anyhow::bail!("pipeline {} exceeds the {cap}-byte limit", path.display());
-    }
-    Ok(buf)
+    read_text_capped(path, cap).map_err(|error| match error {
+        ReadCappedError::TooLarge => {
+            anyhow::anyhow!("pipeline {} exceeds the {cap}-byte limit", path.display())
+        }
+        ReadCappedError::Io(error) => error.into(),
+    })
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Pipeline> {
@@ -403,7 +401,7 @@ pub fn validate_inputs_collect(
         }
     }
 
-    let prompt_driven = out.get("prompt").is_some_and(crate::expr::truthy);
+    let prompt_driven = out.get("prompt").is_some_and(aidp_util::truth::is_truthy);
     for (k, spec) in &pipe.inputs {
         if spec.kind != "list" {
             continue;

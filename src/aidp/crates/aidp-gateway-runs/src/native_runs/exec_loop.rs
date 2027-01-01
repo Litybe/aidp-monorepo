@@ -36,6 +36,7 @@ use aidp_core::plan::{self, Schedule, ScheduledTask, Serialization, TaskStatus};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::run::EnvelopeStatus;
 use aidp_core::workflow_emit::DiskPlanSource;
+use aidp_util::sync::{lock, recover};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,14 +111,11 @@ fn blocked_reply(run: &SessionRun) -> Option<&NativeReplyEnvelope> {
     open.then_some(envelope)
 }
 
-/// Whether a signal value counts as set: `true`, a positive number or a non-empty string.
+/// Whether a signal value counts as set: a number is a counter, set above zero; the rest is truthiness.
 pub fn signal_is_set(value: Option<&Value>) -> bool {
     match value {
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|count| count > 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(items)) => !items.is_empty(),
-        _ => false,
+        Some(Value::Number(count)) => count.as_f64().is_some_and(|count| count > 0.0),
+        other => other.is_some_and(aidp_util::truth::is_truthy),
     }
 }
 
@@ -337,10 +335,7 @@ pub fn drive_tasks(
                 let outcome = match scope.spawn(|| worker(scheduled)).join() {
                     Ok(Ok(outcome)) => outcome,
                     Ok(Err(error)) => {
-                        first_error
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .get_or_insert(error);
+                        lock(first_error).get_or_insert(error);
                         TaskOutcome::failed(NativeReason::TaskFailed)
                     }
                     Err(_) => TaskOutcome::failed(NativeReason::TaskPanicked),
@@ -349,20 +344,13 @@ pub fn drive_tasks(
                     halted.store(true, Ordering::SeqCst);
                 }
                 slots.release(&scheduled.task.id, outcome.status.clone());
-                outcomes
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .push((index, outcome));
+                lock(outcomes).push((index, outcome));
             });
         }
     });
-    let mut collected = outcomes
-        .into_inner()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut collected = recover(outcomes.into_inner());
     collected.sort_by_key(|(index, _)| *index);
-    let error = first_error
-        .into_inner()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let error = recover(first_error.into_inner());
     (collected, error)
 }
 
@@ -511,10 +499,6 @@ fn session_succeeded(run: &SessionRun) -> bool {
         SessionOutcome::Completed(envelope)
             if !pauses_run(EnvelopeStatus::parse(&envelope.status))
     )
-}
-
-fn lock_ticket(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
-    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// What a plan stage needs to run its tasks in isolated worktrees.
@@ -1653,7 +1637,7 @@ impl RunExec {
         let mut isolated = None;
         if let Some(setup) = isolation {
             let prepared = {
-                let _ticket = lock_ticket(setup.ticket_lock);
+                let _ticket = lock(setup.ticket_lock);
                 task_isolation::prepare(
                     &workspace,
                     setup.root,
@@ -1722,7 +1706,7 @@ impl RunExec {
             if let (true, Some(task), Some(setup)) =
                 (outcome.is_success(), isolated.as_ref(), isolation)
             {
-                let _ticket = lock_ticket(setup.ticket_lock);
+                let _ticket = lock(setup.ticket_lock);
                 apply_task(
                     &workspace,
                     &task.tree,

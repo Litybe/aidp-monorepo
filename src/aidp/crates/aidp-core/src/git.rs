@@ -1,14 +1,15 @@
 //! The one substitutable point of contact with the `git` binary: [`GitCli`]
 //! spawns it, [`GitRunner`] goes through a given runner, [`RecordingGit`] fakes it for tests.
 
+use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use crate::gitlog::Commit;
 use crate::models::constants::git::{
     ABBREV_REF_FLAG, COMMITTER_DATE_FORMAT_FLAG, HEAD_REF, IS_INSIDE_WORK_TREE_FLAG, LAST_ONE_FLAG,
-    LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG,
-    RECORDING_GIT_POISONED, REV_PARSE, WORKTREE, WORKTREE_LINE_PREFIX,
+    LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG, REV_PARSE,
+    WORKTREE, WORKTREE_LINE_PREFIX,
 };
 use crate::models::porcelain_entry::PorcelainEntry;
 use crate::models::port::SharedPort;
@@ -214,11 +215,7 @@ impl Git for RecordingGit {
 
     fn last_commit_date(&self, _workspace: &Path, file: &str) -> Option<String> {
         self.calls.last_commit_date.fetch_add(1, Ordering::SeqCst);
-        self.last_commit_dates
-            .lock()
-            .expect(RECORDING_GIT_POISONED)
-            .get(file)
-            .cloned()
+        lock(&self.last_commit_dates).get(file).cloned()
     }
 
     fn is_usable(&self, _workspace: &Path) -> bool {

@@ -7,6 +7,7 @@ use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::provider_settings::replace;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
@@ -14,8 +15,6 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-use crate::common_scripted::scripted_runner::ScriptedRunner;
 
 const REQUEST_FIRST: &str = include_str!("fixtures/provider_settings/request_first.json");
 const REQUEST_VALID: &str = include_str!("fixtures/provider_settings/request_valid.json");
@@ -510,7 +509,7 @@ fn a_put_reloads_a_running_session_manager_without_a_restart() {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state));
     let project_id = projects.add(project.to_str().unwrap()).id;
-    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let runner = Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED));
     let manager = SessionManager::load_with_runner(&state, bus.clone(), projects, runner.clone());
 
     let refused = manager.start(start_request(&project_id)).err().unwrap();
@@ -534,7 +533,7 @@ fn a_put_reloads_a_running_session_manager_without_a_restart() {
         );
         std::thread::sleep(POLL);
     }
-    let processes = runner.specs.lock().unwrap();
+    let processes = runner.specs();
     assert_eq!(
         processes[0]
             .envs
@@ -567,7 +566,7 @@ fn a_secret_value_from_a_remote_peer_is_refused_and_nothing_is_written() {
         &state,
         bus.clone(),
         Arc::new(Projects::load(&state)),
-        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+        Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED)),
     );
     let body: Value = serde_json::from_str(REQUEST_FIRST).unwrap();
     let failure = replace(&manager, &bus, &body, false).unwrap_err();
@@ -766,7 +765,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
         &state,
         bus.clone(),
         Arc::new(Projects::load(&state)),
-        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+        Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED)),
     );
     let secret_body = body_with(
         json!({
@@ -915,7 +914,7 @@ fn a_remote_peer_cannot_change_what_runs_or_with_which_environment() {
         &state,
         bus.clone(),
         Arc::new(Projects::load(&state)),
-        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+        Arc::new(ScriptedRunner::spawn_only(CLAUDE_COMPLETED)),
     );
     let file = home.join(AIDP_DIRECTORY).join(CONFIG_FILE);
     let first: Value = serde_json::from_str(REQUEST_FIRST).unwrap();

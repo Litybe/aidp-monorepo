@@ -93,8 +93,6 @@ pub const PARAM_SUMMARY: &str = "summary";
 pub const ATTEMPT_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 /// Delay before the first pass, so the daemon finishes starting first.
 pub const FIRST_TICK_DELAY: Duration = Duration::from_secs(30);
-/// Sleep slice of the doctor's thread, so a shutdown is seen quickly.
-pub const SLICE: Duration = Duration::from_millis(200);
 /// Name of the doctor's thread for the thread guard.
 pub const DOCTOR_LOOP: &str = "doctor";
 /// Separator of an incident id: `<key>/<cause>`.

@@ -3,35 +3,25 @@ use serde::{Deserialize, Serialize};
 use super::permission_policy::PermissionPolicy;
 use crate::models::constants::permission_mode as wire;
 
-/// Provider-neutral permission mode; the neutral wire strings are emitted, the legacy ones still parse.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PermissionMode {
-    #[default]
-    #[serde(rename = "ask", alias = "default")]
-    Default,
-    #[serde(rename = "accept_edits", alias = "acceptEdits")]
-    AcceptEdits,
-    #[serde(rename = "plan")]
-    Plan,
-    #[serde(rename = "bypass", alias = "bypassPermissions")]
-    Bypass,
-    #[serde(rename = "deny_unlisted", alias = "dontAsk")]
-    DontAsk,
-    #[serde(rename = "auto")]
-    Auto,
+aidp_util::string_enum! {
+    /// Provider-neutral permission mode; the neutral wire strings are emitted, the legacy ones still parse.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum PermissionMode via as_wire_str {
+        #[default]
+        #[serde(alias = "default")]
+        Default = "ask",
+        #[serde(alias = "acceptEdits")]
+        AcceptEdits = "accept_edits",
+        Plan = "plan",
+        #[serde(alias = "bypassPermissions")]
+        Bypass = "bypass",
+        #[serde(alias = "dontAsk")]
+        DontAsk = "deny_unlisted",
+        Auto = "auto",
+    }
 }
 
 impl PermissionMode {
-    /// Every variant, for callers that must cover the whole set.
-    pub const ALL: [PermissionMode; 6] = [
-        PermissionMode::Default,
-        PermissionMode::AcceptEdits,
-        PermissionMode::Plan,
-        PermissionMode::Bypass,
-        PermissionMode::DontAsk,
-        PermissionMode::Auto,
-    ];
-
     /// What a native stage session asks its agent for first.
     pub const STAGE_PREFERRED: PermissionMode = PermissionMode::Bypass;
 
@@ -74,27 +64,15 @@ impl PermissionMode {
         }
     }
 
-    /// The neutral wire spelling of the mode, the one emitted everywhere.
-    pub const fn as_wire_str(self) -> &'static str {
-        match self {
-            PermissionMode::Default => wire::ASK,
-            PermissionMode::AcceptEdits => wire::ACCEPT_EDITS,
-            PermissionMode::Plan => wire::PLAN,
-            PermissionMode::Bypass => wire::BYPASS,
-            PermissionMode::DontAsk => wire::DENY_UNLISTED,
-            PermissionMode::Auto => wire::AUTO,
-        }
-    }
-
     /// The spelling used before the neutral names, still accepted as an alias.
     pub const fn legacy_wire_str(self) -> &'static str {
         match self {
             PermissionMode::Default => wire::LEGACY_DEFAULT,
             PermissionMode::AcceptEdits => wire::LEGACY_ACCEPT_EDITS,
-            PermissionMode::Plan => wire::PLAN,
+            PermissionMode::Plan => self.as_wire_str(),
             PermissionMode::Bypass => wire::LEGACY_BYPASS,
             PermissionMode::DontAsk => wire::LEGACY_DONT_ASK,
-            PermissionMode::Auto => wire::AUTO,
+            PermissionMode::Auto => self.as_wire_str(),
         }
     }
 }

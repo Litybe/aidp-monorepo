@@ -15,6 +15,7 @@
 //! minimal, hand-rolled read of `templates/*.yaml`, not a reuse of whatever
 //! richer template model those crates already have.
 
+use aidp_util::paths::same_path;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -68,13 +69,7 @@ fn default_main_checkout() -> bool {
 /// Whether `cwd` is the project's main checkout `project_path`: case, `/` vs `\` and a
 /// `\\?\` prefix are ignored, as is a trailing separator.
 pub fn is_main_checkout(cwd: &str, project_path: &str) -> bool {
-    fn norm(p: &str) -> String {
-        let p = p.trim().replace('/', "\\");
-        let p = p.strip_prefix("\\\\?\\").unwrap_or(&p);
-        p.trim_end_matches('\\').to_lowercase()
-    }
-    let project = norm(project_path);
-    !project.is_empty() && norm(cwd) == project
+    !project_path.trim().is_empty() && same_path(cwd.trim(), project_path.trim())
 }
 
 /// The demand a launch carries into its pipeline run, mirroring the

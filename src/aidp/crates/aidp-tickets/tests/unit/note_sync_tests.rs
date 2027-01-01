@@ -273,7 +273,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
         transaction
             .execute(
                 "INSERT INTO ticket_imported_notes (key, path, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, 1)",
-                rusqlite::params![ticket.key, path.display().to_string(), hash_text(&text), archived],
+                rusqlite::params![ticket.key, path.display().to_string(), sha256_hex(&text), archived],
             )
             .unwrap();
     }

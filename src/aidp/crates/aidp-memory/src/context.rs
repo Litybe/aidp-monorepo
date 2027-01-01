@@ -13,6 +13,8 @@ use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};
 use crate::retriever::Retriever;
 use crate::text::{estimate_tokens, match_expression};
+use aidp_util::identifier::{is_identifier_character, is_path_segment};
+use aidp_util::text::split_frontmatter;
 use regex::Regex;
 use rusqlite::params;
 use std::collections::HashMap;
@@ -21,8 +23,6 @@ use std::sync::LazyLock;
 const HEADING_MEMORIES: &str = "## Memoire du projet";
 const HEADING_EXCERPTS: &str = "## Extraits pertinents";
 const EXCERPT_K: usize = 12;
-const FRONTMATTER_OPEN: &str = "---\n";
-const FRONTMATTER_CLOSE: &str = "\n---\n";
 const SUMMARY_KEY: &str = "summary:";
 const ROUTE_KEY: &str = "route:";
 const DEFAULT_SOURCES: [Source; 4] = [Source::Bible, Source::Doc, Source::Code, Source::Knowledge];
@@ -233,10 +233,7 @@ fn memory_line(memory: &Memory) -> String {
 /// The searchable text of a mirrored ticket: its summary first, then its body, without frontmatter.
 pub fn issue_query_text(mirror: &str) -> String {
     let normalized = mirror.replace("\r\n", "\n");
-    let Some(rest) = normalized.strip_prefix(FRONTMATTER_OPEN) else {
-        return normalized;
-    };
-    let Some((front, body)) = rest.split_once(FRONTMATTER_CLOSE) else {
+    let Some((front, body)) = split_frontmatter(&normalized) else {
         return normalized;
     };
     let summary = front
@@ -250,9 +247,7 @@ pub fn issue_query_text(mirror: &str) -> String {
 /// The `route` of a mirrored ticket, read from its frontmatter.
 pub fn ticket_route(mirror: &str) -> Option<Route> {
     let normalized = mirror.replace("\r\n", "\n");
-    let (front, _) = normalized
-        .strip_prefix(FRONTMATTER_OPEN)?
-        .split_once(FRONTMATTER_CLOSE)?;
+    let (front, _) = split_frontmatter(&normalized)?;
     front
         .lines()
         .find_map(|line| line.strip_prefix(ROUTE_KEY))
@@ -261,11 +256,9 @@ pub fn ticket_route(mirror: &str) -> Option<Route> {
 
 /// The issue key when it is one path segment of `[A-Za-z0-9._-]` without `..`, else `None`.
 pub fn safe_issue(issue: &str) -> Option<&str> {
-    let valid = !issue.is_empty()
+    let valid = is_path_segment(issue)
         && !issue.contains("..")
-        && issue
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character));
+        && issue.chars().all(is_identifier_character);
     valid.then_some(issue)
 }
 

@@ -289,7 +289,7 @@ impl ProcHandle {
         if self.can_terminate {
             return Self::kill_tree(&self.inner, self.pid);
         }
-        let mut k = self.killer.lock().unwrap_or_else(|e| e.into_inner());
+        let mut k = crate::services::lock(&self.killer);
         if k.is_none() {
             let h = match sys::open_terminate(self.pid) {
                 Ok(h) => h,

@@ -1,8 +1,8 @@
 //! PR status routes and webhook-driven cache invalidation.
 
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_integrations::gh::install_runner;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 const VAULT_ENV: &str = "AIDP_VAULT";
 const HOOK_TOKEN: &str = "hook-secret";
@@ -39,44 +38,6 @@ const CLOSED_PAYLOAD: &str =
 const NO_PR_PAYLOAD: &str = "{}";
 const BEHIND_BY_KEY: &str = "behindBy";
 const NO_PROJECT_MESSAGE: &str = "no project for service svc";
-
-struct FakeGh {
-    stdout: String,
-    calls: Mutex<Vec<Vec<String>>>,
-}
-
-impl FakeGh {
-    fn new(stdout: &str) -> Self {
-        Self {
-            stdout: stdout.to_string(),
-            calls: Mutex::new(Vec::new()),
-        }
-    }
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
-    }
-}
-
-impl ProcessRunner for FakeGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
-        Ok(std::process::Output {
-            status,
-            stdout: self.stdout.as_bytes().to_vec(),
-            stderr: Vec::new(),
-        })
-    }
-    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "fake gh does not spawn",
-        ))
-    }
-}
 
 /// Base URL of the served gateway.
 fn base(port: u16) -> String {
@@ -187,8 +148,8 @@ fn it_ticket_without_a_pull_request_answers_not_found_with_reason() {
     let vault = TempWorkspace::new("gw-pr-vault");
     let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
     seed_vault(vault.path());
-    let shim = Arc::new(FakeGh::new(NO_PR_PAYLOAD));
-    let _gh_guard = install_runner(shim);
+    let shim = ScriptedRunner::new().with_default_stdout(NO_PR_PAYLOAD);
+    let _gh_guard = install_runner(shim.runner());
     let project_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (handle, port) = boot_server_with_projects(&[(SERVICE, project_dir)], vault.path());
 
@@ -255,8 +216,8 @@ fn it_signed_webhook_for_unknown_automation_still_invalidates() {
 /// Two status reads inside the cache window reach `gh` for one GraphQL query only.
 #[test]
 fn it_two_status_reads_within_the_ttl_call_gh_graphql_once() {
-    let shim = Arc::new(FakeGh::new(CLOSED_PAYLOAD));
-    let _gh_guard = install_runner(shim.clone());
+    let shim = ScriptedRunner::new().with_default_stdout(CLOSED_PAYLOAD);
+    let _gh_guard = install_runner(shim.runner());
     let (handle, port) = boot_server();
     let url = format!("{}/prs/status?repo={REPO}&number={PR_NUMBER}", base(port));
 
@@ -264,20 +225,20 @@ fn it_two_status_reads_within_the_ttl_call_gh_graphql_once() {
     let (second_status, _) = get(&url);
 
     let graphql_calls = shim
-        .calls()
+        .argvs()
         .iter()
         .filter(|call| call.iter().any(|arg| arg == GRAPHQL_ARG))
         .count();
     assert_eq!((first_status, second_status), (STATUS_OK, STATUS_OK));
-    assert_eq!(graphql_calls, 1, "calls: {:?}", shim.calls());
+    assert_eq!(graphql_calls, 1, "calls: {:?}", shim.argvs());
     handle.stop();
 }
 
 /// A closed PR is never compared against its base and carries no `behindBy`.
 #[test]
 fn it_closed_pull_request_skips_compare_and_omits_behind_by() {
-    let shim = Arc::new(FakeGh::new(CLOSED_PAYLOAD));
-    let _gh_guard = install_runner(shim.clone());
+    let shim = ScriptedRunner::new().with_default_stdout(CLOSED_PAYLOAD);
+    let _gh_guard = install_runner(shim.runner());
     let (handle, port) = boot_server();
 
     let (status, body) = get(&format!(
@@ -286,12 +247,12 @@ fn it_closed_pull_request_skips_compare_and_omits_behind_by() {
     ));
 
     let compared = shim
-        .calls()
+        .argvs()
         .iter()
         .flatten()
         .any(|arg| arg.contains(COMPARE_SEGMENT));
-    assert_eq!(status, STATUS_OK, "body: {body} calls: {:?}", shim.calls());
-    assert!(!compared, "calls: {:?}", shim.calls());
+    assert_eq!(status, STATUS_OK, "body: {body} calls: {:?}", shim.argvs());
+    assert!(!compared, "calls: {:?}", shim.argvs());
     assert!(body.get(BEHIND_BY_KEY).is_none(), "body: {body}");
     handle.stop();
 }

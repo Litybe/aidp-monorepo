@@ -1,12 +1,12 @@
 //! The workspace's shared test fixtures. Tests compile the frozen skill under `fixtures/skill`,
 //! never the real one: the skill lives in its own repository and is covered by the e2e suite.
 
+use aidp_util::names::TEMPLATES_DIR;
 use std::path::{Path, PathBuf};
 
 /// Workspace directory holding every shared fixture, from this crate's manifest directory.
 const FIXTURES_FROM_CRATE: &str = "../../fixtures";
 const SKILL_DIR: &str = "skill";
-const TEMPLATES_DIR: &str = "templates";
 const RECIPES_DIR: &str = "recipes";
 const MOCKS_DIR: &str = "mocks";
 const TEMPLATE_INPUTS_FILE: &str = "template-inputs.json";

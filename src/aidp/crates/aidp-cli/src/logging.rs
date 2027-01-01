@@ -84,6 +84,10 @@ fn stderr_layer() -> Box<dyn Layer<Registry> + Send + Sync> {
 pub struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
 impl LogBuffer {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the shared helper logs, and logging writes through this mutex"
+    )]
     fn bytes(&self) -> MutexGuard<'_, Vec<u8>> {
         self.0
             .lock()

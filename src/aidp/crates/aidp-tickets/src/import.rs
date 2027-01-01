@@ -11,6 +11,7 @@ use crate::models::constants::sql::{
 use crate::models::constants::state_keys::*;
 use crate::note;
 use crate::ticket_rows;
+use aidp_util::hash::sha256_hex;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -97,7 +98,10 @@ pub(crate) fn run(
     }
     transaction.execute(
         UPSERT_META,
-        [META_TICKETS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
+        [
+            META_TICKETS_IMPORTED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
+        ],
     )?;
     if report.found {
         mark_journal_repaired(transaction)?;
@@ -108,7 +112,10 @@ pub(crate) fn run(
 fn mark_journal_repaired(transaction: &Connection) -> anyhow::Result<()> {
     transaction.execute(
         UPSERT_META,
-        [META_JOURNAL_REPAIRED, &chrono::Utc::now().to_rfc3339()],
+        [
+            META_JOURNAL_REPAIRED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
+        ],
     )?;
     Ok(())
 }
@@ -177,7 +184,10 @@ pub(crate) fn recover_hashes(transaction: &Connection, vault_root: &Path) -> any
     }
     transaction.execute(
         UPSERT_META,
-        [META_NOTE_HASHES_RECOVERED, &chrono::Utc::now().to_rfc3339()],
+        [
+            META_NOTE_HASHES_RECOVERED,
+            &aidp_util::time::iso_millis(chrono::Utc::now()),
+        ],
     )?;
     tracing::info!("recovered the import hash of {recovered} legacy note(s)");
     Ok(())
@@ -228,15 +238,6 @@ pub(crate) fn legacy_notes(todo: &Path) -> (Vec<(PathBuf, bool)>, Vec<(PathBuf, 
         notes.extend(found.into_iter().map(|path| (path, is_archived)));
     }
     (notes, failed)
-}
-
-/// SHA-256 of a note's text, as lowercase hex.
-pub(crate) fn hash_text(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// The sorted entries of `folder` that `keep` accepts. Only a missing folder is empty.
@@ -328,9 +329,9 @@ pub(crate) fn record_hash(
     transaction.execute(
         RECORD_IMPORTED_NOTE,
         rusqlite::params![
-            aidp_state::plain_path_str(&path.display().to_string()),
+            aidp_util::paths::plain_path_str(&path.display().to_string()),
             key,
-            hash_text(text),
+            sha256_hex(text),
             archived,
             chrono::Utc::now().timestamp_millis()
         ],

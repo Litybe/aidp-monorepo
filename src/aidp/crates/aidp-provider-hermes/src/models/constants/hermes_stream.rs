@@ -8,4 +8,3 @@ pub const INTERRUPTED_SUBTYPE: &str = "interrupted";
 pub const INIT_SUBTYPE: &str = "init";
 /// Prefix of the tool call id: the rank of the call in the turn (the CLI gives no id).
 pub const TOOL_ID_PREFIX: &str = "tool-";
-pub const BYTE_ORDER_MARK: char = '\u{feff}';

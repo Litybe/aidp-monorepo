@@ -24,11 +24,12 @@ use aidp_unity::inspect::{
     PaletteOptions, PrefabFieldPatch, PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
+use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
 
@@ -76,10 +77,7 @@ type IndexSlots = Mutex<HashMap<PathBuf, Arc<Mutex<IndexSlot>>>>;
 
 fn index_slot(root: &Path) -> Arc<Mutex<IndexSlot>> {
     static SLOTS: OnceLock<IndexSlots> = OnceLock::new();
-    let mut slots = SLOTS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut slots = lock(SLOTS.get_or_init(Mutex::default));
     Arc::clone(slots.entry(root.to_path_buf()).or_default())
 }
 
@@ -87,7 +85,7 @@ fn index_slot(root: &Path) -> Arc<Mutex<IndexSlot>> {
 /// every file again. Concurrent requests wait for one build.
 pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectIndex>, UnityError> {
     let slot = index_slot(root);
-    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut slot = lock(&slot);
     if refresh {
         *slot = IndexSlot::default();
     }
@@ -103,10 +101,7 @@ pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectInde
 
 /// Makes the next request check `root` again, after a change under its `Assets/`.
 pub fn invalidate_index(root: &Path) {
-    index_slot(root)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .fresh = None;
+    lock(&index_slot(root)).fresh = None;
 }
 
 /// Indexes the Unity projects among `roots` and lists their editors, so their first request finds
@@ -262,7 +257,7 @@ fn snapshot_reply(file: &Path, body: &Value) -> RunFilesReply {
         return bad_request("frame_time_ms and gc_alloc_kb must be >= 0".to_string());
     }
     let snapshot = ProfilerSnapshot {
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: aidp_util::time::iso_millis(chrono::Utc::now()),
         label: request.label,
         frame_time_ms: request.frame_time_ms,
         gc_alloc_kb: request.gc_alloc_kb,

@@ -108,7 +108,7 @@ pub fn run_rag(ctx: &Ctx, op: RagOp) -> anyhow::Result<CommandOutput> {
             lexical,
         } => {
             let opened = open(ctx, &project, false)?;
-            let content = aidp_core::text::read_text_lenient(ctx.absolute(&cases))?;
+            let content = aidp_util::text::read_text_file(ctx.absolute(&cases))?;
             let mut parsed = aidp_memory::eval::parse_cases(&content)?;
             for case in &mut parsed {
                 if let Some(text) = case

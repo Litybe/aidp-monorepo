@@ -1,13 +1,12 @@
 //! `POST /api/tickets/<key>/start` validates its overrides before it persists them.
 
-use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use crate::common::daemon::TestDaemon;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};
 use std::fs;
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const API_BASE: &str = "/api";
 const TICKETS_PREFIX: &str = "/tickets";
@@ -20,11 +19,6 @@ const TARGET_SERVICE: &str = "other";
 const BOGUS_TRACK: &str = "bogus";
 const STATUS_BAD_REQUEST: u16 = 400;
 const STATUS_CONFLICT: u16 = 409;
-
-/// URL of the manual start route of one ticket.
-fn start_url(port: u16, key: &str) -> String {
-    format!("http://127.0.0.1:{port}{API_BASE}{TICKETS_PREFIX}/{key}/{START_SEGMENT}")
-}
 
 /// A local ticket routed to [`ORIGINAL_SERVICE`] in the given status.
 fn ticket_in(status: Status) -> Ticket {
@@ -65,30 +59,10 @@ fn seed_vault(vault: &Path, status: Status) {
         .unwrap();
 }
 
-/// Serves the gateway on a free port with its own state dir.
-fn boot_server(vault: &Path) -> (ServeHandle, u16) {
-    let state_dir: PathBuf = aidp_tickets::state_access::state_dir(vault).unwrap();
-    fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: vault.to_path_buf(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: false,
-        allowed_origins: vec![],
-    };
-    (serve_on(listener, config).unwrap(), port)
-}
-
 /// Posts a start body and returns the status with the JSON reply.
-fn post_start(port: u16, body: Value) -> (u16, Value) {
-    let resp = ureq::post(&start_url(port, TICKET_KEY))
-        .send_json(body)
-        .unwrap_or_else(|e| e.into_response().unwrap());
-    let status = resp.status();
-    (status, resp.into_json().unwrap_or(Value::Null))
+fn post_start(daemon: &TestDaemon, body: Value) -> (u16, Value) {
+    let path = format!("{API_BASE}{TICKETS_PREFIX}/{TICKET_KEY}/{START_SEGMENT}");
+    daemon.post(&path, body)
 }
 
 /// The service the stored note is currently filed under.
@@ -103,12 +77,11 @@ fn service_override_moves_the_note_on_success() {
     let vault = TempWorkspace::new("gw-start-vault");
     let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
     seed_vault(vault.path(), Status::Todo);
-    let (handle, port) = boot_server(vault.path());
+    let daemon = TestDaemon::boot(vault.path());
 
-    post_start(port, json!({ "service": TARGET_SERVICE }));
+    post_start(&daemon, json!({ "service": TARGET_SERVICE }));
 
     assert_eq!(stored_service(vault.path()), TARGET_SERVICE);
-    handle.stop();
 }
 
 /// A start the guard refuses leaves the note in its original service.
@@ -117,13 +90,12 @@ fn start_refused_by_the_guard_leaves_the_note_in_place() {
     let vault = TempWorkspace::new("gw-start-vault-refused");
     let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
     seed_vault(vault.path(), Status::Done);
-    let (handle, port) = boot_server(vault.path());
+    let daemon = TestDaemon::boot(vault.path());
 
-    let (status, _) = post_start(port, json!({ "service": TARGET_SERVICE }));
+    let (status, _) = post_start(&daemon, json!({ "service": TARGET_SERVICE }));
 
     assert_ne!(status, 200);
     assert_eq!(stored_service(vault.path()), ORIGINAL_SERVICE);
-    handle.stop();
 }
 
 /// A track outside quick, standard and deep answers 400 and changes nothing.
@@ -132,16 +104,15 @@ fn bogus_track_is_a_bad_request() {
     let vault = TempWorkspace::new("gw-start-vault-track");
     let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
     seed_vault(vault.path(), Status::Todo);
-    let (handle, port) = boot_server(vault.path());
+    let daemon = TestDaemon::boot(vault.path());
 
     let (status, _) = post_start(
-        port,
+        &daemon,
         json!({ "service": TARGET_SERVICE, "track": BOGUS_TRACK }),
     );
 
     assert_eq!(status, STATUS_BAD_REQUEST);
     assert_eq!(stored_service(vault.path()), ORIGINAL_SERVICE);
-    handle.stop();
 }
 
 /// A purged ticket loads with `detailPurged: true` and an empty body, and a start on it answers 409.
@@ -163,19 +134,12 @@ fn a_purged_ticket_loads_with_the_marker_and_refuses_a_start() {
         aidp_tickets::ticket_purge::purge_details(store.database(), i64::MAX, 10).unwrap(),
         1
     );
-    let (handle, port) = boot_server(vault.path());
+    let daemon = TestDaemon::boot(vault.path());
 
-    let shown: Value = ureq::get(&format!(
-        "http://127.0.0.1:{port}{API_BASE}{TICKETS_PREFIX}/{TICKET_KEY}"
-    ))
-    .call()
-    .unwrap()
-    .into_json()
-    .unwrap();
-    let (status, _) = post_start(port, json!({}));
+    let (_, shown) = daemon.get(&format!("{API_BASE}{TICKETS_PREFIX}/{TICKET_KEY}"));
+    let (status, _) = post_start(&daemon, json!({}));
 
     assert_eq!(shown["ticket"]["detailPurged"], true);
     assert_eq!(shown["body"], "");
     assert_eq!(status, STATUS_CONFLICT);
-    handle.stop();
 }

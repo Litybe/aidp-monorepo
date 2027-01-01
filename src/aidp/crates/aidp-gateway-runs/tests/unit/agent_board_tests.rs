@@ -170,7 +170,7 @@ fn an_expired_lease_returns_the_job_resumed_with_the_resume_note() {
     assert!(second.job.prompt.text.ends_with(RESUME_INSTRUCTION));
     assert_eq!(
         second.job.prompt.sha256,
-        crate::native_runs::agent_job_builder::sha256_hex(&second.job.prompt.text)
+        aidp_util::hash::sha256_hex(&second.job.prompt.text)
     );
     assert_eq!(
         second.job.prompt.chars,

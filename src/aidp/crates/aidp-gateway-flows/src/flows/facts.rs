@@ -86,8 +86,7 @@ pub fn parse_artifact(value: &Value) -> PrArtifact {
 }
 
 fn read_artifact(path: &Path) -> Option<PrArtifact> {
-    let value: Value =
-        serde_json::from_str(&aidp_core::text::read_text_lenient(path).ok()?).ok()?;
+    let value: Value = serde_json::from_str(&aidp_util::text::read_text_file(path).ok()?).ok()?;
     Some(parse_artifact(&value))
 }
 
@@ -119,12 +118,8 @@ pub fn status_within(
     key: &str,
     timeout: Duration,
 ) -> Option<Value> {
-    let (sender, receiver) = mpsc::channel();
     let key = key.to_string();
-    std::thread::spawn(move || {
-        let _ = sender.send(source.status(&key));
-    });
-    receiver.recv_timeout(timeout).ok().flatten()
+    within(move || source.status(&key), timeout)
 }
 
 /// A fresh read of the live status of the ticket's pull request, `None` past `timeout`.
@@ -133,10 +128,17 @@ pub fn refresh_within(
     key: &str,
     timeout: Duration,
 ) -> Option<Value> {
-    let (sender, receiver) = mpsc::channel();
     let key = key.to_string();
+    within(move || source.refresh(&key), timeout)
+}
+
+fn within(
+    read: impl FnOnce() -> Option<Value> + Send + 'static,
+    timeout: Duration,
+) -> Option<Value> {
+    let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(source.refresh(&key));
+        let _ = sender.send(read());
     });
     receiver.recv_timeout(timeout).ok().flatten()
 }

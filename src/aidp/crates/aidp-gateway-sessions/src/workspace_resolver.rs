@@ -58,9 +58,9 @@ pub fn image_base_roots(project_paths: &[PathBuf], vault: Option<&Path>) -> Vec<
 
 /// True when `path` is `root` or lies under it, whatever the verbatim (`\\?\`) spelling of either.
 pub fn is_inside_root(path: &str, root: &str) -> bool {
-    aidp_state::plain_path::path_under(
-        &aidp_state::plain_path_str(path),
-        &aidp_state::plain_path_str(root),
+    aidp_util::paths::path_under(
+        &aidp_util::paths::plain_path_str(path),
+        &aidp_util::paths::plain_path_str(root),
     )
     .is_some()
 }
@@ -77,7 +77,7 @@ pub fn check_path(raw: &str) -> Result<PathBuf, ApiError> {
     std::fs::canonicalize(path)
         .ok()
         .filter(|resolved| resolved.is_dir())
-        .map(|resolved| aidp_state::plain_path(&resolved))
+        .map(|resolved| aidp_util::paths::plain_path(&resolved))
         .ok_or_else(|| failure(ApiStatus::BadRequest, MISSING_DIR_MESSAGE))
 }
 
@@ -139,6 +139,16 @@ fn resolve_path(raw: &str) -> Result<Workspace, ApiError> {
     })
 }
 
+/// The checkout of a project, as a workspace.
+pub(crate) fn project_workspace(path: impl Into<PathBuf>) -> Workspace {
+    Workspace {
+        kind: WorkspaceKind::Project,
+        path: path.into(),
+        branch: None,
+        name: None,
+    }
+}
+
 /// Resolve a workspace request. Meant to run before the admission mutex is held.
 pub fn resolve_workspace(
     runner: &dyn ProcessRunner,
@@ -147,12 +157,7 @@ pub fn resolve_workspace(
     vault: Option<&Path>,
 ) -> Result<Workspace, ApiError> {
     match request.kind {
-        WorkspaceKind::Project => Ok(Workspace {
-            kind: WorkspaceKind::Project,
-            path: project.path.clone(),
-            branch: None,
-            name: None,
-        }),
+        WorkspaceKind::Project => Ok(project_workspace(&project.path)),
         WorkspaceKind::Ticket => {
             let key = request
                 .ticket

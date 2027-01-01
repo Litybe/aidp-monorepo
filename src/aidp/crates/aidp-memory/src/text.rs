@@ -245,6 +245,8 @@ pub fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
     shared / total
 }
 
+const SHORT_HASH_CHARS: usize = 16;
+
 /// Hex SHA-256 of a text, truncated to sixteen characters.
 pub fn short_hash(text: &str) -> String {
     short_hash_bytes(text.as_bytes())
@@ -252,13 +254,7 @@ pub fn short_hash(text: &str) -> String {
 
 /// [`short_hash`] of raw bytes.
 pub fn short_hash_bytes(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(bytes);
-    digest
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    aidp_util::text::head(&aidp_util::hash::sha256_hex(bytes), SHORT_HASH_CHARS).to_string()
 }
 
 #[cfg(test)]

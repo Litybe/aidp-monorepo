@@ -39,7 +39,6 @@ const REVISION_PATH_SEPARATOR: char = ':';
 const NOT_A_REPOSITORY: &str = "not a git repository";
 const UNKNOWN_REVISION: &str = "unknown revision";
 const GIT_PATH_SEPARATOR: char = '/';
-const WINDOWS_PATH_SEPARATOR: char = '\\';
 
 /// The folder a guard leaves alone, as git prints it: the vault root when it lives inside the
 /// workspace (aidp writes its notes there meanwhile), else the run directory when it does.
@@ -55,9 +54,7 @@ pub fn write_exemption(
 
 fn relative_git_path(workspace: &Path, inner: &Path) -> Option<String> {
     let relative = inner.strip_prefix(workspace).ok()?;
-    let text = relative
-        .to_string_lossy()
-        .replace(WINDOWS_PATH_SEPARATOR, &GIT_PATH_SEPARATOR.to_string());
+    let text = aidp_util::paths::to_forward_slashes(&relative.to_string_lossy());
     (!text.is_empty()).then_some(text)
 }
 

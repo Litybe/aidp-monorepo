@@ -15,7 +15,7 @@ fn from_file(provider: String, file: ExternalSessionSummary) -> UnifiedSession {
         id: file.id,
         provider,
         origin: ORIGIN_EXTERNAL.to_string(),
-        cwd: aidp_state::plain_path_str(&file.cwd),
+        cwd: aidp_util::paths::plain_path_str(&file.cwd),
         git_branch: file.git_branch,
         first_prompt: file.first_prompt,
         started: file.started,

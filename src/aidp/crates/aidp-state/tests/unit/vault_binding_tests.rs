@@ -59,7 +59,7 @@ fn a_normalised_path_never_carries_a_verbatim_prefix() {
         vault.path().join("not").join("there"),
     ] {
         let text = normalize(&path).display().to_string();
-        assert_eq!(crate::plain_path::plain_path_str(&text), text);
+        assert_eq!(aidp_util::paths::plain_path_str(&text), text);
     }
 }
 

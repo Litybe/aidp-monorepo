@@ -1,7 +1,7 @@
 //! Process-wide registry of the daemon's resident loops, each held by a [`LoopGuard`].
 //! Iterations run through [`guarded`], so a panic ends one iteration, never the loop.
 
-use crate::sync::lock;
+use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};

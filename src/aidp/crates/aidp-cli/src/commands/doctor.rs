@@ -1,7 +1,6 @@
 use super::vault::collect_vault_status;
 use super::CommandOutput;
 use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
-use aidp_agents::PROVIDER_VERSION_ARG;
 use aidp_core::hooks::{HookSettings, RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
 use aidp_core::models::enums::SkillCompat;
 use aidp_core::ExitStatus;
@@ -26,6 +25,8 @@ const GIT_LONGPATHS_WARN_DETAIL: &str =
     "warning: git core.longpaths is not true; deep vault and worktree paths can exceed 260 characters on Windows";
 const GIT_LONGPATHS_FIX: &str = "git config --global core.longpaths true";
 const PROVIDER_LIST_SEPARATOR: &str = "; ";
+/// How long a provider `--version` may run: a cold start on a busy machine stays under it.
+const PROVIDER_VERSION_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 const PROVIDERS_FIX: &str =
     "install the missing provider binary or fix its `program` in ~/.aidp/config.json";
 const EXTERNAL_BINARIES: [&str; 3] = ["gh", "git", "cargo"];
@@ -121,7 +122,7 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> anyhow::Result<CommandOutput> {
     checks.extend(vault_checks(&workspace));
     checks.push(external_binaries_check());
     checks.push(check_agent_toolsets(ctx, &workspace));
-    checks.push(providers_check(ctx));
+    checks.push(providers_check());
     checks.extend(git_longpaths_check(ctx));
 
     let all_ok = checks.iter().all(|c| c.ok);
@@ -531,34 +532,15 @@ fn providers_check_from(
     )
 }
 
-/// First line of `<executable> --version` of provider `id`, the executable resolved as its launch
-/// does; `None` when it cannot be found or fails.
-fn probe_provider_version(
-    ctx: &Ctx,
-    config: &aidp_agents::ProvidersConfig,
-    id: &str,
-    program: &str,
-) -> Option<String> {
-    let executable = aidp_gateway::builtin_providers::provider_executable(config, id, program)?;
-    let spec = aidp_core::models::process::ProcessSpec::new(executable.to_string_lossy())
-        .args([PROVIDER_VERSION_ARG]);
-    let output = ctx.runner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    Some(text.lines().next().unwrap_or_default().trim().to_string())
-}
-
 /// Every configured agent provider must resolve to a runnable binary.
-fn providers_check(ctx: &Ctx) -> DoctorCheck {
+fn providers_check() -> DoctorCheck {
     let config = match aidp_util::paths::home_dir() {
         Some(home) => aidp_agents::ProvidersConfig::load(&home),
         None => Ok(aidp_agents::ProvidersConfig::default()),
     };
     let probed = config.as_ref().map(Clone::clone).unwrap_or_default();
     providers_check_from(config, &|id, program| {
-        probe_provider_version(ctx, &probed, id, program)
+        aidp_gateway::health::probe_provider_version(&probed, id, program, PROVIDER_VERSION_LIMIT)
     })
 }
 
@@ -643,7 +625,7 @@ fn aidp_on_path_detail(report: &aidp_core::aidp_binary::AidpBinaryReport) -> Str
         return match report.resolved_modified {
             Some(time) => format!(
                 "{path} (built {})",
-                chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
+                aidp_util::time::iso_millis(time.into())
             ),
             None => path,
         };
@@ -809,7 +791,7 @@ fn settings_has_aidp_hook(path: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
-    let Ok(settings) = serde_json::from_str::<HookSettings>(text.trim_start_matches('\u{feff}'))
+    let Ok(settings) = serde_json::from_str::<HookSettings>(aidp_util::text::strip_bom(&text))
     else {
         return false;
     };

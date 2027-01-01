@@ -20,7 +20,7 @@ use crate::models::memory_ref::MemoryRef;
 use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
 use crate::text::{jaccard, match_expression, short_hash, word_set};
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection};
 
 pub(crate) const MEMORY_COLUMNS: &str = "m.num, m.project, m.kind, m.title, m.text, m.scope, m.refs, \
@@ -359,7 +359,7 @@ impl<'a> MemoryManager<'a> {
 }
 
 pub(crate) fn format_time(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+    aidp_util::time::iso_millis(time)
 }
 
 pub(crate) fn format_id(number: i64) -> String {

@@ -2,8 +2,8 @@
 //! action runs, so a daemon started on a copy of a vault cannot touch the real repository.
 
 use crate::models::constants::offline::{
-    ANNOUNCEMENT, ENABLED_VALUES, GH_PROGRAM_STEM, GIT_OPTIONS_WITH_VALUE, GIT_PROGRAM_STEM,
-    NETWORK_GIT_VERBS, OFFLINE_ENV, REFUSAL,
+    ANNOUNCEMENT, GH_PROGRAM_STEM, GIT_OPTIONS_WITH_VALUE, GIT_PROGRAM_STEM, NETWORK_GIT_VERBS,
+    OFFLINE_ENV, REFUSAL,
 };
 use std::ffi::OsStr;
 use std::sync::Once;
@@ -12,7 +12,7 @@ use std::sync::Once;
 pub fn is_enabled_value(value: Option<&OsStr>) -> bool {
     value
         .and_then(OsStr::to_str)
-        .is_some_and(|text| ENABLED_VALUES.contains(&text.trim().to_ascii_lowercase().as_str()))
+        .is_some_and(aidp_util::env::is_enabled)
 }
 
 /// True when the switch is on in this process.

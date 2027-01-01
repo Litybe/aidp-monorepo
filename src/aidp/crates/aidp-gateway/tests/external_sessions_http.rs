@@ -12,8 +12,8 @@ const HOME_ENVS: [&str; 2] = ["HOME", "USERPROFILE"];
 const APP_DATA_ENVS: [&str; 2] = ["APPDATA", "LOCALAPPDATA"];
 const OLD_SECONDS: u64 = 1_000_000;
 const NEW_SECONDS: u64 = 2_000_000;
-const OLD_MODIFIED: &str = "1970-01-12T13:46:40+00:00";
-const NEW_MODIFIED: &str = "1970-01-24T03:33:20+00:00";
+const OLD_MODIFIED: &str = "1970-01-12T13:46:40.000Z";
+const NEW_MODIFIED: &str = "1970-01-24T03:33:20.000Z";
 const COST_LINE: &str = "{\"type\":\"cost-state\",\"totalCostUSD\":1.5,\"modelUsage\":{\"small\":{\"costUSD\":0.1},\"big\":{\"costUSD\":1.4}}}\n";
 
 fn slug(path: &str) -> String {

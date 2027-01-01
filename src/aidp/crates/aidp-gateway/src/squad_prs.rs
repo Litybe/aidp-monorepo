@@ -23,7 +23,6 @@ use crate::pr_marks::PrMarks;
 use crate::projects::Projects;
 use crate::prs::{ticket_key_of_branch, PrRouteError, PrStatusCache};
 use crate::store::{ensure_dir, read_json, write_json};
-use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_integrations::gh::{in_dir, repo_slug};
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
@@ -41,11 +40,12 @@ use aidp_integrations::squad::{
     classify, is_bot, load_config, mark_key, me_login, my_review_state, squad_prs, squad_repos,
     OsGhRunner,
 };
+use aidp_util::sync::{lock, try_lock};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 
 /// Storage instant of an invalidated entry: older than any TTL, newer than no request.
 const INVALIDATED_AT: i64 = i64::MIN;
@@ -240,10 +240,8 @@ impl SquadPrsCache {
 
     /// Fetches again unless a fetch already runs; true when this call stored a current result.
     pub fn refresh_once(&self) -> bool {
-        let _fetching = match self.fetching.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return false,
+        let Some(_fetching) = try_lock(&self.fetching) else {
+            return false;
         };
         match self.fetch_locked(self.clock.now_ms()) {
             Ok((_, stored)) => stored,

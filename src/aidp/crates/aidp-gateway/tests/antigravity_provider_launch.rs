@@ -10,9 +10,8 @@ use aidp_gateway::bus::Bus;
 use aidp_gateway::models::enums::{SessionEventKind, SessionStatus};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, SessionRecord, StartRequest};
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
-
-use crate::common_scripted::scripted_runner::ScriptedRunner;
 
 const PROVIDERS: &str = include_str!("fixtures/antigravity_provider/providers.json");
 const PROVIDERS_UNENFORCED: &str =
@@ -162,7 +161,7 @@ fn event_kinds(stack: &Stack, id: &str) -> Vec<String> {
 /// Port of THEIRS `antigravity_runner_launches_the_antigravity_cli_and_the_session_completes`.
 #[test]
 fn antigravity_runner_launches_the_antigravity_cli_and_the_session_completes() {
-    let stack = stack("antigravity_launch", ScriptedRunner::new(COMPLETED));
+    let stack = stack("antigravity_launch", ScriptedRunner::spawn_only(COMPLETED));
     let session = run_to_end(&stack);
     assert_eq!(session.status, SessionStatus::Done);
     assert_eq!(session.provider.as_deref(), Some(ANTIGRAVITY_PROVIDER));
@@ -182,7 +181,7 @@ fn antigravity_runner_launches_the_antigravity_cli_and_the_session_completes() {
     );
     assert_eq!(session.cost_usd, None);
 
-    let processes = stack.runner.specs.lock().unwrap();
+    let processes = stack.runner.specs();
     assert_eq!(processes.len(), 1);
     assert_eq!(processes[0].program, stack.binary.to_string_lossy());
     assert!(processes[0].exact_program && processes[0].owned_process_group);
@@ -212,7 +211,7 @@ fn antigravity_runner_launches_the_antigravity_cli_and_the_session_completes() {
 /// Port of THEIRS `session_events_show_text_tools_and_the_turn_end`.
 #[test]
 fn session_events_show_text_tools_and_the_turn_end() {
-    let stack = stack("antigravity_events", ScriptedRunner::new(COMPLETED));
+    let stack = stack("antigravity_events", ScriptedRunner::spawn_only(COMPLETED));
     let session = run_to_end(&stack);
     let kinds = event_kinds(&stack, &session.id);
     for kind in [
@@ -233,7 +232,7 @@ fn session_events_show_text_tools_and_the_turn_end() {
 fn a_result_with_status_error_fails_the_session_with_the_message() {
     let stack = stack(
         "antigravity_result_error",
-        ScriptedRunner::new(RESULT_ERROR),
+        ScriptedRunner::spawn_only(RESULT_ERROR),
     );
     let session = run_to_end(&stack);
     assert_eq!(session.status, SessionStatus::Failed);
@@ -246,7 +245,7 @@ fn a_result_with_status_error_fails_the_session_with_the_message() {
 /// Port of THEIRS `a_bare_failed_exit_fails_the_session_with_its_code`.
 #[test]
 fn a_bare_failed_exit_fails_the_session_with_its_code() {
-    let runner = ScriptedRunner::new("").failing(FAILED_EXIT_CODE);
+    let runner = ScriptedRunner::spawn_only("").exiting(FAILED_EXIT_CODE);
     let stack = stack("antigravity_exit", runner);
     let session = run_to_end(&stack);
     assert_eq!(session.status, SessionStatus::Failed);
@@ -265,10 +264,13 @@ fn a_bare_failed_exit_fails_the_session_with_its_code() {
 /// it cannot enforce is recorded as a session warning.
 #[test]
 fn an_autonomous_launch_runs_and_records_the_rules_it_does_not_enforce() {
-    let stack = stack("antigravity_autonomous", ScriptedRunner::new(COMPLETED));
+    let stack = stack(
+        "antigravity_autonomous",
+        ScriptedRunner::spawn_only(COMPLETED),
+    );
     let session = run_request_to_end(&stack, autonomous_request(&stack.project_id));
     assert_eq!(session.status, SessionStatus::Done);
-    assert_eq!(stack.runner.specs.lock().unwrap().len(), 1);
+    assert_eq!(stack.runner.specs().len(), 1);
     assert_eq!(session.warnings.len(), 1, "{:?}", session.warnings);
     assert!(session.warnings[0].contains(AUTONOMOUS_RULE));
 }
@@ -277,7 +279,10 @@ fn an_autonomous_launch_runs_and_records_the_rules_it_does_not_enforce() {
 /// provider session, turns and usage accumulate on the one record, and a cancel ends it.
 #[test]
 fn an_interactive_session_continues_through_the_provider_session_id() {
-    let stack = stack("antigravity_follow_up", ScriptedRunner::new(COMPLETED));
+    let stack = stack(
+        "antigravity_follow_up",
+        ScriptedRunner::spawn_only(COMPLETED),
+    );
     let Launch::Started(record) = stack
         .manager
         .start(StartRequest {
@@ -302,7 +307,7 @@ fn an_interactive_session_continues_through_the_provider_session_id() {
     let usage = session.usage.expect("usage accumulates");
     assert_eq!((usage.input, usage.output), (26584, 198));
     {
-        let processes = stack.runner.specs.lock().unwrap();
+        let processes = stack.runner.specs();
         assert_eq!(processes.len(), 2);
         let resume = processes[1]
             .args
@@ -320,7 +325,7 @@ fn an_interactive_session_continues_through_the_provider_session_id() {
 /// New: a session resumed from a finished one starts its first process on `--conversation <id>`.
 #[test]
 fn a_resumed_session_passes_the_stored_provider_session_id() {
-    let stack = stack("antigravity_resume", ScriptedRunner::new(COMPLETED));
+    let stack = stack("antigravity_resume", ScriptedRunner::spawn_only(COMPLETED));
     let parent = run_to_end(&stack);
     assert_eq!(parent.status, SessionStatus::Done);
     let child = run_request_to_end(
@@ -331,7 +336,7 @@ fn a_resumed_session_passes_the_stored_provider_session_id() {
         },
     );
     assert_eq!(child.status, SessionStatus::Done);
-    let processes = stack.runner.specs.lock().unwrap();
+    let processes = stack.runner.specs();
     let args = &processes[processes.len() - 1].args;
     let resume = args
         .iter()
@@ -375,7 +380,10 @@ fn native_stage_request(project_id: &str) -> StartRequest {
 /// no session record and no process, when the entry does not allow unenforced rules.
 #[test]
 fn a_stage_launch_with_a_budget_cap_is_refused_before_any_record_exists() {
-    let stack = stack("antigravity_stage_refused", ScriptedRunner::new(COMPLETED));
+    let stack = stack(
+        "antigravity_stage_refused",
+        ScriptedRunner::spawn_only(COMPLETED),
+    );
     let error = stack
         .manager
         .start(native_stage_request(&stack.project_id))
@@ -385,7 +393,7 @@ fn a_stage_launch_with_a_budget_cap_is_refused_before_any_record_exists() {
     assert!(error.contains("max_budget_usd"), "{error}");
     assert!(stack.manager.list(None, None, 10).is_empty());
     assert!(stack.manager.queue_list(None).is_empty());
-    assert!(stack.runner.specs.lock().unwrap().is_empty());
+    assert!(stack.runner.specs().is_empty());
 }
 
 /// New: under the opt-in the same stage launch runs, and the rules it skips, the spend cap and
@@ -394,7 +402,7 @@ fn a_stage_launch_with_a_budget_cap_is_refused_before_any_record_exists() {
 fn a_stage_launch_records_every_skipped_rule_as_a_session_warning() {
     let stack = stack_with(
         "antigravity_stage_warned",
-        ScriptedRunner::new(COMPLETED),
+        ScriptedRunner::spawn_only(COMPLETED),
         PROVIDERS_UNENFORCED,
     );
     let session = run_request_to_end(&stack, native_stage_request(&stack.project_id));
@@ -421,7 +429,7 @@ fn a_stage_launch_records_every_skipped_rule_as_a_session_warning() {
 /// server and says so; the allow rule of its tool is not an allowlist restriction either.
 #[test]
 fn a_rag_launch_runs_without_the_rag_server_and_warns() {
-    let stack = stack("antigravity_rag", ScriptedRunner::new(COMPLETED));
+    let stack = stack("antigravity_rag", ScriptedRunner::spawn_only(COMPLETED));
     let session = run_request_to_end(
         &stack,
         StartRequest {
@@ -439,7 +447,7 @@ fn a_rag_launch_runs_without_the_rag_server_and_warns() {
 /// the full spec is validated, not a partial one.
 #[test]
 fn a_strict_mcp_launch_is_refused_before_it_is_queued() {
-    let stack = stack("antigravity_strict", ScriptedRunner::new(COMPLETED));
+    let stack = stack("antigravity_strict", ScriptedRunner::spawn_only(COMPLETED));
     let Launch::Started(running) = stack
         .manager
         .start(StartRequest {
@@ -468,7 +476,7 @@ fn a_strict_mcp_launch_is_refused_before_it_is_queued() {
 /// New: `auto` is not refused: agy always runs with permissions skipped, with no warning.
 #[test]
 fn the_auto_mode_runs_without_a_refusal_or_a_warning() {
-    let stack = stack("antigravity_auto", ScriptedRunner::new(COMPLETED));
+    let stack = stack("antigravity_auto", ScriptedRunner::spawn_only(COMPLETED));
     let session = run_request_to_end(
         &stack,
         StartRequest {
@@ -478,7 +486,7 @@ fn the_auto_mode_runs_without_a_refusal_or_a_warning() {
     );
     assert_eq!(session.status, SessionStatus::Done);
     assert!(session.warnings.is_empty(), "{:?}", session.warnings);
-    assert!(stack.runner.specs.lock().unwrap()[0]
+    assert!(stack.runner.specs()[0]
         .args
         .contains(&SKIP_PERMISSIONS_FLAG.to_string()));
 }

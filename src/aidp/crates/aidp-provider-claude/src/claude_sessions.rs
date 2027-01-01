@@ -3,7 +3,6 @@
 use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
 use crate::models::constants::session_scan::{
     GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, MAX_HEAD_LINE_BYTES, SESSION_CACHE_FILE,
-    SESSION_CACHE_TEMP_EXT,
 };
 use crate::models::enums::content_part_type::ContentPartType;
 use crate::models::enums::StreamMessageType;
@@ -12,6 +11,7 @@ use crate::models::transcript_line::TranscriptLine;
 use crate::models::transcript_message::TranscriptMessage;
 use crate::models::transcript_part::TranscriptPart;
 use aidp_agents::{AgentError, ExternalSession, ExternalSessionSummary};
+use aidp_util::sync::{lock, try_lock};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -143,7 +143,7 @@ fn describe(file: &Path, id: String) -> (SystemTime, ExternalSession) {
     let time = fs::metadata(file)
         .and_then(|m| m.modified())
         .unwrap_or(SystemTime::UNIX_EPOCH);
-    let modified = chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
+    let modified = aidp_util::time::iso_millis(time.into());
     let session = ExternalSession {
         id,
         first_prompt: first_prompt(file),
@@ -347,9 +347,7 @@ impl SessionScan {
                 summary: summary.clone(),
             })
             .collect();
-        let temp = file.with_extension(SESSION_CACHE_TEMP_EXT);
-        fs::write(&temp, serde_json::to_vec(&records)?)?;
-        fs::rename(&temp, file)
+        aidp_util::fs::write_atomic(file, &serde_json::to_vec(&records)?)
     }
 
     /// Every interactive session under `config_dir/projects/*/`, newest first.
@@ -382,7 +380,7 @@ impl SessionScan {
                     Some(entry) if entry.0 == time && entry.1 == size => entry,
                     _ => {
                         self.parsed += 1;
-                        let modified = chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
+                        let modified = aidp_util::time::iso_millis(time.into());
                         (time, size, summarize(&path, modified))
                     }
                 };
@@ -427,14 +425,13 @@ pub fn list_all(config_dir: &Path) -> Vec<ExternalSessionSummary> {
     let cell = SCAN.get_or_init(|| {
         Mutex::new(cache_file().map_or_else(SessionScan::default, |f| SessionScan::load(&f)))
     });
-    let mut scan = match cell.try_lock() {
-        Ok(scan) => scan,
-        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {
-            let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut scan = match try_lock(cell) {
+        Some(scan) => scan,
+        None => {
+            let last = lock(&LAST).clone();
             match last {
                 Some((last_dir, last)) if last_dir == config_dir => return last,
-                _ => cell.lock().unwrap_or_else(|e| e.into_inner()),
+                _ => lock(cell),
             }
         }
     };
@@ -446,8 +443,7 @@ pub fn list_all(config_dir: &Path) -> Vec<ExternalSessionSummary> {
             }
         }
     }
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((config_dir.to_path_buf(), listed.clone()));
+    *lock(&LAST) = Some((config_dir.to_path_buf(), listed.clone()));
     listed
 }
 

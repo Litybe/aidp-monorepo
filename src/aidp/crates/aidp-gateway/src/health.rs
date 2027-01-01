@@ -8,15 +8,15 @@ use crate::models::doctor_summary::{
 use crate::models::enums::{SessionEventKind, SessionStatus};
 use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
-use crate::sync::lock;
 use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 use aidp_core::bounded_process::{finish_within, run_bounded};
 use aidp_core::process_runner::ProcessSpec;
+use aidp_util::sync::{lock, try_lock};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long we allow the login probe to run before giving up on the
@@ -188,11 +188,7 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
                 .unwrap_or("");
             let subtype = e.get(EVENT_SUBTYPE_KEY).and_then(Value::as_str);
             if looks_like_auth_error(result, subtype) {
-                let mut excerpt: String = result.trim().chars().take(200).collect();
-                if result.trim().chars().count() > 200 {
-                    excerpt.push('\u{2026}');
-                }
-                Some(excerpt)
+                Some(aidp_util::text::ellipsize(result.trim(), 200, "\u{2026}"))
             } else {
                 None
             }
@@ -239,16 +235,6 @@ fn stale_value<T: Clone>(slot: &CacheSlot<T>) -> Option<T> {
     lock(&slot.value).as_ref().map(|(_, value)| value.clone())
 }
 
-/// `mutex.try_lock()`, recovering a poisoned mutex the same way `lock()` does
-/// rather than propagating the poison.
-fn try_refresh_lock(mutex: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
-    match mutex.try_lock() {
-        Ok(guard) => Some(guard),
-        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-        Err(TryLockError::WouldBlock) => None,
-    }
-}
-
 /// Re-checks freshness under the refresh lock, then runs `compute` with no
 /// lock held and stores the result.
 fn refresh_and_store<T: Clone>(
@@ -270,10 +256,10 @@ fn cached<T: Clone>(slot: &CacheSlot<T>, ttl: Duration, compute: impl FnOnce() -
     if let Some(value) = fresh_value(slot, ttl) {
         return value;
     }
-    match try_refresh_lock(&slot.refresh) {
+    match try_lock(&slot.refresh) {
         Some(_guard) => refresh_and_store(slot, ttl, compute),
         None => stale_value(slot).unwrap_or_else(|| {
-            let _guard = slot.refresh.lock().unwrap_or_else(|e| e.into_inner());
+            let _guard = lock(&slot.refresh);
             refresh_and_store(slot, ttl, compute)
         }),
     }
@@ -408,16 +394,17 @@ pub fn providers_value(
 }
 
 /// First line of `<executable> --version` for provider `id`, the executable resolved as its launch
-/// does; `None` when absent, failing or timed out.
-fn probe_provider_version(
+/// does; `None` when absent, failing or still running after `limit`.
+pub fn probe_provider_version(
     config: &aidp_agents::ProvidersConfig,
     id: &str,
     program: &str,
+    limit: Duration,
 ) -> Option<String> {
     let executable = crate::builtin_providers::provider_executable(config, id, program)?;
     let mut cmd = Command::new(executable);
     cmd.arg(PROVIDER_VERSION_ARG);
-    let (success, stdout, _stderr) = run_bounded_with(cmd, PROVIDER_PROBE_TIMEOUT)?;
+    let (success, stdout, _stderr) = run_bounded_with(cmd, limit)?;
     success.then(|| stdout.lines().next().unwrap_or_default().trim().to_string())
 }
 
@@ -436,7 +423,7 @@ fn cached_providers_json(sessions: &SessionManager) -> Value {
     cached(providers_slot(), PROBE_CACHE_TTL, || {
         let config = sessions.providers_config();
         providers_value(&config, |id, program| {
-            probe_provider_version(&config, id, program)
+            probe_provider_version(&config, id, program, PROVIDER_PROBE_TIMEOUT)
         })
     })
 }

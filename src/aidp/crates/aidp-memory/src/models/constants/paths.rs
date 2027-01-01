@@ -48,7 +48,5 @@ pub const CSHARP_EXT: &str = "cs";
 pub const MARKDOWN_EXT: &str = "md";
 /// Path separator stored in the index.
 pub const SEPARATOR: char = '/';
-/// Windows path separator folded into `SEPARATOR`.
-pub const BACKSLASH: char = '\\';
 /// File holding the model service settings, under the memory folder.
 pub const MODEL_SETTINGS_FILE: &str = "model.json";

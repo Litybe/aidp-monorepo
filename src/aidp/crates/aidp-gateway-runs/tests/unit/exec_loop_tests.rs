@@ -117,6 +117,15 @@ fn signal_is_set_reads_booleans_numbers_and_text() {
 }
 
 #[test]
+fn signal_is_set_counts_above_zero_and_reads_text_like_an_expression() {
+    assert!(!signal_is_set(Some(&json!(-1))));
+    assert!(!signal_is_set(Some(&json!("false"))));
+    assert!(!signal_is_set(Some(&json!("0"))));
+    assert!(signal_is_set(Some(&json!("yes"))));
+    assert!(signal_is_set(Some(&json!({"a": 1}))));
+}
+
+#[test]
 fn shards_fold_the_overflow_into_the_last_one() {
     let shards = shard_labels(items(5), 3, true);
     assert_eq!(shards.len(), 3);

@@ -1,23 +1,26 @@
 use super::*;
-use crate::github_issues::tests::RoutedRunner;
+use aidp_testkit::scripted_runner::ScriptedRunner;
 
 const EXISTING: &str = r#"[{"name":"bug"},{"name":"dev"},{"name":"aidp:done"},{"name":"aidp:need-fix"},
   {"name":"aidp:ready"},{"name":"Code"}]"#;
 
-fn runner() -> Arc<RoutedRunner> {
+fn runner() -> Arc<ScriptedRunner> {
     Arc::new(
-        RoutedRunner::new()
-            .ok("label list", EXISTING)
-            .ok(
+        ScriptedRunner::new()
+            .rule("label list", 0, EXISTING)
+            .rule(
                 "--label aidp:need-fix",
+                0,
                 r#"[{"number":4,"title":"Review KO"}]"#,
             )
-            .ok(
+            .rule(
                 "--label aidp:done",
+                0,
                 r#"[{"number":10,"title":"PR ouverte"},{"number":11,"title":"PR mergée"}]"#,
             )
-            .ok(
+            .rule(
                 "pr list",
+                0,
                 r#"[{"number":50,"body":"Closes #10","closingIssuesReferences":[]},
                    {"number":51,"body":"","closingIssuesReferences":[{"number":99}]}]"#,
             ),

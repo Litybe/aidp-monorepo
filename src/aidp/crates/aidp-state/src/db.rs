@@ -5,8 +5,9 @@ use crate::models::constants::pragmas::*;
 use crate::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use crate::paths::db_path;
 use crate::plain_migration::migrate_plain_paths;
-use crate::plain_path::plain_path;
 use crate::session_paths_migration::migrate_session_paths;
+use aidp_util::paths::plain_path;
+use aidp_util::sync::{lock, recover};
 use anyhow::Context;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
@@ -86,9 +87,7 @@ impl StateDb {
         }
         let key = canonical_key(path)?;
         let registry = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut handles = registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut handles = lock(registry);
         handles.retain(|_, handle| handle.strong_count() > 0);
         if let Some(existing) = handles.get(&key).and_then(Weak::upgrade) {
             return Ok(existing);
@@ -150,9 +149,7 @@ impl StateDb {
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.connection)
     }
 
     /// Path of the database file; `None` for an in-memory database.
@@ -162,18 +159,12 @@ impl StateDb {
 
     /// True once `mark_ready` recorded `key` on this handle: a check already done for it.
     pub fn is_ready(&self, key: &str) -> bool {
-        self.ready_keys
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(key)
+        lock(&self.ready_keys).contains(key)
     }
 
     /// Records that the check named `key` succeeded on this handle, so callers skip it next time.
     pub fn mark_ready(&self, key: &str) {
-        self.ready_keys
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key.to_string());
+        lock(&self.ready_keys).insert(key.to_string());
     }
 
     /// Schema version stored in the database.
@@ -249,11 +240,7 @@ impl StateDb {
     }
 
     fn take_reader(&self, path: &Path) -> anyhow::Result<Connection> {
-        let pooled = self
-            .readers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pop();
+        let pooled = lock(&self.readers).pop();
         match pooled {
             Some(connection) => Ok(connection),
             None => self.open_reader(path),
@@ -261,20 +248,14 @@ impl StateDb {
     }
 
     fn return_reader(&self, connection: Connection) {
-        let mut pool = self
-            .readers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pool = lock(&self.readers);
         if pool.len() < READER_POOL_MAX {
             pool.push(connection);
         }
     }
 
     fn clear_readers(&self) {
-        self.readers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+        lock(&self.readers).clear();
     }
 
     /// Runs a read on a pooled read-only connection (or the shared connection in memory).
@@ -330,14 +311,7 @@ pub fn checkpoint_written_databases(wait: Duration) -> anyhow::Result<()> {
 fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<()> {
     let mut handles: Vec<Arc<StateDb>> = REGISTRY
         .get()
-        .map(|registry| {
-            registry
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .values()
-                .filter_map(Weak::upgrade)
-                .collect()
-        })
+        .map(|registry| lock(registry).values().filter_map(Weak::upgrade).collect())
         .unwrap_or_default();
     handles.extend(crate::vault_binding::bound_databases());
     let mut first_error = None;
@@ -359,17 +333,11 @@ fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<(
 /// removes the log when the last connection closes.
 impl Drop for StateDb {
     fn drop(&mut self) {
-        self.readers
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
+        recover(self.readers.get_mut()).clear();
         if self.path.is_none() || !self.has_written() {
             return;
         }
-        let connection = self
-            .connection
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let connection = recover(self.connection.get_mut());
         let _ = connection.execute_batch(PRAGMA_OPTIMIZE);
         if connection
             .busy_timeout(Duration::from_millis(DROP_CHECKPOINT_WAIT_MS))

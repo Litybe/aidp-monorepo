@@ -2,15 +2,18 @@
 
 pub(crate) use aidp_agents::config::CLAUDE_PROGRAM;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
 
+use aidp_agents::models::constants::child_process::{
+    INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE, PERSONA_SEPARATOR,
+};
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
@@ -18,13 +21,14 @@ use aidp_agents::{
     PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout,
     VoiceSetupReport, VoiceSupport,
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_core::sync::lock;
+use aidp_core::process_runner::{
+    for_each_line, wait_for_child, ProcessRunner, ProcessSpec, SpawnedChild,
+};
+use aidp_util::sync::{lock, recover, try_lock};
 use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::claude_control::ClaudeControl;
-use crate::models::constants::agentic_method::PERSONA_SEPARATOR;
 use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
@@ -67,9 +71,9 @@ const SESSION_ID_FLAG: &str = "--session-id";
 
 /// When an owned session started, as an RFC 3339 instant.
 fn started_iso(row: &OwnedSession) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(row.started_at_ms)
-        .unwrap_or_default()
-        .to_rfc3339()
+    aidp_util::time::iso_millis(
+        chrono::DateTime::from_timestamp_millis(row.started_at_ms).unwrap_or_default(),
+    )
 }
 
 /// The sessions of an alias in `project_path`: its registry rows, each enriched by the transcript scan when one has the id.
@@ -80,7 +84,7 @@ fn alias_sessions(
 ) -> Vec<ExternalSession> {
     owned
         .iter()
-        .filter(|row| aidp_agents::path_key::same_path(&row.cwd, project_path))
+        .filter(|row| aidp_util::paths::same_path(row.cwd.trim(), project_path.trim()))
         .map(|row| {
             scanned
                 .iter()
@@ -122,9 +126,6 @@ fn alias_summaries(
         .collect()
 }
 const PERSONA_FLAG: &str = "--append-system-prompt";
-const NO_STDOUT_MESSAGE: &str = "no stdout";
-const INPUT_CLOSED_MESSAGE: &str = "session input closed";
-const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DENY_MESSAGE: &str = "denied by the gateway";
 const DISPLAY_NAME: &str = "Claude";
 const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
@@ -351,26 +352,6 @@ pub(crate) fn user_message_line(prompt: &str) -> String {
 "
 }
 
-/// Wait for the child to exit, holding its mutex only for each poll so a cancel can still kill it.
-pub(crate) fn wait_for_child(child: &Mutex<Option<Box<dyn SpawnedChild>>>) -> Option<i32> {
-    loop {
-        let polled = {
-            let mut guard = lock(child);
-            let running = guard.as_mut()?;
-            let polled = running.try_wait();
-            if !matches!(polled, Ok(None)) {
-                guard.take();
-            }
-            polled
-        };
-        match polled {
-            Ok(Some(code)) => return Some(code),
-            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
-            Err(_) => return None,
-        }
-    }
-}
-
 /// The control response line allowing or denying the tool request `id`.
 fn permission_response_line(id: &str, allow: bool, input: Value) -> ControlResponseLine {
     let (behavior, message) = if allow {
@@ -421,10 +402,7 @@ impl ExitSignal {
             if let Some(reason) = *guard {
                 return reason;
             }
-            guard = self
-                .ended
-                .wait(guard)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard = recover(self.ended.wait(guard));
         }
     }
 }
@@ -545,7 +523,7 @@ fn fallback_text(questions: &Value, answers: &[AgentAnswer]) -> String {
 impl AgentControl for ClaudeControl {
     fn cancel(&self) -> Result<(), AgentError> {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut stdin) = self.stdin.try_lock() {
+        if let Some(mut stdin) = try_lock(&self.stdin) {
             stdin.take();
         }
         let killed = match lock(&self.child).as_mut() {
@@ -637,10 +615,8 @@ impl AgentControl for ClaudeControl {
     }
 
     fn close_input(&self) -> Result<(), AgentError> {
-        let mut stdin = self
-            .stdin
-            .try_lock()
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::WouldBlock))?;
+        let mut stdin = try_lock(&self.stdin)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::WouldBlock))?;
         stdin.take();
         Ok(())
     }
@@ -662,10 +638,10 @@ fn pump(
         ..
     } = control;
     let mut normalizer = ClaudeStreamNormalizer::with_questions(questions.clone());
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    for_each_line(stdout, |line| {
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            continue;
+            return ControlFlow::Continue(());
         }
         for event in normalizer.events_for_line(trimmed) {
             if let AgentEvent::PermissionRequest { id, input, .. } = &event {
@@ -673,7 +649,8 @@ fn pump(
             }
             let _ = events.send(aidp_agents::redact::redact_event(&secrets, event));
         }
-    }
+        ControlFlow::Continue(())
+    });
     lock(&questions).clear();
     let code = wait_for_child(&child);
     let reason = exit_reason(code, cancelled.load(Ordering::SeqCst));

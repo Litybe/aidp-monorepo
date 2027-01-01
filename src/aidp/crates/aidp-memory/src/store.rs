@@ -10,6 +10,7 @@ use crate::models::enums::Source;
 use crate::models::prune_report::PruneReport;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
+use aidp_util::sync::{lock, try_lock};
 use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -115,9 +116,7 @@ impl MemoryStore {
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.connection)
     }
 
     /// Path of the database file; `None` for an in-memory database.
@@ -132,7 +131,7 @@ impl MemoryStore {
         let Some(path) = &self.path else {
             return work(&self.lock());
         };
-        let Ok(mut shared) = self.reader.try_lock() else {
+        let Some(mut shared) = try_lock(&self.reader) else {
             return work(&Self::open_reader(path)?);
         };
         if shared.is_none() {
@@ -155,7 +154,7 @@ impl MemoryStore {
         if self.path.is_none() {
             return Ok(());
         }
-        if let Ok(mut shared) = self.reader.try_lock() {
+        if let Some(mut shared) = try_lock(&self.reader) {
             *shared = None;
         }
         self.lock()

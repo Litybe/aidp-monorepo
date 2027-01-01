@@ -91,7 +91,7 @@ fn snapshot_exposes_the_three_keys() {
 }
 
 mod poisoned_lock {
-    use crate::sync::lock;
+    use aidp_util::sync::lock;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
     use tracing::Level;

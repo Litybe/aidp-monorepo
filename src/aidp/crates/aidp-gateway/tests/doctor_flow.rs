@@ -1,7 +1,6 @@
 //! The pipeline doctor end to end: the real flow engine and native run executor, a scripted
 //! provider for every stage, investigations included, and a fake `aidp` for the issue comment.
 
-use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -41,6 +40,7 @@ use aidp_gateway::models::{
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
+use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use aidp_tickets::config::DoctorConfig;
 use serde_json::{json, Value};
@@ -82,31 +82,6 @@ pub(crate) struct FakeAidp {
     pub(crate) git: Option<Arc<FakeGit>>,
 }
 
-struct Finished {
-    stdout: Vec<u8>,
-}
-
-impl SpawnedChild for Finished {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(Cursor::new(std::mem::take(&mut self.stdout))))
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        None
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 impl ProcessRunner for FakeAidp {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
         let mut line = vec![spec.program.clone()];
@@ -141,8 +116,9 @@ impl ProcessRunner for FakeAidp {
             self.comments.lock().unwrap().push(body);
         }
         self.calls.lock().unwrap().push(args);
-        Ok(Box::new(Finished {
+        Ok(Box::new(ScriptedChild {
             stdout: b"{}".to_vec(),
+            ..ScriptedChild::default()
         }))
     }
 }
@@ -912,7 +888,7 @@ fn outside_run(world: &World, status: RunStatus) -> NativeRunView {
             ..StartNativeRun::default()
         },
         pending_gate: None,
-        started_at: chrono::Utc::now().to_rfc3339(),
+        started_at: aidp_util::time::iso_millis(chrono::Utc::now()),
         ended_at: None,
         plan: Vec::new(),
         stages: Vec::new(),

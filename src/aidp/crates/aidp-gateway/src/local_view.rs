@@ -15,6 +15,7 @@ use crate::run_files::{content_type_of, RunFilesReply, MAX_FILE_BYTES};
 use crate::session_images::{guard_path, Refusal};
 use crate::session_text_files::is_denied_name;
 use crate::static_ui::decode_segments;
+use aidp_util::url::encode_segment;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
 
@@ -32,19 +33,6 @@ fn is_viewable_name(name: &str) -> bool {
 /// True for a `GET` of a view URL: the token in the path stands for the authentication header.
 pub fn is_view_get(method: &Method, path: &str) -> bool {
     matches!(method, Method::Get | Method::Head) && path.starts_with(URL_PREFIX)
-}
-
-fn percent_encode(segment: &str) -> String {
-    segment
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || PERCENT_SAFE.contains(&byte) {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }
 
 fn refusal_reply(refusal: Refusal) -> RunFilesReply {
@@ -87,7 +75,7 @@ pub fn open_view(app: &App, body: serde_json::Value) -> RunFilesReply {
     let token = app.local_views.register(directory.to_path_buf());
     let url = format!(
         "{URL_PREFIX}{token}{SEGMENT_SEPARATOR}{}",
-        percent_encode(&name.to_string_lossy())
+        encode_segment(&name.to_string_lossy())
     );
     RunFilesReply::Json(
         STATUS_OK,
@@ -101,11 +89,13 @@ fn resolve(directory: &Path, segments: &[String]) -> Option<(PathBuf, String)> {
     let mut target = root.clone();
     target.extend(segments);
     let resolved = target.canonicalize().ok().filter(|found| found.is_file())?;
-    let plain = aidp_state::plain_path(&resolved)
+    let plain = aidp_util::paths::plain_path(&resolved)
         .to_string_lossy()
         .into_owned();
-    let plain_root = aidp_state::plain_path(&root).to_string_lossy().into_owned();
-    let relative = aidp_state::plain_path::path_under(&plain, &plain_root)?;
+    let plain_root = aidp_util::paths::plain_path(&root)
+        .to_string_lossy()
+        .into_owned();
+    let relative = aidp_util::paths::path_under(&plain, &plain_root)?;
     Some((
         resolved,
         relative.trim_start_matches(['/', '\\']).to_string(),

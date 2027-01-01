@@ -340,7 +340,13 @@ fn patch_dry_run_leaves_the_file_and_apply_preserves_everything_else() {
         .replace("speed: 3.5", "speed: 9")
         .replace("m_SortingOrder: 4", "m_SortingOrder: 7");
     assert_eq!(text, expected);
-    assert!(!file.with_extension("prefab.aidp-tmp").exists());
+    assert!(fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
 }
 
 #[test]

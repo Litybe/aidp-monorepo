@@ -4,10 +4,10 @@
 use crate::ledger::{self, Event};
 use crate::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use crate::models::constants::cli::{
-    APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON,
-    DETAIL_PURGED_FIELD, ERRORS_FIELD, FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD,
-    LEFT_FIELD, NO_PREVIOUS_STATUS, NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED,
-    SYNC_FIELD, TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
+    APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, DEFAULT_CANCEL_REASON, DETAIL_PURGED_FIELD,
+    ERRORS_FIELD, FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD, LEFT_FIELD,
+    NO_PREVIOUS_STATUS, NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED, SYNC_FIELD,
+    TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
 };
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use crate::models::track::Track;
@@ -572,7 +572,7 @@ fn log_text_line(e: &Event) -> String {
         .unwrap_or_default();
     format!(
         "{} {} {} -> {} ({}){}",
-        e.ts.to_rfc3339(),
+        aidp_util::time::iso_millis(e.ts),
         e.key,
         from,
         e.to.as_str(),
@@ -676,10 +676,7 @@ fn demand_text(d: &plan::Demand) -> String {
 }
 
 fn split_csv(s: &str) -> Vec<String> {
-    s.split(CSV_SEPARATOR)
-        .map(|x| x.trim().to_string())
-        .filter(|x| !x.is_empty())
-        .collect()
+    aidp_util::text::comma_list(s).map(str::to_string).collect()
 }
 
 #[cfg(test)]
