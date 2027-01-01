@@ -5,9 +5,8 @@ use crate::knowledge_note::parse_knowledge;
 use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::knowledge_proposals::{
     HISTORY_DIR, HISTORY_NAME_SEPARATOR, KEY_SOURCE, KEY_STATUS, KEY_SUPERSEDED_BY, KEY_UPDATED,
-    NOTE_EXTENSION,
 };
-use crate::models::constants::paths::INBOX_DIR;
+use crate::models::constants::paths::{INBOX_DIR, MARKDOWN_EXT, SEPARATOR};
 use crate::models::enums::NoteStatus;
 use crate::note_paths::{absolute, free_path, knowledge_rel_path, wikilink};
 use crate::note_text::{
@@ -110,10 +109,10 @@ impl NoteVault {
 
     fn archive_version(&self, rel: &str, content: &str) -> Result<()> {
         let flattened = rel
-            .strip_prefix(&format!("{KNOWLEDGE_DIR}/"))
+            .strip_prefix(&format!("{KNOWLEDGE_DIR}{SEPARATOR}"))
             .unwrap_or(rel)
-            .trim_end_matches(&format!(".{NOTE_EXTENSION}"))
-            .replace('/', HISTORY_NAME_SEPARATOR);
+            .trim_end_matches(&format!(".{MARKDOWN_EXT}"))
+            .replace(SEPARATOR, HISTORY_NAME_SEPARATOR);
         let parsed = parse_knowledge(content, NO_DATE);
         let stamp: String = parsed
             .front

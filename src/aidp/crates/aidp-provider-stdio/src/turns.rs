@@ -1,6 +1,7 @@
 //! One-prompt processes chained into a session: each message runs the CLI once, resuming the
 //! provider session; the session only ends on a failure, a close or a cancel.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
 use std::ops::ControlFlow;
@@ -17,7 +18,7 @@ use aidp_util::text::strip_bom;
 
 use crate::dialect::{StdioDialect, TurnTranslator};
 use crate::launch::{first_persona, process_spec};
-use crate::models::constants::child_process::{ERROR_SUBTYPE, EXIT_GRACE, FOLLOW_UP_WAIT};
+use crate::models::constants::child_process::{EXIT_GRACE, FOLLOW_UP_WAIT};
 use crate::models::enums::SessionPhase;
 use crate::models::exit_signal::ExitSignal;
 use crate::models::session_setup::SessionSetup;
@@ -164,7 +165,7 @@ impl<D: StdioDialect> StdioSession<D> {
     fn fail_start(&self, state: &mut TurnState, error: AgentError) -> AgentError {
         self.send(AgentEvent::TurnEnded {
             is_error: true,
-            subtype: Some(ERROR_SUBTYPE.to_string()),
+            subtype: Some(TurnSubtype::Error.as_str().to_string()),
             result: error.to_string(),
             cost_usd: None,
             usage: None,

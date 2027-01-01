@@ -1,99 +1,11 @@
-/// JSON key naming the ticket in command outputs.
-pub const KEY_FIELD: &str = "key";
-
-/// JSON key carrying the archived count in `aidp ticket archive`'s output.
-pub const ARCHIVED_FIELD: &str = "archived";
-
-/// JSON key carrying the previous status in a transition output.
-pub const FROM_FIELD: &str = "from";
-
-/// JSON key carrying the new status in a transition output.
-pub const TO_FIELD: &str = "to";
-
-/// JSON key carrying the ticket in `aidp ticket show`'s output.
-pub const TICKET_FIELD: &str = "ticket";
-
 /// JSON key marking a ticket whose detail was purged, added to the ticket object.
 pub const DETAIL_PURGED_FIELD: &str = "detailPurged";
-
-/// JSON key carrying the ticket body in `aidp ticket show`'s output.
-pub const BODY_FIELD: &str = "body";
-
-/// JSON key carrying the routed count in `route --from-unrouted`'s output.
-pub const ROUTED_FIELD: &str = "routed";
-
-/// JSON key carrying the count of tickets left in place.
-pub const LEFT_FIELD: &str = "left";
-
-/// JSON key carrying the routed ticket keys.
-pub const KEYS_FIELD: &str = "keys";
-
-/// JSON key carrying the per-ticket error messages.
-pub const ERRORS_FIELD: &str = "errors";
 
 /// Reserved service name under which unroutable tickets are parked.
 pub const UNROUTED_SERVICE: &str = "unrouted";
 
-/// Reason recorded when `aidp ticket cancel` is given none.
+/// Reason recorded when a cancellation is given none.
 pub const DEFAULT_CANCEL_REASON: &str = "cancelled-by-user";
-
-/// Flag appended to a `list --format text` line for a ticket without template.
-pub const NO_TEMPLATE_FLAG: &str = " [no-template]";
-
-/// Placeholder printed when a journal event has no previous status.
-pub const NO_PREVIOUS_STATUS: &str = "-";
-
-/// Error raised when `route` is given neither `--from-unrouted` nor KEY and `--service`.
-pub const ROUTE_ARGS_REQUIRED: &str =
-    "`route` requires either --from-unrouted, or both a KEY and --service";
-
-/// Error raised when `--from-unrouted` is combined with a KEY or `--service`.
-pub const FROM_UNROUTED_CONFLICT: &str = "--from-unrouted cannot be combined with a KEY or --service: pass --from-unrouted alone, or a KEY and --service without it";
-
-/// Stderr warning when no skill root is configured for `plan`.
-pub const SKILL_ROOT_UNSET_WARNING: &str =
-    "aidp ticket plan: AIDP_SKILL_ROOT is not set; using an empty template catalog";
-
-/// Builds the stderr warning for an unreadable skill root.
-pub fn skill_root_unreadable_warning(root: &str) -> String {
-    format!(
-        "aidp ticket plan: AIDP_SKILL_ROOT ({root}) is not a readable directory; \
-         using an empty template catalog"
-    )
-}
-
-/// Snake-case spelling of `in-progress`.
-pub const STATUS_IN_PROGRESS_SNAKE: &str = "in_progress";
-
-/// Flat spelling of `in-progress`.
-pub const STATUS_IN_PROGRESS_FLAT: &str = "inprogress";
-
-/// Snake-case spelling of `in-review`.
-pub const STATUS_IN_REVIEW_SNAKE: &str = "in_review";
-
-/// Flat spelling of `in-review`.
-pub const STATUS_IN_REVIEW_FLAT: &str = "inreview";
-
-/// American spelling of `cancelled`.
-pub const STATUS_CANCELED: &str = "canceled";
-
-/// Status list quoted by the unknown-status error.
-pub const STATUS_EXPECTED: &str = "todo/queued/in-progress/in-review/done/blocked/cancelled";
-
-/// Source list quoted by the unknown-source error.
-pub const SOURCE_EXPECTED: &str = "github/local";
-
-/// Lowercase issue type name `story`.
-pub const ISSUE_STORY: &str = "story";
-
-/// Lowercase issue type name `task`.
-pub const ISSUE_TASK: &str = "task";
-
-/// Lowercase issue type name `bug`.
-pub const ISSUE_BUG: &str = "bug";
-
-/// Lowercase issue type name `spike`.
-pub const ISSUE_SPIKE: &str = "spike";
 
 /// Help text of `aidp ticket new`.
 pub const HELP_NEW: &str = "Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{\"key\": ...}`";
@@ -134,8 +46,3 @@ pub const HELP_LIST_REASON: &str = "Keep only tickets whose `autopilot.blocked_r
 
 /// Help text of the `--from-unrouted` flag of `aidp ticket route`.
 pub const HELP_ROUTE_FROM_UNROUTED: &str = "Non-interactive batch: re-route every ticket parked under `service: unrouted` against the current routing rules, moving and unblocking every one that now matches. Mutually exclusive with KEY/`--service`";
-
-/// Field of the `aidp ticket import` output telling whether the notes were imported.
-pub const APPLIED_FIELD: &str = "applied";
-/// Field of the `aidp ticket import` output holding the comparison.
-pub const SYNC_FIELD: &str = "notes";

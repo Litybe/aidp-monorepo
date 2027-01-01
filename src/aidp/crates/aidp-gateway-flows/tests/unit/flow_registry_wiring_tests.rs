@@ -526,3 +526,11 @@ fn manager_sessions_adopt_only_the_live_step_session_of_the_execution() {
         None
     );
 }
+
+#[test]
+fn retry_effort_accepts_exactly_the_effort_levels() {
+    assert_eq!(
+        aidp_flows::models::constants::effort::KNOWN.as_slice(),
+        aidp_core::models::enums::EffortLevel::LABELS
+    );
+}

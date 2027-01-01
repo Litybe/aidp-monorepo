@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const BYTE_ORDER_MARK: char = '\u{feff}';
+/// Checkout the defaults point at, as `start-daemon.ps1` does.
+const DEFAULT_ROOT: &str = "D:\\AIDP";
 
 /// Why the config file on disk cannot be used; the file is then left as it is.
 #[derive(Debug)]
@@ -90,17 +92,18 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        let under_root = |rest: &str| format!("{DEFAULT_ROOT}\\{rest}");
         Self {
-            repo_root: "D:\\AIDP".into(),
-            daemon_pid_file: "D:\\AIDP\\gateway\\daemon.pid".into(),
-            gateway_dir: "D:\\AIDP\\gateway".into(),
-            skill_root: "D:\\AIDP\\skill".into(),
-            vault: "D:\\AIDP\\Vault".into(),
-            source_root: "D:\\AIDP\\src\\aidp".into(),
-            ui_dir: "D:\\AIDP\\src\\aidp-studio\\dist".into(),
+            repo_root: DEFAULT_ROOT.into(),
+            daemon_pid_file: under_root("gateway\\daemon.pid"),
+            gateway_dir: under_root("gateway"),
+            skill_root: under_root("skill"),
+            vault: under_root("Vault"),
+            source_root: under_root("src\\aidp"),
+            ui_dir: under_root("src\\aidp-studio\\dist"),
             lan_access: true,
-            ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
-            bin_dir: "D:\\AIDP\\bin".into(),
+            ui_token_file: under_root("gateway\\ui-token.txt"),
+            bin_dir: under_root("bin"),
             daemon_url: DEFAULT_GATEWAY_URL.into(),
             web_cmd: "npm run dev".into(),
             web_url: "http://127.0.0.1:5173".into(),
@@ -129,6 +132,25 @@ pub fn data_dir() -> PathBuf {
 }
 
 impl Config {
+    /// The Studio front of the checkout.
+    pub fn studio_dir(&self) -> PathBuf {
+        self.sources().join("aidp-studio")
+    }
+
+    /// The Rust workspace of the daemon and CLI.
+    pub fn crate_dir(&self) -> PathBuf {
+        self.sources().join("aidp")
+    }
+
+    /// The desk shell crate.
+    pub fn tauri_dir(&self) -> PathBuf {
+        self.sources().join("aidp-desk-web").join("src-tauri")
+    }
+
+    fn sources(&self) -> PathBuf {
+        Path::new(&self.repo_root).join("src")
+    }
+
     /// Loads the config, creating the file with defaults only when it is missing.
     pub fn load() -> Result<Self, ConfigError> {
         Self::load_from(&config_path())

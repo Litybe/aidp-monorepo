@@ -11,7 +11,8 @@ use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::rag_search_arguments::RagSearchArguments;
 use crate::models::rag_search_reply::RagSearchReply;
 use crate::models::tool_spec::ToolSpec;
-use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
+use aidp_agents::models::constants::mcp::RAG_SERVER_NAME;
+use aidp_daemon_client::{bearer, gateway_url};
 use aidp_memory::agent_roles::parse_domains;
 use aidp_memory::code_graph;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
@@ -19,6 +20,7 @@ use aidp_memory::models::hit_view::HitView;
 use aidp_memory::{format_skeleton, pack, GraphQuery, GraphResult, SearchQuery, Source};
 use aidp_state::models::constants::paths::{DB_FILE, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME};
 use aidp_util::env::ui_token;
+use aidp_util::http::AUTHORIZATION;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -232,7 +234,7 @@ pub struct McpRagServer<'a> {
 }
 
 impl McpToolServer for McpRagServer<'_> {
-    const NAME: &'static str = SERVER_NAME;
+    const NAME: &'static str = RAG_SERVER_NAME;
     const TOOLS: &'static [ToolSpec] = &[
         ToolSpec {
             name: TOOL_NAME,

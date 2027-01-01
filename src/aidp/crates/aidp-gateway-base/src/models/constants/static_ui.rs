@@ -1,7 +1,7 @@
 //! Constants of the web UI build served by `aidp gateway serve --ui-dir`.
 
 /// Environment variable naming the UI directory when `--ui-dir` is absent.
-pub const UI_DIR_ENV: &str = "AIDP_UI_DIR";
+pub const UI_DIR_ENV: &str = aidp_util::env::UI_DIR_ENV;
 /// Path prefix that always routes to the API, never to the UI.
 pub const API_PREFIX: &str = "/api";
 /// Entry document of the UI, the fallback of every client-side route.

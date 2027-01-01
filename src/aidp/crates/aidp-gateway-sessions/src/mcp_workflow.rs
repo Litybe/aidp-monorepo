@@ -4,6 +4,7 @@ use crate::mcp_hub_store::McpHubStore;
 use crate::models::constants::mcp_hub::*;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
 use aidp_gateway_base::models::workflow_mcp::WorkflowMcp;
+use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -34,8 +35,8 @@ pub fn declared_by_pipeline(
     template: &str,
 ) -> BTreeSet<String> {
     let directories: Vec<_> = [
-        skill_root.map(|root| root.join(PIPELINE_TEMPLATES_DIR)),
-        cwd.map(|cwd| cwd.join(PROJECT_PIPELINES_DIR)),
+        skill_root.map(|root| root.join(TEMPLATES_DIR)),
+        cwd.map(|cwd| cwd.join(PROJECT_FLOW_DIR)),
     ]
     .into_iter()
     .flatten()

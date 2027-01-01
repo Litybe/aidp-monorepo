@@ -1,12 +1,12 @@
 //! Which MCP servers the hub serves: the daemon defaults and the choice of each session.
 
 use crate::json_store::JsonStore;
-use crate::models::constants::mcp_hub::{
-    ALL_TOOLS, DEFAULT_ACTIVE_SERVER, SERVER_NAME, STORE_FILE,
-};
+use crate::models::constants::mcp_hub::{SERVER_NAME, STORE_FILE};
 use crate::models::mcp_hub_document::McpHubDocument;
 use crate::models::mcp_session_choice::McpSessionChoice;
 use crate::store::{document_error_of, UnreadableDocument};
+use aidp_agents::models::agent_spec::denies_whole_server;
+use aidp_agents::models::constants::mcp::RAG_SERVER_NAME;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -29,8 +29,7 @@ fn rules<'a>(
 
 /// A server is forbidden whole by an empty list or `*`.
 pub fn server_denied(denied: &BTreeMap<String, Vec<String>>, server: &str) -> bool {
-    rules(denied, server)
-        .any(|tools| tools.is_empty() || tools.iter().any(|tool| tool == ALL_TOOLS))
+    rules(denied, server).any(|tools| denies_whole_server(tools))
 }
 
 pub fn tool_denied(denied: &BTreeMap<String, Vec<String>>, server: &str, tool: &str) -> bool {
@@ -56,7 +55,7 @@ fn defaults_of(document: &McpHubDocument) -> BTreeSet<String> {
     document
         .defaults
         .clone()
-        .unwrap_or_else(|| BTreeSet::from([SERVER_NAME, DEFAULT_ACTIVE_SERVER].map(str::to_string)))
+        .unwrap_or_else(|| BTreeSet::from([SERVER_NAME, RAG_SERVER_NAME].map(str::to_string)))
 }
 
 /// Adds the hub to the lists saved before it could be switched off.

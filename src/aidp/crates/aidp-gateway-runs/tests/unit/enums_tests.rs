@@ -18,6 +18,8 @@ fn session_event_kind_variants_serialize_to_their_snake_case_string() {
         (SessionEventKind::Error, "error"),
         (SessionEventKind::UserReply, "user_reply"),
         (SessionEventKind::UserMessage, "user_message"),
+        (SessionEventKind::Model, "model"),
+        (SessionEventKind::Image, "image"),
     ];
     for (variant, expected) in cases {
         assert_eq!(serde_json::to_value(variant).unwrap(), json!(expected));

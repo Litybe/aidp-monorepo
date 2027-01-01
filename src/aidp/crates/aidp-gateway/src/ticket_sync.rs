@@ -7,6 +7,7 @@
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
 use aidp_tickets::model::Source;
+use aidp_tickets::models::constants::github::SOURCE_GITHUB;
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::TicketStore;
 use aidp_util::sync::lock;
@@ -16,9 +17,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-/// The only ticket source that exists.
-pub const SOURCE_GITHUB: &str = "github";
 
 const REFUSED_SOURCE: &str = "unknown ticket source (only `github`)";
 const NO_REPOS: &str =

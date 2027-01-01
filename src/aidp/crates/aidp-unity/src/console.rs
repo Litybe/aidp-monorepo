@@ -1,9 +1,13 @@
 //! Unity console log extraction from compile results, editor heartbeat and Editor.log.
 
 use crate::models::constants::console::*;
+use crate::models::{CompileError, LenientCompileResult};
 use crate::status::{last_compile, last_heartbeat};
 use aidp_api_types::{UnityConsoleEntry, UnityConsoleLevel, UnityConsoleResponse};
 use aidp_util::paths::to_forward_slashes;
+use serde::de::value::Error as ValueError;
+use serde::de::IntoDeserializer;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::File;
@@ -17,7 +21,7 @@ pub fn default_editor_log_path() -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let local = std::env::var_os(LOCAL_APP_DATA_ENV)?;
+        let local = std::env::var_os(aidp_util::env::LOCAL_APP_DATA_ENV)?;
         Some(
             PathBuf::from(local)
                 .join("Unity")
@@ -27,7 +31,7 @@ pub fn default_editor_log_path() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        let home = std::env::var_os(HOME_ENV)?;
+        let home = std::env::var_os(aidp_util::env::HOME_ENV)?;
         Some(
             PathBuf::from(home)
                 .join("Library")
@@ -38,7 +42,7 @@ pub fn default_editor_log_path() -> Option<PathBuf> {
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
-        let home = std::env::var_os(HOME_ENV)?;
+        let home = std::env::var_os(aidp_util::env::HOME_ENV)?;
         Some(
             PathBuf::from(home)
                 .join(".config")
@@ -198,39 +202,26 @@ pub fn collect_console(
     let mut all = Vec::new();
     let mut seen = HashSet::new();
 
-    if let Value::Object(compile) = last_compile(project_path) {
-        if let Some(errors) = compile.get(KEY_COMPILE_ERRORS).and_then(Value::as_array) {
-            for (idx, err) in errors.iter().enumerate() {
-                let message = err
-                    .get(KEY_COMPILE_MESSAGE)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
-                if message.is_empty() {
-                    continue;
-                }
-                let file = err
-                    .get(KEY_COMPILE_FILE)
-                    .and_then(Value::as_str)
-                    .map(to_forward_slashes);
-                let line = err
-                    .get(KEY_COMPILE_LINE)
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok());
-                let key = dedupe_key(UnityConsoleLevel::Error, file.as_deref(), line, &message);
-                if seen.insert(key) {
-                    all.push(UnityConsoleEntry {
-                        id: format!("compile-{idx}"),
-                        level: UnityConsoleLevel::Error,
-                        message,
-                        stack: None,
-                        file,
-                        line,
-                        source: SOURCE_COMPILE.to_string(),
-                    });
-                }
-            }
+    let compile = LenientCompileResult::deserialize(last_compile(project_path)).unwrap_or_default();
+    for (idx, err) in compile.errors.iter().enumerate() {
+        let err = CompileError::deserialize(err).unwrap_or_default();
+        let message = err.message.trim().to_string();
+        if message.is_empty() {
+            continue;
+        }
+        let file = err.file.as_deref().map(to_forward_slashes);
+        let line = err.line;
+        let key = dedupe_key(UnityConsoleLevel::Error, file.as_deref(), line, &message);
+        if seen.insert(key) {
+            all.push(UnityConsoleEntry {
+                id: format!("compile-{idx}"),
+                level: UnityConsoleLevel::Error,
+                message,
+                stack: None,
+                file,
+                line,
+                source: SOURCE_COMPILE.to_string(),
+            });
         }
     }
 
@@ -277,12 +268,12 @@ pub fn collect_console(
         }
     }
 
-    let wanted = match level_filter.map(str::to_lowercase).as_deref() {
-        Some(LEVEL_ERROR) => Some(UnityConsoleLevel::Error),
-        Some(LEVEL_WARNING) => Some(UnityConsoleLevel::Warning),
-        Some(LEVEL_LOG) => Some(UnityConsoleLevel::Log),
-        _ => None,
-    };
+    let wanted = level_filter.and_then(|level| {
+        let level = level.to_lowercase();
+        let parsed: Result<_, ValueError> =
+            UnityConsoleLevel::deserialize(level.into_deserializer());
+        parsed.ok()
+    });
     let entries: Vec<UnityConsoleEntry> = all
         .into_iter()
         .filter(|entry| wanted.is_none_or(|lvl| entry.level == lvl))

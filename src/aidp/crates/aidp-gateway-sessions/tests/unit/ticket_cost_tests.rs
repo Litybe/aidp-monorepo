@@ -323,7 +323,7 @@ fn anomalies_flag_the_ticket_far_above_the_others() {
         ));
     }
     let report = anomalies(&all, None, None);
-    assert_eq!(report.status, "ok");
+    assert_eq!(serde_json::to_value(&report).expect("json")["status"], "ok");
     assert!(report.any_flagged);
     let flagged: Vec<&str> = report
         .points
@@ -353,7 +353,10 @@ fn anomalies_need_three_tickets() {
         ),
     ];
     let report = anomalies(&all, None, None);
-    assert_eq!(report.status, "insufficient_data");
+    assert_eq!(
+        serde_json::to_value(&report).expect("json")["status"],
+        "insufficient_data"
+    );
     assert_eq!(report.n, 2);
 }
 

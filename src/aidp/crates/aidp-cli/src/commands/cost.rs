@@ -3,12 +3,21 @@ use super::CommandOutput;
 use crate::args::common::{DaemonUrl, StateDirArgs};
 use crate::args::CostOp;
 use crate::ctx::{home_path, provider_layout, Ctx};
+use crate::models::cost_model_row::CostModelRow;
+use crate::models::cost_report::CostReport;
+use crate::models::cost_stage_row::CostStageRow;
+use crate::models::counterfactual_report::CounterfactualReport;
+use crate::models::counterfactual_row::CounterfactualRow;
+use crate::models::ledger_row::LedgerRow;
+use crate::models::ledger_summary::LedgerSummary;
+use crate::models::token_breakdown::TokenBreakdown;
 use crate::state_db::existing_state_db;
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::{
     reprice_usage, ALL_BASELINES_SELECTOR, BASELINE_LABEL_PREFIX, COUNTERFACTUAL_BASELINES,
 };
 use aidp_core::knowledge::{LEGACY_KNOWLEDGE_DIR, ROUTING_DECISIONS_FILE, ROUTING_DIR};
+use aidp_core::models::constants::cost::ANOMALY_MIN_POINTS;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::run::{ComplexityBucket, UsageSource};
 use aidp_core::ExitStatus;
@@ -18,7 +27,6 @@ const COST_LEDGER_PRICING_UNAVAILABLE: &str =
     "aidp cost ledger: pricing grid unavailable, cost_usd written as null";
 const REPRICE_PRICING_UNAVAILABLE: &str = "cannot reprice the run";
 const LEDGER_MAX_LINES: usize = 20_000;
-const ANOMALY_MIN_POINTS: usize = 3;
 const LEDGER_SCHEMA_VERSION: u32 = 1;
 const NO_VAULT_REASON: &str = "no vault resolved";
 const NO_COST_LEDGER_NOTE: &str =
@@ -110,15 +118,6 @@ fn ticket(ctx: &Ctx, key: &str, url: &Option<String>) -> anyhow::Result<CommandO
     Ok(CommandOutput::json(ctx.format(), value))
 }
 
-fn tokens_json(usage: &aidp_core::run::StageUsage) -> serde_json::Value {
-    serde_json::json!({
-        "input": usage.input,
-        "output": usage.output,
-        "cache_creation": usage.cache_creation,
-        "cache_read": usage.cache_read,
-    })
-}
-
 fn show(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let format = ctx.format();
     let run_state = load_run(ctx, &ctx.workspace(), run)?;
@@ -127,6 +126,7 @@ fn show(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let mut total_usd = 0.0f64;
     let mut any_known = false;
     let mut all_unavailable = true;
+    let mut any_budget = false;
 
     for stage in &run_state.stages {
         let row = match &stage.usage {
@@ -134,41 +134,42 @@ fn show(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
                 if u.source == UsageSource::Jsonl {
                     all_unavailable = false;
                 }
+                if u.source == UsageSource::Budget {
+                    any_budget = true;
+                }
                 if let Some(c) = u.cost_usd {
                     total_usd += c;
                     any_known = true;
                 }
-                serde_json::json!({
-                    "stage": stage.name,
-                    "cost_usd": u.cost_usd,
-                    "source": u.source.as_str(),
-                    "model": u.model,
-                    "tokens": tokens_json(u),
-                })
+                CostStageRow {
+                    cost_usd: u.cost_usd,
+                    model: u.model.clone(),
+                    source: u.source.as_str(),
+                    stage: stage.name.clone(),
+                    tokens: Some(TokenBreakdown::from(u)),
+                }
             }
-            None => serde_json::json!({
-                "stage": stage.name,
-                "cost_usd": null,
-                "source": UsageSource::Unavailable.as_str(),
-                "model": null,
-                "tokens": null,
-            }),
+            None => CostStageRow {
+                cost_usd: None,
+                model: None,
+                source: UsageSource::Unavailable.as_str(),
+                stage: stage.name.clone(),
+                tokens: None,
+            },
         };
         stages.push(row);
     }
 
-    let by_model: Vec<serde_json::Value> = run_state
+    let by_model: Vec<CostModelRow> = run_state
         .cost
         .as_ref()
         .map(|c| {
             c.by_model
                 .iter()
-                .map(|(model, u)| {
-                    serde_json::json!({
-                        "model": model,
-                        "cost_usd": u.cost_usd,
-                        "tokens": tokens_json(u),
-                    })
+                .map(|(model, u)| CostModelRow {
+                    cost_usd: u.cost_usd,
+                    model: model.clone(),
+                    tokens: TokenBreakdown::from(u),
                 })
                 .collect()
         })
@@ -176,26 +177,24 @@ fn show(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
 
     let total_source = if any_known && !all_unavailable {
         UsageSource::Jsonl
-    } else if stages
-        .iter()
-        .any(|r| r["source"] == UsageSource::Budget.as_str())
-    {
+    } else if any_budget {
         UsageSource::Budget
     } else {
         UsageSource::Unavailable
     };
 
-    Ok(CommandOutput::json(
-        format,
-        serde_json::json!({
-            "run_id": run_state.run_id,
-            "pricing_version": run_state.cost.as_ref().and_then(|c| c.pricing_version.clone()),
-            "stages": stages,
-            "by_model": by_model,
-            "total_usd": if any_known { Some(total_usd) } else { None },
-            "total_source": total_source.as_str(),
-        }),
-    ))
+    let report = CostReport {
+        by_model,
+        pricing_version: run_state
+            .cost
+            .as_ref()
+            .and_then(|c| c.pricing_version.clone()),
+        run_id: run_state.run_id.clone(),
+        stages,
+        total_source: total_source.as_str(),
+        total_usd: any_known.then_some(total_usd),
+    };
+    Ok(CommandOutput::json(format, serde_json::to_value(report)?))
 }
 
 /// Where the routing ledger goes: `--out` wins outright, else the durable per-repo
@@ -217,19 +216,17 @@ fn ledger_destination(
 }
 
 /// One ledger line per sub-agent. Every field is numeric or categorical: no prompt text.
-fn ledger_row(
-    run_state: &aidp_core::run::RunState,
-    agent: &aidp_core::tokens::AgentUsage,
-    repo: &str,
+fn ledger_row<'a>(
+    run_state: &'a aidp_core::run::RunState,
+    agent: &'a aidp_core::tokens::AgentUsage,
+    repo: &'a str,
     prices: &aidp_core::cost::PriceTable,
-) -> serde_json::Value {
+) -> LedgerRow<'a> {
     let stage_state = run_state
         .stages
         .iter()
         .find(|s| Some(&s.name) == agent.stage.as_ref());
-    let status = stage_state
-        .map(|s| serde_json::to_value(s.status).unwrap_or(serde_json::Value::Null))
-        .unwrap_or(serde_json::Value::Null);
+    let status = stage_state.map(|s| s.status);
     let loop_iters = agent
         .stage
         .as_ref()
@@ -250,33 +247,28 @@ fn ledger_row(
         .load_error()
         .is_none()
         .then(|| prices.cost_usd(tier, &agent.usage, None));
-    serde_json::json!({
-        "v": LEDGER_SCHEMA_VERSION,
-        "run_id": run_state.run_id,
-        "repo": repo,
-        "template": run_state.pipeline_id,
-        "stage": agent.stage,
-        "task_id": agent.task_id,
-        "agent_id": agent.agent_id,
-        "agent_type": agent.agent_type,
-        "bucket": ComplexityBucket::Medium.as_str(),
-        "model_pinned": agent.model,
-        "model_used": agent.model,
-        "tokens": {
-            "input": agent.usage.input_tokens,
-            "output": agent.usage.output_tokens,
-            "cache_creation": agent.usage.cache_creation_input_tokens,
-            "cache_read": agent.usage.cache_read_input_tokens,
-        },
-        "tokens_source": UsageSource::Jsonl.as_str(),
-        "cost_usd": cost_usd,
-        "pricing_version": aidp_core::cost::pricing_version(),
-        "status": status,
-        "schema_valid": true,
-        "has_blocking_findings": serde_json::Value::Null,
-        "loop_iters": loop_iters,
-        "gate": gate,
-    })
+    LedgerRow {
+        agent_id: &agent.agent_id,
+        agent_type: agent.agent_type.as_deref(),
+        bucket: ComplexityBucket::Medium.as_str(),
+        cost_usd,
+        gate,
+        has_blocking_findings: None,
+        loop_iters,
+        model_pinned: agent.model.as_deref(),
+        model_used: agent.model.as_deref(),
+        pricing_version: aidp_core::cost::pricing_version(),
+        repo,
+        run_id: &run_state.run_id,
+        schema_valid: true,
+        stage: agent.stage.as_deref(),
+        status,
+        task_id: agent.task_id.as_deref(),
+        template: &run_state.pipeline_id,
+        tokens: TokenBreakdown::from(&agent.usage),
+        tokens_source: UsageSource::Jsonl.as_str(),
+        v: LEDGER_SCHEMA_VERSION,
+    }
 }
 
 /// Appends one row per agent to the ledger, returning the number written.
@@ -336,11 +328,11 @@ fn ledger(ctx: &Ctx, run: &str, out: Option<PathBuf>) -> anyhow::Result<CommandO
             diagnostics.push(format!("aidp cost ledger: write failed (swallowed): {e}"));
         }
     }
-    let summary = serde_json::json!({
-        "ledger_path": dest.display().to_string(),
-        "lines_written": lines_written,
-        "write_error": write_error,
-    });
+    let summary = LedgerSummary {
+        ledger_path: dest.display().to_string(),
+        lines_written,
+        write_error,
+    };
     Ok(CommandOutput::text(serde_json::to_string_pretty(&summary)?).with_diagnostics(diagnostics))
 }
 
@@ -414,24 +406,25 @@ fn counterfactual(ctx: &Ctx, run: &str, baseline: &str) -> anyhow::Result<Comman
         } else {
             format!("{label} would have cost less by {savings_pct:.1}%")
         };
-        results.push(serde_json::json!({
-            "baseline": label,
-            "actual": actual_total,
-            "counterfactual": counterfactual,
-            "savings": savings,
-            "savings_pct": savings_pct,
-            "interpretation": interpretation,
-        }));
+        results.push(CounterfactualRow {
+            actual: actual_total,
+            baseline: label,
+            counterfactual,
+            interpretation,
+            savings,
+            savings_pct,
+        });
     }
-    Ok(CommandOutput::json(
-        format,
-        serde_json::json!({
-            "run_id": run,
-            "pricing_version_used": run_state.cost.as_ref().and_then(|c| c.pricing_version.clone()),
-            "results": results,
-            "warning": COST_ONLY_WARNING,
-        }),
-    ))
+    let report = CounterfactualReport {
+        pricing_version_used: run_state
+            .cost
+            .as_ref()
+            .and_then(|c| c.pricing_version.clone()),
+        results,
+        run_id: run,
+        warning: COST_ONLY_WARNING,
+    };
+    Ok(CommandOutput::json(format, serde_json::to_value(report)?))
 }
 
 /// Outcome of `aidp cost anomaly`.

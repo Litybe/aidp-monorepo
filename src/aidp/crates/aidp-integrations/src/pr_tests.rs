@@ -1,6 +1,7 @@
 //! Reads the CI test run of a pull request, its artifacts and its test rounds, through `gh`.
 
 use crate::gh::{gh, pr_resolve_checked};
+use crate::models::constants::gh_args::{BRANCH_FLAG, JSON_FLAG, WORKFLOW_FLAG};
 use crate::models::constants::pr_tests::*;
 use crate::models::constants::workflow_run::*;
 use crate::models::pr_tests_fetch::PrTestsFetch;
@@ -39,13 +40,13 @@ fn newest_run(
         &[
             COMMAND_RUN,
             COMMAND_LIST,
-            FLAG_WORKFLOW,
+            WORKFLOW_FLAG,
             workflow,
-            FLAG_BRANCH,
+            BRANCH_FLAG,
             branch,
             FLAG_LIMIT,
             LIST_LIMIT,
-            FLAG_JSON,
+            JSON_FLAG,
             COMMIT_LIST_FIELDS,
         ],
         repo,

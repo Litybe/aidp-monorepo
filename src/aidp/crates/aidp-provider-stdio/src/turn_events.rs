@@ -1,8 +1,9 @@
 //! The events every one-shot provider words the same way.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::{AgentEvent, TokenUsage};
 
-use crate::models::constants::child_process::{ERROR_SUBTYPE, MESSAGE_SEPARATOR, SUCCESS_SUBTYPE};
+use crate::models::constants::child_process::MESSAGE_SEPARATOR;
 
 /// The end of a turn the CLI reported or its process imposed; no provider here prices it.
 pub fn turn_ended(
@@ -15,9 +16,9 @@ pub fn turn_ended(
         is_error: failed,
         subtype: Some(
             if failed {
-                ERROR_SUBTYPE
+                TurnSubtype::Error.as_str()
             } else {
-                SUCCESS_SUBTYPE
+                TurnSubtype::Success.as_str()
             }
             .to_string(),
         ),

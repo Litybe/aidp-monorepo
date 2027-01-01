@@ -1,4 +1,5 @@
 use super::*;
+use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 
 const BUG_TYPE: &str = "Bug";
 const STORY_TYPE: &str = "Story";

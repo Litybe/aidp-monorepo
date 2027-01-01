@@ -3,11 +3,12 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+use aidp_core::aidp_binary::AIDP_PROGRAM_NAME;
 use aidp_core::ExitStatus;
 use aidp_gateway::models::constants::launch_policy;
 use clap::{CommandFactory, FromArgMatches};
 use models::constants::embedded_command::{
-    ERROR_PREFIX, LINE_ENDING, PROGRAM, SERVER_REFUSAL, THREAD_FAILURE,
+    ERROR_PREFIX, LINE_ENDING, SERVER_REFUSAL, THREAD_FAILURE,
 };
 pub use models::embedded_command_result::EmbeddedCommandResult;
 
@@ -112,7 +113,7 @@ pub fn execute_embedded_with(
 }
 
 fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCommandResult {
-    let arguments = std::iter::once(PROGRAM.to_string()).chain(arguments);
+    let arguments = std::iter::once(AIDP_PROGRAM_NAME.to_string()).chain(arguments);
     let (cli, name) = match parse_cli_from(arguments) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -272,7 +273,7 @@ fn parse_cli() -> Result<(Cli, String), clap::Error> {
 
 /// True when `command`, a subcommand path, is a verb that only the flow may run, never a headless session.
 fn headless_session_refuses(command: &str) -> bool {
-    let invoked = format!("{PROGRAM} {command} ");
+    let invoked = format!("{AIDP_PROGRAM_NAME} {command} ");
     launch_policy::HEADLESS_DENIED_COMMANDS
         .iter()
         .any(|prefix| invoked.starts_with(&format!("{prefix} ")))

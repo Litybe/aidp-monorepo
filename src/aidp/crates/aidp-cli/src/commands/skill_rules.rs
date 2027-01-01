@@ -1,12 +1,12 @@
 use super::CommandOutput;
 use crate::args::SkillRulesOp;
 use crate::ctx::Ctx;
+use aidp_core::models::constants::git;
 use aidp_core::tool_client::ToolClient;
 use std::path::Path;
 
-const MERGE_BASE_ARGS: [&str; 1] = ["merge-base"];
-const HEAD_REF: &str = "HEAD";
-const DIFF_ARGS: [&str; 3] = ["diff", "--unified=0", "--no-color"];
+const MERGE_BASE_ARGS: [&str; 1] = [git::MERGE_BASE];
+const DIFF_ARGS: [&str; 3] = [git::DIFF, "--unified=0", "--no-color"];
 const EMPTY_RUN_ID: &str = "";
 
 /// `aidp skill-rules check`: writes the findings.json of the rule scan to `--out`.
@@ -45,7 +45,7 @@ fn git_output(ctx: &Ctx, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
 /// The unified diff from the merge-base of `base` and HEAD to the working tree.
 fn git_diff(ctx: &Ctx, repo: &Path, base: &str) -> anyhow::Result<String> {
     let mut merge_base_args: Vec<&str> = MERGE_BASE_ARGS.to_vec();
-    merge_base_args.extend([base, HEAD_REF]);
+    merge_base_args.extend([base, git::HEAD_REF]);
     let merge_base = git_output(ctx, repo, &merge_base_args)?;
     let mut diff_args: Vec<&str> = DIFF_ARGS.to_vec();
     diff_args.push(merge_base.trim());

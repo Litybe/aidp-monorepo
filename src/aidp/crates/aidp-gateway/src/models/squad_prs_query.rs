@@ -4,7 +4,6 @@ use aidp_integrations::models::enums::lane::Lane;
 const KEY_LANE: &str = "lane";
 const KEY_REPO: &str = "repo";
 const KEY_AUTHOR: &str = "author";
-const KEY_BOTS: &str = "bots";
 const KEY_TEXT: &str = "q";
 
 /// Filters of `GET /api/prs`, applied to the cached rows of each request.
@@ -28,8 +27,8 @@ impl SquadPrsQuery {
         let lane = get(KEY_LANE)
             .map(|value| parse_word::<Lane>(KEY_LANE, &value))
             .transpose()?;
-        let bots = get(KEY_BOTS)
-            .map(|value| parse_word::<BotsFilter>(KEY_BOTS, &value))
+        let bots = get("bots")
+            .map(|value| parse_word::<BotsFilter>("bots", &value))
             .transpose()?
             .unwrap_or_default();
         Ok(SquadPrsQuery {

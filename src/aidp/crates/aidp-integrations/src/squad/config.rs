@@ -1,13 +1,13 @@
 //! Loading of the optional `squad` key of `~/.aidp/config.json`.
 
-use crate::models::constants::squad::{CONFIG_FILE_DIR, CONFIG_FILE_NAME, SQUAD_CONFIG_KEY};
+use crate::models::constants::squad::SQUAD_CONFIG_KEY;
 use crate::models::squad_config::SquadConfig;
 use std::path::Path;
 
 /// The squad config of the current user; defaults when absent or unreadable.
 pub fn load_config() -> SquadConfig {
-    aidp_util::paths::home_dir()
-        .map(|home| load_config_from(&home.join(CONFIG_FILE_DIR).join(CONFIG_FILE_NAME)))
+    aidp_core::vault::config_file()
+        .map(|path| load_config_from(&path))
         .unwrap_or_default()
 }
 

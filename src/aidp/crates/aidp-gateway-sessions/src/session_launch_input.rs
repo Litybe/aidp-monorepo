@@ -128,11 +128,11 @@ pub const PERMISSION_MODES: &[&str] = &[
 
 /// The usual effort levels; a provider may offer others (its catalog lists them).
 pub const EFFORTS: &[&str] = &[
-    EFFORT_LOW,
-    EFFORT_MEDIUM,
-    EFFORT_HIGH,
-    EFFORT_XHIGH,
-    EFFORT_MAX,
+    EffortLevel::Low.as_str(),
+    EffortLevel::Medium.as_str(),
+    EffortLevel::High.as_str(),
+    EffortLevel::Xhigh.as_str(),
+    EffortLevel::Max.as_str(),
 ];
 
 /// Reject a `permissionMode` outside [`PERMISSION_MODES`].

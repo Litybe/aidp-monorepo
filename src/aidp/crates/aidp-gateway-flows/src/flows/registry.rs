@@ -13,7 +13,9 @@ use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
 pub use crate::models::budget_guard::{AlwaysAllow, BudgetGuard};
 use crate::models::constants::aidp::AIDP_PROGRAM;
-use crate::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
+use crate::models::constants::flow_facts::{
+    OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE, OUTPUT_RUN_DIR, OUTPUT_RUN_ID, OUTPUT_SESSION_ID,
+};
 use crate::models::enums::SessionStatus;
 pub use crate::models::enums::{
     ActionErrorKind, BuiltinAction, BuiltinProbe, Engine, SessionStart, SessionState,
@@ -55,13 +57,7 @@ pub const WITH_ENGINE: &str = "engine";
 /// Autonomous mode of a pipeline step whose `with` omits the key.
 pub const DEFAULT_AUTONOMOUS: bool = true;
 
-const DEFAULT_FAIL_MESSAGE: &str = "fail action";
 const ERROR_DETAIL_MAX_CHARS: usize = 2000;
-const OUTPUT_RESULT: &str = "result";
-const OUTPUT_STDOUT: &str = "stdout";
-const OUTPUT_RUN_ID: &str = "runId";
-const OUTPUT_SESSION_ID: &str = "sessionId";
-const OUTPUT_RUN_DIR: &str = "runDir";
 const NATIVE_OUTPUT_FILES: &[(&str, &str)] = &[
     (OUTPUT_PR_FILE, PR_FILE),
     (OUTPUT_PR_BODY_FILE, PR_BODY_FILE),
@@ -73,12 +69,8 @@ const OUTPUT_VERIFY: &str = "verify";
 const PR_BODY_FILE: &str = "pr-body.md";
 const FINDINGS_FILE: &str = "findings.json";
 const VERIFY_FILE: &str = "verify.json";
-const RUN_STATUS_KEY: &str = "status";
-const TIMEOUT_MESSAGE: &str = "timed out";
-const SPAWN_FAILED_MESSAGE: &str = "cannot start the process";
 const EXIT_CODES_BUSINESS: &[i32] = &[3, 4, 6];
 const PLACEHOLDER_KEY: &str = "key";
-const MISSING_VALUE_MESSAGE: &str = "missing value for placeholder";
 
 /// A deterministic verb of a flow. It reads the real state before it writes.
 pub trait FlowAction: Send + Sync {
@@ -119,7 +111,7 @@ impl FlowAction for FailAction {
         let message = with
             .get(WITH_MESSAGE)
             .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_FAIL_MESSAGE)
+            .unwrap_or("fail action")
             .to_string();
         let business =
             with.get(WITH_KIND).and_then(Value::as_str) == Some(ActionErrorKind::Business.as_str());
@@ -247,7 +239,7 @@ impl FlowAction for SubprocessAction {
         let mut child = match context.runner.spawn(&spec) {
             Ok(child) => child,
             Err(error) => {
-                return ActionOutcome::TechnicalError(format!("{SPAWN_FAILED_MESSAGE}: {error}"))
+                return ActionOutcome::TechnicalError(format!("cannot start the process: {error}"))
             }
         };
         let timeout = self.resolved_timeout();
@@ -257,7 +249,7 @@ impl FlowAction for SubprocessAction {
         };
         let Some(code) = output.code else {
             return ActionOutcome::TechnicalError(format!(
-                "{TIMEOUT_MESSAGE} after {}s",
+                "timed out after {}s",
                 timeout.as_secs()
             ));
         };
@@ -297,7 +289,7 @@ fn placeholder_value(
     }
     match with.get(name) {
         Some(Value::String(text)) => Ok(text.clone()),
-        Some(Value::Null) | None => Err(format!("{MISSING_VALUE_MESSAGE} `{name}`")),
+        Some(Value::Null) | None => Err(format!("missing value for placeholder `{name}`")),
         Some(other) => Ok(other.to_string()),
     }
 }
@@ -334,9 +326,9 @@ pub fn classify_exit(
 fn outputs_of(stdout: &str) -> BTreeMap<String, Value> {
     match serde_json::from_str::<Value>(stdout.trim()) {
         Ok(Value::Object(map)) => map.into_iter().collect(),
-        Ok(other) => BTreeMap::from([(OUTPUT_RESULT.to_string(), other)]),
+        Ok(other) => BTreeMap::from([("result".to_string(), other)]),
         Err(_) if stdout.trim().is_empty() => BTreeMap::new(),
-        Err(_) => BTreeMap::from([(OUTPUT_STDOUT.to_string(), json!(stdout.trim()))]),
+        Err(_) => BTreeMap::from([("stdout".to_string(), json!(stdout.trim()))]),
     }
 }
 
@@ -606,7 +598,7 @@ impl ManagerSessions {
             ));
         };
         let status = crate::runs::normalize(&run.run_dir)
-            .and_then(|view| view[RUN_STATUS_KEY].as_str().map(str::to_string))
+            .and_then(|view| view["status"].as_str().map(str::to_string))
             .unwrap_or_else(|| PipelineRunStatus::Failed.as_str().to_string());
         let outputs = session_outputs(session_id, Some(&run.run_id), Some(&run.run_dir));
         Some((outcome_status(status, record.status), outputs))

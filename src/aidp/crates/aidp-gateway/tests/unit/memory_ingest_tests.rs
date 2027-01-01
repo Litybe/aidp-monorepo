@@ -189,17 +189,15 @@ fn reindex_runs_in_the_background_and_publishes_counters() {
     let project = mini_project();
     let hub = hub(&state);
     let events = hub.bus.subscribe();
-    let job = ReindexJob {
-        project: ProjectRef {
+    let job = ReindexJob::files(
+        ProjectRef {
             key: "demo".to_string(),
             root: project.path().to_path_buf(),
         },
-        sources: vec![Source::Doc],
-        full: false,
-        trigger: "api".to_string(),
-        embed_only: false,
-        ticket_text: false,
-    };
+        vec![Source::Doc],
+        false,
+        ReindexTrigger::Api,
+    );
     assert_eq!(hub.enqueue_reindex(job), Enqueued::Started);
     let data = wait_reindexed(&events);
     assert_eq!(data["ok"], true);
@@ -498,14 +496,12 @@ fn the_hub_retriever_follows_the_embedder_and_the_lexical_flag() {
     let workspace = mini_project();
     let hub = vault_hub(&state, &vault, true);
     let store = hub.store().unwrap();
-    hub.enqueue_reindex(ReindexJob {
-        project: project_in(&workspace),
-        sources: vec![Source::Doc],
-        full: false,
-        trigger: "api".to_string(),
-        embed_only: false,
-        ticket_text: false,
-    });
+    hub.enqueue_reindex(ReindexJob::files(
+        project_in(&workspace),
+        vec![Source::Doc],
+        false,
+        ReindexTrigger::Api,
+    ));
     while hub.reindexing() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -554,15 +550,8 @@ fn an_issue_key_that_climbs_out_or_names_another_service_has_no_route() {
     assert!(hub.ticket_route("repo", "secret").is_none());
 }
 
-fn queued_job(trigger: &str, full: bool) -> ReindexJob {
-    ReindexJob {
-        project: project(),
-        sources: vec![Source::Doc],
-        full,
-        trigger: trigger.to_string(),
-        embed_only: false,
-        ticket_text: false,
-    }
+fn queued_job(trigger: ReindexTrigger, full: bool) -> ReindexJob {
+    ReindexJob::files(project(), vec![Source::Doc], full, trigger)
 }
 
 #[test]
@@ -572,29 +561,35 @@ fn a_job_for_the_same_work_is_not_queued_twice_and_a_full_one_upgrades_it() {
     lock(&hub.queue).running = true;
 
     assert_eq!(
-        hub.enqueue_reindex(queued_job("api", false)),
+        hub.enqueue_reindex(queued_job(ReindexTrigger::Api, false)),
         Enqueued::Queued
     );
     assert_eq!(
-        hub.enqueue_reindex(queued_job("api", false)),
+        hub.enqueue_reindex(queued_job(ReindexTrigger::Api, false)),
         Enqueued::Duplicate
     );
     assert_eq!(
-        hub.enqueue_reindex(queued_job("merge", false)),
+        hub.enqueue_reindex(queued_job(ReindexTrigger::Merge, false)),
         Enqueued::Duplicate
     );
     assert_eq!(
-        hub.enqueue_reindex(queued_job("api", true)),
+        hub.enqueue_reindex(queued_job(ReindexTrigger::Api, true)),
         Enqueued::Duplicate
     );
-    let mut other_sources = queued_job("api", false);
-    other_sources.sources = vec![Source::Code];
+    let mut other_sources = queued_job(ReindexTrigger::Api, false);
+    other_sources.kind = ReindexKind::Files {
+        sources: vec![Source::Code],
+        full: false,
+    };
     assert_eq!(hub.enqueue_reindex(other_sources), Enqueued::Queued);
 
     let queue = lock(&hub.queue);
     assert_eq!(queue.jobs.len(), 2);
-    assert!(queue.jobs[0].full);
-    assert_eq!(queue.jobs[0].trigger, "api");
+    assert!(matches!(
+        queue.jobs[0].kind,
+        ReindexKind::Files { full: true, .. }
+    ));
+    assert_eq!(queue.jobs[0].trigger.as_str(), "api");
 }
 
 #[test]
@@ -604,7 +599,11 @@ fn a_flood_of_identical_requests_leaves_one_pending_job() {
     lock(&hub.queue).running = true;
     for index in 0..500 {
         hub.enqueue_reindex(queued_job(
-            if index % 2 == 0 { "api" } else { "merge" },
+            if index % 2 == 0 {
+                ReindexTrigger::Api
+            } else {
+                ReindexTrigger::Merge
+            },
             false,
         ));
     }
@@ -803,4 +802,27 @@ fn a_slow_handling_never_drops_an_event_of_the_bus() {
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
     }
+}
+
+#[test]
+fn the_outcome_of_a_re_index_keeps_its_published_fields() {
+    let job = queued_job(ReindexTrigger::CatchUp, false);
+    let report = IndexReport {
+        indexed: 1,
+        updated: 2,
+        removed: 3,
+        unchanged: 4,
+        chunks: 5,
+        embedded: 6,
+        duration_ms: 7,
+        ..Default::default()
+    };
+    assert_eq!(
+        reindex_payload(&job, &report).to_string(),
+        r#"{"chunks":5,"durationMs":7,"embedded":6,"indexed":1,"ok":true,"project":"demo","removed":3,"trigger":"catch-up","unchanged":4,"updated":2}"#
+    );
+    assert_eq!(
+        failure_payload(&job, "boom").to_string(),
+        r#"{"error":"boom","ok":false,"project":"demo","trigger":"catch-up"}"#
+    );
 }

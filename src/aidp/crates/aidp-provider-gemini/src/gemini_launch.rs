@@ -1,10 +1,11 @@
 //! What a `gemini` launch is made of: argv, prompt and process description.
 
 use aidp_agents::AgentSpec;
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 
 use crate::models::constants::gemini_launch::{
     APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, RESUME_FLAG, STREAM_JSON,
+    OUTPUT_FORMAT_FLAG, RESUME_FLAG,
 };
 use crate::models::enums::GeminiApprovalMode;
 

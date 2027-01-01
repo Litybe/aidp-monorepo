@@ -13,7 +13,7 @@ pub struct Hit {
     pub title: String,
     pub score: f64,
     pub text: String,
-    /// `bm25` for a direct match, `graph` for a neighbour of a matched symbol.
+    /// The label of a [`crate::models::enums::Via`].
     pub via: String,
 }
 

@@ -4,8 +4,9 @@ use super::db::update_state;
 use super::RunState;
 use crate::context_provider::ContextProvider;
 use crate::models::constants::knowledge_context::{
-    DEFAULT_KNOWLEDGE_AGENT, ISSUE_INPUT_KEYS, ISSUE_TEXT_INPUT_KEYS, ISSUE_TEXT_MAX_CHARS,
+    ISSUE_INPUT_KEYS, ISSUE_TEXT_INPUT_KEYS, ISSUE_TEXT_MAX_CHARS,
 };
+use crate::models::enums::AgentRole;
 use crate::models::knowledge_settings::KnowledgeSettings;
 use crate::models::stage_context_request::StageContextRequest;
 use crate::pipeline::{self, Pipeline, Stage};
@@ -35,7 +36,7 @@ pub fn stage_context_request(
         agent_type: stage
             .agent
             .clone()
-            .unwrap_or_else(|| DEFAULT_KNOWLEDGE_AGENT.to_string()),
+            .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
         route: settings.route,
         issue: input_text(state, &ISSUE_INPUT_KEYS),
         issue_text: input_text(state, &ISSUE_TEXT_INPUT_KEYS)

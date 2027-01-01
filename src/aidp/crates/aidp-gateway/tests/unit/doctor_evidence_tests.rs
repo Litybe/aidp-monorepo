@@ -75,7 +75,7 @@ fn the_bundle_copies_the_flow_files_and_indexes_them() {
     let index: Value =
         serde_json::from_str(&std::fs::read_to_string(evidence.join(EVIDENCE_INDEX_FILE)).unwrap())
             .unwrap();
-    assert_eq!(index[INCIDENT_KEY]["key"], KEY);
+    assert_eq!(index["incident"]["key"], KEY);
     assert_eq!(index[FILES_KEY].as_array().unwrap().len(), files.len() - 1);
     let pr: Value =
         serde_json::from_str(&std::fs::read_to_string(evidence.join(PR_FILE)).unwrap()).unwrap();

@@ -143,9 +143,12 @@ pub fn force_ticket(
     bus.emit(EVENT_TICKET_STATUS, serde_json::to_value(event)?);
     if ticket.github.is_some() {
         let port = aidp_integrations::github_issues::GhIssuePort::new();
-        if let Err(error) =
-            aidp_tickets::github_sync::label_ticket(store, &port, key, target.state_label())
-        {
+        if let Err(error) = aidp_tickets::github_sync::label_ticket(
+            store,
+            &port,
+            key,
+            target.state_label().suffix(),
+        ) {
             tracing::warn!(key, %error, "forced state label left for the next write-back");
         }
     }

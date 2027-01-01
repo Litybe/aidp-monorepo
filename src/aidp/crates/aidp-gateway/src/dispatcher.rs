@@ -5,21 +5,41 @@ use crate::bus::Bus;
 use crate::flows::{FlowEngine, FlowEngineError};
 use crate::health::{self, SweptWorktree, WorktreeRemoveFailure, WorktreeSweepReport};
 use crate::launcher::RunLauncher;
+use crate::models::budget_explainer::BudgetExplainer;
+use crate::models::budget_reserves::BudgetReserves;
+use crate::models::constants::bus_events::{
+    DISPATCHER_ORIGIN_KIND, SESSION_ANSWERED_EVENT, SESSION_QUESTION_EVENT,
+    WORKTREE_REMOVE_FAILED_EVENT,
+};
 use crate::models::constants::flow_inputs::{
     INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_TRACK,
 };
 use crate::models::constants::subscription_quotas::EVENT_USAGE_QUOTAS_UPDATED;
 use crate::models::constants::ticket_flow::FLOW_SESSION_PREFIX;
+use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use crate::models::dispatch_error_report::DispatchErrorReport;
+use crate::models::dispatch_report::DispatchReport;
+use crate::models::dispatcher_resumed_event::DispatcherResumedEvent;
+use crate::models::dispatcher_waiting_event::DispatcherWaitingEvent;
+use crate::models::enums::release_rule::ReleaseRule;
+use crate::models::enums::tick_scope::TickScope;
 use crate::models::enums::{FlowTicketReason, PrClassification, SessionStatus};
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::launched_run::LaunchedRun;
+use crate::models::live_rate_limit::LiveRateLimit;
+use crate::models::live_window::LiveWindow;
 use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
 use crate::models::native_run_view::NativeRunView;
+use crate::models::quotas_updated_event::QuotasUpdatedEvent;
+use crate::models::ticket_reviewed_event::TicketReviewedEvent;
+use crate::models::unplanned_report::UnplannedReport;
+use crate::models::worktree_removed_event::WorktreeRemovedEvent;
 use crate::models::{
     ActionBody, AdoptResponse, DispatcherPausedChangedEvent, TicketStartedEvent, TicketStatusEvent,
 };
 use crate::multi_budget::{to_budget_state, to_rate_snapshot};
 use crate::native_runs::dispatch::autonomous_env;
+use crate::pr_actions::EVENT_MERGED as EVENT_PR_MERGED;
 use crate::projects::Projects;
 use crate::prs::TICKET_BRANCH_PREFIXES;
 use crate::sessions::{
@@ -29,10 +49,13 @@ use crate::sessions::{
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_core::models::constants::git::ORIGIN_REMOTE;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_core::tool_client::ToolClient;
 use aidp_core::DomainError;
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
+use aidp_integrations::models::constants::pr_policy::HEAD_SHA_KEY;
 use aidp_integrations::pr::PrState as GhPrState;
 use aidp_tickets::budget;
 use aidp_tickets::dispatcher_state::{
@@ -41,6 +64,9 @@ use aidp_tickets::dispatcher_state::{
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::lifecycle;
 use aidp_tickets::model::{self, Actor, IssueType, Status};
+use aidp_tickets::models::constants::github::PR_CLOSED_REASON;
+use aidp_tickets::models::enums::dispatcher_mode::DispatcherMode;
+use aidp_tickets::models::enums::verdict_kind::VerdictKind;
 use aidp_tickets::models::enums::DispatcherLaunch;
 use aidp_tickets::plan;
 use aidp_tickets::store::{ListFilter, TicketStore};
@@ -68,8 +94,6 @@ const LAUNCH_DIR: &str = "launch";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
 const SUBSCRIPTION_QUOTA_SECS: u64 = 60;
 const DEFAULT_TICK_SECONDS: u64 = 60;
-const DISPATCHER_ORIGIN_KIND: &str = "dispatcher";
-const RATE_LIMIT_REJECTED: &str = "rejected";
 const TICK_REASON_TIMER: &str = "timer";
 const TICK_REASON_SESSION_ENDED: &str = "session-ended";
 const TICK_REASON_QUOTA_UPDATED: &str = "quota-updated";
@@ -84,19 +108,8 @@ const EVENT_DISPATCHER_WAITING: &str = "dispatcher.waiting";
 const EVENT_DISPATCHER_RESUMED: &str = "dispatcher.resumed";
 const EVENT_DISPATCHER_PAUSED_CHANGED: &str = "dispatcher.paused_changed";
 const EVENT_TICKET_STARTED: &str = "ticket.started";
-const EVENT_TICKET_STATUS: &str = "ticket.status";
 const EVENT_TICKET_REVIEWED: &str = "ticket.reviewed";
-const EVENT_SESSION_QUESTION: &str = "session.question";
-const EVENT_SESSION_ANSWERED: &str = "session.answered";
-const EVENT_PR_MERGED: &str = "pr.merged";
 const EVENT_WORKTREE_REMOVED: &str = "worktree.removed";
-const EVENT_WORKTREE_REMOVE_FAILED: &str = "worktree.remove_failed";
-const FIELD_SALVAGED_REF: &str = "salvagedRef";
-const FIELD_PATH: &str = "path";
-const FIELD_ATTEMPTS: &str = "attempts";
-const FIELD_WARNINGS: &str = "warnings";
-const BLOCKED_REASON_PR_CLOSED: &str = "pr-closed";
-const HEAD_REF_OID_KEY: &str = "headRefOid";
 const SWEEP_INTERVAL_SECS: u64 = 1800;
 const HIDDEN_DIR_PREFIX: char = '.';
 const GENERATED_DIR_PREFIX: char = '_';
@@ -115,76 +128,11 @@ const STAGE_TICK_END: char = '`';
 const STAGE_COLON_MARKER: &str = "stage:";
 const FIELD_TYPE: &str = "type";
 const FIELD_DATA: &str = "data";
-const WINDOW_FIVE_HOUR_KEY: &str = "5h";
-const WINDOW_SEVEN_DAY_KEY: &str = "7d";
-const VERDICT_WAIT: &str = "wait";
-const VERDICT_PAUSED: &str = "paused";
-const FIELD_UPDATED_AT: &str = "updatedAt";
-const FIELD_PROVIDERS: &str = "providers";
-const FIELD_APPLIED: &str = "applied";
-const FIELD_LAUNCHED: &str = "launched";
-const FIELD_SKIPPED: &str = "skipped";
-const FIELD_LAUNCHES: &str = "launches";
-const FIELD_SLOTS_USED: &str = "slotsUsed";
-const FIELD_SLOTS_MAX: &str = "slotsMax";
-const FIELD_LAST_REASON: &str = "lastReason";
-const FIELD_MODE: &str = "mode";
 const FIELD_PAUSED: &str = "paused";
 const FIELD_CONFIG_ERROR: &str = "configError";
-const FIELD_TICKETS_SYNCED: &str = "ticketsSynced";
-const FIELD_ERROR: &str = "error";
-const FIELD_UNTIL: &str = "until";
-const FIELD_WINDOW: &str = "window";
-const FIELD_UTILIZATION: &str = "utilization";
-const FIELD_LIMIT: &str = "limit";
 const FIELD_KEY: &str = "key";
 const FIELD_STATUS: &str = "status";
 const FIELD_SESSION_ID: &str = "sessionId";
-const FIELD_PR: &str = "pr";
-const FIELD_REASON: &str = "reason";
-const FIELD_RESETS_AT: &str = "resetsAt";
-const FIELD_LEVEL: &str = "level";
-const FIELD_IS_USING_OVERAGE: &str = "isUsingOverage";
-const FIELD_FIVE_HOUR: &str = "fiveHour";
-const FIELD_SEVEN_DAY: &str = "sevenDay";
-const FIELD_OBSERVED_AT: &str = "observedAt";
-const FIELD_VERDICT: &str = "verdict";
-const FIELD_LIVE: &str = "live";
-const FIELD_RESERVES: &str = "reserves";
-const FIELD_LEARNED: &str = "learned";
-const FIELD_UNREFLECTED: &str = "unreflected";
-const FIELD_STATS: &str = "stats";
-
-/// The `mode` the dispatcher reports and persists.
-#[derive(Clone, Copy)]
-enum DispatcherMode {
-    Busy,
-    NoVault,
-    Paused,
-    Waiting,
-    Normal,
-}
-
-impl DispatcherMode {
-    /// The wire slug of the mode.
-    const fn as_str(self) -> &'static str {
-        match self {
-            DispatcherMode::Busy => "busy",
-            DispatcherMode::NoVault => "no-vault",
-            DispatcherMode::Paused => "paused",
-            DispatcherMode::Waiting => "waiting",
-            DispatcherMode::Normal => "normal",
-        }
-    }
-}
-
-/// The wire key of a rate-limit window.
-const fn window_key(window: &budget::WindowKind) -> &'static str {
-    match window {
-        budget::WindowKind::FiveHour => WINDOW_FIVE_HOUR_KEY,
-        budget::WindowKind::SevenDay => WINDOW_SEVEN_DAY_KEY,
-    }
-}
 
 /// Emits `ticket.status` on the bus from the typed payload.
 fn emit_ticket_status(bus: &Bus, key: &str, status: &str) {
@@ -196,10 +144,18 @@ fn emit_ticket_status(bus: &Bus, key: &str, status: &str) {
     }
 }
 
+/// Whether the persisted verdict spelling `verdict` stops every launch.
+fn holds_launches(verdict: &str) -> bool {
+    matches!(
+        VerdictKind::from_label(verdict),
+        Some(VerdictKind::Wait | VerdictKind::Paused)
+    )
+}
+
 /// A finished ticket (`done`, `cancelled`, or `blocked: pr-closed`) frees its worktree.
 fn releasable(status: Status, blocked_reason: Option<&str>) -> bool {
     matches!(status, Status::Done | Status::Cancelled)
-        || (status == Status::Blocked && blocked_reason == Some(BLOCKED_REASON_PR_CLOSED))
+        || (status == Status::Blocked && blocked_reason == Some(PR_CLOSED_REASON))
 }
 
 /// Shows on `state` whether the config pauses the dispatcher.
@@ -265,12 +221,22 @@ const BUSY_MODE: &str = DispatcherMode::Busy.as_str();
 
 /// The report of a tick skipped because another one holds the tick lock.
 fn busy_report(reason: &str) -> Value {
-    json!({ FIELD_MODE: BUSY_MODE, FIELD_LAST_REASON: reason, FIELD_LAUNCHED: [], FIELD_SKIPPED: [] })
+    idle_report(BUSY_MODE, reason)
 }
 
-/// Wire slug for a launch skipped because the dispatcher's own slot ceiling is full.
-/// It has no [`aidp_tickets::SkipReason`] variant of its own.
-const NO_SLOT_REASON: &str = "no-slot";
+/// The report of a tick that did nothing in `mode`.
+fn idle_report(mode: &str, reason: &str) -> Value {
+    report_value(DispatchReport {
+        mode: Some(mode.to_string()),
+        last_reason: Some(reason.to_string()),
+        ..DispatchReport::default()
+    })
+}
+
+/// The JSON of a typed report or payload; `null` if it cannot be serialised, which these cannot.
+fn report_value(report: impl serde::Serialize) -> Value {
+    serde_json::to_value(report).unwrap_or_default()
+}
 
 /// How the dispatcher reaches git and waits between delete attempts.
 /// Tests inject a scripted runner and a sleeper that returns at once.
@@ -337,14 +303,6 @@ struct LaunchedSession {
     key: String,
     session_id: String,
     service: String,
-}
-
-/// `report` with a `warnings` array, left untouched when there is no warning.
-fn with_warnings(mut report: Value, warnings: &[String]) -> Value {
-    if !warnings.is_empty() {
-        report[FIELD_WARNINGS] = json!(warnings);
-    }
-    report
 }
 
 /// What deleting a ticket's worktree did.
@@ -522,11 +480,9 @@ fn final_pr_state(view: &Value) -> Option<lifecycle::PrState> {
     let state = view
         .get(STATE_KEY)
         .and_then(|state| serde_json::from_value::<GhPrState>(state.clone()).ok())?;
-    match state {
-        GhPrState::Merged => Some(lifecycle::PrState::Merged),
-        GhPrState::Closed => Some(lifecycle::PrState::Closed),
-        _ => None,
-    }
+    state
+        .ticket_state()
+        .filter(|state| *state != lifecycle::PrState::Open)
 }
 
 /// The resident dispatcher.
@@ -614,12 +570,11 @@ const PAUSE_LEAF_KEY: &str = "paused";
 
 /// The report of a tick that did nothing because the configuration files do not parse.
 fn invalid_config_report(reason: &str, error: &str) -> Value {
-    json!({
-        FIELD_MODE: DispatcherMode::Paused.as_str(),
-        FIELD_LAST_REASON: reason,
-        FIELD_CONFIG_ERROR: error,
-        FIELD_LAUNCHED: [],
-        FIELD_SKIPPED: [],
+    report_value(DispatchReport {
+        mode: Some(DispatcherMode::Paused.as_str().to_string()),
+        last_reason: Some(reason.to_string()),
+        config_error: Some(error.to_string()),
+        ..DispatchReport::default()
     })
 }
 
@@ -817,7 +772,7 @@ fn to_plan_verdict(v: &budget::Verdict, custom_why: Option<&str>) -> plan::Verdi
             let reason = match custom_why {
                 Some(text) => text.to_string(),
                 None => {
-                    let window_label = window_key(window);
+                    let window_label = window.short_key();
                     format!(
                         "{window_label} window at {}% >= {}%",
                         (*utilization * 100.0).round(),
@@ -1005,10 +960,10 @@ impl Dispatcher {
         if force_emit || changed {
             self.bus.emit(
                 EVENT_USAGE_QUOTAS_UPDATED,
-                json!({
-                    FIELD_UPDATED_AT: now_iso(),
-                    FIELD_PROVIDERS: quotas.len(),
-                    FIELD_APPLIED: true,
+                report_value(QuotasUpdatedEvent {
+                    updated_at: now_iso(),
+                    providers: quotas.len(),
+                    applied: true,
                 }),
             );
         }
@@ -1274,20 +1229,25 @@ impl Dispatcher {
     /// writes nothing.
     pub fn plan_only(&self) -> Value {
         if self.vault_root.as_os_str().is_empty() {
-            return json!({ FIELD_MODE: DispatcherMode::NoVault.as_str(), FIELD_LAUNCHES: [], FIELD_SKIPPED: [] });
+            return report_value(UnplannedReport {
+                mode: DispatcherMode::NoVault.as_str(),
+                launches: Vec::new(),
+                skipped: Vec::new(),
+            });
         }
         let store = match TicketStore::open(&self.vault_root) {
             Ok(s) => s,
-            Err(e) => return json!({ FIELD_ERROR: e.to_string() }),
+            Err(e) => {
+                return report_value(DispatchErrorReport {
+                    error: e.to_string(),
+                })
+            }
         };
         let built = self.build_plan(&store, None);
         let mut v = serde_json::to_value(&built.dispatch_plan).unwrap_or_else(|_| json!({}));
         if let Some(obj) = v.as_object_mut() {
             if store.config().dispatcher.paused {
-                obj.insert(
-                    FIELD_MODE.to_string(),
-                    json!(DispatcherMode::Paused.as_str()),
-                );
+                obj.insert("mode".to_string(), json!(DispatcherMode::Paused.as_str()));
             }
             obj.insert(
                 "budget".to_string(),
@@ -1300,19 +1260,19 @@ impl Dispatcher {
     /// One dispatch cycle: never panics, never holds a lock across `start()`, never waits on another tick.
     /// It returns `{"mode": "busy"}` at once when a tick is in flight, and runs the GitHub label write-back and merge probe.
     pub fn tick(&self, reason: &str) -> Value {
-        self.tick_inner(reason, true, None)
+        self.tick_inner(reason, TickScope::Housekeeping, None)
     }
 
     /// Same as [`Dispatcher::tick`] but skips the housekeeping and merge probe for this one call.
     /// For on-demand single-ticket starts, which must not block on network housekeeping.
     pub fn tick_local(&self, reason: &str) -> Value {
-        self.tick_inner(reason, false, None)
+        self.tick_inner(reason, TickScope::LaunchOnly, None)
     }
 
     /// Same as [`Dispatcher::tick_local`], carrying `key` as a force intent for that one ticket.
     /// It is inert outside a budget wait, and a separate method keeps the `tick` signatures unchanged.
     pub fn tick_local_forced(&self, reason: &str, key: &str) -> Value {
-        self.tick_inner(reason, false, Some(key))
+        self.tick_inner(reason, TickScope::LaunchOnly, Some(key))
     }
 
     /// The sweeps and probes of what was already launched. Returns the in-progress list when the
@@ -1320,7 +1280,7 @@ impl Dispatcher {
     fn follow_started(
         &self,
         store: &TicketStore,
-        run_housekeeping: bool,
+        scope: TickScope,
     ) -> Option<Vec<aidp_tickets::model::Ticket>> {
         if self.first_tick.swap(false, Ordering::SeqCst) {
             self.sweep_orphans(store);
@@ -1332,7 +1292,7 @@ impl Dispatcher {
             engine.retry_failed_restores();
         }
 
-        if !run_housekeeping {
+        if scope == TickScope::LaunchOnly {
             return None;
         }
         let due = match *lock(&self.last_sync) {
@@ -1351,7 +1311,7 @@ impl Dispatcher {
         self.probe_native_runs(store)
     }
 
-    fn tick_inner(&self, reason: &str, run_housekeeping: bool, force_key: Option<&str>) -> Value {
+    fn tick_inner(&self, reason: &str, scope: TickScope, force_key: Option<&str>) -> Value {
         // A forced start is a human's intent that no later tick would replay: it waits its turn.
         let _tick_guard = match try_lock(&self.tick_lock) {
             Some(guard) => guard,
@@ -1364,7 +1324,7 @@ impl Dispatcher {
                     "no vault configured (AIDP_VAULT / ~/.aidp/config.json); every tick is a no-op until one is set"
                 );
             }
-            return json!({ FIELD_MODE: DispatcherMode::NoVault.as_str(), FIELD_LAST_REASON: reason, FIELD_LAUNCHED: [], FIELD_SKIPPED: [] });
+            return idle_report(DispatcherMode::NoVault.as_str(), reason);
         }
 
         let store = match TicketStore::open(&self.vault_root) {
@@ -1374,7 +1334,9 @@ impl Dispatcher {
                     "cannot open the ticket store at {}: {e}",
                     self.vault_root.display()
                 );
-                return json!({ FIELD_ERROR: e.to_string() });
+                return report_value(DispatchErrorReport {
+                    error: e.to_string(),
+                });
             }
         };
         aidp_tickets::config::apply_system_settings(&self.vault_root);
@@ -1400,7 +1362,7 @@ impl Dispatcher {
 
         // A budget wait only stops the launches: what already runs is still swept and probed.
         if let Some(report) = self.waiting_noop(&store, reason) {
-            self.follow_started(&store, run_housekeeping);
+            self.follow_started(&store, scope);
             return report;
         }
 
@@ -1409,18 +1371,14 @@ impl Dispatcher {
 
         // A paused dispatcher only stops claiming new tickets (the plan skips them as `paused`):
         // the sweeps, the probes and the lanes of the flows already started go on.
-        let tickets_synced: Option<Value> = None;
-        let shared_in_progress = self.follow_started(&store, run_housekeeping);
+        let shared_in_progress = self.follow_started(&store, scope);
 
         // The shown mode is `paused` whenever the config pauses, so the wait is read from the
         // budget verdict too.
         let was_waiting = {
             let previous = lock(&self.state);
             previous.mode == DispatcherMode::Waiting.as_str()
-                || matches!(
-                    previous.budget.verdict.as_str(),
-                    VERDICT_WAIT | VERDICT_PAUSED
-                )
+                || holds_launches(&previous.budget.verdict)
         };
         let BuiltPlan {
             dispatch_plan,
@@ -1431,7 +1389,7 @@ impl Dispatcher {
             manual_warnings,
         } = self.build_plan(&store, shared_in_progress);
 
-        let is_waiting = matches!(budget_state.verdict.as_str(), VERDICT_WAIT | VERDICT_PAUSED);
+        let is_waiting = holds_launches(&budget_state.verdict);
         let wait_until = match &rich_verdict {
             budget::Verdict::Wait { until_ms, .. } => iso_of_millis(*until_ms),
             _ => None,
@@ -1444,22 +1402,24 @@ impl Dispatcher {
                     utilization,
                     limit,
                     ..
-                } => (Some(window_key(window).to_string()), *utilization, *limit),
+                } => (Some(window.short_key().to_string()), *utilization, *limit),
                 _ => (None, budget_state.utilization_5h, budget_state.limit_5h),
             };
             self.bus.emit(
                 EVENT_DISPATCHER_WAITING,
-                json!({
-                    FIELD_UNTIL: wait_until,
-                    FIELD_WINDOW: window,
-                    FIELD_UTILIZATION: utilization,
-                    FIELD_LIMIT: limit,
+                report_value(DispatcherWaitingEvent {
+                    until: wait_until.as_deref(),
+                    window: window.as_deref(),
+                    utilization,
+                    limit,
                 }),
             );
         } else if !is_waiting && was_waiting {
             self.bus.emit(
                 EVENT_DISPATCHER_RESUMED,
-                json!({ FIELD_REASON: BUDGET_RESUME_REASON }),
+                report_value(DispatcherResumedEvent {
+                    reason: BUDGET_RESUME_REASON,
+                }),
             );
         }
 
@@ -1524,19 +1484,18 @@ impl Dispatcher {
         };
         self.write_state(&store, &state);
 
-        let mut report = with_warnings(
-            json!({
-                FIELD_LAUNCHED: launched,
-                FIELD_SKIPPED: skipped,
-                FIELD_SLOTS_USED: state.slots.used,
-                FIELD_SLOTS_MAX: state.slots.max,
-                FIELD_TICKETS_SYNCED: tickets_synced,
-            }),
-            &launch_warnings,
-        );
-        if cfg.paused {
-            report[FIELD_MODE] = json!(DispatcherMode::Paused.as_str());
-        }
+        let report = report_value(DispatchReport {
+            mode: cfg
+                .paused
+                .then(|| DispatcherMode::Paused.as_str().to_string()),
+            launched,
+            skipped,
+            slots_used: Some(state.slots.used),
+            slots_max: Some(state.slots.max),
+            tickets_synced: Some(Value::Null),
+            warnings: launch_warnings,
+            ..DispatchReport::default()
+        });
         self.bus.emit(EVENT_DISPATCHER_TICK, report.clone());
         report
     }
@@ -1687,12 +1646,11 @@ impl Dispatcher {
             budget: next_budget,
         };
         self.write_state(store, &state);
-        let report = json!({
-            FIELD_MODE: DispatcherMode::Waiting.as_str(),
-            FIELD_LAUNCHED: Vec::<String>::new(),
-            FIELD_SKIPPED: Vec::<SkippedEntry>::new(),
-            FIELD_SLOTS_USED: state.slots.used,
-            FIELD_SLOTS_MAX: state.slots.max,
+        let report = report_value(DispatchReport {
+            mode: Some(DispatcherMode::Waiting.as_str().to_string()),
+            slots_used: Some(state.slots.used),
+            slots_max: Some(state.slots.max),
+            ..DispatchReport::default()
         });
         self.bus.emit(EVENT_DISPATCHER_TICK, report.clone());
         Some(report)
@@ -1764,16 +1722,15 @@ impl Dispatcher {
             skipped: skipped.clone(),
         };
         self.write_state(store, &state);
-        let report = with_warnings(
-            json!({
-                FIELD_MODE: state.mode,
-                FIELD_LAUNCHED: launched,
-                FIELD_SKIPPED: skipped,
-                FIELD_SLOTS_USED: state.slots.used,
-                FIELD_SLOTS_MAX: state.slots.max,
-            }),
-            &warnings,
-        );
+        let report = report_value(DispatchReport {
+            mode: Some(state.mode),
+            launched,
+            skipped,
+            slots_used: Some(state.slots.used),
+            slots_max: Some(state.slots.max),
+            warnings,
+            ..DispatchReport::default()
+        });
         self.bus.emit(EVENT_DISPATCHER_TICK, report.clone());
         report
     }
@@ -1822,7 +1779,7 @@ impl Dispatcher {
         };
 
         let forced = if lane_full {
-            ForcedLaunch::without_session(skipped(NO_SLOT_REASON))
+            ForcedLaunch::without_session(skipped(aidp_tickets::SkipReason::NoSlot))
         } else {
             self.run_forced_launch(store, key, FORCED_OVER_PAUSE_REASON)
         };
@@ -1973,10 +1930,7 @@ impl Dispatcher {
     pub fn state_json(&self) -> Value {
         let mut value = serde_json::to_value(&*lock(&self.state)).unwrap_or_else(|_| json!({}));
         if let (Some(error), Some(object)) = (self.config_error(), value.as_object_mut()) {
-            object.insert(
-                FIELD_MODE.to_string(),
-                json!(DispatcherMode::Paused.as_str()),
-            );
+            object.insert("mode".to_string(), json!(DispatcherMode::Paused.as_str()));
             object.insert(FIELD_PAUSED.to_string(), json!(true));
             object.insert(FIELD_CONFIG_ERROR.to_string(), json!(error));
         }
@@ -1988,22 +1942,20 @@ impl Dispatcher {
     pub fn budget_json(&self) -> Value {
         let persisted = lock(&self.state).budget.clone();
 
-        let live = self.sessions.rate_limit();
-        let live_json = live.as_ref().map(|info| {
-            let window = |w: &crate::sessions::RateLimitWindow| {
-                json!({
-                    FIELD_UTILIZATION: w.utilization,
-                    FIELD_RESETS_AT: iso_of_millis(w.resets_at * 1000),
-                    FIELD_LEVEL: aidp_api_types::UsageLevel::of_used(w.utilization),
-                })
+        let info = self.sessions.rate_limit();
+        let live = info.as_ref().map(|info| {
+            let window = |w: &crate::sessions::RateLimitWindow| LiveWindow {
+                utilization: w.utilization,
+                resets_at: iso_of_millis(w.resets_at * 1000),
+                level: aidp_api_types::UsageLevel::of_used(w.utilization),
             };
-            json!({
-                FIELD_STATUS: info.status,
-                FIELD_IS_USING_OVERAGE: info.is_using_overage,
-                FIELD_FIVE_HOUR: info.five_hour.as_ref().map(window),
-                FIELD_SEVEN_DAY: info.seven_day.as_ref().map(window),
-                FIELD_OBSERVED_AT: iso_of_millis(info.observed_at),
-            })
+            LiveRateLimit {
+                status: &info.status,
+                is_using_overage: info.is_using_overage,
+                five_hour: info.five_hour.as_ref().map(window),
+                seven_day: info.seven_day.as_ref().map(window),
+                observed_at: iso_of_millis(info.observed_at),
+            }
         });
 
         let budget_cfg = if self.vault_root.as_os_str().is_empty() {
@@ -2013,16 +1965,16 @@ impl Dispatcher {
         };
         let stats = budget::BudgetStats::load(&self.vault_root);
 
-        json!({
-            FIELD_VERDICT: serde_json::to_value(&persisted).unwrap_or_else(|_| json!({})),
-            FIELD_LIVE: live_json,
-            FIELD_RESERVES: {
-                FIELD_FIVE_HOUR: persisted.reserve_5h,
-                FIELD_SEVEN_DAY: persisted.reserve_7d,
-                FIELD_LEARNED: budget_cfg.learn,
+        report_value(BudgetExplainer {
+            verdict: &persisted,
+            live,
+            reserves: BudgetReserves {
+                five_hour: persisted.reserve_5h,
+                seven_day: persisted.reserve_7d,
+                learned: budget_cfg.learn,
             },
-            FIELD_UNREFLECTED: persisted.unreflected,
-            FIELD_STATS: serde_json::to_value(&stats).unwrap_or_else(|_| json!({})),
+            unreflected: persisted.unreflected,
+            stats: &stats,
         })
     }
 
@@ -2089,6 +2041,8 @@ impl Dispatcher {
             .iter()
             .find_map(|prefix| {
                 crate::changes::pr_for_branch(Path::new(cwd), &format!("{prefix}{key}"))
+                    .ok()
+                    .flatten()
             })
             .map(|v| json_value_to_pr_info(&v))
     }
@@ -2482,7 +2436,7 @@ impl Dispatcher {
             if let Some(p) = &pr {
                 self.bus.emit(
                     EVENT_TICKET_REVIEWED,
-                    json!({ FIELD_KEY: key, FIELD_PR: p.url }),
+                    report_value(TicketReviewedEvent { key, pr: &p.url }),
                 );
             }
         }
@@ -2498,7 +2452,19 @@ impl Dispatcher {
         key: &str,
         cwd: &str,
     ) -> Option<LaunchAttemptOutcome> {
-        let candidate = crate::pr_adoption::find_for_ticket(Path::new(cwd), key)?;
+        let candidate = match crate::pr_adoption::find_for_ticket(Path::new(cwd), key) {
+            Ok(found) => found?,
+            Err(e) => {
+                if !self.has_github_origin(Path::new(cwd)) {
+                    return None;
+                }
+                warn!("cannot check the pull requests of {key}: {}", e.detail());
+                return Some(skipped_with_detail(
+                    aidp_tickets::SkipReason::PrCheckFailed,
+                    e.detail(),
+                ));
+            }
+        };
         let adopted = store.update_with(key, |ticket, _, _| {
             Ok(lifecycle::adopt(
                 ticket,
@@ -2521,6 +2487,13 @@ impl Dispatcher {
         self.announce_adoption(&ticket, &event);
         let reason = event.reason.unwrap_or_default();
         Some(skipped_with_detail(reason, candidate.adopted.pr.url))
+    }
+
+    /// Whether `origin` of the clone at `cwd` is on github.com, as git reads it.
+    fn has_github_origin(&self, cwd: &Path) -> bool {
+        ToolClient::git(self.worktree_ops.runner.as_ref(), cwd)
+            .text(&["remote", "get-url", ORIGIN_REMOTE])
+            .is_ok_and(|url| crate::doctor::harness_repos::remote_repo(&url).is_some())
     }
 
     /// Journals the adoption transition (already saved) and announces it.
@@ -2657,6 +2630,8 @@ impl Dispatcher {
             let references = merge_probe_references(&candidate.key, recorded_number, flow_owned);
             let Some(view) = first_pr_view(&references, |reference| {
                 crate::changes::pr_for_branch(Path::new(&project.path), reference)
+                    .ok()
+                    .flatten()
             }) else {
                 continue;
             };
@@ -2691,7 +2666,7 @@ impl Dispatcher {
                 lifecycle::PrState::Merged | lifecycle::PrState::Closed
             ) {
                 let merged_oid = matches!(pr_state, lifecycle::PrState::Merged)
-                    .then(|| view.get(HEAD_REF_OID_KEY).and_then(Value::as_str))
+                    .then(|| view.get(HEAD_SHA_KEY).and_then(Value::as_str))
                     .flatten();
                 self.remove_ticket_worktree(&ticket.key, &ticket.service, merged_oid);
             }
@@ -2740,8 +2715,8 @@ impl Dispatcher {
         let data = &ev[FIELD_DATA];
         match ty {
             EVENT_SESSION_ENDED => self.on_session_ended(data),
-            EVENT_SESSION_QUESTION => self.on_session_question(data),
-            EVENT_SESSION_ANSWERED => self.on_session_answered(data),
+            SESSION_QUESTION_EVENT => self.on_session_question(data),
+            SESSION_ANSWERED_EVENT => self.on_session_answered(data),
             EVENT_PR_MERGED => self.on_pr_merged(data),
             EVENT_TICKET_STATUS => self.on_ticket_status(data),
             EVENT_RATE_LIMIT | EVENT_USAGE_QUOTAS_UPDATED => self.on_quota_updated(data),
@@ -2751,7 +2726,7 @@ impl Dispatcher {
 
     /// Re-evaluates a waiting dispatcher as soon as a live quota update arrives on the bus.
     fn on_quota_updated(&self, data: &Value) {
-        if data[FIELD_APPLIED].as_bool() == Some(true) {
+        if data["applied"].as_bool() == Some(true) {
             return;
         }
         if lock(&self.state).mode == DispatcherMode::Waiting.as_str() {
@@ -2762,7 +2737,7 @@ impl Dispatcher {
     /// A merged PR frees its ticket's worktree; the ticket is named by the event's `key`.
     fn on_pr_merged(&self, data: &Value) {
         if let Some(key) = data[FIELD_KEY].as_str() {
-            self.release_worktree_of(key, None, false, true);
+            self.release_worktree_of(key, None, ReleaseRule::MergedOid);
         }
     }
 
@@ -2771,27 +2746,21 @@ impl Dispatcher {
         let status = data[FIELD_STATUS].as_str();
         if status == Some(Status::Cancelled.as_str()) {
             if let Some(key) = data[FIELD_KEY].as_str() {
-                self.release_worktree_of(key, Some(Status::Cancelled), false, false);
+                self.release_worktree_of(key, Some(Status::Cancelled), ReleaseRule::Local);
             }
         } else if status == Some(Status::Done.as_str()) {
             if let Some(key) = data[FIELD_KEY].as_str() {
-                self.release_worktree_of(key, Some(Status::Done), false, true);
+                self.release_worktree_of(key, Some(Status::Done), ReleaseRule::MergedOid);
             }
         } else if status == Some(Status::Blocked.as_str()) {
             if let Some(key) = data[FIELD_KEY].as_str() {
-                self.release_worktree_of(key, Some(Status::Blocked), true, false);
+                self.release_worktree_of(key, Some(Status::Blocked), ReleaseRule::PrClosedOnly);
             }
         }
     }
 
     /// Check and delete the worktree of ticket `key`; `required` guards against stale events.
-    pub fn release_worktree_of(
-        &self,
-        key: &str,
-        required: Option<Status>,
-        only_pr_closed: bool,
-        lookup_merged_oid: bool,
-    ) {
+    pub fn release_worktree_of(&self, key: &str, required: Option<Status>, rule: ReleaseRule) {
         if self.vault_root.as_os_str().is_empty() {
             return;
         }
@@ -2804,11 +2773,12 @@ impl Dispatcher {
         if required.is_some_and(|status| status != ticket.status) {
             return;
         }
-        if only_pr_closed && !releasable(ticket.status, ticket.autopilot.blocked_reason.as_deref())
+        if rule == ReleaseRule::PrClosedOnly
+            && !releasable(ticket.status, ticket.autopilot.blocked_reason.as_deref())
         {
             return;
         }
-        let merged_oid = if lookup_merged_oid {
+        let merged_oid = if rule == ReleaseRule::MergedOid {
             self.projects.get(&ticket.service).and_then(|project| {
                 crate::changes::merged_pr_oid(
                     Path::new(&project.path),
@@ -2860,10 +2830,10 @@ impl Dispatcher {
         match result {
             Ok(removed) => {
                 health::clear_worktree_remove_failure(key);
-                let mut payload = json!({ FIELD_KEY: key });
-                if let Some(reference) = &removed.salvaged_ref {
-                    payload[FIELD_SALVAGED_REF] = json!(reference);
-                }
+                let payload = report_value(WorktreeRemovedEvent {
+                    key,
+                    salvaged_ref: removed.salvaged_ref.as_deref(),
+                });
                 self.bus.emit(EVENT_WORKTREE_REMOVED, payload);
                 WorktreeRemoval::Removed(removed.salvaged_ref)
             }
@@ -2883,15 +2853,8 @@ impl Dispatcher {
             failure.error
         );
         health::record_worktree_remove_failure(failure.clone());
-        self.bus.emit(
-            EVENT_WORKTREE_REMOVE_FAILED,
-            json!({
-                FIELD_KEY: failure.key,
-                FIELD_PATH: failure.path,
-                FIELD_ERROR: failure.error,
-                FIELD_ATTEMPTS: failure.attempts,
-            }),
-        );
+        self.bus
+            .emit(WORKTREE_REMOVE_FAILED_EVENT, report_value(failure));
     }
 
     /// Delete every worktree whose ticket is done, cancelled, pr-closed or unknown when clean,
@@ -3023,7 +2986,7 @@ impl Dispatcher {
             None => self.sessions.rate_limit(),
         };
 
-        if snap.as_ref().map(|s| s.status.as_str()) == Some(RATE_LIMIT_REJECTED) {
+        if snap.as_ref().map(|s| s.status.as_str()) == Some("rejected") {
             return true;
         }
 

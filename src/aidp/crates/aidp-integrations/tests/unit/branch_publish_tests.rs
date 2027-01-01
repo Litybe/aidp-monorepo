@@ -153,11 +153,11 @@ fn git_line(args: &[&str]) -> String {
 }
 
 fn object(path: &str) -> String {
-    format!("{HEAD}{OBJECT_SEPARATOR}{path}")
+    format!("{HEAD_REF}{OBJECT_SEPARATOR}{path}")
 }
 
 fn remote_ref(branch: &str) -> String {
-    format!("{REMOTE_REF_PREFIX}{branch}")
+    format!("{ORIGIN_REF_PREFIX}{branch}")
 }
 
 fn diff_args(base: &str) -> Vec<&str> {
@@ -169,7 +169,7 @@ fn diff_args(base: &str) -> Vec<&str> {
         NAME_STATUS_FLAG,
         NUL_FLAG,
         base,
-        HEAD,
+        HEAD_REF,
     ]
 }
 
@@ -185,14 +185,14 @@ fn listing(records: &[(&str, &str)]) -> String {
 fn on_branch(branch: &str) -> FakeTools {
     FakeTools::default()
         .with_git(
-            &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD],
+            &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD_REF],
             Answer::ok(&format!("{branch}\n")),
         )
         .with_git(
             &[CONFIG, GET_FLAG, ORIGIN_URL_KEY],
             Answer::ok(ORIGIN_HTTPS),
         )
-        .with_git(&[FETCH, ORIGIN, PRUNE_FLAG], Answer::ok(""))
+        .with_git(&[FETCH, ORIGIN_REMOTE, PRUNE_FLAG], Answer::ok(""))
         .with_graphql(REPOSITORY_REPLY)
 }
 
@@ -203,7 +203,7 @@ fn first_publish() -> FakeTools {
     let submodule = object(SUBMODULE_PATH);
     let default_ref = remote_ref(DEFAULT_BRANCH);
     on_branch(BRANCH)
-        .with_git(&[MERGE_BASE, HEAD, &default_ref], Answer::ok(BASE_OID))
+        .with_git(&[MERGE_BASE, HEAD_REF, &default_ref], Answer::ok(BASE_OID))
         .with_git(
             &diff_args(BASE_OID),
             Answer::ok(&listing(&[
@@ -228,12 +228,12 @@ fn first_publish() -> FakeTools {
             Answer::failed(GIT_ERROR_EXIT),
         )
         .with_git(
-            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD],
+            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF],
             Answer::ok(&format!("{HEADLINE}\n\n{BODY}\n")),
         )
         .with_graphql(REF_REPLY)
         .with_graphql(COMMIT_REPLY)
-        .with_git(&[FETCH, ORIGIN, BRANCH], Answer::ok(""))
+        .with_git(&[FETCH, ORIGIN_REMOTE, BRANCH], Answer::ok(""))
         .with_git(&[RESET, SOFT_FLAG, SIGNED_OID], Answer::ok(""))
 }
 
@@ -256,11 +256,11 @@ fn existing_branch_publish() -> FakeTools {
         )
         .with_git(&[CAT_FILE, BLOB, &changed], Answer::ok(CHANGED_CONTENT))
         .with_git(
-            &[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD],
+            &[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD_REF],
             Answer::ok(""),
         )
         .with_git(
-            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD],
+            &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF],
             Answer::ok(&format!(
                 "{HEADLINE}
 
@@ -269,7 +269,7 @@ fn existing_branch_publish() -> FakeTools {
             )),
         )
         .with_graphql(COMMIT_REPLY)
-        .with_git(&[FETCH, ORIGIN, BRANCH], Answer::ok(""))
+        .with_git(&[FETCH, ORIGIN_REMOTE, BRANCH], Answer::ok(""))
         .with_git(&[RESET, SOFT_FLAG, SIGNED_OID], Answer::ok(""))
 }
 
@@ -376,7 +376,7 @@ fn a_first_publish_creates_the_branch_then_one_signed_commit() {
     assert_eq!(
         tail,
         vec![
-            git_line(&[FETCH, ORIGIN, BRANCH]),
+            git_line(&[FETCH, ORIGIN_REMOTE, BRANCH]),
             git_line(&[RESET, SOFT_FLAG, SIGNED_OID]),
         ]
     );
@@ -398,7 +398,7 @@ fn a_publish_onto_an_existing_branch_commits_on_the_remote_head() {
             changed: true,
         }
     );
-    assert!(tools.called(&[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD]));
+    assert!(tools.called(&[MERGE_BASE, IS_ANCESTOR_FLAG, REMOTE_OID, HEAD_REF]));
     let bodies = tools.bodies();
     assert_eq!(bodies.len(), 2);
     let input = &bodies[1]["variables"]["input"];
@@ -431,7 +431,7 @@ fn the_worktree_lands_on_the_sha_github_returned() {
 fn a_new_branch_with_nothing_to_publish_is_a_negative_verdict() {
     let tools = on_branch(BRANCH)
         .with_git(
-            &[MERGE_BASE, HEAD, &remote_ref(DEFAULT_BRANCH)],
+            &[MERGE_BASE, HEAD_REF, &remote_ref(DEFAULT_BRANCH)],
             Answer::ok(BASE_OID),
         )
         .with_git(&diff_args(BASE_OID), Answer::ok(""));
@@ -453,7 +453,7 @@ fn the_default_branch_is_refused() {
 
     assert!(is_conflict(&error), "{error}");
     assert!(error.to_string().contains(DEFAULT_BRANCH_REFUSED));
-    assert!(!tools.called(&[FETCH, ORIGIN, PRUNE_FLAG]));
+    assert!(!tools.called(&[FETCH, ORIGIN_REMOTE, PRUNE_FLAG]));
     assert_eq!(tools.bodies().len(), 1);
 }
 
@@ -500,8 +500,8 @@ fn nothing_to_publish_repeats_without_creating_a_commit() {
     let repeated = publish_with(&tools, Some(BRANCH)).unwrap();
     assert_eq!(repeated, report);
     assert_eq!(tools.bodies().len(), 2);
-    assert!(!tools.called(&[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD]));
-    assert!(!tools.called(&[FETCH, ORIGIN, BRANCH]));
+    assert!(!tools.called(&[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF]));
+    assert!(!tools.called(&[FETCH, ORIGIN_REMOTE, BRANCH]));
 }
 
 /// Commits pushed by someone else since the worktree last synced are never overwritten.
@@ -537,7 +537,7 @@ fn an_oversized_file_is_refused_before_it_is_read() {
     let changed = object(CHANGED_PATH);
     let tools = on_branch(BRANCH)
         .with_git(
-            &[MERGE_BASE, HEAD, &remote_ref(DEFAULT_BRANCH)],
+            &[MERGE_BASE, HEAD_REF, &remote_ref(DEFAULT_BRANCH)],
             Answer::ok(BASE_OID),
         )
         .with_git(

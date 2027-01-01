@@ -8,9 +8,9 @@ use crate::manager::{
     sync_chunks, validate_text, MemoryManager, MEMORY_COLUMNS,
 };
 use crate::models::constants::limits::DEFAULT_CONFIDENCE;
+use crate::models::constants::markdown::TITLE_PREFIX;
 use crate::models::constants::notes::{
-    FRONTMATTER_FENCE, NOTE_DEFAULT_KIND, NOTE_FILE_ID_PATTERN, NOTE_REF_SEPARATOR, NO_ROUTE_DIR,
-    SLUG_MAX_CHARS, SLUG_SEPARATOR, TITLE_PREFIX,
+    NOTE_DEFAULT_KIND, NOTE_FILE_ID_PATTERN, NOTE_REF_SEPARATOR, NO_ROUTE_DIR, SLUG_MAX_CHARS,
 };
 use crate::models::constants::paths::MARKDOWN_EXT;
 use crate::models::enums::{MemoryStatus, RefType};
@@ -21,6 +21,7 @@ use crate::models::memory_ref::MemoryRef;
 use crate::models::memory_scope::MemoryScope;
 use crate::models::vault_sync_report::VaultSyncReport;
 use crate::text::{fold, short_hash};
+use aidp_util::text::FRONTMATTER_FENCE;
 use regex::Regex;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
@@ -481,7 +482,7 @@ fn note_path(notes_dir: &Path, memory: &Memory) -> PathBuf {
         )
         .join(memory.kind.as_str());
     folder.join(format!(
-        "{}{SLUG_SEPARATOR}{}.{MARKDOWN_EXT}",
+        "{}-{}.{MARKDOWN_EXT}",
         memory.id,
         aidp_util::slug::slug(&fold(&memory.title), SLUG_MAX_CHARS)
     ))

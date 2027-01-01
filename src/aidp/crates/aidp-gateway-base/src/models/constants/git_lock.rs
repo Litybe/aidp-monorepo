@@ -11,4 +11,4 @@ pub const LOCK_PATH_QUOTE: char = '\'';
 /// `git rev-parse` flag printing the absolute git directory.
 pub const ABSOLUTE_GIT_DIR_FLAG: &str = "--absolute-git-dir";
 /// Seconds in a minute, for the age of a stale lock.
-pub const SECONDS_PER_MINUTE: u64 = 60;
+pub const SECONDS_PER_MINUTE: u64 = aidp_util::time::SECONDS_PER_MINUTE;

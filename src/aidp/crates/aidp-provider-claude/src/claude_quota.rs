@@ -1,17 +1,18 @@
 //! The quota of an alias on its own endpoint: the usage a FreeLLMAPI server reports on `/v1/usage`.
 
+use crate::models::constants::claude_credentials::ANTHROPIC_BASE_URL_ENV;
 use aidp_agents::{ProviderEntry, QuotaReport, QuotaUsage};
 use serde_json::Value;
 
 use crate::models::constants::claude_quota::{
-    BASE_URL_ENV, ERROR_NO_KEY, ERROR_REFUSED, HTTP_TIMEOUT, KEY_ENVS, STATUS_FORBIDDEN,
-    STATUS_UNAUTHORIZED, USAGE_PATH,
+    ERROR_NO_KEY, ERROR_REFUSED, HTTP_TIMEOUT, KEY_ENVS, STATUS_FORBIDDEN, STATUS_UNAUTHORIZED,
+    USAGE_PATH,
 };
 
 /// The usage behind the entry's `ANTHROPIC_BASE_URL`; `None` without a base URL or a usage route.
 pub(crate) fn free_llm_report(id: &str, entry: &ProviderEntry) -> Option<QuotaReport> {
     let env = entry.resolved_env(id, |name| std::env::var(name).ok());
-    let base = entry.env.get(BASE_URL_ENV)?.trim_end_matches('/');
+    let base = entry.env.get(ANTHROPIC_BASE_URL_ENV)?.trim_end_matches('/');
     let key = env
         .ok()
         .and_then(|env| KEY_ENVS.iter().find_map(|name| env.get(*name).cloned()));

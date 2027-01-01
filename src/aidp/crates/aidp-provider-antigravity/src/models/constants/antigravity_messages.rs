@@ -10,7 +10,6 @@ pub const NOT_FOUND_MESSAGE: &str =
 pub const UNSUPPORTED_DENY_RULES_MESSAGE: &str =
     "the Antigravity provider cannot enforce denied shell commands: remove them or use another provider";
 pub const AUTONOMOUS_PROFILE_RULE: &str = "the autonomous deny list (force push, push to main or master, PR merge or close, rm -rf, writes to ~/.aidp, reads of secret and credential files): agy always runs with `--dangerously-skip-permissions`";
-pub const ARGUMENTS_MESSAGE_PREFIX: &str = "Antigravity CLI refused its arguments (exit code 2)";
 pub const ALLOWED_TOOLS_RULE: &str =
     "the tool allowlist `allowed_tools` (agy runs every tool, permissions are skipped)";
 pub const STARTUP_SILENCE_MESSAGE: &str = "Antigravity CLI printed nothing at startup: it is probably waiting for authentication (run `agy` once to sign in)";

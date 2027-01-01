@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-pub const FLOWS_SEGMENT: &str = "flows";
 pub const CI_TESTS_SEGMENT: &str = "ci-tests";
 pub const CI_TESTS_CHANGED_EVENT: &str = "ci.tests_changed";
 /// One event per interval at most, so a long run does not fill the replay ring.

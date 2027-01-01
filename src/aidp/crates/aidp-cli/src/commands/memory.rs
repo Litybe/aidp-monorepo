@@ -25,7 +25,6 @@ use aidp_memory::{
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const REF_SEPARATOR: char = ':';
 const NO_RESULT: &str = "Aucun resultat.";
 const NO_MEMORY: &str = "Aucune memoire.";
 const MODEL_REQUIRED: &str =
@@ -616,7 +615,7 @@ fn parse_sources(raw: Option<&str>) -> Result<Vec<Source>, MemoryError> {
 }
 
 fn parse_ref(raw: &str) -> Result<MemoryRef, MemoryError> {
-    let (kind, id) = raw.split_once(REF_SEPARATOR).ok_or_else(|| {
+    let (kind, id) = raw.split_once(':').ok_or_else(|| {
         MemoryError::Invalid(format!(
             "invalid --ref `{raw}`; expected type:id such as issue:GH-12"
         ))

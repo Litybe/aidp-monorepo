@@ -1,18 +1,8 @@
 //! Projects and the GitHub repositories they come from.
 
 use super::*;
-
-/// Body field of `PUT /api/projects/:id`: the test checkout (`null` or blank clears it).
-pub(super) const BODY_TEST_CHECKOUT: &str = "testCheckout";
-pub(super) const TEST_CHECKOUT_NOT_STRING: &str = "testCheckout must be a string or null";
-pub(super) const BODY_PATH: &str = "path";
-pub(super) const PATH_NOT_STRING: &str = "path must be a string";
-/// Segment of `POST /api/projects/discover`.
-pub(super) const DISCOVER_SEGMENT: &str = "discover";
-/// Body key listing the folders `discover` scans; the parents of the registered checkouts when absent.
-pub(super) const BODY_ROOTS: &str = "roots";
-pub(super) const QUERY_URL: &str = "url";
-pub(super) const ASSET_URL_MESSAGE: &str = "url is required";
+use crate::lenient_body::lenient_body;
+use crate::models::discover_projects_request::DiscoverProjectsRequest;
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -39,17 +29,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .ok_or_else(|| anyhow!(PATH_REQUIRED_MESSAGE))?;
             Reply::Json(STATUS_OK, json!(app.projects.add(path)))
         }
-        (Method::Post, ["projects", DISCOVER_SEGMENT]) => {
-            let requested: Vec<PathBuf> = body[BODY_ROOTS]
-                .as_array()
-                .map(|roots| {
-                    roots
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(PathBuf::from)
-                        .collect()
-                })
-                .unwrap_or_default();
+        (Method::Post, ["projects", "discover"]) => {
+            let asked: DiscoverProjectsRequest = lenient_body(&body);
+            let requested: Vec<PathBuf> = asked
+                .roots
+                .iter()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect();
             let roots = if requested.is_empty() {
                 app.projects.parent_roots()
             } else {
@@ -112,13 +99,16 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (Method::Put | Method::Patch, ["projects", id]) => {
-            let new_path = body.get(BODY_PATH);
+            let new_path = body.get("path");
             if new_path.is_some_and(|value| !value.is_string()) {
-                return Ok(err(STATUS_BAD_REQUEST, PATH_NOT_STRING));
+                return Ok(err(STATUS_BAD_REQUEST, "path must be a string"));
             }
-            let checkout = body.get(BODY_TEST_CHECKOUT);
+            let checkout = body.get("testCheckout");
             if checkout.is_some_and(|value| !value.is_null() && !value.is_string()) {
-                return Ok(err(STATUS_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
+                return Ok(err(
+                    STATUS_BAD_REQUEST,
+                    "testCheckout must be a string or null",
+                ));
             }
             let mut updated = app.projects.get(id);
             if let Some(path) = new_path.and_then(Value::as_str) {
@@ -147,8 +137,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
 
         (Method::Get, ["github", "asset"]) => {
-            let Some(raw) = qs(QUERY_URL) else {
-                return Ok(err(STATUS_BAD_REQUEST, ASSET_URL_MESSAGE));
+            let Some(raw) = qs("url") else {
+                return Ok(err(STATUS_BAD_REQUEST, "url is required"));
             };
             let url = match aidp_integrations::github_asset::allowed_asset_url(&raw) {
                 Ok(url) => url,

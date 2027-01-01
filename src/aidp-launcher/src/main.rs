@@ -24,7 +24,7 @@ mod update_watch;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("AIDP Launcher")
+            .with_title(theme::APP_TITLE)
             .with_icon(std::sync::Arc::new(egui::IconData {
                 rgba: include_bytes!("../../assets/logo/aidp-64.rgba").to_vec(),
                 width: 64,
@@ -35,7 +35,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "AIDP Launcher",
+        theme::APP_TITLE,
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )

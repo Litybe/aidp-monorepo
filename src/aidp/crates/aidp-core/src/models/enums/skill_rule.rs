@@ -1,7 +1,7 @@
 //! Declarative catalogue of mechanical rules checked on added diff lines.
 
 use crate::models::constants::skill_rules::{
-    ALL_SKILL_RULES, NO_LINE_COMMENT_ID, NO_LINE_COMMENT_MESSAGE, NO_TICKET_REFERENCE_ID,
+    NO_LINE_COMMENT_ID, NO_LINE_COMMENT_MESSAGE, NO_TICKET_REFERENCE_ID,
     NO_TICKET_REFERENCE_MESSAGE, RUST_DEV_SKILL, RUST_EXTENSION,
 };
 use serde::Serialize;
@@ -16,7 +16,7 @@ pub enum SkillRule {
 impl SkillRule {
     /// Every rule of the catalogue.
     pub fn all() -> &'static [SkillRule] {
-        ALL_SKILL_RULES
+        &[SkillRule::NoLineComment, SkillRule::NoTicketReference]
     }
 
     /// Stable machine id of the rule.

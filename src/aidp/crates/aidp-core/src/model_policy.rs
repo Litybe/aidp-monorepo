@@ -4,6 +4,7 @@
 
 use crate::models::enums::ModelTier;
 use crate::pipeline::{Pipeline, Stage};
+use crate::run::layout::INPUT_ROUTE;
 use crate::run::RunState;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -13,8 +14,6 @@ pub type ModelPolicy = BTreeMap<String, BTreeMap<String, ModelTier>>;
 
 /// Top-level key of the policy in the config file.
 pub const MODELS_KEY: &str = "models";
-/// Run input that names the ticket route (`code`, `art`, `map`, `doc`).
-pub const INPUT_ROUTE: &str = "route";
 const CLI_SEPARATOR: char = '=';
 
 /// The policy of the config file `config_file`; a missing or invalid file yields an empty policy.

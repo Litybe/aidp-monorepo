@@ -13,7 +13,8 @@ use crate::models::constants::human::{
 };
 use crate::models::constants::manual::{PUBLISH_ACTION, PUBLISH_SUFFIX};
 use crate::models::constants::merge::{
-    DEPLOY_ACTION_PREFIX, MERGE_ACTION, MERGE_NOT_DONE_DETAIL, OUTPUT_CONFLICT, OUTPUT_MERGED,
+    DEPLOY_ACTION_PREFIX, MERGE_ACTION, MERGE_NOT_DONE_DETAIL, OUTPUT_CONFLICT, OUTPUT_DECISION,
+    OUTPUT_MERGED,
 };
 use crate::models::constants::resource;
 pub use crate::models::enums::{
@@ -32,7 +33,6 @@ pub const MANUAL_PREFIX: &str = "manual-";
 /// Run-wide label of journal and emit effect ids.
 pub const FLOW_LABEL: &str = "flow";
 
-const OUTPUT_DECISION: &str = "decision";
 const OUTPUT_ACTOR: &str = "actor";
 const OUTPUT_AT: &str = "at";
 /// Output of a human step holding the path of its stored report.
@@ -973,7 +973,7 @@ impl Run<'_> {
         let Some(step_state) = self.state.steps.get_mut(step) else {
             return Ok(());
         };
-        let known = step_state.reason.as_deref() == Some(StepReason::AgentQuestion.as_str())
+        let known = step_state.has_reason(StepReason::AgentQuestion)
             && step_state.detail.as_deref() == Some(detail);
         step_state.reason = Some(StepReason::AgentQuestion.as_str().to_string());
         step_state.detail = Some(detail.to_string());
@@ -999,7 +999,7 @@ impl Run<'_> {
         let Some(step_state) = self.state.steps.get_mut(rid) else {
             return false;
         };
-        if step_state.reason.as_deref() != Some(StepReason::AgentQuestion.as_str()) {
+        if !step_state.has_reason(StepReason::AgentQuestion) {
             return false;
         }
         step_state.reason = None;
@@ -1063,8 +1063,11 @@ impl Run<'_> {
                 format!("step `{step}` is not waiting for a human"),
             ));
         }
-        let held_by_ceiling = self.state.steps.get(step).and_then(|s| s.reason.as_deref())
-            == Some(StepReason::TicketBudget.as_str());
+        let held_by_ceiling = self
+            .state
+            .steps
+            .get(step)
+            .is_some_and(|s| s.has_reason(StepReason::TicketBudget));
         if held_by_ceiling {
             if HumanDecision::from_label(decision).is_none() {
                 return Err(rejected(
@@ -1324,7 +1327,7 @@ impl Run<'_> {
 
     fn skip(&mut self, requested: &str) -> Result<(), FlowError> {
         let step = self.resolve_target(requested)?;
-        if self.state.steps[&step].reason.as_deref() == Some(StepReason::Rejected.as_str()) {
+        if self.state.steps[&step].has_reason(StepReason::Rejected) {
             return Err(rejected(RejectReason::WrongState, REJECTED_SKIP_REFUSAL));
         }
         let is_human = self

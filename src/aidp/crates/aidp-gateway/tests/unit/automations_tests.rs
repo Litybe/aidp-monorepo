@@ -211,7 +211,7 @@ fn started_run(
         reason: TRIGGER_CRON.to_string(),
         started_at: now_iso(),
         ended_at: None,
-        status: RUN_STATUS_STARTED.to_string(),
+        status: AutomationRunStatus::Started.as_str().to_string(),
         session_id: session_id.map(str::to_string),
         queue_id: queue_id.map(str::to_string),
         error: None,
@@ -465,7 +465,7 @@ fn a_corrupt_automations_file_is_never_overwritten_by_a_save() {
 fn webhook_scheme_check_accepts_only_http_and_https() {
     let accepts = |url: &str| {
         let lowered = url.trim_start().to_ascii_lowercase();
-        lowered.starts_with(URL_SCHEME_HTTP) || lowered.starts_with(URL_SCHEME_HTTPS)
+        lowered.starts_with(HTTP_SCHEME) || lowered.starts_with(HTTPS_SCHEME)
     };
     assert!(accepts("https://example.com/hook"));
     assert!(accepts("HTTP://example.com/hook"));
@@ -722,7 +722,7 @@ fn the_dry_run_of_an_event_trigger_exposes_the_event_data_as_payload() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|step| step["step"] == STEP_ACTION)
+        .find(|step| step["step"] == TraceStepKind::Action.as_str())
         .unwrap();
     assert_eq!(action["data"]["prompt"], "hello");
 }
@@ -844,7 +844,7 @@ fn a_relaunch_stop_leaves_the_run_open() {
 fn a_run_that_ended_before_it_was_kept_frees_the_automation() {
     let (eng, _workspace) = engine("ended-early");
     let mut run = started_run("auto-early", Some("sess-5"), None);
-    run.status = RUN_STATUS_DONE.to_string();
+    run.status = AutomationRunStatus::Done.as_str().to_string();
     run.ended_at = Some(now_iso());
     eng.record_run(&run);
     let guard = eng.try_mark_in_flight(&run.automation_id).unwrap();
@@ -962,4 +962,36 @@ fn a_prompt_without_a_mode_accepts_edits_and_keeps_its_flat_keys() {
     assert_eq!(options.permission_mode(), "accept_edits");
     assert_eq!(options.max_budget_usd, Some(2.0));
     assert_eq!(serde_json::to_value(&action).unwrap()["maxBudgetUsd"], 2.0);
+}
+
+#[test]
+fn run_and_trace_enums_keep_their_stored_spellings() {
+    assert_eq!(
+        AutomationRunStatus::LABELS,
+        ["started", "done", "failed", "cancelled", "skipped"]
+    );
+    assert_eq!(
+        TraceStepKind::LABELS,
+        ["trigger", "filter", "guardrail", "action", "delivery"]
+    );
+    assert_eq!(
+        TraceOutcome::LABELS,
+        [
+            "matched", "rejected", "passed", "blocked", "rendered", "planned", "skipped",
+            "pending", "na"
+        ]
+    );
+    assert_eq!(
+        payload_of(AutomationRunEvent {
+            automation_id: "a1",
+            name: "n",
+            run_id: "r1",
+            status: AutomationRunStatus::Done.as_str(),
+            reason: "cron",
+            session_id: None,
+            note: None,
+        })
+        .to_string(),
+        r#"{"automationId":"a1","name":"n","note":null,"reason":"cron","runId":"r1","sessionId":null,"status":"done"}"#
+    );
 }

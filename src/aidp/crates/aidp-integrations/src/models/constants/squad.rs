@@ -1,7 +1,5 @@
 //! Names, defaults and messages of the squad pull request inbox.
 
-pub const CONFIG_FILE_DIR: &str = ".aidp";
-pub const CONFIG_FILE_NAME: &str = "config.json";
 pub const SQUAD_CONFIG_KEY: &str = "squad";
 
 pub const DEFAULT_SQUAD_NAME: &str = "squad";
@@ -9,7 +7,6 @@ pub const DEFAULT_SQUAD_NAME: &str = "squad";
 pub const DEFAULT_GITHUB_TEAM: &str = "";
 pub const BOT_DEPENDABOT: &str = "dependabot[bot]";
 pub const BOT_RENOVATE: &str = "renovate[bot]";
-pub const BOT_LOGIN_SUFFIX: &str = "[bot]";
 
 /// Repositories per listing query: the listing reads scalars only, so it stays cheap.
 pub const LIST_BATCH_SIZE: usize = 5;
@@ -28,12 +25,8 @@ pub const TRANSIENT_HTTP_STATUSES: [&str; 4] = [
 ];
 pub const REPOS_CACHE_FILE: &str = "squad-repos.json";
 pub const REPOS_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-pub const SLUG_SEPARATOR: char = '/';
 
-pub const GH_API: &str = "api";
 pub const GH_USER_PATH: &str = "user";
-pub const GH_JQ_FLAG: &str = "--jq";
-pub const GH_PAGINATE_FLAG: &str = "--paginate";
 pub const GH_USER_LOGIN_JQ: &str = ".login";
 pub const GH_TEAM_REPOS_JQ: &str = ".[] | select(.archived | not) | .full_name";
 pub const TEAM_PATH_ORGS: &str = "orgs";

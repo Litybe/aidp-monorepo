@@ -2,6 +2,7 @@
 
 use crate::flows::FlowEngine;
 use crate::http::App;
+use crate::models::constants::routes::UNITY_SEGMENT;
 use crate::models::constants::unity_routes::*;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
@@ -9,6 +10,15 @@ use crate::projects::Project;
 use crate::unity_lock::resource_key;
 use crate::unity_status::{status, CachedProcesses, SystemProcesses, PROCESS_CACHE_TTL};
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::http_api::RESULT_SEGMENT;
+use aidp_gateway_base::models::constants::http_status::STATUS_BAD_REQUEST;
+use aidp_gateway_base::models::constants::http_status::STATUS_CONFLICT;
+use aidp_gateway_base::models::constants::http_status::STATUS_INTERNAL;
+use aidp_gateway_base::models::constants::http_status::STATUS_NOT_FOUND;
+use aidp_unity::models::constants::batch::FILTER_SEPARATOR;
+use aidp_unity::models::constants::bridge::TEST_REQUESTS_DIR;
+use aidp_unity::models::constants::bridge::TEST_REQUEST_PREFIX;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -150,7 +160,7 @@ fn test_dir(project: &Project) -> std::path::PathBuf {
 
 /// `ut-<digits>`: the only ids the daemon mints, so a result path can never leave the results dir.
 fn valid_request_id(id: &str) -> bool {
-    id.strip_prefix(REQUEST_ID_PREFIX)
+    id.strip_prefix(TEST_REQUEST_PREFIX)
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -194,12 +204,12 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
         }
     }
     let id = format!(
-        "{REQUEST_ID_PREFIX}{}",
+        "{TEST_REQUEST_PREFIX}{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
     );
-    let dir = test_dir(&project).join(REQUESTS_DIR);
+    let dir = test_dir(&project).join(TEST_REQUESTS_DIR);
     let file = dir.join(format!("{id}-{mode}.json"));
     let filter = test_filter(body);
     let content = if filter.is_empty() {
@@ -250,7 +260,7 @@ pub fn handle(
     let requested = query
         .get(QUERY_PROJECT)
         .map(String::as_str)
-        .or_else(|| body.get(BODY_PROJECT).and_then(Value::as_str))
+        .or_else(|| body.get(QUERY_PROJECT).and_then(Value::as_str))
         .filter(|name| !name.is_empty());
     match (method, segments.as_slice()) {
         (Method::Get, [UNITY_SEGMENT, STATUS_SEGMENT]) => Some(get_status(app, requested)),

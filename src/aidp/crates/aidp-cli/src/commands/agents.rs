@@ -9,6 +9,8 @@ use crate::ctx::{agents_dir, Ctx};
 use crate::models::constants::agent_delegation::{
     AGENT_EXTENSION, DEFAULT_ROLE, EVENT_POLL_MS, FAILURE_TAIL_CHARS, REFUSES_LAUNCH,
 };
+use crate::models::delegation_request::DelegationRequest;
+use crate::models::registered_agent::RegisteredAgent;
 use crate::models::running_agent::RunningAgent;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
@@ -34,8 +36,7 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             let role = agent.clone().unwrap_or_else(|| DEFAULT_ROLE.to_string());
             let persona = agent.map(|name| read_persona(ctx, &name)).transpose()?;
             let task = read_task(prompt, prompt_file.as_deref())?;
-            let mode = PermissionMode::parse(&permission_mode)
-                .with_context(|| format!("unknown permission mode `{permission_mode}`"))?;
+            let mode = parse_mode(&permission_mode)?;
             let provider = if provider == AUTO_PROVIDER {
                 let request =
                     route_request(&role, &model, RouteKind::Delegation, None, None, &task);
@@ -68,11 +69,13 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             };
             let (agent_provider, spec) = delegated_launch(
                 &config,
-                &provider,
-                &model,
-                &permission_mode,
-                persona.as_deref(),
-                &ctx.cwd,
+                &DelegationRequest {
+                    provider: &provider,
+                    tier: &model,
+                    permission_mode: mode,
+                    persona: persona.as_deref(),
+                    work_dir: &ctx.cwd,
+                },
             )?;
             for rule in agent_provider.unenforced_restrictions(&spec) {
                 eprintln!("aidp: warning: {rule}");
@@ -181,26 +184,30 @@ fn list_agents(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
                     continue;
                 }
                 if let Some(name) = entry.path().file_stem().and_then(|s| s.to_str()) {
-                    out.push(serde_json::json!({"name": name, "path": entry.path()}));
+                    out.push(RegisteredAgent {
+                        name: name.to_string(),
+                        path: entry.path().to_path_buf(),
+                    });
                 }
             }
         }
     }
-    Ok(CommandOutput::text(
-        serde_json::Value::Array(out).to_string(),
-    ))
+    Ok(CommandOutput::text(serde_json::to_string(&out)?))
 }
 
 /// The provider of a delegated task and its launch: the mapped model, the persona, the mode.
-/// Refuses an unknown provider, one with no runner and a mode it does not know.
+/// Refuses an unknown provider and one with no runner.
 pub(crate) fn delegated_launch(
     config: &ProvidersConfig,
-    provider: &str,
-    tier: &str,
-    permission_mode: &str,
-    persona: Option<&str>,
-    work_dir: &Path,
+    delegation: &DelegationRequest<'_>,
 ) -> anyhow::Result<(std::sync::Arc<dyn AgentProvider>, AgentSpec)> {
+    let DelegationRequest {
+        provider,
+        tier,
+        permission_mode,
+        persona,
+        work_dir,
+    } = *delegation;
     let request = ResolveRequest {
         launch_override: Some(provider.to_string()),
         tier: Some(tier.to_string()),
@@ -217,8 +224,6 @@ pub(crate) fn delegated_launch(
             resolved.provider
         );
     };
-    let mode = PermissionMode::parse(permission_mode)
-        .with_context(|| format!("unknown permission mode `{permission_mode}`"))?;
     let all: Vec<std::sync::Arc<dyn AgentProvider>> = providers.into_values().collect();
     let spec = AgentSpec {
         env_remove: aidp_gateway::builtin_providers::inherited_foreign_env(
@@ -234,11 +239,16 @@ pub(crate) fn delegated_launch(
                 .model
                 .unwrap_or_else(|| aidp_agents::claude_alias(tier)),
         ),
-        permission_mode: mode,
+        permission_mode,
         headless: true,
         ..AgentSpec::default()
     };
     Ok((agent_provider, spec))
+}
+
+/// The mode a `--permission-mode` value names, neutral or legacy spelling.
+fn parse_mode(name: &str) -> anyhow::Result<PermissionMode> {
+    PermissionMode::parse(name).with_context(|| format!("unknown permission mode `{name}`"))
 }
 
 /// The body of a registered agent file, without its front matter.

@@ -1,10 +1,10 @@
 //! The `gemini` executable a launch runs.
 
+use aidp_util::env::GEMINI_BIN_ENV;
 use std::path::PathBuf;
 
 use aidp_agents::AgentError;
 
-use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
 use crate::models::constants::gemini_messages::NOT_FOUND_MESSAGE;
 
 /// The executable of `program`: `AIDP_GEMINI_BIN` first unless the entry `pinned` its own `program`.

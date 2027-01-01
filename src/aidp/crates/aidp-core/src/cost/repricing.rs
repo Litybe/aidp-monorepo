@@ -1,4 +1,5 @@
 use super::Price;
+use crate::models::enums::ModelTier;
 use crate::run::StageUsage;
 
 /// Tokens covered by one published per-million tariff unit.
@@ -16,9 +17,9 @@ impl CounterfactualBaseline {
     /// Model the baseline reprices every stage at.
     pub const fn model(self) -> &'static str {
         match self {
-            Self::AllOpus => OPUS_MODEL,
-            Self::AllSonnet => SONNET_MODEL,
-            Self::AllHaiku => HAIKU_MODEL,
+            Self::AllOpus => ModelTier::claude_alias(ModelTier::High),
+            Self::AllSonnet => ModelTier::claude_alias(ModelTier::Medium),
+            Self::AllHaiku => ModelTier::claude_alias(ModelTier::Low),
         }
     }
 
@@ -29,9 +30,6 @@ impl CounterfactualBaseline {
 }
 
 pub const BASELINE_LABEL_PREFIX: &str = "all-";
-pub const OPUS_MODEL: &str = "opus";
-pub const SONNET_MODEL: &str = "sonnet";
-pub const HAIKU_MODEL: &str = "haiku";
 pub const ALL_BASELINES_SELECTOR: &str = "all";
 
 pub const COUNTERFACTUAL_BASELINES: &[CounterfactualBaseline] = &[

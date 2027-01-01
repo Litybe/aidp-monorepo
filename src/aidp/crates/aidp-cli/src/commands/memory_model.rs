@@ -7,6 +7,7 @@ use crate::args::memory::MemoryModelOp;
 use crate::ctx::Ctx;
 use crate::models::model_status_fallback::ModelStatusFallback;
 use aidp_gateway::client;
+use aidp_gateway::models::constants::model_service::SEGMENT_EMBED_PENDING;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_status_body::ModelStatusBody;
@@ -15,7 +16,6 @@ use serde_json::Value;
 
 const ACTION_START: &str = "start";
 const ACTION_STOP: &str = "stop";
-const ACTION_EMBED_PENDING: &str = "embed-pending";
 const BYTES_PER_MEGABYTE: u64 = 1024 * 1024;
 const NO_DAEMON: &str = "daemon: arrete (statut lu sur le disque, aucun modele charge)";
 const NONE: &str = "-";
@@ -29,7 +29,7 @@ pub fn run(ctx: &Ctx, op: MemoryModelOp) -> anyhow::Result<CommandOutput> {
         MemoryModelOp::Autostart { value } => {
             client::memory_model_autostart(&None, value.enabled())
         }
-        MemoryModelOp::EmbedPending => client::memory_model_action(&None, ACTION_EMBED_PENDING),
+        MemoryModelOp::EmbedPending => client::memory_model_action(&None, SEGMENT_EMBED_PENDING),
     };
     render(ctx, reply.map_err(daemon_failure)?)
 }

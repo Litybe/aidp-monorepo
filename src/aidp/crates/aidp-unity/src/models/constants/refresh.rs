@@ -3,11 +3,6 @@
 pub const REQUEST_ID_PREFIX: &str = "refresh-";
 pub const POLL_INTERVAL_MILLIS: u64 = 2000;
 
-pub const RESULT_FIELD_OK: &str = "ok";
-pub const RESULT_FIELD_ERRORS: &str = "errors";
-pub const RESULT_FIELD_WARNINGS: &str = "warnings";
-pub const RESULT_FIELD_DURATION_MS: &str = "durationMs";
-
 pub const REASON_NOT_UNITY_PROJECT: &str = "not-a-unity-project";
 pub const REASON_EDITOR_CLOSED: &str = "unity-editor-closed";
 pub const BLOCKED_UNITY_EDITOR: &str = "blocked: unity-editor";

@@ -2,11 +2,12 @@
 
 use crate::diff_hunks::{anchor_in_hunks, parse_hunks};
 use crate::gh::pr_review_threads;
+use crate::models::constants::gh_args::{API_COMMAND, PAGINATE_FLAG, SLURP_FLAG};
 use crate::models::constants::review_post::{
     BAD_REVIEWS_REPLY, BODY_KEY, COMMENT_HEADING_CLOSE, COMMENT_HEADING_OPEN, DEFAULT_SEVERITY,
-    FILES_PER_PAGE, FIRST_PAGE, GH_API, HEAD_SHA_POINTER, INVALID_FINDINGS, MAX_FILE_PAGES,
-    NO_HEAD_SHA, NO_LOCATION, REVIEW_OUT_OF_DIFF_HEADING, REVIEW_SUMMARY, THREADS_KEY,
-    THREAD_ID_KEY, THREAD_LINE_KEY, THREAD_PATH_KEY,
+    FILES_PER_PAGE, FIRST_PAGE, HEAD_SHA_POINTER, INVALID_FINDINGS, MAX_FILE_PAGES, NO_HEAD_SHA,
+    NO_LOCATION, REVIEW_OUT_OF_DIFF_HEADING, REVIEW_SUMMARY, THREADS_KEY, THREAD_ID_KEY,
+    THREAD_LINE_KEY, THREAD_PATH_KEY,
 };
 use crate::models::diff_hunk::DiffHunk;
 use crate::models::enums::review_event::ReviewEvent;
@@ -29,8 +30,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
-const PAGINATE_FLAG: &str = "--paginate";
-const SLURP_FLAG: &str = "--slurp";
 const REVIEWS_PER_PAGE: u32 = 100;
 
 type ThreadReader<'a> = &'a dyn Fn() -> Result<Value, IntegrationError>;
@@ -40,7 +39,7 @@ fn upstream(error: impl ToString) -> IntegrationError {
 }
 
 fn read_api(runner: &dyn ProcessRunner, path: String) -> Result<Value, IntegrationError> {
-    let reply = run_gh(runner, vec![GH_API.to_string(), path])?;
+    let reply = run_gh(runner, vec![API_COMMAND.to_string(), path])?;
     serde_json::from_str(&reply).map_err(upstream)
 }
 
@@ -95,7 +94,7 @@ fn review_body_markers(
     number: u64,
 ) -> Result<Vec<FindingMarker>, IntegrationError> {
     let args = [
-        GH_API,
+        API_COMMAND,
         PAGINATE_FLAG,
         SLURP_FLAG,
         &format!("repos/{repo}/pulls/{number}/reviews?per_page={REVIEWS_PER_PAGE}"),

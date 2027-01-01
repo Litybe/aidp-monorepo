@@ -4,7 +4,7 @@ use crate::ids::new_id;
 use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::vault_database::database_of_vault;
 use aidp_util::names::{GIT_DIR, PROJECTS_FILE};
-use aidp_util::paths::to_forward_slashes;
+use aidp_util::paths::{to_forward_slashes, BACKSLASH, SLASH};
 use aidp_util::sync::lock;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -12,9 +12,6 @@ use std::sync::Mutex;
 
 const MAX_RECORDED_WORKSPACES: usize = 50;
 const GENERATED_PREFIX: char = '_';
-const BACKSLASH: char = '\\';
-const SLASH: char = '/';
-const PATH_BLANK: &str = "path must not be blank";
 
 /// Outcome of a discovery pass (roots + vault).
 #[derive(Serialize, Debug, Default)]
@@ -193,7 +190,7 @@ impl Projects {
     /// `Ok(None)` for an unknown project; `Err` for a blank, relative, missing or taken path.
     pub fn set_path(&self, id_or_name: &str, path: &str) -> Result<Option<Project>, String> {
         let Some(norm) = normalized_checkout(path) else {
-            return Err(PATH_BLANK.to_string());
+            return Err("path must not be blank".to_string());
         };
         if !Path::new(&norm).is_absolute() {
             return Err(format!("path must be an absolute path: `{norm}`"));

@@ -4,6 +4,7 @@
 pub mod branch;
 pub mod branch_publish;
 pub mod flow_repo;
+pub mod gh_args;
 pub mod gh_flow;
 pub mod github_asset;
 pub mod github_rate_limit;

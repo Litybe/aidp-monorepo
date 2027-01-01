@@ -64,7 +64,7 @@ fn legacy_tree(vault: &Path) -> PathBuf {
     write(&state.join(LEGACY_BUDGET_STATS_FILE), BUDGET_STATS);
     write(&state.join(LEGACY_TICKET_BUDGET_FILE), TICKET_BUDGET);
     write(&state.join(LEGACY_GITHUB_SYNC_FILE), GITHUB_SYNC);
-    write(&todo.join(CONFIG_FILE), CONFIG);
+    write(&todo.join(CONFIG_YAML_FILE), CONFIG);
     write(&todo.join(ROUTING_FILE), ROUTING);
     todo
 }
@@ -168,7 +168,10 @@ fn journal_counter_documents_and_config_come_along() {
         crate::state_access::load_document(workspace.path(), META_GITHUB_SYNC).unwrap();
     assert_eq!(sync["source"], "github");
     let dir = store.config_dir().unwrap();
-    assert_eq!(fs::read_to_string(dir.join(CONFIG_FILE)).unwrap(), CONFIG);
+    assert_eq!(
+        fs::read_to_string(dir.join(CONFIG_YAML_FILE)).unwrap(),
+        CONFIG
+    );
     assert_eq!(fs::read_to_string(dir.join(ROUTING_FILE)).unwrap(), ROUTING);
     assert!(store.config().dispatcher.paused);
 }
@@ -243,7 +246,7 @@ fn an_existing_config_in_the_state_directory_is_not_overwritten() {
         .parent()
         .unwrap()
         .to_path_buf();
-    write(&dir.join(CONFIG_FILE), "local:\n  key_prefix: ZED\n");
+    write(&dir.join(CONFIG_YAML_FILE), "local:\n  key_prefix: ZED\n");
 
     let store = TicketStore::open(workspace.path()).unwrap();
 
@@ -405,4 +408,15 @@ fn an_unreadable_journal_leaves_the_import_to_be_run_again() {
 
     assert_eq!(stored_report(&store)["events"], GOOD_EVENTS);
     assert_eq!(journal_events(workspace.path()), GOOD_EVENTS);
+}
+
+#[test]
+fn a_stored_report_reads_back_as_it_was_written() {
+    let stored = concat!(
+        r#"{"found":true,"tickets":5,"archived":1,"duplicates":0,"events":4,"bad_events":1,"#,
+        r#""recovered_events":3,"repaired_events":2,"bad_fragments":[{"line":7,"text":"x"}],"#,
+        r#""files":["a.md"],"failures":[{"path":"b.md","error":"e"}]}"#
+    );
+    let report: ImportReport = serde_json::from_str(stored).unwrap();
+    assert_eq!(serde_json::to_string(&report).unwrap(), stored);
 }

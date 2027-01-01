@@ -765,7 +765,7 @@ manual start bypasses it. If the blockers form a cycle, the ticket is launched a
 
 ### Launch mode
 
-`dispatcher.launch` selects what the dispatcher starts for a ticket: `session` (default) or `flow`, which runs the flow the ticket's route names in `routing.yaml`; a ticket naming none is skipped as `no-flow`. A ticket whose flow is active is skipped as `owned-by-flow` in `lastPlan.skipped`. With `flow` set and no flow engine attached, every ticket is skipped as `flow-unavailable`. The branch recorded for a flow-delivered ticket is `fix/<KEY>` for a Bug and `feat/<KEY>` for any other type. A manual start through `POST /api/tickets/:key/flow` ignores the dispatcher pause.
+`dispatcher.launch` selects what the dispatcher starts for a ticket: `session` (default) or `flow`, which runs the flow the ticket's route names in `routing.yaml`; a ticket naming none is skipped as `no-flow`. A ticket whose flow is active is skipped as `owned-by-flow` in `lastPlan.skipped`. With `flow` set and no flow engine attached, every ticket is skipped as `flow-unavailable`. In `session` mode, when the pull request check of a GitHub project fails before a launch, the ticket is skipped as `pr-check-failed`, with the error in `detail`, stays `todo`, and the next tick retries. The branch recorded for a flow-delivered ticket is `fix/<KEY>` for a Bug and `feat/<KEY>` for any other type. A manual start through `POST /api/tickets/:key/flow` ignores the dispatcher pause.
 
 ### Native runs
 

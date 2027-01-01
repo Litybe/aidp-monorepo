@@ -17,6 +17,8 @@ pub const SKILL_DROPPED_WARNING_SEPARATOR: &str = ": ";
 /// Text between the skill name and the stage name in the drop warning.
 pub const SKILL_DROPPED_WARNING_STAGE_TEXT: &str = " removed from stage ";
 pub const CLAUDE_DIRECTORY: &str = ".claude";
-pub const SKILLS_DIRECTORY: &str = "skills";
 pub const INSTALLED_SKILL_DIRECTORY_PREFIX: &str = "ai-dev-pipeline-";
 pub const INSTALLED_SKILL_GENERATIONS: [&str; 4] = ["v7", "v6", "v5", "v4"];
+
+/// Start of a mandatory skill call line of the "## Skills" section, written and read back.
+pub const SKILL_CALL_PREFIX: &str = "- Skill(\"";

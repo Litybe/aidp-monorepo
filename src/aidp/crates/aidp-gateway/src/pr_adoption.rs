@@ -3,9 +3,9 @@
 use crate::models::enums::PrClassification;
 use crate::models::{GhPrView, PrCandidate};
 use crate::prs::TICKET_BRANCH_PREFIXES;
-use aidp_core::tool_client::ToolClient;
-use aidp_integrations::gh::{in_dir, repo_slug};
-use aidp_integrations::pr::PrState as GhState;
+use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_integrations::models::constants::branch::FEATURE_BRANCH_PREFIX;
+use aidp_integrations::models::constants::gh_args::{JSON_FLAG, REPO_FLAG, VIEW_COMMAND};
 use aidp_tickets::model::Pr;
 use aidp_tickets::models::adopted_pr::AdoptedPr;
 use aidp_tickets::models::enums::pr_state::PrState;
@@ -14,15 +14,11 @@ use std::path::Path;
 
 const GH_PR: &str = "pr";
 const GH_LIST: &str = "list";
-const GH_VIEW: &str = "view";
-const GH_REPO_FLAG: &str = "--repo";
 const GH_SEARCH_FLAG: &str = "--search";
 const GH_STATE_FLAG: &str = "--state";
 const GH_STATE_ALL: &str = "all";
-const GH_JSON_FLAG: &str = "--json";
 const GH_ADOPTION_FIELDS: &str = "number,url,state,headRefName,isDraft";
 const SEARCH_TITLE_SUFFIX: &str = "in:title";
-const FEATURE_BRANCH_PREFIX: &str = "feat/";
 
 /// The branch the dispatcher opens for `key`.
 pub fn feature_branch_of(key: &str) -> String {
@@ -32,10 +28,9 @@ pub fn feature_branch_of(key: &str) -> String {
 /// Open and merged pull requests are adoptable; any other state is not.
 /// `fallback_branch` stands in when `gh` did not report a head branch.
 pub fn classify_view(view: &GhPrView, fallback_branch: &str) -> PrClassification {
-    let state = match view.state {
-        GhState::Open => PrState::Open,
-        GhState::Merged => PrState::Merged,
-        GhState::Closed | GhState::Unknown => return PrClassification::ClosedUnmerged,
+    let state = match view.state.ticket_state() {
+        Some(state @ (PrState::Open | PrState::Merged)) => state,
+        _ => return PrClassification::ClosedUnmerged,
     };
     PrClassification::Adoptable(PrCandidate {
         adopted: AdoptedPr {
@@ -84,13 +79,13 @@ pub fn list_args(slug: &str, key: &str) -> Vec<String> {
     [
         GH_PR,
         GH_LIST,
-        GH_REPO_FLAG,
+        REPO_FLAG,
         slug,
         GH_SEARCH_FLAG,
         &format!("{key} {SEARCH_TITLE_SUFFIX}"),
         GH_STATE_FLAG,
         GH_STATE_ALL,
-        GH_JSON_FLAG,
+        JSON_FLAG,
         GH_ADOPTION_FIELDS,
     ]
     .iter()
@@ -105,10 +100,16 @@ pub fn view_args(reference: &str) -> Option<Vec<String>> {
         return None;
     }
     Some(
-        [GH_PR, GH_VIEW, reference, GH_JSON_FLAG, GH_ADOPTION_FIELDS]
-            .iter()
-            .map(|arg| arg.to_string())
-            .collect(),
+        [
+            GH_PR,
+            VIEW_COMMAND,
+            reference,
+            JSON_FLAG,
+            GH_ADOPTION_FIELDS,
+        ]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect(),
     )
 }
 
@@ -126,20 +127,27 @@ pub fn view_pr(cwd: &Path, reference: &str) -> Option<GhPrView> {
 }
 
 /// The pull request `key` already has: its `feat/<key>` or `fix/<key>` branch, then a title search.
-/// It shells out to `gh`, so it runs at launch time only and never in the per-tick plan.
-pub fn find_for_ticket(cwd: &Path, key: &str) -> Option<PrCandidate> {
-    let on_branch = TICKET_BRANCH_PREFIXES.iter().find_map(|prefix| {
+/// It shells out to `gh`, so it runs at launch time only; a `gh` failure is an error, not "no PR".
+pub fn find_for_ticket(cwd: &Path, key: &str) -> Result<Option<PrCandidate>, ToolError> {
+    for prefix in TICKET_BRANCH_PREFIXES {
         let branch = format!("{prefix}{key}");
-        crate::changes::pr_for_branch(cwd, &branch)
-            .and_then(|value| candidate_from_value(&value, &branch))
-    });
-    if on_branch.is_some() {
-        return on_branch;
+        let found = crate::changes::pr_for_branch(cwd, &branch)?
+            .and_then(|value| candidate_from_value(&value, &branch));
+        if found.is_some() {
+            return Ok(found);
+        }
     }
-    let branch = feature_branch_of(key);
-    let slug = in_dir(cwd, || repo_slug(None))?;
-    let stdout = run_gh(cwd, list_args(&slug, key))?;
-    pick_from_list(&stdout, &branch)
+    let runner = aidp_core::host_runner::current();
+    let gh = ToolClient::gh(&*runner).within(cwd);
+    let repo = gh.bytes(&["repo", VIEW_COMMAND, JSON_FLAG, "nameWithOwner"])?;
+    let Some(slug) = serde_json::from_slice::<Value>(&repo)
+        .ok()
+        .and_then(|repo| repo["nameWithOwner"].as_str().map(str::to_string))
+    else {
+        return Ok(None);
+    };
+    let stdout = gh.bytes(&list_args(&slug, key))?;
+    Ok(pick_from_list(&stdout, &feature_branch_of(key)))
 }
 
 #[cfg(test)]

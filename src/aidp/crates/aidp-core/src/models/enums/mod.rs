@@ -21,6 +21,7 @@ pub mod reply_schema_kind;
 pub mod review_axis;
 pub mod run_status;
 pub mod schema_compile_error;
+pub mod scope_mode;
 pub mod skill_compat;
 pub mod skill_rule;
 pub mod skip_reason;

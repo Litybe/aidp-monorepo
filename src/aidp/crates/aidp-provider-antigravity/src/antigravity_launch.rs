@@ -1,12 +1,13 @@
 //! What a `antigravity` launch is made of: argv, prompt and process description.
 
 use aidp_agents::AgentSpec;
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 
 use serde::Serialize;
 
 use crate::models::constants::antigravity_launch::{
     ADD_DIR_FLAG, CONVERSATION_FLAG, DISABLE_SLASH_COMMANDS_FLAG, INPUT_FORMAT_FLAG, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG, STREAM_JSON, USER_EVENT,
+    OUTPUT_FORMAT_FLAG, PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG, USER_EVENT,
 };
 
 /// The `agy` argv of `spec`: the entry's fixed arguments, then the flags of the launch, always

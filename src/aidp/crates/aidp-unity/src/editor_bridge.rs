@@ -4,7 +4,7 @@ use crate::bridge_file::{request_and_wait, unique_id};
 use crate::error::UnityError;
 use crate::models::constants::bridge::*;
 use crate::models::enums::TestPlatform;
-use crate::models::{BridgeRequest, BridgeTestResult, PlatformReport, TestRunRequest};
+use crate::models::{BridgeRequest, BridgeTestResult, PlatformReport, TestCounts, TestRunRequest};
 use crate::triage::triage;
 use aidp_util::join_parts::join_parts;
 use std::collections::HashSet;
@@ -12,10 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn file_name(id: &str, platform: TestPlatform) -> String {
-    format!(
-        "{id}{ID_MODE_SEPARATOR}{}.{JSON_EXTENSION}",
-        platform.as_str()
-    )
+    format!("{id}-{}.{JSON_EXTENSION}", platform.as_str())
 }
 
 /// Sends one request (empty `filter`: the whole suite) and waits for its result file.
@@ -93,7 +90,11 @@ pub fn run_editor(
     )?;
     Ok(PlatformReport::completed(
         platform,
-        (first.total, first.passed, first.skipped),
+        TestCounts {
+            total: first.total,
+            passed: first.passed,
+            skipped: first.skipped,
+        },
         outcome,
         started.elapsed().as_secs(),
     ))

@@ -98,7 +98,7 @@ fn a_user_config_larger_than_a_skill_file_still_lists_its_servers() {
     let home = tempfile::tempdir().unwrap();
     let filler = "x".repeat(MAX_FILE_BYTES as usize);
     let user_json = format!(r#"{{"history":"{filler}","mcpServers":{{"large":{{}}}}}}"#);
-    write(home.path(), CLAUDE_JSON_FILE, &user_json);
+    write(home.path(), CLAUDE_HOME_JSON, &user_json);
     let sources = SlashCommandSources {
         cwd: cwd.path(),
         home: Some(home.path()),

@@ -24,7 +24,7 @@ fn render(ctx: &Ctx, reply: Reply) -> anyhow::Result<CommandOutput> {
 /// The `AIDP_VAULT` value `gateway serve` exports for `--no-vault` or `--vault`, `None` without them.
 fn serve_vault(no_vault: bool, vault: Option<PathBuf>) -> Option<OsString> {
     if no_vault {
-        return Some("off".into());
+        return Some(aidp_core::vault::VAULT_DISABLED.into());
     }
     vault.map(PathBuf::into_os_string)
 }

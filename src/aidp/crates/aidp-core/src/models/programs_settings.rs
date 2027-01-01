@@ -1,6 +1,4 @@
-use crate::models::constants::settings_programs::{
-    DEFAULT_GH_PROGRAM, DEFAULT_GIT_PROGRAM, DEFAULT_POWERSHELL_PROGRAM,
-};
+use crate::models::constants::settings_programs::{PROGRAM_GH, PROGRAM_GIT, PROGRAM_POWERSHELL};
 use crate::settings::trimmed_or;
 use serde::{Deserialize, Serialize};
 
@@ -18,24 +16,24 @@ pub struct ProgramsSettings {
 
 impl ProgramsSettings {
     pub fn git(&self) -> &str {
-        trimmed_or(&self.git, DEFAULT_GIT_PROGRAM)
+        trimmed_or(&self.git, PROGRAM_GIT)
     }
 
     pub fn gh(&self) -> &str {
-        trimmed_or(&self.gh, DEFAULT_GH_PROGRAM)
+        trimmed_or(&self.gh, PROGRAM_GH)
     }
 
     pub fn powershell(&self) -> &str {
-        trimmed_or(&self.powershell, DEFAULT_POWERSHELL_PROGRAM)
+        trimmed_or(&self.powershell, PROGRAM_POWERSHELL)
     }
 }
 
 impl Default for ProgramsSettings {
     fn default() -> Self {
         ProgramsSettings {
-            git: DEFAULT_GIT_PROGRAM.to_string(),
-            gh: DEFAULT_GH_PROGRAM.to_string(),
-            powershell: DEFAULT_POWERSHELL_PROGRAM.to_string(),
+            git: PROGRAM_GIT.to_string(),
+            gh: PROGRAM_GH.to_string(),
+            powershell: PROGRAM_POWERSHELL.to_string(),
         }
     }
 }

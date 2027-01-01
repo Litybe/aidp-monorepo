@@ -3,8 +3,8 @@
 use super::{RunState, StageStatus};
 use crate::models::constants::skills::{SIGNALS_KEY, SKILLS_NOT_LOADED_KEY};
 use crate::models::constants::workflow_result::{
-    DURATION_MS_KEY, FOLLOW_UPS_KEY, GUARD_FINDINGS_KEY, METRICS_KEY, OUTPUTS_KEY, RESULTS_KEY,
-    STATUS_KEY, SUMMARY_KEY, TOKENS_USED_KEY,
+    FOLLOW_UPS_KEY, GUARD_FINDINGS_KEY, METRICS_KEY, OUTPUTS_KEY, RESULTS_KEY, STATUS_KEY,
+    SUMMARY_KEY, TOKENS_USED_KEY,
 };
 use crate::models::enums::envelope_status::EnvelopeStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
@@ -63,7 +63,7 @@ fn fold_stage_outcomes(
                 if let Some(t) = metrics.get(TOKENS_USED_KEY).and_then(|v| v.as_u64()) {
                     stage.tokens_used = Some(t);
                 }
-                if let Some(d) = metrics.get(DURATION_MS_KEY).and_then(|v| v.as_u64()) {
+                if let Some(d) = metrics.get("duration_ms").and_then(|v| v.as_u64()) {
                     stage.duration_ms = Some(d);
                 }
             }

@@ -169,7 +169,7 @@ fn extra_roots_feed_knowledge_skipping_journals_and_missing_ones_are_reported() 
         )
         .unwrap();
     assert_eq!(report.indexed, 1);
-    assert_eq!(report.skipped_sources, ["ticket"]);
+    assert_eq!(report.skipped_sources, [Source::Ticket]);
     let path: String = store
         .read(|c| {
             Ok(c.query_row(

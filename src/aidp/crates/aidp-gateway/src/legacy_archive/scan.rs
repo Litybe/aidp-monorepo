@@ -14,15 +14,16 @@ use aidp_core::models::constants::run_sql::{
     IMPORT_MAX_DEPTH, LEGACY_NATIVE_RUN_FILE, LEGACY_RUN_STATE_FILE, RUN_EXISTS,
 };
 use aidp_core::vault::NOTE_PREFIX;
+use aidp_memory::models::constants::paths::MEMORY_DIR;
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::{
-    LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
+    LEGACY_DISPATCHER_FILE, LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
+    META_IMPORT_REPORT,
 };
 use rusqlite::OptionalExtension;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const FLOW_STATE_DEFINITION_FIELD: &str = "def";
 const FLOW_EXISTS: &str = "SELECT COUNT(*) FROM flows WHERE key = ?1";
 const NOT_IN_DATABASE: &str = "not in the database";
 const NOT_A_FLOW_STATE: &str = "not a flow state: left in place as a document";
@@ -164,7 +165,7 @@ impl Scanner<'_> {
         }
         let skipped = self
             .database
-            .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_TICKETS_REPORT)?))
+            .read(|connection| Ok(aidp_state::meta::meta_get(connection, META_IMPORT_REPORT)?))
             .ok()
             .flatten()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -335,7 +336,7 @@ impl Scanner<'_> {
                 self.add(ArchiveCategory::Indexes, self.state_dir, &path);
             }
         }
-        let dispatcher = self.state_dir.join(DISPATCHER_FILE);
+        let dispatcher = self.state_dir.join(LEGACY_DISPATCHER_FILE);
         if dispatcher.is_file() {
             self.add(ArchiveCategory::Dispatcher, self.state_dir, &dispatcher);
         }
@@ -358,7 +359,7 @@ fn flow_state_key(path: &Path) -> FlowStateFile {
     let Some(object) = value.as_object() else {
         return FlowStateFile::Document;
     };
-    if !object.contains_key(FLOW_STATE_DEFINITION_FIELD) {
+    if !object.contains_key("def") {
         return FlowStateFile::Document;
     }
     match serde_json::from_value::<aidp_flows::FlowState>(value) {

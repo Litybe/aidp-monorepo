@@ -27,7 +27,11 @@ pub enum Decision {
 }
 
 /// Decides on a close request. Only running services are stopped.
-pub fn on_close_request(phase: Phase, stop_on_exit: bool, running: [bool; 3]) -> Decision {
+pub fn on_close_request(
+    phase: Phase,
+    stop_on_exit: bool,
+    running: [bool; Kind::COUNT],
+) -> Decision {
     match phase {
         Phase::Done => Decision::Close,
         Phase::Stopping => Decision::Wait,

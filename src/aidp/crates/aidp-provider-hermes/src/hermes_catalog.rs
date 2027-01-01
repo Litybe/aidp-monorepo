@@ -2,6 +2,7 @@
 //!
 //! Any failure (no binary, timeout, bad reply) yields `None`: callers fall back to `config.yaml`.
 
+use aidp_agents::models::constants::json_rpc::METHOD_INITIALIZE;
 use aidp_util::sync::lock;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -21,8 +22,8 @@ use crate::models::acp_config_option::AcpConfigOption;
 use crate::models::acp_session_result::AcpSessionResult;
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, CATALOG_PROBE_TIMEOUT, CATALOG_REFRESH_FAILED, CATALOG_REFRESH_TIMEOUT,
-    CATALOG_TTL, CONFIG_EFFORT, METHOD_INITIALIZE, METHOD_SESSION_NEW, MODELS_CACHE_FILE,
-    MODEL_OPTION_ID, PROBE_INITIALIZE_ID, PROBE_SESSION_ID,
+    CATALOG_TTL, CONFIG_EFFORT, METHOD_SESSION_NEW, MODELS_CACHE_FILE, MODEL_OPTION_ID,
+    PROBE_INITIALIZE_ID, PROBE_SESSION_ID,
 };
 use crate::models::{
     AcpCatalog, AcpInitializeParams, AcpNewSessionParams, AcpRequest, CatalogSlot,

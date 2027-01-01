@@ -1,6 +1,7 @@
 //! Translation of Hermes CLI stream-json events into the neutral events of `aidp-agents`.
 //! Checked against Hermes Agent 0.23.5: `init` carries no session id, the `result` carries it.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::{AgentEvent, TokenUsage};
 use aidp_provider_stdio::models::enums::exit_turn::ExitTurn;
 use aidp_provider_stdio::models::reply_state::ReplyState;
@@ -13,7 +14,7 @@ use crate::models::constants::hermes_messages::{
     ARGUMENTS_MESSAGE_PREFIX, EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, FAILED_TURN_MESSAGE,
     NO_EXIT_CODE_MESSAGE, RESUME_REFUSED_MESSAGE,
 };
-use crate::models::constants::hermes_stream::{INIT_SUBTYPE, TOOL_ID_PREFIX};
+use crate::models::constants::hermes_stream::TOOL_ID_PREFIX;
 use crate::models::enums::HermesEvent;
 use crate::models::{HermesResult, HermesTokens, HermesTranslator};
 
@@ -41,7 +42,7 @@ impl HermesTranslator {
                 model,
                 session_id,
             } => {
-                if subtype != INIT_SUBTYPE {
+                if subtype != TurnSubtype::Init.as_str() {
                     return Vec::new();
                 }
                 let id = session_id.filter(|id| !id.is_empty());

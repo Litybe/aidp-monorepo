@@ -4,6 +4,7 @@ use super::placeholders;
 use super::registry::{ActionContext, FlowAction, SubprocessAction};
 use crate::models::constants::flow_actions::*;
 use aidp_flows::ActionOutcome;
+use aidp_util::time::SECONDS_PER_MINUTE;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -11,8 +12,6 @@ use std::time::Duration;
 #[cfg(test)]
 #[path = "../../tests/unit/workflow_run_action_tests.rs"]
 mod tests;
-
-const SECONDS_PER_MINUTE: u64 = 60;
 
 /// Launches `with.workflow` on `with.ref` (else the ticket's branch, else `main`), waits up to
 /// `with.timeout_minutes` (default 90) and downloads `with.artifact` when named. A run that ends in

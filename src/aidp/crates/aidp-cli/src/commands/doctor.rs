@@ -18,7 +18,6 @@ const SKILL_COMPAT_TOO_OLD_FIX: &str =
 const SKILL_COMPAT_UNREADABLE_FIX: &str =
     "write min_aidp_version as a dotted version in the frontmatter of the skill's SKILL.md";
 const GIT_LONGPATHS_ARGS: [&str; 4] = ["config", "--global", "--get", "core.longpaths"];
-const GIT_LONGPATHS_ENABLED: &str = "true";
 const GIT_LONGPATHS_OK_DETAIL: &str = "git core.longpaths is true";
 const GIT_LONGPATHS_WARN_DETAIL: &str =
     "warning: git core.longpaths is not true; deep vault and worktree paths can exceed 260 characters on Windows";
@@ -559,7 +558,7 @@ fn longpaths_check(value: Option<&str>, is_windows: bool) -> Option<DoctorCheck>
     if !is_windows {
         return None;
     }
-    let enabled = value.is_some_and(|v| v.eq_ignore_ascii_case(GIT_LONGPATHS_ENABLED));
+    let enabled = value.is_some_and(|v| v.eq_ignore_ascii_case("true"));
     Some(if enabled {
         DoctorCheck::new(
             DoctorCheckName::GitLongpaths,

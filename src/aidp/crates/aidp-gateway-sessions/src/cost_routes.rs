@@ -2,7 +2,7 @@
 //! Behind `GET /api/usage?groupBy=ticket|model|stage|route`, `GET /api/tickets/:key/cost`
 //! and `GET /api/cost/anomalies`.
 
-use crate::models::constants::ticket_cost::{GROUP_ROUTE, GROUP_STAGE};
+use crate::models::enums::cost_group::CostGroup;
 use crate::models::ticket_cost_brief::TicketCostBrief;
 use crate::run_costs::RunCosts;
 use crate::sessions::{RateLimitInfo, SessionRecord};
@@ -118,14 +118,15 @@ where
     R::Item: Borrow<SessionRecord>,
 {
     let mut context = CostContext::default();
-    if group_by == GROUP_STAGE || group_by == GROUP_ROUTE {
+    let group = CostGroup::from_label(group_by);
+    if matches!(group, Some(CostGroup::Stage | CostGroup::Route)) {
         let index = RunCosts::open(vault);
         let facts = range_facts(records, from, to);
-        if group_by == GROUP_ROUTE {
+        if group == Some(CostGroup::Route) {
             context.run_routes = run_routes(&facts, &index);
         }
         for key in &facts.tickets {
-            if group_by == GROUP_STAGE {
+            if group == Some(CostGroup::Stage) {
                 context.stages.insert(key.clone(), index.stage_rows(key));
             } else if let Some(route) = route_of_key_in(&index, vault, key, || {
                 facts.template_routes.get(key).cloned()

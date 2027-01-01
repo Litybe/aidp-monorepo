@@ -1,6 +1,7 @@
 //! The launch side of the session manager: `start`, provider resolution, admission and spawn.
 
 use super::*;
+use crate::models::constants::http_api::PROJECT_NOT_FOUND;
 use crate::models::constants::session_elements::{IMAGES_ONLY_PROMPT, UPLOADED_FILES_HEADING};
 use crate::models::constants::session_project as project_const;
 use aidp_util::paths::{path_key, path_under};
@@ -889,9 +890,9 @@ pub(super) fn launch_project(
     req: &StartRequest,
 ) -> anyhow::Result<crate::projects::Project> {
     if !req.project_id.trim().is_empty() {
-        return projects.get(&req.project_id).ok_or_else(|| {
-            aidp_core::DomainError::NotFound(project_const::PROJECT_NOT_FOUND.to_string()).into()
-        });
+        return projects
+            .get(&req.project_id)
+            .ok_or_else(|| aidp_core::DomainError::NotFound(PROJECT_NOT_FOUND.to_string()).into());
     }
     let path = match &req.workspace {
         Some(WorkspaceRequest {

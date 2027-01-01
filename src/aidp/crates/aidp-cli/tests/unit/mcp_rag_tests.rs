@@ -269,3 +269,52 @@ fn the_installed_state_directory_is_the_one_beside_bin_that_holds_a_database() {
     std::fs::write(gateway.join(DB_FILE), "").unwrap();
     assert_eq!(installed_state_dir(&executable), Some(gateway));
 }
+
+#[test]
+fn the_hand_written_schemas_name_the_values_the_code_applies() {
+    let search: serde_json::Value = serde_json::from_str(TOOL_INPUT_SCHEMA).unwrap();
+    let mut advertised: Vec<&str> = search["properties"]["sources"]["items"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let mut sources = aidp_memory::models::enums::source::Source::LABELS.to_vec();
+    advertised.sort_unstable();
+    sources.sort_unstable();
+    assert_eq!(advertised, sources);
+    assert_eq!(
+        search["properties"]["k"]["description"],
+        format!(
+            "Hits before packing (default {}).",
+            crate::models::constants::mcp_rag::DEFAULT_K
+        )
+    );
+    assert_eq!(
+        search["properties"]["budget"]["description"],
+        format!(
+            "Token budget of the excerpts (default {}).",
+            aidp_memory::models::constants::limits::DEFAULT_SEARCH_BUDGET
+        )
+    );
+
+    let graph: serde_json::Value = serde_json::from_str(GRAPH_TOOL_INPUT_SCHEMA).unwrap();
+    assert_eq!(
+        graph["properties"]["action"]["enum"],
+        serde_json::json!(aidp_memory::models::enums::graph_action::GraphAction::LABELS)
+    );
+    assert_eq!(
+        graph["properties"]["depth"]["description"],
+        format!(
+            "Edges followed (default {}).",
+            aidp_memory::models::constants::code_graph::DEFAULT_DEPTH
+        )
+    );
+    assert_eq!(
+        graph["properties"]["limit"]["description"],
+        format!(
+            "Most symbols returned (default {}).",
+            aidp_memory::models::constants::code_graph::DEFAULT_LIMIT
+        )
+    );
+}

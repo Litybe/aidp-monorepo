@@ -1,6 +1,7 @@
+use crate::models::constants::general_settings::CODE_INVALID;
 use crate::models::constants::provider_settings::{
-    CODE_EXECUTION_FROM_REMOTE, CODE_INVALID_SETTINGS, CODE_SECRET_FROM_REMOTE,
-    MESSAGE_EXECUTION_FROM_REMOTE, MESSAGE_INVALID_SETTINGS, MESSAGE_SECRET_FROM_REMOTE,
+    CODE_EXECUTION_FROM_REMOTE, CODE_SECRET_FROM_REMOTE, MESSAGE_EXECUTION_FROM_REMOTE,
+    MESSAGE_INVALID_SETTINGS, MESSAGE_SECRET_FROM_REMOTE,
 };
 use crate::models::enums::{ApiStatus, SettingsFailure};
 use crate::models::provider_settings_error_body::ProviderSettingsErrorBody;
@@ -37,7 +38,7 @@ impl ProviderSettingsFailure {
                 ApiStatus::BadRequest.status(),
                 ProviderSettingsErrorBody {
                     error: MESSAGE_INVALID_SETTINGS.to_string(),
-                    code: CODE_INVALID_SETTINGS,
+                    code: CODE_INVALID,
                     errors: Some(errors),
                 },
             ),

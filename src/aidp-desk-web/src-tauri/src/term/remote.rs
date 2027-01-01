@@ -1,4 +1,5 @@
 //! Daemon-hosted terminals: HTTP (ureq) + SSE stream of `/api/terminals/{id}/stream`.
+use super::wire_event::WireEvent;
 use aidp_daemon_client::{bearer, AUTHORIZATION};
 use base64::Engine as _;
 use serde_json::Value;
@@ -127,14 +128,12 @@ pub enum Ev {
 
 /// `{"type":"data","b64":...}` / `{"type":"exit","code":N}`.
 pub fn parse_event(payload: &str) -> Option<Ev> {
-    let v: Value = serde_json::from_str(payload).ok()?;
-    match v["type"].as_str()? {
-        "data" => base64::engine::general_purpose::STANDARD
-            .decode(v["b64"].as_str()?)
+    match serde_json::from_str(payload).ok()? {
+        WireEvent::Data { b64 } => base64::engine::general_purpose::STANDARD
+            .decode(b64)
             .ok()
             .map(Ev::Data),
-        "exit" => Some(Ev::Exit(v["code"].as_i64().map(|c| c as i32))),
-        _ => None,
+        WireEvent::Exit { code } => Some(Ev::Exit(code.map(|c| c as i32))),
     }
 }
 

@@ -25,7 +25,6 @@ pub const TOOLS: [ToolSpec; 3] = [
     },
 ];
 
-pub const SESSIONS_PATH: &str = "/api/sessions";
 pub const SESSION_MCP_PATH: &str = "/mcp";
 pub const DEFAULTS_PATH: &str = "/api/mcp-hub";
 pub const DAEMON_TIMEOUT: Duration = Duration::from_secs(15);

@@ -1,11 +1,7 @@
 pub use aidp_util::names::GIT_DIR;
 use std::time::Duration;
 
-/// A stage agent of the daemon carries this variable: its session is not the user's.
-pub const ENV_PIPELINE_RUN: &str = "AIDP_RUN";
-/// Set on the extraction process so that its own session stays silent.
-pub const ENV_DISTILLING: &str = "AIDP_MEMORY_DISTILLING";
-/// Value of `ENV_DISTILLING`.
+/// Value of `AIDP_MEMORY_DISTILLING` on the extraction process.
 pub const ENV_DISTILLING_VALUE: &str = "1";
 /// Step of the hook deadline watcher.
 pub const DEADLINE_POLL_MS: u64 = 50;

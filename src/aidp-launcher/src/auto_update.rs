@@ -6,7 +6,11 @@ use crate::graceful;
 use crate::jobs::{log, Tx};
 use crate::update_watch::updates_dir;
 use aidp_api_types::models::constants::update_package::APPLY_FILE;
+use aidp_api_types::models::update_apply_request::UpdateApplyRequest;
+use aidp_api_types::{UpdateState, UpdateWhen};
 use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
+use serde::de::value::Error as ValueError;
+use serde::de::IntoDeserializer;
 use serde::Deserialize;
 use std::path::Path;
 use std::thread;
@@ -16,12 +20,6 @@ const DAEMON_WAIT: Duration = Duration::from_secs(120);
 const DOWNLOAD_WAIT: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const APPLY_BODY: &str = r#"{"when":"idle"}"#;
-const STATE_DOWNLOADED: &str = "downloaded";
-const STATE_ERROR: &str = "error";
-const STATE_IDLE: &str = "idle";
-const STATE_PENDING: &str = "pending";
-const STATE_APPLYING: &str = "applying";
 const NO_ERROR_TEXT: &str = "erreur inconnue";
 
 /// The fields of `GET /api/update` this check reads.
@@ -55,16 +53,18 @@ pub enum Verdict {
 }
 
 pub fn judge(status: &Status) -> Verdict {
-    match status.state.as_str() {
-        STATE_DOWNLOADED => Verdict::Apply(status.latest.clone().unwrap_or_default()),
-        STATE_ERROR => Verdict::Failed(
+    let state: Result<UpdateState, ValueError> =
+        UpdateState::deserialize(status.state.as_str().into_deserializer());
+    match state {
+        Ok(UpdateState::Downloaded) => Verdict::Apply(status.latest.clone().unwrap_or_default()),
+        Ok(UpdateState::Error) => Verdict::Failed(
             status
                 .error
                 .clone()
                 .unwrap_or_else(|| NO_ERROR_TEXT.to_string()),
         ),
-        STATE_PENDING | STATE_APPLYING => Verdict::Busy,
-        STATE_IDLE if !status.available => Verdict::UpToDate(status.current.clone()),
+        Ok(UpdateState::Pending | UpdateState::Applying) => Verdict::Busy,
+        Ok(UpdateState::Idle) if !status.available => Verdict::UpToDate(status.current.clone()),
         _ => Verdict::Wait,
     }
 }
@@ -180,8 +180,15 @@ impl Daemon for Http {
     }
 
     fn apply_idle(&self) -> Result<(), String> {
-        self.post("/apply", APPLY_BODY)
+        self.post("/apply", &apply_body())
     }
+}
+
+fn apply_body() -> String {
+    let request = UpdateApplyRequest {
+        when: UpdateWhen::Idle,
+    };
+    serde_json::to_string(&request).unwrap_or_default()
 }
 
 fn polls(total: Duration) -> u32 {
@@ -208,6 +215,10 @@ pub fn spawn(cfg: &Config, tx: Tx) {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/auto_update_tests.rs"]
+mod wire_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
@@ -225,7 +236,7 @@ mod tests {
             latest: Some("1.1.0".into()),
             available,
             state: state.into(),
-            error: (state == STATE_ERROR).then(|| "boom".to_string()),
+            error: (state == "error").then(|| "boom".to_string()),
         }
     }
 

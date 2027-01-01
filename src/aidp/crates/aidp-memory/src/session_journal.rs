@@ -1,6 +1,7 @@
 //! Reads a Claude Code transcript into a journal, and renders that journal as a note.
 
 use crate::error::Result;
+use crate::models::constants::paths::MARKDOWN_EXT;
 use crate::models::constants::sessions::{
     COMMIT_PATTERN, EDIT_TOOLS, HARNESS_MESSAGE_PREFIX, JOURNAL_HEADING_CHARS, JOURNAL_MAX_COMMITS,
     JOURNAL_MAX_FILES, JOURNAL_MAX_PROMPTS, JOURNAL_PROMPT_CHARS, JOURNAL_REPLY_CHARS,
@@ -23,7 +24,6 @@ const TYPE_TEXT: &str = "text";
 const TYPE_TOOL_USE: &str = "tool_use";
 const LINE_MARKERS: [&str; 2] = ["\"type\":\"user\"", "\"type\":\"assistant\""];
 const ELLIPSIS: &str = "...";
-const FILE_EXTENSION: &str = "md";
 const MONTH_CHARS: usize = 7;
 const DAY_CHARS: usize = 10;
 
@@ -52,7 +52,7 @@ impl SessionJournal {
             .chars()
             .take(JOURNAL_SESSION_CHARS)
             .collect();
-        Path::new(&month).join(format!("{day}-{session}.{FILE_EXTENSION}"))
+        Path::new(&month).join(format!("{day}-{session}.{MARKDOWN_EXT}"))
     }
 
     /// The Markdown note of the session.

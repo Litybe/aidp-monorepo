@@ -1,14 +1,13 @@
 //! The production [`aidp_core::process_runner::ProcessRunner`] for `claude` sessions.
 //! Providers consume child stderr without forwarding confidential diagnostics.
 
+use aidp_util::env::CLAUDE_BIN_ENV;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use aidp_agents::AgentError;
 use aidp_core::models::constants::skills::SKILL_ROOT_ENV;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
-
-use crate::models::constants::process::CLAUDE_BIN_ENV;
 
 const SPAWN_ERROR_PREFIX: &str = "cannot start claude";
 

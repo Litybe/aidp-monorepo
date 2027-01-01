@@ -2,10 +2,11 @@
 
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::split_frontmatter;
-use crate::models::constants::knowledge::{BLOCK_FENCE, GLOSSARY_BLOCK_OPEN, GLOSSARY_FILE};
+use crate::models::constants::knowledge::{GLOSSARY_BLOCK_OPEN, GLOSSARY_FILE};
 use crate::models::glossary::Glossary;
 use crate::text::{fold, is_stopword, singular};
 use aidp_util::sync::{read, write};
+use aidp_util::text::CODE_FENCE;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -64,9 +65,7 @@ impl Glossary {
             .by_ref()
             .find(|line| line.trim() == GLOSSARY_BLOCK_OPEN)
             .ok_or_else(|| MemoryError::Invalid("the glossary has no yaml block".to_string()))?;
-        let block: Vec<&str> = lines
-            .take_while(|line| line.trim() != BLOCK_FENCE)
-            .collect();
+        let block: Vec<&str> = lines.take_while(|line| line.trim() != CODE_FENCE).collect();
         serde_yaml::from_str(&block.join("\n"))
             .map_err(|error| MemoryError::Invalid(format!("invalid glossary: {error}")))
     }

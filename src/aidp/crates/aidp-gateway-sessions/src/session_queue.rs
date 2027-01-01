@@ -133,11 +133,11 @@ impl SessionManager {
         match outcome {
             Ok(Launch::Started(rec)) => {
                 self.bus.emit(
-                    EVENT_DEQUEUED,
+                    SESSION_DEQUEUED_EVENT,
                     json!({
                         "queueId": entry.id,
                         "projectId": project_id,
-                        "reason": DEQUEUE_STARTED,
+                        "reason": DequeueReason::Started.as_str(),
                         "sessionId": rec.id,
                     }),
                 );
@@ -170,11 +170,11 @@ impl SessionManager {
                 );
                 self.emit_updated(&entry.id);
                 self.bus.emit(
-                    EVENT_DEQUEUED,
+                    SESSION_DEQUEUED_EVENT,
                     json!({
                         "queueId": entry.id,
                         "projectId": project_id,
-                        "reason": DEQUEUE_FAILED,
+                        "reason": DequeueReason::Failed.as_str(),
                         "error": text,
                     }),
                 );
@@ -255,11 +255,11 @@ impl SessionManager {
             bail!(LAUNCH_NOT_SAVED);
         }
         self.bus.emit(
-            EVENT_DEQUEUED,
+            SESSION_DEQUEUED_EVENT,
             json!({
                 "queueId": entry.id,
                 "projectId": entry.project_id,
-                "reason": DEQUEUE_CANCELLED,
+                "reason": DequeueReason::Cancelled.as_str(),
             }),
         );
         self.emit_updated(id);
@@ -287,11 +287,11 @@ impl SessionManager {
         let _ = std::fs::remove_file(self.events_file(&record.id));
         self.remove_session_files(&record.id);
         self.bus.emit(
-            EVENT_DEQUEUED,
+            SESSION_DEQUEUED_EVENT,
             json!({
                 "queueId": record.id,
                 "projectId": record.project_id,
-                "reason": DEQUEUE_CANCELLED,
+                "reason": DequeueReason::Cancelled.as_str(),
             }),
         );
         Ok(())

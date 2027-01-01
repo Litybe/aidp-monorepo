@@ -1,7 +1,6 @@
+use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
 use serde::Serialize;
 use serde_json::Value;
-
-use crate::models::constants::hermes_acp::JSON_RPC_VERSION;
 
 /// The success reply to a request of the viewer, whose `id` it repeats.
 #[derive(Debug, Serialize)]

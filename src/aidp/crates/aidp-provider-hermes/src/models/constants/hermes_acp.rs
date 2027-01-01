@@ -25,7 +25,6 @@ pub const CLARIFY_TOOL: &str = "clarify";
 pub const RECOMMENDED_SUFFIX: &str = " (Recommended)";
 pub const TYPE_ARRAY: &str = "array";
 pub const OPTION_ALLOW_ONCE: &str = "allow_once";
-pub const OPTION_SKIP: &str = "skip";
 pub const OUTCOME_SELECTED: &str = "selected";
 pub const OUTCOME_CANCELLED: &str = "cancelled";
 pub const ACTION_ACCEPT: &str = "accept";
@@ -33,7 +32,6 @@ pub const ACTION_CANCEL: &str = "cancel";
 pub const OPTION_REJECT_ONCE: &str = "reject_once";
 pub const NOTICE_MODE: &str = "current_mode";
 pub const MULTI_SELECT_SEPARATOR: &str = ", ";
-pub const JSON_RPC_VERSION: &str = "2.0";
 
 pub const REVIEW_MARKER: &str = "Self-improvement review:";
 pub const REVIEW_TOOL: &str = "self_improvement_review";
@@ -44,11 +42,9 @@ pub const SKILL_VIEW_TOOL: &str = "skill_view";
 pub const DELEGATE_TOOL: &str = "delegate_task";
 pub const SKILL_LOADING_PREFIX: &str = "Loading skill '";
 pub const SKILL_NAME_END: char = '\'';
-pub const TITLE_SEPARATOR: &str = ": ";
 pub const NUMBER_SEPARATOR: &str = ". ";
 pub const CONTENT_SEPARATOR: &str = "\n";
 
-pub const METHOD_INITIALIZE: &str = "initialize";
 pub const METHOD_SET_CONFIG: &str = "session/set_config_option";
 pub const METHOD_CANCEL: &str = "session/cancel";
 pub const ACP_COMMAND: &str = "acp";
@@ -67,7 +63,6 @@ pub const METHOD_NOT_FOUND_MESSAGE: &str = "method not found";
 /// Environment variable that picks the transport, read when a session starts.
 pub const TRANSPORT_ENV: &str = "AIDP_HERMES_TRANSPORT";
 pub const TRANSPORT_ACP: &str = "acp";
-pub const TRANSPORT_STREAM_JSON: &str = "stream-json";
 pub const DEFAULT_TRANSPORT: HermesTransport = HermesTransport::Acp;
 
 /// How long a cancel waits for the reply of the running prompt.

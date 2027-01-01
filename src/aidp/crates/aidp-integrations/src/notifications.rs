@@ -1,14 +1,13 @@
 //! Loading of the optional `notifications.pr` key of `~/.aidp/config.json`.
 
 use crate::models::constants::notifications::{NOTIFICATIONS_KEY, PR_KEY};
-use crate::models::constants::squad::{CONFIG_FILE_DIR, CONFIG_FILE_NAME};
 use crate::models::notifications_pr_config::NotificationsPrConfig;
 use std::path::Path;
 
 /// The PR notification toggles of the current user; all on when absent or unreadable.
 pub fn load_notifications_pr() -> NotificationsPrConfig {
-    aidp_util::paths::home_dir()
-        .map(|home| load_notifications_pr_from(&home.join(CONFIG_FILE_DIR).join(CONFIG_FILE_NAME)))
+    aidp_core::vault::config_file()
+        .map(|path| load_notifications_pr_from(&path))
         .unwrap_or_default()
 }
 

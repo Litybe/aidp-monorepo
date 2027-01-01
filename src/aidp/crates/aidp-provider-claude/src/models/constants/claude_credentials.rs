@@ -1,7 +1,5 @@
 //! Environment variables that decide which account and endpoint a Claude Code child talks to.
 
-/// Set to `1` to let the child inherit an API key instead of the CLI login.
-pub const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
 pub const ALLOW_API_KEY_ENABLED: &str = "1";
 pub const ANTHROPIC_BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
 pub const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";

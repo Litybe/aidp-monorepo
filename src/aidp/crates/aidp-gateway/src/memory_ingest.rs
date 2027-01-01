@@ -5,13 +5,17 @@
 use crate::bus::Bus;
 use crate::model_service::ModelService;
 use crate::models::constants::model_service::{
-    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, TRIGGER_EMBED_PENDING, WARM_UP_THREAD,
+    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, WARM_UP_THREAD,
 };
 use crate::models::constants::ticket_text::{
-    EVENT_DISPATCHER_TICK, TICKET_TEXT_BATCH, TICKET_TEXT_MAX_ROUNDS, TRIGGER_TICKET_TEXT,
+    EVENT_DISPATCHER_TICK, TICKET_TEXT_BATCH, TICKET_TEXT_MAX_ROUNDS,
 };
+use crate::models::enums::reindex_kind::ReindexKind;
+use crate::models::enums::reindex_trigger::ReindexTrigger;
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
+use crate::models::reindex_failure::ReindexFailure;
+use crate::models::reindex_report::ReindexReport;
 use crate::native_runs::state::stored_view;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
 use crate::projects::{Project, Projects};
@@ -40,6 +44,7 @@ use aidp_memory::{
     Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
     Retriever, SharedEmbedder, Source,
 };
+use aidp_tickets::models::constants::github::DEFAULT_MIRROR_KEY_START;
 use aidp_util::hash::sha256_hex;
 use aidp_util::names::GIT_DIR;
 use aidp_util::paths::{path_key, same_path, to_forward_slashes};
@@ -71,11 +76,8 @@ const REINDEX_THREAD: &str = "memory-reindex";
 const CATCH_UP_THREAD: &str = "memory-catch-up";
 const CATCH_UP_DAYS: i64 = 30;
 const CATCH_UP_MAX_RUNS: usize = 200;
-const TRIGGER_RUN: &str = "run";
-const TRIGGER_CATCH_UP: &str = "catch-up";
 /// Sources a finished run can change: its knowledge notes.
 pub const RUN_SOURCES: [Source; 1] = [Source::Knowledge];
-const ISSUE_PREFIX: &str = "GH-";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];
 
@@ -88,24 +90,64 @@ pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReindexJob {
     pub project: ProjectRef,
-    /// Empty: every file source.
-    pub sources: Vec<Source>,
-    pub full: bool,
-    /// Why it runs: `api` or `merge`.
-    pub trigger: String,
-    /// Only embed the chunks that lack a vector, in every project; nothing is re-read from disk.
-    pub embed_only: bool,
-    /// Only index the ticket texts waiting in the state database; nothing is read from disk.
-    pub ticket_text: bool,
+    pub kind: ReindexKind,
+    pub trigger: ReindexTrigger,
 }
 
 impl ReindexJob {
-    /// Whether `other` would index the same project and sources; the trigger only says why.
-    fn same_work(&self, other: &ReindexJob) -> bool {
-        self.project == other.project
-            && self.sources == other.sources
-            && self.embed_only == other.embed_only
-            && self.ticket_text == other.ticket_text
+    pub fn files(
+        project: ProjectRef,
+        sources: Vec<Source>,
+        full: bool,
+        trigger: ReindexTrigger,
+    ) -> Self {
+        Self {
+            project,
+            kind: ReindexKind::Files { sources, full },
+            trigger,
+        }
+    }
+
+    pub fn embed_pending() -> Self {
+        Self::global(ReindexKind::EmbedPending, ReindexTrigger::EmbedPending)
+    }
+
+    pub fn ticket_text() -> Self {
+        Self::global(ReindexKind::TicketText, ReindexTrigger::TicketText)
+    }
+
+    fn global(kind: ReindexKind, trigger: ReindexTrigger) -> Self {
+        Self {
+            project: ProjectRef {
+                key: GLOBAL_PROJECT.to_string(),
+                root: PathBuf::new(),
+            },
+            kind,
+            trigger,
+        }
+    }
+
+    /// Takes over a new job for the same project and work, a full one upgrading this one.
+    /// The trigger only says why. `false` when `other` is other work.
+    fn absorb(&mut self, other: &ReindexJob) -> bool {
+        if self.project != other.project {
+            return false;
+        }
+        match (&mut self.kind, &other.kind) {
+            (
+                ReindexKind::Files { sources, full },
+                ReindexKind::Files {
+                    sources: asked,
+                    full: asked_full,
+                },
+            ) if sources == asked => {
+                *full |= *asked_full;
+                true
+            }
+            (ReindexKind::EmbedPending, ReindexKind::EmbedPending)
+            | (ReindexKind::TicketText, ReindexKind::TicketText) => true,
+            _ => false,
+        }
     }
 }
 
@@ -402,12 +444,7 @@ impl MemoryHub {
     /// Queues a re-index; one worker thread drains the queue, one job at a time.
     pub fn enqueue_reindex(self: &Arc<Self>, job: ReindexJob) -> Enqueued {
         let mut queue = lock(&self.queue);
-        if let Some(pending) = queue
-            .jobs
-            .iter_mut()
-            .find(|pending| pending.same_work(&job))
-        {
-            pending.full |= job.full;
+        if queue.jobs.iter_mut().any(|pending| pending.absorb(&job)) {
             return Enqueued::Duplicate;
         }
         queue.jobs.push_back(job);
@@ -446,9 +483,6 @@ impl MemoryHub {
                 Some(Err(error)) => failure_payload(&job, &error.to_string()),
                 None => failure_payload(&job, "the re-index panicked"),
             };
-            if payload["ok"] == Value::Bool(false) {
-                tracing::warn!(project = %job.project.key, "memory re-index failed: {}", payload["error"]);
-            }
             let drained = {
                 let mut queue = lock(&self.queue);
                 let drained = queue.jobs.is_empty();
@@ -464,15 +498,14 @@ impl MemoryHub {
 
     fn run_reindex(&self, job: &ReindexJob) -> Result<IndexReport, MemoryError> {
         let store = self.store()?;
-        if job.embed_only {
-            return self.run_embed_pending(&store);
-        }
-        if job.ticket_text {
-            return self.run_ticket_text(&store);
-        }
+        let (sources, full) = match &job.kind {
+            ReindexKind::EmbedPending => return self.run_embed_pending(&store),
+            ReindexKind::TicketText => return self.run_ticket_text(&store),
+            ReindexKind::Files { sources, full } => (sources, *full),
+        };
         let options = IndexOptions {
-            sources: job.sources.clone(),
-            full: job.full,
+            sources: sources.clone(),
+            full,
             extra_roots: self.extra_roots(&job.project),
             global_knowledge: self.global_knowledge_root(),
         };
@@ -557,17 +590,7 @@ impl MemoryHub {
 
     /// Queues the indexing of the pending ticket texts.
     pub fn enqueue_ticket_text(self: &Arc<Self>) -> Enqueued {
-        self.enqueue_reindex(ReindexJob {
-            project: ProjectRef {
-                key: GLOBAL_PROJECT.to_string(),
-                root: PathBuf::new(),
-            },
-            sources: vec![Source::Ticket],
-            full: false,
-            trigger: TRIGGER_TICKET_TEXT.to_string(),
-            embed_only: false,
-            ticket_text: true,
-        })
+        self.enqueue_reindex(ReindexJob::ticket_text())
     }
 
     /// After a dispatcher tick: queues the indexing when ticket texts wait and the model runs.
@@ -596,17 +619,7 @@ impl MemoryHub {
 
     /// Queues the embedding of every chunk lacking a vector of the running model.
     pub fn enqueue_embed_pending(self: &Arc<Self>) -> Enqueued {
-        self.enqueue_reindex(ReindexJob {
-            project: ProjectRef {
-                key: GLOBAL_PROJECT.to_string(),
-                root: PathBuf::new(),
-            },
-            sources: Vec::new(),
-            full: false,
-            trigger: TRIGGER_EMBED_PENDING.to_string(),
-            embed_only: true,
-            ticket_text: false,
-        })
+        self.enqueue_reindex(ReindexJob::embed_pending())
     }
 
     /// Ingests what a run proposed: its memories (with the issue, pull request and run references
@@ -870,14 +883,12 @@ impl MemoryHub {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "memory gc failed"),
         }
-        self.enqueue_reindex(ReindexJob {
+        self.enqueue_reindex(ReindexJob::files(
             project,
-            sources: RUN_SOURCES.to_vec(),
-            full: false,
-            trigger: TRIGGER_RUN.to_string(),
-            embed_only: false,
-            ticket_text: false,
-        });
+            RUN_SOURCES.to_vec(),
+            false,
+            ReindexTrigger::Run,
+        ));
     }
 
     /// Ingests the runs of the last 30 days that ended while the daemon was down, then re-indexes each project once.
@@ -918,14 +929,12 @@ impl MemoryHub {
                 }
             }
             self.embed_memories(&project);
-            self.enqueue_reindex(ReindexJob {
+            self.enqueue_reindex(ReindexJob::files(
                 project,
-                sources: RUN_SOURCES.to_vec(),
-                full: false,
-                trigger: TRIGGER_CATCH_UP.to_string(),
-                embed_only: false,
-                ticket_text: false,
-            });
+                RUN_SOURCES.to_vec(),
+                false,
+                ReindexTrigger::CatchUp,
+            ));
         }
         report
     }
@@ -959,14 +968,12 @@ impl MemoryHub {
         let Some(project) = projects.by_repo(repo) else {
             return;
         };
-        self.enqueue_reindex(ReindexJob {
-            project: Self::project_ref(&project),
-            sources: MERGE_SOURCES.to_vec(),
-            full: false,
-            trigger: "merge".to_string(),
-            embed_only: false,
-            ticket_text: false,
-        });
+        self.enqueue_reindex(ReindexJob::files(
+            Self::project_ref(&project),
+            MERGE_SOURCES.to_vec(),
+            false,
+            ReindexTrigger::Merge,
+        ));
     }
 
     /// Starts the thread that turns `run.ended` and `flow.merged` into ingestion and re-indexing.
@@ -1012,22 +1019,29 @@ fn spawn_relay(
 }
 
 fn reindex_payload(job: &ReindexJob, report: &IndexReport) -> Value {
-    json!({
-        "ok": true,
-        "project": job.project.key,
-        "trigger": job.trigger,
-        "indexed": report.indexed,
-        "updated": report.updated,
-        "removed": report.removed,
-        "unchanged": report.unchanged,
-        "chunks": report.chunks,
-        "embedded": report.embedded,
-        "durationMs": report.duration_ms,
+    json!(ReindexReport {
+        chunks: report.chunks,
+        duration_ms: report.duration_ms,
+        embedded: report.embedded,
+        indexed: report.indexed,
+        ok: true,
+        project: &job.project.key,
+        removed: report.removed,
+        trigger: job.trigger.as_str(),
+        unchanged: report.unchanged,
+        updated: report.updated,
     })
 }
 
+/// The data of a failed re-index, which is also logged.
 fn failure_payload(job: &ReindexJob, error: &str) -> Value {
-    json!({ "ok": false, "project": job.project.key, "trigger": job.trigger, "error": error })
+    tracing::warn!(project = %job.project.key, "memory re-index failed: {}", serde_json::Value::from(error));
+    json!(ReindexFailure {
+        error,
+        ok: false,
+        project: &job.project.key,
+        trigger: job.trigger.as_str(),
+    })
 }
 
 fn files_named(run_dir: &Path, name: &str) -> Vec<PathBuf> {
@@ -1062,7 +1076,7 @@ fn walkdir_files(dir: &Path, name: &str) -> Vec<PathBuf> {
 /// The facts of a run, read from its record.
 fn facts_of(view: &NativeRunView) -> RunFacts {
     let pr = crate::pr_workspace_holder::pr_number_of(&view.request.inputs);
-    let pr_as_key = pr.map(|number| format!("{ISSUE_PREFIX}{number}"));
+    let pr_as_key = pr.map(|number| format!("{DEFAULT_MIRROR_KEY_START}{number}"));
     let issue = view
         .request
         .ticket
@@ -1108,7 +1122,7 @@ fn signature_of(path: &Path, bytes: &[u8]) -> String {
 pub fn normalize_issue(raw: &str) -> String {
     let trimmed = raw.trim().trim_start_matches('#');
     if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
-        return format!("{ISSUE_PREFIX}{trimmed}");
+        return format!("{DEFAULT_MIRROR_KEY_START}{trimmed}");
     }
     trimmed.to_string()
 }

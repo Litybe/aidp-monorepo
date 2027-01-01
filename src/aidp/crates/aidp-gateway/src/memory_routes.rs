@@ -13,16 +13,20 @@ use crate::models::constants::http_status::{
     STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
     STATUS_NOT_FOUND, STATUS_OK,
 };
+use crate::models::constants::routes::MEMORY_SEGMENT;
+use crate::models::enums::reindex_trigger::ReindexTrigger;
 use crate::models::import_scip_request::ImportScipRequest;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
 use crate::unity_routes::resolve_project;
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::parse_body;
 use aidp_memory::agent_roles::parse_domains;
 use aidp_memory::code_graph;
 use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::constants::limits::DEFAULT_K;
+use aidp_memory::models::constants::limits::DEFAULT_SEARCH_BUDGET;
 use aidp_memory::models::hit_view::HitView;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::models::memory_patch::MemoryPatch;
@@ -39,14 +43,10 @@ use std::collections::HashMap;
 use std::path::{Component, Path};
 use tiny_http::Method;
 
-const MEMORY_SEGMENT: &str = "memory";
 const RAG_SEGMENT: &str = "rag";
-const QUERY_PROJECT: &str = "project";
 const QUERY_DOMAIN: &str = "domain";
 const QUERY_AGENT_TYPE: &str = "agentType";
 const QUERY_LEXICAL: &str = "lexical";
-const DEFAULT_BUDGET: usize = 1500;
-const TRIGGER_API: &str = "api";
 const NO_SCIP_INDEX: &str = "SCIP index not found";
 const OUTSIDE_PROJECT: &str = "`path` must be a relative path inside the project folder";
 
@@ -306,7 +306,7 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
     );
     match retriever.search(&request) {
         Ok(hits) => {
-            let packed = pack(hits, number_param(query, "budget", DEFAULT_BUDGET));
+            let packed = pack(hits, number_param(query, "budget", DEFAULT_SEARCH_BUDGET));
             (
                 STATUS_OK,
                 json!({
@@ -405,14 +405,12 @@ fn reindex(scope: &Scope, body: &Value) -> Reply {
     if scope.hub.reindexing() {
         return ApiError::refused(STATUS_CONFLICT, "a re-index is already running");
     }
-    let job = ReindexJob {
-        project: scope.project.clone(),
+    let job = ReindexJob::files(
+        scope.project.clone(),
         sources,
-        full: body.get("full").and_then(Value::as_bool).unwrap_or(false),
-        trigger: TRIGGER_API.to_string(),
-        embed_only: false,
-        ticket_text: false,
-    };
+        body.get("full").and_then(Value::as_bool).unwrap_or(false),
+        ReindexTrigger::Api,
+    );
     match scope.hub.enqueue_reindex(job) {
         Enqueued::Started => (
             STATUS_ACCEPTED,

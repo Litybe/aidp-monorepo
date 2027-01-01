@@ -98,7 +98,7 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
             .unwrap_or(false),
         is_obsidian_vault: resolved_vault
             .as_ref()
-            .map(|vault| vault.root.join(".obsidian").is_dir())
+            .map(|vault| vault.root.join(OBSIDIAN_DIR).is_dir())
             .unwrap_or(false),
         pipelines_dir: resolved_vault
             .as_ref()

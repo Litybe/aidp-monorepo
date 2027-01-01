@@ -2,13 +2,13 @@
 
 use super::Doctor;
 use crate::flows::FlowEngine;
+use crate::models::constants::http_api::FLOWS_SEGMENT;
 use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_OK, STATUS_UNAVAILABLE};
 use crate::models::ApiError;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tiny_http::Method;
 
-const FLOWS_SEGMENT: &str = "flows";
 const DOCTOR_SEGMENT: &str = "doctor";
 const UNAVAILABLE: &str = "doctor unavailable: no flow engine";
 

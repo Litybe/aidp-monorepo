@@ -2,6 +2,8 @@
 //! sessions. `SessionManager` launches them once the running session ends.
 
 use crate::bus::Bus;
+use crate::models::constants::bus_events::SESSION_DEQUEUED_EVENT;
+use crate::models::enums::dequeue_reason::DequeueReason;
 use crate::models::enums::queue_reason::QueueReason;
 pub use crate::models::queued_launch::QueuedLaunch;
 use crate::sessions::SessionRecord;
@@ -14,8 +16,6 @@ use std::sync::{Arc, Mutex};
 /// The legacy JSON document the queue used to live in.
 pub const QUEUE_FILE: &str = "queue.json";
 const SESSION_QUEUED_EVENT: &str = "session.queued";
-const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
-const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Admission {
@@ -200,7 +200,7 @@ impl Queue {
             json!({
                 "queueId": removed.id,
                 "projectId": removed.project_id,
-                "reason": DEQUEUE_REASON_CANCELLED,
+                "reason": DequeueReason::Cancelled.as_str(),
             }),
         );
         Ok(Some(removed))

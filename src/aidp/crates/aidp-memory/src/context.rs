@@ -8,7 +8,7 @@ use crate::models::constants::limits::{MAX_CONTEXT_MEMORIES, MEMORY_BUDGET_SHARE
 use crate::models::constants::schema::{GLOBAL_PROJECT, MEMORY_WEIGHTS};
 use crate::models::context_block::ContextBlock;
 use crate::models::context_request::ContextRequest;
-use crate::models::enums::{Route, Source};
+use crate::models::enums::{MemoryStatus, Route, Source};
 use crate::models::memory::Memory;
 use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};
@@ -194,11 +194,12 @@ impl MemoryManager<'_> {
             let mut statement = connection.prepare(&format!(
                 "SELECT {MEMORY_COLUMNS}, bm25(memories_fts, {MEMORY_WEIGHTS}) FROM memories_fts \
                  JOIN memories m ON m.num = memories_fts.rowid \
-                 WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status = 'active'"
+                 WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status = ?3"
             ))?;
-            let rows = statement.query_map(params![expression, project], |row| {
-                Ok((row_to_memory(row)?.id, -row.get::<_, f64>(15)?))
-            })?;
+            let rows = statement.query_map(
+                params![expression, project, MemoryStatus::Active.as_str()],
+                |row| Ok((row_to_memory(row)?.id, -row.get::<_, f64>(15)?)),
+            )?;
             Ok(rows.collect::<std::result::Result<HashMap<_, _>, _>>()?)
         })
     }

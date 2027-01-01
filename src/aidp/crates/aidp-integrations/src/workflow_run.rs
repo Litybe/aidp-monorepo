@@ -1,6 +1,10 @@
 //! Dispatches a GitHub Actions workflow, waits for its run and fetches its artifact, through `gh`.
 
 use crate::gh::gh;
+use crate::models::constants::gh_args::{
+    API_COMMAND, BRANCH_FLAG, JQ_FLAG, JSON_FLAG, REF_FLAG, REPOS_SEGMENT, STRING_FIELD_FLAG,
+    VIEW_COMMAND, WORKFLOW_FLAG,
+};
 use crate::models::constants::workflow_run::*;
 use crate::models::workflow_run_candidate::WorkflowRunCandidate;
 use crate::models::workflow_run_listing::WorkflowRunListing;
@@ -42,11 +46,11 @@ pub fn dispatch_args(request: &WorkflowRunRequest) -> Vec<String> {
         COMMAND_WORKFLOW.to_string(),
         COMMAND_RUN.to_string(),
         request.workflow.clone(),
-        FLAG_REF.to_string(),
+        REF_FLAG.to_string(),
         git_ref.to_string(),
     ];
     for input in &request.inputs {
-        args.push(FLAG_FIELD.to_string());
+        args.push(STRING_FIELD_FLAG.to_string());
         args.push(input.clone());
     }
     args
@@ -58,15 +62,15 @@ pub fn list_args(request: &WorkflowRunRequest) -> Vec<String> {
     [
         COMMAND_RUN,
         COMMAND_LIST,
-        FLAG_WORKFLOW,
+        WORKFLOW_FLAG,
         request.workflow.as_str(),
-        FLAG_BRANCH,
+        BRANCH_FLAG,
         git_ref,
         FLAG_EVENT,
         EVENT_DISPATCH,
         FLAG_LIMIT,
         LIST_LIMIT,
-        FLAG_JSON,
+        JSON_FLAG,
         LIST_FIELDS,
     ]
     .map(str::to_string)
@@ -98,7 +102,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
             path.is_file()
                 && path
                     .extension()
-                    .is_some_and(|extension| extension == JSON_EXTENSION)
+                    .is_some_and(|extension| extension == "json")
         })
         .collect();
     files.sort();
@@ -194,9 +198,9 @@ fn await_run(
     let id = run_id.to_string();
     let args = [
         COMMAND_RUN,
-        COMMAND_VIEW,
+        VIEW_COMMAND,
         id.as_str(),
-        FLAG_JSON,
+        JSON_FLAG,
         VIEW_FIELDS,
     ]
     .map(str::to_string);
@@ -228,9 +232,9 @@ pub fn sha_args(request: &WorkflowRunRequest) -> Vec<String> {
     let git_ref = request.git_ref.as_deref().unwrap_or(DEFAULT_REF);
     let repo = request.repo.as_deref().unwrap_or(CURRENT_REPO);
     [
-        COMMAND_API.to_string(),
-        format!("{API_REPOS}/{repo}/{API_COMMITS}/{git_ref}"),
-        FLAG_JQ.to_string(),
+        API_COMMAND.to_string(),
+        format!("{REPOS_SEGMENT}/{repo}/{API_COMMITS}/{git_ref}"),
+        JQ_FLAG.to_string(),
         SHA_QUERY.to_string(),
     ]
     .to_vec()
@@ -245,7 +249,7 @@ pub fn commit_list_args(sha: &str) -> Vec<String> {
         sha,
         FLAG_LIMIT,
         LIST_LIMIT,
-        FLAG_JSON,
+        JSON_FLAG,
         COMMIT_LIST_FIELDS,
     ]
     .map(str::to_string)
@@ -256,9 +260,9 @@ pub fn commit_list_args(sha: &str) -> Vec<String> {
 pub fn artifact_names_args(request: &WorkflowRunRequest, run_id: u64) -> Vec<String> {
     let repo = request.repo.as_deref().unwrap_or(CURRENT_REPO);
     [
-        COMMAND_API.to_string(),
-        format!("{API_REPOS}/{repo}/{API_RUNS}/{run_id}/{API_ARTIFACTS}"),
-        FLAG_JQ.to_string(),
+        API_COMMAND.to_string(),
+        format!("{REPOS_SEGMENT}/{repo}/{API_RUNS}/{run_id}/{API_ARTIFACTS}"),
+        JQ_FLAG.to_string(),
         ARTIFACT_NAMES_QUERY.to_string(),
     ]
     .to_vec()

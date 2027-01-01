@@ -7,6 +7,7 @@ use crate::models::{
     ThreadsResolveRequest, ThreadsResolvedResult, TicketStatusEvent, UpdateBranchRequest,
 };
 use crate::prs::{handle_status, ticket_key_of_branch, PrRouteError};
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use aidp_integrations::models::merge_outcome::MergeOutcome;
 use aidp_integrations::models::ready_outcome::ReadyOutcome;
 use aidp_integrations::models::update_outcome::UpdateOutcome;
@@ -14,6 +15,7 @@ use aidp_integrations::pr_actions;
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{guard, Actor, Status, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_util::repo_slug::REPO_SEPARATOR;
 use serde::Serialize;
 use serde_json::Value;
 use tracing::error;
@@ -23,10 +25,8 @@ pub const EVENT_BRANCH_UPDATED: &str = "pr.branch_updated";
 pub const EVENT_MERGED: &str = "pr.merged";
 pub const EVENT_THREAD_REPLIED: &str = "pr.thread_replied";
 pub const EVENT_THREADS_RESOLVED: &str = "pr.threads_resolved";
-pub const EVENT_TICKET_STATUS: &str = "ticket.status";
 pub const MERGED_FROM_VIEWER_REASON: &str = "merged-from-viewer";
 
-const REPO_SEPARATOR: char = '/';
 const KEEP_BRANCH: bool = false;
 
 fn repo_name(repo: &str) -> &str {

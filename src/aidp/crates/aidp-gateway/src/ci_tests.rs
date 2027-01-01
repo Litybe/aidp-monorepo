@@ -4,6 +4,7 @@ use crate::bus::Bus;
 use crate::http::App;
 use crate::models::ci_tests_changed_event::CiTestsChangedEvent;
 use crate::models::constants::ci_tests::*;
+use crate::models::constants::http_api::FLOWS_SEGMENT;
 use crate::models::constants::http_status::STATUS_OK;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_unity::ci_runs::{default_root, latest_report, progress_sizes, read_info};

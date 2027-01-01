@@ -1,11 +1,12 @@
 //! What a provider brings to the shared session.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::{AgentEvent, AgentSpec};
 use aidp_util::text::strip_bom;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::models::constants::child_process::{INTERRUPTED_RESULT, INTERRUPTED_SUBTYPE};
+use crate::models::constants::child_process::INTERRUPTED_RESULT;
 use crate::models::enums::exit_turn::ExitTurn;
 use crate::models::reply_state::ReplyState;
 use crate::models::session_messages::SessionMessages;
@@ -114,7 +115,7 @@ pub trait TurnTranslator: Default {
             reply.result_seen = true;
             events.push(AgentEvent::TurnEnded {
                 is_error: false,
-                subtype: Some(INTERRUPTED_SUBTYPE.to_string()),
+                subtype: Some(TurnSubtype::Interrupted.as_str().to_string()),
                 result: INTERRUPTED_RESULT.to_string(),
                 cost_usd: None,
                 usage: None,

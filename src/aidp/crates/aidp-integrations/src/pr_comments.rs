@@ -2,6 +2,8 @@
 
 use crate::gh::{gh, repo_slug};
 use crate::models::comment_point::CommentPoint;
+use crate::models::constants::gh_args::{API_COMMAND, PAGINATE_FLAG, REPOS_SEGMENT, SLURP_FLAG};
+use crate::models::constants::pr_policy::NO_REPOSITORY;
 use crate::models::enums::comment_kind::CommentKind;
 use crate::models::global_comment::GlobalComment;
 use crate::models::raw_comment::RawComment;
@@ -11,16 +13,6 @@ use crate::IntegrationError;
 
 /// First line of the summary comment the pipeline posts; such comments are never read back.
 pub const SUMMARY_MARKER: &str = "<!-- aidp:pr-comments-summary -->";
-
-const GH_API: &str = "api";
-const REPOS_SEGMENT: &str = "repos";
-const ISSUES_SEGMENT: &str = "issues";
-const PULLS_SEGMENT: &str = "pulls";
-const COMMENTS_SEGMENT: &str = "comments";
-const REVIEWS_SEGMENT: &str = "reviews";
-const NO_REPOSITORY: &str = "cannot resolve the repository";
-const PAGINATE_FLAG: &str = "--paginate";
-const SLURP_FLAG: &str = "--slurp";
 
 fn parse_raw(text: &str) -> Result<Vec<RawComment>, IntegrationError> {
     let pages: Vec<Vec<RawComment>> = serde_json::from_str(text)
@@ -88,7 +80,7 @@ fn pr_path(slug: &str, resource: &str, number: u64, leaf: &str) -> String {
 }
 
 fn fetch(path: &str) -> Result<String, IntegrationError> {
-    gh(&[GH_API, PAGINATE_FLAG, SLURP_FLAG, path], None)
+    gh(&[API_COMMAND, PAGINATE_FLAG, SLURP_FLAG, path], None)
         .map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
@@ -100,8 +92,8 @@ pub fn pr_comments(
 ) -> Result<Vec<GlobalComment>, IntegrationError> {
     let slug =
         repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
-    let conversation = fetch(&pr_path(&slug, ISSUES_SEGMENT, number, COMMENTS_SEGMENT))?;
-    let reviews = fetch(&pr_path(&slug, PULLS_SEGMENT, number, REVIEWS_SEGMENT))?;
+    let conversation = fetch(&pr_path(&slug, "issues", number, "comments"))?;
+    let reviews = fetch(&pr_path(&slug, "pulls", number, "reviews"))?;
     parse_comments(&conversation, &reviews, bot_authors)
 }
 
@@ -111,7 +103,7 @@ pub fn count_conversation_comments(
     number: u64,
     prefix: &str,
 ) -> Result<u64, IntegrationError> {
-    let conversation = fetch(&pr_path(slug, ISSUES_SEGMENT, number, COMMENTS_SEGMENT))?;
+    let conversation = fetch(&pr_path(slug, "issues", number, "comments"))?;
     let found = parse_raw(&conversation)?
         .into_iter()
         .filter(|comment| {

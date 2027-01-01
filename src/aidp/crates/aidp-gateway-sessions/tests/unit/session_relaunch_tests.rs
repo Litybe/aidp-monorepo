@@ -72,7 +72,7 @@ fn world(provider: FakeProvider) -> World {
         project_id,
         engine: Some(ENGINE_PROMPT.to_string()),
         prompt: Some(PROMPT.to_string()),
-        effort: Some(EFFORT_HIGH.to_string()),
+        effort: Some(EffortLevel::High.as_str().to_string()),
         auto_close: Some(false),
         origin: Some(Origin::new("studio-chat")),
         ..StartRequest::default()
@@ -138,14 +138,17 @@ fn a_new_effort_keeps_the_session_and_its_history() {
     let read = world.manager.events_page(&world.id, &mut cursor, PAGE);
     assert!(!read.is_empty());
     let change = StartRequest {
-        effort: Some(EFFORT_MEDIUM.to_string()),
+        effort: Some(EffortLevel::Medium.as_str().to_string()),
         follow_up: Some(FOLLOW_UP.to_string()),
         ..StartRequest::default()
     };
     let relaunched = world.manager.relaunch(&world.id, change).unwrap();
     assert_eq!(relaunched.id, world.id);
     assert_eq!(relaunched.status, SessionStatus::Running);
-    assert_eq!(relaunched.effort.as_deref(), Some(EFFORT_MEDIUM));
+    assert_eq!(
+        relaunched.effort.as_deref(),
+        Some(EffortLevel::Medium.as_str())
+    );
     assert_eq!(relaunched.prompt, PROMPT);
     assert!(relaunched.ended_at.is_none());
     assert_eq!(world.manager.list(None, None, 10).len(), 1);
@@ -161,7 +164,10 @@ fn a_new_effort_keeps_the_session_and_its_history() {
     );
     let launched = world.provider.launched();
     assert_eq!(launched.len(), 2);
-    assert_eq!(launched[1].effort.as_deref(), Some(EFFORT_MEDIUM));
+    assert_eq!(
+        launched[1].effort.as_deref(),
+        Some(EffortLevel::Medium.as_str())
+    );
     assert_eq!(
         launched[1].resume_session_id.as_deref(),
         Some(PROVIDER_SESSION)

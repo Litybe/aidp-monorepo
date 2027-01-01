@@ -4,6 +4,7 @@ use crate::models::enums::PointState;
 use crate::models::pr_comment_state_file::PrCommentStateFile;
 use aidp_core::safe_name;
 use aidp_gateway_base::json_store::JsonStore;
+use aidp_util::repo_slug::REPO_SEPARATOR;
 use aidp_util::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -11,8 +12,6 @@ use std::sync::Mutex;
 pub const STATE_SUBDIR: &str = "prs";
 
 const FILE_SEPARATOR: &str = "__";
-const FILE_EXTENSION: &str = "json";
-const REPO_SEPARATOR: char = '/';
 const OWNER_FIELD: &str = "repo owner";
 const NAME_FIELD: &str = "repo name";
 
@@ -23,7 +22,7 @@ pub fn state_file(state_dir: &Path, repo: &str, number: u64) -> anyhow::Result<P
         .ok_or_else(|| anyhow::anyhow!("repo `{repo}` must be owner/name"))?;
     safe_name::check(OWNER_FIELD, owner)?;
     safe_name::check(NAME_FIELD, name)?;
-    let file = format!("{owner}{FILE_SEPARATOR}{name}{FILE_SEPARATOR}{number}.{FILE_EXTENSION}");
+    let file = format!("{owner}{FILE_SEPARATOR}{name}{FILE_SEPARATOR}{number}.json");
     Ok(state_dir.join(STATE_SUBDIR).join(file))
 }
 

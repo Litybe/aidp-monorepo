@@ -11,7 +11,6 @@ use crate::models::constants::refs::{
     LOOP_REF_MIN_PARTS, REF_OUTPUTS, REF_STAGES, RUNTIME_REF_MARKER,
 };
 use crate::models::constants::review::AXIS_INPUT;
-use crate::models::constants::scope::MODE_STAGE_DIR_ONLY;
 use crate::models::constants::stage_defaults::{DEFAULT_STAGE_EFFORT, DEFAULT_STAGE_MODEL};
 use crate::models::enums::contract_flag::ContractFlag;
 use crate::models::enums::fanout_items::FanoutItems;
@@ -498,13 +497,7 @@ fn loop_reviewed_stages(
 fn stage_spec(ctx: &BuildCtx, st: &Stage, gated: bool) -> StageSpec {
     let agent = st.agent_role();
     let agent_name = st.agent.as_deref().unwrap_or(AgentRole::Executor.as_str());
-    let scope_mode = st
-        .scope
-        .as_ref()
-        .and_then(|s| s.mode.as_deref())
-        .unwrap_or(MODE_STAGE_DIR_ONLY);
-    let agent_type =
-        toolset::agent_type_for(agent_name, scope_mode, ctx.pipe.settings.tool_enforcement);
+    let agent_type = toolset::agent_type_for(agent_name, ctx.pipe.settings.tool_enforcement);
     let model = ctx
         .state
         .model_overrides

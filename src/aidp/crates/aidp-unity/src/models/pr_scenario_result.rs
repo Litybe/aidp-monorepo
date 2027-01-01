@@ -1,3 +1,4 @@
+use super::enums::NunitResult;
 use serde::Serialize;
 
 /// The first-pass result of one test case of an issue criterion.
@@ -6,5 +7,5 @@ pub struct PrScenarioResult {
     pub issue: u64,
     pub criterion: u64,
     pub scenario: String,
-    pub result: String,
+    pub result: NunitResult,
 }

@@ -20,6 +20,7 @@ use crate::models::constants::doctor::{
 use crate::models::constants::flow_actions::{
     PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
 };
+use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
 use crate::unity_lock::resource_key;
@@ -38,7 +39,6 @@ use std::time::Duration;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const TIMED_OUT_CODE: i32 = -1;
-const KEY_PLACEHOLDER: &str = "{key}";
 
 /// What an action needs.
 pub struct ActionTarget<'a> {
@@ -184,7 +184,7 @@ fn requeue(target: &ActionTarget<'_>, state: &str) -> DoctorActionResult {
 }
 
 fn label(target: &ActionTarget<'_>, ticket: &str, state: &str) -> DoctorActionResult {
-    let action = SubprocessAction::new([AIDP_TICKET, AIDP_LABEL, KEY_PLACEHOLDER, state]);
+    let action = SubprocessAction::new([AIDP_TICKET, AIDP_LABEL, PLACEHOLDER_KEY_ARG, state]);
     let runner = target.engine.executor().ports().runner.clone();
     let context = ActionContext {
         key: ticket,
@@ -545,7 +545,7 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
     if wanted.is_empty() {
         wanted = changed
             .iter()
-            .filter(|file| file.suspect && file.status != converge::STATUS_ADDED)
+            .filter(|file| file.suspect && file.status != FileChangeStatus::Added)
             .map(|file| file.path.clone())
             .collect();
     }
@@ -558,7 +558,7 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         }
         match changed.iter().find(|file| file.path == *path) {
             None => return Refused(format!("`{path}` is not changed by `{branch}`")),
-            Some(file) if file.status == converge::STATUS_ADDED => {
+            Some(file) if file.status == FileChangeStatus::Added => {
                 return Refused(format!(
                     "`{path}` was added by `{branch}`: it is not on {base}"
                 ))

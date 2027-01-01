@@ -1,5 +1,8 @@
 //! The account limits of a Hermes provider: `hermes usage --provider <p> --json` run once and parsed.
 
+use aidp_agents::models::constants::child_process::{MAX_ERROR_CHARS, USAGE_TIMEOUT};
+use aidp_agents::models::constants::provider_config::{PROVIDER_FLAG, PROVIDER_FLAG_PREFIX};
+use aidp_util::text::PERCENT;
 use std::path::Path;
 
 use aidp_agents::{
@@ -13,10 +16,9 @@ use serde_json::Value;
 
 use crate::lenient::read;
 use crate::models::constants::hermes_usage::{
-    ANTHROPIC_PROVIDER, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, JSON_FLAG, MAX_ERROR_CHARS,
-    PAST_ONE_PERCENT, PERCENT_SCALE, PROVIDER_FLAG, PROVIDER_FLAG_PREFIX,
+    ANTHROPIC_PROVIDER, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, JSON_FLAG, PAST_ONE_PERCENT,
     SAME_WINDOW_TOLERANCE_SECS, SESSION_WINDOW_LABEL, SESSION_WINDOW_SECS, TIMEOUT_MESSAGE,
-    USAGE_SUBCOMMAND, USAGE_TIMEOUT, WEEK_WINDOW_LABEL, WEEK_WINDOW_SECS,
+    USAGE_SUBCOMMAND, WEEK_WINDOW_LABEL, WEEK_WINDOW_SECS,
 };
 use crate::models::hermes_usage_output::HermesUsageOutput;
 use crate::models::hermes_usage_window::HermesUsageWindow;
@@ -63,7 +65,7 @@ fn anthropic_used_percent(
                     resets_at.abs_diff(known.resets_at) <= SAME_WINDOW_TOLERANCE_SECS
                 })
     });
-    Some(if used == PERCENT_SCALE && !past_one_percent {
+    Some(if used == PERCENT && !past_one_percent {
         1.0
     } else {
         used
@@ -95,7 +97,7 @@ pub fn parse_usage(output: &str, known: Option<&QuotaSubscription>) -> Option<Qu
         }
     };
     let remaining = |window: &HermesUsageWindow| {
-        used_percent(window).map(|used| (1.0 - used / PERCENT_SCALE).clamp(0.0, 1.0))
+        used_percent(window).map(|used| (1.0 - used / PERCENT).clamp(0.0, 1.0))
     };
     let quota_windows = windows
         .iter()
@@ -117,7 +119,7 @@ pub fn parse_usage(output: &str, known: Option<&QuotaSubscription>) -> Option<Qu
             .iter()
             .find(|window| window.label.as_deref() == Some(label))?;
         Some(RateLimitWindow {
-            utilization: used_percent(window)? / PERCENT_SCALE,
+            utilization: used_percent(window)? / PERCENT,
             resets_at: window
                 .resets_at
                 .as_deref()

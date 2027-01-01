@@ -14,6 +14,7 @@ ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-agents/ts", "aidp-api-types/ts"
 [dependencies]
 aidp-util = { path = "../aidp-util" }
 aidp-gateway-base = { path = "../aidp-gateway-base" }
+aidp-integrations = { path = "../aidp-integrations" }
 aidp-core = { path = "../aidp-core" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-api-types = { path = "../aidp-api-types" }

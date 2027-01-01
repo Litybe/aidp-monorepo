@@ -52,7 +52,7 @@ fn collects_from_compile_heartbeat_and_editor_log_with_level_filter() {
     assert_eq!(all.entries[0].source, SOURCE_COMPILE);
     assert_eq!(all.entries[1].level, UnityConsoleLevel::Warning);
 
-    let only_warnings = collect_console("p1", ws.path(), Some(&log_file), Some(LEVEL_WARNING), 50);
+    let only_warnings = collect_console("p1", ws.path(), Some(&log_file), Some("Warning"), 50);
     assert_eq!(only_warnings.entries.len(), 1);
     assert_eq!(only_warnings.entries[0].level, UnityConsoleLevel::Warning);
 }

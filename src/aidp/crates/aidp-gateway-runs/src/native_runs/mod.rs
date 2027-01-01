@@ -56,7 +56,7 @@ use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
 use aidp_core::DomainError;
-use aidp_util::names::TEMPLATES_DIR;
+use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
 use aidp_util::sync::lock;
 use exec_loop::{run_lock_key, RunExec};
 use state::{stored_view, RunControl, RunStore};
@@ -75,7 +75,6 @@ pub const EVENT_RUN_WAITING_GATE: &str = "run.waiting_gate";
 /// Bus event published when a run is done, failed or cancelled.
 pub const EVENT_RUN_ENDED: &str = "run.ended";
 
-const LOCAL_TEMPLATES_DIR: &str = ".aidp/pipeline/flow";
 const THREAD_PREFIX: &str = "native-run-";
 const THREAD_NAME: &str = "native-run";
 const DEFAULT_POLL: Duration = Duration::from_millis(200);
@@ -461,7 +460,7 @@ impl NativeRunManager {
         if let Some(root) = &self.deps.skill_root {
             roots.push(root.join(TEMPLATES_DIR));
         }
-        roots.push(workspace.join(LOCAL_TEMPLATES_DIR));
+        roots.push(workspace.join(PROJECT_FLOW_DIR));
         let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
         pipeline::discover(&refs)?
             .into_iter()

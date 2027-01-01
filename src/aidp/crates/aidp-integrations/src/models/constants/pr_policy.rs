@@ -1,9 +1,5 @@
 //! `gh api` calls and payload keys behind the approvals policy of a pull request.
 
-pub const API_COMMAND: &str = "api";
-pub const HEADER_FLAG: &str = "-H";
-pub const PAGINATE_FLAG: &str = "--paginate";
-pub const JQ_FLAG: &str = "--jq";
 pub const RAW_ACCEPT_HEADER: &str = "Accept: application/vnd.github.raw+json";
 pub const FACTS_LABEL: &str = "gh api graphql (policy facts)";
 pub const FILES_LABEL: &str = "gh api pulls files";

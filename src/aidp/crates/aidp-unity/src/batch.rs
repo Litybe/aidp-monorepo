@@ -5,7 +5,7 @@ use crate::error::UnityError;
 use crate::models::constants::batch::*;
 use crate::models::constants::ci_tests::PROGRESS_ENV;
 use crate::models::enums::TestPlatform;
-use crate::models::{PlatformReport, TestRunRequest};
+use crate::models::{PlatformReport, TestCounts, TestRunRequest};
 use crate::nunit::parse_nunit;
 use crate::process::run_with_timeout;
 use crate::triage::triage;
@@ -112,7 +112,11 @@ pub fn run_batch(
     })?;
     Ok(PlatformReport::completed(
         platform,
-        (first.total, first.passed, first.skipped),
+        TestCounts {
+            total: first.total,
+            passed: first.passed,
+            skipped: first.skipped,
+        },
         outcome,
         started.elapsed().as_secs(),
     ))

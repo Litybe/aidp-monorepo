@@ -68,12 +68,8 @@ mod project_checkout;
 
 const LOCK_POLL: Duration = Duration::from_millis(25);
 const LOCK_POLL_MAX: Duration = Duration::from_millis(200);
-const FLOWS_ACTION_LOOP: &str = "flows-action";
-const PANIC_MESSAGE: &str = "action panicked";
-const UNKNOWN_ACTION_PREFIX: &str = "unknown action";
 /// Bus event published when a ticket reaches its token or Pixellab ceiling.
 pub const TICKET_BUDGET_EVENT: &str = "ticket.budget_exceeded";
-const NO_PROJECT_MESSAGE: &str = "no project matches the ticket";
 
 pub struct Executor {
     pub(super) store: FlowStore,
@@ -396,7 +392,7 @@ impl Executor {
             if target == Status::Blocked {
                 let refused = state.steps.values().any(|step| {
                     step.status == StepStatus::Escalated
-                        && step.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
+                        && step.has_reason(StepReason::TicketBudget)
                 });
                 let reason = if refused {
                     FlowTicketReason::Budget
@@ -637,7 +633,7 @@ impl Executor {
         }
         let Some(action) = self.registry.action(&job.name) else {
             return Some(ActionOutcome::TechnicalError(format!(
-                "{UNKNOWN_ACTION_PREFIX} `{}`",
+                "unknown action `{}`",
                 job.name
             )));
         };
@@ -665,11 +661,13 @@ impl Executor {
             workspace: workspace.is_dir().then_some(workspace.as_path()),
             runner: &self.action_processes,
         };
-        let outcome = crate::threads::guarded(FLOWS_ACTION_LOOP, || {
+        let outcome = crate::threads::guarded("flows-action", || {
             let with = self.with_facts(job, action.placeholders(), true);
             action.run(&context, &with)
         });
-        Some(outcome.unwrap_or_else(|| ActionOutcome::TechnicalError(PANIC_MESSAGE.to_string())))
+        Some(
+            outcome.unwrap_or_else(|| ActionOutcome::TechnicalError("action panicked".to_string())),
+        )
     }
 
     /// The job's `with`, completed with the run's facts for every placeholder it leaves out.
@@ -797,7 +795,11 @@ impl Executor {
             return Ok(());
         }
         let Some(project) = self.ports.sessions.project_for(&state.ticket) else {
-            return self.pipeline_start_failed(key, effect, NO_PROJECT_MESSAGE.to_string());
+            return self.pipeline_start_failed(
+                key,
+                effect,
+                "no project matches the ticket".to_string(),
+            );
         };
         if let Some(name) = self.wait_for_resource(state, step) {
             return self
@@ -1129,8 +1131,7 @@ impl Executor {
             return Ok(());
         };
         let held = state.steps.get(step).is_some_and(|held| {
-            held.status == StepStatus::WaitingHuman
-                && held.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
+            held.status == StepStatus::WaitingHuman && held.has_reason(StepReason::TicketBudget)
         });
         let approved = HumanDecision::from_label(decision).is_some_and(HumanDecision::is_ok);
         if held && approved {
@@ -1342,10 +1343,7 @@ impl Executor {
             StepStatus::Running => (Some(key), None),
             StepStatus::WaitingExternal
                 if project_checkout::wants_resource(state.status)
-                    && step_state
-                        .reason
-                        .as_deref()
-                        .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
+                    && step_state.waits_for_resource() =>
             {
                 (None, Some(key))
             }
@@ -1466,15 +1464,12 @@ impl Executor {
                 Ok(())
             }
             (StepKind::Pipeline, StepStatus::WaitingExternal)
-                if step_state.reason.as_deref() == Some(StepReason::Budget.as_str()) =>
+                if step_state.has_reason(StepReason::Budget) =>
             {
                 self.retry_when_budget_allows(key, &step_id, &step)
             }
             (StepKind::Pipeline, StepStatus::WaitingExternal)
-                if step_state
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
+                if step_state.waits_for_resource() =>
             {
                 self.retry_when_resource_free(&state, &step_id, &step)
             }
@@ -1484,7 +1479,7 @@ impl Executor {
                 self.retry_project_when_free(&state, &step_id)
             }
             (StepKind::Pipeline, StepStatus::WaitingHuman)
-                if step_state.reason.as_deref() == Some(StepReason::TicketBudget.as_str()) =>
+                if step_state.has_reason(StepReason::TicketBudget) =>
             {
                 self.create_inbox(
                     &repo,
@@ -1576,8 +1571,7 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         let row = state.steps.get(step_id);
-        let waiting = row
-            .is_some_and(|row| row.reason.as_deref() == Some(StepReason::AgentQuestion.as_str()));
+        let waiting = row.is_some_and(|row| row.has_reason(StepReason::AgentQuestion));
         match self.ports.sessions.pending_question(session_id) {
             Some(question) => {
                 self.create_question_inbox(repo, state, step_id, &question)?;
@@ -1760,8 +1754,10 @@ impl Executor {
 /// Allow-listed outputs of the latest finished step that has some, tagged with that step's id.
 /// None for a budget-held step: its prompt is the budget detail, not a previous step's verdict.
 fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
-    if state.steps.get(gate).and_then(|s| s.reason.as_deref())
-        == Some(StepReason::TicketBudget.as_str())
+    if state
+        .steps
+        .get(gate)
+        .is_some_and(|s| s.has_reason(StepReason::TicketBudget))
     {
         return None;
     }

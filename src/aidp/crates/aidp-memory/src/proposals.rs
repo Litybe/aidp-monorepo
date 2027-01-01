@@ -85,6 +85,14 @@ struct NewMemoryDraft {
     confidence: f64,
 }
 
+/// What ingesting the proposals of one file did.
+#[derive(Default)]
+struct IngestCounts {
+    created: usize,
+    deduplicated: usize,
+    activated: usize,
+}
+
 impl MemoryManager<'_> {
     /// Ingests a proposals file, or every `memory-proposals.json` under a folder.
     ///
@@ -113,10 +121,10 @@ impl MemoryManager<'_> {
                     self.add_all(project, drafts)
                 });
             match outcome {
-                Ok((created, deduplicated, activated)) => {
-                    report.created += created;
-                    report.deduplicated += deduplicated;
-                    report.activated += activated;
+                Ok(counts) => {
+                    report.created += counts.created;
+                    report.deduplicated += counts.deduplicated;
+                    report.activated += counts.activated;
                 }
                 Err(error) => report.rejected.push(IngestRejection {
                     file: file.display().to_string(),
@@ -127,13 +135,11 @@ impl MemoryManager<'_> {
         Ok(report)
     }
 
-    fn add_all(&self, project: &str, drafts: Vec<NewMemoryDraft>) -> Result<(usize, usize, usize)> {
+    fn add_all(&self, project: &str, drafts: Vec<NewMemoryDraft>) -> Result<IngestCounts> {
         for draft in &drafts {
             validate_text(&draft.title, &draft.text, draft.confidence)?;
         }
-        let mut created = 0;
-        let mut deduplicated = 0;
-        let mut activated = 0;
+        let mut counts = IngestCounts::default();
         for draft in drafts {
             let outcome = self.add(NewMemory {
                 project: project.to_string(),
@@ -148,15 +154,15 @@ impl MemoryManager<'_> {
                 auto_activate: true,
             })?;
             if outcome.deduplicated {
-                deduplicated += 1;
+                counts.deduplicated += 1;
             } else {
-                created += 1;
+                counts.created += 1;
             }
             if outcome.activated {
-                activated += 1;
+                counts.activated += 1;
             }
         }
-        Ok((created, deduplicated, activated))
+        Ok(counts)
     }
 }
 

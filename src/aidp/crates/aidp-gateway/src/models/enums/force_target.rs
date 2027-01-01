@@ -1,4 +1,5 @@
 use aidp_tickets::model::{Phase, Status};
+use aidp_tickets::models::enums::state_label::StateLabel;
 
 /// A board column a ticket can be forced into by hand, skipping the steps before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,15 +69,15 @@ impl ForceTarget {
     }
 
     /// The `aidp:*` state label the issue of a GitHub mirror gets.
-    pub const fn state_label(self) -> &'static str {
+    pub const fn state_label(self) -> StateLabel {
         match self {
-            ForceTarget::Ready => "ready",
-            ForceTarget::ToTest => "to-test",
-            ForceTarget::Review => "review",
-            ForceTarget::Testing => "testing",
-            ForceTarget::Merge => "awaiting-merge",
-            ForceTarget::Blocked => "blocked",
-            ForceTarget::Done => "done",
+            ForceTarget::Ready => StateLabel::Ready,
+            ForceTarget::ToTest => StateLabel::ToTest,
+            ForceTarget::Review => StateLabel::Review,
+            ForceTarget::Testing => StateLabel::Testing,
+            ForceTarget::Merge => StateLabel::AwaitingMerge,
+            ForceTarget::Blocked => StateLabel::Blocked,
+            ForceTarget::Done => StateLabel::Done,
         }
     }
 

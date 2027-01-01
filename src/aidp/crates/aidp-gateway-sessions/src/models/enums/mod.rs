@@ -2,11 +2,14 @@
 
 pub use aidp_gateway_base::models::enums::*;
 
+pub mod anomaly_status;
+pub mod cost_group;
 pub mod routing_event;
 pub mod session_effect;
 pub mod session_event;
 pub mod session_profile;
 pub mod session_reject;
+pub mod usage_group;
 
 pub use aidp_agents::PermissionMode;
 pub use routing_event::RoutingEvent;

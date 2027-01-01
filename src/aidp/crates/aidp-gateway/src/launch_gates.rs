@@ -2,6 +2,7 @@
 //! the Pixellab credit reserve for the `art` route (T4) and the night window for heavy runs (T6).
 //! A held candidate stays queued and shows in the plan with the reason; a manual start is never held.
 
+use crate::models::constants::catalog::YAML_EXTENSION;
 use crate::pixellab_usage::latest_balance;
 use aidp_core::models::enums::ModelTier;
 use aidp_tickets::budget::RateSnapshot;
@@ -14,9 +15,8 @@ use aidp_util::names::TEMPLATES_DIR;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-const TEMPLATE_FIELD: &str = "template";
+pub(crate) const TEMPLATE_FIELD: &str = "template";
 
-const TEMPLATE_EXTENSION: &str = "yaml";
 const PIXELLAB_HELD: &str = "pixellab";
 
 /// Everything the gates read.
@@ -47,7 +47,7 @@ fn template_is_heavy(inputs: &GateInputs<'_>, template: &str, route: Option<Budg
     }
     let path = skill_root
         .join(TEMPLATES_DIR)
-        .join(format!("{template}.{TEMPLATE_EXTENSION}"));
+        .join(format!("{template}.{YAML_EXTENSION}"));
     let Ok(pipeline) = aidp_core::pipeline::load(&path) else {
         return false;
     };

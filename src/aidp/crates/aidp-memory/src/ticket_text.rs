@@ -6,9 +6,9 @@ use crate::embedding_index::embed_pending;
 use crate::error::Result;
 use crate::files::upsert_file;
 use crate::indexer::{delete_chunks, insert_chunks, StoredFile};
-use crate::models::constants::tickets::{
-    TICKET_PATH_EXTENSION, TICKET_PATH_PATTERN, TICKET_PATH_PREFIX, TICKET_TITLE_SEPARATOR,
-};
+use crate::models::constants::markdown::TITLE_PREFIX;
+use crate::models::constants::paths::MARKDOWN_EXT;
+use crate::models::constants::tickets::{TICKET_PATH_PREFIX, TICKET_TITLE_SEPARATOR};
 use crate::models::enums::Source;
 use crate::models::project_ref::ProjectRef;
 use crate::models::ticket_index_report::TicketIndexReport;
@@ -18,7 +18,6 @@ use crate::text::short_hash;
 use rusqlite::{params, OptionalExtension};
 use std::path::PathBuf;
 
-const HEADING_PREFIX: &str = "# ";
 const HASH_OF_PATH: &str =
     "SELECT hash FROM files WHERE project = ?1 AND source = ?2 AND path = ?3";
 const DELETE_LEGACY_CHUNKS: &str =
@@ -28,12 +27,12 @@ const DELETE_LEGACY_FILES: &str =
 
 /// Path under which the chunks of ticket `key` are stored.
 pub fn ticket_path(key: &str) -> String {
-    format!("{TICKET_PATH_PREFIX}{key}{TICKET_PATH_EXTENSION}")
+    format!("{TICKET_PATH_PREFIX}{key}.{MARKDOWN_EXT}")
 }
 
 fn document_of(ticket: &TicketText) -> String {
     let mut text = format!(
-        "{HEADING_PREFIX}{}{TICKET_TITLE_SEPARATOR}{}\n\n{}",
+        "{TITLE_PREFIX}{}{TICKET_TITLE_SEPARATOR}{}\n\n{}",
         ticket.key, ticket.summary, ticket.body
     );
     let limit = usize::try_from(aidp_core::settings::current().memory.max_file_bytes())
@@ -62,19 +61,17 @@ pub fn index_ticket_texts(
         root: PathBuf::new(),
     };
     let source = Source::Ticket.as_str();
+    let current_paths = format!("{TICKET_PATH_PREFIX}%");
     let mut report = store.write(|transaction| {
         let legacy_removed = transaction.execute(
             DELETE_LEGACY_CHUNKS,
-            params![project, source, TICKET_PATH_PATTERN],
+            params![project, source, current_paths],
         )?;
         let mut report = TicketIndexReport {
             legacy_removed,
             ..TicketIndexReport::default()
         };
-        transaction.execute(
-            DELETE_LEGACY_FILES,
-            params![project, source, TICKET_PATH_PATTERN],
-        )?;
+        transaction.execute(DELETE_LEGACY_FILES, params![project, source, current_paths])?;
         for ticket in tickets {
             let text = document_of(ticket);
             let hash = short_hash(&text);

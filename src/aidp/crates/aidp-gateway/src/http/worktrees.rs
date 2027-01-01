@@ -1,10 +1,9 @@
 //! Worktrees and branches.
 
 use super::*;
+use crate::models::constants::routes::QUERY_PATH;
 use crate::models::worktree_key_request::WorktreeKeyRequest;
 use crate::models::worktree_remove_response::WorktreeRemoveResponse;
-
-pub(super) const QUERY_PATH: &str = "path";
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -124,10 +123,7 @@ pub(super) fn list_worktrees(
             .map(|(project, key, entry)| {
                 let (runner, statuses) = (runner, &statuses);
                 scope.spawn(move || {
-                    let prunable = matches!(
-                        statuses.get(&key),
-                        None | Some(Status::Done) | Some(Status::Cancelled)
-                    );
+                    let prunable = statuses.get(&key).is_none_or(|status| status.is_finished());
                     let (exists, modified) = crate::worktrees::state_of(runner, &entry.path);
                     WorktreeRow {
                         key,

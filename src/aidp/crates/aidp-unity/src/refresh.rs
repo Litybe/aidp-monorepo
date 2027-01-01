@@ -7,7 +7,7 @@ use crate::models::constants::bridge::{EMPTY_REQUEST_BODY, JSON_EXTENSION};
 use crate::models::constants::heartbeat::HEARTBEAT_STALE_SECONDS;
 use crate::models::constants::ready::{COMPILE_REQUESTS_DIR, COMPILE_RESULTS_DIR, HEARTBEAT_FILE};
 use crate::models::constants::refresh::*;
-use crate::models::{Heartbeat, RefreshEnvironment, UnityRefreshReport};
+use crate::models::{Heartbeat, LenientCompileResult, RefreshEnvironment, UnityRefreshReport};
 use crate::project::is_unity_project;
 use crate::status::{find_editor, SystemProcesses};
 use aidp_util::join_parts::join_parts;
@@ -112,32 +112,18 @@ fn blocked(request_id: String, message: String, heartbeat: Value) -> UnityRefres
 
 /// The report of a compile result the package wrote (`ok`, `errors`, `warnings`, `durationMs`).
 pub fn from_result(request_id: String, result: &Value) -> UnityRefreshReport {
-    let ok = result
-        .get(RESULT_FIELD_OK)
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let errors = result
-        .get(RESULT_FIELD_ERRORS)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let message = if ok {
+    let result = LenientCompileResult::deserialize(result).unwrap_or_default();
+    let message = if result.ok {
         MESSAGE_GATE_OK.to_string()
     } else {
-        format!("{MESSAGE_GATE_FAILED}: {} error(s)", errors.len())
+        format!("{MESSAGE_GATE_FAILED}: {} error(s)", result.errors.len())
     };
     UnityRefreshReport {
         request_id: Some(request_id),
-        ok,
-        errors,
-        warnings: result
-            .get(RESULT_FIELD_WARNINGS)
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        duration_ms: result
-            .get(RESULT_FIELD_DURATION_MS)
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
+        ok: result.ok,
+        errors: result.errors,
+        warnings: result.warnings,
+        duration_ms: result.duration_ms,
         message,
         ..UnityRefreshReport::default()
     }

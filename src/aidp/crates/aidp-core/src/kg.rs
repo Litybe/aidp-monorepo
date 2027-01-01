@@ -15,6 +15,7 @@
 //! Mirrors `settings.knowledge_graph` in `schema/pipeline.schema.json` and the
 //! optional top-level `knowledge_graph` block in `schema/run-state.schema.json`.
 
+use aidp_util::env::GRAPHIFY_BIN_ENV;
 use aidp_util::paths::to_forward_slashes;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,8 @@ use chrono::{DateTime, Utc};
 use crate::bounded_process::finish_within;
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::kg::{
-    CODE_ONLY_FLAG, EXCLUDE_FLAG, GRAPHIFY_BUILD_TIMEOUT, GRAPHIFY_NOT_FOUND, OUTPUT_FLAG,
+    CODE_ONLY_FLAG, EXCLUDE_FLAG, GRAPHIFY_BUILD_TIMEOUT, GRAPH_HTML_FILE, GRAPH_JSON_FILE,
+    GRAPH_REPORT_FILE, OUTPUT_FLAG,
 };
 use crate::process_runner::{ProcessRunner, ProcessSpec};
 
@@ -297,9 +299,9 @@ pub fn ensure_with(
         ));
     }
 
-    let graph_json = cache_dir.join("graph.json");
-    let graph_report = cache_dir.join("GRAPH_REPORT.md");
-    let graph_html = cache_dir.join("graph.html");
+    let graph_json = cache_dir.join(GRAPH_JSON_FILE);
+    let graph_report = cache_dir.join(GRAPH_REPORT_FILE);
+    let graph_html = cache_dir.join(GRAPH_HTML_FILE);
     let cache_present = graph_json.is_file();
 
     // Always exclude the cache dir itself so the lazy mtime check never compares
@@ -387,12 +389,20 @@ pub fn ensure_with(
     state
 }
 
+/// The reason for a missing graphify CLI; `place` says where it was looked for.
+fn not_found_reason(place: &str) -> String {
+    format!(
+        "graphify CLI not found {place}. Install with `pip install graphifyy` \
+         or set {GRAPHIFY_BIN_ENV} to an explicit path."
+    )
+}
+
 /// Which graphify binary to spawn. `Ok(None)` = not found on PATH (the
 /// non-blocking "missing" path); `Err` = refused setting.
 fn graphify_program(setting: &str) -> Result<Option<PathBuf>, String> {
     // Explicit override from the user's own environment: taken as-is, like
     // AIDP_CLAUDE_BIN.
-    if let Ok(v) = std::env::var("AIDP_GRAPHIFY_BIN") {
+    if let Ok(v) = std::env::var(GRAPHIFY_BIN_ENV) {
         if !v.is_empty() {
             return Ok(Some(PathBuf::from(v)));
         }
@@ -406,7 +416,7 @@ fn graphify_program(setting: &str) -> Result<Option<PathBuf>, String> {
 fn validate_bare_program(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
         return Err(format!(
-            "settings.knowledge_graph.graphify_bin must be a bare program name (no path); got {name:?}. Set AIDP_GRAPHIFY_BIN for an explicit path."
+            "settings.knowledge_graph.graphify_bin must be a bare program name (no path); got {name:?}. Set {GRAPHIFY_BIN_ENV} for an explicit path."
         ));
     }
     Ok(())
@@ -664,7 +674,7 @@ fn run_graphify(
 ) -> KnowledgeGraphState {
     let Some(bin) = bin else {
         return KnowledgeGraphState::failed_with_kind(
-            GRAPHIFY_NOT_FOUND,
+            not_found_reason("on PATH"),
             KgFailureKind::BinaryMissing,
         );
     };
@@ -695,10 +705,7 @@ fn run_graphify(
             // NotFound is the common "graphifyy not installed" case; any other
             // I/O error is reported but still non-blocking.
             let reason = match e.kind() {
-                std::io::ErrorKind::NotFound => format!(
-                    "graphify CLI not found ({bin}). Install with `pip install graphifyy` \
-                     or set AIDP_GRAPHIFY_BIN to an explicit path."
-                ),
+                std::io::ErrorKind::NotFound => not_found_reason(&format!("({bin})")),
                 _ => format!("failed to spawn {bin}: {e}"),
             };
             let kind = match e.kind() {
@@ -733,7 +740,7 @@ fn run_graphify(
     }
 
     // Trust the on-disk artefacts, not stdout (graphify's CLI surface evolves).
-    let graph_json = cache_dir.join("graph.json");
+    let graph_json = cache_dir.join(GRAPH_JSON_FILE);
     if !graph_json.is_file() {
         return KnowledgeGraphState::failed(format!(
             "graphify completed but produced no graph.json at {}",
@@ -741,8 +748,8 @@ fn run_graphify(
         ));
     }
 
-    let graph_report = cache_dir.join("GRAPH_REPORT.md");
-    let graph_html = cache_dir.join("graph.html");
+    let graph_report = cache_dir.join(GRAPH_REPORT_FILE);
+    let graph_html = cache_dir.join(GRAPH_HTML_FILE);
     let (files_indexed, communities) = parse_graph_metrics(&graph_json);
 
     KnowledgeGraphState {

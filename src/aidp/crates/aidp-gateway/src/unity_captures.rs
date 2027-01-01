@@ -2,12 +2,14 @@
 //! `GET /api/unity/playtest/files/*path` serves one, confined to the results folder.
 
 use crate::http::App;
+use crate::models::constants::routes::UNITY_SEGMENT;
 use crate::models::constants::unity_captures::{
-    API_PREFIX, CAPTURES_SEGMENT, FILES_PREFIX, NO_FILE, PLAYTEST_SEGMENT, QUERY_PROJECT,
-    STATUS_NOT_FOUND, STATUS_OK, UNITY_SEGMENT,
+    API_PREFIX, CAPTURES_SEGMENT, FILES_PREFIX, PLAYTEST_SEGMENT, STATUS_NOT_FOUND, STATUS_OK,
 };
 use crate::run_files::{read_file, RunFilesReply};
 use crate::unity_routes::resolve_project;
+use aidp_gateway_base::models::constants::http_api::NO_FILE;
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_unity::captures::latest_captures;
 use aidp_unity::status::playtest_results_dir;
 use std::collections::HashMap;

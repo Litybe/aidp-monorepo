@@ -3,16 +3,18 @@
 
 use crate::gh::gh_stdout;
 use crate::gh_runner::GhRunner;
+use crate::models::constants::gh_args::{API_COMMAND, STRING_FIELD_FLAG};
 use crate::models::constants::github_asset::{
-    AMPERSAND, ANONYMOUS_HOSTS, ATTACHMENTS_PATH_PREFIX, ATTRIBUTE_END, AUTHORIZATION_HEADER,
-    BEARER_PREFIX, GH_API, GH_AUTH, GH_FIELD_FLAG, GH_TOKEN, GH_TOKEN_LABEL, GITHUB_HOST,
-    HTML_AMPERSAND, HTTPS_SCHEME, MARKDOWN_CONTEXT_FIELD, MARKDOWN_MODE_FIELD, MARKDOWN_PATH,
-    MARKDOWN_TEXT_FIELD, MAX_ASSET_BYTES, MEDIA_PREFIXES, MESSAGE_NOT_MEDIA, MESSAGE_NO_SIGNED_URL,
-    MESSAGE_REPO_REQUIRED, MESSAGE_TOO_LARGE, MESSAGE_URL_NOT_ALLOWED, PATH_SEPARATOR, RAW_HOST,
-    REPO_IMAGE_SEGMENTS, REPO_IMAGE_SEGMENT_INDEX, SRC_ATTRIBUTE, TOKEN_TTL,
+    AMPERSAND, ANONYMOUS_HOSTS, ATTACHMENTS_PATH_PREFIX, ATTRIBUTE_END, GH_AUTH, GH_TOKEN,
+    GH_TOKEN_LABEL, GITHUB_HOST, HTML_AMPERSAND, MARKDOWN_CONTEXT_FIELD, MARKDOWN_MODE_FIELD,
+    MARKDOWN_PATH, MARKDOWN_TEXT_FIELD, MAX_ASSET_BYTES, MEDIA_PREFIXES, MESSAGE_NOT_MEDIA,
+    MESSAGE_NO_SIGNED_URL, MESSAGE_REPO_REQUIRED, MESSAGE_TOO_LARGE, MESSAGE_URL_NOT_ALLOWED,
+    PATH_SEPARATOR, RAW_HOST, REPO_IMAGE_SEGMENTS, REPO_IMAGE_SEGMENT_INDEX, SRC_ATTRIBUTE,
+    TOKEN_TTL,
 };
 use crate::models::github_asset::GithubAsset;
 use crate::net::asset_agent;
+use aidp_util::http::{AUTHORIZATION, BEARER_PREFIX};
 use aidp_util::repo_slug::RepoSlug;
 use aidp_util::sync::lock;
 use std::io::Read;
@@ -35,7 +37,7 @@ pub fn allowed_asset_url(raw: &str) -> Result<Url, String> {
     let hosted = ANONYMOUS_HOSTS.contains(&host)
         || host == RAW_HOST
         || (host == GITHUB_HOST && is_github_media_path(url.path()));
-    if url.scheme() == HTTPS_SCHEME && url.port().is_none() && hosted {
+    if url.scheme() == "https" && url.port().is_none() && hosted {
         Ok(url)
     } else {
         Err(MESSAGE_URL_NOT_ALLOWED.to_string())
@@ -62,13 +64,13 @@ pub fn checked_repo(repo: Option<&str>) -> Result<&str, String> {
 /// member of `repo`, the only way an API client can read a private repository's attachment.
 pub fn signed_attachment_url(url: &Url, repo: &str, runner: &dyn GhRunner) -> Result<Url, String> {
     let args = [
-        GH_API.to_string(),
+        API_COMMAND.to_string(),
         MARKDOWN_PATH.to_string(),
-        GH_FIELD_FLAG.to_string(),
+        STRING_FIELD_FLAG.to_string(),
         format!("{MARKDOWN_TEXT_FIELD}![]({url})"),
-        GH_FIELD_FLAG.to_string(),
+        STRING_FIELD_FLAG.to_string(),
         MARKDOWN_MODE_FIELD.to_string(),
-        GH_FIELD_FLAG.to_string(),
+        STRING_FIELD_FLAG.to_string(),
         format!("{MARKDOWN_CONTEXT_FIELD}{repo}"),
     ];
     let html = runner.run(&args)?;
@@ -111,7 +113,7 @@ fn is_media(content_type: &str) -> bool {
 pub fn fetch_asset(url: &Url, token: Option<&str>) -> Result<GithubAsset, String> {
     let mut request = asset_agent().get(url.as_str());
     if let Some(token) = token {
-        request = request.set(AUTHORIZATION_HEADER, &format!("{BEARER_PREFIX}{token}"));
+        request = request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}"));
     }
     let response = request.call().map_err(|error| error.to_string())?;
     let content_type = response.content_type().to_string();

@@ -4,10 +4,9 @@ use crate::embedder::Embedder;
 use crate::error::Result;
 use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
-use crate::models::constants::embedding::{
-    EMBED_MAX_CHARS, RRF_K, VECTOR_CANDIDATE_FACTOR, VIA_HYBRID, VIA_VECTOR,
-};
+use crate::models::constants::embedding::{EMBED_MAX_CHARS, RRF_K, VECTOR_CANDIDATE_FACTOR};
 use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES};
+use crate::models::enums::Via;
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::{
@@ -69,7 +68,7 @@ impl<'a> HybridRetriever<'a> {
                 "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.rowid = ?1"
             ))?;
             for (similarity, chunk_id) in scored {
-                let hit = statement.query_row([chunk_id], |row| hit_from_row(row, VIA_VECTOR));
+                let hit = statement.query_row([chunk_id], |row| hit_from_row(row, Via::Vector));
                 let Ok(mut hit) = hit else { continue };
                 if pattern
                     .as_ref()
@@ -122,7 +121,7 @@ pub fn rrf_fuse(lexical: Vec<Hit>, vector: Vec<Hit>) -> Vec<Hit> {
         match fused.get_mut(&hit.id) {
             Some(existing) => {
                 existing.score += share;
-                existing.via = VIA_HYBRID.to_string();
+                existing.via = Via::Hybrid.as_str().to_string();
             }
             None => {
                 let mut hit = hit;

@@ -2,6 +2,8 @@
 
 use crate::gh::{gh, repo_slug};
 use crate::graphql_args::GraphqlArgs;
+use crate::models::constants::gh_args::{API_COMMAND, METHOD_FLAG};
+use crate::models::constants::pr_policy::NO_REPOSITORY;
 use crate::models::merge_outcome::MergeOutcome;
 use crate::models::pr_view_fields::PrViewFields;
 use crate::models::ready_outcome::ReadyOutcome;
@@ -13,7 +15,6 @@ use aidp_core::DomainError;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-const NO_REPOSITORY: &str = "cannot resolve the repository";
 const PR_NOT_OPEN: &str = "the pull request is merged or closed";
 const SQUASH_DISABLED: &str = "squash disabled on this repository";
 const MERGEABLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -119,7 +120,7 @@ pub fn pr_update_branch(pr: u64, repo: Option<&str>) -> Result<UpdateOutcome, In
 }
 
 fn squash_allowed(slug: &str) -> Result<bool, IntegrationError> {
-    let text = gh(&["api", &format!("repos/{slug}")], None).map_err(upstream)?;
+    let text = gh(&[API_COMMAND, &format!("repos/{slug}")], None).map_err(upstream)?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     Ok(value
@@ -130,7 +131,7 @@ fn squash_allowed(slug: &str) -> Result<bool, IntegrationError> {
 
 fn delete_branch(slug: &str, branch: &str) -> anyhow::Result<()> {
     let path = format!("repos/{slug}/git/refs/heads/{branch}");
-    gh(&["api", "-X", "DELETE", &path], None).map(|_| ())
+    gh(&[API_COMMAND, METHOD_FLAG, "DELETE", &path], None).map(|_| ())
 }
 
 /// How long, and how often, to poll GitHub for `mergeable` after a rebase.

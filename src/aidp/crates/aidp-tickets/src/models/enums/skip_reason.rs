@@ -31,6 +31,10 @@ pub enum SkipReason {
     FlowUnavailable,
     /// The ticket's delivery flow is active, so the flow owns it.
     FlowActive,
+    /// `gh` failed while looking for an existing pull request of a GitHub project.
+    PrCheckFailed,
+    /// The dispatcher's own slot ceiling is full.
+    NoSlot,
 }
 
 impl SkipReason {
@@ -50,6 +54,8 @@ impl SkipReason {
             SkipReason::WorkspaceBusy => "workspace-busy",
             SkipReason::FlowUnavailable => "flow-unavailable",
             SkipReason::FlowActive => "owned-by-flow",
+            SkipReason::PrCheckFailed => "pr-check-failed",
+            SkipReason::NoSlot => "no-slot",
         }
     }
 }

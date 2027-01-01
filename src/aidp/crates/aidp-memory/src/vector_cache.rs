@@ -164,7 +164,11 @@ pub fn matrix_for(
     model: &str,
     dim: usize,
 ) -> Result<Arc<VectorMatrix>> {
-    GLOBAL.matrix(store, project, model, dim, Some(&GLOBAL))
+    let matrix = GLOBAL.matrix(store, project, model, dim)?;
+    if store.file_path().is_some() {
+        GLOBAL.ensure_sweeper();
+    }
+    Ok(matrix)
 }
 
 impl VectorCache {
@@ -205,15 +209,13 @@ impl VectorCache {
     }
 
     /// The matrix of `project` and `model`, reloaded only when a write changed the vectors since it
-    /// was built. A database without a file is read each time. With `sweep`, an idle sweeper
-    /// thread is running while the cache holds anything.
+    /// was built. A database without a file is read each time.
     pub fn matrix(
         &self,
         store: &MemoryStore,
         project: &str,
         model: &str,
         dim: usize,
-        sweep: Option<&'static VectorCache>,
     ) -> Result<Arc<VectorMatrix>> {
         let Some(path) = store.file_path() else {
             return store.read(|connection| {
@@ -255,9 +257,6 @@ impl VectorCache {
         slot.bytes.store(matrix.bytes(), Ordering::Relaxed);
         self.touch(&slot);
         self.enforce_bounds(&slot);
-        if let Some(global) = sweep {
-            global.ensure_sweeper();
-        }
         Ok(matrix)
     }
 

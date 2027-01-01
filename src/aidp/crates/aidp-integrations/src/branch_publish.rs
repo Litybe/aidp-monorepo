@@ -4,8 +4,9 @@
 use crate::models::commit_message::CommitMessage;
 use crate::models::committable_branch::CommittableBranch;
 use crate::models::constants::branch_publish::*;
-use crate::models::constants::gh_flow::{API_COMMAND, INPUT_FLAG, METHOD_FLAG, POST_METHOD};
-use crate::models::constants::process::{GH_PROGRAM, GIT_PROGRAM, REV_PARSE};
+use crate::models::constants::gh_args::{API_COMMAND, GRAPHQL_COMMAND, INPUT_FLAG, METHOD_FLAG};
+use crate::models::constants::gh_flow::POST_METHOD;
+use crate::models::constants::process::{GH_PROGRAM, GIT_PROGRAM};
 use crate::models::create_commit_on_branch_input::CreateCommitOnBranchInput;
 use crate::models::create_ref_input::CreateRefInput;
 use crate::models::file_addition::FileAddition;
@@ -17,6 +18,11 @@ use crate::models::graphql_input::GraphqlInput;
 use crate::models::graphql_request::GraphqlRequest;
 use crate::models::publish_context::PublishContext;
 use crate::IntegrationError;
+use aidp_core::models::constants::git::{
+    CAT_FILE, CONFIG_FLAG, DIFF, FETCH, HEAD_REF, IS_ANCESTOR_FLAG, LOCAL_REF_PREFIX, LOG,
+    MERGE_BASE, NAME_STATUS_FLAG, ORIGIN_REF_PREFIX, ORIGIN_REMOTE, PRUNE_FLAG, QUIET_FLAG,
+    REV_PARSE, SHORT_FLAG, SYMBOLIC_REF, VERIFY_FLAG,
+};
 use aidp_core::models::enums::ExitStatus;
 use aidp_core::models::TypedExit;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
@@ -61,8 +67,8 @@ pub fn publish(
     if branch == default_branch {
         return Err(conflict(format!("{DEFAULT_BRANCH_REFUSED} `{branch}`")));
     }
-    git(context, &[FETCH, ORIGIN, PRUNE_FLAG])?;
-    let remote_ref = format!("{REMOTE_REF_PREFIX}{branch}");
+    git(context, &[FETCH, ORIGIN_REMOTE, PRUNE_FLAG])?;
+    let remote_ref = format!("{ORIGIN_REF_PREFIX}{branch}");
     let remote_head = git_optional(context, &[REV_PARSE, VERIFY_FLAG, QUIET_FLAG, &remote_ref])?;
     let expected_head = match &remote_head {
         Some(head) => head.clone(),
@@ -70,8 +76,8 @@ pub fn publish(
             let base_branch = base
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or(&default_branch);
-            let default_ref = format!("{REMOTE_REF_PREFIX}{base_branch}");
-            git_text(context, &[MERGE_BASE, HEAD, &default_ref])?
+            let default_ref = format!("{ORIGIN_REF_PREFIX}{base_branch}");
+            git_text(context, &[MERGE_BASE, HEAD_REF, &default_ref])?
         }
     };
     let changes = collect_changes(context, &expected_head)?;
@@ -89,14 +95,14 @@ pub fn publish(
     if remote_head.is_some()
         && !git_succeeds(
             context,
-            &[MERGE_BASE, IS_ANCESTOR_FLAG, &expected_head, HEAD],
+            &[MERGE_BASE, IS_ANCESTOR_FLAG, &expected_head, HEAD_REF],
         )?
     {
         return Err(conflict(format!(
-            "{ORIGIN}{REMOTE_BRANCH_SEPARATOR}{branch} {REMOTE_MOVED}"
+            "{ORIGIN_REMOTE}{REMOTE_BRANCH_SEPARATOR}{branch} {REMOTE_MOVED}"
         )));
     }
-    let last_message = git_text(context, &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD])?;
+    let last_message = git_text(context, &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF])?;
     if remote_head.is_none() {
         create_ref(context, &repository_id, &branch, &expected_head)?;
     }
@@ -109,7 +115,7 @@ pub fn publish(
     );
     let reply = graphql(context, CREATE_COMMIT_REQUEST_FILE, &request)?;
     let sha = text_at(&reply, COMMIT_OID_POINTER, NO_COMMIT_OID)?;
-    git(context, &[FETCH, ORIGIN, &branch])?;
+    git(context, &[FETCH, ORIGIN_REMOTE, &branch])?;
     git(context, &[RESET, SOFT_FLAG, &sha])?;
     Ok(FlowPushReport {
         branch,
@@ -139,7 +145,7 @@ pub fn collect_changes(context: &PublishContext<'_>, base: &str) -> anyhow::Resu
             NAME_STATUS_FLAG,
             NUL_FLAG,
             base,
-            HEAD,
+            HEAD_REF,
         ],
     )?;
     let mut changes = FileChanges::default();
@@ -149,7 +155,7 @@ pub fn collect_changes(context: &PublishContext<'_>, base: &str) -> anyhow::Resu
             changes.deletions.push(FileDeletion { path });
             continue;
         }
-        let object = format!("{HEAD}{OBJECT_SEPARATOR}{path}");
+        let object = format!("{HEAD_REF}{OBJECT_SEPARATOR}{path}");
         let size = git_optional(context, &[CAT_FILE, SIZE_FLAG, &object])?
             .and_then(|text| text.parse::<u64>().ok());
         let Some(size) = size else {
@@ -237,7 +243,7 @@ pub fn create_ref_request(
         variables: GraphqlInput {
             input: CreateRefInput {
                 repository_id: repository_id.to_string(),
-                name: format!("{BRANCH_REF_PREFIX}{branch}"),
+                name: format!("{LOCAL_REF_PREFIX}{branch}"),
                 oid: oid.to_string(),
             },
         },
@@ -262,7 +268,7 @@ fn upstream(message: String) -> anyhow::Error {
 }
 
 fn current_branch(context: &PublishContext<'_>) -> anyhow::Result<String> {
-    git_optional(context, &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD])?
+    git_optional(context, &[SYMBOLIC_REF, QUIET_FLAG, SHORT_FLAG, HEAD_REF])?
         .ok_or_else(|| conflict(DETACHED_HEAD.to_string()))
 }
 
@@ -317,7 +323,7 @@ fn graphql(
         GH_PROGRAM,
         &[
             API_COMMAND,
-            GRAPHQL_ENDPOINT,
+            GRAPHQL_COMMAND,
             METHOD_FLAG,
             POST_METHOD,
             INPUT_FLAG,

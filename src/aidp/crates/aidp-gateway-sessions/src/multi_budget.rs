@@ -7,12 +7,12 @@ use aidp_agents::{ProvidersConfig, RouteRequest};
 use aidp_tickets::budget::{self, BudgetStats, RateSnapshot, Verdict, Window, WindowKind};
 use aidp_tickets::config::BudgetConfig;
 use aidp_tickets::dispatcher_state::{BudgetState, ProviderBudgetState};
-use aidp_util::time::{iso_of_millis, millis_of};
+use aidp_tickets::models::enums::verdict_kind::VerdictKind;
+use aidp_util::time::{iso_of_millis, millis_of, MILLIS_PER_SECOND};
 
 use crate::models::constants::multi_budget::{
-    MILLIS_PER_SECOND, UNCONSTRAINED_MAX_LAUNCHES, VERDICT_ALLOW, VERDICT_CONSERVATIVE,
-    VERDICT_PAUSED, VERDICT_WAIT, WHY_COOLDOWN_FR, WHY_NO_PROVIDER_FR, WINDOW_FIVE_HOUR_KEY,
-    WINDOW_FIVE_HOUR_LABEL_FR, WINDOW_SEVEN_DAY_KEY, WINDOW_SEVEN_DAY_LABEL_FR,
+    UNCONSTRAINED_MAX_LAUNCHES, WHY_COOLDOWN_FR, WHY_NO_PROVIDER_FR, WINDOW_FIVE_HOUR_LABEL_FR,
+    WINDOW_SEVEN_DAY_LABEL_FR,
 };
 use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
 use crate::models::provider_budget_input::ProviderBudgetInput;
@@ -46,13 +46,6 @@ pub fn routing_chain(config: &ProvidersConfig) -> Vec<String> {
     chain
 }
 
-fn window_key(window: &WindowKind) -> &'static str {
-    match window {
-        WindowKind::FiveHour => WINDOW_FIVE_HOUR_KEY,
-        WindowKind::SevenDay => WINDOW_SEVEN_DAY_KEY,
-    }
-}
-
 fn window_label_fr(window: &WindowKind) -> &'static str {
     match window {
         WindowKind::FiveHour => WINDOW_FIVE_HOUR_LABEL_FR,
@@ -62,11 +55,13 @@ fn window_label_fr(window: &WindowKind) -> &'static str {
 
 fn verdict_summary(verdict: &Verdict, custom_why: Option<&str>) -> (String, usize, String) {
     match verdict {
-        Verdict::Allow { max_launches, .. } => {
-            (VERDICT_ALLOW.to_string(), *max_launches, String::new())
-        }
+        Verdict::Allow { max_launches, .. } => (
+            VerdictKind::Allow.as_str().to_string(),
+            *max_launches,
+            String::new(),
+        ),
         Verdict::Conservative { max_launches, why } => (
-            VERDICT_CONSERVATIVE.to_string(),
+            VerdictKind::Conservative.as_str().to_string(),
             *max_launches,
             (*why).to_string(),
         ),
@@ -85,9 +80,9 @@ fn verdict_summary(verdict: &Verdict, custom_why: Option<&str>) -> (String, usiz
                     (*limit * 100.0).round()
                 ),
             };
-            (VERDICT_WAIT.to_string(), 0, why)
+            (VerdictKind::Wait.as_str().to_string(), 0, why)
         }
-        Verdict::Paused { why } => (VERDICT_PAUSED.to_string(), 0, why.clone()),
+        Verdict::Paused { why } => (VerdictKind::Paused.as_str().to_string(), 0, why.clone()),
     }
 }
 
@@ -343,7 +338,7 @@ pub fn to_budget_state(eval: &MultiBudgetEvaluation, cfg: &BudgetConfig) -> Budg
     let (verdict, max_launches, base_why) =
         verdict_summary(&eval.verdict, eval.custom_why.as_deref());
     let wait_window = match &eval.verdict {
-        Verdict::Wait { window, .. } => Some(window_key(window).to_string()),
+        Verdict::Wait { window, .. } => Some(window.short_key().to_string()),
         _ => None,
     };
     let why = match (&eval.fallback_from, &eval.active_provider) {

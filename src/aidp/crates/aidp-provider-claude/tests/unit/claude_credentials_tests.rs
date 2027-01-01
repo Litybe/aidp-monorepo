@@ -1,5 +1,6 @@
 //! Which variables each kind of provider entry keeps or loses in the child environment.
 
+use aidp_util::env::ALLOW_API_KEY_ENV;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -12,7 +13,7 @@ use aidp_testkit::EnvGuard;
 use super::{default_removals, is_reserved, overrides_endpoint, removals};
 use crate::claude_provider::ClaudeCodeProvider;
 use crate::models::constants::claude_credentials::{
-    ALLOW_API_KEY_ENV, ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV,
+    ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV,
 };
 
 const ALIAS_ID: &str = "free";

@@ -93,3 +93,7 @@ pub const MARK_TICKET_PURGED: &str =
 pub const DELETE_TICKET_COLD: &str = "DELETE FROM ticket_cold WHERE ticket = ?1";
 /// Drops the journal of one ticket key.
 pub const DELETE_TICKET_EVENTS: &str = "DELETE FROM ticket_events WHERE ticket_key = ?1";
+
+#[cfg(test)]
+#[path = "../../../tests/unit/ticket_sql_tests.rs"]
+mod tests;

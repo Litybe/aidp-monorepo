@@ -4,10 +4,12 @@
 //! (the files themselves are served by `GET /api/runs/:id/files/*path`).
 //! The scan of a finished run never changes, so it is cached by run id.
 
+use crate::models::art_assets_page::ArtAssetsPage;
 use crate::models::constants::swr_cache::MAX_ART_SCANS;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::NativeRunManager;
 use crate::run_files::{list_files, FileKind};
+use aidp_core::run::layout::INPUT_ROUTE;
 use aidp_util::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
@@ -22,7 +24,6 @@ const CURSOR_SEPARATOR: char = '~';
 const MAX_LIMIT: usize = 100;
 const ART_PREFIX: &str = "art";
 const PIXELART_TEMPLATE: &str = "pixelart";
-const ROUTE_INPUT: &str = "route";
 const ART_ROUTE: &str = "art";
 const SCORE_KEY: &str = "score_out_of_10";
 /// Files whose `score_out_of_10` is the review mark, latest review first.
@@ -141,7 +142,7 @@ fn is_art(run: &NativeRunView) -> bool {
     let id = run.template_id.as_str();
     id.starts_with(ART_PREFIX)
         || id == PIXELART_TEMPLATE
-        || run.request.inputs.get(ROUTE_INPUT).and_then(Value::as_str) == Some(ART_ROUTE)
+        || run.request.inputs.get(INPUT_ROUTE).and_then(Value::as_str) == Some(ART_ROUTE)
 }
 
 /// Ticket key the run is tracked under.
@@ -361,7 +362,10 @@ pub fn handle(
         return None;
     }
     let (runs, next) = gallery(&manager.list(), &ArtQuery::from_params(params));
-    Some((200, serde_json::json!({ "runs": runs, "next": next })))
+    Some((
+        200,
+        serde_json::to_value(ArtAssetsPage { runs, next }).unwrap_or_default(),
+    ))
 }
 
 #[cfg(test)]

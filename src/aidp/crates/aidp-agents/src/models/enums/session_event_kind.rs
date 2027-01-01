@@ -18,5 +18,7 @@ aidp_util::string_enum! {
         Error = "error",
         UserReply = "user_reply",
         UserMessage = "user_message",
+        Model = "model",
+        Image = "image",
     }
 }

@@ -1,6 +1,5 @@
-use crate::models::constants::hermes_acp::{
-    DEFAULT_TRANSPORT, TRANSPORT_ACP, TRANSPORT_ENV, TRANSPORT_STREAM_JSON,
-};
+use crate::models::constants::hermes_acp::{DEFAULT_TRANSPORT, TRANSPORT_ACP, TRANSPORT_ENV};
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 
 /// How a Hermes session talks to the CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +13,7 @@ impl HermesTransport {
     pub fn parse(value: Option<&str>) -> Self {
         match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
             Some(TRANSPORT_ACP) => Self::Acp,
-            Some(TRANSPORT_STREAM_JSON) => Self::StreamJson,
+            Some(STREAM_JSON) => Self::StreamJson,
             _ => DEFAULT_TRANSPORT,
         }
     }

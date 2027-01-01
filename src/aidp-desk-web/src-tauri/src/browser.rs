@@ -2,6 +2,7 @@
 //! (`X-Frame-Options`) still load. The page owns the rectangle; Rust only mirrors it.
 
 use crate::is_http;
+use crate::nav_action::NavAction;
 use tauri::webview::WebviewBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, Window};
 
@@ -77,17 +78,17 @@ pub async fn browser_resize(
 pub async fn browser_navigate(
     app: AppHandle,
     window: Window,
-    action: String,
+    action: NavAction,
     url: Option<String>,
 ) -> Result<(), String> {
     let view = app
         .get_webview(&label_of(&window))
         .ok_or("navigateur fermé")?;
-    let done = match action.as_str() {
-        "back" => view.eval("history.back()"),
-        "reload" => view.eval("location.reload()"),
-        "url" => view.navigate(browser_url(&url.ok_or("adresse absente")?)?),
-        _ => return Err("action inconnue".into()),
+    let done = match action {
+        NavAction::Back => view.eval("history.back()"),
+        NavAction::Reload => view.eval("location.reload()"),
+        NavAction::Url => view.navigate(browser_url(&url.ok_or("adresse absente")?)?),
+        NavAction::Unknown => return Err("action inconnue".into()),
     };
     done.map_err(|e| e.to_string())
 }

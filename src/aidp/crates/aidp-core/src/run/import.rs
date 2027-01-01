@@ -5,11 +5,15 @@ use super::db::write_run_at;
 use super::RunState;
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::run_sql::*;
+use crate::models::enums::run_status::RunStatus;
 use crate::models::run_import_progress::RunImportProgress;
 use crate::models::run_import_report::{RunImportFailure, RunImportReport};
 use crate::models::run_record::NativeColumns;
 use aidp_state::batched_import::{finish_import, read_document, run_import, write_batches};
 use aidp_state::models::batched_import::BatchedImport;
+use aidp_state::models::constants::plain_path::{
+    IMPORT_KIND_RUNS, META_RUNS_IMPORTED_PREFIX, META_RUNS_PROGRESS_PREFIX,
+};
 use aidp_state::models::import_batches::ImportBatches;
 use aidp_state::{import_state, StateDb};
 use aidp_util::sync::lock;
@@ -19,7 +23,6 @@ use std::sync::{Mutex, OnceLock};
 
 /// Runs read and written per transaction by the import.
 pub(super) const RUN_IMPORT_BATCH: usize = 50;
-const NATIVE_FINAL_STATUSES: [&str; 3] = ["done", "failed", "cancelled"];
 
 static DONE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
@@ -38,7 +41,7 @@ pub(super) fn ensure_imported(
     if let Some(vault) = vault_root {
         trees.push(vault.join(crate::vault::PIPELINES_DIR));
     }
-    trees.push(workspace_root.join(LEGACY_WORKSPACE_PIPELINES));
+    trees.push(workspace_root.join(aidp_util::names::LEGACY_PIPELINES_DIR));
     for tree in trees {
         let key = format!(
             "{}|{}",
@@ -334,7 +337,7 @@ fn native_columns(raw: &str) -> Option<NativeColumns> {
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
     let status = value.get("status")?.as_str()?.to_string();
     Some(NativeColumns {
-        is_final: NATIVE_FINAL_STATUSES.contains(&status.as_str()),
+        is_final: RunStatus::from_label(&status).is_some_and(RunStatus::is_terminal),
         ended_at: value
             .get("endedAt")
             .and_then(|ended| ended.as_str())

@@ -1,10 +1,10 @@
 //! The `antigravity` executable a launch runs.
 
+use aidp_util::env::ANTIGRAVITY_BIN_ENV;
 use std::path::PathBuf;
 
 use aidp_agents::AgentError;
 
-use crate::models::constants::antigravity_launch::ANTIGRAVITY_BIN_ENV;
 use crate::models::constants::antigravity_messages::NOT_FOUND_MESSAGE;
 
 /// The executable of `program`: `AIDP_ANTIGRAVITY_BIN` first unless the entry `pinned` its own `program`.

@@ -5,6 +5,7 @@ use crate::models::constants::pr_fix_recipe::*;
 use crate::models::pr_fix_recipe_input::PrFixRecipeInput;
 use crate::models::pr_fix_thread_input::PrFixThreadInput;
 use crate::models::selection_point::SelectionPoint;
+use aidp_util::text::CODE_FENCE;
 use anyhow::Context;
 use std::path::Path;
 
@@ -17,12 +18,12 @@ pub fn load_recipe(skill_root: &Path) -> anyhow::Result<String> {
 
 /// Neutralizes code fences and placeholder openers in user-originated text.
 fn escape(text: &str) -> String {
-    text.replace(FENCE, FENCE_NEUTRALIZED)
+    text.replace(CODE_FENCE, FENCE_NEUTRALIZED)
         .replace(PLACEHOLDER_OPEN, OPEN_NEUTRALIZED)
 }
 
 fn fenced(body: &str) -> String {
-    format!("{FENCE}\n{}\n{FENCE}", escape(body))
+    format!("{CODE_FENCE}\n{}\n{CODE_FENCE}", escape(body))
 }
 
 fn render_thread(thread: &PrFixThreadInput) -> String {
@@ -33,7 +34,7 @@ fn render_thread(thread: &PrFixThreadInput) -> String {
         escape(&thread.path)
     );
     block.push_str(&format!(
-        "{DIFF_FENCE_OPEN}\n{}\n{FENCE}\n\n{CONVERSATION_LABEL}\n",
+        "{DIFF_FENCE_OPEN}\n{}\n{CODE_FENCE}\n\n{CONVERSATION_LABEL}\n",
         escape(&thread.diff_hunk)
     ));
     for (author, body) in &thread.conversation {

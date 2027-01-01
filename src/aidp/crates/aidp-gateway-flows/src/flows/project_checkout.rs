@@ -248,7 +248,7 @@ impl Executor {
                 .release_pr_branch(&state)
                 .map(ActionOutcome::BusinessError);
         }
-        self.reenter_project_checkout(&job.repo, &state, false)
+        self.reenter_project_checkout(&job.repo, &state)
     }
 
     /// Frees the ticket branch from the PR worktree that holds it, else git refuses the checkout.
@@ -269,13 +269,11 @@ impl Executor {
     }
 
     /// A run retried after the daemon gave its checkout back checks its branch out again.
-    /// `Some(outcome)` when that failed. `key_lock_held`: the caller already holds the key lock of
-    /// the run (a pipeline start, from a transition or a reconcile), and it is not reentrant.
+    /// `Some(outcome)` when that failed. The caller must not hold the key lock of the run.
     pub(super) fn reenter_project_checkout(
         self: &Arc<Self>,
         repo: &str,
         state: &FlowState,
-        key_lock_held: bool,
     ) -> Option<ActionOutcome> {
         if !state.effects_applied.contains(RELEASED_MARKER) {
             return None;
@@ -287,11 +285,7 @@ impl Executor {
         if let Some(reason) = checkout_failure(&outcome) {
             return Some(ActionOutcome::BusinessError(reason));
         }
-        if key_lock_held {
-            self.write_released(repo, &state.key, false);
-        } else {
-            self.set_released(repo, &state.key, false);
-        }
+        self.set_released(repo, &state.key, false);
         None
     }
 

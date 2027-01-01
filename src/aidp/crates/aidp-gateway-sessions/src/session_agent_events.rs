@@ -3,6 +3,8 @@
 use super::*;
 use crate::models::constants::session_events::ACTIVITY_KINDS;
 
+const LAST_TEXT_MAX_CHARS: usize = 400;
+
 impl SessionManager {
     /// Feeds agent events into the session until it exits; returns the exit code and whether it was cancelled.
     pub(super) fn pump_agent_events(
@@ -136,7 +138,7 @@ impl SessionManager {
                     });
                 }
                 let mut event = Self::system_event(
-                    INIT_SUBTYPE,
+                    TurnSubtype::Init.as_str(),
                     provider_session_id,
                     model,
                     tools,
@@ -220,7 +222,7 @@ impl SessionManager {
                 if parent.is_none() {
                     if let Some(r) = lock(&self.index).get_mut(id) {
                         Arc::make_mut(r).last_text =
-                            Some(aidp_util::text::tail(&message, 400).to_string());
+                            Some(aidp_util::text::tail(&message, LAST_TEXT_MAX_CHARS).to_string());
                     }
                 }
                 self.push_images(id, live, parent, None, &[], &message);
@@ -313,7 +315,8 @@ impl SessionManager {
                             r.cost_usd = priced;
                         }
                         if !result.is_empty() {
-                            r.last_text = Some(aidp_util::text::tail(&result, 400).to_string());
+                            let tail = aidp_util::text::tail(&result, LAST_TEXT_MAX_CHARS);
+                            r.last_text = Some(tail.to_string());
                         } else if is_error {
                             if let Some(s) = &subtype {
                                 r.last_text = Some(format!("[{s}]"));
@@ -606,7 +609,7 @@ impl SessionManager {
                 .unwrap_or_default();
             let mut summary = Self::summary(&record);
             summary["questions"] = json!(texts);
-            self.bus.emit(EVENT_QUESTION, summary);
+            self.bus.emit(SESSION_QUESTION_EVENT, summary);
         }
     }
 
@@ -722,7 +725,7 @@ impl SessionManager {
             "tools": tools,
         });
         if let Some(mode) = permission_mode {
-            event[FIELD_PERMISSION_MODE] = json!(mode);
+            event["permissionMode"] = json!(mode);
         }
         event
     }

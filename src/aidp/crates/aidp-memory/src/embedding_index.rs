@@ -9,11 +9,9 @@ use crate::vector_cache::vector_generation;
 use crate::vectors::encode_vector;
 use rusqlite::{params, Connection};
 
-const TITLE_SEPARATOR: char = '\n';
-
 /// Text sent to the model for a chunk: its title then its text, cut to the model limit.
 pub fn embedding_text(title: &str, text: &str) -> String {
-    format!("{title}{TITLE_SEPARATOR}{text}")
+    format!("{title}\n{text}")
         .chars()
         .take(EMBED_MAX_CHARS)
         .collect()

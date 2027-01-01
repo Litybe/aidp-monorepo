@@ -11,7 +11,8 @@
 use crate::graphql_args::GraphqlArgs;
 use crate::models::constants::gh_flow as flow;
 use crate::models::constants::pr_checks::{
-    CONCLUSION_NONE, CONCLUSION_PENDING, NO_CHECKS_GRACE, NO_CHECKS_REPORTED, WATCH_TIMEOUT,
+    CONCLUSION_FAILURE, CONCLUSION_NONE, CONCLUSION_PENDING, CONCLUSION_SUCCESS, NO_CHECKS_GRACE,
+    NO_CHECKS_REPORTED, WATCH_TIMEOUT,
 };
 use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM, GIT_NOT_FOUND};
 use crate::models::enums::addressed::Addressed;
@@ -300,7 +301,7 @@ const PR_FIELDS: &str =
 
 /// True when a `gh pr view` failure is the everyday "this branch has no pull
 /// request" case, not an actual `gh` malfunction.
-fn is_no_pr_found(message: &str) -> bool {
+pub fn is_no_pr_found(message: &str) -> bool {
     message.to_lowercase().contains("no pull requests found")
 }
 
@@ -381,13 +382,13 @@ pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> 
     };
     let pending = pick("pending");
     let conclusion = if !failing.is_empty() {
-        "failure"
+        CONCLUSION_FAILURE
     } else if !pending.is_empty() {
-        "pending"
+        CONCLUSION_PENDING
     } else if all.is_empty() {
-        "none"
+        CONCLUSION_NONE
     } else {
-        "success"
+        CONCLUSION_SUCCESS
     };
     Ok(json!({
         "conclusion": conclusion,

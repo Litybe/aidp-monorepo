@@ -2,6 +2,11 @@
 
 use std::path::Path;
 
+use aidp_core::models::constants::git::{
+    DETACH_FLAG, FORCE_FLAG, HEAD_REF, LOCAL_REF_PREFIX, ORIGIN_REMOTE, SKIP_WORKTREE_FLAG,
+};
+use aidp_util::names::GIT_DIR;
+
 use super::commands::{fail, lines, ok, Call, Reply};
 use super::state::{key, scan, write_files, Context, Files, Head, Repo, State, Tree};
 use crate::models::constants::fake_git::*;
@@ -17,21 +22,21 @@ impl State {
         let refs = self.repos[&source].refs.clone();
         let mut repo = Repo::default();
         for (name, id) in &refs {
-            if let Some(head) = name.strip_prefix(HEADS_PREFIX) {
+            if let Some(head) = name.strip_prefix(LOCAL_REF_PREFIX) {
                 repo.refs.insert(
-                    format!("{REMOTES_PREFIX}{DEFAULT_REMOTE}/{head}"),
+                    format!("{REMOTES_PREFIX}{ORIGIN_REMOTE}/{head}"),
                     id.clone(),
                 );
             }
         }
-        let id = refs[&format!("{HEADS_PREFIX}{branch}")].clone();
+        let id = refs[&format!("{LOCAL_REF_PREFIX}{branch}")].clone();
         repo.refs
-            .insert(format!("{HEADS_PREFIX}{branch}"), id.clone());
-        repo.remotes.insert(DEFAULT_REMOTE.to_string(), source);
+            .insert(format!("{LOCAL_REF_PREFIX}{branch}"), id.clone());
+        repo.remotes.insert(ORIGIN_REMOTE.to_string(), source);
         repo.remote_heads
-            .insert(DEFAULT_REMOTE.to_string(), branch.clone());
+            .insert(ORIGIN_REMOTE.to_string(), branch.clone());
         let files = self.files_of(&id);
-        let _ = std::fs::create_dir_all(target.join(GIT_MARKER));
+        let _ = std::fs::create_dir_all(target.join(GIT_DIR));
         write_files(target, &Files::new(), &files);
         let target = key(target);
         self.repos.insert(target.clone(), repo);
@@ -50,15 +55,15 @@ impl State {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
         let positional = call.positional();
-        let created = call.after(FLAG_SWITCH_CREATE);
-        let detach = call.has(FLAG_DETACH);
-        let force = call.has(FLAG_FORCE);
+        let created = call.after("-c");
+        let detach = call.has(DETACH_FLAG);
+        let force = call.has(FORCE_FLAG);
         let target = match created {
-            Some(_) => positional.get(1).copied().unwrap_or(HEAD_NAME),
-            None => positional.first().copied().unwrap_or(HEAD_NAME),
+            Some(_) => positional.get(1).copied().unwrap_or(HEAD_REF),
+            None => positional.first().copied().unwrap_or(HEAD_REF),
         };
-        let local = format!("{HEADS_PREFIX}{target}");
-        let remote = format!("{REMOTES_PREFIX}{DEFAULT_REMOTE}/{target}");
+        let local = format!("{LOCAL_REF_PREFIX}{target}");
+        let remote = format!("{REMOTES_PREFIX}{ORIGIN_REMOTE}/{target}");
         let Some(repo) = self.repos.get(&context.repo) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
@@ -93,7 +98,7 @@ impl State {
         if !overwritten.is_empty() {
             return fail(
                 EXIT_FAILED,
-                format!("{OVERWRITTEN}\n{}\nAborting\n", overwritten.join("\n")),
+                format!("error: The following untracked working tree files would be overwritten by checkout:\n{}\nAborting\n", overwritten.join("\n")),
             );
         }
         let lost = current.keys().chain(next.keys()).any(|path| {
@@ -102,7 +107,10 @@ impl State {
                 && disk.get(path) != current.get(path)
         });
         if lost && !force {
-            return fail(EXIT_FAILED, LOCAL_CHANGES);
+            return fail(
+                EXIT_FAILED,
+                "error: Your local changes to the following files would be overwritten by checkout",
+            );
         }
         for path in index.keys().filter(|path| !next.contains_key(*path)) {
             let _ = std::fs::remove_file(tree_path.join(path));
@@ -121,7 +129,8 @@ impl State {
         if let Head::Branch(name) = &head {
             if created.is_some() || tracked.is_some() {
                 if let Some(repo) = self.repos.get_mut(&context.repo) {
-                    repo.refs.insert(format!("{HEADS_PREFIX}{name}"), commit);
+                    repo.refs
+                        .insert(format!("{LOCAL_REF_PREFIX}{name}"), commit);
                 }
             }
         }
@@ -142,7 +151,7 @@ impl State {
             return fail(EXIT_FATAL, NO_SUCH_REMOTE);
         };
         lines(source.refs.iter().filter_map(|(name, id)| {
-            let head = name.strip_prefix(HEADS_PREFIX)?;
+            let head = name.strip_prefix(LOCAL_REF_PREFIX)?;
             positional
                 .get(1)
                 .is_none_or(|wanted| *wanted == head)
@@ -157,7 +166,7 @@ impl State {
         if !self.trees[path].index.contains_key(name) {
             return fail(EXIT_FATAL, MISSING_PATH);
         }
-        if call.has(FLAG_SKIP_WORKTREE) {
+        if call.has(SKIP_WORKTREE_FLAG) {
             self.skipped.insert(path.join(name));
         } else {
             self.skipped.remove(&path.join(name));

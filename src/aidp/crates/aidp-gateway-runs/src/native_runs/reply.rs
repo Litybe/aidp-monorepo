@@ -6,6 +6,7 @@ use aidp_core::json_schema::CompiledSchema;
 use aidp_core::models::enums::agent_role::AgentRole;
 use aidp_core::models::enums::schema_compile_error::SchemaCompileError;
 use aidp_util::json_reply::parse_json_reply;
+use aidp_util::paths::BACKSLASH;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -17,7 +18,6 @@ const SIGNALS_KEY: &str = "signals";
 pub const HAS_BLOCKING_KEY: &str = "has_blocking_findings";
 /// Signal key counting checks a reviewer could not run.
 pub const UNEVALUATED_KEY: &str = "unevaluated_checks";
-const BACKSLASH: char = '\\';
 const URL_MARKER: &str = "://";
 /// The control characters a JSON escape such as `\f` decodes to, with the letter that wrote it.
 const DECODED_ESCAPES: [(char, char); 5] = [

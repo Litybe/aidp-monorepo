@@ -4,8 +4,8 @@ use super::launch_policy::HEADLESS_SESSION_ENV;
 use super::session_profile::AUTONOMOUS_ENV;
 use std::time::Duration;
 
-pub const ENV_RUN: &str = "AIDP_RUN";
-pub const ENV_STAGE: &str = "AIDP_STAGE";
+pub const ENV_RUN: &str = aidp_util::env::RUN_ENV;
+pub const ENV_STAGE: &str = aidp_util::env::STAGE_ENV;
 pub const ENV_HEADLESS: &str = HEADLESS_SESSION_ENV;
 pub const ENV_HEADLESS_ENABLED: &str = "1";
 /// Turns off Claude Code's advisor tool, which resends the whole transcript to a costlier model.
@@ -31,8 +31,8 @@ pub const CLAIM_TIMEOUT_MS: i64 = 30 * 60 * 1000;
 pub const JOB_TIMEOUT_MINUTES: u32 =
     aidp_tickets::models::constants::gateway::DEFAULT_AGENT_JOB_TIMEOUT_MINUTES;
 pub const SESSION_GRACE_MS: i64 = 10 * 60 * 1000;
-pub const MILLIS_PER_MINUTE: i64 = 60 * 1000;
-pub const MILLIS_PER_SECOND: i64 = 1000;
+pub const MILLIS_PER_MINUTE: i64 = aidp_util::time::MILLIS_PER_MINUTE;
+pub const MILLIS_PER_SECOND: i64 = aidp_util::time::MILLIS_PER_SECOND;
 
 pub const INPUT_VALUE_CAP: usize = 1000;
 

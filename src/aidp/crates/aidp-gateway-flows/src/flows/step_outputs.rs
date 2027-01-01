@@ -1,6 +1,8 @@
 //! Outputs a `kind: pipeline` step exposes to the flow: the top-level keys of the
 //! `result.json` of the last stage the run executed (`steps.<id>.outputs.<key>`).
 
+use crate::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
+use crate::models::constants::flow_facts::{OUTPUT_RUN_DIR, OUTPUT_RUN_ID, OUTPUT_SESSION_ID};
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::native_stage_view::NativeStageView;
@@ -16,7 +18,13 @@ pub const RESULT_FILE: &str = "result.json";
 pub const OUTPUT_BLOCKED_REASON: &str = "blocked_reason";
 const FILE_SUFFIX: &str = "_file";
 /// Keys `result.json` can never replace: run identity and file outputs the facts read.
-const PROTECTED: &[&str] = &["runId", "runDir", "sessionId", "pr_file", "pr_body"];
+const PROTECTED: &[&str] = &[
+    OUTPUT_RUN_ID,
+    OUTPUT_RUN_DIR,
+    OUTPUT_SESSION_ID,
+    OUTPUT_PR_FILE,
+    OUTPUT_PR_BODY_FILE,
+];
 
 /// The stages that ran, latest finished first, shards and plan tasks left out.
 fn ran_stages(view: &NativeRunView) -> Vec<&NativeStageView> {

@@ -1,11 +1,6 @@
 //! Git arguments and status markers used by the per-task write attribution.
 
-pub const STATUS_ARG: &str = "status";
-pub const PORCELAIN_FLAG: &str = "--porcelain";
 pub const NUL_SEPARATED_FLAG: &str = "-z";
-pub const UNTRACKED_ALL_FLAG: &str = "-uall";
-pub const REV_PARSE_ARG: &str = "rev-parse";
-pub const HEAD_REF: &str = "HEAD";
 pub const NUL_SEPARATOR: char = '\u{0}';
 
 /// Files the Unity editor rewrites on its own (package resolution, imports, compilation).

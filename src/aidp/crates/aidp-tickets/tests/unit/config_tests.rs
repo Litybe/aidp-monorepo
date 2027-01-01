@@ -74,7 +74,7 @@ fn config_dir_of(vault: &std::path::Path) -> std::path::PathBuf {
 fn defaults_when_the_config_file_is_absent() {
     let workspace = aidp_testkit::TempWorkspace::new("config-absent");
     let dir = config_dir_of(workspace.path());
-    std::fs::remove_file(dir.join(CONFIG_FILE)).unwrap();
+    std::fs::remove_file(dir.join(CONFIG_YAML_FILE)).unwrap();
 
     assert_eq!(load(workspace.path()), Config::default());
 }
@@ -83,7 +83,7 @@ fn defaults_when_the_config_file_is_absent() {
 fn invalid_yaml_falls_back_to_defaults_without_panicking() {
     let workspace = aidp_testkit::TempWorkspace::new("config-invalid");
     let dir = config_dir_of(workspace.path());
-    std::fs::write(dir.join(CONFIG_FILE), "not: [valid: yaml").unwrap();
+    std::fs::write(dir.join(CONFIG_YAML_FILE), "not: [valid: yaml").unwrap();
 
     assert_eq!(load(workspace.path()), Config::default());
 }
@@ -158,7 +158,7 @@ fn routing_loads_a_well_formed_full_file() {
 #[test]
 fn a_config_file_with_a_bom_or_in_utf16_is_read() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(CONFIG_FILE);
+    let file = dir.path().join(CONFIG_YAML_FILE);
     let text = "dispatcher:\n  paused: true\n  slots: 7\n";
     let mut utf8 = vec![0xEF, 0xBB, 0xBF];
     utf8.extend_from_slice(text.as_bytes());
@@ -179,7 +179,7 @@ fn a_config_file_with_a_bom_or_in_utf16_is_read() {
 fn default_state_labels_follow_the_configured_prefix() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
-        dir.path().join(CONFIG_FILE),
+        dir.path().join(CONFIG_YAML_FILE),
         "github:\n  label_prefix: \"bot:\"\n",
     )
     .unwrap();
@@ -195,13 +195,21 @@ fn default_state_labels_follow_the_configured_prefix() {
 fn an_unparseable_file_is_reported_and_a_missing_one_is_not() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(config_error_dir(dir.path()), None);
-    fs::write(dir.path().join(CONFIG_FILE), "  \n").unwrap();
+    fs::write(dir.path().join(CONFIG_YAML_FILE), "  \n").unwrap();
     assert_eq!(config_error_dir(dir.path()), None);
-    fs::write(dir.path().join(CONFIG_FILE), "dispatcher: [oops\n").unwrap();
-    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
-    fs::write(dir.path().join(CONFIG_FILE), "dispatcher:\n  slots: many\n").unwrap();
-    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
-    fs::write(dir.path().join(CONFIG_FILE), "").unwrap();
+    fs::write(dir.path().join(CONFIG_YAML_FILE), "dispatcher: [oops\n").unwrap();
+    assert!(config_error_dir(dir.path())
+        .unwrap()
+        .contains(CONFIG_YAML_FILE));
+    fs::write(
+        dir.path().join(CONFIG_YAML_FILE),
+        "dispatcher:\n  slots: many\n",
+    )
+    .unwrap();
+    assert!(config_error_dir(dir.path())
+        .unwrap()
+        .contains(CONFIG_YAML_FILE));
+    fs::write(dir.path().join(CONFIG_YAML_FILE), "").unwrap();
     fs::write(dir.path().join(ROUTING_FILE), "repos: {a\n").unwrap();
     assert!(config_error_dir(dir.path()).unwrap().contains(ROUTING_FILE));
 }
@@ -210,7 +218,7 @@ fn an_unparseable_file_is_reported_and_a_missing_one_is_not() {
 #[test]
 fn an_unchanged_file_is_not_read_again_to_check_its_validity() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(CONFIG_FILE);
+    let file = dir.path().join(CONFIG_YAML_FILE);
     let valid = "dispatcher:
   paused: true
 ";
@@ -242,7 +250,9 @@ fn an_unchanged_file_is_not_read_again_to_check_its_validity() {
         ),
     )
     .unwrap();
-    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
+    assert!(config_error_dir(dir.path())
+        .unwrap()
+        .contains(CONFIG_YAML_FILE));
 }
 
 /// A `gateway:` section overrides every field.
@@ -282,7 +292,7 @@ fn gateway_zero_is_clamped_to_one() {
 fn apply_installs_settings_and_a_rewrite_updates_them() {
     let vault = tempfile::tempdir().unwrap();
     let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
-    let file = isolated.state_dir().join(CONFIG_FILE);
+    let file = isolated.state_dir().join(CONFIG_YAML_FILE);
     fs::write(
         &file,
         "memory:\n  hook_k: 4\ngateway:\n  action_timeout_seconds: 42\n",
@@ -310,7 +320,7 @@ fn apply_installs_settings_and_a_rewrite_updates_them() {
 fn an_invalid_config_keeps_the_installed_settings() {
     let vault = tempfile::tempdir().unwrap();
     let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
-    let file = isolated.state_dir().join(CONFIG_FILE);
+    let file = isolated.state_dir().join(CONFIG_YAML_FILE);
     fs::write(&file, "gateway:\n  max_live_sessions: 7\n").unwrap();
     assert!(apply_system_settings(vault.path()));
     assert_eq!(
@@ -354,7 +364,7 @@ fn load_does_not_install() {
     let first = tempfile::tempdir().unwrap();
     let isolated = aidp_state::IsolatedState::bind(first.path()).unwrap();
     fs::write(
-        isolated.state_dir().join(CONFIG_FILE),
+        isolated.state_dir().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 7\n",
     )
     .unwrap();
@@ -364,7 +374,7 @@ fn load_does_not_install() {
     let second = tempfile::tempdir().unwrap();
     let other = aidp_state::IsolatedState::bind(second.path()).unwrap();
     fs::write(
-        other.state_dir().join(CONFIG_FILE),
+        other.state_dir().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 3\n",
     )
     .unwrap();
@@ -412,7 +422,7 @@ fn an_invalid_routing_file_does_not_block_the_config() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join(ROUTING_FILE), "rules: [unclosed").unwrap();
     fs::write(
-        dir.path().join(CONFIG_FILE),
+        dir.path().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 5\n",
     )
     .unwrap();
@@ -427,7 +437,7 @@ fn an_invalid_routing_file_does_not_block_the_config() {
 #[test]
 fn an_unparsable_config_installs_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(CONFIG_FILE), "gateway: [unclosed").unwrap();
+    fs::write(dir.path().join(CONFIG_YAML_FILE), "gateway: [unclosed").unwrap();
     assert!(!apply_dir(dir.path()));
     assert_eq!(
         aidp_core::settings::current(),
@@ -439,7 +449,7 @@ fn an_unparsable_config_installs_nothing() {
 #[test]
 fn programs_are_applied_on_every_call() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(CONFIG_FILE);
+    let file = dir.path().join(CONFIG_YAML_FILE);
     fs::write(&file, "programs:\n  git: /opt/x/git\n").unwrap();
     assert!(apply_dir(dir.path()));
     assert_eq!(aidp_core::settings::current().programs.git(), "/opt/x/git");
@@ -459,7 +469,7 @@ fn programs_are_applied_on_every_call() {
 #[test]
 fn a_vanished_or_emptied_config_keeps_the_applied_settings() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(CONFIG_FILE);
+    let file = dir.path().join(CONFIG_YAML_FILE);
     fs::write(&file, "gateway:\n  max_live_sessions: 7\n").unwrap();
     assert!(apply_dir(dir.path()));
     fs::remove_file(&file).unwrap();
@@ -492,7 +502,7 @@ fn an_unknown_key_is_reported_and_the_rest_applied() {
     );
     let vault = tempfile::tempdir().unwrap();
     let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
-    fs::write(isolated.state_dir().join(CONFIG_FILE), text).unwrap();
+    fs::write(isolated.state_dir().join(CONFIG_YAML_FILE), text).unwrap();
     assert!(apply_system_settings(vault.path()));
     assert_eq!(aidp_core::settings::current().gateway.max_open_streams(), 9);
     assert_eq!(
@@ -505,7 +515,7 @@ fn an_unknown_key_is_reported_and_the_rest_applied() {
 #[test]
 fn an_equal_length_edit_with_the_same_mtime_is_applied() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(CONFIG_FILE);
+    let file = dir.path().join(CONFIG_YAML_FILE);
     fs::write(&file, "memory:\n  hook_k: 4\n").unwrap();
     let modified = fs::metadata(&file).unwrap().modified().unwrap();
     assert!(apply_dir(dir.path()));
@@ -524,12 +534,11 @@ fn an_equal_length_edit_with_the_same_mtime_is_applied() {
 /// A default-directory answer is not remembered: once a database is bound elsewhere its directory wins; the old cache stayed on the default.
 #[test]
 fn a_default_fallback_is_not_cached_once_a_database_is_bound() {
-    use aidp_state::models::constants::paths::{
-        ALLOW_DEFAULT_STATE_ENV, GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV,
-    };
+    use aidp_state::models::constants::paths::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV};
+    use aidp_util::env::ALLOW_DEFAULT_STATE_ENV;
     let default_dir = tempfile::tempdir().unwrap();
     fs::write(
-        default_dir.path().join(CONFIG_FILE),
+        default_dir.path().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 11\n",
     )
     .unwrap();
@@ -544,7 +553,7 @@ fn a_default_fallback_is_not_cached_once_a_database_is_bound() {
     );
     let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
     fs::write(
-        isolated.state_dir().join(CONFIG_FILE),
+        isolated.state_dir().join(CONFIG_YAML_FILE),
         "gateway:\n  max_live_sessions: 12\n",
     )
     .unwrap();

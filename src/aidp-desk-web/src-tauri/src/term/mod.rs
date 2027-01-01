@@ -1,9 +1,18 @@
 //! Desk terminals: one alacritty grid per instance, fed by a local PTY (ConPTY) or a daemon-hosted
 //! PTY (SSE). The webview only draws the frames pushed through a `Channel` (<= 60/s, only when dirty).
 mod grid;
+mod input_body;
 mod keys;
 mod remote;
+mod resize_body;
+mod select_kind;
+mod select_phase;
+mod wire_event;
 
+use self::input_body::InputBody;
+use self::resize_body::ResizeBody;
+use self::select_kind::SelectKind;
+use self::select_phase::SelectPhase;
 use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
@@ -320,14 +329,16 @@ impl Inst {
                         let _ = api.call(
                             "POST",
                             &format!("/terminals/{id}/input"),
-                            Some(&serde_json::json!({ "b64": b64 })),
+                            serde_json::to_value(InputBody { b64 }).ok().as_ref(),
                         );
                     }
                     if let Some((cols, rows)) = size {
                         let _ = api.call(
                             "POST",
                             &format!("/terminals/{id}/resize"),
-                            Some(&serde_json::json!({ "cols": cols, "rows": rows })),
+                            serde_json::to_value(ResizeBody { cols, rows })
+                                .ok()
+                                .as_ref(),
                         );
                     }
                 }
@@ -531,10 +542,10 @@ impl Inst {
         }
     }
 
-    fn select(&self, phase: &str, row: usize, col: usize, right: bool, kind: &str) {
+    fn select(&self, phase: SelectPhase, row: usize, col: usize, right: bool, kind: SelectKind) {
         let (cols, rows) = self.meta.lock().unwrap().size;
         let mut t = self.term.lock();
-        if phase == "clear" {
+        if phase == SelectPhase::Clear {
             t.selection = None;
         } else {
             let off = t.grid().display_offset();
@@ -546,11 +557,11 @@ impl Inst {
                 ),
             );
             let side = if right { Side::Right } else { Side::Left };
-            if phase == "start" {
+            if phase == SelectPhase::Start {
                 let k = match kind {
-                    "lines" => SelectionType::Lines,
-                    "semantic" => SelectionType::Semantic,
-                    _ => SelectionType::Simple,
+                    SelectKind::Lines => SelectionType::Lines,
+                    SelectKind::Semantic => SelectionType::Semantic,
+                    SelectKind::Simple => SelectionType::Simple,
                 };
                 t.selection = Some(Selection::new(k, pt, side));
             } else if let Some(s) = t.selection.as_mut() {
@@ -742,15 +753,15 @@ pub async fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result
 pub async fn term_select(
     terms: State<'_, Terms>,
     id: u32,
-    phase: String,
+    phase: SelectPhase,
     row: usize,
     col: usize,
     right: bool,
-    kind: Option<String>,
+    kind: Option<SelectKind>,
 ) -> Result<(), String> {
     terms
         .get(id)?
-        .select(&phase, row, col, right, kind.as_deref().unwrap_or("simple"));
+        .select(phase, row, col, right, kind.unwrap_or(SelectKind::Simple));
     Ok(())
 }
 
@@ -774,6 +785,10 @@ pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/term_wire_tests.rs"]
+mod wire_tests;
 
 #[cfg(test)]
 mod tests {

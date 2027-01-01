@@ -115,16 +115,16 @@ impl SessionManager {
                 &merged_oid,
             )
             .map(|_| ()),
-            _ => Ok(()),
+            WorkspaceKind::Project | WorkspaceKind::Ticket | WorkspaceKind::PrWorktree => Ok(()),
         };
         if let Err(error) = result {
             let message = error.to_string();
             warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot release session workspace");
             self.bus.emit(
-                EVENT_WORKTREE_REMOVE_FAILED,
+                WORKTREE_REMOVE_FAILED_EVENT,
                 json!({
-                    FIELD_KEY: record.id,
-                    FIELD_PATH: workspace.path,
+                    "key": record.id,
+                    "path": workspace.path,
                     "error": message,
                     "attempts": 1,
                 }),
@@ -213,7 +213,7 @@ impl SessionManager {
             .map(str::trim)
             .filter(|key| !key.is_empty());
         let ci_feature = (origin.is(OriginKind::Ci))
-            .then(|| req.inputs.as_ref()?.get(FEATURE_INPUT).cloned())
+            .then(|| req.inputs.as_ref()?.get(INPUT_FEATURE).cloned())
             .flatten();
         let Some(vault) = self.configured_vault()? else {
             let warnings = requested
@@ -251,11 +251,11 @@ impl SessionManager {
             self.bus.emit(
                 EVENT_WORKTREE_CREATED,
                 json!({
-                    FIELD_KEY: key,
-                    FIELD_PROJECT: project.id,
-                    FIELD_PATH: ensured.workspace.path,
-                    FIELD_BRANCH: ensured.workspace.branch,
-                    FIELD_REUSED: ensured.reused,
+                    "key": key,
+                    "project": project.id,
+                    "path": ensured.workspace.path,
+                    "branch": ensured.workspace.branch,
+                    "reused": ensured.reused,
                 }),
             );
             return Ok(ResolvedWorkspace {

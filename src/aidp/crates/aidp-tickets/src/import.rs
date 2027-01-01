@@ -13,6 +13,7 @@ use crate::note;
 use crate::ticket_rows;
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_util::hash::sha256_hex;
+use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -20,7 +21,8 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// What an import found, stored under [`META_IMPORT_REPORT`].
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ImportReport {
     pub found: bool,
     pub tickets: usize,
@@ -29,6 +31,9 @@ pub struct ImportReport {
     pub events: usize,
     pub bad_events: usize,
     pub recovered_events: usize,
+    /// Events a later re-read of the journal added; absent until one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repaired_events: Option<usize>,
     pub bad_fragments: Vec<BadFragment>,
     pub files: Vec<String>,
     pub failures: Vec<ImportFailure>,
@@ -56,7 +61,7 @@ struct LegacyCounter {
 }
 
 /// A legacy file that could not be imported.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ImportFailure {
     pub path: String,
     pub error: String,
@@ -141,14 +146,14 @@ pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> any
         Err(error) => return Err(error),
     };
     if let Some(text) = meta_get(transaction, META_IMPORT_REPORT)? {
-        if let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text) {
-            let events = report["events"].as_u64().unwrap_or(0) + outcome.inserted as u64;
-            report["events"] = events.into();
-            report["repaired_events"] = outcome.inserted.into();
-            report["recovered_events"] = outcome.recovered.into();
-            report["bad_events"] = outcome.fragments.len().into();
-            report["bad_fragments"] = serde_json::to_value(&outcome.fragments)?;
-            meta_set(transaction, META_IMPORT_REPORT, &report.to_string())?;
+        if let Ok(mut report) = serde_json::from_str::<ImportReport>(&text) {
+            report.events += outcome.inserted;
+            report.repaired_events = Some(outcome.inserted);
+            report.recovered_events = outcome.recovered;
+            report.bad_events = outcome.fragments.len();
+            report.bad_fragments = outcome.fragments.clone();
+            let stored = serde_json::to_value(&report)?.to_string();
+            meta_set(transaction, META_IMPORT_REPORT, &stored)?;
         }
     }
     tracing::info!(
@@ -525,7 +530,7 @@ fn legacy_text(path: &Path, report: &mut ImportReport) -> Option<String> {
 }
 
 fn copy_configs(todo: &Path, config_dir: &Path, report: &mut ImportReport) {
-    for name in [CONFIG_FILE, ROUTING_FILE] {
+    for name in [CONFIG_YAML_FILE, ROUTING_FILE] {
         let from = todo.join(name);
         let to = config_dir.join(name);
         if !from.is_file() || to.exists() {

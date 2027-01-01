@@ -1,5 +1,6 @@
 //! The stream-json messages `claude` writes, turned into provider-neutral [`AgentEvent`]s.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::{
     output_text, AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, TokenUsage,
 };
@@ -12,9 +13,9 @@ use crate::claude_provider::QuestionCell;
 pub use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::constants::claude_stream::{
-    DEFAULT_NOTICE_SUBTYPE, INIT_SUBTYPE, MAX_AGENT_TASKS, STATUS_DELETED,
-    SUBTYPE_COMPACT_BOUNDARY, TASK_ID_MARKER, TOOL_TASK_CREATE, TOOL_TASK_UPDATE, TOOL_TODO_WRITE,
-    UNKNOWN_RATE_LIMIT_STATUS, WORKFLOW_TOOL,
+    DEFAULT_NOTICE_SUBTYPE, MAX_AGENT_TASKS, STATUS_DELETED, SUBTYPE_COMPACT_BOUNDARY,
+    TASK_ID_MARKER, TOOL_TASK_CREATE, TOOL_TASK_UPDATE, TOOL_TODO_WRITE, UNKNOWN_RATE_LIMIT_STATUS,
+    WORKFLOW_TOOL,
 };
 use crate::models::enums::{ContentBlockType, ControlSubtype, StreamMessageType};
 use crate::models::stream_block::StreamBlock;
@@ -158,7 +159,7 @@ fn system_events(line: StreamLine) -> Vec<AgentEvent> {
     let permission_mode = line
         .permission_mode
         .map(crate::claude_provider::neutral_mode_name);
-    if subtype == Some(INIT_SUBTYPE) {
+    if subtype == Some(TurnSubtype::Init.as_str()) {
         let offered = [
             &line.slash_commands,
             &line.skills,

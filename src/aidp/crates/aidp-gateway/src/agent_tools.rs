@@ -9,14 +9,24 @@ use crate::models::agent_skill::AgentSkill;
 use crate::models::agent_tools::AgentTools;
 use crate::models::constants::agent_tools::*;
 use crate::models::constants::hermes_home::HERMES_DIR;
-use crate::models::constants::mcp_servers::{KEY_ARGS, KEY_COMMAND, KEY_DISABLED, KEY_ENV};
+use crate::models::constants::mcp_servers::KEY_DISABLED;
+use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::agent_kind::AgentKind;
 use crate::models::enums::agent_mcp_state::AgentMcpState;
 use crate::skill_discovery::{self, field};
 use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config, read_json};
+use aidp_agents::config::CLAUDE_HOME_JSON;
+use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
+use aidp_agents::models::constants::mcp::ARGS_KEY;
+use aidp_agents::models::constants::mcp::COMMAND_KEY;
+use aidp_agents::models::constants::mcp::ENV_KEY;
+use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::{McpServerConfig, McpTransport};
 use aidp_util::env;
+use aidp_util::names::CONFIG_YAML_FILE;
+use aidp_util::names::GEMINI_DIR;
+use aidp_util::names::SKILLS_DIR;
 use aidp_util::paths::path_key;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,7 +105,7 @@ impl ClaudeSettings {
             .and_then(|d| d.get(KEY_ENABLE_ALL_MCPJSON))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if let Some(variables) = object(document, KEY_ENV) {
+        if let Some(variables) = object(document, ENV_KEY) {
             self.variables.extend(variables.keys().cloned());
         }
     }
@@ -185,10 +195,10 @@ fn transport_and_target(entry: &Value) -> (McpTransport, String) {
         return (transport, shown_url(url.unwrap_or_default()));
     }
     let words = entry
-        .get(KEY_COMMAND)
+        .get(COMMAND_KEY)
         .and_then(Value::as_str)
         .into_iter()
-        .chain(strings(Some(entry), KEY_ARGS));
+        .chain(strings(Some(entry), ARGS_KEY));
     (transport, shown_command(words))
 }
 
@@ -302,7 +312,7 @@ fn add_servers(
 fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
     let user = sources
         .home
-        .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
+        .and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
     let settings = ClaudeSettings::read(sources, user.as_ref());
     let agent = AgentKind::Claude;
     let local = claude_project(user.as_ref(), sources.cwd);
@@ -310,15 +320,12 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
         merged,
         sources,
         agent,
-        object(local, KEY_MCP_SERVERS),
+        object(local, SERVERS_KEY),
         &settings.variables,
     );
     for directory in project_directories(sources) {
-        let project = read_json(&directory.join(MCP_JSON_FILE));
-        for (name, entry) in object(project.as_ref(), KEY_MCP_SERVERS)
-            .into_iter()
-            .flatten()
-        {
+        let project = read_json(&directory.join(MCP_FILE));
+        for (name, entry) in object(project.as_ref(), SERVERS_KEY).into_iter().flatten() {
             let reason = settings
                 .rejection(name)
                 .or_else(|| missing_variables(sources, entry, &settings.variables));
@@ -329,7 +336,7 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
         merged,
         sources,
         agent,
-        object(user.as_ref(), KEY_MCP_SERVERS),
+        object(user.as_ref(), SERVERS_KEY),
         &settings.variables,
     );
 }
@@ -339,22 +346,19 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
 pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(String, Value)> {
     let user = sources
         .home
-        .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
+        .and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
     let refusals = ClaudeSettings::read(sources, user.as_ref()).disabled;
     let approvals = ClaudeSettings::read_user(sources, user.as_ref());
     let mut approved: Vec<(String, Value)> = Vec::new();
-    for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), KEY_MCP_SERVERS)
+    for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), SERVERS_KEY)
         .into_iter()
         .flatten()
     {
         approved.push((name.clone(), entry.clone()));
     }
     for directory in project_directories(sources) {
-        let project = read_json(&directory.join(MCP_JSON_FILE));
-        for (name, entry) in object(project.as_ref(), KEY_MCP_SERVERS)
-            .into_iter()
-            .flatten()
-        {
+        let project = read_json(&directory.join(MCP_FILE));
+        for (name, entry) in object(project.as_ref(), SERVERS_KEY).into_iter().flatten() {
             if !refusals.contains(name) && approvals.rejection(name).is_none() {
                 approved.push((name.clone(), entry.clone()));
             }
@@ -374,7 +378,7 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
     claude_servers(&mut merged, sources);
     let hermes = sources.local_app_data.map(|local| local.join(HERMES_DIR));
     if let Some(hermes) = &hermes {
-        let config = read_yaml(&hermes.join(HERMES_CONFIG_FILE));
+        let config = read_yaml(&hermes.join(CONFIG_YAML_FILE));
         add_servers(
             &mut merged,
             sources,
@@ -387,13 +391,13 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
         let path = home
             .join(GEMINI_DIR)
             .join(GEMINI_CONFIG_DIR)
-            .join(ANTIGRAVITY_MCP_FILE);
+            .join(ANTIGRAVITY_CONFIG_FILE);
         let config = read_json(&path);
         add_servers(
             &mut merged,
             sources,
             AgentKind::Agy,
-            object(config.as_ref(), KEY_MCP_SERVERS),
+            object(config.as_ref(), SERVERS_KEY),
             &BTreeSet::new(),
         );
     }
@@ -418,7 +422,7 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
         .map(|mut server| {
             server.tools = cache
                 .as_ref()
-                .and_then(|c| c.get(&server.name)?.get(KEY_TOOLS)?.as_array())
+                .and_then(|c| c.get(&server.name)?.get("tools")?.as_array())
                 .map(|tools| {
                     tools
                         .iter()
@@ -451,7 +455,7 @@ fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
     if let Some(local) = sources.local_app_data {
         let hermes = local.join(HERMES_DIR);
         roots.push((AgentKind::Hermes, hermes.join(SKILLS_DIR)));
-        let config = read_yaml(&hermes.join(HERMES_CONFIG_FILE));
+        let config = read_yaml(&hermes.join(CONFIG_YAML_FILE));
         let section = config.as_ref().and_then(|c| c.get(KEY_SKILLS));
         hidden_from_hermes.extend(strings(section, KEY_DISABLED).map(str::to_string));
         roots.extend(

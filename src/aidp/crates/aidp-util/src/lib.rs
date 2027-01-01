@@ -9,6 +9,7 @@ pub mod file_names;
 pub mod first_free;
 pub mod fs;
 pub mod hash;
+pub mod http;
 pub mod identifier;
 pub mod jaccard;
 pub mod join_parts;

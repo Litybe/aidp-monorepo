@@ -38,8 +38,6 @@ type StoredVector = (String, Vec<f32>);
 
 const HEAD_CHARS: usize = 1200;
 const QUERY_BODY_CHARS: usize = 200;
-const SEPARATOR: &str = ": ";
-const WORD_SEPARATOR: &str = " ";
 
 /// Reconciles knowledge proposals with the notes already in the vault.
 pub struct KnowledgeIngestor<'a> {
@@ -238,14 +236,10 @@ impl<'a> KnowledgeIngestor<'a> {
         let evidence = proposal
             .evidence
             .as_deref()
-            .map(|text| {
-                text.split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(WORD_SEPARATOR)
-            })
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|text| !text.is_empty());
         match evidence {
-            Some(text) => format!("{} {source}{SEPARATOR}{text}", self.vault.today),
+            Some(text) => format!("{} {source}: {text}", self.vault.today),
             None => format!("{} {source}", self.vault.today),
         }
     }
@@ -401,17 +395,12 @@ impl<'a> KnowledgeIngestor<'a> {
 
     fn overlap_verdict(&self, proposal: &KnowledgeProposal) -> Result<DuplicateVerdict> {
         let lead: String = proposal.body.chars().take(QUERY_BODY_CHARS).collect();
-        let mut query = SearchQuery::new(
-            self.project.clone(),
-            format!("{}{WORD_SEPARATOR}{lead}", proposal.title),
-        );
+        let mut query =
+            SearchQuery::new(self.project.clone(), format!("{} {lead}", proposal.title));
         query.sources = vec![Source::Knowledge];
         query.k = FALLBACK_CANDIDATES;
         let hits = Bm25Retriever::new(self.store, None).search(&query)?;
-        let proposed = word_set(&format!(
-            "{}{WORD_SEPARATOR}{}",
-            proposal.title, proposal.body
-        ));
+        let proposed = word_set(&format!("{} {}", proposal.title, proposal.body));
         let mut seen: HashSet<String> = HashSet::new();
         let mut best: Option<(String, f64)> = None;
         for hit in hits {
@@ -422,11 +411,7 @@ impl<'a> KnowledgeIngestor<'a> {
                 continue;
             };
             let existing = parse_knowledge(&content, &hit.path);
-            let words = word_set(&format!(
-                "{}{WORD_SEPARATOR}{}",
-                existing.title,
-                body_of(&content)
-            ));
+            let words = word_set(&format!("{} {}", existing.title, body_of(&content)));
             let score = jaccard(&proposed, &words);
             if best.as_ref().is_none_or(|(_, top)| score > *top) {
                 best = Some((hit.path, score));

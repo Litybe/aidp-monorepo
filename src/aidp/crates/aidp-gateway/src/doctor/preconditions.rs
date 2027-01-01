@@ -8,10 +8,8 @@ use crate::models::constants::doctor::{
 };
 use crate::models::constants::flow_actions::{ACTION_GH_MERGE, ACTION_UNITY_REFRESH};
 use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepReason, StepState, StepStatus};
+use aidp_util::time::{MILLIS_PER_HOUR, SECONDS_PER_MINUTE};
 use serde_json::Value;
-
-const MILLIS_PER_SECOND: i64 = 1000;
-const SECONDS_PER_MINUTE: i64 = 60;
 
 /// The definition and the state of `step`, when it is the current step of the flow.
 fn current<'a>(state: &'a FlowState, step: &str) -> Result<(Step, &'a StepState), String> {
@@ -223,7 +221,7 @@ pub fn lock_release(
     if holder_over {
         return Ok(());
     }
-    let limit = i64::from(stuck_minutes) * SECONDS_PER_MINUTE;
+    let limit = i64::from(stuck_minutes) * SECONDS_PER_MINUTE.cast_signed();
     match silence_seconds {
         Some(silence) if silence > limit => Ok(()),
         _ => Err(format!(
@@ -271,7 +269,7 @@ pub fn worktree_prunable(
     status.is_terminal()
         && !active
         && ended_ms.is_some()
-        && age_ms > i64::from(hours) * SECONDS_PER_MINUTE * SECONDS_PER_MINUTE * MILLIS_PER_SECOND
+        && age_ms > i64::from(hours) * MILLIS_PER_HOUR
 }
 
 #[cfg(test)]

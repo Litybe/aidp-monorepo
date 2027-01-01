@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::enums::StepReason;
 
 const BASIC: &str = include_str!("../fixtures/basic.yaml");
 const LOOP_MAX: &str = include_str!("../fixtures/loop_max.yaml");
@@ -133,4 +134,20 @@ fn an_effect_id_splits_back_into_the_parts_it_was_built_from() {
         crate::machine::inbox_id("LOC-1", "approve", 0),
         "LOC-1:approve:0"
     );
+}
+
+#[test]
+fn a_step_state_reads_its_stored_reason() {
+    let mut step = StepState {
+        reason: Some("ticket-budget".to_string()),
+        ..StepState::default()
+    };
+
+    assert!(step.has_reason(StepReason::TicketBudget));
+    assert!(!step.has_reason(StepReason::Budget));
+    assert!(!step.waits_for_resource());
+
+    step.reason = Some("resource:unity-editor".to_string());
+    assert!(step.waits_for_resource());
+    assert!(!StepState::default().waits_for_resource());
 }

@@ -9,9 +9,9 @@ fn definitions_merge_hermes_first_and_expand_variables() {
     let workspace = tempfile::tempdir().expect("temp dir");
     let hermes = workspace.path().join(HERMES_DIR);
     std::fs::create_dir_all(&hermes).expect("hermes dir");
-    std::fs::write(hermes.join(HERMES_CONFIG_FILE), HERMES_CONFIG).expect("config");
+    std::fs::write(hermes.join(CONFIG_YAML_FILE), HERMES_CONFIG).expect("config");
     std::fs::write(hermes.join(HERMES_ENV_FILE), HERMES_ENV).expect("env");
-    std::fs::write(workspace.path().join(CLAUDE_JSON_FILE), CLAUDE_CONFIG).expect("claude");
+    std::fs::write(workspace.path().join(CLAUDE_HOME_JSON), CLAUDE_CONFIG).expect("claude");
 
     let found = load(
         Some(workspace.path()),

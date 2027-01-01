@@ -9,6 +9,7 @@ use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
 use aidp_core::{ExitStatus, Format, TypedExit};
+use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 use aidp_flows::models::constants::policy::{TITLE_NO_POLICY, TITLE_POLICY_REFUSED};
 use aidp_flows::models::enums::PolicyCheck;
 use aidp_flows::models::PolicyDecision;
@@ -17,6 +18,7 @@ use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
 use aidp_gateway::models::pr_fix_request::PrFixRequest;
 use aidp_integrations::gh_runner::OsGhRunner;
+use aidp_integrations::models::constants::review_post::NO_HEAD_SHA;
 use aidp_integrations::models::constants::workflow_run::FALLBACK_DIR;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
@@ -33,17 +35,15 @@ use aidp_integrations::{
     review_post, squad, workflow_run, IntegrationError,
 };
 use aidp_unity::models::{PrTestRun, PrTestsInput};
+use aidp_util::time::SECONDS_PER_MINUTE;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-const SECONDS_PER_MINUTE: u64 = 60;
 const NUMBER_KEY: &str = "number";
 const REPO_KEY: &str = "repo";
-const HEAD_SHA_KEY: &str = "head_sha";
-const NO_HEAD_SHA: &str = "head commit of the pull request";
 const NO_FALLBACK_REPOS: &[String] = &[];
 const CLASSIFIER_SEPARATOR: char = '=';
 const BAD_CLASSIFIER: &str = "--classifier takes NAME=VALUE, got";
@@ -216,7 +216,7 @@ fn head_sha_of(given: Option<String>, repo: &str, number: u64) -> anyhow::Result
     gh::pr_resolve(Some(&number_text), Some(repo))
         .and_then(|resolved| {
             resolved
-                .get(HEAD_SHA_KEY)
+                .get(OUTPUT_HEAD_SHA)
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })

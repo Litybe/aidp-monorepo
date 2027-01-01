@@ -11,14 +11,14 @@ use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
     SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
 };
-use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
+use crate::models::constants::state_keys::{LEGACY_ARCHIVE_DIR, META_COUNTER};
 use crate::models::enums::StateLabel;
 use crate::models::local_ticket::LocalTicket;
 use crate::state_access;
 use crate::{note, safe_name, ticket_rows};
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::StateDb;
-use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
+use aidp_util::names::{CONFIG_YAML_FILE, KNOWLEDGE_DIR, PIPELINES_DIR, ROUTING_FILE, STATE_DIR};
 use aidp_util::sync::lock;
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
@@ -30,14 +30,8 @@ use std::time::SystemTime;
 /// Keys looked up per statement by [`TicketStore::statuses_of`].
 const STATUS_CHUNK: usize = 400;
 
-/// Per-service name reserved for the legacy archive folder; never a service.
-const ARCHIVE_DIR: &str = "archive";
-
-/// Sink for a mirror whose service could not be deduced. Not a real service.
-const UNROUTED_DIR: &str = "unrouted";
-
 /// Service names that can never be a real service, whatever `--allow-unknown-service` says.
-const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_DIR, ARCHIVE_DIR, STATE_DIR];
+const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_SERVICE, LEGACY_ARCHIVE_DIR, STATE_DIR];
 
 /// The gateway over the ticket tables of the state database. Holds no ticket in memory across
 /// calls; the two YAML config files are cached by their modification stamp.
@@ -555,7 +549,7 @@ pub(crate) fn cached_config(dir: &Path) -> Config {
 
 fn load_configs(dir: &Path) -> (Config, Routing) {
     let stamps = (
-        stamp_of(&dir.join(CONFIG_FILE)),
+        stamp_of(&dir.join(CONFIG_YAML_FILE)),
         stamp_of(&dir.join(ROUTING_FILE)),
     );
     let mut cache = lock(CONFIG_CACHE.get_or_init(Mutex::default));

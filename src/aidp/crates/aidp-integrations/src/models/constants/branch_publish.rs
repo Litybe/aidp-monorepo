@@ -1,37 +1,19 @@
 //! Git arguments, GraphQL documents, reply pointers, limits and messages of the branch publish.
 
-pub const HEAD: &str = "HEAD";
-pub const ORIGIN: &str = "origin";
-pub const REMOTE_REF_PREFIX: &str = "refs/remotes/origin/";
-pub const BRANCH_REF_PREFIX: &str = "refs/heads/";
 pub const REMOTE_BRANCH_SEPARATOR: &str = "/";
-pub const SYMBOLIC_REF: &str = "symbolic-ref";
-pub const QUIET_FLAG: &str = "--quiet";
-pub const SHORT_FLAG: &str = "--short";
 pub const CONFIG: &str = "config";
 pub const GET_FLAG: &str = "--get";
 pub const ORIGIN_URL_KEY: &str = "remote.origin.url";
-pub const FETCH: &str = "fetch";
-pub const PRUNE_FLAG: &str = "--prune";
-pub const VERIFY_FLAG: &str = "--verify";
-pub const MERGE_BASE: &str = "merge-base";
-pub const IS_ANCESTOR_FLAG: &str = "--is-ancestor";
-pub const CONFIG_FLAG: &str = "-c";
 pub const LITERAL_PATHS: &str = "core.quotepath=false";
-pub const DIFF: &str = "diff";
 pub const NO_RENAMES_FLAG: &str = "--no-renames";
-pub const NAME_STATUS_FLAG: &str = "--name-status";
 pub const NUL_FLAG: &str = "-z";
-pub const CAT_FILE: &str = "cat-file";
 pub const SIZE_FLAG: &str = "-s";
 pub const BLOB: &str = "blob";
 pub const OBJECT_SEPARATOR: &str = ":";
-pub const LOG: &str = "log";
 pub const LAST_COMMIT_FLAG: &str = "-1";
 pub const MESSAGE_FORMAT: &str = "--pretty=%B";
 pub const RESET: &str = "reset";
 pub const SOFT_FLAG: &str = "--soft";
-pub const GRAPHQL_ENDPOINT: &str = "graphql";
 pub const NUL: u8 = 0;
 pub const DELETED_STATUS: char = 'D';
 pub const HEADLINE_SEPARATOR: char = '\n';

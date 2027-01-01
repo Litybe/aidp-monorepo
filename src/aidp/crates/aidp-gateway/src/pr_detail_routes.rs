@@ -25,6 +25,10 @@ use crate::models::viewed_file_state::ViewedFileState;
 use crate::prs::{handle_status, PrRouteError};
 use aidp_api_types::{DiffFile, StructuredDiff};
 use aidp_core::models::enums::diff_side::DiffSide;
+use aidp_gateway_base::models::constants::http_api::PATH_REQUIRED_MESSAGE;
+use aidp_integrations::models::constants::review_post::{
+    FILES_PER_PAGE, FIRST_PAGE, MAX_FILE_PAGES,
+};
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::pr_file::PrFile;
@@ -37,9 +41,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-const FIRST_PAGE: u32 = 1;
-const FILES_PER_PAGE: u32 = 100;
-const MAX_FILE_PAGES: u32 = 30;
 const MAX_FILE_DIFF_FALLBACKS: usize = 10;
 const NO_HEAD_MESSAGE: &str = "pull request status carries no head sha";
 const NOT_YOUR_COMMENT_MESSAGE: &str = "only the author of a comment can change it";
@@ -50,7 +51,6 @@ const EMPTY_BODY_MESSAGE: &str = "the comment body is empty";
 const EMPTY_REVIEW_MESSAGE: &str = "a comment review needs a summary or at least one draft";
 const NO_BLOB_MESSAGE: &str = "the file has no blob sha to mark";
 const BAD_COMMENT_ID_MESSAGE: &str = "comment id must be numeric";
-const PATH_REQUIRED_MESSAGE: &str = "path is required";
 
 fn to_value(payload: impl Serialize) -> Result<Value, PrRouteError> {
     serde_json::to_value(payload).map_err(PrRouteError::from)

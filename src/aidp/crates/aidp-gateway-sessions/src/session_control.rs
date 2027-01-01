@@ -30,7 +30,7 @@ impl SessionManager {
         live: &Live,
         send: impl FnOnce(&dyn AgentControl) -> Result<T, AgentError>,
     ) -> anyhow::Result<T> {
-        let handle = Self::agent(live).ok_or_else(|| anyhow!(INPUT_CLOSED))?;
+        let handle = Self::agent(live).ok_or_else(|| anyhow!(INPUT_CLOSED_MESSAGE))?;
         Ok(send(handle.as_ref())?)
     }
 
@@ -39,7 +39,7 @@ impl SessionManager {
         let live = self.live_of(id)?;
         let rec = self
             .snapshot(id)
-            .ok_or_else(|| anyhow!("session not found"))?;
+            .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
         if let Some(expected) = body.get(crate::models::constants::question_reply::TOOL_USE_ID) {
             let pending_id = rec
                 .pending_question
@@ -89,7 +89,8 @@ impl SessionManager {
             }
             self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": body["answers"] }));
             if let Some(record) = self.snapshot(id) {
-                self.bus.emit(EVENT_ANSWERED, Self::summary(&record));
+                self.bus
+                    .emit(SESSION_ANSWERED_EVENT, Self::summary(&record));
             }
             self.show_hosted_permission(id, &live);
             return Ok(());
@@ -116,7 +117,7 @@ impl SessionManager {
                 json!({ "kind": SessionEventKind::UserReply, "toolUseId": pq.tool_use_id, "answers": answers }),
             );
             if let Some(rec) = self.snapshot(id) {
-                self.bus.emit(EVENT_ANSWERED, Self::summary(&rec));
+                self.bus.emit(SESSION_ANSWERED_EVENT, Self::summary(&rec));
             }
             self.show_hosted_permission(id, &live);
             return Ok(());
@@ -234,12 +235,12 @@ impl SessionManager {
                 record.effort = effort.clone();
             }
         })
-        .ok_or_else(|| anyhow!("session not found"))?;
+        .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
         if let Ok(live) = self.live_of(id) {
             self.push_event(
                 id,
                 &live,
-                json!({ "kind": "model", "model": model, "effort": effort }),
+                json!({ "kind": SessionEventKind::Model, "model": model, "effort": effort }),
             );
         }
         self.emit_updated(id);
@@ -254,7 +255,7 @@ impl SessionManager {
         data_base64: &str,
     ) -> anyhow::Result<PathBuf> {
         self.snapshot(id)
-            .ok_or_else(|| anyhow!("session not found"))?;
+            .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
         self.write_upload(id, filename, data_base64)
     }
 

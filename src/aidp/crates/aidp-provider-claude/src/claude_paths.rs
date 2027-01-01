@@ -1,14 +1,13 @@
 //! Where Claude Code keeps its transcripts and how it names a project's folder.
 
+use aidp_util::env::CLAUDE_PROJECTS_DIR_ENV;
 use std::path::{Path, PathBuf};
 
-use crate::models::constants::claude_workspace::{
-    HOME_TRANSCRIPTS_DIR, PROJECTS_DIR, TRANSCRIPTS_ENV,
-};
+use crate::models::constants::claude_workspace::{HOME_TRANSCRIPTS_DIR, PROJECTS_DIR};
 
 /// `AIDP_CLAUDE_PROJECTS_DIR` when set and not empty, else `~/.claude/projects`.
 pub fn projects_dir() -> Option<PathBuf> {
-    std::env::var_os(TRANSCRIPTS_ENV)
+    std::env::var_os(CLAUDE_PROJECTS_DIR_ENV)
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| aidp_util::paths::home_dir().map(|home| home.join(HOME_TRANSCRIPTS_DIR)))

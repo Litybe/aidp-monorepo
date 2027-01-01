@@ -4,12 +4,13 @@ use crate::bridge_file::{read_json, request_and_wait, unique_id};
 use crate::checkout::{checkout_branch, fast_forward, is_editor_noise};
 use crate::error::UnityError;
 use crate::git::{git, git_succeeds};
-use crate::models::constants::batch::DEFAULT_EDITOR;
+use crate::models::constants::batch::{DEFAULT_EDITOR, FLAG_PROJECT_PATH};
 use crate::models::constants::bridge::EMPTY_REQUEST_BODY;
 use crate::models::constants::ready::*;
-use crate::models::enums::CheckoutRule;
+use crate::models::enums::{CheckoutRule, HeartbeatState, ReadyBlock};
 use crate::models::{CompileResult, Heartbeat, UnityReadyReport, UnityReadyRequest};
 use crate::refresh::{request_file, result_file};
+use aidp_core::models::constants::git::{CHECKOUT, PATH_SEPARATOR_ARG};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_util::join_parts::join_parts;
 use chrono::{DateTime, Utc};
@@ -19,10 +20,11 @@ use std::time::{Duration, Instant};
 /// True when the heartbeat is newer than `max(staleAfterSeconds * 2, stale_seconds)` and carries a state
 /// other than the one a closing editor writes last.
 pub fn heartbeat_is_fresh(heartbeat: &Heartbeat, now: DateTime<Utc>, stale_seconds: i64) -> bool {
-    let has_state = heartbeat
-        .state
-        .as_deref()
-        .is_some_and(|state| !state.is_empty() && state != HEARTBEAT_STATE_QUITTING);
+    let has_state = match &heartbeat.state {
+        Some(HeartbeatState::Idle) => true,
+        Some(HeartbeatState::Other(state)) => !state.is_empty(),
+        Some(HeartbeatState::Quitting) | None => false,
+    };
     let Some(at) = heartbeat
         .at
         .as_deref()
@@ -41,9 +43,9 @@ pub(crate) fn read_heartbeat(project: &Path) -> Option<Heartbeat> {
     read_json(&join_parts(project, &HEARTBEAT_FILE))
 }
 
-fn blocked(mut report: UnityReadyReport, reason: &str, message: String) -> UnityReadyReport {
+fn blocked(mut report: UnityReadyReport, reason: ReadyBlock, message: String) -> UnityReadyReport {
     report.ok = false;
-    report.blocked = Some(reason.to_string());
+    report.blocked = Some(reason);
     report.message = message;
     report
 }
@@ -73,7 +75,7 @@ fn ensure_ready_pausing(
                     report.pulled = pulled;
                 }
                 Err(error) => {
-                    return Ok(blocked(report, BLOCKED_GIT_FAILED, error.to_string()));
+                    return Ok(blocked(report, ReadyBlock::GitFailed, error.to_string()));
                 }
             }
         }
@@ -87,14 +89,14 @@ fn ensure_ready_pausing(
         if !request.open_if_closed {
             return Ok(blocked(
                 report,
-                BLOCKED_EDITOR_CLOSED,
+                ReadyBlock::EditorClosed,
                 format!("no fresh editor heartbeat in {}", request.project.display()),
             ));
         }
         if let Err(error) = spawn_editor(runner, request) {
             return Ok(blocked(
                 report,
-                BLOCKED_EDITOR_OPEN_FAILED,
+                ReadyBlock::EditorOpenFailed,
                 error.to_string(),
             ));
         }
@@ -102,7 +104,7 @@ fn ensure_ready_pausing(
         if !wait_idle(request, poll, pause) {
             return Ok(blocked(
                 report,
-                BLOCKED_EDITOR_TIMEOUT,
+                ReadyBlock::EditorTimeout,
                 format!("editor not idle after {} s", request.timeout_seconds),
             ));
         }
@@ -114,7 +116,7 @@ fn ensure_ready_pausing(
     } else {
         Ok(blocked(
             report,
-            BLOCKED_COMPILE_FAILED,
+            ReadyBlock::CompileFailed,
             MESSAGE_COMPILE_FAILED.to_string(),
         ))
     }
@@ -125,13 +127,13 @@ fn discard_editor_noise(runner: &dyn ProcessRunner, project: &Path) -> Result<()
     for path in listed.split(NUL_SEPARATOR).filter(|path| !path.is_empty()) {
         let noise = is_editor_noise(path, CheckoutRule::Ready) || {
             let mut args: Vec<&str> = GIT_DIFF_IGNORE_EOL.to_vec();
-            args.extend([GIT_PATH_SEPARATOR, path]);
+            args.extend([PATH_SEPARATOR_ARG, path]);
             git_succeeds(runner, project, &args)
         };
         if !noise {
             continue;
         }
-        git(runner, project, &[GIT_CHECKOUT, GIT_PATH_SEPARATOR, path])?;
+        git(runner, project, &[CHECKOUT, PATH_SEPARATOR_ARG, path])?;
     }
     Ok(())
 }
@@ -180,7 +182,7 @@ fn wait_idle(request: &UnityReadyRequest, poll: Duration, pause: &dyn Fn(Duratio
     let deadline = Instant::now() + Duration::from_secs(request.timeout_seconds);
     loop {
         let heartbeat = read_heartbeat(&request.project).unwrap_or_default();
-        let idle = heartbeat.state.as_deref() == Some(HEARTBEAT_STATE_IDLE);
+        let idle = heartbeat.state == Some(HeartbeatState::Idle);
         if idle && heartbeat_is_fresh(&heartbeat, Utc::now(), request.stale_seconds) {
             return true;
         }

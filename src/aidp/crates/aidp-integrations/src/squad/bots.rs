@@ -1,9 +1,9 @@
 //! Recognising bot authors and filtering a listing on them.
 
-use crate::models::constants::squad::BOT_LOGIN_SUFFIX;
 use crate::models::enums::bots_filter::BotsFilter;
 use crate::models::squad_config::SquadConfig;
 use crate::models::squad_pr::SquadPr;
+use aidp_flows::models::constants::policy::BOT_LOGIN_SUFFIX;
 
 /// True for a configured bot author or any login ending in `[bot]`, ignoring case.
 pub fn is_bot(author: &str, bot_authors: &[String]) -> bool {

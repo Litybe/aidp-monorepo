@@ -37,9 +37,7 @@ pub fn configured_skill_generation(root: &std::path::Path) -> String {
     if let Some(commands) = aidp_core::toolset::commands_dir() {
         for generation in INSTALLED_SKILL_GENERATIONS {
             if commands
-                .join(format!(
-                    "{RUN_COMMAND_PREFIX}{generation}{COMMAND_EXTENSION}"
-                ))
+                .join(format!("{RUN_COMMAND_PREFIX}{generation}.md"))
                 .is_file()
             {
                 return generation.to_string();

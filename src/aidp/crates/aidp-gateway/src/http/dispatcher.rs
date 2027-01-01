@@ -33,9 +33,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 crate::models::constants::dispatcher_pause::DEFAULT_PAUSE_ACTOR,
             ))
         }
-        (Method::Post, ["dispatcher", "tick"]) => {
-            Reply::Json(STATUS_OK, app.dispatcher.tick_local(ORIGIN_API))
-        }
+        (Method::Post, ["dispatcher", "tick"]) => Reply::Json(
+            STATUS_OK,
+            app.dispatcher.tick_local(OriginKind::Api.as_str()),
+        ),
 
         _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
     })

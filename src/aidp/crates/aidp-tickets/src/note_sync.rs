@@ -1,14 +1,14 @@
 //! Compares the legacy `TODO/` notes with the database after the one-time import. The only
 //! automatic action is inserting a note whose key the database lacks; a note never updates a row.
 
-use crate::import::{legacy_notes, read_note, record_hash};
+use crate::import::{legacy_notes, read_note, record_hash, ImportFailure, ImportReport};
 use crate::models::constants::sql::{
     SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS,
 };
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, LEGACY_BUDGET_STATS_FILE, LEGACY_COUNTER_FILE, LEGACY_DISPATCHER_FILE,
-    LEGACY_EVENTS_FILE, LEGACY_GITHUB_SYNC_FILE, LEGACY_STATE_DIR, LEGACY_TICKET_BUDGET_FILE,
-    LEGACY_TODO_DIR, META_IMPORT_REPORT, ROUTING_FILE,
+    LEGACY_BUDGET_STATS_FILE, LEGACY_COUNTER_FILE, LEGACY_DISPATCHER_FILE, LEGACY_EVENTS_FILE,
+    LEGACY_GITHUB_SYNC_FILE, LEGACY_NOTE_EXTENSION, LEGACY_STATE_DIR, LEGACY_TICKET_BUDGET_FILE,
+    LEGACY_TODO_DIR, META_IMPORT_REPORT,
 };
 use crate::models::note_issue::NoteIssue;
 use crate::models::note_sync::NoteSync;
@@ -16,11 +16,11 @@ use crate::ticket_rows;
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::StateDb;
 use aidp_util::hash::sha256_hex;
+use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const NOTE_EXTENSION: &str = ".md";
 const REASON_EDITED: &str = "edited since the import: the database ticket was kept";
 const REASON_UNRECORDED: &str = "the database already has this ticket and no import recorded this note: the database ticket was kept";
 
@@ -118,28 +118,20 @@ fn refresh_report(transaction: &Connection, outcome: &NoteSync) -> anyhow::Resul
     let Some(text) = meta_get(transaction, META_IMPORT_REPORT)? else {
         return Ok(());
     };
-    let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text) else {
+    let Ok(mut report) = serde_json::from_str::<ImportReport>(&text) else {
         return Ok(());
     };
-    let mut failures: Vec<serde_json::Value> = report["failures"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|failure| {
-            !failure["path"]
-                .as_str()
-                .is_some_and(|path| path.ends_with(NOTE_EXTENSION))
-        })
-        .collect();
-    failures.extend(
-        outcome
-            .unreadable
-            .iter()
-            .map(|issue| serde_json::json!({ "path": issue.path, "error": issue.reason })),
-    );
-    report["failures"] = serde_json::Value::Array(failures);
-    meta_set(transaction, META_IMPORT_REPORT, &report.to_string())?;
+    report
+        .failures
+        .retain(|failure| !failure.path.ends_with(LEGACY_NOTE_EXTENSION));
+    report
+        .failures
+        .extend(outcome.unreadable.iter().map(|issue| ImportFailure {
+            path: issue.path.clone(),
+            error: issue.reason.clone(),
+        }));
+    let stored = serde_json::to_value(&report)?.to_string();
+    meta_set(transaction, META_IMPORT_REPORT, &stored)?;
     Ok(())
 }
 
@@ -159,7 +151,7 @@ pub fn unimported_files(todo: &Path) -> Vec<std::path::PathBuf> {
         LEGACY_GITHUB_SYNC_FILE,
         LEGACY_DISPATCHER_FILE,
     ];
-    let known_root = [CONFIG_FILE, ROUTING_FILE];
+    let known_root = [CONFIG_YAML_FILE, ROUTING_FILE];
     let mut found = Vec::new();
     let mut pending = vec![todo.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -198,9 +190,8 @@ pub fn unreadable_count(database: &StateDb) -> usize {
         .read(|connection| meta_get(connection, META_IMPORT_REPORT).map_err(Into::into))
         .ok()
         .flatten()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|report| report["failures"].as_array().map(Vec::len))
-        .unwrap_or(0)
+        .and_then(|text| serde_json::from_str::<ImportReport>(&text).ok())
+        .map_or(0, |report| report.failures.len())
 }
 
 #[cfg(test)]

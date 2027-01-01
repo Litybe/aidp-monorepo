@@ -31,8 +31,6 @@ pub const HISTORY_DIR: &str = "_history";
 pub const REJECTED_DIR: &str = "_rejected";
 /// Folder of the inbox updates already applied to their target.
 pub const APPLIED_DIR: &str = "_applied";
-/// Extension of a note.
-pub const NOTE_EXTENSION: &str = "md";
 /// Suffix inserted before the extension of a name already taken.
 pub const NAME_COLLISION_SEPARATOR: char = '-';
 /// Separator replacing the folders in the name of a history file.
@@ -40,10 +38,6 @@ pub const HISTORY_NAME_SEPARATOR: &str = "__";
 
 /// Heading of the evidence section of a note.
 pub const EVIDENCE_HEADING: &str = "## Evidence";
-/// Prefix of a section heading.
-pub const SECTION_PREFIX: &str = "## ";
-/// Prefix of the title heading.
-pub const TITLE_HEADING_PREFIX: &str = "# ";
 /// `type` of a knowledge note.
 pub const NOTE_TYPE: &str = "note";
 /// `source` of a note ingested by hand.
@@ -56,8 +50,6 @@ pub const DATE_FORMAT: &str = "%Y-%m-%d";
 pub const WIKILINK_OPEN: &str = "[[";
 /// Closing of a wikilink.
 pub const WIKILINK_CLOSE: &str = "]]";
-/// Prefix of the folders of a vault path.
-pub const FOLDER_SEPARATOR: char = '/';
 /// Bullet of an evidence line.
 pub const EVIDENCE_BULLET: &str = "- ";
 

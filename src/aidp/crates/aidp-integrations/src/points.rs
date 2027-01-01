@@ -2,16 +2,16 @@
 
 use crate::models::classified_line::ClassifiedLine;
 use crate::models::comment_point::CommentPoint;
+use aidp_util::text::CODE_FENCE;
 
-const FENCES: [&str; 2] = ["```", "~~~"];
-const HEADING_MARK: char = '#';
+const FENCES: [&str; 2] = [CODE_FENCE, "~~~"];
 const MIN_HEADING_LEVEL: usize = 2;
 const MAX_HEADING_LEVEL: usize = 4;
 const BULLET_MARKERS: [&str; 2] = ["- ", "* "];
 const ORDERED_SUFFIX: &str = ". ";
 
 fn heading_title(line: &str) -> Option<String> {
-    let level = line.chars().take_while(|c| *c == HEADING_MARK).count();
+    let level = line.chars().take_while(|c| *c == '#').count();
     if !(MIN_HEADING_LEVEL..=MAX_HEADING_LEVEL).contains(&level) {
         return None;
     }

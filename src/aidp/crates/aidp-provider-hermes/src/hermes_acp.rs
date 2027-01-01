@@ -1,6 +1,8 @@
 //! One `hermes acp` process per session: JSON-RPC over stdio, a reader thread and a pump thread.
 //! Startup is synchronous; the pump answers the viewer's requests and forwards the translated events.
 
+use aidp_agents::models::constants::json_rpc::METHOD_INITIALIZE;
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::ops::ControlFlow;
@@ -18,9 +20,7 @@ use aidp_agents::{
     ExitReason, McpConfiguration, McpServerConfig, McpTransport, PermissionMode, TokenUsage,
 };
 use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_denied_mcp_note};
-use aidp_provider_stdio::models::constants::child_process::{
-    ERROR_SUBTYPE, EXIT_GRACE, INTERRUPTED_RESULT, INTERRUPTED_SUBTYPE,
-};
+use aidp_provider_stdio::models::constants::child_process::{EXIT_GRACE, INTERRUPTED_RESULT};
 use aidp_provider_stdio::streams::{
     closed_input, collect_stderr_lines, join_within, read_lines, read_until_end,
 };
@@ -40,10 +40,9 @@ use crate::models::acp_mcp_server::AcpMcpServer;
 use crate::models::acp_session_result::AcpSessionResult;
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, ACP_HTTP_TRANSPORT, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL,
-    CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, METHOD_CANCEL, METHOD_INITIALIZE,
-    METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW,
-    METHOD_SESSION_PROMPT, METHOD_SET_CONFIG, MODEL_OPTION_ID, REVIEW_ID_PREFIX, YOLO_ENV,
-    YOLO_ENV_VALUE,
+    CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, METHOD_CANCEL, METHOD_NOT_FOUND_CODE,
+    METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
+    METHOD_SET_CONFIG, MODEL_OPTION_ID, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, HERMES_EFFORTS};
@@ -517,7 +516,7 @@ impl HermesAcpSession {
         self.forward(AgentEvent::Log {
             line: message.clone(),
         });
-        self.forward(turn_ended(true, ERROR_SUBTYPE, message, None));
+        self.forward(turn_ended(true, TurnSubtype::Error.as_str(), message, None));
     }
 
     fn open(&self, fixed_args: &[String]) -> Result<(), AgentError> {
@@ -646,7 +645,7 @@ impl HermesAcpSession {
         state.queued = None;
         state.translator.abandon_prompt();
         let message = format!("Hermes replaced model {requested} with {actual}");
-        Some(turn_ended(true, ERROR_SUBTYPE, message, None))
+        Some(turn_ended(true, TurnSubtype::Error.as_str(), message, None))
     }
 
     fn handle_line(&self, bytes: &[u8]) {
@@ -746,7 +745,11 @@ impl HermesAcpSession {
         state.failed = true;
         state.translator.abandon_prompt();
         drop(state);
-        self.forward(self.cut_turn(true, ERROR_SUBTYPE, INACTIVITY_MESSAGE.to_string()));
+        self.forward(self.cut_turn(
+            true,
+            TurnSubtype::Error.as_str(),
+            INACTIVITY_MESSAGE.to_string(),
+        ));
         self.kill_child();
     }
 
@@ -785,10 +788,14 @@ impl HermesAcpSession {
             if state.translator.prompt_in_flight() {
                 state.translator.abandon_prompt();
                 cut = Some(if state.cancelled {
-                    (false, INTERRUPTED_SUBTYPE, INTERRUPTED_RESULT.to_string())
+                    (
+                        false,
+                        TurnSubtype::Interrupted.as_str(),
+                        INTERRUPTED_RESULT.to_string(),
+                    )
                 } else {
                     state.failed = true;
-                    (true, ERROR_SUBTYPE, exit_message(code, &tail))
+                    (true, TurnSubtype::Error.as_str(), exit_message(code, &tail))
                 });
             } else if !state.ready && !state.cancelled && !state.failed {
                 state.failed = true;
@@ -975,7 +982,7 @@ impl AgentControl for HermesAcpControl {
                     drop(state);
                     session.forward(turn_ended(
                         false,
-                        INTERRUPTED_SUBTYPE,
+                        TurnSubtype::Interrupted.as_str(),
                         INTERRUPTED_RESULT.to_string(),
                         None,
                     ));

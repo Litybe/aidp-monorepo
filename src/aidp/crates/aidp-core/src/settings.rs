@@ -6,7 +6,7 @@ use crate::models::constants::settings_limits::{
     MAX_COUNT, MAX_DAYS, MAX_HOOK_DEADLINE_SECONDS, MAX_MILLIS, MAX_MINUTES, MAX_RATIO,
     MAX_SECONDS, MAX_SIZE, MAX_WEIGHT, MIN_BUSY_MILLIS, MIN_CACHE_BYTES, MIN_CHARS,
     MIN_CONNECT_SECONDS, MIN_FILE_BYTES, MIN_LONG_READ_SECONDS, MIN_TIMEOUT_SECONDS, MIN_WEIGHT,
-    MIN_ZERO, SECONDS_PER_MINUTE,
+    MIN_ZERO,
 };
 use crate::models::constants::settings_network::SETTINGS_MIN_VALUE;
 use crate::models::doctor_tuning::DoctorTuning;
@@ -16,6 +16,7 @@ use crate::models::network_settings::NetworkSettings;
 use crate::models::programs_settings::ProgramsSettings;
 use crate::models::system_settings::SystemSettings;
 use aidp_util::sync::{read, write};
+use aidp_util::time::SECONDS_PER_MINUTE;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 

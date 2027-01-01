@@ -6,17 +6,19 @@ use crate::checkout::{checkout_branch, fast_forward, is_editor_noise};
 use crate::error::UnityError;
 use crate::git::{git, git_raw};
 use crate::models::constants::bridge::EMPTY_REQUEST_BODY;
+use crate::models::constants::diff::META_SUFFIX;
 use crate::models::constants::heartbeat::HEARTBEAT_STALE_SECONDS;
-use crate::models::constants::ready::{
-    GIT_CHECKOUT, GIT_PATH_SEPARATOR, GIT_REV_PARSE, NUL_SEPARATOR,
-};
+use crate::models::constants::ready::{GIT_REV_PARSE, NUL_SEPARATOR};
 use crate::models::constants::sync::*;
-use crate::models::enums::{CheckoutRule, UnitySyncMode};
+use crate::models::enums::{CheckoutRule, RefreshStatus, UnitySyncMode};
 use crate::models::{
     ChangeClasses, CompileResult, EditorRefreshReport, UnitySyncReport, UnitySyncRequest,
 };
 use crate::ready::{heartbeat_is_fresh, read_heartbeat};
 use crate::refresh::{request_file, result_file};
+use aidp_core::models::constants::git::{
+    ADD, CHECKOUT, HEAD_REF, MESSAGE_FLAG, PATH_SEPARATOR_ARG,
+};
 use aidp_core::process_runner::ProcessRunner;
 use chrono::Utc;
 use std::collections::HashSet;
@@ -70,7 +72,7 @@ pub fn classify_changes(changed: &[String], non_eol_changed: &[String]) -> Chang
 
 fn with_paths<'a>(head: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
     let mut args = head.to_vec();
-    args.push(GIT_PATH_SEPARATOR);
+    args.push(PATH_SEPARATOR_ARG);
     args.extend(paths.iter().map(String::as_str));
     args
 }
@@ -81,9 +83,9 @@ fn commit_metas(
     base: &str,
     metas: &[String],
 ) -> Result<(), UnityError> {
-    git(runner, project, &with_paths(&[GIT_ADD], metas))?;
+    git(runner, project, &with_paths(&[ADD], metas))?;
     let mut commit = GIT_COMMIT_ONLY.to_vec();
-    commit.extend([GIT_MESSAGE_FLAG, META_COMMIT_MESSAGE]);
+    commit.extend([MESSAGE_FLAG, META_COMMIT_MESSAGE]);
     git(runner, project, &with_paths(&commit, metas))?;
     let refspec = format!("{PUSH_REFSPEC_PREFIX}{base}");
     git(runner, project, &[GIT_PUSH[0], GIT_PUSH[1], &refspec])?;
@@ -102,7 +104,7 @@ fn request_refresh(
         HEARTBEAT_STALE_SECONDS,
     );
     if !alive {
-        return Ok(EditorRefreshReport::status(REFRESH_EDITOR_CLOSED));
+        return Ok(EditorRefreshReport::status(RefreshStatus::EditorClosed));
     }
     let id = unique_id(REFRESH_REQUEST_PREFIX);
     let answer = request_and_wait::<CompileResult>(
@@ -115,14 +117,14 @@ fn request_refresh(
         &mut || false,
     )?;
     let Some(result) = answer else {
-        let mut report = EditorRefreshReport::status(REFRESH_TIMEOUT);
+        let mut report = EditorRefreshReport::status(RefreshStatus::Timeout);
         report.id = Some(id);
         return Ok(report);
     };
     let mut report = EditorRefreshReport::status(if result.ok {
-        REFRESH_OK
+        RefreshStatus::Ok
     } else {
-        REFRESH_COMPILE_ERRORS
+        RefreshStatus::CompileErrors
     });
     report.id = Some(id);
     report.errors = Some(result.errors.len());
@@ -153,7 +155,7 @@ fn run_sync(
         discard.extend(metas);
     }
     if !discard.is_empty() {
-        git(runner, project, &with_paths(&[GIT_CHECKOUT], &discard))?;
+        git(runner, project, &with_paths(&[CHECKOUT], &discard))?;
         report.discarded = discard;
     }
     if !other.is_empty() {
@@ -166,7 +168,7 @@ fn run_sync(
         UnitySyncMode::Restore => base,
     };
     checkout_branch(runner, project, target, CheckoutRule::Sync)?;
-    if git(runner, project, &GIT_CURRENT_BRANCH)? != DETACHED_HEAD {
+    if git(runner, project, &GIT_CURRENT_BRANCH)? != HEAD_REF {
         fast_forward(runner, project, target)?;
     }
     report.editor_refresh = request_refresh(project, request.refresh_timeout_seconds, pause)?;

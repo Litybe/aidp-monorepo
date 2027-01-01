@@ -3,13 +3,19 @@
 
 use crate::bus::Bus;
 use crate::ids::new_id;
+use crate::models::constants::bus_events::{
+    SESSION_ANSWERED_EVENT, SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT,
+    WORKTREE_REMOVE_FAILED_EVENT,
+};
 use crate::models::constants::engine::{ENGINE_PROMPT, ENGINE_WORKFLOW};
 use crate::models::constants::hosted_permission;
+use crate::models::constants::http_api::SESSION_NOT_FOUND;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::session_log::SESSIONS_LOG_TARGET;
 use crate::models::constants::session_sql::{
     DEFAULT_SEARCH_LIMIT, EVENTS_FILE_SUFFIX, SESSION_PURGE_BATCH,
 };
+use crate::models::enums::dequeue_reason::DequeueReason;
 pub use crate::models::enums::OriginKind;
 #[cfg(test)]
 use crate::models::enums::SessionKind;
@@ -38,19 +44,22 @@ use crate::workspace_resolver::project_workspace;
 use crate::worktrees;
 use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
+use aidp_agents::models::constants::child_process::INPUT_CLOSED_MESSAGE;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::session_event::{question_event, session_event, split_images};
 use aidp_agents::{
     resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentImage, AgentProvider,
     AgentSpec, ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
 };
-use aidp_core::models::enums::AgentRole;
+use aidp_core::models::enums::{AgentRole, EffortLevel};
 use aidp_core::process_runner::ProcessRunner;
 #[cfg(test)]
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
+use aidp_core::run::layout::INPUT_FEATURE;
 use aidp_fsm::Machine;
-use aidp_util::env::{AUTO_APPROVE_GATES_ENV, SKILL_ROOT_ENV};
+use aidp_util::env::{AUTO_APPROVE_GATES_ENV, MAX_CHAIN_DEPTH_ENV, SKILL_ROOT_ENV};
 use aidp_util::sync::lock;
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Value};
@@ -64,15 +73,7 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 
 const ENGINE_V4: &str = "v4";
-const FIELD_KEY: &str = "key";
-const FIELD_RESUMED: &str = "resumed";
-const FIELD_PROJECT: &str = "project";
-const FIELD_PATH: &str = "path";
-const FIELD_BRANCH: &str = "branch";
-const FIELD_REUSED: &str = "reused";
-const FEATURE_INPUT: &str = "feature";
 const AUTO_TITLE_MAX_CHARS: usize = 60;
-const INPUT_CLOSED: &str = "session input closed";
 const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt";
 const HELD_MESSAGE_LOST: &str = "Message not sent: the session ended before it could be delivered";
 const HELD_MESSAGE_SEPARATOR: &str = "\n\n";
@@ -80,44 +81,28 @@ const ATTACHMENTS_FIELD: &str = "attachments";
 const MISSING_RESUME_ID_MESSAGE: &str = "resumeFrom is required when external is true";
 /// Bus event published once a ticket worktree is ready for a session.
 pub const EVENT_WORKTREE_CREATED: &str = "worktree.created";
-pub const EVENT_WORKTREE_REMOVE_FAILED: &str = "worktree.remove_failed";
 /// Environment entry naming the only branch an autonomous session may push to.
-pub const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
+pub const ALLOWED_PUSH_BRANCH_ENV: &str = aidp_util::env::ALLOWED_PUSH_BRANCH_ENV;
 /// Launch warning when a worktree was requested but no vault is configured.
 pub const WARNING_WORKTREE_NO_VAULT: &str = "worktree-unavailable: no vault";
-const FIELD_PERMISSION_MODE: &str = "permissionMode";
-const EFFORT_LOW: &str = "low";
 /// Joins the parts of a model id such as `auto:smart`.
 const MODEL_PART_SEPARATOR: char = ':';
-const EFFORT_MEDIUM: &str = "medium";
-const EFFORT_HIGH: &str = "high";
-const EFFORT_XHIGH: &str = "xhigh";
-const EFFORT_MAX: &str = "max";
-const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Most text kept of the streamed message when looking for cited image paths.
 const MAX_MESSAGE_TEXT_BYTES: usize = 64 * 1024;
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
-const INIT_SUBTYPE: &str = "init";
-const DEFAULT_TOOL_NAME: &str = "tool";
 pub const EVENT_RATE_LIMIT: &str = "gateway.rate_limit";
 const EVENT_WORKFLOW_PROGRESS: &str = "session.workflow_progress";
-const EVENT_QUESTION: &str = "session.question";
 const EVENT_TURN_END: &str = "session.turn_end";
 const EVENT_CHANGES: &str = "session.changes";
 /// Bus event emitted when a session ends.
 pub const EVENT_SESSION_ENDED: &str = "session.ended";
 /// Set to `true` on a `session.ended` whose session is stopped only to start again.
 pub const SESSION_RELAUNCHING_KEY: &str = "relaunching";
-const EVENT_DEQUEUED: &str = "session.dequeued";
 const EVENT_STARTED: &str = "session.started";
 const EVENT_UPDATED: &str = "session.updated";
-const EVENT_ANSWERED: &str = "session.answered";
 const EVENT_PURGED: &str = "sessions.purged";
-const DEQUEUE_FAILED: &str = "failed";
-const DEQUEUE_STARTED: &str = "started";
-const DEQUEUE_CANCELLED: &str = "cancelled";
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
 const SYSTEM_STREAM: &str = "system";
 const TAKEN_OVER_LOG: &str = "[taken over by user]\n";

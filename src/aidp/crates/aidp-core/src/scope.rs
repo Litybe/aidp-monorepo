@@ -3,9 +3,10 @@
 
 use crate::git::{Git, GitCli};
 use crate::models::constants::scope::{
-    DOCS_DIR, FIELD_ALLOWED, FIELD_DENIED, JS_TESTS_DIR, MODE_CUSTOM, MODE_PRODUCTION,
-    MODE_REPO_WIDE, MODE_STAGE_DIR_ONLY, MODE_TESTS, NO_RULES_REASON, SCOPE_JSON_FILE, TESTS_DIR,
+    DOCS_DIR, FIELD_ALLOWED, FIELD_DENIED, JS_TESTS_DIR, MODE_REPO_WIDE, MODE_STAGE_DIR_ONLY,
+    NO_RULES_REASON, SCOPE_JSON_FILE, TESTS_DIR,
 };
+use crate::models::enums::scope_mode::ScopeMode;
 pub use crate::models::scope::{ResolvedScope, ScopeReport, ScopeRules, Violation};
 use crate::pipeline::{self, ScopeSpec};
 use crate::run::{RunState, StageStatus};
@@ -33,8 +34,8 @@ impl ScopeRules {
         if self.denied.iter().any(|pattern| pattern.matches(&path)) {
             return Err(Error::ScopeViolation(format!("denied: {path}")));
         }
-        match self.mode.as_str() {
-            MODE_STAGE_DIR_ONLY => {
+        match ScopeMode::from_label(&self.mode) {
+            Some(ScopeMode::StageDirOnly) => {
                 if path_under(file, &self.stage_dir) {
                     Ok(())
                 } else {
@@ -43,7 +44,7 @@ impl ScopeRules {
                     )))
                 }
             }
-            MODE_PRODUCTION => {
+            Some(ScopeMode::Production) => {
                 self.require_in_workspace(file, &path)?;
                 if has_dir_component(&path, TESTS_DIR) || has_dir_component(&path, DOCS_DIR) {
                     Err(Error::ScopeViolation(format!(
@@ -53,7 +54,7 @@ impl ScopeRules {
                     Ok(())
                 }
             }
-            MODE_TESTS => {
+            Some(ScopeMode::Tests) => {
                 self.require_in_workspace(file, &path)?;
                 let is_test = has_dir_component(&path, TESTS_DIR)
                     || has_dir_component(&path, JS_TESTS_DIR)
@@ -64,8 +65,8 @@ impl ScopeRules {
                     Err(Error::ScopeViolation(format!("not in tests: {path}")))
                 }
             }
-            MODE_REPO_WIDE => Ok(()),
-            MODE_CUSTOM => {
+            Some(ScopeMode::RepoWide) => Ok(()),
+            Some(ScopeMode::Custom) => {
                 if self.allowed.iter().any(|pattern| pattern.matches(&path)) {
                     Ok(())
                 } else {
@@ -74,7 +75,7 @@ impl ScopeRules {
                     )))
                 }
             }
-            other => Err(Error::Other(format!("unknown scope mode: {other}"))),
+            None => Err(Error::Other(format!("unknown scope mode: {}", self.mode))),
         }
     }
 }
@@ -171,16 +172,14 @@ pub fn rules_for(state: &RunState, stage_name: &str) -> anyhow::Result<ScopeRule
         ))
     })?;
     let spec = stage.scope.clone().unwrap_or(ScopeSpec {
-        mode: Some(crate::models::constants::messages::DEFAULT_SCOPE_MODE.into()),
+        mode: Some(MODE_STAGE_DIR_ONLY.into()),
         allowed: vec![],
         denied: vec![],
         writes: vec![],
         reads: vec![],
     });
     Ok(ScopeRules {
-        mode: spec
-            .mode
-            .unwrap_or_else(|| crate::models::constants::messages::DEFAULT_SCOPE_MODE.into()),
+        mode: spec.mode.unwrap_or_else(|| MODE_STAGE_DIR_ONLY.into()),
         stage_dir: state.stage_dir(stage_name, stage.placement()),
         workspace_root: state.workspace_root.clone(),
         allowed: compile_globs(FIELD_ALLOWED, &spec.allowed)?,

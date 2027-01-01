@@ -1,11 +1,7 @@
 //! Bounds and query parameter names for `GET /api/sessions/search`.
 
-pub const QUERY_TEXT: &str = "q";
-pub const QUERY_PROVIDER: &str = "provider";
-pub const QUERY_PROJECT: &str = "project";
 pub const QUERY_DAYS: &str = "days";
 pub const QUERY_ROLE: &str = "role";
-pub const QUERY_LIMIT: &str = "limit";
 pub const QUERY_OFFSET: &str = "offset";
 
 pub const DEFAULT_LIMIT: usize = 20;

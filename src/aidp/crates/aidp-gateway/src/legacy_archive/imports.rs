@@ -6,7 +6,9 @@ use crate::models::enums::ArchiveCategory;
 use crate::models::LegacyArchiveIssue;
 use aidp_state::meta::meta_get;
 use aidp_state::StateDb;
-use aidp_tickets::models::constants::state_keys::LEGACY_STATE_DIR;
+use aidp_tickets::models::constants::state_keys::{
+    LEGACY_DISPATCHER_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR, META_IMPORT_REPORT,
+};
 use anyhow::Context;
 use std::path::Path;
 use std::sync::Arc;
@@ -51,7 +53,7 @@ pub fn import_all(
     step(
         &mut failures,
         ArchiveCategory::Todo,
-        vault_root.join(TODO_DIR),
+        vault_root.join(LEGACY_TODO_DIR),
         || {
             aidp_tickets::state_access::ready(vault_root)
                 .context("importing the legacy tickets")?;
@@ -116,7 +118,7 @@ pub fn import_all(
     step(
         &mut failures,
         ArchiveCategory::Dispatcher,
-        state_dir.join(DISPATCHER_FILE),
+        state_dir.join(LEGACY_DISPATCHER_FILE),
         || import_dispatcher(database, vault_root, state_dir),
     );
     for given_up in aidp_state::import_state::failures(database)? {
@@ -218,7 +220,7 @@ fn meta_value(database: &StateDb, key: &str) -> anyhow::Result<Option<String>> {
 }
 
 fn ticket_failures(database: &StateDb) -> anyhow::Result<Vec<LegacyArchiveIssue>> {
-    let Some(text) = meta_value(database, META_TICKETS_REPORT)? else {
+    let Some(text) = meta_value(database, META_IMPORT_REPORT)? else {
         return Ok(Vec::new());
     };
     let report: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
@@ -244,12 +246,15 @@ fn import_dispatcher(
         return Ok(Vec::new());
     }
     let candidates = [
-        (state_dir.join(DISPATCHER_FILE), ArchiveCategory::Dispatcher),
+        (
+            state_dir.join(LEGACY_DISPATCHER_FILE),
+            ArchiveCategory::Dispatcher,
+        ),
         (
             vault_root
-                .join(TODO_DIR)
+                .join(LEGACY_TODO_DIR)
                 .join(LEGACY_STATE_DIR)
-                .join(DISPATCHER_FILE),
+                .join(LEGACY_DISPATCHER_FILE),
             ArchiveCategory::Todo,
         ),
     ];

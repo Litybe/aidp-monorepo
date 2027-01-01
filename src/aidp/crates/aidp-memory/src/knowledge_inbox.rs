@@ -3,9 +3,10 @@
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::{parse_knowledge, split_frontmatter};
 use crate::models::constants::knowledge_proposals::{
-    APPLIED_DIR, DATE_FORMAT, FOLDER_SEPARATOR, INBOX_KEYS, KEY_STATUS, KEY_UPDATED,
-    NOTE_EXTENSION, REJECTED_DIR, WIKILINK_CLOSE, WIKILINK_OPEN,
+    APPLIED_DIR, DATE_FORMAT, INBOX_KEYS, KEY_STATUS, KEY_UPDATED, REJECTED_DIR, WIKILINK_CLOSE,
+    WIKILINK_OPEN,
 };
+use crate::models::constants::paths::{MARKDOWN_EXT, SEPARATOR};
 use crate::models::enums::{Domain, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope};
 use crate::models::inbox_decision::InboxDecision;
 use crate::models::inbox_entry::InboxEntry;
@@ -185,14 +186,14 @@ impl KnowledgeInbox {
 
     fn resolve(&self, name: &str) -> Result<PathBuf> {
         let unified = to_forward_slashes(name);
-        let file_name = unified.rsplit(FOLDER_SEPARATOR).next().unwrap_or_default();
+        let file_name = unified.rsplit(SEPARATOR).next().unwrap_or_default();
         if file_name.is_empty() || file_name == ".." {
             return Err(MemoryError::Invalid(format!("invalid inbox note `{name}`")));
         }
-        let with_extension = if file_name.ends_with(&format!(".{NOTE_EXTENSION}")) {
+        let with_extension = if file_name.ends_with(&format!(".{MARKDOWN_EXT}")) {
             file_name.to_string()
         } else {
-            format!("{file_name}.{NOTE_EXTENSION}")
+            format!("{file_name}.{MARKDOWN_EXT}")
         };
         let path = self.vault.inbox_dir().join(with_extension);
         if !path.is_file() {
@@ -208,7 +209,7 @@ fn is_note(path: &Path) -> bool {
     path.is_file()
         && path
             .extension()
-            .is_some_and(|extension| extension == NOTE_EXTENSION)
+            .is_some_and(|extension| extension == MARKDOWN_EXT)
 }
 
 fn front_of(content: &str) -> InboxFrontmatter {
@@ -224,8 +225,8 @@ fn unlink(value: &str) -> String {
         .strip_prefix(WIKILINK_OPEN)
         .and_then(|rest| rest.strip_suffix(WIKILINK_CLOSE))
     {
-        Some(stem) if !stem.ends_with(&format!(".{NOTE_EXTENSION}")) => {
-            format!("{stem}.{NOTE_EXTENSION}")
+        Some(stem) if !stem.ends_with(&format!(".{MARKDOWN_EXT}")) => {
+            format!("{stem}.{MARKDOWN_EXT}")
         }
         Some(stem) => stem.to_string(),
         None => trimmed.to_string(),

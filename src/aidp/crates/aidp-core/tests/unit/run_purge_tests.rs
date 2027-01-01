@@ -331,3 +331,14 @@ fn the_legacy_purge_is_served_by_the_partial_index() {
     );
     assert!(!plan.contains("SCAN legacy_documents"), "{plan}");
 }
+
+#[test]
+fn the_purge_query_lists_every_final_run_status() {
+    let listed: Vec<String> = crate::models::enums::run_status::RunStatus::ALL
+        .into_iter()
+        .filter(|status| status.is_terminal())
+        .map(|status| format!("'{}'", status.as_str()))
+        .collect();
+    let clause = format!("status IN ({})", listed.join(", "));
+    assert!(SELECT_PURGEABLE_RUNS.contains(&clause), "{clause}");
+}

@@ -3,6 +3,7 @@
 pub mod addressed;
 pub mod bots_filter;
 pub mod comment_kind;
+pub mod github_event;
 pub mod lane;
 pub mod last_by;
 pub mod my_review_state;

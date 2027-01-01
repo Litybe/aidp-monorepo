@@ -7,6 +7,7 @@ use crate::models::constants::doctor::{
     SAME_CAUSE_PERCENT, SHARED_PATTERNS_MAX, SHARED_PATTERN_MIN_TICKETS, SIGNATURE_MAX_CHARS,
     SIGNATURE_MIN_CHARS, STAT_MAX_CHARS, SUSPECT_SIZE_PERCENT, TEST_INFRA_PATHS,
 };
+use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::{
     DoctorBugFix, DoctorFileChange, DoctorInfraFile, DoctorPrLag, DoctorSharedPattern,
 };
@@ -28,8 +29,6 @@ const HEX_ID_MIN_CHARS: usize = 8;
 const TOKEN_EDGES: [char; 10] = ['.', ',', ';', ':', '\'', '"', '(', ')', '[', ']'];
 const MERGE_CLEAN_CODE: i32 = 0;
 const MERGE_CONFLICT_CODE: i32 = 1;
-pub const STATUS_ADDED: &str = "A";
-const STATUS_DELETED: &str = "D";
 const BINARY_COUNT: &str = "-";
 const NO_ERROR_FRAGMENTS: [&str; 3] = ["0 error", "no error", "errors: 0"];
 const ERROR_WORDS: [&str; 2] = ["error", "exception"];
@@ -232,11 +231,12 @@ pub fn infra_changes(git: &Git<'_>, base: &str, tip: &str) -> Vec<DoctorInfraFil
     listing
         .lines()
         .filter_map(|line| {
-            let (status, path) = line.split_once('\t')?;
-            let before_bytes = (status != STATUS_ADDED)
+            let (letter, path) = line.split_once('\t')?;
+            let status = FileChangeStatus::from_label(letter)?;
+            let before_bytes = (status != FileChangeStatus::Added)
                 .then(|| size_at(git, &merge_base, path))
                 .flatten();
-            let after_bytes = (status != STATUS_DELETED)
+            let after_bytes = (status != FileChangeStatus::Deleted)
                 .then(|| size_at(git, tip, path))
                 .flatten();
             let shrunk = match (before_bytes, after_bytes) {
@@ -245,10 +245,10 @@ pub fn infra_changes(git: &Git<'_>, base: &str, tip: &str) -> Vec<DoctorInfraFil
             };
             Some(DoctorInfraFile {
                 path: path.to_string(),
-                status: status.to_string(),
+                status,
                 before_bytes,
                 after_bytes,
-                suspect: status == STATUS_DELETED || shrunk,
+                suspect: status == FileChangeStatus::Deleted || shrunk,
             })
         })
         .collect()

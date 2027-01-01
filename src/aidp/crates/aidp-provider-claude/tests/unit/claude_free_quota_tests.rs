@@ -1,3 +1,4 @@
+use crate::models::constants::claude_credentials::ANTHROPIC_BASE_URL_ENV;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -6,7 +7,7 @@ use serde_json::json;
 
 use super::map_free_usage;
 use crate::claude_provider::ClaudeCodeProvider;
-use crate::models::constants::claude_quota::{BASE_URL_ENV, ERROR_NO_KEY};
+use crate::models::constants::claude_quota::ERROR_NO_KEY;
 
 #[test]
 fn free_usage_maps_month_totals_and_unlimited_caps() {
@@ -51,7 +52,10 @@ fn an_alias_on_its_own_endpoint_reports_a_quota_and_the_built_in_claude_none() {
         ))
     };
     let entry = ProviderEntry {
-        env: BTreeMap::from([(BASE_URL_ENV.to_string(), "http://127.0.0.1:9".to_string())]),
+        env: BTreeMap::from([(
+            ANTHROPIC_BASE_URL_ENV.to_string(),
+            "http://127.0.0.1:9".to_string(),
+        )]),
         ..ProviderEntry::default()
     };
     let report = claude()

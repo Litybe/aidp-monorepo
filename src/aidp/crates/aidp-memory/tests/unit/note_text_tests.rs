@@ -38,6 +38,15 @@ fn a_rendered_note_parses_back() {
 }
 
 #[test]
+fn set_field_finds_the_keys_a_rendered_note_writes() {
+    let mut note = render_note(&draft());
+    for key in [KEY_STATUS, KEY_UPDATED, KEY_SOURCE] {
+        note = set_field(&note, key, "changed");
+        assert_eq!(note.matches(&format!("\n{key}: ")).count(), 1);
+    }
+}
+
+#[test]
 fn a_leading_title_line_of_the_body_is_not_repeated() {
     let mut with_title = draft();
     with_title.body = "# Coyote time\n\nTexte.".into();

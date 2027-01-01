@@ -2,6 +2,7 @@
 
 pub mod agent_jobs;
 pub mod aidp;
+pub mod bus_events;
 pub mod doctor;
 pub mod engine;
 pub mod flow_actions;
@@ -13,7 +14,9 @@ pub mod flow_sql;
 pub mod general_settings;
 pub mod git_lock;
 pub mod hermes_home;
+pub mod http_api;
 pub mod http_status;
+pub mod inbox_urgency;
 pub mod launch_policy;
 pub mod local_view;
 pub mod mcp_configuration;

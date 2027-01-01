@@ -179,7 +179,7 @@ fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
     repo.git(&["commit", "-m", "meta"]);
     repo.git(&["switch", "main"]);
     write(&repo.dir, "Assets/logo.png.meta", "from the editor");
-    switch(&repo.ctx, &repo.dir, &[GIT_SWITCH, "feat/GH-1"]).unwrap();
+    switch(&repo.ctx, &repo.dir, &[git::SWITCH, "feat/GH-1"]).unwrap();
     assert_eq!(repo.git(&["branch", "--show-current"]), "feat/GH-1");
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("Assets/logo.png.meta")).unwrap(),
@@ -196,7 +196,7 @@ fn switch_keeps_the_failure_outside_a_unity_project() {
     repo.git(&["commit", "-m", "meta"]);
     repo.git(&["switch", "main"]);
     write(&repo.dir, "Assets/logo.png.meta", "mine");
-    assert!(switch(&repo.ctx, &repo.dir, &[GIT_SWITCH, "feat/GH-1"]).is_err());
+    assert!(switch(&repo.ctx, &repo.dir, &[git::SWITCH, "feat/GH-1"]).is_err());
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("Assets/logo.png.meta")).unwrap(),
         "mine"

@@ -8,12 +8,8 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const PREVIOUS_MANIFEST_PREFIX: &str = "manifest-previous-";
 /// `chrono` format of an archive folder name (UTC).
 pub const TIMESTAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
-/// Legacy ticket folder of the vault.
-pub const TODO_DIR: &str = "TODO";
 /// Legacy session records folder of the state directory.
 pub const SESSIONS_DIR: &str = "sessions";
-/// Folder of the state directory holding the legacy vault index.
-pub const MEMORY_DIR: &str = "memory";
 /// Name prefix of the legacy vault index database and its sidecar files.
 pub const VAULT_INDEX_PREFIX: &str = "vault-index.sqlite";
 /// Folder of the state directory holding the legacy native run index.
@@ -21,11 +17,10 @@ pub const NATIVE_RUNS_DIR: &str = "native-runs";
 /// Legacy native run index file.
 pub const NATIVE_RUNS_INDEX_FILE: &str = "index.json";
 /// Legacy dispatcher state file of the state directory.
-pub const DISPATCHER_FILE: &str = "dispatcher.json";
+pub const DISPATCHER_FILE: &str =
+    aidp_tickets::models::constants::state_keys::LEGACY_DISPATCHER_FILE;
 /// `meta` row of the dispatcher state.
 pub const META_DISPATCHER_STATE: &str = "dispatcher_state";
-/// `meta` row holding the ticket import report.
-pub const META_TICKETS_REPORT: &str = "tickets_import_report";
 /// Extension of the legacy session records.
 pub const SESSION_RECORD_SUFFIX: &str = ".json";
 /// Extension of a note.
@@ -34,8 +29,6 @@ pub const NOTE_SUFFIX: &str = ".md";
 pub const DASHBOARD_NOTE: &str = "_Pipelines.md";
 /// Name of the generated flow note, in a ticket folder.
 pub const FLOW_NOTE: &str = "_flow.md";
-/// Fence of a note's frontmatter.
-pub const FRONTMATTER_FENCE: &str = "---";
 /// Frontmatter key the generator wrote first, followed by the note kind.
 pub const KIND_KEY_PREFIX: &str = "aidp: ";
 /// Last line of every generated note but the flow note.

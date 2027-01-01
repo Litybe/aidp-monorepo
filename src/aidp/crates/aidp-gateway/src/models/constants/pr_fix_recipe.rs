@@ -11,7 +11,6 @@ pub const PLACEHOLDER_POINTS: &str = "points";
 pub const PLACEHOLDER_NOTE: &str = "note";
 pub const PLACEHOLDER_SUMMARY_PREFIX: &str = "summary_prefix";
 
-pub const FENCE: &str = "```";
 pub const FENCE_NEUTRALIZED: &str = "'''";
 pub const OPEN_NEUTRALIZED: &str = "{ {";
 pub const NO_NOTE: &str = "(none)";

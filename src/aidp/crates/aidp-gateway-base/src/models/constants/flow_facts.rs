@@ -21,6 +21,9 @@ pub const OUTPUT_BRANCH: &str = "branch";
 /// Output of a native pipeline step pointing at the `pr.json` a stage wrote. The key `pr`
 /// of a pipeline step is the pull request number read from `result.json`.
 pub const OUTPUT_PR_FILE: &str = "pr_file";
+pub const OUTPUT_RUN_ID: &str = "runId";
+pub const OUTPUT_RUN_DIR: &str = "runDir";
+pub const OUTPUT_SESSION_ID: &str = "sessionId";
 /// Output of the `gh.pr_create` action pointing at the `pr.json` it wrote. A path when a string.
 pub const OUTPUT_PR_ACTION_FILE: &str = "pr";
 /// Output of a native pipeline step pointing at the `pr-body.md` a stage wrote.

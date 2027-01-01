@@ -1,10 +1,18 @@
 use crate::mcp_entry;
 use crate::models::constants::agent_tools::{KEY_ENABLED, KEY_SERVER_URL};
 use crate::models::constants::mcp_servers::*;
+use crate::models::enums::mcp_server_source::McpServerSource;
 use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
 use crate::models::mcp_server_invalid::McpServerInvalid;
 use crate::models::mcp_server_summary::McpServerSummary;
 use crate::models::mcp_server_upsert_request::McpServerUpsertRequest;
+use aidp_agents::models::constants::mcp::ARGS_KEY;
+use aidp_agents::models::constants::mcp::COMMAND_KEY;
+use aidp_agents::models::constants::mcp::ENV_KEY;
+use aidp_agents::models::constants::mcp::HEADERS_KEY;
+use aidp_agents::models::constants::mcp::SERVERS_KEY;
+use aidp_agents::models::constants::mcp::TYPE_KEY;
+use aidp_agents::models::constants::mcp::URL_KEY;
 use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
 use aidp_util::sync::lock;
 use serde_json::{json, Map, Value};
@@ -35,7 +43,7 @@ fn write_document(root: &Path, document: Map<String, Value>) -> anyhow::Result<(
 fn servers_of(
     document: &mut Map<String, Value>,
 ) -> Result<&mut Map<String, Value>, McpServerInvalid> {
-    let entry = document.entry(KEY_SERVERS).or_insert(Value::Null);
+    let entry = document.entry(SERVERS_KEY).or_insert(Value::Null);
     if entry.is_null() {
         *entry = Value::Object(Map::new());
     }
@@ -69,23 +77,23 @@ fn url_of(entry: &Value) -> Option<String> {
 fn transport_of(entry: &Value) -> McpTransport {
     let http_kinds = [TYPE_HTTP, TYPE_SSE, TYPE_STREAMABLE_HTTP];
     let other_kind = entry
-        .get(KEY_TYPE)
+        .get(TYPE_KEY)
         .and_then(Value::as_str)
         .is_some_and(|kind| !http_kinds.contains(&kind));
-    if other_kind && entry.get(KEY_COMMAND).is_some() {
+    if other_kind && entry.get(COMMAND_KEY).is_some() {
         McpTransport::Stdio
     } else {
         mcp_entry::transport(entry)
     }
 }
 
-fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
+fn summary_of(name: &str, entry: &Value, source: McpServerSource) -> McpServerSummary {
     McpServerSummary {
         name: name.to_string(),
         transport: transport_of(entry),
-        command: text_of(entry, KEY_COMMAND),
+        command: text_of(entry, COMMAND_KEY),
         args: entry
-            .get(KEY_ARGS)
+            .get(ARGS_KEY)
             .and_then(Value::as_array)
             .map(|args| {
                 args.iter()
@@ -94,10 +102,10 @@ fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
             })
             .unwrap_or_default(),
         url: url_of(entry),
-        env_keys: string_map(entry.get(KEY_ENV)).into_keys().collect(),
-        header_keys: string_map(entry.get(KEY_HEADERS)).into_keys().collect(),
+        env_keys: string_map(entry.get(ENV_KEY)).into_keys().collect(),
+        header_keys: string_map(entry.get(HEADERS_KEY)).into_keys().collect(),
         enabled: !mcp_entry::is_off(entry),
-        source: source.to_string(),
+        source,
     }
 }
 
@@ -132,7 +140,7 @@ fn merged_secrets(
 /// Servers declared in the `.mcp.json` of `root`, then runtime-only ones from the registry.
 pub fn list_servers(
     root: &Path,
-    source: &str,
+    source: McpServerSource,
     registry: &McpConfigurationRegistry,
 ) -> anyhow::Result<Vec<McpServerSummary>> {
     let mut document = read_document(root)?;
@@ -153,7 +161,7 @@ pub fn list_servers(
                     env_keys: server.env.keys().cloned().collect(),
                     header_keys: server.headers.keys().cloned().collect(),
                     enabled: true,
-                    source: SOURCE_RUNTIME.to_string(),
+                    source: McpServerSource::Runtime,
                 });
             }
         }
@@ -166,7 +174,7 @@ pub fn upsert_server(
     root: &Path,
     name: &str,
     request: McpServerUpsertRequest,
-    source: &str,
+    source: McpServerSource,
 ) -> anyhow::Result<McpServerSummary> {
     if !valid_name(name) {
         return Err(McpServerInvalid(INVALID_NAME).into());
@@ -185,21 +193,21 @@ pub fn upsert_server(
     let mut entry = stored.as_object().cloned().unwrap_or_default();
     match transport {
         McpTransport::Stdio => {
-            let command = request.command.or_else(|| text_of(&stored, KEY_COMMAND));
+            let command = request.command.or_else(|| text_of(&stored, COMMAND_KEY));
             let command = command.filter(|command| !command.trim().is_empty());
             entry.insert(
-                KEY_COMMAND.to_string(),
+                COMMAND_KEY.to_string(),
                 Value::String(command.ok_or(McpServerInvalid(STDIO_NEEDS_COMMAND))?),
             );
-            entry.remove(KEY_URL);
+            entry.remove(URL_KEY);
             entry.remove(KEY_SERVER_URL);
-            entry.remove(KEY_HEADERS);
-            entry.remove(KEY_TYPE);
+            entry.remove(HEADERS_KEY);
+            entry.remove(TYPE_KEY);
             if let Some(args) = request.args {
-                entry.insert(KEY_ARGS.to_string(), json!(args));
+                entry.insert(ARGS_KEY.to_string(), json!(args));
             }
-            if let Some(env) = merged_secrets(request.env.as_ref(), &stored, KEY_ENV) {
-                entry.insert(KEY_ENV.to_string(), env);
+            if let Some(env) = merged_secrets(request.env.as_ref(), &stored, ENV_KEY) {
+                entry.insert(ENV_KEY.to_string(), env);
             }
         }
         McpTransport::Http => {
@@ -207,19 +215,19 @@ pub fn upsert_server(
             let url =
                 url.filter(|url| url.starts_with(HTTP_SCHEME) || url.starts_with(HTTPS_SCHEME));
             entry.insert(
-                KEY_URL.to_string(),
+                URL_KEY.to_string(),
                 Value::String(url.ok_or(McpServerInvalid(HTTP_NEEDS_URL))?),
             );
             entry.remove(KEY_SERVER_URL);
-            let kind = text_of(&stored, KEY_TYPE)
+            let kind = text_of(&stored, TYPE_KEY)
                 .filter(|kind| kind == TYPE_SSE || kind == TYPE_STREAMABLE_HTTP)
                 .unwrap_or_else(|| TYPE_HTTP.to_string());
-            entry.insert(KEY_TYPE.to_string(), Value::String(kind));
-            for key in [KEY_COMMAND, KEY_ARGS, KEY_ENV] {
+            entry.insert(TYPE_KEY.to_string(), Value::String(kind));
+            for key in [COMMAND_KEY, ARGS_KEY, ENV_KEY] {
                 entry.remove(key);
             }
-            if let Some(headers) = merged_secrets(request.headers.as_ref(), &stored, KEY_HEADERS) {
-                entry.insert(KEY_HEADERS.to_string(), headers);
+            if let Some(headers) = merged_secrets(request.headers.as_ref(), &stored, HEADERS_KEY) {
+                entry.insert(HEADERS_KEY.to_string(), headers);
             }
         }
     }
@@ -273,15 +281,15 @@ pub fn sync_registry(
         .iter()
         .filter(|(_, entry)| !mcp_entry::is_off(entry))
         .map(|(name, entry)| {
-            let summary = summary_of(name, entry, SOURCE_RUNTIME);
+            let summary = summary_of(name, entry, McpServerSource::Runtime);
             McpServerConfig {
                 name: name.clone(),
                 transport: summary.transport,
                 url: summary.url,
-                headers: string_map(entry.get(KEY_HEADERS)),
+                headers: string_map(entry.get(HEADERS_KEY)),
                 command: summary.command,
                 args: summary.args,
-                env: string_map(entry.get(KEY_ENV)),
+                env: string_map(entry.get(ENV_KEY)),
             }
         })
         .collect();

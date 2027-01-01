@@ -267,6 +267,7 @@ fn terminate_owned_tree(process_id: u32) -> std::io::Result<()> {
     use crate::models::constants::process_tree::*;
     #[cfg(windows)]
     {
+        use crate::models::constants::settings_programs::PROGRAM_POWERSHELL;
         use aidp_util::programs::CREATE_NO_WINDOW;
         use std::os::windows::process::CommandExt;
         let status = Command::new(TASKKILL)
@@ -279,7 +280,7 @@ fn terminate_owned_tree(process_id: u32) -> std::io::Result<()> {
         if status.success() {
             return Ok(());
         }
-        let status = Command::new(crate::program::configured_now(POWERSHELL))
+        let status = Command::new(crate::program::configured_now(PROGRAM_POWERSHELL))
             .args(POWERSHELL_FLAGS)
             .arg(format!("{WINDOWS_DESCENDANTS}{process_id}"))
             .stdout(Stdio::null())

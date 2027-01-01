@@ -15,7 +15,9 @@ use crate::models::constants::github::{
     BUG_REARM_KEY, BUG_REARM_WINDOW_HOURS, BUG_ROUTE_LABEL_PREFIX, BUG_SUMMARY_MAX_CHARS,
     MAX_BUGS_PER_PARENT, VALID_REGEX,
 };
+use crate::models::enums::budget_route::BudgetRoute;
 use crate::models::enums::issue_state::IssueState;
+use crate::models::enums::state_label::StateLabel;
 use crate::models::github_issue::GithubIssue;
 use crate::models::github_port::GithubPort;
 use crate::store::{ListFilter, TicketStore};
@@ -23,11 +25,6 @@ use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashMap;
-
-/// Route family a bug takes when its parent has none the routing knows.
-const DEFAULT_FAMILY: &str = "code";
-/// Label that makes a new issue ready for the dispatcher.
-const READY_STATE: &str = "ready";
 
 /// What the marker of a bug body says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,7 +85,7 @@ pub fn bug_title(parent_key: &str, summary: &str) -> String {
 pub fn bug_body(parent_key: &str, parent_number: u64, base: &str, report: &str) -> String {
     let report = report.trim();
     let report = if report.is_empty() {
-        "Aucun rapport fourni par le test."
+        NO_REPORT_TEXT
     } else {
         report
     };
@@ -159,11 +156,11 @@ pub struct BugOutcome {
     pub message: String,
 }
 
-fn route_family(route: Option<&str>) -> &str {
-    match route {
-        Some("art") => "art",
-        Some("map") => "map",
-        _ => DEFAULT_FAMILY,
+/// Route family a bug inherits from its parent: `code` unless it is `art` or `map`.
+fn route_family(route: Option<&str>) -> BudgetRoute {
+    match route.and_then(BudgetRoute::from_label) {
+        Some(family @ (BudgetRoute::Art | BudgetRoute::Map)) => family,
+        _ => BudgetRoute::Code,
     }
 }
 
@@ -290,9 +287,9 @@ pub fn create_allowing(
     let family = route_family(parent.route.as_deref());
     let mut labels = vec![
         BUG_LABEL.to_string(),
-        format!("{BUG_ROUTE_LABEL_PREFIX}{family}"),
+        format!("{BUG_ROUTE_LABEL_PREFIX}{}", family.as_str()),
     ];
-    labels.extend(cfg.state_label(READY_STATE));
+    labels.extend(cfg.state_label(StateLabel::Ready.suffix()));
     let created = port.create_issue(
         &meta.repo,
         &bug_title(parent_key, summary),

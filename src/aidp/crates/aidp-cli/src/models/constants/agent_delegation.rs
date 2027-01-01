@@ -1,11 +1,14 @@
 //! Defaults and markers of `aidp agents run`.
 
+use aidp_agents::PermissionMode;
+use aidp_core::models::enums::{AgentRole, ModelTier};
+
 /// Model tier a delegated agent runs on when none is named.
-pub const DEFAULT_TIER: &str = "medium";
+pub const DEFAULT_TIER: &str = ModelTier::Medium.as_str();
 /// Agent role of a delegated task or a routing preview when none is named.
-pub const DEFAULT_ROLE: &str = "executor";
+pub const DEFAULT_ROLE: &str = AgentRole::Executor.as_str();
 /// Permission mode of a delegated agent when none is named.
-pub const DEFAULT_PERMISSION_MODE: &str = "acceptEdits";
+pub const DEFAULT_PERMISSION_MODE: &str = PermissionMode::AcceptEdits.legacy_wire_str();
 /// Longest delegated task, in seconds, when no timeout is named.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 1800;
 /// Longest wait for one agent event before the deadline is looked at again.

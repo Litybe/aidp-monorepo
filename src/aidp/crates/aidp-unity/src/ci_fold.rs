@@ -118,7 +118,7 @@ pub fn fold_progress(platform: TestPlatform, text: &str, now_millis: i64) -> CiP
         _ => 0.0,
     };
     let progress = CiPlatformProgress {
-        platform: platform.as_str().to_string(),
+        platform,
         total: fold.tests.len() as u32,
         passed: fold.count(CiTestStatus::Passed),
         failed: fold.count(CiTestStatus::Failed),

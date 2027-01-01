@@ -171,7 +171,7 @@ fn describe(pipeline: Pipeline) -> CatalogTemplate {
         input_count: pipeline.inputs.len(),
         stage_count: pipeline.stages.len(),
         pipeline,
-        source: SOURCE_SKILL.to_string(),
+        source: "skill".to_string(),
     }
 }
 

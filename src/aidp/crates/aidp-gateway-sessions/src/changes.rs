@@ -2,14 +2,16 @@
 //! A failing `git` or `gh` yields `None` or empty, so the route answers outside a repository too.
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
-use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG};
 use crate::models::constants::session_git_ops::{
     AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, HEAD_REF, LAST_RANGE, MERGE_BASE,
     PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
 };
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::git::{head_commit, parse_porcelain_z};
-use aidp_core::tool_client::ToolClient;
+use aidp_core::models::constants::git::{CAT_FILE, EXISTS_FLAG};
+use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_integrations::gh::is_no_pr_found;
+use aidp_integrations::pr::PrState;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use aidp_util::paths::{same_path, to_forward_slashes};
 use serde::{Deserialize, Serialize};
@@ -274,47 +276,37 @@ fn pr_view_args(branch: Option<&str>) -> Vec<&str> {
     args
 }
 
-/// Shared impure body of `pr()` and `pr_for_branch()`: run
-/// `gh pr view [<branch>] --json <fields>` in `cwd`, shelled out locally
-/// with `.current_dir(cwd)` (unlike `aidp-integrations::gh::gh()`, which
-/// never sets a working directory and would answer for whichever repo the
-/// daemon itself happens to be in). Returns `None` when `gh` is missing,
-/// unauthenticated, or the target branch has no PR (`gh` exiting non-zero is
-/// the normal no-PR case, not an error to surface). The raw
-/// `statusCheckRollup` is kept as-is; the caller is responsible for
-/// summarizing it.
-///
-/// This function shells out to a network-backed CLI and must NEVER be called
-/// on a per-request or per-tick path — only on a session-ended event or on
-/// the periodic merge probe.
-fn pr_view(cwd: &Path, branch: Option<&str>) -> Option<Value> {
-    let reply = ToolClient::gh(&*aidp_core::host_runner::current())
+/// Runs `gh pr view` in `cwd` (network-backed: never per request or per tick); `Ok(None)` when the
+/// branch has no PR. `statusCheckRollup` stays raw.
+fn pr_view(cwd: &Path, branch: Option<&str>) -> Result<Option<Value>, ToolError> {
+    match ToolClient::gh(&*aidp_core::host_runner::current())
         .within(cwd)
         .bytes(&pr_view_args(branch))
-        .ok()?;
-    serde_json::from_slice(&reply).ok()
+    {
+        Ok(reply) => Ok(serde_json::from_slice(&reply).ok()),
+        Err(error) if is_no_pr_found(&error.detail()) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// PR of the checked-out branch in `cwd`; network-backed, so never per request
-/// except through the `prs.rs` TTL cache. See `pr_view` for the failure posture.
+/// except through the `prs.rs` TTL cache.
 pub fn pr(cwd: &Path) -> Option<Value> {
-    pr_view(cwd, None)
+    pr_view(cwd, None).ok().flatten()
 }
 
-/// Like `pr()`, but asks about `branch` instead of whatever is checked out —
-/// `gh pr view <branch> --json …` run in `cwd`, without checking `branch`
-/// out. Same `None`-on-failure posture as `pr()`. See `pr_view` for the cost
-/// warning: this shells out to a network-backed CLI and must NEVER be called
-/// on a per-request or per-tick path — only on a session-ended event or on
-/// the periodic merge probe.
-pub fn pr_for_branch(cwd: &Path, branch: &str) -> Option<Value> {
+/// Like `pr()` for `branch`, without checking it out; a `gh` failure is an error, not "no PR".
+pub fn pr_for_branch(cwd: &Path, branch: &str) -> Result<Option<Value>, ToolError> {
     pr_view(cwd, Some(branch))
 }
 
 /// Head OID of `branch`'s PR when GitHub reports it as `MERGED`.
 pub fn merged_pr_oid(cwd: &Path, branch: &str) -> Option<String> {
-    let view = pr_for_branch(cwd, branch)?;
-    (view.get("state").and_then(Value::as_str) == Some("MERGED"))
+    let view = pr_for_branch(cwd, branch).ok().flatten()?;
+    let state = view
+        .get("state")
+        .and_then(|state| PrState::deserialize(state).ok());
+    (state == Some(PrState::Merged))
         .then(|| {
             view.get("headRefOid")
                 .and_then(Value::as_str)

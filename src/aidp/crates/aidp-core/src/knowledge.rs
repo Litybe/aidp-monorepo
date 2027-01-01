@@ -25,6 +25,7 @@
 //! so the decision is made **here**, deterministically, and exposed as
 //! `aidp knowledge resolve` — the agent is told the answer, it does not guess it.
 
+use crate::models::constants::knowledge_labels::{NOTE_STATUS_DEPRECATED, OVERSIZED_LABEL};
 use crate::models::constants::scope::SCOPE_JSON_FILE;
 use crate::models::vault::Vault;
 use crate::obsidian::yaml_str;
@@ -167,7 +168,7 @@ impl FeatureNote {
     pub fn is_superseded(&self) -> bool {
         self.valid_until.is_some()
             || self.superseded_by.is_some()
-            || self.status.eq_ignore_ascii_case("deprecated")
+            || self.status.eq_ignore_ascii_case(NOTE_STATUS_DEPRECATED)
     }
 }
 
@@ -423,7 +424,7 @@ pub fn parse_with_limit(path: &Path, max_note_bytes: usize) -> FeatureNote {
     };
     if text.len() > max_note_bytes {
         findings.push(crate::guard::Finding {
-            label: "oversized".to_string(),
+            label: OVERSIZED_LABEL.to_string(),
             sev: crate::guard::Sev::High,
         });
     }
@@ -1114,7 +1115,7 @@ fn h1(text: &str) -> Option<String> {
 /// which this module cannot depend on.
 pub fn supersede_frontmatter(text: &str, by: &str, reason: Option<&str>, today: &str) -> String {
     let mut wants: Vec<(&str, String)> = vec![
-        ("status", "deprecated".to_string()),
+        ("status", NOTE_STATUS_DEPRECATED.to_string()),
         ("valid_until", today.to_string()),
         ("superseded_by", yaml_str(by)),
     ];

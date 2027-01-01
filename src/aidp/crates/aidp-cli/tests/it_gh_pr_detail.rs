@@ -1,4 +1,4 @@
-//! The PR page verbs of `aidp gh` and `aidp sonar report --pr` against a fake `gh`.
+//! The PR page verbs of `aidp gh` against a fake `gh`.
 
 use crate::common;
 

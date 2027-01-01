@@ -1,12 +1,16 @@
 pub mod adoption_reason;
 pub mod budget_route;
 pub mod dispatcher_launch;
+pub mod dispatcher_mode;
 pub mod issue_state;
 pub mod launch_detail;
 pub mod links_error;
+pub mod origin_kind;
 pub mod pr_state;
 pub mod skip_reason;
 pub mod state_label;
+pub mod unknown_policy;
+pub mod verdict_kind;
 
 pub use adoption_reason::AdoptionReason;
 pub use budget_route::BudgetRoute;

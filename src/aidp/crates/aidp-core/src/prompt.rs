@@ -2,12 +2,19 @@
 //! Rule: paths only, never inline upstream artifact bodies.
 
 use crate::expr::{self, EvalCtx};
-use crate::models::constants::knowledge_context::KNOWLEDGE_BLOCK_HEADING;
+use crate::models::constants::knowledge_context::{
+    KNOWLEDGE_BLOCK_HEADING, SETTINGS_KNOWLEDGE_KEY,
+};
+use crate::models::constants::skills::SKILL_CALL_PREFIX;
 use crate::models::enums::AgentRole;
 use crate::models::prompt_form::PromptForm;
 use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};
+use crate::run::layout::{
+    INPUT_FEATURE, INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET, INPUT_TARGETS, NO_TICKET_SEGMENT,
+};
 use crate::run::RunState;
 use crate::skills;
+use aidp_util::env::{RUN_ENV, STAGE_ENV};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -80,7 +87,7 @@ fn skills_section(stage: &Stage) -> String {
          `Skill` tool once per skill above, in this order:\n\n",
     );
     for name in &stage.skills {
-        s.push_str(&format!("- Skill(\"{name}\")\n"));
+        s.push_str(&format!("{SKILL_CALL_PREFIX}{name}\")\n"));
     }
     s.push_str(
         "\nIf the `Skill` tool is not available, `Read` each SKILL.md path above in full \
@@ -131,8 +138,8 @@ fn build_prompt_with_form(
     s.push_str(environment_intro(form));
     s.push_str("Working environment variables for this stage:\n\n");
     s.push_str("```\n");
-    s.push_str(&format!("AIDP_RUN={}\n", state.run_id));
-    s.push_str(&format!("AIDP_STAGE={}\n", stage.name));
+    s.push_str(&format!("{RUN_ENV}={}\n", state.run_id));
+    s.push_str(&format!("{STAGE_ENV}={}\n", stage.name));
     s.push_str("AIDP_AGENT_SESSION=1\n");
     s.push_str("```\n\n");
     s.push_str(environment_outro(form));
@@ -595,13 +602,13 @@ fn push_within_budget(out: &mut String, line: &str, used: &mut usize, budget: us
 fn feature_queries(state: &RunState) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for key in [
-        "feature",
+        INPUT_FEATURE,
         "topic",
         "title",
-        "jira_keys",
-        "targets",
-        "jira_key",
-        "target",
+        INPUT_JIRA_KEYS,
+        INPUT_TARGETS,
+        INPUT_JIRA_KEY,
+        INPUT_TARGET,
     ] {
         match state.inputs.get(key) {
             Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
@@ -621,7 +628,7 @@ fn feature_queries(state: &RunState) -> Vec<String> {
     }
     if out.is_empty() {
         if let Some(f) = &state.feature {
-            if f != "_no-ticket" {
+            if f != NO_TICKET_SEGMENT {
                 out.push(f.clone());
             }
         }
@@ -814,30 +821,20 @@ const MAX_WHY_LINES: usize = 5;
 /// Default character budget for the transverse and feature listings combined.
 const KNOWLEDGE_SECTION_BUDGET_CHARS: usize = 6_000;
 
+/// `settings.knowledge.<key>` as a size. Read through `Settings::extra`.
+fn knowledge_limit(pipe: &Pipeline, key: &str) -> Option<usize> {
+    let knowledge = pipe.settings.extra.get(SETTINGS_KNOWLEDGE_KEY)?;
+    knowledge.get(key)?.as_u64().map(|n| n as usize)
+}
+
 /// `settings.knowledge.prompt_budget_chars`, else [`KNOWLEDGE_SECTION_BUDGET_CHARS`].
-/// Read through `Settings::extra`.
 fn knowledge_prompt_budget(pipe: &Pipeline) -> usize {
-    pipe.settings
-        .extra
-        .get("knowledge")
-        .and_then(|v| v.as_mapping())
-        .and_then(|m| m.get(serde_yaml::Value::String("prompt_budget_chars".to_string())))
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(KNOWLEDGE_SECTION_BUDGET_CHARS)
+    knowledge_limit(pipe, "prompt_budget_chars").unwrap_or(KNOWLEDGE_SECTION_BUDGET_CHARS)
 }
 
 /// `settings.knowledge.max_note_bytes`, else [`crate::knowledge::DEFAULT_MAX_NOTE_BYTES`].
-/// Read through `Settings::extra`, like [`knowledge_prompt_budget`].
 pub(crate) fn knowledge_max_note_bytes(pipe: &Pipeline) -> usize {
-    pipe.settings
-        .extra
-        .get("knowledge")
-        .and_then(|v| v.as_mapping())
-        .and_then(|m| m.get(serde_yaml::Value::String("max_note_bytes".to_string())))
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(crate::knowledge::DEFAULT_MAX_NOTE_BYTES)
+    knowledge_limit(pipe, "max_note_bytes").unwrap_or(crate::knowledge::DEFAULT_MAX_NOTE_BYTES)
 }
 
 /// Render order for the feature listing: resolution candidates by score first,

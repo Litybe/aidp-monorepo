@@ -6,11 +6,9 @@ use std::path::{Path, PathBuf};
 
 /// Workspace directory holding every shared fixture, from this crate's manifest directory.
 const FIXTURES_FROM_CRATE: &str = "../../fixtures";
-const SKILL_DIR: &str = "skill";
 const RECIPES_DIR: &str = "recipes";
 const MOCKS_DIR: &str = "mocks";
 const TEMPLATE_INPUTS_FILE: &str = "template-inputs.json";
-const TEMPLATE_EXTENSION: &str = "yaml";
 
 /// The workspace `fixtures/` directory, absolute.
 pub fn dir() -> PathBuf {
@@ -21,7 +19,7 @@ pub fn dir() -> PathBuf {
 /// The frozen skill: `SKILL.md`, `templates/`, `agents/`, `hooks/` and `commands/`, as the
 /// tests' `AIDP_SKILL_ROOT`.
 pub fn skill_root() -> PathBuf {
-    dir().join(SKILL_DIR)
+    dir().join("skill")
 }
 
 /// `templates/` of the frozen skill.
@@ -31,7 +29,7 @@ pub fn templates_dir() -> PathBuf {
 
 /// `templates/<id>.yaml` of the frozen skill.
 pub fn template(id: &str) -> PathBuf {
-    templates_dir().join(format!("{id}.{TEMPLATE_EXTENSION}"))
+    templates_dir().join(format!("{id}.yaml"))
 }
 
 /// `templates/recipes/<name>` of the frozen skill.

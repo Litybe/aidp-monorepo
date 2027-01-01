@@ -1,6 +1,7 @@
 //! Control routes of one session: `POST /api/sessions/:id/<verb>`.
 
 use crate::sessions::SessionManager;
+use aidp_gateway_base::models::constants::http_api::CANCEL_VERB;
 use serde_json::Value;
 use tiny_http::Method;
 
@@ -9,7 +10,6 @@ const REPLY_VERB: &str = "reply";
 const INTERRUPT_VERB: &str = "interrupt";
 const TAKE_OVER_VERB: &str = "take-over";
 const HAND_BACK_VERB: &str = "hand-back";
-const CANCEL_VERB: &str = "cancel";
 
 /// Runs the control `segments` name, or answers `None` when the path is not one of them.
 pub fn handle(

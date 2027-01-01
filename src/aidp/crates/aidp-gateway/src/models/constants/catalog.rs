@@ -1,12 +1,11 @@
 pub use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
 
 pub const CATALOG_PREFIX: &str = "/api/catalog";
-pub const TEMPLATES: &str = "templates";
+pub const TEMPLATES: &str = aidp_util::names::TEMPLATES_DIR;
 pub const FLOWS: &str = "flows";
 pub const VALIDATE: &str = "validate";
 pub const YAML_EXTENSION: &str = "yaml";
 pub const YML_EXTENSION: &str = "yml";
-pub const SOURCE_SKILL: &str = "skill";
 pub const TEMPLATE_LABEL: &str = "template";
 pub const FLOW_LABEL: &str = "flow";
 pub const ID_REQUIRED: &str = "id is required";

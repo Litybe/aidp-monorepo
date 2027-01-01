@@ -1,11 +1,12 @@
 //! Which credentials a Claude Code child keeps: the CLI login, or the ones of its provider entry.
 
+use aidp_util::env::ALLOW_API_KEY_ENV;
 use std::collections::BTreeMap;
 
 use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 
 use crate::models::constants::claude_credentials::{
-    ALLOW_API_KEY_ENABLED, ALLOW_API_KEY_ENV, ANTHROPIC_BASE_URL_ENV, CREDENTIAL_ENV, ENDPOINT_ENV,
+    ALLOW_API_KEY_ENABLED, ANTHROPIC_BASE_URL_ENV, CREDENTIAL_ENV, ENDPOINT_ENV,
     RESERVED_ENV_NAMES, RESERVED_ENV_PREFIXES,
 };
 

@@ -4,8 +4,10 @@
 use crate::bus::Bus;
 use crate::ids::new_id;
 use crate::launcher::RunLauncher;
+use crate::lenient_body::lenient_body;
 use crate::models::enums::engine::Engine;
 use crate::models::launched_run::LaunchedRun;
+use crate::models::preset_input::PresetInput;
 use crate::sessions::{Origin, StartRequest};
 use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::time::now_iso;
@@ -20,18 +22,7 @@ use std::sync::{Arc, Mutex};
 const PRESETS_FILE: &str = "presets.json";
 const ORIGIN_KIND_PRESET: &str = "preset";
 const EVENT_PRESET_SAVED: &str = "preset.saved";
-const NOT_FOUND_MESSAGE: &str = "preset not found";
-const KEY_ID: &str = "id";
-const KEY_NAME: &str = "name";
-const KEY_PROJECT_ID: &str = "projectId";
-const KEY_TEMPLATE_ID: &str = "templateId";
-const KEY_TARGET: &str = "target";
-const KEY_INPUTS: &str = "inputs";
-const KEY_PERMISSION_MODE: &str = "permissionMode";
-const KEY_MODEL: &str = "model";
-const KEY_EFFORT: &str = "effort";
-const KEY_ENGINE: &str = "engine";
-const KEY_AUTONOMOUS: &str = "autonomous";
+pub(crate) const NOT_FOUND_MESSAGE: &str = "preset not found";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -67,9 +58,10 @@ pub struct Presets {
     bus: Arc<Bus>,
 }
 
-fn opt_str(v: &Value, key: &str) -> Option<String> {
-    v.get(key)
-        .and_then(Value::as_str)
+/// The trimmed text of a field, `None` when nothing is left.
+fn trimmed(value: Option<String>) -> Option<String> {
+    value
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
@@ -112,30 +104,23 @@ impl Presets {
     /// Create or update from a JSON document (a non-empty `id` ⇒ update).
     pub fn upsert(&self, input: Value) -> anyhow::Result<Preset> {
         ensure_writable(&self.file, self.load_error.as_deref())?;
-        let id = input[KEY_ID]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
+        let input: PresetInput = lenient_body(&input);
+        let id = input.id.filter(|s| !s.is_empty());
         let existing = id.as_deref().and_then(|i| self.get(i));
-        let name = opt_str(&input, KEY_NAME).ok_or_else(|| anyhow!("{KEY_NAME} is required"))?;
-        let project_id = opt_str(&input, KEY_PROJECT_ID)
-            .ok_or_else(|| anyhow!("{KEY_PROJECT_ID} is required"))?;
-        let template_id = opt_str(&input, KEY_TEMPLATE_ID)
-            .ok_or_else(|| anyhow!("{KEY_TEMPLATE_ID} is required"))?;
-        let target = opt_str(&input, KEY_TARGET);
-        let inputs: Option<BTreeMap<String, String>> = input
-            .get(KEY_INPUTS)
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        let permission_mode = opt_str(&input, KEY_PERMISSION_MODE);
-        let model = opt_str(&input, KEY_MODEL);
-        let effort = opt_str(&input, KEY_EFFORT);
-        let engine = opt_str(&input, KEY_ENGINE)
-            .map(|name| Engine::parse(&name).ok_or_else(|| anyhow!("{KEY_ENGINE} is invalid")))
+        let name = trimmed(input.name).ok_or_else(|| anyhow!("name is required"))?;
+        let project_id =
+            trimmed(input.project_id).ok_or_else(|| anyhow!("projectId is required"))?;
+        let template_id =
+            trimmed(input.template_id).ok_or_else(|| anyhow!("templateId is required"))?;
+        let target = trimmed(input.target);
+        let inputs = input.inputs;
+        let permission_mode = trimmed(input.permission_mode);
+        let model = trimmed(input.model);
+        let effort = trimmed(input.effort);
+        let engine = trimmed(input.engine)
+            .map(|name| Engine::parse(&name).ok_or_else(|| anyhow!("engine is invalid")))
             .transpose()?;
-        let autonomous = input
-            .get(KEY_AUTONOMOUS)
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let autonomous = input.autonomous;
         let now = now_iso();
         let p = Preset {
             id: existing

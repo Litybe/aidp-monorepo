@@ -283,7 +283,7 @@ impl SessionManager {
             "tasks": rec.tasks,
         });
         if rec.resumed {
-            summary[FIELD_RESUMED] = json!(true);
+            summary["resumed"] = json!(true);
         }
         summary
     }

@@ -463,3 +463,54 @@ fn body_with_a_yaml_fence_is_not_mistaken_for_frontmatter() {
         parsed.body
     );
 }
+
+/// A field added to [`Ticket`] must be set here, and then listed in `KNOWN_KEYS`.
+#[test]
+fn every_ticket_field_is_a_known_frontmatter_key() {
+    let now = Utc.with_ymd_and_hms(2026, 9, 10, 8, 12, 0).unwrap();
+    let ticket = Ticket {
+        key: "GH-1".to_string(),
+        source: Source::Github,
+        r#type: IssueType::Task,
+        summary: "s".to_string(),
+        status: Status::Todo,
+        priority: Priority::Medium,
+        priority_rank: 3,
+        service: "svc".to_string(),
+        template: Some("t".to_string()),
+        track: Some(crate::models::track::Track::Standard),
+        route: Some("r".to_string()),
+        flow: Some("f".to_string()),
+        labels: Vec::new(),
+        components: Vec::new(),
+        epic: Some("e".to_string()),
+        assignee: Some("a".to_string()),
+        milestone: Some(Milestone {
+            title: "m".to_string(),
+            number: None,
+            due_on: None,
+        }),
+        created: now,
+        updated: now,
+        github: Some(GithubMeta {
+            repo: "o/r".to_string(),
+            number: 1,
+            url: String::new(),
+            state: IssueState::Open,
+            synced_at: None,
+            blocked_by: Vec::new(),
+            base_branch: None,
+            parent: None,
+        }),
+        autopilot: Autopilot::default(),
+        tags: Vec::new(),
+    };
+    let serde_yaml::Value::Mapping(fields) = serde_yaml::to_value(&ticket).unwrap() else {
+        panic!("a ticket serializes as a mapping");
+    };
+    let mut written: Vec<&str> = fields.keys().filter_map(|key| key.as_str()).collect();
+    let mut known = KNOWN_KEYS.to_vec();
+    written.sort_unstable();
+    known.sort_unstable();
+    assert_eq!(written, known);
+}

@@ -5,7 +5,7 @@ use crate::flows::http_routes::{
     FlowVerb, BODY_FLOW, BODY_OK, BODY_REPORT, BODY_SETTINGS, BODY_TICKET, STEPS_SEGMENT,
 };
 use crate::models::constants::http_status::STATUS_UNAUTHORIZED;
-use crate::models::enums::PrReference;
+use crate::models::enums::{Engine, OriginKind, PrReference};
 use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
 use crate::models::model_patch_body::ModelPatchBody;
@@ -13,20 +13,18 @@ use crate::models::project_path_body::ProjectPathBody;
 use crate::models::{AdoptRequest, StartBody, StartOrigin, WorkspaceRequest};
 use crate::projects::Project;
 use crate::routes::{
-    DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, MEMORY_MODEL, PROJECTS, TICKETS,
+    DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, FLOWS, MEMORY_MODEL, PROJECTS, TICKETS,
 };
 use aidp_daemon_client::{bearer, gateway_url, AUTHORIZATION};
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::token_totals::TokenTotals;
-use aidp_util::env::ui_token;
+use aidp_util::env::{ui_token, ENV_UI_TOKEN, HOOK_TOKEN_ENV};
 use aidp_util::text::head;
 use anyhow::anyhow;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const ENGINE_PIPELINE: &str = "v7";
 const FIELD_ENGINE: &str = "engine";
-const ENGINE_PROMPT: &str = "prompt";
-const ORIGIN_KIND_API: &str = "api";
 const ORIGIN_LABEL_CLI: &str = "cli";
 
 fn endpoint(url: &Option<String>, path: &str) -> String {
@@ -62,7 +60,7 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
             Err(GatewayHttpError {
                 status: STATUS_UNAUTHORIZED,
                 message: format!(
-                    "HTTP {STATUS_UNAUTHORIZED}: {} — set AIDP_UI_TOKEN to the daemon's token (off-loopback callers must present it)",
+                    "HTTP {STATUS_UNAUTHORIZED}: {} — set {ENV_UI_TOKEN} to the daemon's token (off-loopback callers must present it)",
                     v["error"].as_str().unwrap_or("unauthorized")
                 ),
             }
@@ -142,7 +140,11 @@ pub(crate) fn text_status(v: &Value) -> String {
         s(&v["sessions"]["total"]),
         s(&v["automations"]["enabled"]),
         s(&v["automations"]["total"]),
-        if v["hooksEnabled"].as_bool().unwrap_or(false) { "on" } else { "off (AIDP_HOOK_TOKEN)" },
+        if v["hooksEnabled"].as_bool().unwrap_or(false) {
+            "on".to_string()
+        } else {
+            format!("off ({HOOK_TOKEN_ENV})")
+        },
         pct(&v["rateLimit"]["fiveHour"]["utilization"]),
         pct(&v["rateLimit"]["sevenDay"]["utilization"]),
         s(&v["skillRoot"]),
@@ -377,9 +379,9 @@ pub(crate) struct StartBodyArgs {
 /// `maxBudgetUsd`) already built this way.
 pub(crate) fn start_body(args: StartBodyArgs) -> Value {
     let engine = if args.template.is_some() {
-        ENGINE_PIPELINE
+        Engine::V7.as_str()
     } else {
-        ENGINE_PROMPT
+        Engine::Prompt.as_str()
     };
     let body = StartBody {
         project_id: args.pid,
@@ -396,7 +398,7 @@ pub(crate) fn start_body(args: StartBodyArgs) -> Value {
         context_from: args.context_from,
         workspace: args.workspace,
         origin: StartOrigin {
-            kind: ORIGIN_KIND_API.to_string(),
+            kind: OriginKind::Api.as_str().to_string(),
             label: ORIGIN_LABEL_CLI.to_string(),
         },
         auto_close: !args.keep_open,
@@ -498,13 +500,11 @@ const WORKTREES_PATH: &str = "/api/worktrees";
 const WORKTREES_PRUNE_PATH: &str = "/api/worktrees/prune";
 const WORKTREES_ENSURE_PATH: &str = "/api/worktrees/ensure";
 const WORKTREES_REMOVE_PATH: &str = "/api/worktrees/remove";
-const PROJECT_QUERY_KEY: &str = "project";
-const PRUNABLE_KEY: &str = "prunable";
 
 /// The `GET /api/worktrees` path, filtered on one project when given.
 pub(crate) fn worktrees_path(project: Option<&str>) -> String {
     match project {
-        Some(project) => format!("{WORKTREES_PATH}?{PROJECT_QUERY_KEY}={project}"),
+        Some(project) => format!("{WORKTREES_PATH}?{QUERY_PROJECT}={project}"),
         None => WORKTREES_PATH.to_string(),
     }
 }
@@ -515,22 +515,20 @@ pub(crate) fn prunable_entries(listing: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| entry[PRUNABLE_KEY].as_bool().unwrap_or(false))
+        .filter(|entry| entry["prunable"].as_bool().unwrap_or(false))
         .cloned()
         .collect();
     Value::Array(entries)
 }
 
-const FLOWS_PATH: &str = "/api/flows";
-
 /// Lists every flow run known to the daemon (`GET /api/flows`).
 pub fn list_flows(url: &Option<String>) -> anyhow::Result<Value> {
-    get(url, FLOWS_PATH)
+    get(url, FLOWS)
 }
 
 /// Reads one flow run (`GET /api/flows/:key`).
 pub fn get_flow(url: &Option<String>, key: &str) -> anyhow::Result<Value> {
-    get(url, &format!("{FLOWS_PATH}/{key}"))
+    get(url, &format!("{FLOWS}/{key}"))
 }
 
 /// Starts a flow for a ticket (`POST /api/flows`). The daemon wants the whole
@@ -544,11 +542,7 @@ pub fn start_flow(
     settings: Option<Value>,
 ) -> anyhow::Result<Value> {
     let read = get(url, &format!("{TICKETS}/{ticket}"))?;
-    post(
-        url,
-        FLOWS_PATH,
-        start_flow_body(&read, ticket, flow, settings)?,
-    )
+    post(url, FLOWS, start_flow_body(&read, ticket, flow, settings)?)
 }
 
 /// Body of `POST /api/flows` from the reply of `GET /api/tickets/:key`
@@ -575,11 +569,7 @@ fn start_flow_body(
 
 /// Applies a run-level verb: `pause`, `resume` or `abort`.
 pub fn flow_action(url: &Option<String>, key: &str, verb: FlowVerb) -> anyhow::Result<Value> {
-    post(
-        url,
-        &format!("{FLOWS_PATH}/{key}/{}", verb.as_str()),
-        json!({}),
-    )
+    post(url, &format!("{FLOWS}/{key}/{}", verb.as_str()), json!({}))
 }
 
 /// Applies a step-level verb: `retry`, `skip`, `approve`, `reject` or `click`.
@@ -591,10 +581,7 @@ pub fn step_action(
 ) -> anyhow::Result<Value> {
     post(
         url,
-        &format!(
-            "{FLOWS_PATH}/{key}/{STEPS_SEGMENT}/{step}/{}",
-            verb.as_str()
-        ),
+        &format!("{FLOWS}/{key}/{STEPS_SEGMENT}/{step}/{}", verb.as_str()),
         json!({}),
     )
 }
@@ -614,7 +601,7 @@ pub fn verdict(
     post(
         url,
         &format!(
-            "{FLOWS_PATH}/{key}/{STEPS_SEGMENT}/{step}/{}",
+            "{FLOWS}/{key}/{STEPS_SEGMENT}/{step}/{}",
             FlowVerb::Verdict.as_str()
         ),
         body,

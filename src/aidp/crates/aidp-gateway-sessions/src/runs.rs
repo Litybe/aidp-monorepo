@@ -9,19 +9,15 @@ use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_state::{RunState, StageStatus};
 use aidp_core::run::{read_resume_anchor, ResumeAnchor, WORKFLOW_RESULT_FILE};
 use aidp_util::paths::same_path;
+use aidp_util::text::LONG_CODE_FENCE;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const MATCH_BY_RUN_ID: &str = "run_id";
 pub(crate) const SESSION_RUN_EVENT: &str = "session.run";
-const LAST_WORKFLOW_FAILED: &str = "failed";
 const TRUNCATION_MARKER: &str = "\n\n[... tronqué]";
-const FENCE: &str = "````";
-const CHAIN_HEADING: &str = "## Contexte du run précédent\n";
-const CHAIN_SUMMARIES_HEADING: &str = "\n### Résumés par étape\n";
 
 /// How a session was linked to its run, serialised as the `match.by` wire value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +28,7 @@ enum MatchBy {
 impl MatchBy {
     fn as_str(&self) -> &'static str {
         match self {
-            MatchBy::RunId => MATCH_BY_RUN_ID,
+            MatchBy::RunId => "run_id",
         }
     }
 }
@@ -200,7 +196,7 @@ pub fn normalize(run_dir: &Path) -> Option<Value> {
 
     let status = if pending_gate.is_some() || unpersisted_anchor.is_some() {
         RunStatus::Paused
-    } else if last_workflow_status == Some(LAST_WORKFLOW_FAILED) {
+    } else if last_workflow_status == Some("failed") {
         RunStatus::Failed
     } else if any_running {
         RunStatus::Running
@@ -335,14 +331,14 @@ pub fn build_context_block(a: &ChainArtefacts) -> String {
     }
 
     let mut out = String::new();
-    out.push_str(CHAIN_HEADING);
+    out.push_str("## Contexte du run précédent\n");
     out.push_str(&format!(
         "Run `{}` — pipeline `{}`, feature `{}`.\n",
         a.run_id, a.pipeline_id, a.feature
     ));
 
     if !a.stage_summaries.is_empty() {
-        out.push_str(CHAIN_SUMMARIES_HEADING);
+        out.push_str("\n### Résumés par étape\n");
         for (stage, summary) in &a.stage_summaries {
             out.push_str(&format!("- **{stage}** — {summary}\n"));
         }
@@ -352,8 +348,8 @@ pub fn build_context_block(a: &ChainArtefacts) -> String {
     for (label, body) in &a.documents {
         let share = CHAIN_BLOCK_MAX_CHARS.saturating_sub(out.chars().count()) / left;
         left -= 1;
-        let open = format!("\n### {label}\n{FENCE}\n");
-        let close = format!("\n{FENCE}\n");
+        let open = format!("\n### {label}\n{LONG_CODE_FENCE}\n");
+        let close = format!("\n{LONG_CODE_FENCE}\n");
         let around = [open.as_str(), close.as_str(), TRUNCATION_MARKER];
         let room = share.saturating_sub(around.iter().map(|part| part.chars().count()).sum());
         if room == 0 {

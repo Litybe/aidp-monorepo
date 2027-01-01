@@ -3,8 +3,7 @@
 //! implementation; `aidp-integrations` re-exports it unchanged.
 
 use crate::models::constants::settings_programs::{
-    DEFAULT_GH_PROGRAM, DEFAULT_GIT_PROGRAM, DEFAULT_POWERSHELL_PROGRAM, PROGRAM_GH, PROGRAM_GIT,
-    PROGRAM_POWERSHELL, PROGRAM_POWERSHELL_EXE,
+    PROGRAM_GH, PROGRAM_GIT, PROGRAM_POWERSHELL, PROGRAM_POWERSHELL_EXE,
 };
 use crate::models::programs_settings::ProgramsSettings;
 
@@ -12,11 +11,9 @@ use crate::models::programs_settings::ProgramsSettings;
 /// the configured executable; other names and a default setting pass through.
 pub fn configured(program: &str, programs: &ProgramsSettings) -> String {
     let (wanted, default) = match program {
-        PROGRAM_GIT => (programs.git(), DEFAULT_GIT_PROGRAM),
-        PROGRAM_GH => (programs.gh(), DEFAULT_GH_PROGRAM),
-        PROGRAM_POWERSHELL | PROGRAM_POWERSHELL_EXE => {
-            (programs.powershell(), DEFAULT_POWERSHELL_PROGRAM)
-        }
+        PROGRAM_GIT => (programs.git(), PROGRAM_GIT),
+        PROGRAM_GH => (programs.gh(), PROGRAM_GH),
+        PROGRAM_POWERSHELL | PROGRAM_POWERSHELL_EXE => (programs.powershell(), PROGRAM_POWERSHELL),
         _ => return program.to_string(),
     };
     if wanted == default {

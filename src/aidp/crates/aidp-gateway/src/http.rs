@@ -20,10 +20,11 @@ use crate::models::constants::http_status::{
     STATUS_GATEWAY_TIMEOUT, STATUS_INTERNAL, STATUS_LOCKED, STATUS_NOT_FOUND, STATUS_NO_CONTENT,
     STATUS_OK, STATUS_TOO_LARGE, STATUS_UNAUTHORIZED, STATUS_UNAVAILABLE, STATUS_UNSUPPORTED,
 };
+use crate::models::constants::routes::QUERY_REFRESH;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
 use crate::models::enums::static_lookup::StaticLookup;
-use crate::models::enums::{ApiStatus, SessionStatus};
+use crate::models::enums::{ApiStatus, OriginKind, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
 use crate::models::worktree_ensure_response::WorktreeEnsureResponse;
 use crate::models::{AdoptRequest, ApiError};
@@ -36,12 +37,28 @@ use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_daemon_client::TOKEN_HEADER;
+use aidp_gateway_base::models::constants::engine::ENGINE_PROMPT;
+use aidp_gateway_base::models::constants::http_api::FLOWS_SEGMENT;
+use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
+use aidp_gateway_base::models::constants::http_api::PATH_REQUIRED_MESSAGE;
+use aidp_gateway_base::models::constants::http_api::PROJECT_NOT_FOUND;
+use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
+use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
+use aidp_gateway_base::models::constants::http_api::QUERY_STATUS;
+use aidp_gateway_base::models::constants::http_api::SESSION_NOT_FOUND;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::{invalid_body, parse_body};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_util::env::HOOK_TOKEN_ENV;
+use aidp_util::env::READ_ONLY_ENV;
 use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
+use aidp_util::http::APPLICATION_JSON;
+use aidp_util::http::AUTHORIZATION;
+use aidp_util::http::BEARER_PREFIX;
+use aidp_util::http::CONTENT_TYPE;
+use aidp_util::http::EVENT_STREAM;
 use aidp_util::sync::lock;
 use aidp_util::url::decode_query;
 use anyhow::anyhow;
@@ -68,7 +85,6 @@ const WORKTREE_CAP_REASON: &str = "worktree_cap";
 const TICKET_NOT_FOUND_MESSAGE: &str = "no such ticket";
 const UNKNOWN_PROJECT_MESSAGE: &str = "no project registered for the ticket";
 const DEFAULT_BODY_CAPACITY: usize = 8192;
-const HEADER_CONTENT_TYPE: &str = "Content-Type";
 const HEADER_CACHE_CONTROL: &str = "Cache-Control";
 const HEADER_CONTENT_SECURITY_POLICY: &str = "Content-Security-Policy";
 const HEADER_CONTENT_TYPE_OPTIONS: &str = "X-Content-Type-Options";
@@ -78,55 +94,37 @@ const CSP_SANDBOX: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbo
 const NOSNIFF: &str = "nosniff";
 const HEADER_ORIGIN: &str = "Origin";
 const HEADER_VARY: &str = "Vary";
-const HEADER_AUTHORIZATION: &str = "Authorization";
 const HEADER_HUB_SIGNATURE: &str = "X-Hub-Signature-256";
 const HEADER_GITHUB_EVENT: &str = "X-GitHub-Event";
 const QUERY_REPO: &str = "repo";
-const QUERY_REFRESH: &str = "refresh";
 const HEADER_ALLOW_ORIGIN: &str = "Access-Control-Allow-Origin";
 const HEADER_ALLOW_HEADERS: &str = "Access-Control-Allow-Headers";
 const HEADER_ALLOW_METHODS: &str = "Access-Control-Allow-Methods";
 const HEADER_ALLOW_MAX_AGE: &str = "Access-Control-Max-Age";
 const CORS_MAX_AGE: &str = "86400";
 const CORS_ALLOWED_HEADERS: &str = "Content-Type, Authorization, X-Aidp-Token";
-const CONTENT_TYPE_JSON: &str = "application/json";
-const CONTENT_TYPE_EVENT_STREAM: &str = "text/event-stream";
 const CACHE_NO_CACHE: &str = "no-cache";
-const BEARER_PREFIX: &str = "Bearer ";
 const INVALID_HEADER_MESSAGE: &str = "valid header";
 const SEGMENT_HOOKS: &str = "hooks";
 const SEGMENT_EVENTS: &str = "events";
-const ORIGIN_API: &str = "api";
-const ORIGIN_UI: &str = "ui";
-const ENGINE_PROMPT: &str = "prompt";
-const ENV_HOOK_TOKEN: &str = "AIDP_HOOK_TOKEN";
-const ENV_READ_ONLY: &str = "AIDP_READ_ONLY";
 const ENV_MAX_BODY_BYTES: &str = "AIDP_MAX_BODY_BYTES";
 /// Minimum `AIDP_UI_TOKEN` length to listen off-loopback.
 const MIN_LAN_TOKEN_LEN: usize = 32;
 const QUERY_ES: &str = "es";
-const QUERY_LIMIT: &str = "limit";
-const QUERY_STATUS: &str = "status";
-const QUERY_PROJECT: &str = "project";
 use crate::models::constants::launch_defaults::{
-    PROVIDERS_CONFIG_INVALID, QUERY_PROVIDER, SEGMENT_LAUNCH_DEFAULTS,
+    PROVIDERS_CONFIG_INVALID, SEGMENT_LAUNCH_DEFAULTS,
 };
 use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, ORIGIN_EXTERNAL, QUERY_ORIGIN};
+use aidp_gateway_base::models::constants::http_api::QUERY_PROVIDER;
 const CACHE_INVALIDATOR_THREAD: &str = "cache-invalidator";
 const MEMORY_EVENT_PREFIX: &str = "memory.";
-const SESSION_NOT_FOUND: &str = "session not found";
-const PROJECT_NOT_FOUND: &str = "project not found";
 const HOME_NOT_FOUND: &str = "cannot locate the home directory";
 const ROUTE_NOT_FOUND: &str = "not found";
 const UNAUTHORIZED_MESSAGE: &str = "unauthorized";
 const FORBIDDEN_ORIGIN_MESSAGE: &str = "forbidden origin";
 const READ_ONLY_MESSAGE: &str = "read-only mode: set AIDP_READ_ONLY=0 to allow writes";
 const INVALID_JSON_MESSAGE: &str = "invalid JSON body";
-const NO_VAULT_MESSAGE: &str = "no vault configured";
-const PATH_REQUIRED_MESSAGE: &str = "path is required";
-const FLOWS_SEGMENT: &str = "flows";
 const FLOWS_UNAVAILABLE_MESSAGE: &str = "flows unavailable: no vault";
-const DEFAULT_RESUME_PROMPT: &str = "Continue the pipeline from where it stopped.";
 
 pub struct App {
     pub bus: Arc<Bus>,
@@ -254,9 +252,6 @@ pub const TOO_MANY_REQUESTS_MESSAGE: &str = "too many requests in flight";
 
 /// Error message of the `503` answered when every stream slot is taken.
 pub const TOO_MANY_STREAMS_MESSAGE: &str = "too many open streams";
-
-/// HTTP status answered when every request slot is taken.
-const SERVICE_UNAVAILABLE: u16 = 503;
 
 /// Environment variable overriding [`MAX_INFLIGHT_REQUESTS`].
 const MAX_INFLIGHT_REQUESTS_ENV: &str = "AIDP_MAX_INFLIGHT_REQUESTS";
@@ -423,13 +418,10 @@ fn refuse_saturated(request: Request) {
 /// Answers `503` with `message` as the error.
 fn refuse_unavailable(request: Request, message: &str) {
     let logged_path = loggable_path(request.url());
-    warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: {message}");
-    let body = ApiError::refused(SERVICE_UNAVAILABLE, message)
-        .1
-        .to_string();
-    let mut response =
-        Response::from_string(body).with_status_code(StatusCode(SERVICE_UNAVAILABLE));
-    response.add_header(hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON));
+    warn!(method = %request.method(), path = %logged_path, status = STATUS_UNAVAILABLE, "request refused: {message}");
+    let body = ApiError::refused(STATUS_UNAVAILABLE, message).1.to_string();
+    let mut response = Response::from_string(body).with_status_code(StatusCode(STATUS_UNAVAILABLE));
+    response.add_header(hdr(CONTENT_TYPE, APPLICATION_JSON));
     let _ = request.respond(response);
 }
 
@@ -1298,7 +1290,7 @@ pub fn serve(
     };
     crate::store::ensure_dir(&dir);
     let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&dir)?;
-    let hook_token = std::env::var(ENV_HOOK_TOKEN).unwrap_or_default();
+    let hook_token = std::env::var(HOOK_TOKEN_ENV).unwrap_or_default();
     if hook_token.is_empty() {
         warn!("AIDP_HOOK_TOKEN not set — inbound webhooks (/api/hooks/:id) are disabled");
     }
@@ -1307,7 +1299,7 @@ pub fn serve(
     if ui_token.is_empty() {
         warn!("AIDP_UI_TOKEN not set — off-loopback callers get 401 on every route");
     }
-    let read_only = aidp_util::env::is_enabled(&std::env::var(ENV_READ_ONLY).unwrap_or_default());
+    let read_only = aidp_util::env::is_enabled(&std::env::var(READ_ONLY_ENV).unwrap_or_default());
     if read_only {
         info!("AIDP_READ_ONLY — POST/PUT/PATCH/DELETE refused outside /api/hooks");
     }
@@ -1683,7 +1675,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (url.clone(), String::new()),
     };
-    let auth = header_value(&req, HEADER_AUTHORIZATION);
+    let auth = header_value(&req, AUTHORIZATION);
     let xtoken = header_value(&req, TOKEN_HEADER);
     let origin_hdr = header_value(&req, HEADER_ORIGIN);
     let hub_sig = header_value(&req, HEADER_HUB_SIGNATURE);
@@ -1828,7 +1820,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         Reply::Json(code, v) => {
             let (body, encoding) = crate::static_ui::encode_json(v.to_string(), &accept_encoding);
             let mut r = Response::from_data(body).with_status_code(StatusCode(code));
-            r.add_header(hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON));
+            r.add_header(hdr(CONTENT_TYPE, APPLICATION_JSON));
             r.add_header(hdr(
                 HEADER_VARY,
                 crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
@@ -1853,7 +1845,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         }
         Reply::Text(code, body, content_type) => {
             let mut r = Response::from_string(body).with_status_code(StatusCode(code));
-            r.add_header(hdr(HEADER_CONTENT_TYPE, content_type));
+            r.add_header(hdr(CONTENT_TYPE, content_type));
             for h in cors {
                 r.add_header(h);
             }
@@ -1861,7 +1853,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         }
         Reply::Asset(asset) => {
             let mut r = Response::from_data(asset.bytes).with_status_code(StatusCode(STATUS_OK));
-            r.add_header(hdr(HEADER_CONTENT_TYPE, &asset.content_type));
+            r.add_header(hdr(CONTENT_TYPE, &asset.content_type));
             r.add_header(hdr(HEADER_CACHE_CONTROL, CACHE_PRIVATE_DAY));
             r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, CSP_SANDBOX));
             r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
@@ -1900,7 +1892,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
             if let Some(value) = &file.content_disposition {
                 r.add_header(hdr(HEADER_CONTENT_DISPOSITION, value));
             }
-            r.add_header(hdr(HEADER_CONTENT_TYPE, file.content_type));
+            r.add_header(hdr(CONTENT_TYPE, file.content_type));
             r.add_header(hdr(HEADER_CACHE_CONTROL, file.cache_control));
             r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
             if let Some(policy) = file.content_security_policy {
@@ -1932,7 +1924,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
             };
             drop(slot);
             let mut headers = vec![
-                hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_EVENT_STREAM),
+                hdr(CONTENT_TYPE, EVENT_STREAM),
                 hdr(HEADER_CACHE_CONTROL, CACHE_NO_CACHE),
             ];
             headers.extend(cors);
@@ -2104,79 +2096,6 @@ fn res_reply(r: anyhow::Result<()>) -> Reply {
     }
 }
 
-/// Continues a conversation under its own id; a pipeline or workflow session continues in a new chat.
-fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
-    let Some(parent) = app.sessions.get(id) else {
-        return err(STATUS_NOT_FOUND, SESSION_NOT_FOUND);
-    };
-    if parent.engine == ENGINE_PROMPT && !parent.is_automatic() {
-        if !parent.status.is_final() {
-            let reason = crate::models::constants::session_resume::RELAUNCH_NOT_ENDED;
-            return err(STATUS_CONFLICT, reason);
-        }
-        let text = |name: &str| body[name].as_str().map(str::to_string);
-        let change = StartRequest {
-            follow_up: text("prompt").filter(|prompt| !prompt.trim().is_empty()),
-            permission_mode: text("permissionMode"),
-            max_budget_usd: body["maxBudgetUsd"].as_f64(),
-            auto_close: body["autoClose"].as_bool(),
-            ..Default::default()
-        };
-        return match app.sessions.relaunch(id, change) {
-            Ok(record) => Reply::Json(STATUS_OK, json!(record)),
-            Err(e) => api_err(e),
-        };
-    }
-    match app.sessions.start(resume_request(parent, body)) {
-        Ok(l) => Reply::Json(STATUS_OK, l.to_json()),
-        Err(e) => api_err(e),
-    }
-}
-
-/// The launch that resumes `parent` in the folder it worked in, for the same ticket.
-fn resume_request(parent: SessionRecord, body: &Value) -> StartRequest {
-    let prompt = body["prompt"]
-        .as_str()
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or(DEFAULT_RESUME_PROMPT);
-    let mut origin: Origin =
-        serde_json::from_value(body["origin"].clone()).unwrap_or_else(|_| Origin::new(ORIGIN_API));
-    origin.r#ref = Some(parent.id.clone());
-    origin.label = Some(
-        format!("resume {}", parent.template_id.clone().unwrap_or_default())
-            .trim()
-            .to_string(),
-    );
-    let auto_close = body["autoClose"]
-        .as_bool()
-        .unwrap_or(origin.kind != ORIGIN_UI);
-    StartRequest {
-        project_id: parent.project_id.clone(),
-        engine: Some(ENGINE_PROMPT.to_string()),
-        prompt: Some(prompt.to_string()),
-        permission_mode: Some(
-            body["permissionMode"]
-                .as_str()
-                .map(|s| s.to_string())
-                .unwrap_or(parent.permission_mode.clone()),
-        ),
-        model: parent.model.clone(),
-        max_budget_usd: body["maxBudgetUsd"].as_f64().or(parent.max_budget_usd),
-        target: parent.target,
-        title: body["title"].as_str().map(str::to_string),
-        workspace: Some(crate::models::WorkspaceRequest {
-            kind: crate::models::enums::WorkspaceKind::Path,
-            ticket: None,
-            name: None,
-            path: Some(parent.cwd),
-        }),
-        resume_from: Some(parent.id),
-        origin: Some(origin),
-        auto_close: Some(auto_close),
-        ..Default::default()
-    }
-}
-
 /// Opens the ticket store for a route handler, once a vault root is in hand.
 /// See [`ticket_store_or_503`] for the `503` answered when there is none.
 fn open_ticket_store(vault_root: &str) -> anyhow::Result<TicketStore> {
@@ -2188,7 +2107,7 @@ fn open_ticket_store(vault_root: &str) -> anyhow::Result<TicketStore> {
 macro_rules! ticket_store_or_503 {
     ($app:expr) => {{
         if $app.vault_root.as_os_str().is_empty() {
-            return Ok(err(SERVICE_UNAVAILABLE, NO_VAULT_MESSAGE));
+            return Ok(err(STATUS_UNAVAILABLE, NO_VAULT_MESSAGE));
         }
         open_ticket_store(&$app.vault_root.display().to_string())?
     }};
@@ -2306,7 +2225,8 @@ fn workspace_files(
     missing: &str,
     q: &HashMap<String, String>,
 ) -> anyhow::Result<Reply> {
-    use crate::models::constants::session_files::{DEFAULT_FILE_LIMIT, QUERY_FILTER, QUERY_LIMIT};
+    use crate::models::constants::session_files::{DEFAULT_FILE_LIMIT, QUERY_FILTER};
+    use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
     let Some(root) = root else {
         return Ok(err(STATUS_NOT_FOUND, missing));
     };

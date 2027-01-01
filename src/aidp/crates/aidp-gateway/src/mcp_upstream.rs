@@ -4,8 +4,13 @@ use crate::models::constants::mcp_hub::*;
 use crate::models::enums::mcp_upstream_error::McpUpstreamError;
 use crate::models::mcp_message::McpMessage;
 use crate::models::mcp_message_error::McpMessageError;
+use aidp_agents::models::constants::json_rpc::CODE_METHOD_NOT_FOUND;
+use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
 use aidp_agents::{McpServerConfig, McpTransport};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_util::http::APPLICATION_JSON;
+use aidp_util::http::CONTENT_TYPE;
+use aidp_util::http::EVENT_STREAM;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -252,7 +257,7 @@ impl HttpUpstream {
             .post(&self.url)
             .timeout(limit)
             .set(HEADER_ACCEPT, ACCEPT_BOTH)
-            .set(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON);
+            .set(CONTENT_TYPE, APPLICATION_JSON);
         for (name, value) in &self.headers {
             request = request.set(name, value);
         }
@@ -323,7 +328,7 @@ impl McpUpstream for HttpUpstream {
         self.next_id += 1;
         let id = self.next_id;
         let response = self.post(&outgoing(Some(id), method, Some(params)), limit)?;
-        if response.content_type() == CONTENT_TYPE_EVENT_STREAM {
+        if response.content_type() == EVENT_STREAM {
             event_stream_answer(BufReader::new(response.into_reader()), id)
         } else {
             json_answer(response.into_reader(), id)

@@ -3,7 +3,10 @@
 pub use aidp_agents::config::HERMES_PROGRAM;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
 pub use aidp_util::env::HERMES_BIN_ENV;
-use aidp_util::env::{AUTO_APPROVE_GATES_ENV, RUN_ENV};
+use aidp_util::env::{
+    ALLOWED_PUSH_BRANCH_ENV, AUTONOMOUS_ENV, AUTO_APPROVE_GATES_ENV, HEADLESS_SESSION_ENV, RUN_ENV,
+    STAGE_ENV,
+};
 use std::time::Duration;
 
 use crate::models::constants::hermes_messages::{
@@ -18,13 +21,9 @@ pub const ONESHOT_FLAG: &str = "--oneshot";
 pub const QUERY_FILE_FLAG: &str = "--query-file";
 pub const STDIN_FILE: &str = "-";
 pub const FORMAT_FLAG: &str = "--format";
-pub const STREAM_JSON: &str = "stream-json";
 pub const YOLO_FLAG: &str = "--yolo";
 pub const SOURCE_FLAG: &str = "--source";
-pub const SOURCE_TOOL: &str = "tool";
 pub const MODEL_FLAG: &str = "-m";
-/// Tier whose model a launch with no model falls back to when the entry has no catalog.
-pub const DEFAULT_MODEL_TIER: &str = "medium";
 /// Reasoning effort of one run; hermes chat --help lists its levels.
 pub const REASONING_FLAG: &str = "--reasoning";
 pub const HERMES_EFFORTS: [&str; 8] = [
@@ -43,14 +42,12 @@ pub const RESERVED_ENV_PREFIXES: [&str; 1] = ["HERMES_"];
 /// prompt states the run and the stage.
 pub const SESSION_ENV: [&str; 6] = [
     RUN_ENV,
-    "AIDP_STAGE",
-    "AIDP_AUTONOMOUS",
-    "AIDP_HEADLESS_SESSION",
-    "AIDP_ALLOWED_PUSH_BRANCH",
+    STAGE_ENV,
+    AUTONOMOUS_ENV,
+    HEADLESS_SESSION_ENV,
+    ALLOWED_PUSH_BRANCH_ENV,
     AUTO_APPROVE_GATES_ENV,
 ];
-/// How long a process may print nothing at startup.
-pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a process that started may stay silent before its turn is failed.
 pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long a process may take to exit after its input was closed, before it is killed.

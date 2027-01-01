@@ -5,7 +5,8 @@ use aidp_agents::{AgentEvent, AgentSpec, PermissionMode, ProvidersConfig};
 use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::FakeProvider;
 
-use super::{delegated_launch, output_tail, persona_body, run_delegated};
+use super::{delegated_launch, output_tail, parse_mode, persona_body, run_delegated};
+use crate::models::delegation_request::DelegationRequest;
 
 const PROVIDERS: &str = include_str!("../fixtures/agent_delegation/providers.json");
 const WORKER: &str = include_str!("../fixtures/agent_delegation/worker.md");
@@ -15,7 +16,6 @@ const UNKNOWN_PROVIDER: &str = "ghost";
 const TIER: &str = "sonnet";
 const UNMAPPED_TIER: &str = "haiku";
 const MAPPED_MODEL: &str = "auto:coding";
-const PERMISSION_MODE: &str = "acceptEdits";
 const PERSONA: &str = "You are the worker.\nStay in scope.\n";
 const PLAIN_PERSONA: &str = "No front matter here.\n";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -45,11 +45,13 @@ fn spec() -> AgentSpec {
 fn alias_launch_carries_the_mapped_model_mode_and_persona() {
     let (provider, spec) = delegated_launch(
         &config(),
-        ALIAS_PROVIDER,
-        TIER,
-        PERMISSION_MODE,
-        Some(PERSONA),
-        Path::new("."),
+        &DelegationRequest {
+            provider: ALIAS_PROVIDER,
+            tier: TIER,
+            permission_mode: PermissionMode::AcceptEdits,
+            persona: Some(PERSONA),
+            work_dir: Path::new("."),
+        },
     )
     .unwrap();
     assert_eq!(provider.id(), ALIAS_PROVIDER);
@@ -64,11 +66,13 @@ fn alias_launch_carries_the_mapped_model_mode_and_persona() {
 fn unmapped_tier_is_passed_unchanged() {
     let (_, spec) = delegated_launch(
         &config(),
-        ALIAS_PROVIDER,
-        UNMAPPED_TIER,
-        PERMISSION_MODE,
-        None,
-        Path::new("."),
+        &DelegationRequest {
+            provider: ALIAS_PROVIDER,
+            tier: UNMAPPED_TIER,
+            permission_mode: PermissionMode::AcceptEdits,
+            persona: None,
+            work_dir: Path::new("."),
+        },
     )
     .unwrap();
     assert_eq!(spec.model.as_deref(), Some(UNMAPPED_TIER));
@@ -81,26 +85,19 @@ fn unusable_provider_or_mode_is_refused() {
     for provider in [NO_RUNNER_PROVIDER, UNKNOWN_PROVIDER] {
         let error = delegated_launch(
             &config(),
-            provider,
-            TIER,
-            PERMISSION_MODE,
-            None,
-            Path::new("."),
+            &DelegationRequest {
+                provider,
+                tier: TIER,
+                permission_mode: PermissionMode::AcceptEdits,
+                persona: None,
+                work_dir: Path::new("."),
+            },
         )
         .err()
         .unwrap();
         assert!(error.to_string().contains(provider), "{error}");
     }
-    let error = delegated_launch(
-        &config(),
-        ALIAS_PROVIDER,
-        TIER,
-        "nope",
-        None,
-        Path::new("."),
-    )
-    .err()
-    .unwrap();
+    let error = parse_mode("nope").err().unwrap();
     assert!(error.to_string().contains("nope"));
 }
 

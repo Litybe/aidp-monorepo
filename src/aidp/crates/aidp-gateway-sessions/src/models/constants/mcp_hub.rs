@@ -5,8 +5,6 @@ pub use aidp_agents::models::constants::mcp::HUB_SERVER_NAME as SERVER_NAME;
 pub const SUBCOMMAND_ARGS: [&str; 2] = ["mcp", "hub"];
 pub const SESSION_FLAG: &str = "--session";
 pub const CWD_FLAG: &str = "--cwd";
-/// With the hub itself, the only server active without being asked for.
-pub const DEFAULT_ACTIVE_SERVER: &str = "aidp-rag";
 pub const ALLOWED_TOOLS: [&str; 3] = [
     "mcp__hub__mcp_search",
     "mcp__hub__mcp_call",
@@ -23,9 +21,5 @@ pub const ART_SERVERS: [&str; 2] = ["aseprite", "pixellab"];
 pub const AUDIO_KIND: &str = "audio";
 pub const AUDIO_SERVERS: [&str; 1] = ["pixellab"];
 pub const ID_SEPARATOR: char = '-';
-pub const PIPELINE_TEMPLATES_DIR: &str = "templates";
-pub const PROJECT_PIPELINES_DIR: &str = ".aidp/pipeline/flow";
-/// In a deny list, every tool of the server.
-pub const ALL_TOOLS: &str = "*";
 /// Allow rule of every tool of a server plugged straight into a session.
 pub const SERVER_RULE_PREFIX: &str = "mcp__";

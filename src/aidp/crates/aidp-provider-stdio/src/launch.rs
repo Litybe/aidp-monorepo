@@ -1,5 +1,6 @@
 //! The parts of a launch every CLI shares: process description, environment, persona and prompt.
 
+use aidp_agents::models::agent_spec::denies_whole_server;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -7,9 +8,7 @@ use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
-use crate::models::constants::launch::{
-    ALL_TOOLS, ALL_TOOLS_LABEL, DENIED_MCP_NOTE_PREFIX, RULE_SEPARATOR,
-};
+use crate::models::constants::launch::{ALL_TOOLS_LABEL, DENIED_MCP_NOTE_PREFIX, RULE_SEPARATOR};
 use crate::models::launch_policy::LaunchPolicy;
 
 /// Whether `name` starts with one of the `prefixes` only a provider entry may set.
@@ -57,7 +56,7 @@ pub fn with_denied_mcp_note(spec: &AgentSpec, message: &str) -> String {
         .denied_mcp_tools
         .iter()
         .map(|(server, tools)| {
-            if tools.is_empty() || tools.iter().any(|tool| tool == ALL_TOOLS) {
+            if denies_whole_server(tools) {
                 format!("{server} {ALL_TOOLS_LABEL}")
             } else {
                 format!("{server} ({})", tools.join(RULE_SEPARATOR))

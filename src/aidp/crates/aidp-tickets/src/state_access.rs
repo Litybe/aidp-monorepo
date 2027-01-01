@@ -10,11 +10,12 @@ use crate::config;
 use crate::import;
 use crate::models::constants::sql::COUNT_IMPORTED_NOTES;
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED,
-    META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
+    IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
+    META_TICKETS_IMPORTED, META_VAULT_ROOT,
 };
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::{import_state, StateDb};
+use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
 use aidp_util::sync::lock;
 use anyhow::Context;
 use rusqlite::Connection;
@@ -155,7 +156,7 @@ fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
     if checked.iter().any(|known| known == dir) {
         return Ok(());
     }
-    let file = dir.join(CONFIG_FILE);
+    let file = dir.join(CONFIG_YAML_FILE);
     let missing = matches!(std::fs::metadata(&file), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
     if missing {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -168,7 +169,7 @@ fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
 
 /// `config.yaml` of the vault's state directory.
 pub fn config_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
-    state_dir(vault_root).map(|dir| dir.join(CONFIG_FILE))
+    state_dir(vault_root).map(|dir| dir.join(CONFIG_YAML_FILE))
 }
 
 /// `routing.yaml` of the vault's state directory.

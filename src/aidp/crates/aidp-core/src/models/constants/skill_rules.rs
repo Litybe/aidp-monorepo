@@ -1,9 +1,5 @@
 //! Literals of the skill rules diff checker.
 
-use crate::models::enums::skill_rule::SkillRule;
-
-/// Every rule of the catalogue.
-pub const ALL_SKILL_RULES: &[SkillRule] = &[SkillRule::NoLineComment, SkillRule::NoTicketReference];
 /// Iteration number stamped on generated findings.
 pub const GENERATED_ITERATION: u32 = 1;
 /// Schema version stamped on generated findings.

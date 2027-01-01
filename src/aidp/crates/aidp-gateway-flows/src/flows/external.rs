@@ -154,7 +154,7 @@ impl Executor {
                 let created_at = step_state.started_at.clone().unwrap_or_else(|| self.now());
                 let name = step.use_.clone().unwrap_or_default();
                 let waiting_for_caller = step_state.status == StepStatus::WaitingExternal
-                    && step_state.reason.as_deref() == Some(StepReason::ActionWaiting.as_str());
+                    && step_state.has_reason(StepReason::ActionWaiting);
                 match (step.kind, step_state.status) {
                     (StepKind::Action, StepStatus::Running | StepStatus::WaitingExternal)
                         if (step_state.status == StepStatus::Running || waiting_for_caller)
@@ -403,7 +403,7 @@ impl Executor {
                     || state.steps.get(&target.step).is_some_and(|step| {
                         !target.manual
                             && step.status == StepStatus::WaitingExternal
-                            && step.reason.as_deref() == Some(StepReason::ActionWaiting.as_str())
+                            && step.has_reason(StepReason::ActionWaiting)
                             && step.detail.as_deref() == Some(reason.as_str())
                             && step.outputs == outputs
                     });

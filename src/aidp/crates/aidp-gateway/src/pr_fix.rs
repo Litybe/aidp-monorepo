@@ -11,8 +11,8 @@ use crate::models::constants::pr_fix_limits::{TAIL_LINE_SEPARATOR, TRANSCRIPT_TA
 use crate::models::constants::pr_fix_messages::{
     BAD_REPO_MESSAGE, BECAME_BUSY_MESSAGE, BUSY_MESSAGE_PREFIX, EMPTY_SELECTION_MESSAGE,
     NOT_MINE_MESSAGE, NO_OPEN_THREAD_MESSAGE, NO_PROJECT_MESSAGE, NO_SKILL_ROOT_MESSAGE,
-    NO_VAULT_MESSAGE, PR_CLOSED_MESSAGE, PR_MERGED_MESSAGE, REPO_SEPARATOR, SESSION_FAILED_MESSAGE,
-    SESSION_LIMIT_MESSAGE, TITLE_PREFIX, UNKNOWN_AUTHOR,
+    PR_CLOSED_MESSAGE, PR_MERGED_MESSAGE, SESSION_FAILED_MESSAGE, SESSION_LIMIT_MESSAGE,
+    UNKNOWN_AUTHOR,
 };
 use crate::models::constants::pr_fix_permissions::PR_FIX_BASE_ALLOWED_TOOLS;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
@@ -50,12 +50,14 @@ use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::DomainError;
+use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_integrations::gh::pr_review_threads_with_handed;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
 use aidp_integrations::pr::{pr_status, PrState};
 use aidp_integrations::squad::lane::pr_key;
 use aidp_integrations::{HasErrorKind, IntegrationError};
+use aidp_util::repo_slug::REPO_SEPARATOR;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -792,7 +794,7 @@ pub fn fix_pull_request(
             r#ref: Some(format!("{repo}#{number}")),
             label: Some(format!("{repo}#{number}")),
         }),
-        title: Some(format!("{TITLE_PREFIX}{repo}#{number}")),
+        title: Some(format!("Fix PR {repo}#{number}")),
         env: BTreeMap::from([
             (AUTONOMOUS_ENV.to_string(), AUTONOMOUS_ENABLED.to_string()),
             (

@@ -1796,9 +1796,10 @@ until the dispatcher's first budget-aware tick:
 
 `lastPlan.skipped[].reason` is one of the following wire strings: `project-busy`, `no-slot`,
 `needs-routing`, `no-flow`, `no-template`, `template-without-demand-mode`, `budget:<detail>`, `paused`,
-`start-failed`, `waiting-on:<KEY>[,<KEY>...]` (unfinished blockers listed by a GitHub mirror, in its body or in GitHub's dependencies;
+`start-failed`, `pr-check-failed` (the pull request check of a GitHub project failed; the ticket stays `todo`
+and the next tick retries), `waiting-on:<KEY>[,<KEY>...]` (unfinished blockers listed by a GitHub mirror, in its body or in GitHub's dependencies;
 the ticket stays `todo` and a manual start bypasses it). Each entry also carries an optional `detail` string with the reason's specifics —
-populated for `start-failed` with the launch error, and left empty for reasons the wire string
+populated for `start-failed` with the launch error and for `pr-check-failed` with the check error, and left empty for reasons the wire string
 already states in full.
 
 `GET /api/dispatcher/budget` wraps the same persisted verdict plus live context that `dispatcher.json`

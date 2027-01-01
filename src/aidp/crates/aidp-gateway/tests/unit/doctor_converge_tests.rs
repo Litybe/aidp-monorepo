@@ -215,3 +215,18 @@ fn ten_errors_is_an_error_line_and_zero_errors_is_not() {
     assert_eq!(super::signatures("Build finished with 10 errors").len(), 1);
     assert!(super::signatures("Build finished with 0 errors").is_empty());
 }
+
+#[test]
+fn an_infra_file_keeps_its_status_letter() {
+    let file = DoctorInfraFile {
+        path: "Packages/manifest.json".to_string(),
+        status: FileChangeStatus::Modified,
+        before_bytes: Some(2),
+        after_bytes: None,
+        suspect: false,
+    };
+    assert_eq!(
+        serde_json::to_string(&file).unwrap(),
+        r#"{"path":"Packages/manifest.json","status":"M","before_bytes":2,"after_bytes":null,"suspect":false}"#
+    );
+}

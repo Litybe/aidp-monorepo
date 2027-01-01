@@ -332,10 +332,13 @@ impl<'a> MemoryManager<'a> {
         let now = self.now();
         let select = |connection: &Connection| -> Result<Vec<Memory>> {
             let mut statement = connection.prepare(&format!(
-                "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' \
+                "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = ?3 \
                  AND MAX(COALESCE(m.last_used_at, ''), m.updated_at) < ?2 ORDER BY m.num"
             ))?;
-            let rows = statement.query_map(params![project, cutoff], row_to_memory)?;
+            let rows = statement.query_map(
+                params![project, cutoff, MemoryStatus::Active.as_str()],
+                row_to_memory,
+            )?;
             let mut stale = rows.collect::<std::result::Result<Vec<_>, _>>()?;
             stale.retain(|memory| kind.is_none_or(|wanted| memory.kind == wanted));
             Ok(stale)
@@ -532,12 +535,19 @@ fn find_duplicate(connection: &Connection, new: &NewMemory) -> Result<Option<Mem
     };
     let sql = format!(
         "SELECT {MEMORY_COLUMNS} FROM memories_fts JOIN memories m ON m.num = memories_fts.rowid \
-         WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status IN ('proposed', 'active', 'stale') \
+         WHERE memories_fts MATCH ?1 AND m.project = ?2 AND m.status IN (?4, ?5, ?6) \
          ORDER BY bm25(memories_fts, {MEMORY_WEIGHTS}) LIMIT ?3"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(
-        params![expression, new.project, DEDUP_CANDIDATES as i64],
+        params![
+            expression,
+            new.project,
+            DEDUP_CANDIDATES as i64,
+            MemoryStatus::Proposed.as_str(),
+            MemoryStatus::Active.as_str(),
+            MemoryStatus::Stale.as_str()
+        ],
         row_to_memory,
     )?;
     let wanted = word_set(&combined);
@@ -632,9 +642,12 @@ fn union(target: &mut Vec<String>, extra: &[String]) {
 /// Syncs the `memory` chunks of a project with its active memories, keeping unchanged rows and vectors.
 pub(crate) fn sync_chunks(connection: &Connection, project: &str) -> Result<()> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' ORDER BY m.num"
+        "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = ?2 ORDER BY m.num"
     ))?;
-    let rows = statement.query_map(params![project], row_to_memory)?;
+    let rows = statement.query_map(
+        params![project, MemoryStatus::Active.as_str()],
+        row_to_memory,
+    )?;
     let memories = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     drop(statement);
     let active: std::collections::HashSet<String> = memories

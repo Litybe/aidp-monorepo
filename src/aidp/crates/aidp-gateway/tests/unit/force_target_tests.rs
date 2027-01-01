@@ -18,7 +18,7 @@ fn merge_lands_in_progress_in_the_test_lane_with_the_awaiting_merge_label() {
     let target = ForceTarget::Merge;
     assert_eq!(target.status(), Status::InProgress);
     assert_eq!(target.phase(), Some(Phase::Testing));
-    assert_eq!(target.state_label(), AWAITING_MERGE);
+    assert_eq!(target.state_label().suffix(), AWAITING_MERGE);
     assert!(target.restarts_flow());
     assert!(target.test_lane_first());
 }

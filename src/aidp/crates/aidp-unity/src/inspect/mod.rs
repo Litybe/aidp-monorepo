@@ -3,6 +3,7 @@
 
 mod animators;
 mod anims;
+mod asset_kind;
 mod audio;
 mod build;
 mod health;
@@ -14,6 +15,7 @@ mod prefabs;
 mod scenes;
 mod scriptables;
 mod sprites;
+mod texture_type;
 mod units;
 
 pub use animators::{
@@ -63,6 +65,7 @@ pub use sprites::{
 };
 
 use crate::assets::ASSETS_DIR;
+use crate::models::constants::diff::META_SUFFIX;
 use crate::UnityError;
 use aidp_util::paths::to_forward_slashes;
 use index_cache::{Entry, Listing, Parsed};
@@ -72,7 +75,6 @@ use std::path::Path;
 use std::sync::Arc;
 use units::{parse_yaml, GUID_QUOTE_RE};
 
-const META_EXT: &str = ".meta";
 /// Folders whose `.meta` only declare GUIDs a project may reference.
 const EXTERNAL_DIRS: [&str; 2] = ["Packages", "Library/PackageCache"];
 const TEXT_EXTS: [&str; 10] = [
@@ -89,7 +91,7 @@ const TEXT_EXTS: [&str; 10] = [
 ];
 /// Scenes and prefabs: where a missing script matters.
 const SCRIPT_HOLDER_EXTS: [&str; 2] = ["prefab", "unity"];
-const YAML_HEADER: &[u8] = b"%YAML";
+pub(super) const YAML_HEADER: &[u8] = b"%YAML";
 const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
 const BUILTIN_GUIDS: [&str; 3] = [
     "0000000000000000e000000000000000",
@@ -354,7 +356,7 @@ impl ProjectIndex {
 }
 
 fn is_meta(path: &Path) -> bool {
-    path.to_string_lossy().ends_with(META_EXT)
+    path.to_string_lossy().ends_with(META_SUFFIX)
 }
 
 fn guid_in(text: &str) -> Option<String> {

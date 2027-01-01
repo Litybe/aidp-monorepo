@@ -11,7 +11,6 @@ pub const DIFF_ADDED: char = '+';
 pub const DIFF_REMOVED: char = '-';
 pub const DIFF_NO_NEWLINE: char = '\\';
 
-pub const GH_API: &str = "api";
 pub const HEAD_SHA_POINTER: &str = "/head/sha";
 pub const FILES_PER_PAGE: u32 = 100;
 pub const FIRST_PAGE: u32 = 1;

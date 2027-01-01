@@ -46,6 +46,7 @@ pub mod queued_launch;
 pub mod ticket_flow_request;
 pub mod ticket_locator;
 pub mod ticket_status_event;
+pub mod unknown_workspace_kind;
 pub mod unsettled_runs;
 pub mod workspace;
 pub mod workspace_lock;

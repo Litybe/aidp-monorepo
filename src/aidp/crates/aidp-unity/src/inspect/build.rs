@@ -2,7 +2,7 @@
 
 use super::health::is_unused_candidate;
 use super::kinds::category_of;
-use super::ProjectIndex;
+use super::{ProjectIndex, YAML_HEADER};
 use crate::bridge_file::write_atomic;
 use crate::project::editor_version;
 use crate::UnityError;
@@ -14,7 +14,6 @@ use std::sync::LazyLock;
 
 const BUILD_SETTINGS_FILE: &str = "ProjectSettings/EditorBuildSettings.asset";
 const BUILD_REPORT_FILE: &str = "Library/LastBuild.buildreport";
-const YAML_HEADER: &[u8] = b"%YAML";
 const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 const TOP_FOLDERS: usize = 15;
 const TOP_ASSETS: usize = 30;

@@ -1,6 +1,7 @@
 //! Translation of `hermes acp` JSON-RPC frames into the neutral events of `aidp-agents`.
 //! Checked against Hermes Agent 0.23.5 captures: replayed history, background turns, clarify cards.
 
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use std::collections::HashMap;
 
 use aidp_agents::{AgentAnswer, AgentEvent, AgentTask, TokenUsage};
@@ -25,9 +26,9 @@ use crate::models::constants::hermes_acp::{
     DELEGATE_TOOL, EDIT_APPROVAL_PREFIX, JOINED_NOTICE, METHOD_ELICITATION,
     METHOD_REQUEST_PERMISSION, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
     METHOD_SESSION_UPDATE, MODEL_OPTION_ID, MODEL_PROVIDER_JOINER, MULTI_SELECT_SEPARATOR,
-    NOTICE_MODE, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE, OPTION_REJECT_ONCE, OPTION_SKIP,
-    PROVIDER_SEPARATOR, QUEUED_NOTICE_PREFIX, RECOMMENDED_SUFFIX, REVIEW_MARKER, REVIEW_TOOL,
-    SKILL_LOADING_PREFIX, SKILL_NAME_END, SKILL_VIEW_TOOL, TITLE_SEPARATOR, TYPE_ARRAY,
+    NOTICE_MODE, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE, OPTION_REJECT_ONCE, PROVIDER_SEPARATOR,
+    QUEUED_NOTICE_PREFIX, RECOMMENDED_SUFFIX, REVIEW_MARKER, REVIEW_TOOL, SKILL_LOADING_PREFIX,
+    SKILL_NAME_END, SKILL_VIEW_TOOL, TYPE_ARRAY,
 };
 use crate::models::enums::acp_permission_kind::AcpPermissionKind;
 use crate::models::enums::acp_session_update::AcpSessionUpdate;
@@ -39,9 +40,6 @@ use crate::models::neutral_question::NeutralQuestion;
 use crate::models::{
     cancelled_reply, elicitation_reply, selected_reply, HermesAcpTranslator, ModelResolution,
     PendingClarify, PendingClarifyBatch, PendingClarifyQuestion, PendingPermission,
-};
-use aidp_provider_stdio::models::constants::child_process::{
-    ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, SUCCESS_SUBTYPE,
 };
 
 /// The reply to send; one that cannot be serialized is logged and never sent as `null`.
@@ -488,7 +486,7 @@ impl HermesAcpTranslator {
         let option_id = options
             .iter()
             .find(|(id, name)| Some(id.as_str()) == choice_ref || Some(name.as_str()) == choice_ref)
-            .map_or(OPTION_SKIP, |(id, _)| id.as_str());
+            .map_or("skip", |(id, _)| id.as_str());
         writable(selected_reply(&id, option_id))
     }
 
@@ -562,9 +560,7 @@ impl HermesAcpTranslator {
                 .collect(),
             AcpSessionUpdate::ToolCall(call) => {
                 let title = call.title.as_str().unwrap_or_default();
-                let name = title
-                    .split_once(TITLE_SEPARATOR)
-                    .map_or(title, |(name, _)| name);
+                let name = title.split_once(": ").map_or(title, |(name, _)| name);
                 if name == CLARIFY_TOOL {
                     self.clarify_batch = parse_clarify_batch(&call);
                 }
@@ -856,7 +852,7 @@ impl HermesAcpTranslator {
         let reply = std::mem::take(&mut self.message_text).trim().to_string();
         self.reset_turn();
         if let Some(message) = failure {
-            return vec![turn_ended(true, ERROR_SUBTYPE, message, None)];
+            return vec![turn_ended(true, TurnSubtype::Error.as_str(), message, None)];
         }
         let result = read::<AcpPromptResult>(result);
         let stop = result.stop_reason;
@@ -865,11 +861,11 @@ impl HermesAcpTranslator {
             Some(AcpStopReason::Refusal | AcpStopReason::MaxTokens)
         );
         let subtype = if is_error {
-            ERROR_SUBTYPE
+            TurnSubtype::Error.as_str()
         } else if stop == Some(AcpStopReason::Cancelled) {
-            INTERRUPTED_SUBTYPE
+            TurnSubtype::Interrupted.as_str()
         } else {
-            SUCCESS_SUBTYPE
+            TurnSubtype::Success.as_str()
         };
         vec![turn_ended(
             is_error,

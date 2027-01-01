@@ -1,10 +1,8 @@
-//! End-to-end tests for LOC-30's typed errors: `aidp validate` names the
-//! malformed file, a broken composite child names both the stage and the
-//! child file, a missing `AIDP_JIRA_BASE` names the remedy, and `aidp ci
-//! status --refresh` with no `gh` on PATH reports a real lookup failure
-//! rather than the ordinary "no pull request" skip. Two non-regression
-//! checks close the suite: `aidp gateway status` against an unreachable
-//! daemon, and an illegal ticket transition leaving the board untouched.
+//! End-to-end tests for typed errors: `aidp validate` names the malformed
+//! file, and a broken composite child names both the stage and the child
+//! file. Two non-regression checks close the suite: `aidp gateway status`
+//! against an unreachable daemon, and an illegal ticket transition leaving
+//! the board untouched.
 
 use crate::common;
 use common::*;

@@ -1,3 +1,4 @@
+use super::enums::TestPlatform;
 use super::{CiCurrentTest, CiTestProgress};
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +8,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct CiPlatformProgress {
     /// `EditMode` or `PlayMode`.
-    pub platform: String,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub platform: TestPlatform,
     pub total: u32,
     pub passed: u32,
     pub failed: u32,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::indexer::insert_chunks;
+use crate::models::enums::ChunkKind;
 use crate::models::raw_chunk::RawChunk;
 use crate::test_support::{indexed_store, PROJECT};
 use rusqlite::params;
@@ -201,7 +202,7 @@ fn equal_scores_are_ordered_by_id() {
         text: "quetzalcoatl".into(),
         line_start: 1,
         line_end: 1,
-        kind: "section",
+        kind: ChunkKind::Section,
         symbol: None,
     }];
     store

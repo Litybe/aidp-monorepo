@@ -3,6 +3,7 @@
 pub mod agent_executor;
 pub mod agent_job_kind;
 pub mod api_status;
+pub mod dequeue_reason;
 pub mod engine;
 pub mod flow_engine_error;
 pub mod flow_executor_mode;

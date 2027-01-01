@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::constants::knowledge_proposals::KEY_SOURCE;
 use crate::models::enums::ProposalOutcome;
 
 const REPO: &str = "Mini";
@@ -216,4 +217,20 @@ fn a_supersede_with_an_unusable_target_writes_nothing() {
             .exists());
         assert!(vault.path().join("Knowledge/_inbox/rule.md").exists());
     }
+}
+
+#[test]
+fn the_inbox_keys_are_fields_of_the_inbox_frontmatter() {
+    let fields = serde_json::to_value(InboxFrontmatter::default()).unwrap();
+    let mut keys: Vec<&str> = fields
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut expected = INBOX_KEYS.to_vec();
+    expected.extend(["domain", KEY_SOURCE, KEY_UPDATED]);
+    keys.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
 }

@@ -10,7 +10,6 @@ pub const NOT_FOUND_MESSAGE: &str =
 pub const UNSUPPORTED_DENY_RULES_MESSAGE: &str =
     "the Hermes provider cannot enforce denied shell commands: remove them or use another provider";
 pub const AUTONOMOUS_PROFILE_RULE: &str = "the autonomous deny list (force push, push to main or master, PR merge or close, rm -rf, writes to ~/.aidp, reads of secret and credential files): hermes always runs with `--yolo`";
-pub const ARGUMENTS_MESSAGE_PREFIX: &str = "Hermes CLI refused its arguments (exit code 2)";
 pub const RESUME_REFUSED_MESSAGE: &str =
     "Hermes CLI refused to resume: a previous turn of this session crashed";
 pub const ALLOWED_TOOLS_RULE: &str =

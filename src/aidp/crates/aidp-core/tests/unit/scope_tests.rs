@@ -374,3 +374,11 @@ fn a_stage_whose_rules_cannot_be_read_is_named_uninspected() {
         report.uninspected_stages
     );
 }
+
+#[test]
+fn scope_modes_round_trip_and_an_unknown_word_is_no_mode() {
+    for mode in ScopeMode::ALL {
+        assert_eq!(ScopeMode::from_label(mode.as_str()), Some(mode));
+    }
+    assert_eq!(ScopeMode::from_label("made-up-mode"), None);
+}

@@ -1,10 +1,15 @@
 //! What runs inside a session right now, derived from its events: sub-agents and background runs.
 
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_api_types::{SessionActivity, SessionBackground, SessionSubagent};
 use serde_json::Value;
 use std::collections::HashMap;
 
 const LABEL_MAX: usize = 80;
+/// Tool names that open one sub-agent, then the one that opens one per entry of its `tasks`.
+const TASK_TOOL: &str = "Task";
+const AGENT_TOOL: &str = "Agent";
+const DELEGATE_TOOL: &str = "delegate_task";
 
 fn str_of<'a>(event: &'a Value, key: &str) -> &'a str {
     event.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -50,8 +55,8 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
             subagents.retain(|s| open.contains_key(tool_use_of(s)));
         }
         let started_at = event.get("ts").and_then(Value::as_u64);
-        match str_of(event, "kind") {
-            "tool_use" => {
+        match SessionEventKind::from_label(str_of(event, "kind")) {
+            Some(SessionEventKind::ToolUse) => {
                 let id = str_of(event, "toolUseId");
                 let input = event.get("input").unwrap_or(&Value::Null);
                 let parent_id = event
@@ -59,7 +64,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 match str_of(event, "name") {
-                    "Task" | "Agent" => subagents.push(SessionSubagent {
+                    TASK_TOOL | AGENT_TOOL => subagents.push(SessionSubagent {
                         id: id.to_string(),
                         kind: "task".into(),
                         label: task_label(input),
@@ -69,7 +74,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                         effort: opt_str(input, "effort"),
                         transcript_path: None,
                     }),
-                    "delegate_task" => {
+                    DELEGATE_TOOL => {
                         let tasks = input.get("tasks").and_then(Value::as_array);
                         let (map, default_option) = crate::builtin_providers::hermes_model_map();
                         for (n, task) in tasks.into_iter().flatten().enumerate() {
@@ -94,7 +99,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                     _ => {}
                 }
             }
-            "workflow_progress" => {
+            Some(SessionEventKind::WorkflowProgress) => {
                 let run_id = str_of(event, "runId");
                 let at = runs
                     .iter()
@@ -141,8 +146,11 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
 /// Updates the open sub-agent count per `toolUseId`; returns `true` when the total changes.
 pub fn track_open_subagent(open: &mut HashMap<String, usize>, event: &Value) -> bool {
     let before: usize = open.values().sum();
-    let kind = str_of(event, "kind");
-    if matches!(kind, "turn_end" | "error") {
+    let kind = SessionEventKind::from_label(str_of(event, "kind"));
+    if matches!(
+        kind,
+        Some(SessionEventKind::TurnEnd | SessionEventKind::Error)
+    ) {
         open.clear();
         return before != 0;
     }
@@ -151,11 +159,11 @@ pub fn track_open_subagent(open: &mut HashMap<String, usize>, event: &Value) -> 
         return false;
     }
     match kind {
-        "tool_use" => match str_of(event, "name") {
-            "Task" | "Agent" => {
+        Some(SessionEventKind::ToolUse) => match str_of(event, "name") {
+            TASK_TOOL | AGENT_TOOL => {
                 open.insert(id.to_string(), 1);
             }
-            "delegate_task" => {
+            DELEGATE_TOOL => {
                 let count = event
                     .get("input")
                     .and_then(|input| input.get("tasks"))
@@ -167,7 +175,7 @@ pub fn track_open_subagent(open: &mut HashMap<String, usize>, event: &Value) -> 
             }
             _ => {}
         },
-        "tool_result" => {
+        Some(SessionEventKind::ToolResult) => {
             open.remove(id);
         }
         _ => {}

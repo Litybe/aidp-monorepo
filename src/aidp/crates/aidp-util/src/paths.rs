@@ -9,10 +9,15 @@ use crate::env::HERMES_HOME_ENV;
 const HOME_VARIABLES: [&str; 2] = ["USERPROFILE", "HOME"];
 const LOCAL_APP_DATA_VARIABLE: &str = "LOCALAPPDATA";
 const HERMES_APP_DATA_DIR: &str = "hermes";
-const HERMES_HOME_DIR: &str = ".hermes";
+/// Hermes' state directory under the user's home.
+pub const HERMES_HOME_DIR: &str = ".hermes";
+pub const SLASH: char = '/';
+pub const BACKSLASH: char = '\\';
+/// Prefix `canonicalize` puts before a Windows path.
+pub const VERBATIM_PREFIX: &str = r"\\?\";
 const DEVICE_QUESTION: char = '?';
 const UNC_MARKER: &str = "UNC";
-const UNC_PREFIX: &str = "\\\\";
+pub const UNC_PREFIX: &str = "\\\\";
 const MALFORMED_UNC_PREFIX: &str = "UNC\\";
 
 /// Where Hermes may keep its files: a non-empty `$HERMES_HOME` alone, else `%LOCALAPPDATA%/hermes`

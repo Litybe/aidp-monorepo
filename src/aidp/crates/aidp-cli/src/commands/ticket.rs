@@ -5,6 +5,7 @@ use crate::args::TicketLoc;
 use crate::ctx::{require_vault_at, Ctx};
 use aidp_core::Format;
 use aidp_tickets::cli as tickets;
+use aidp_tickets::models::enums::verdict_kind::VerdictKind;
 use aidp_tickets::store::TicketStore;
 use aidp_tickets::{BodySource, ListQuery, NewTicket, TicketEdit};
 use std::path::PathBuf;
@@ -281,35 +282,20 @@ fn ticket_vault_root_for(ctx: &Ctx, loc: &TicketLoc) -> anyhow::Result<PathBuf> 
     Ok(require_vault_at(loc.vault.as_deref(), &workspace)?.root)
 }
 
-/// Budget guard states reported by the dispatcher, serialized in lowercase.
-#[derive(serde::Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum VerdictState {
-    Allow,
-    Conservative,
-    Wait,
-    Paused,
-    #[serde(other)]
-    Unrecognized,
-}
-
-impl VerdictState {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Conservative => "conservative",
-            Self::Wait => "wait",
-            Self::Paused => "paused",
-            Self::Unrecognized => NO_VERDICT_LABEL,
-        }
-    }
+/// A verdict this version does not know reads as none.
+fn known_verdict<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<VerdictKind>, D::Error> {
+    let label: Option<String> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(label.as_deref().and_then(VerdictKind::from_label))
 }
 
 /// The flat verdict object of `GET /api/dispatcher/budget`.
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct BudgetVerdict {
-    verdict: Option<VerdictState>,
+    #[serde(deserialize_with = "known_verdict")]
+    verdict: Option<VerdictKind>,
     max_launches: u64,
     why: String,
     utilization_5h: f64,
@@ -358,7 +344,7 @@ fn text_budget(budget: &serde_json::Value) -> String {
         percent(verdict.utilization_7d),
         percent(verdict.limit_7d),
         reserve_label(verdict.reserve_7d),
-        verdict.verdict.map_or(NO_VERDICT_LABEL, VerdictState::label),
+        verdict.verdict.map_or(NO_VERDICT_LABEL, VerdictKind::as_str),
         verdict.max_launches,
         verdict.unreflected,
     );

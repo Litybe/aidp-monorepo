@@ -9,9 +9,6 @@ use serde_json::Value;
 
 const SELECT_SESSIONS: &str = "SELECT id, workspace_key, data FROM sessions";
 const UPDATE_SESSION: &str = "UPDATE sessions SET workspace_key = ?2, data = ?3 WHERE id = ?1";
-const FIELD_CWD: &str = "cwd";
-const FIELD_WORKSPACE: &str = "workspace";
-const FIELD_PATH: &str = "path";
 
 /// Rewrites the verbatim session paths to their plain spelling, once per database.
 /// Returns how many sessions changed (0 when the marker was already there).
@@ -57,11 +54,11 @@ fn plain_key(key: &str) -> String {
 /// The record JSON with `cwd` and `workspace.path` plain; `None` when nothing changed.
 fn plain_data(data: &str) -> Option<String> {
     let mut record: Value = serde_json::from_str(data).ok()?;
-    let mut changed = plain_field(record.get_mut(FIELD_CWD));
+    let mut changed = plain_field(record.get_mut("cwd"));
     changed |= plain_field(
         record
-            .get_mut(FIELD_WORKSPACE)
-            .and_then(|workspace| workspace.get_mut(FIELD_PATH)),
+            .get_mut("workspace")
+            .and_then(|workspace| workspace.get_mut("path")),
     );
     changed.then(|| record.to_string())
 }

@@ -126,7 +126,9 @@ fn mcp_json(home: &Path) {
 }
 
 fn agy_file(home: &Path) -> PathBuf {
-    home.join(".gemini").join("config").join(AGY_MCP_FILE)
+    home.join(".gemini")
+        .join("config")
+        .join(ANTIGRAVITY_CONFIG_FILE)
 }
 
 fn claude_json(home: &Path, current: &Map<String, Value>) {

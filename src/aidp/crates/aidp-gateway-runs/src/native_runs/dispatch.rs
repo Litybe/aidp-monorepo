@@ -42,8 +42,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
-const PERSONA_EXTENSION: &str = "md";
-const TITLE_SEPARATOR: &str = " / ";
 const LAUNCH_RETRY_FIRST: Duration = Duration::from_millis(500);
 const LAUNCH_RETRY_MAX: Duration = Duration::from_secs(5);
 const BUDGET_WAIT: Duration = Duration::from_secs(2);
@@ -278,7 +276,7 @@ impl Dispatcher {
     }
 
     fn persona(&self, role: &str) -> Option<String> {
-        let file = aidp_core::toolset::registry_dir()?.join(format!("{role}.{PERSONA_EXTENSION}"));
+        let file = aidp_core::toolset::registry_dir()?.join(format!("{role}.md"));
         std::fs::read_to_string(file).ok()
     }
 
@@ -613,7 +611,7 @@ impl Dispatcher {
             }),
             env: session_env(&view.run_id, &job.stage.name, view.autonomous),
             auto_close: Some(true),
-            title: Some(format!("{}{TITLE_SEPARATOR}{}", view.run_id, job.label)),
+            title: Some(format!("{} / {}", view.run_id, job.label)),
             workspace: Some(WorkspaceRequest {
                 kind: WorkspaceKind::Path,
                 ticket: None,

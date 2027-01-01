@@ -3,8 +3,6 @@ use aidp_core::ExitStatus;
 use std::path::{Path, PathBuf};
 
 const MAX_SUGGESTION_DISTANCE: usize = 3;
-const YAML_EXTENSION: &str = ".yaml";
-const YML_EXTENSION: &str = ".yml";
 
 /// Every pipeline discoverable from the skill's `templates/` and the workspace flow directory.
 pub fn discover_pipelines(ctx: &Ctx, ws: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
@@ -145,8 +143,8 @@ pub fn resolve_pipeline_ref(ctx: &Ctx, ws: &Path, id_or_path: &str) -> anyhow::R
     }
     let looks_like_path = id_or_path.contains('/')
         || id_or_path.contains('\\')
-        || id_or_path.ends_with(YAML_EXTENSION)
-        || id_or_path.ends_with(YML_EXTENSION);
+        || id_or_path.ends_with(".yaml")
+        || id_or_path.ends_with(".yml");
     if looks_like_path {
         if let Err(e) = std::fs::metadata(&path) {
             anyhow::bail!("{}: {e}", path.display());

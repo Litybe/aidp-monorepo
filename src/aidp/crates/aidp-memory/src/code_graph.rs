@@ -8,11 +8,11 @@ use crate::models::code_edge::CodeEdge;
 use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::{
-    GRAPHIFY_SOURCE_KIND, GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_LIMIT, MAX_PATH_VISITS,
-    MAX_SCIP_FILE_BYTES, SCIP_CANDIDATES, SCIP_SOURCE_KIND, UNKNOWN_KIND,
+    GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_LIMIT, MAX_PATH_VISITS, MAX_SCIP_FILE_BYTES,
+    SCIP_CANDIDATES, UNKNOWN_KIND,
 };
 use crate::models::constants::paths::GRAPH_FILE;
-use crate::models::enums::{GraphAction, GraphEdgeKind};
+use crate::models::enums::{GraphAction, GraphEdgeKind, GraphSourceKind};
 use crate::models::graph_import_report::GraphImportReport;
 use crate::models::graph_query::GraphQuery;
 use crate::models::graph_result::GraphResult;
@@ -35,8 +35,8 @@ const CALL_KINDS: &[GraphEdgeKind] = &[GraphEdgeKind::Calls, GraphEdgeKind::Refe
 /// Replaces the graph of `project` with the content of a SCIP index.
 pub fn import_scip(store: &MemoryStore, project: &str, path: &Path) -> Result<GraphImportReport> {
     check_scip_size(std::fs::metadata(path)?.len())?;
-    let data = parse(SCIP_SOURCE_KIND, &std::fs::read(path)?)?;
-    replace(store, project, SCIP_SOURCE_KIND, &data, None)
+    let data = parse(GraphSourceKind::Scip, &std::fs::read(path)?)?;
+    replace(store, project, GraphSourceKind::Scip, &data, None)
 }
 
 fn check_scip_size(size: u64) -> Result<()> {
@@ -54,8 +54,8 @@ pub fn import_graphify(
     project: &str,
     path: &Path,
 ) -> Result<GraphImportReport> {
-    let data = parse(GRAPHIFY_SOURCE_KIND, &std::fs::read(path)?)?;
-    replace(store, project, GRAPHIFY_SOURCE_KIND, &data, None)
+    let data = parse(GraphSourceKind::Graphify, &std::fs::read(path)?)?;
+    replace(store, project, GraphSourceKind::Graphify, &data, None)
 }
 
 /// Imports the graph file of a project when it changed; a SCIP index wins over graphify.
@@ -64,14 +64,14 @@ pub(crate) fn refresh(store: &MemoryStore, project: &ProjectRef, full: bool) -> 
         .iter()
         .filter(|candidate| project.root.join(candidate).is_file());
     for candidate in present {
-        if import_changed(store, project, candidate, SCIP_SOURCE_KIND, full)? {
+        if import_changed(store, project, candidate, GraphSourceKind::Scip, full)? {
             return Ok(());
         }
     }
     if !project.root.join(GRAPH_FILE).is_file() || has_scip_graph(store, &project.key)? {
         return Ok(());
     }
-    import_changed(store, project, GRAPH_FILE, GRAPHIFY_SOURCE_KIND, full)?;
+    import_changed(store, project, GRAPH_FILE, GraphSourceKind::Graphify, full)?;
     Ok(())
 }
 
@@ -80,7 +80,7 @@ fn import_changed(
     store: &MemoryStore,
     project: &ProjectRef,
     relative: &str,
-    source_kind: &str,
+    source_kind: GraphSourceKind,
     full: bool,
 ) -> Result<bool> {
     let path = project.root.join(relative);
@@ -109,7 +109,7 @@ fn import_changed(
     {
         return Ok(true);
     }
-    if source_kind == SCIP_SOURCE_KIND {
+    if source_kind == GraphSourceKind::Scip {
         if let Err(error) = check_scip_size(metadata.len()) {
             tracing::warn!(path = %path.display(), %error, "code graph not imported");
             return Ok(false);
@@ -148,7 +148,7 @@ fn has_scip_graph(store: &MemoryStore, project: &str) -> Result<bool> {
     store.read(|connection| {
         Ok(connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM code_nodes WHERE project = ?1 AND source_kind = ?2)",
-            params![project, SCIP_SOURCE_KIND],
+            params![project, GraphSourceKind::Scip.as_str()],
             |row| row.get(0),
         )?)
     })
@@ -158,8 +158,8 @@ fn track(connection: &Connection, project: &str, path: &str, file: &StoredFile) 
     upsert_file(connection, project, GRAPH_FILES_SOURCE, path, file)
 }
 
-fn parse(source_kind: &str, bytes: &[u8]) -> Result<CodeGraphData> {
-    let data = if source_kind == SCIP_SOURCE_KIND {
+fn parse(source_kind: GraphSourceKind, bytes: &[u8]) -> Result<CodeGraphData> {
+    let data = if source_kind == GraphSourceKind::Scip {
         crate::scip::decode(bytes)?
     } else {
         graphify_data(serde_json::from_slice(bytes)?)
@@ -208,7 +208,7 @@ fn graphify_data(raw: RawGraph) -> CodeGraphData {
 fn replace(
     store: &MemoryStore,
     project: &str,
-    source_kind: &str,
+    source_kind: GraphSourceKind,
     data: &CodeGraphData,
     tracked: Option<(&str, &StoredFile)>,
 ) -> Result<GraphImportReport> {
@@ -239,7 +239,7 @@ fn replace(
                 node.start_line,
                 node.end_line,
                 node.signature,
-                source_kind,
+                source_kind.as_str(),
             ])?;
         }
         let mut insert_edge = transaction.prepare(
@@ -258,7 +258,7 @@ fn replace(
             track(transaction, project, path, file)?;
         }
         Ok(GraphImportReport {
-            source_kind: source_kind.to_string(),
+            source_kind: source_kind.as_str().to_string(),
             nodes,
             edges,
             files: files.len(),

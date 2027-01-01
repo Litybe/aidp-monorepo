@@ -18,8 +18,6 @@ use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const SCALAR_INPUT_KEY: &str = "value";
-
 /// `RunState::mode` value for a run driven by the daemon instead of the Workflow tool.
 pub const NATIVE_RUN_MODE: &str = "native";
 
@@ -149,7 +147,7 @@ pub fn init_with_mode(
         serde_json::Value::Null => BTreeMap::new(),
         other => {
             let mut m = BTreeMap::new();
-            m.insert(SCALAR_INPUT_KEY.into(), other);
+            m.insert("value".into(), other);
             m
         }
     };
@@ -173,7 +171,7 @@ pub fn init_with_mode(
             let _ = crate::vault::ensure_repo_ignores_vault_paths(workspace_root);
             v.repo_dir(r)
         }
-        _ => workspace_root.join(".aidp/pipelines"),
+        _ => workspace_root.join(aidp_util::names::LEGACY_PIPELINES_DIR),
     };
     let knowledge_root = crate::knowledge::dir_for(vault, workspace_root);
     let ticket_root = pipelines_root.join(&ticket);

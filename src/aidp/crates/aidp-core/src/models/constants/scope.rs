@@ -1,9 +1,10 @@
+use crate::models::enums::scope_mode::ScopeMode;
+
 pub const SCOPE_JSON_FILE: &str = "scope.json";
-pub const MODE_STAGE_DIR_ONLY: &str = "stage_dir_only";
-pub const MODE_PRODUCTION: &str = "production";
-pub const MODE_TESTS: &str = "tests";
-pub const MODE_REPO_WIDE: &str = "repo_wide";
-pub const MODE_CUSTOM: &str = "custom";
+pub const MODE_STAGE_DIR_ONLY: &str = ScopeMode::StageDirOnly.as_str();
+pub const MODE_TESTS: &str = ScopeMode::Tests.as_str();
+pub const MODE_REPO_WIDE: &str = ScopeMode::RepoWide.as_str();
+pub const MODE_CUSTOM: &str = ScopeMode::Custom.as_str();
 pub const TESTS_DIR: &str = "tests";
 pub const DOCS_DIR: &str = "docs";
 pub const JS_TESTS_DIR: &str = "__tests__";

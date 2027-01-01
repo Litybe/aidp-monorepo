@@ -183,7 +183,7 @@ fn checkout_mode_puts_the_checkout_on_the_ref_and_discards_noise() {
         report.head_sha,
         Some(fixture.run(&fixture.work, &["rev-parse", "HEAD"]))
     );
-    assert_eq!(report.editor_refresh.status, REFRESH_EDITOR_CLOSED);
+    assert_eq!(report.editor_refresh.status, RefreshStatus::EditorClosed);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
     let request = request(&fixture, UnitySyncMode::Restore, None);
     let report = sync_project_pausing(&fixture.git, &request, &editor).unwrap();
     assert!(report.passed, "{:?}", report.error);
-    assert_eq!(report.editor_refresh.status, REFRESH_COMPILE_ERRORS);
+    assert_eq!(report.editor_refresh.status, RefreshStatus::CompileErrors);
     assert_eq!(report.editor_refresh.errors, Some(2));
 }
 
@@ -320,5 +320,5 @@ fn an_editor_silent_for_135_seconds_is_still_asked_to_compile() {
     };
     let request = request(&fixture, UnitySyncMode::Restore, None);
     let report = sync_project_pausing(&fixture.git, &request, &editor).unwrap();
-    assert_eq!(report.editor_refresh.status, REFRESH_OK);
+    assert_eq!(report.editor_refresh.status, RefreshStatus::Ok);
 }

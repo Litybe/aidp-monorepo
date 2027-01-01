@@ -1,6 +1,5 @@
 //! Tool names, subtypes and limits of the stream-json messages `claude` writes.
 
-pub const INIT_SUBTYPE: &str = "init";
 pub const DEFAULT_NOTICE_SUBTYPE: &str = "info";
 pub const SUBTYPE_COMPACT_BOUNDARY: &str = "compact_boundary";
 pub const WORKFLOW_TOOL: &str = "Workflow";

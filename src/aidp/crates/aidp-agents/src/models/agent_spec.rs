@@ -52,6 +52,11 @@ pub struct AgentSpec {
     pub allowed_push_branch: Option<String>,
 }
 
+/// Whether a deny entry forbids the whole MCP server: no tool named, or `*`.
+pub fn denies_whole_server(tools: &[String]) -> bool {
+    tools.is_empty() || tools.iter().any(|tool| tool == DENY_ALL_TOOLS)
+}
+
 fn is_plain_rule(value: &str) -> bool {
     !value.trim().is_empty()
         && value.chars().all(|character| {
@@ -89,3 +94,7 @@ impl AgentSpec {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/agent_spec_tests.rs"]
+mod tests;

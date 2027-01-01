@@ -190,7 +190,7 @@ Et côté vault, en terminal : `aidp vault status` (où ça atterrit et pourquoi
 | 3 | NotFound | `aidp validate nope`, `aidp run state --run nope`, `aidp ticket show NOPE-9`, `aidp scope check --stage nosuch` |
 | 4 | PolicyRefusal | `aidp scope check` on a path outside scope, `aidp knowledge supersede --slug ../evil --by x`, a vault leak caught by `aidp scope verify` / `aidp run reconcile` |
 | 5 | UpstreamFailure | a GitHub or gateway upstream error |
-| 6 | NegativeVerdict | `aidp doctor` red, `aidp cost anomaly` flags an outlier, `aidp scope verify` finds violations, `aidp dev check --strict` fails |
+| 6 | NegativeVerdict | `aidp doctor` red, `aidp cost anomaly` flags an outlier, `aidp scope verify` finds violations |
 | 7 | Usage | any CLI parse fault, e.g. `aidp validate --workspace-rooot x`, `aidp findings merge --out f` with no `--input`, a missing required config variable |
 
 `aidp run reconcile` still exits 0 even when it records scope violations; that is a kept decision, not an oversight.

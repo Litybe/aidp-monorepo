@@ -35,6 +35,7 @@ use crate::models::constants::doctor::{
     PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, START_PIPELINE_SUFFIX,
     TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
+use crate::models::constants::flow_actions::PLACEHOLDER_KEY_ARG;
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::{
     DoctorAction, DoctorActionResult, DoctorCategory, DoctorIncidentStatus, DoctorLiveRun,
@@ -66,7 +67,6 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use store::IncidentStore;
 
-const KEY_PLACEHOLDER: &str = "{key}";
 const BODY_FILE_PLACEHOLDER: &str = "{body_file}";
 const BODY_FILE_INPUT: &str = "body_file";
 const ALL_GATES: &str = "*";
@@ -1256,7 +1256,7 @@ impl Doctor {
         let action = SubprocessAction::new([
             AIDP_TICKET,
             AIDP_COMMENT,
-            KEY_PLACEHOLDER,
+            PLACEHOLDER_KEY_ARG,
             BODY_FILE_FLAG,
             BODY_FILE_PLACEHOLDER,
         ]);

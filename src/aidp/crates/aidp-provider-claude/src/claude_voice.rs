@@ -1,6 +1,7 @@
 //! Claude Code voice dictation: `voice` in `~/.claude/settings.json` and a `voice:pushToTalk` key in
 //! `~/.claude/keybindings.json` (`{ "bindings": [ { "context": "Chat", "bindings": { key: action } } ] }`).
 
+use crate::models::constants::claude_workspace::HOME_SETTINGS_FILE;
 use std::path::Path;
 
 use aidp_agents::{AgentError, VoiceSetupReport};
@@ -12,7 +13,6 @@ pub(crate) const VOICE_KEY: &str = "F5";
 const BINDING_KEY: &str = "f5";
 const ACTION: &str = "voice:pushToTalk";
 const CONTEXT: &str = "Chat";
-const SETTINGS_FILE: &str = ".claude/settings.json";
 const KEYBINDINGS_FILE: &str = ".claude/keybindings.json";
 
 fn config_error(message: String) -> AgentError {
@@ -61,7 +61,7 @@ fn f5_bound(keys: &Value) -> bool {
 
 /// True when dictation is enabled and F5 toggles it.
 pub(crate) fn is_ready(home: &Path) -> bool {
-    let settings = read(&home.join(SETTINGS_FILE), json!({}));
+    let settings = read(&home.join(HOME_SETTINGS_FILE), json!({}));
     let keys = read(&home.join(KEYBINDINGS_FILE), json!({}));
     matches!((settings, keys), (Ok(s), Ok(k))
         if s.pointer("/voice/enabled") == Some(&Value::Bool(true)) && f5_bound(&k))
@@ -107,7 +107,7 @@ fn enable(settings: &mut Value) -> Result<(), AgentError> {
     let voice = object.entry("voice").or_insert_with(|| json!({}));
     let voice = voice
         .as_object_mut()
-        .ok_or_else(|| config_error(format!("`voice` of {SETTINGS_FILE} is not an object")))?;
+        .ok_or_else(|| config_error(format!("`voice` of {HOME_SETTINGS_FILE} is not an object")))?;
     voice.insert("enabled".to_string(), json!(true));
     voice.entry("mode").or_insert_with(|| json!("tap"));
     object.entry("language").or_insert_with(|| json!("fr"));
@@ -123,7 +123,7 @@ fn write(path: &Path, doc: &Value) -> Result<(), AgentError> {
 
 /// Writes what voice dictation needs under `home`; nothing is written when either file cannot be changed safely.
 pub(crate) fn setup(home: &Path) -> Result<VoiceSetupReport, AgentError> {
-    let settings_path = home.join(SETTINGS_FILE);
+    let settings_path = home.join(HOME_SETTINGS_FILE);
     let keys_path = home.join(KEYBINDINGS_FILE);
     let settings_before = read(&settings_path, json!({}))?;
     let keys_before = read(&keys_path, default_keybindings())?;

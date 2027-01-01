@@ -9,7 +9,7 @@ use crate::services::{self, lock, Kind, Services};
 use crate::tail_gate::Gate;
 use crate::theme::{self, Palette};
 use eframe::egui;
-use egui::{Button, FontFamily, Margin, RichText, Stroke};
+use egui::{Button, Margin, RichText, Stroke};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -49,12 +49,12 @@ pub struct App {
     services: Arc<Services>,
     tx: Tx,
     rx: Receiver<Msg>,
-    status: [bool; 3],
+    status: [bool; Kind::COUNT],
     git: GitInfo,
     branches: Vec<Branch>,
     selected: String,
     busy: Option<String>,
-    svc_busy: [bool; 3],
+    svc_busy: [bool; Kind::COUNT],
     lines: Vec<String>,
     stop_on_exit: bool,
     show_settings: bool,
@@ -110,12 +110,12 @@ impl App {
             services,
             tx,
             rx,
-            status: [false; 3],
+            status: [false; Kind::COUNT],
             git: GitInfo::default(),
             branches: Vec::new(),
             selected: String::new(),
             busy: None,
-            svc_busy: [false; 3],
+            svc_busy: [false; Kind::COUNT],
             lines: Vec::new(),
             stop_on_exit: false,
             show_settings: false,
@@ -184,7 +184,7 @@ impl App {
         let (cfg, svc, tx) = (self.config(), self.services.clone(), self.tx.clone());
         thread::spawn(move || {
             f(&cfg, &svc, &tx);
-            let _ = tx.send(Msg::ServiceDone(k.idx()));
+            let _ = tx.send(Msg::ServiceDone(k));
         });
     }
 
@@ -207,7 +207,7 @@ impl App {
     /// decided by the gate. Idle: no read, no wake-up. Offsets are kept between reads.
     /// Returns when to come back, if ever.
     fn poll_tails(&mut self) -> Option<Duration> {
-        let mut due = [false; 3];
+        let mut due = [false; Kind::COUNT];
         let wake = self.gate.tick(Instant::now(), &mut |k| due[k] = true);
         let mut new = Vec::new();
         for t in self.tails.iter_mut().filter(|t| due[t.kind.idx()]) {
@@ -251,23 +251,23 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Log(l) => self.push_line(l),
-                Msg::TailTo(i, paths) => {
+                Msg::TailTo(kind, paths) => {
                     // Tails of a service are its stdout then its stderr, as `Spec::log_paths`.
-                    let mine = self.tails.iter_mut().filter(|t| t.kind.idx() == i);
+                    let mine = self.tails.iter_mut().filter(|t| t.kind == kind);
                     for (t, p) in mine.zip(&paths) {
                         t.tail.retarget(p);
                     }
                 }
-                Msg::OpBegin(i, id) => self.gate.begin(i, id, Instant::now()),
-                Msg::OpEnd(i, id) => self.gate.end(i, id),
-                Msg::SelfExit(i) => self.gate.self_exit(i),
+                Msg::OpBegin(k, id) => self.gate.begin(k.idx(), id, Instant::now()),
+                Msg::OpEnd(k, id) => self.gate.end(k.idx(), id),
+                Msg::SelfExit(k) => self.gate.self_exit(k.idx()),
                 Msg::ExitReady => self.exit_phase = Phase::Done,
                 Msg::Step(s) => self.busy = Some(s),
                 Msg::Done => {
                     self.busy = None;
                     self.refresh_git();
                 }
-                Msg::ServiceDone(i) => self.svc_busy[i] = false,
+                Msg::ServiceDone(k) => self.svc_busy[k.idx()] = false,
                 Msg::Status(s) => self.status = s,
                 Msg::Git(g) => self.git = g,
                 Msg::Branches(b) => {
@@ -689,7 +689,7 @@ fn card(ui: &mut egui::Ui, p: Palette, add: impl FnOnce(&mut egui::Ui)) {
 fn title(ui: &mut egui::Ui, text: &str, p: Palette) {
     ui.label(
         RichText::new(text)
-            .family(FontFamily::Name("serif".into()))
+            .family(theme::serif())
             .size(15.0)
             .color(p.ink),
     );

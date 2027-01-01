@@ -3,6 +3,7 @@
 
 mod browser;
 mod local_file;
+mod nav_action;
 mod term;
 
 use aidp_daemon_client::{DEFAULT_GATEWAY_URL, HEALTH_PATH};

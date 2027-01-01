@@ -5,6 +5,7 @@ pub mod embedding;
 pub mod knowledge;
 pub mod knowledge_proposals;
 pub mod limits;
+pub mod markdown;
 pub mod notes;
 pub mod paths;
 pub mod proposal_fields;

@@ -945,3 +945,32 @@ fn a_thread_whose_last_comment_has_no_author_stays_actionable() {
         Some(vec!["T1:C9".to_string()])
     );
 }
+
+#[test]
+fn a_status_document_reads_back_into_the_same_json() {
+    for raw in [OPEN_PENDING, OPEN_NO_DECISION, DRAFT, MERGED, NO_CONTEXTS] {
+        let written = serde_json::to_string(&status_of(raw, Some(1), BranchRules::default()));
+        let written = written.unwrap();
+        let read: PrStatus = serde_json::from_str(&written).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), written);
+    }
+}
+
+#[test]
+fn every_check_status_spelling_reads_back() {
+    let run = [
+        "QUEUED",
+        "IN_PROGRESS",
+        "COMPLETED",
+        "WAITING",
+        "PENDING",
+        "REQUESTED",
+    ];
+    let context = ["SUCCESS", "EXPECTED", "ERROR", "FAILURE", "UNKNOWN"];
+    for spelling in run.into_iter().chain(context) {
+        let read: CheckStatus = serde_json::from_value(json!(spelling)).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), json!(spelling));
+        let is_run = matches!(read, CheckStatus::Run(_));
+        assert_eq!(is_run, run.contains(&spelling), "{spelling}");
+    }
+}

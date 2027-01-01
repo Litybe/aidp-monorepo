@@ -1,7 +1,7 @@
 use super::constants::aidp::{
-    AIDP_PROGRAM, FORMAT_FLAG, FORMAT_JSON_COMPACT, FROM_RESULT_FLAG, RECORD_RESUME_SUBCOMMAND,
-    RUN_FLAG, RUN_SUBCOMMAND,
+    AIDP_PROGRAM, FORMAT_FLAG, FROM_RESULT_FLAG, RECORD_RESUME_SUBCOMMAND, RUN_FLAG, RUN_SUBCOMMAND,
 };
+use aidp_core::Format;
 use std::fmt;
 use std::path::Path;
 
@@ -15,7 +15,7 @@ impl AidpCommand {
     pub fn json_action<'a>(args: impl IntoIterator<Item = &'a str>) -> Self {
         let args = args
             .into_iter()
-            .chain([FORMAT_FLAG, FORMAT_JSON_COMPACT])
+            .chain([FORMAT_FLAG, Format::JsonCompact.as_str()])
             .map(String::from)
             .collect();
         Self { args }

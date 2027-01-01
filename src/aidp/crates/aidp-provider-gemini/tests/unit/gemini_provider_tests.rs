@@ -1,3 +1,4 @@
+use aidp_util::env::GEMINI_BIN_ENV;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -9,7 +10,6 @@ use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use super::GeminiProvider;
-use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
 
 const PROVIDER_ID: &str = "gemini";
 const SOURCE_KEY: &str = "GEMINI_TEST_SOURCE";

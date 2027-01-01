@@ -1,5 +1,7 @@
 //! Hermes CLI provider: what the shared CLI provider does the Hermes way.
 
+use aidp_core::models::enums::ModelTier;
+use aidp_provider_stdio::models::constants::child_process;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -16,8 +18,8 @@ use crate::hermes_turns::HermesDialect;
 use crate::models::constants::hermes_acp::CATALOG_REFRESH_FAILED;
 use crate::models::constants::hermes_cost::ARCHIVE_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{
-    DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, LAUNCH_POLICY,
-    MODEL_FLAG, REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, SESSION_ENV, STARTUP_TIMEOUT,
+    DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, LAUNCH_POLICY, MODEL_FLAG, REASONING_FLAG,
+    RESERVED_ENV_PREFIXES, RESUME_FLAG, SESSION_ENV,
 };
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
@@ -48,7 +50,7 @@ fn model_or_default(provider: &HermesProvider, requested: Option<&str>) -> Optio
             provider
                 .entry
                 .models
-                .get(DEFAULT_MODEL_TIER)
+                .get(ModelTier::Medium.as_str())
                 .map(String::as_str)
                 .filter(|model| !model.trim().is_empty())
         })
@@ -74,7 +76,7 @@ fn launch_effort<'a>(
 
 impl CliDescriptor for HermesCli {
     const DISPLAY_NAME: &'static str = DISPLAY_NAME;
-    const STARTUP_TIMEOUT: Duration = STARTUP_TIMEOUT;
+    const STARTUP_TIMEOUT: Duration = child_process::STARTUP_TIMEOUT;
     const INACTIVITY_TIMEOUT: Duration = INACTIVITY_TIMEOUT;
     const RESERVED_ENV_PREFIXES: &'static [&'static str] = &RESERVED_ENV_PREFIXES;
     const QUOTA_MARKERS: &'static [&'static str] = QUOTA_MARKERS;

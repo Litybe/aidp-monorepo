@@ -1,5 +1,6 @@
 //! Gemini CLI provider: what the shared CLI provider does the Gemini way.
 
+use aidp_provider_stdio::models::constants::child_process;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,20 +12,20 @@ use aidp_provider_stdio::{start_session, SessionSetup};
 use crate::gemini_catalog::{gemini_catalog, list_models};
 use crate::gemini_program::gemini_program;
 use crate::gemini_turns::GeminiDialect;
-use crate::models::constants::gemini_catalog::LIST_MODELS_FAILED;
 use crate::models::constants::gemini_launch::{
-    DISPLAY_NAME, INACTIVITY_TIMEOUT, LAUNCH_POLICY, MODEL_FLAG, RESERVED_ENV_PREFIXES,
-    RESUME_FLAG, STARTUP_TIMEOUT,
+    DISPLAY_NAME, LAUNCH_POLICY, MODEL_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG,
 };
-use crate::models::constants::gemini_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
+use crate::models::constants::gemini_messages::{
+    INVALID_SESSION_ID, LIST_MODELS_FAILED, UNENFORCED_LOG_MESSAGE,
+};
 use crate::models::constants::gemini_quota::QUOTA_MARKERS;
 use crate::models::gemini_provider::GeminiCli;
 pub use crate::models::GeminiProvider;
 
 impl CliDescriptor for GeminiCli {
     const DISPLAY_NAME: &'static str = DISPLAY_NAME;
-    const STARTUP_TIMEOUT: Duration = STARTUP_TIMEOUT;
-    const INACTIVITY_TIMEOUT: Duration = INACTIVITY_TIMEOUT;
+    const STARTUP_TIMEOUT: Duration = child_process::STARTUP_TIMEOUT;
+    const INACTIVITY_TIMEOUT: Duration = child_process::INACTIVITY_TIMEOUT;
     const RESERVED_ENV_PREFIXES: &'static [&'static str] = &RESERVED_ENV_PREFIXES;
     const QUOTA_MARKERS: &'static [&'static str] = QUOTA_MARKERS;
     const RESUME_FLAG: &'static str = RESUME_FLAG;

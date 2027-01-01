@@ -22,6 +22,7 @@ pub mod pr_fix_permissions;
 pub mod pr_fix_recipe;
 pub mod purge_loop;
 pub mod remote_sessions;
+pub mod routes;
 pub mod runtime_api;
 pub mod slash_commands;
 pub mod slow_request;

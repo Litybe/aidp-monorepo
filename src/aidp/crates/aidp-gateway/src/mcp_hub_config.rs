@@ -7,14 +7,18 @@ use crate::models::constants::hermes_home::HERMES_DIR;
 use crate::models::constants::mcp_hub::{
     HUB_ARGS, HUB_SERVER, INCOMPLETE_DEFINITION, MISSING_VARIABLE,
 };
-use crate::models::constants::mcp_servers::{KEY_ARGS, KEY_COMMAND, KEY_ENV, KEY_HEADERS};
-use crate::models::constants::slash_commands::{
-    CLAUDE_JSON_FILE, HERMES_CONFIG_FILE, KEY_MCP_SERVERS, KEY_MCP_SERVERS_YAML,
-};
+use crate::models::constants::slash_commands::KEY_MCP_SERVERS_YAML;
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::slash_commands::{read_config, read_json};
+use aidp_agents::config::CLAUDE_HOME_JSON;
+use aidp_agents::models::constants::mcp::ARGS_KEY;
+use aidp_agents::models::constants::mcp::COMMAND_KEY;
+use aidp_agents::models::constants::mcp::ENV_KEY;
+use aidp_agents::models::constants::mcp::HEADERS_KEY;
+use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::{McpServerConfig, McpTransport};
 use aidp_util::env;
+use aidp_util::names::CONFIG_YAML_FILE;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -42,15 +46,15 @@ pub fn load(
                 .or_insert_with(|| definition(name, entry, &lookup));
         }
     };
-    let hermes = hermes.and_then(|directory| read_yaml(&directory.join(HERMES_CONFIG_FILE)));
+    let hermes = hermes.and_then(|directory| read_yaml(&directory.join(CONFIG_YAML_FILE)));
     for (name, entry) in servers(hermes.as_ref(), KEY_MCP_SERVERS_YAML) {
         add(name, entry);
     }
     for (name, entry) in project.map(approved_claude_servers).unwrap_or_default() {
         add(&name, &entry);
     }
-    let user = home.and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
-    for (name, entry) in servers(user.as_ref(), KEY_MCP_SERVERS) {
+    let user = home.and_then(|home| read_json(&home.join(CLAUDE_HOME_JSON)));
+    for (name, entry) in servers(user.as_ref(), SERVERS_KEY) {
         add(name, entry);
     }
     definitions
@@ -67,7 +71,7 @@ fn servers<'a>(
 }
 
 fn is_hub(entry: &Value) -> bool {
-    let args = entry.get(KEY_ARGS).and_then(Value::as_array);
+    let args = entry.get(ARGS_KEY).and_then(Value::as_array);
     args.is_some_and(|args| {
         args.windows(HUB_ARGS.len())
             .any(|pair| pair.iter().zip(HUB_ARGS).all(|(arg, hub)| arg == hub))
@@ -89,9 +93,9 @@ fn definition(
         })
     };
     let url = mcp_entry::url(entry).and_then(&mut text);
-    let command = entry.get(KEY_COMMAND).and_then(&mut text);
+    let command = entry.get(COMMAND_KEY).and_then(&mut text);
     let args = entry
-        .get(KEY_ARGS)
+        .get(ARGS_KEY)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -106,7 +110,7 @@ fn definition(
             .filter_map(|(name, value)| Some((name.clone(), text(value)?)))
             .collect()
     };
-    let (headers, env) = (map(KEY_HEADERS), map(KEY_ENV));
+    let (headers, env) = (map(HEADERS_KEY), map(ENV_KEY));
     let transport = mcp_entry::transport(entry);
     let complete = if transport == McpTransport::Http {
         url.is_some()

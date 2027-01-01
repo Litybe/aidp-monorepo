@@ -282,7 +282,10 @@ pub fn cost_usd(tier: &str, u: &TokenUsage, service_tier: Option<&str>) -> f64 {
 pub fn bucket(stage: &Stage, prompt_chars: usize, plan_write_set_files: usize) -> ComplexityBucket {
     let scope_mode = stage.scope.as_ref().and_then(|s| s.mode.as_deref());
 
-    if stage.plan_tasks.is_some() || scope_mode == Some("repo_wide") || plan_write_set_files > 5 {
+    if stage.plan_tasks.is_some()
+        || scope_mode == Some(crate::models::constants::scope::MODE_REPO_WIDE)
+        || plan_write_set_files > 5
+    {
         return ComplexityBucket::Large;
     }
 

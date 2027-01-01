@@ -2,6 +2,11 @@
 
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 
+pub const SECONDS_PER_MINUTE: u64 = 60;
+pub const MILLIS_PER_SECOND: i64 = 1_000;
+pub const MILLIS_PER_MINUTE: i64 = 60 * MILLIS_PER_SECOND;
+pub const MILLIS_PER_HOUR: i64 = 60 * MILLIS_PER_MINUTE;
+
 /// `2026-12-22T10:00:00.000Z`: the format to store and to compare as text.
 #[expect(
     clippy::disallowed_methods,

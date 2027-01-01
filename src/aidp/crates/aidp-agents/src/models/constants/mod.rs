@@ -1,5 +1,6 @@
 pub mod child_process;
 pub mod identifier;
+pub mod json_rpc;
 pub mod launch_policy;
 pub mod mcp;
 pub mod model_tier;

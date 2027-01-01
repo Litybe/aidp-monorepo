@@ -3,11 +3,11 @@
 //! The key of a ticket is the `origin.ref` of its flow sessions.
 
 use crate::models::constants::ticket_cost::{
-    ANOMALY_INSUFFICIENT, ANOMALY_MIN_POINTS, ANOMALY_OK, FIVE_HOUR_SECONDS, FOOTER_PREFIX,
-    FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, GROUP_MODEL, GROUP_ROUTE,
-    GROUP_STAGE, GROUP_TICKET, MILLION, PIPELINES_DIR, SEVEN_DAY_SECONDS, THOUSAND, TOTAL_KEY,
-    UNKNOWN_KEY,
+    FOOTER_PREFIX, FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, PIPELINES_DIR,
+    TOTAL_KEY, UNKNOWN_KEY,
 };
+use crate::models::enums::anomaly_status::AnomalyStatus;
+use crate::models::enums::cost_group::CostGroup;
 use crate::models::ticket_cost_brief::TicketCostBrief;
 pub use crate::models::TokenTotals;
 use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord};
@@ -15,6 +15,9 @@ use crate::usage::{by_total, in_range, UsageBucket, UsageReport};
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::PriceTable;
+use aidp_core::models::constants::cost::ANOMALY_MIN_POINTS;
+use aidp_tickets::budget::WindowKind;
+use aidp_util::text::{MILLION, THOUSAND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -183,11 +186,11 @@ pub fn window_share(
         five_hour: info
             .five_hour
             .as_ref()
-            .map(|window| window_fraction(all, key, window, FIVE_HOUR_SECONDS)),
+            .map(|window| window_fraction(all, key, window, WindowKind::FiveHour.seconds())),
         seven_day: info
             .seven_day
             .as_ref()
-            .map(|window| window_fraction(all, key, window, SEVEN_DAY_SECONDS)),
+            .map(|window| window_fraction(all, key, window, WindowKind::SevenDay.seconds())),
     }
 }
 
@@ -319,10 +322,7 @@ pub struct CostContext {
 
 /// Whether `groupBy` is served by [`aggregate_contextual`].
 pub fn is_contextual_group(group_by: &str) -> bool {
-    matches!(
-        group_by,
-        GROUP_STAGE | GROUP_ROUTE | GROUP_TICKET | GROUP_MODEL
-    )
+    CostGroup::from_label(group_by).is_some()
 }
 
 fn bucket_for<'a>(buckets: &'a mut HashMap<String, UsageBucket>, key: &str) -> &'a mut UsageBucket {
@@ -347,6 +347,7 @@ where
     I: IntoIterator,
     I::Item: Borrow<SessionRecord>,
 {
+    let group = CostGroup::from_label(group_by);
     let mut totals = UsageBucket {
         key: TOTAL_KEY.to_string(),
         ..UsageBucket::default()
@@ -360,13 +361,13 @@ where
         }
         totals.add_session(record);
         let ticket = ticket_of(record);
-        let key = match group_by {
-            GROUP_TICKET => ticket.unwrap_or(UNKNOWN_KEY).to_string(),
-            GROUP_MODEL => record
+        let key = match group {
+            Some(CostGroup::Ticket) => ticket.unwrap_or(UNKNOWN_KEY).to_string(),
+            Some(CostGroup::Model) => record
                 .model
                 .clone()
                 .unwrap_or_else(|| UNKNOWN_KEY.to_string()),
-            GROUP_ROUTE => run_of(record)
+            Some(CostGroup::Route) => run_of(record)
                 .and_then(|run| context.run_routes.get(run).cloned())
                 .or_else(|| ticket.and_then(|key| context.routes.get(key).cloned()))
                 .or_else(|| {
@@ -377,7 +378,7 @@ where
                         .map(|route| route.as_str().to_string())
                 })
                 .unwrap_or_else(|| UNKNOWN_KEY.to_string()),
-            _ => {
+            Some(CostGroup::Stage) | None => {
                 if let Some(ticket) = ticket.filter(|ticket| !seen_tickets.contains(*ticket)) {
                     seen_tickets.insert(ticket.to_string());
                 }
@@ -386,13 +387,13 @@ where
         };
         let bucket = bucket_for(&mut buckets, &key);
         bucket.add_session(record);
-        if group_by == GROUP_TICKET {
+        if group == Some(CostGroup::Ticket) {
             if let Some(run) = run_of(record).filter(|run| !bucket.runs.iter().any(|r| r == run)) {
                 bucket.runs.push(run.to_string());
             }
         }
     }
-    if group_by == GROUP_STAGE {
+    if group == Some(CostGroup::Stage) {
         for row in seen_tickets
             .iter()
             .filter_map(|ticket| context.stages.get(ticket))
@@ -428,7 +429,7 @@ pub struct AnomalyPoint {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnomalyReport {
-    pub status: &'static str,
+    pub status: AnomalyStatus,
     pub n: usize,
     pub median: f64,
     pub mad: f64,
@@ -456,7 +457,7 @@ where
     let n = per_ticket.len();
     if n < ANOMALY_MIN_POINTS {
         return AnomalyReport {
-            status: ANOMALY_INSUFFICIENT,
+            status: AnomalyStatus::InsufficientData,
             n,
             median: 0.0,
             mad: 0.0,
@@ -478,7 +479,7 @@ where
         })
         .collect();
     AnomalyReport {
-        status: ANOMALY_OK,
+        status: AnomalyStatus::Scored,
         n,
         median,
         mad,

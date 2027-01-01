@@ -12,7 +12,7 @@ fn setup_creates_both_files() {
     let report = setup(home.path()).unwrap();
     assert_eq!(report.changed.len(), 2);
     assert!(report.restart_required);
-    let settings = json_at(home.path(), SETTINGS_FILE);
+    let settings = json_at(home.path(), HOME_SETTINGS_FILE);
     assert_eq!(settings["voice"], json!({ "enabled": true, "mode": "tap" }));
     assert_eq!(settings["language"], "fr");
     let keys = json_at(home.path(), KEYBINDINGS_FILE);
@@ -31,7 +31,7 @@ fn setup_keeps_other_keys_backs_up_and_is_idempotent() {
     std::fs::write(dir.join("settings.json"), settings).unwrap();
     std::fs::write(dir.join("keybindings.json"), keys).unwrap();
     setup(home.path()).unwrap();
-    let settings_after = json_at(home.path(), SETTINGS_FILE);
+    let settings_after = json_at(home.path(), HOME_SETTINGS_FILE);
     assert_eq!(settings_after["model"], "opus");
     assert_eq!(settings_after["language"], "en");
     let keys_after = json_at(home.path(), KEYBINDINGS_FILE);

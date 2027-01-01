@@ -1,6 +1,6 @@
 use super::{check, check_manifest, min_aidp_version};
-use crate::models::constants::skill_compat::SKILL_MANIFEST_FILE;
 use crate::models::enums::SkillCompat;
+use aidp_util::names::SKILL_MANIFEST;
 
 const RUNNING: &str = "7.1.0";
 const SAME: &str = "7.1.0";
@@ -118,6 +118,6 @@ fn a_skill_root_without_manifest_declares_nothing() {
 #[test]
 fn a_skill_root_manifest_is_read_from_disk() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join(SKILL_MANIFEST_FILE), manifest(NEWER)).unwrap();
+    std::fs::write(root.path().join(SKILL_MANIFEST), manifest(NEWER)).unwrap();
     assert_eq!(check(root.path(), RUNNING), too_old(NEWER));
 }

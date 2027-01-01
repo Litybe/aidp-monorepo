@@ -1,9 +1,6 @@
 //! Shared `{{ ... }}` expression engine for prompt rendering and `when:`/`gate:` evaluation.
 //! Grammar: literals, refs, `==`/`!=`/`in`, `| default(..)`, `| length`, `and`/`or`/`not`.
 
-use crate::models::constants::expr::{
-    UNPARSED_KIND_SUFFIX, UNPARSED_MID, UNPARSED_PREFIX, UNPARSED_SUFFIX,
-};
 use crate::models::enums::expression_kind::ExpressionKind;
 use crate::pipeline::{self, Pipeline, Placement, Stage};
 use crate::run::RunState;
@@ -48,7 +45,7 @@ fn unparsed_message(kind: ExpressionKind, stage: &str, v: &serde_yaml::Value) ->
         other => format!("{other:?}"),
     };
     let kind = kind.as_str();
-    format!("{UNPARSED_PREFIX}{stage}{UNPARSED_MID}{kind}{UNPARSED_KIND_SUFFIX}{shown}{UNPARSED_SUFFIX}")
+    format!("warning: stage `{stage}` has an unparseable `{kind}:` expression ({shown}); defaulting (when→run, gate→ask)")
 }
 
 /// Evaluate a loop container's `when:`, redirecting refs to the loop body's artifact.

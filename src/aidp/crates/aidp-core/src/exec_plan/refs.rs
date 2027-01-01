@@ -2,8 +2,7 @@
 
 use crate::expr;
 use crate::models::constants::refs::{
-    HANDLEBARS_CLOSE, HANDLEBARS_OPEN, REF_OUTPUTS, REF_SEPARATOR, REF_SIGNALS, REF_STAGES,
-    STAGE_REF_PARTS,
+    HANDLEBARS_CLOSE, HANDLEBARS_OPEN, REF_OUTPUTS, REF_SIGNALS, REF_STAGES, STAGE_REF_PARTS,
 };
 use crate::models::enums::AgentRole;
 use crate::pipeline::{Pipeline, Stage};
@@ -12,10 +11,7 @@ use std::path::PathBuf;
 
 /// The trimmed dotted parts of a reference, `{{ }}` removed.
 pub(crate) fn ref_parts(raw: &str) -> Vec<&str> {
-    strip_handlebars(raw)
-        .split(REF_SEPARATOR)
-        .map(str::trim)
-        .collect()
+    strip_handlebars(raw).split('.').map(str::trim).collect()
 }
 
 /// Splits `stages.<stage>.<segment>.<name>` into `(stage, name)`.

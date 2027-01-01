@@ -4,7 +4,6 @@ use std::time::Duration;
 pub const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const TASKKILL: &str = "taskkill";
 pub const TASKKILL_FLAGS: [&str; 3] = ["/T", "/F", "/PID"];
-pub const POWERSHELL: &str = "powershell";
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-Command"];
 /// Windows creation flags: detached process in a new process group.
 pub const DETACHED_PROCESS_FLAGS: u32 = 0x0000_0208;

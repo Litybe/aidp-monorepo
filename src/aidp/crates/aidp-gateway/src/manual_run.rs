@@ -1,38 +1,34 @@
 //! Manual launches: the extras of `POST /api/tickets/:key/start` (flow override, run identifiers)
 //! and the ticketless `POST /api/runs/start`.
 
+use crate::launch_gates::TEMPLATE_FIELD;
+use crate::models::constants::http_api::{QUERY_PROJECT, RUNS_SEGMENT};
 use crate::models::constants::http_status::STATUS_ACCEPTED;
-use crate::models::enums::ApiStatus;
+use crate::models::enums::{ApiStatus, OriginKind};
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::ApiError;
 use crate::native_runs::NativeRunManager;
 use crate::path_segments::api_segments;
 use crate::projects::Project;
 use crate::sessions::Origin;
+use aidp_core::models::constants::pipeline_kind::FRAGMENT_KIND;
 use aidp_core::pipeline;
+use aidp_core::run::layout::INPUT_TRACK;
 use aidp_core::DomainError;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::store::TicketStore;
-use aidp_util::names::TEMPLATES_DIR;
+use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tiny_http::Method;
 
-const RUNS_SEGMENT: &str = "runs";
 const START_SEGMENT: &str = "start";
-const BODY_PROJECT: &str = "project";
-const TEMPLATE_FIELD: &str = "template";
 const INPUTS_FIELD: &str = "inputs";
-const TRACK_FIELD: &str = "track";
-const TRACK_INPUT: &str = "track";
 const FLOW_KEY_FIELD: &str = "flowKey";
 const RUN_ID_FIELD: &str = "runId";
 const LAUNCHED_FIELD: &str = "launched";
-const API_ORIGIN: &str = "api";
-const LOCAL_TEMPLATES_DIR: &str = ".aidp/pipeline/flow";
-const FRAGMENT_KIND: &str = "fragment";
 const TEMPLATE_REQUIRED: &str = "template is required";
 const INPUTS_NOT_OBJECT: &str = "inputs must be an object";
 
@@ -81,7 +77,7 @@ fn find_template(manager: &NativeRunManager, project: &Project, id: &str) -> Opt
     if let Some(root) = manager.skill_root() {
         roots.push(root.join(TEMPLATES_DIR));
     }
-    roots.push(Path::new(&project.path).join(LOCAL_TEMPLATES_DIR));
+    roots.push(Path::new(&project.path).join(PROJECT_FLOW_DIR));
     let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
     pipeline::discover(&refs)
         .ok()?
@@ -112,7 +108,7 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
         Ok(inputs) => inputs,
         Err(refusal) => return refusal,
     };
-    if let Some(track) = body[TRACK_FIELD]
+    if let Some(track) = body[INPUT_TRACK]
         .as_str()
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -120,7 +116,7 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
         match track.parse::<Track>() {
             Ok(track) => {
                 inputs
-                    .entry(TRACK_INPUT.to_string())
+                    .entry(INPUT_TRACK.to_string())
                     .or_insert_with(|| json!(track.as_str()));
             }
             Err(error) => return bad_request(error),
@@ -145,7 +141,7 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
         project_id: project.id.clone(),
         template_id: template.to_string(),
         inputs,
-        origin: Some(Origin::new(API_ORIGIN)),
+        origin: Some(Origin::new(OriginKind::Api.as_str())),
         ..StartNativeRun::default()
     };
     match manager.start(request) {
@@ -170,7 +166,7 @@ pub(crate) fn handle(
         return None;
     }
     let requested = body
-        .get(BODY_PROJECT)
+        .get(QUERY_PROJECT)
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|name| !name.is_empty());

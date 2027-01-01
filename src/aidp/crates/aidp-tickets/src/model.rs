@@ -3,11 +3,6 @@
 //! no I/O. Parsing/rendering the note format lives in `note.rs`; ordering
 //! lives in `order.rs`; journalling a transition lives in `ledger.rs`.
 
-use crate::models::constants::cli::{
-    ISSUE_BUG, ISSUE_SPIKE, ISSUE_STORY, ISSUE_TASK, SOURCE_EXPECTED, STATUS_CANCELED,
-    STATUS_EXPECTED, STATUS_IN_PROGRESS_FLAT, STATUS_IN_PROGRESS_SNAKE, STATUS_IN_REVIEW_FLAT,
-    STATUS_IN_REVIEW_SNAKE,
-};
 use crate::models::enums::adoption_reason::AdoptionReason;
 use crate::models::enums::pr_state::PrState;
 use crate::models::track::Track;
@@ -86,10 +81,10 @@ impl FromStr for Status {
             return Ok(status);
         }
         match lowered.as_str() {
-            STATUS_IN_PROGRESS_SNAKE | STATUS_IN_PROGRESS_FLAT => Ok(Status::InProgress),
-            STATUS_IN_REVIEW_SNAKE | STATUS_IN_REVIEW_FLAT => Ok(Status::InReview),
-            STATUS_CANCELED => Ok(Status::Cancelled),
-            _ => anyhow::bail!("unknown status `{s}`: expected {STATUS_EXPECTED}"),
+            "in_progress" | "inprogress" => Ok(Status::InProgress),
+            "in_review" | "inreview" => Ok(Status::InReview),
+            "canceled" => Ok(Status::Cancelled),
+            _ => anyhow::bail!("unknown status `{s}`: expected todo/queued/in-progress/in-review/done/blocked/cancelled"),
         }
     }
 }
@@ -309,33 +304,34 @@ impl FromStr for Source {
     /// Case-insensitive `github` or `local`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Source::from_label(&s.trim().to_ascii_lowercase())
-            .ok_or_else(|| anyhow::anyhow!("unknown source `{s}`: expected {SOURCE_EXPECTED}"))
+            .ok_or_else(|| anyhow::anyhow!("unknown source `{s}`: expected github/local"))
     }
 }
 
-/// Ticket type (a `bug` label makes a GitHub mirror a `Bug`).
-///
-/// `Deserialize` is hand-written below, for the same reason as [`Priority`]:
-/// the derived impl only accepts exact `PascalCase`, and a hand-edited
-/// `type: bug` in Obsidian must not sink the whole ticket. `Serialize` stays
-/// derived.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum IssueType {
-    Story,
-    Task,
-    Bug,
-    Spike,
+aidp_util::string_enum! {
+    /// Ticket type (a `bug` label makes a GitHub mirror a `Bug`).
+    ///
+    /// `Deserialize` is hand-written below, for the same reason as [`Priority`]:
+    /// the derived impl only accepts exact `PascalCase`, and a hand-edited
+    /// `type: bug` in Obsidian must not sink the whole ticket. `Serialize` stays
+    /// derived.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    pub enum IssueType via wire_name {
+        Story = "Story",
+        Task = "Task",
+        Bug = "Bug",
+        Spike = "Spike",
+    }
 }
 
 impl IssueType {
     /// The lowercase name, as routing rules match it.
     pub fn as_str(self) -> &'static str {
         match self {
-            IssueType::Story => ISSUE_STORY,
-            IssueType::Task => ISSUE_TASK,
-            IssueType::Bug => ISSUE_BUG,
-            IssueType::Spike => ISSUE_SPIKE,
+            IssueType::Story => "story",
+            IssueType::Task => "task",
+            IssueType::Bug => "bug",
+            IssueType::Spike => "spike",
         }
     }
 }
@@ -345,10 +341,10 @@ impl FromStr for IssueType {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            ISSUE_STORY => Ok(IssueType::Story),
-            ISSUE_TASK => Ok(IssueType::Task),
-            ISSUE_BUG => Ok(IssueType::Bug),
-            ISSUE_SPIKE => Ok(IssueType::Spike),
+            "story" => Ok(IssueType::Story),
+            "task" => Ok(IssueType::Task),
+            "bug" => Ok(IssueType::Bug),
+            "spike" => Ok(IssueType::Spike),
             _ => anyhow::bail!("unknown issue type `{s}`: expected story/task/bug/spike"),
         }
     }

@@ -84,7 +84,7 @@ impl<'a> Indexer<'a> {
             }
             let targets = targets_for(source, project, &options.extra_roots);
             if targets.is_empty() {
-                report.skipped_sources.push(source.as_str().to_string());
+                report.skipped_sources.push(source);
                 continue;
             }
             self.store.write(|transaction| {

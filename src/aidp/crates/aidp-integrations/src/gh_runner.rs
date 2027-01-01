@@ -1,7 +1,7 @@
 //! The port the squad reads, the rate limit and the attachments run `gh` through.
 
 use crate::gh::{gh_stdout, injected_runner, with_runner};
-use crate::models::constants::squad::GH_API;
+use crate::models::constants::gh_args::API_COMMAND;
 use aidp_core::process_runner::ProcessRunner;
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ impl Default for OsGhRunner {
 impl GhRunner for OsGhRunner {
     fn run(&self, args: &[String]) -> Result<String, String> {
         let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-        let call = || gh_stdout(GH_API, &borrowed).map_err(|error| error.to_string());
+        let call = || gh_stdout(API_COMMAND, &borrowed).map_err(|error| error.to_string());
         match &self.injected {
             Some(runner) => with_runner(Arc::clone(runner), call),
             None => call(),

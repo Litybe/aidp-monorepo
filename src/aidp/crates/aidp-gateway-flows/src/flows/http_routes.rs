@@ -4,6 +4,9 @@
 use super::{FlowEngine, FlowEngineError};
 use crate::models::constants::flow_external::AGENT_ID_PREFIX;
 use crate::models::constants::flow_manual::{BODY_PUBLISH, INVALID_PUBLISH};
+use crate::models::constants::http_api::{
+    FLOWS_SEGMENT, QUERY_SERVICE, QUERY_STATUS, RESULT_SEGMENT,
+};
 use crate::models::constants::http_status::STATUS_CREATED;
 pub use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
@@ -20,8 +23,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tiny_http::Method;
 
-/// Collection segment of the flow routes.
-pub const FLOWS_SEGMENT: &str = "flows";
 /// Segment of the journal route.
 pub const JOURNAL_SEGMENT: &str = "journal";
 /// Segment of the manual request route.
@@ -30,15 +31,11 @@ pub const MANUAL_SEGMENT: &str = "manual";
 pub const STEPS_SEGMENT: &str = "steps";
 /// Segment of the external jobs route.
 pub const EXTERNAL_SEGMENT: &str = "external";
-/// Last segment of the external job result route.
-pub const RESULT_SEGMENT: &str = "result";
 /// Last segment of the agent job claim route.
 pub const CLAIM_SEGMENT: &str = "claim";
 /// Last segment of the agent job lease renewal route.
 pub const HEARTBEAT_SEGMENT: &str = "heartbeat";
 
-const QUERY_STATUS: &str = "status";
-const QUERY_SERVICE: &str = "service";
 /// Body key of the ticket.
 pub const BODY_TICKET: &str = "ticket";
 /// Body key of the flow name.
@@ -55,15 +52,9 @@ pub const BODY_PIPELINE: &str = "pipeline";
 pub const BODY_WITH: &str = "with";
 pub const BODY_EXISTING: &str = "existing";
 const KEY_FIELD: &str = "key";
-const JOBS_FIELD: &str = "jobs";
 const JOB_ID_SEPARATOR: &str = "/";
 const ENTRIES_FIELD: &str = "entries";
 const DEFAULT_ACTOR: &str = "api";
-
-const MISSING_TICKET: &str = "ticket is required";
-const MISSING_OK: &str = "ok must be a boolean";
-const MISSING_MANUAL: &str = "action or pipeline is required";
-const INVALID_WITH: &str = "with must be a JSON object";
 
 /// Maps a failure to its reply. A start conflict carries the run already
 /// holding the ticket under `existing`.
@@ -121,7 +112,7 @@ fn bad_request(message: &str) -> FlowReply {
 
 fn start(engine: &Arc<FlowEngine>, body: &Value) -> FlowReply {
     let Some(_) = body.get(BODY_TICKET).filter(|value| value.is_object()) else {
-        return bad_request(MISSING_TICKET);
+        return bad_request("ticket is required");
     };
     let request: crate::models::TicketFlowRequest = match serde_json::from_value(body.clone()) {
         Ok(request) => request,
@@ -158,7 +149,7 @@ fn manual_request(body: &Value) -> Result<ManualRequest, FlowReply> {
     let with = match body.get(BODY_WITH) {
         None | Some(Value::Null) => BTreeMap::new(),
         Some(Value::Object(map)) => map.clone().into_iter().collect(),
-        Some(_) => return Err(bad_request(INVALID_WITH)),
+        Some(_) => return Err(bad_request("with must be a JSON object")),
     };
     if let Some(name) = body.get(BODY_ACTION).and_then(Value::as_str) {
         return Ok(ManualRequest::Action {
@@ -172,7 +163,7 @@ fn manual_request(body: &Value) -> Result<ManualRequest, FlowReply> {
             publish,
             with,
         }),
-        None => Err(bad_request(MISSING_MANUAL)),
+        None => Err(bad_request("action or pipeline is required")),
     }
 }
 
@@ -233,7 +224,7 @@ fn step_decision(
         FlowVerb::Click => engine.click(key, step, &actor),
         FlowVerb::Verdict => {
             let Some(ok) = body.get(BODY_OK).and_then(Value::as_bool) else {
-                return Some(bad_request(MISSING_OK));
+                return Some(bad_request("ok must be a boolean"));
             };
             let report = body.get(BODY_REPORT).and_then(Value::as_str);
             engine.verdict(key, step, ok, report, &actor)
@@ -245,7 +236,7 @@ fn step_decision(
 
 fn read_external_jobs(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.external_jobs(key) {
-        Ok(jobs) => FlowReply::ok(json!({ KEY_FIELD: key, JOBS_FIELD: jobs })),
+        Ok(jobs) => FlowReply::ok(json!({ KEY_FIELD: key, "jobs": jobs })),
         Err(error) => error_reply(&error),
     }
 }

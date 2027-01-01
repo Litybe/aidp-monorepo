@@ -434,7 +434,7 @@ fn three_concurrent_editors_lose_no_edit() {
 #[test]
 fn the_unreadable_skill_root_warning_reads_as_one_sentence() {
     assert_eq!(
-        crate::models::constants::cli::skill_root_unreadable_warning("x"),
+        skill_root_unreadable_warning("x"),
         "aidp ticket plan: AIDP_SKILL_ROOT (x) is not a readable directory; using an empty template catalog"
     );
 }

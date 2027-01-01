@@ -20,9 +20,9 @@ use crate::models::enums::{InboxAction, InboxKind, SessionStatus};
 pub use crate::models::inbox_entry::InboxEntry;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::sessions::SessionRecord;
-
-/// Urgency of a pull request attention entry, between gates and failures.
-const ATTENTION_URGENCY: u8 = 1;
+use aidp_gateway_base::models::constants::inbox_urgency::{
+    ATTENTION_URGENCY, FAILURE_URGENCY, PROPOSAL_URGENCY, RUNNING_URGENCY, WAITING_URGENCY,
+};
 
 fn session_title(s: &SessionRecord) -> String {
     s.display_title(None).unwrap_or(&s.id).to_string()
@@ -70,8 +70,8 @@ pub fn build_inbox(
     for s in sessions {
         if s.status == SessionStatus::WaitingUser && s.pending_question.is_some() {
             entries.push(InboxEntry {
-                kind: "gate".to_string(),
-                action: "reply".to_string(),
+                kind: InboxKind::Gate.as_str().to_string(),
+                action: InboxAction::Reply.as_str().to_string(),
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -80,7 +80,7 @@ pub fn build_inbox(
                 project_id: Some(s.project_id.clone()),
                 project_name: Some(s.project_name.clone()),
                 at: s.started_at.clone(),
-                urgency: 0,
+                urgency: WAITING_URGENCY,
             });
         }
     }
@@ -101,7 +101,7 @@ pub fn build_inbox(
         if in_window {
             entries.push(InboxEntry {
                 kind: "failure".to_string(),
-                action: "open".to_string(),
+                action: InboxAction::Open.as_str().to_string(),
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -110,7 +110,7 @@ pub fn build_inbox(
                 project_id: Some(s.project_id.clone()),
                 project_name: Some(s.project_name.clone()),
                 at,
-                urgency: 2,
+                urgency: FAILURE_URGENCY,
             });
         }
     }
@@ -159,7 +159,7 @@ pub fn build_inbox(
             project_id: None,
             project_name: None,
             at: latest.started_at.clone(),
-            urgency: 3,
+            urgency: PROPOSAL_URGENCY,
         });
     }
 
@@ -168,7 +168,7 @@ pub fn build_inbox(
         if s.status == SessionStatus::Running && s.pending_question.is_none() {
             entries.push(InboxEntry {
                 kind: "runningSession".to_string(),
-                action: "open".to_string(),
+                action: InboxAction::Open.as_str().to_string(),
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -177,7 +177,7 @@ pub fn build_inbox(
                 project_id: Some(s.project_id.clone()),
                 project_name: Some(s.project_name.clone()),
                 at: s.started_at.clone(),
-                urgency: 4,
+                urgency: RUNNING_URGENCY,
             });
         }
     }

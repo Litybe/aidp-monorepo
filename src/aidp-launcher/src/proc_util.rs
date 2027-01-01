@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Builds a command that never opens a console window on Windows.
 pub fn command(program: &str) -> Command {
     let mut c = Command::new(program);
@@ -11,7 +14,6 @@ pub fn command(program: &str) -> Command {
 #[cfg(windows)]
 pub fn no_window(c: &mut Command) {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     c.creation_flags(CREATE_NO_WINDOW);
 }
 
@@ -20,7 +22,6 @@ pub fn no_window(c: &mut Command) {
 #[cfg(windows)]
 pub fn suspended(c: &mut Command) {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
     c.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
 }

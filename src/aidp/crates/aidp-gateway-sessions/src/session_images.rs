@@ -1,6 +1,7 @@
 //! Images shown inline in a session chat: inline MCP image blocks written to disk, local image
 //! paths cited in a text, and the confined route that serves them.
 
+use aidp_agents::models::enums::session_event_kind::SessionEventKind;
 use aidp_agents::AgentImage;
 use aidp_util::confined_file::confined_file;
 use aidp_util::hash::sha256_hex;
@@ -203,7 +204,7 @@ pub fn image_events(
                 return None;
             }
             Some(json!({
-                "kind": "image",
+                "kind": SessionEventKind::Image,
                 "toolUseId": tool_use_id,
                 "mediaType": path_mime(&name)?,
                 "path": name,

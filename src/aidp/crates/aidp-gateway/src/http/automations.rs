@@ -1,10 +1,12 @@
 //! Automations, webhooks and launch presets.
 
 use super::*;
+use crate::presets::NOT_FOUND_MESSAGE;
+
+const DEFAULT_RUNS_LIMIT: usize = 50;
 
 pub(super) const HMAC_PREFIX: &str = "sha256=";
 pub(super) const AUTOMATION_NOT_FOUND: &str = "automation not found";
-pub(super) const PRESET_NOT_FOUND: &str = "preset not found";
 pub(super) const WEBHOOKS_DISABLED_MESSAGE: &str = "webhooks disabled: set AIDP_HOOK_TOKEN";
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
@@ -49,10 +51,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Post, ["automations", id, "run"]) => match app.automations.get(id) {
             None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(_) => {
-                match app
-                    .automations
-                    .run_now(id, ORIGIN_UI, json!({ "payload": body }))
-                {
+                match app.automations.run_now(
+                    id,
+                    OriginKind::Ui.as_str(),
+                    json!({ "payload": body }),
+                ) {
                     Ok(r) => Reply::Json(STATUS_OK, json!(r)),
                     Err(e) => api_err(e),
                 }
@@ -69,12 +72,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Get, ["automation-runs"]) => Reply::Json(
             STATUS_OK,
-            json!(app.automations.list_runs(None, qn(QUERY_LIMIT, 50))),
+            json!(app
+                .automations
+                .list_runs(None, qn(QUERY_LIMIT, DEFAULT_RUNS_LIMIT))),
         ),
 
         (Method::Post, ["hooks", id]) => {
             if app.hook_token.is_empty() {
-                return Ok(err(SERVICE_UNAVAILABLE, WEBHOOKS_DISABLED_MESSAGE));
+                return Ok(err(STATUS_UNAVAILABLE, WEBHOOKS_DISABLED_MESSAGE));
             }
             let authed = if creds.hub_sig.is_empty() {
                 ct_eq(&creds.bearer(), &app.hook_token)
@@ -124,7 +129,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if app.presets.remove(id) {
                 ok()
             } else {
-                err(STATUS_NOT_FOUND, PRESET_NOT_FOUND)
+                err(STATUS_NOT_FOUND, NOT_FOUND_MESSAGE)
             }
         }
         (Method::Post, ["presets", id, "start"]) => match app.presets.start(&app.launcher, id) {

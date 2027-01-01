@@ -1,8 +1,8 @@
+use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 
 use super::acp_error_body::AcpErrorBody;
-use crate::models::constants::hermes_acp::JSON_RPC_VERSION;
 
 /// The error reply to a request of the viewer.
 #[derive(Debug, Serialize)]

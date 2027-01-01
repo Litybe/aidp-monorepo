@@ -4,16 +4,17 @@ use crate::models::constants::agent_jobs::HOST_SESSION_DIR;
 use crate::models::constants::git_lock::{
     ABSOLUTE_GIT_DIR_FLAG, INDEX_LOCK_FILE, LOCK_PATH_QUOTE, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
 };
-use crate::models::constants::task_scope::{
-    HEAD_REF, NUL_SEPARATED_FLAG, PORCELAIN_FLAG, REV_PARSE_ARG, STATUS_ARG, UNITY_EDITOR_OWNED,
-    UNTRACKED_ALL_FLAG,
-};
+use crate::models::constants::task_scope::{NUL_SEPARATED_FLAG, UNITY_EDITOR_OWNED};
 use crate::models::scope_baseline::ScopeBaseline;
 use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::task_scope_verdict::TaskScopeVerdict;
 use crate::models::task_write_baseline::TaskWriteBaseline;
 use aidp_core::git::Git;
 use aidp_core::git_retry::{checked_retrying, is_lock_contention};
+use aidp_core::models::constants::git::{
+    CACHED_FLAG, CAT_FILE, CHECKOUT, EXISTS_FLAG, HEAD_REF, PATH_SEPARATOR_ARG, PORCELAIN_FLAG,
+    QUIET_SHORT_FLAG, REVISION_PATH_SEPARATOR, REV_PARSE, STATUS, UNTRACKED_ALL_FLAG,
+};
 use aidp_core::models::constants::git_lock::LOCK_FILE_MARKER;
 use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
@@ -26,16 +27,6 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const CAT_FILE_ARG: &str = "cat-file";
-const EXISTS_FLAG: &str = "-e";
-const CHECKOUT_ARG: &str = "checkout";
-const REMOVE_ARG: &str = "rm";
-const FORCE_FLAG: &str = "-f";
-const CACHED_FLAG: &str = "--cached";
-const QUIET_FLAG: &str = "-q";
-const IGNORE_UNMATCH_FLAG: &str = "--ignore-unmatch";
-const PATH_SEPARATOR_ARG: &str = "--";
-const REVISION_PATH_SEPARATOR: char = ':';
 const NOT_A_REPOSITORY: &str = "not a git repository";
 const UNKNOWN_REVISION: &str = "unknown revision";
 const GIT_PATH_SEPARATOR: char = '/';
@@ -268,7 +259,7 @@ fn normalized_set<'a>(paths: impl Iterator<Item = &'a String>) -> BTreeSet<Strin
 
 /// `None` outside a repository or before the first commit; any other git failure is an error.
 fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Option<String>, ToolError> {
-    let spec = git_spec(worktree).args([REV_PARSE_ARG, HEAD_REF]);
+    let spec = git_spec(worktree).args([REV_PARSE, HEAD_REF]);
     match checked(runner, &spec) {
         Ok(stdout) => Ok(Some(String::from_utf8_lossy(&stdout).trim().to_string())),
         Err(ToolError::Failed { stderr, .. })
@@ -328,7 +319,7 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
 /// Dirty paths of the worktree, a rename listed under its new path only; none outside a repository.
 fn dirty_paths(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Vec<String>, ToolError> {
     let spec = git_spec(worktree).args([
-        STATUS_ARG,
+        STATUS,
         PORCELAIN_FLAG,
         NUL_SEPARATED_FLAG,
         UNTRACKED_ALL_FLAG,
@@ -357,15 +348,15 @@ fn restore_file(
     sleeper: &dyn Fn(Duration),
 ) -> anyhow::Result<()> {
     if existed_at(workspace, head, path, runner)? {
-        let checkout = git_spec(workspace).args([CHECKOUT_ARG, head, PATH_SEPARATOR_ARG, path]);
+        let checkout = git_spec(workspace).args([CHECKOUT, head, PATH_SEPARATOR_ARG, path]);
         return run_checked(runner, sleeper, &checkout);
     }
     let unindex = git_spec(workspace).args([
-        REMOVE_ARG,
+        "rm",
         CACHED_FLAG,
-        FORCE_FLAG,
-        QUIET_FLAG,
-        IGNORE_UNMATCH_FLAG,
+        "-f",
+        QUIET_SHORT_FLAG,
+        "--ignore-unmatch",
         PATH_SEPARATOR_ARG,
         path,
     ]);
@@ -384,7 +375,7 @@ fn existed_at(
     runner: &dyn ProcessRunner,
 ) -> anyhow::Result<bool> {
     let object = format!("{head}{REVISION_PATH_SEPARATOR}{path}");
-    let spec = git_spec(workspace).args([CAT_FILE_ARG, EXISTS_FLAG, object.as_str()]);
+    let spec = git_spec(workspace).args([CAT_FILE, EXISTS_FLAG, object.as_str()]);
     Ok(runner.output(&spec)?.status.success())
 }
 
@@ -450,7 +441,7 @@ fn locked_path(stderr: &str) -> Option<PathBuf> {
 fn index_lock_path(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> Option<PathBuf> {
     let cwd = spec.cwd.as_deref()?;
     let output = runner
-        .output(&git_spec(cwd).args([REV_PARSE_ARG, ABSOLUTE_GIT_DIR_FLAG]))
+        .output(&git_spec(cwd).args([REV_PARSE, ABSOLUTE_GIT_DIR_FLAG]))
         .ok()?;
     let git_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (output.status.success() && !git_dir.is_empty())

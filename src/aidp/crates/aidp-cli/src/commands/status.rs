@@ -67,14 +67,7 @@ fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
     let stages_done = run_state
         .stages
         .iter()
-        .filter(|s| {
-            matches!(
-                s.status,
-                aidp_core::run::StageStatus::Success
-                    | aidp_core::run::StageStatus::Cancel
-                    | aidp_core::run::StageStatus::Skipped
-            )
-        })
+        .filter(|s| s.status.is_terminal())
         .count();
     let current_stage = run_state
         .stages

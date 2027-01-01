@@ -108,7 +108,10 @@ fn flow_row(row: &Row<'_>) -> rusqlite::Result<IndexEntry> {
         repo: row.get(1)?,
         service: row.get(2)?,
         flow: row.get(3)?,
-        status: serde_json::from_value(Value::String(status)).unwrap_or(FlowStatus::Failed),
+        status: FlowStatus::from_label(&status).unwrap_or_else(|| {
+            tracing::warn!(%status, "unknown stored flow status read as failed");
+            FlowStatus::Failed
+        }),
         current: row.get(5)?,
         updated_at: row.get(6)?,
     })

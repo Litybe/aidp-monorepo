@@ -302,3 +302,18 @@ fn an_unknown_counterfactual_baseline_is_refused() {
     assert_eq!(counterfactual("fable"), Ok(()));
     assert_eq!(counterfactual("sonet"), Err(ErrorKind::ValueValidation));
 }
+
+#[test]
+fn help_lists_every_exit_status_with_its_code() {
+    let table: Vec<String> = aidp_core::models::enums::ALL
+        .iter()
+        .map(|status| format!("{} {}", status.code(), status.family().replace('_', " ")))
+        .collect();
+    assert_eq!(
+        EXIT_CODES_AFTER_HELP,
+        format!(
+            "Exit codes: {}. See the \"Exit codes\" section of README.md.",
+            table.join(", ")
+        )
+    );
+}

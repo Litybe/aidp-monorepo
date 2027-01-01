@@ -6,10 +6,14 @@ use crate::models::constants::mcp_hub::{
     INVALID_LIST, INVALID_OVERRIDE, MCP_HUB_SEGMENT, NO_SKILL_ROOT, UNKNOWN_WORKFLOW,
     WORKFLOWS_SEGMENT,
 };
+use crate::models::enums::mcp_server_source::McpServerSource;
 use crate::models::mcp_hub_list_input::McpHubListInput;
 use crate::models::mcp_workflow_override_input::McpWorkflowOverrideInput;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
 use aidp_util::sync::lock;
+
+const DEFAULT_EVENTS_LIMIT: usize = 100;
+const DEFAULT_ACTIVITY_LIMIT: usize = 50;
 
 pub(super) const QUERY_SINCE: &str = "since";
 /// `stream` value of an overflow event raised by `GET /api/events`.
@@ -137,9 +141,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["events"]) => {
             Reply::Stream(Box::new(event_stream(app, qn(QUERY_SINCE, 0) as u64)))
         }
-        (Method::Get, ["events", "recent"]) => {
-            Reply::Json(STATUS_OK, json!(app.bus.recent(qn(QUERY_LIMIT, 100), 0)))
-        }
+        (Method::Get, ["events", "recent"]) => Reply::Json(
+            STATUS_OK,
+            json!(app.bus.recent(qn(QUERY_LIMIT, DEFAULT_EVENTS_LIMIT), 0)),
+        ),
 
         (Method::Get, ["inbox"]) => {
             let sessions = app.sessions.search(None, None, None, 500);
@@ -170,7 +175,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 });
                 entries.extend(asked);
             }
-            entries.truncate(qn(QUERY_LIMIT, 50));
+            entries.truncate(qn(QUERY_LIMIT, DEFAULT_ACTIVITY_LIMIT));
             Reply::Json(STATUS_OK, json!(entries))
         }
         (
@@ -186,13 +191,16 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         },
         (
             Method::Post,
-            [crate::models::constants::model_update::INBOX_SEGMENT, crate::models::constants::model_update::MODEL_UPDATE_SEGMENT, crate::models::constants::model_update::DECIDE_SEGMENT],
+            [crate::models::constants::model_update::INBOX_SEGMENT, crate::models::constants::model_update::MODEL_UPDATE_SEGMENT, "decide"],
         ) => {
             use crate::models::constants::model_update::*;
             use crate::models::enums::model_update_error::ModelUpdateError;
             use crate::models::model_update_decide_request::ModelUpdateDecideRequest;
             let Ok(request) = serde_json::from_value::<ModelUpdateDecideRequest>(body) else {
-                return Ok(err(STATUS_BAD_REQUEST, INVALID_BODY_MESSAGE));
+                return Ok(err(
+                    STATUS_BAD_REQUEST,
+                    "corps invalide : attendu {decision: apply|ignore, map?}",
+                ));
             };
             match crate::model_update::decide(
                 &app.state_dir,
@@ -202,13 +210,17 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             ) {
                 Ok(proposal) => Reply::Json(STATUS_ACCEPTED, serde_json::to_value(proposal)?),
                 Err(ModelUpdateError::NotFound) => err(STATUS_NOT_FOUND, NOT_FOUND_MESSAGE),
-                Err(ModelUpdateError::AlreadyRunning) => {
-                    err(STATUS_CONFLICT, ALREADY_RUNNING_MESSAGE)
-                }
+                Err(ModelUpdateError::AlreadyRunning) => err(
+                    STATUS_CONFLICT,
+                    "une mise à jour de modèle est déjà en cours",
+                ),
                 Err(ModelUpdateError::AlreadyDecided) => {
-                    err(STATUS_CONFLICT, ALREADY_DECIDED_MESSAGE)
+                    err(STATUS_CONFLICT, "proposition déjà traitée")
                 }
-                Err(ModelUpdateError::InvalidMap) => err(STATUS_BAD_REQUEST, INVALID_MAP_MESSAGE),
+                Err(ModelUpdateError::InvalidMap) => err(
+                    STATUS_BAD_REQUEST,
+                    "paire de remplacement non autorisée par la proposition",
+                ),
                 Err(ModelUpdateError::Unavailable(message)) => err(STATUS_UNAVAILABLE, message),
                 Err(ModelUpdateError::Io(message)) => err(STATUS_INTERNAL, message),
             }
@@ -332,7 +344,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         },
         (Method::Get, [providers, id, models])
-            if *providers == crate::models::constants::provider_models::SEGMENT_PROVIDERS
+            if *providers == aidp_gateway_base::models::constants::http_api::PROVIDERS_SEGMENT
                 && *models == crate::models::constants::provider_models::SEGMENT_MODELS =>
         {
             match app
@@ -461,7 +473,7 @@ pub(super) fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
 pub(super) fn mcp_servers_reply(
     app: &Arc<App>,
     project_id: Option<String>,
-    handle: impl FnOnce(&std::path::Path, &str, &str) -> anyhow::Result<Reply>,
+    handle: impl FnOnce(&std::path::Path, &str, McpServerSource) -> anyhow::Result<Reply>,
 ) -> Reply {
     use crate::models::constants::mcp_servers as mcp;
     let (root, scope, source) = match project_id {
@@ -469,7 +481,7 @@ pub(super) fn mcp_servers_reply(
             Some(project) => (
                 PathBuf::from(&project.path),
                 project.id,
-                mcp::SOURCE_PROJECT,
+                McpServerSource::Project,
             ),
             None => return err(STATUS_NOT_FOUND, mcp::UNKNOWN_PROJECT),
         },
@@ -477,7 +489,7 @@ pub(super) fn mcp_servers_reply(
             Ok(root) => (
                 root,
                 mcp::WORKSPACE_REGISTRY_KEY.to_string(),
-                mcp::SOURCE_WORKSPACE,
+                McpServerSource::Workspace,
             ),
             Err(error) => return api_err(anyhow::Error::from(error)),
         },

@@ -155,7 +155,7 @@ comments split into points: `##` to `####` headings, else top-level items; code 
 excluded) and `aidp gh pr-review-threads --all` (adds `comments[]`, `lastBy`, `addressed`
 `direct|indirect|no` as advisory only, `waitingOnReviewer`, `startLine`), `aidp gh pr-detail|pr-files|pr-file-diff`
 (read a PR in full), `aidp gh comment-create|comment-edit|comment-delete|review-comment-create|review-comment-edit|review-comment-delete|review-submit`
-and `aidp gh run-rerun --failed` (PR write actions), `aidp gh pr-ready|pr-update-branch|pr-merge|thread-reply|thread-resolve`
+(PR write actions), `aidp gh pr-ready|pr-update-branch|pr-merge|thread-reply|thread-resolve`
 and `pr-create --draft` (PR actions, `docs/gateway-api.md` "PR actions — Lot 13a").
 `pr-create` takes exactly one of `--body <text>` or `--body-file <path|->` (`-` reads stdin).
 `aidp gh pr-checks [pr] --watch [--timeout-minutes 90] [--poll-seconds 20]` waits until no check is pending,
@@ -1065,7 +1065,7 @@ not this allowlist; do not describe `strict` as preventing an out-of-scope write
 
 ### 10.0 Flow-owned tickets
 
-`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through the flow its route names in `routing.yaml` (`docs/flows.md`). There is no default flow: a ticket naming none is skipped as `no-flow`, and a manual start names it (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`, else `400`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead.
+`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through the flow its route names in `routing.yaml` (`docs/flows.md`). There is no default flow: a ticket naming none is skipped as `no-flow`, and a manual start names it (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`, else `400`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead. In `session` mode, a GitHub project whose pull request check fails before a launch is skipped as `pr-check-failed` (error in `detail`, ticket left `todo`, retried at the next tick).
 
 ### 10.2 Logging and stderr
 

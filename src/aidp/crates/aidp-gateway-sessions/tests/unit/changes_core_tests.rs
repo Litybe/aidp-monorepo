@@ -8,6 +8,7 @@ fn linked_worktree_is_a_git_dir_apart_from_the_common_one() {
 
 use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{FakeGit, TempWorkspace};
 use std::process::Output;
 use std::sync::Arc;
@@ -134,6 +135,20 @@ fn pr_view_args_targets_the_named_branch_without_checking_it_out() {
         pr_view_args(Some("feat/lot-9a")),
         vec!["pr", "view", "feat/lot-9a", "--json", PR_JSON_FIELDS]
     );
+}
+
+#[test]
+fn a_gh_failure_is_not_read_as_a_branch_without_a_pr() {
+    let cwd = Path::new(".");
+    {
+        let none =
+            ScriptedRunner::new().fail("pr view", "no pull requests found for branch \"feat/x\"");
+        let _runner = install(none.runner());
+        assert!(matches!(pr_for_branch(cwd, "feat/x"), Ok(None)));
+    }
+    let refused = ScriptedRunner::new().fail("pr view", "HTTP 401: Bad credentials");
+    let _runner = install(refused.runner());
+    assert!(pr_for_branch(cwd, "feat/x").is_err());
 }
 
 // --- serde round-trip ----------------------------------------------------

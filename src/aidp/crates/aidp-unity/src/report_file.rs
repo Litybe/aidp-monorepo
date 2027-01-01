@@ -1,14 +1,13 @@
 //! Writes `unity-tests-<platform>.json` into the output folder.
 
 use crate::error::UnityError;
-use crate::models::constants::report::{REPORT_FILE_EXTENSION, REPORT_FILE_PREFIX};
+use crate::models::constants::bridge::JSON_EXTENSION;
+use crate::models::constants::report::REPORT_FILE_PREFIX;
 use crate::models::PlatformReport;
 use std::path::{Path, PathBuf};
 
 pub fn report_path(out_dir: &Path, platform: &str) -> PathBuf {
-    out_dir.join(format!(
-        "{REPORT_FILE_PREFIX}{platform}.{REPORT_FILE_EXTENSION}"
-    ))
+    out_dir.join(format!("{REPORT_FILE_PREFIX}{platform}.{JSON_EXTENSION}"))
 }
 
 /// Creates the folder when needed and returns the written path.

@@ -5,6 +5,7 @@ use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::constants::claude_workspace::TRANSCRIPT_EXT;
 use crate::transcript;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_agents::models::enums::turn_subtype::TurnSubtype;
 use aidp_agents::session_event::session_event;
 use aidp_agents::{AgentError, AgentEvent};
 use serde_json::{json, Value};
@@ -19,7 +20,7 @@ const MAX_EVENTS: usize = 2000;
 fn turn_end() -> Option<Value> {
     session_event(AgentEvent::TurnEnded {
         is_error: false,
-        subtype: Some("success".to_string()),
+        subtype: Some(TurnSubtype::Success.as_str().to_string()),
         result: String::new(),
         cost_usd: None,
         usage: None,

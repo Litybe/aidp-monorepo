@@ -81,26 +81,35 @@ pub fn refuse_remote_execution(
         if id.as_str() != CLAUDE_PROVIDER && before.is_some() != after.is_some() {
             return Err(refused(prefix));
         }
-        let (before, after) = (
-            before.cloned().unwrap_or_default(),
-            after.cloned().unwrap_or_default(),
-        );
-        if before.runner != after.runner {
+        // Exhaustive: a new field does not compile until it is guarded here or declared free.
+        let ProviderEntry {
+            program,
+            args,
+            runner,
+            env,
+            env_from,
+            unenforced_rules,
+            models: _,
+            prices: _,
+            catalog: _,
+        } = before.cloned().unwrap_or_default();
+        let after = after.cloned().unwrap_or_default();
+        if runner != after.runner {
             return Err(refused(format!("{prefix}.runner")));
         }
-        if before.program != after.program {
+        if program != after.program {
             return Err(refused(format!("{prefix}.program")));
         }
-        if before.args != after.args {
+        if args != after.args {
             return Err(refused(format!("{prefix}.args")));
         }
-        if let Some(name) = first_map_difference(&before.env, &after.env) {
+        if let Some(name) = first_map_difference(&env, &after.env) {
             return Err(refused(format!("{prefix}.{ENV_KEY}.{name}")));
         }
-        if let Some(name) = first_map_difference(&before.env_from, &after.env_from) {
+        if let Some(name) = first_map_difference(&env_from, &after.env_from) {
             return Err(refused(format!("{prefix}.{ENV_FROM_KEY}.{name}")));
         }
-        if before.unenforced_rules != after.unenforced_rules {
+        if unenforced_rules != after.unenforced_rules {
             return Err(refused(format!("{prefix}.{UNENFORCED_RULES_KEY}")));
         }
     }

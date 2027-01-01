@@ -8,13 +8,14 @@ use aidp_agents::{
     AgentProvider, ProviderEntry, ProviderQuota, ProvidersConfig, QuotaUsage, QuotaWindow,
     RateLimitWindow, RateWindowSignal,
 };
+use aidp_tickets::budget::WindowKind;
+use aidp_util::time::MILLIS_PER_SECOND;
 
 use crate::builtin_providers::{builtin_providers, production_runner};
 
 use crate::models::constants::quota_eval::{
-    DEFAULT_FIVE_HOUR_SECS, DEFAULT_MONTHLY_SECS, DEFAULT_SEVEN_DAY_SECS, FIVE_HOUR_NEEDLES,
-    MILLIS_PER_SECOND, MODEL_FAMILY_TOKENS, SUBSCRIPTION_STATUS_ALLOWED, WEEKLY_NEEDLES,
-    WINDOW_MONTHLY,
+    DEFAULT_MONTHLY_SECS, FIVE_HOUR_NEEDLES, MODEL_FAMILY_TOKENS, SUBSCRIPTION_STATUS_ALLOWED,
+    WEEKLY_NEEDLES, WINDOW_MONTHLY,
 };
 use crate::models::evaluated_provider_quota::EvaluatedProviderQuota;
 use crate::models::RateLimitInfo;
@@ -153,13 +154,13 @@ fn group_rate_limit(
         pool,
         &FIVE_HOUR_NEEDLES,
         observed_at_ms,
-        DEFAULT_FIVE_HOUR_SECS,
+        WindowKind::FiveHour.seconds(),
     );
     let seven_day = tightest_window(
         pool,
         &WEEKLY_NEEDLES,
         observed_at_ms,
-        DEFAULT_SEVEN_DAY_SECS,
+        WindowKind::SevenDay.seconds(),
     );
     if five_hour.is_none() && seven_day.is_none() {
         return None;

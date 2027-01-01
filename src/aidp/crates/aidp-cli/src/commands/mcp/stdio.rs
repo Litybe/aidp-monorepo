@@ -1,9 +1,8 @@
 //! The stdio JSON-RPC server every `aidp mcp` command runs: one request per line.
 
 use crate::models::constants::mcp_rag::{
-    CODE_INVALID_PARAMS, CODE_INVALID_REQUEST, CODE_METHOD_NOT_FOUND, CODE_PARSE_ERROR,
-    LINE_TOO_LONG, MAX_LINE_BYTES, METHOD_INITIALIZE, METHOD_PING, METHOD_TOOLS_CALL,
-    METHOD_TOOLS_LIST, NOTIFICATION_PREFIX, PROTOCOL_VERSION,
+    CODE_INVALID_PARAMS, CODE_INVALID_REQUEST, CODE_PARSE_ERROR, LINE_TOO_LONG, MAX_LINE_BYTES,
+    METHOD_PING, NOTIFICATION_PREFIX, PROTOCOL_VERSION,
 };
 use crate::models::json_rpc_request::JsonRpcRequest;
 use crate::models::json_rpc_response::JsonRpcResponse;
@@ -11,6 +10,9 @@ use crate::models::tool_call_params::ToolCallParams;
 use crate::models::tool_listing::ToolListing;
 use crate::models::tool_spec::ToolSpec;
 use crate::models::tools_list::ToolsList;
+use aidp_agents::models::constants::json_rpc::{
+    CODE_METHOD_NOT_FOUND, METHOD_INITIALIZE, METHOD_TOOLS_CALL, METHOD_TOOLS_LIST,
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 

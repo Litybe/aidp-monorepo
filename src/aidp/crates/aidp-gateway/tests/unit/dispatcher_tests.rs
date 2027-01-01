@@ -2424,3 +2424,55 @@ fn a_nested_pr_artifact_is_read_like_the_flows_read_it() {
     assert_eq!(pr.url, "https://github.com/acme/shop/pull/7");
     assert_eq!(pr.number, Some(7));
 }
+
+#[test]
+fn reports_and_events_keep_their_wire_text() {
+    let normal = report_value(DispatchReport {
+        launched: vec!["A-1".to_string()],
+        slots_used: Some(1),
+        slots_max: Some(3),
+        tickets_synced: Some(Value::Null),
+        ..DispatchReport::default()
+    });
+    assert_eq!(
+        normal.to_string(),
+        r#"{"launched":["A-1"],"skipped":[],"slotsMax":3,"slotsUsed":1,"ticketsSynced":null}"#
+    );
+    assert_eq!(
+        invalid_config_report("timer", "bad yaml").to_string(),
+        r#"{"configError":"bad yaml","lastReason":"timer","launched":[],"mode":"paused","skipped":[]}"#
+    );
+    assert_eq!(
+        report_value(DispatcherWaitingEvent {
+            until: None,
+            window: Some("5h"),
+            utilization: 0.5,
+            limit: 0.8,
+        })
+        .to_string(),
+        r#"{"limit":0.8,"until":null,"utilization":0.5,"window":"5h"}"#
+    );
+    assert_eq!(
+        report_value(WorktreeRemovedEvent {
+            key: "A-1",
+            salvaged_ref: None,
+        })
+        .to_string(),
+        r#"{"key":"A-1"}"#
+    );
+    assert_eq!(
+        report_value(LiveRateLimit {
+            status: "allowed",
+            is_using_overage: false,
+            five_hour: Some(LiveWindow {
+                utilization: 0.5,
+                resets_at: None,
+                level: aidp_api_types::UsageLevel::Ok,
+            }),
+            seven_day: None,
+            observed_at: None,
+        })
+        .to_string(),
+        r#"{"fiveHour":{"level":"ok","resetsAt":null,"utilization":0.5},"isUsingOverage":false,"observedAt":null,"sevenDay":null,"status":"allowed"}"#
+    );
+}

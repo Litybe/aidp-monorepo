@@ -4,6 +4,7 @@ use crate::models::constants::session_text_files::*;
 use crate::session_images::{guard_path, image_mime, Refusal};
 use crate::worktrees::BRANCH_WORKTREES_DIR;
 use aidp_util::fs::{read_capped, ReadCappedError};
+use aidp_util::names::AIDP_DIR;
 use std::path::{Component, Path, PathBuf};
 
 /// True for a repository internal, a secret or a key file, which no route may serve. The session
@@ -18,7 +19,7 @@ pub fn is_denied_name(name: &str) -> bool {
         })
         .collect();
     let denied_dir = folders.iter().enumerate().any(|(index, folder)| {
-        let checkout = folder == AIDP_DIRECTORY
+        let checkout = folder == AIDP_DIR
             && folders
                 .get(index + 1)
                 .is_some_and(|next| next == BRANCH_WORKTREES_DIR);

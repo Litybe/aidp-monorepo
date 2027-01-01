@@ -6,10 +6,8 @@ use aidp_tickets::models::ticket_links::TicketLinks;
 use aidp_tickets::store::{ListFilter, TicketStore};
 use serde_json::{json, Value};
 
-const PARENT_FIELD: &str = "parent";
 const BLOCKED_BY_FIELD: &str = "blockedBy";
 const CHILDREN_FIELD: &str = "children";
-const LINKS_FIELD: &str = "links";
 
 /// Adds `parent` and `blockedBy` (key and state of each blocker) to the views of `tickets`.
 pub fn attach_list(store: &TicketStore, tickets: &[Ticket], views: &mut Value) {
@@ -35,9 +33,9 @@ fn insert_links(
     view: &mut Value,
     statuses: &std::collections::HashMap<String, aidp_tickets::model::Status>,
 ) {
-    view[PARENT_FIELD] = json!(links::parent_of(ticket));
+    view["parent"] = json!(links::parent_of(ticket));
     view[BLOCKED_BY_FIELD] = json!(links::blockers_of(ticket, statuses));
-    view[LINKS_FIELD] = json!(ticket.autopilot.links);
+    view["links"] = json!(ticket.autopilot.links);
 }
 
 /// `PUT /api/tickets/:key/links`: replaces the local links, answers the ticket view.

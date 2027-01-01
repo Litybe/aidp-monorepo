@@ -10,8 +10,6 @@ pub const GUARD_FINDINGS_KEY: &str = "guard_findings";
 pub const METRICS_KEY: &str = "metrics";
 /// Metrics key holding the token count.
 pub const TOKENS_USED_KEY: &str = "tokens_used";
-/// Metrics key holding the duration in milliseconds.
-pub const DURATION_MS_KEY: &str = "duration_ms";
 /// Envelope key mapping output names to paths.
 pub const OUTPUTS_KEY: &str = "outputs";
 /// Envelope key holding the summary text.

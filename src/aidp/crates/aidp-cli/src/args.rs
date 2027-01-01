@@ -31,10 +31,6 @@ const OVERLAP_MIN: f32 = 0.0;
 const OVERLAP_MAX: f32 = 1.0;
 /// Smallest accepted `git outcomes --window`.
 const WINDOW_MIN: usize = 1;
-/// Name of the `validate` argument group requiring a pipeline or `--all`.
-const VALIDATE_TARGET_GROUP: &str = "validate_target";
-/// Separator between the key and the value of an `--input` pair.
-const KEY_VALUE_SEPARATOR: char = '=';
 
 /// Parses `--baseline`: `all`, or a baseline or price-grid tier with or without its `all-` prefix.
 pub fn parse_baseline(raw: &str) -> Result<String, String> {
@@ -85,7 +81,7 @@ pub fn parse_window(raw: &str) -> Result<usize, String> {
 /// and may itself contain `=`.
 pub fn parse_key_value(raw: &str) -> Result<(String, String), String> {
     let (key, value) = raw
-        .split_once(KEY_VALUE_SEPARATOR)
+        .split_once('=')
         .ok_or_else(|| format!("`{raw}` must be key=value"))?;
     if key.trim().is_empty() {
         return Err(format!("`{raw}` has an empty key; expected key=value"));
@@ -127,7 +123,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Cmd {
     /// Validate a pipeline YAML (schema + composition: refs, cycles, inputs).
-    #[command(group(ArgGroup::new(VALIDATE_TARGET_GROUP).required(true).args(["pipeline", "all"])))]
+    #[command(group(ArgGroup::new("validate_target").required(true).args(["pipeline", "all"])))]
     Validate {
         /// Pipeline id or path to validate.
         #[arg(value_name = "ID_OR_PATH")]

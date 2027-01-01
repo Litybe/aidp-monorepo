@@ -5,6 +5,11 @@ use crate::automation_command::{run_command, CommandExit, CommandInvocation};
 use crate::bus::Bus;
 use crate::ids::new_id;
 use crate::launcher::RunLauncher;
+use crate::models::automation_dry_run::AutomationDryRun;
+use crate::models::automation_error_event::AutomationErrorEvent;
+use crate::models::automation_run_event::AutomationRunEvent;
+use crate::models::automation_saved_event::AutomationSavedEvent;
+use crate::models::automation_skipped_event::AutomationSkippedEvent;
 use crate::models::constants::automation_command::{
     exit_code_error, timeout_error, DEFAULT_TIMEOUT_SECONDS, PROGRAM_REQUIRED,
 };
@@ -12,7 +17,15 @@ use crate::models::constants::automation_runs::{
     MAX_CONCURRENT_RUNS, MAX_EVENT_CHAIN_DEPTH, SKIPPED_ALREADY_RUNNING, SKIPPED_CHAIN_TOO_DEEP,
     SKIPPED_TOO_MANY_RUNS,
 };
+use crate::models::constants::bus_events::{SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT};
+use crate::models::constants::engine::ENGINE_PROMPT;
+use crate::models::constants::mcp_servers::{HTTPS_SCHEME, HTTP_SCHEME};
 use crate::models::delivery_decision::DeliveryDecision;
+use crate::models::enums::automation_run_status::AutomationRunStatus;
+use crate::models::enums::delivery_kind::DeliveryKind;
+use crate::models::enums::dequeue_reason::DequeueReason;
+use crate::models::enums::trace_outcome::TraceOutcome;
+use crate::models::enums::trace_step_kind::TraceStepKind;
 use crate::models::enums::{ApiStatus, HttpMethod, SessionStatus};
 use crate::models::launch_options::LaunchOptions;
 use crate::models::launched_run::LaunchedRun;
@@ -31,6 +44,7 @@ use crate::template::{render, render_map};
 use crate::time::now_iso;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_util::http::{APPLICATION_JSON, CONTENT_TYPE};
 use aidp_util::sync::lock;
 use aidp_util::text::head;
 use anyhow::{anyhow, bail};
@@ -230,6 +244,11 @@ pub struct TraceStep {
     pub at: String,
 }
 
+/// The JSON of a bus payload; `null` if it cannot be serialised, which these cannot.
+fn payload_of(payload: impl Serialize) -> Value {
+    serde_json::to_value(payload).unwrap_or_default()
+}
+
 /// A run of `a` that starts now.
 fn new_run(a: &Automation, reason: &str) -> AutomationRun {
     AutomationRun {
@@ -239,7 +258,7 @@ fn new_run(a: &Automation, reason: &str) -> AutomationRun {
         reason: reason.to_string(),
         started_at: now_iso(),
         ended_at: None,
-        status: RUN_STATUS_STARTED.to_string(),
+        status: AutomationRunStatus::Started.as_str().to_string(),
         session_id: None,
         queue_id: None,
         error: None,
@@ -297,13 +316,18 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
                 "target": target.as_ref().map(|t| render(t, rctx)),
                 "inputs": render_map(inputs, rctx),
             });
-            trace_step(STEP_ACTION, OUTCOME_RENDERED, None, data)
+            trace_step(
+                TraceStepKind::Action.as_str(),
+                TraceOutcome::Rendered.as_str(),
+                None,
+                data,
+            )
         }
         Action::Prompt { prompt, .. } => {
             let rendered = render(prompt, rctx);
             trace_step(
-                STEP_ACTION,
-                OUTCOME_RENDERED,
+                TraceStepKind::Action.as_str(),
+                TraceOutcome::Rendered.as_str(),
                 None,
                 json!({ "prompt": head(&rendered, 300) }),
             )
@@ -320,20 +344,30 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
                 .unwrap_or_default();
             let data = json!({
                 "url": aidp_integrations::redact_url(&render(url, rctx)),
-                "method": method.clone().unwrap_or_else(|| METHOD_POST.to_string()),
+                "method": method.clone().unwrap_or_else(|| "POST".to_string()),
                 "headerNames": header_names,
             });
-            trace_step(STEP_ACTION, OUTCOME_RENDERED, None, data)
+            trace_step(
+                TraceStepKind::Action.as_str(),
+                TraceOutcome::Rendered.as_str(),
+                None,
+                data,
+            )
         }
         Action::Command {
             program, args, cwd, ..
         } => trace_step(
-            STEP_ACTION,
-            OUTCOME_RENDERED,
+            TraceStepKind::Action.as_str(),
+            TraceOutcome::Rendered.as_str(),
             None,
             json!({ "program": program, "cwd": cwd, "argCount": args.len() }),
         ),
-        Action::NoOp => trace_step(STEP_ACTION, OUTCOME_RENDERED, None, Value::Null),
+        Action::NoOp => trace_step(
+            TraceStepKind::Action.as_str(),
+            TraceOutcome::Rendered.as_str(),
+            None,
+            Value::Null,
+        ),
     }
 }
 
@@ -342,7 +376,7 @@ fn delivery_decision<'a>(delivery: Option<&'a Delivery>, outcome: &str) -> Deliv
     let Some(d) = delivery else {
         return DeliveryDecision::Skip("no delivery configured".to_string());
     };
-    if d.kind != DELIVERY_KIND_WEBHOOK {
+    if d.kind != DeliveryKind::Webhook.as_str() {
         return DeliveryDecision::Skip(format!("delivery kind \"{}\" not applicable", d.kind));
     }
     let Some(url) = d.url.as_deref().filter(|u| !u.is_empty()) else {
@@ -365,14 +399,17 @@ fn delivery_trace(
 ) -> TraceStep {
     match delivery_decision(delivery.as_ref(), outcome) {
         DeliveryDecision::Send(url) => trace_step(
-            STEP_DELIVERY,
-            OUTCOME_PLANNED,
+            TraceStepKind::Delivery.as_str(),
+            TraceOutcome::Planned.as_str(),
             hypothetical_detail.map(|s| s.to_string()),
             json!({ "url": aidp_integrations::redact_url(url), "outcome": outcome }),
         ),
-        DeliveryDecision::Skip(why) => {
-            trace_step(STEP_DELIVERY, OUTCOME_SKIPPED, Some(why), Value::Null)
-        }
+        DeliveryDecision::Skip(why) => trace_step(
+            TraceStepKind::Delivery.as_str(),
+            TraceOutcome::Skipped.as_str(),
+            Some(why),
+            Value::Null,
+        ),
     }
 }
 
@@ -384,24 +421,12 @@ const AT_RETRY_SECONDS: i64 = 60;
 const AUTOMATIONS_FILE: &str = "automations.json";
 /// Append-only file of automation runs.
 const RUNS_FILE: &str = "automation-runs.jsonl";
-/// Engine of a prompt action.
-const ENGINE_PROMPT: &str = "prompt";
 /// Delivery text label for a session started from a bare prompt.
 const TEMPLATE_LABEL_PROMPT: &str = "prompt";
-/// HTTP method used by default for a webhook action.
-const METHOD_POST: &str = "POST";
-const URL_SCHEME_HTTP: &str = "http://";
-const URL_SCHEME_HTTPS: &str = "https://";
 const WEBHOOK_SCHEME_REFUSED: &str = "webhook url scheme must be http or https";
 const WEBHOOK_METHOD_REFUSED: &str = "webhook method must be POST or PUT";
 const TIMEZONE_REFUSED: &str =
     "cron timezone is not supported: the expression runs in the daemon's local time";
-/// Content-Type header name.
-const HEADER_CONTENT_TYPE: &str = "Content-Type";
-/// JSON media type.
-const CONTENT_TYPE_JSON: &str = "application/json";
-/// The only delivery kind that sends anything.
-const DELIVERY_KIND_WEBHOOK: &str = "webhook";
 /// Event pattern matching every event type.
 const PATTERN_ALL: &str = "*";
 /// Suffix of an event pattern matching a type prefix.
@@ -418,52 +443,14 @@ const EVENT_AUTOMATION_SAVED: &str = "automation.saved";
 const EVENT_AUTOMATION_RUN: &str = "automation.run";
 /// Bus event emitted when a webhook automation is triggered.
 const EVENT_WEBHOOK_RECEIVED: &str = "webhook.received";
-/// Bus event emitted when a session asks a question.
-const EVENT_SESSION_QUESTION: &str = "session.question";
 /// Run reason of an event-triggered run.
 const REASON_EVENT: &str = "event";
 /// Run reason of a webhook-triggered run.
 const REASON_WEBHOOK: &str = "webhook";
-/// Trigger reason recorded by a dry-run.
-const REASON_TEST: &str = "test";
-/// Trace step: trigger.
-const STEP_TRIGGER: &str = "trigger";
-/// Trace step: filter.
-const STEP_FILTER: &str = "filter";
-/// Trace step: guardrail.
-const STEP_GUARDRAIL: &str = "guardrail";
-/// Trace step: action.
-const STEP_ACTION: &str = "action";
-/// Trace step: delivery.
-const STEP_DELIVERY: &str = "delivery";
-/// Trace outcome: matched.
-const OUTCOME_MATCHED: &str = "matched";
-/// Trace outcome: rejected.
-const OUTCOME_REJECTED: &str = "rejected";
-/// Trace outcome: passed.
-const OUTCOME_PASSED: &str = "passed";
-/// Trace outcome: blocked.
-const OUTCOME_BLOCKED: &str = "blocked";
-/// Trace outcome: rendered.
-const OUTCOME_RENDERED: &str = "rendered";
-/// Trace outcome: planned.
-const OUTCOME_PLANNED: &str = "planned";
-/// Trace outcome and run status: skipped.
-const OUTCOME_SKIPPED: &str = "skipped";
-/// Trace outcome: pending.
-const OUTCOME_PENDING: &str = "pending";
-/// Trace outcome: not applicable.
-const OUTCOME_NOT_APPLICABLE: &str = "na";
 /// Trace detail of a guardrail that does not apply to an action starting no session.
 const DETAIL_NO_SESSION: &str = "not applicable: this action starts no session";
 /// Delivery outcome: the session asked a question.
 const OUTCOME_QUESTION: &str = "question";
-/// Run status: done.
-const RUN_STATUS_DONE: &str = "done";
-/// Run status: failed.
-const RUN_STATUS_FAILED: &str = "failed";
-/// Run status: cancelled.
-const RUN_STATUS_CANCELLED: &str = "cancelled";
 /// Dry-run status: the automation would run.
 const DRY_RUN_WOULD_RUN: &str = "would-run";
 /// Dry-run status: the trigger filter rejected the event.
@@ -473,15 +460,6 @@ const DRY_RUN_FILTERED: &str = "filtered";
 const AUTOMATION_SKIPPED_EVENT: &str = "automation.skipped";
 /// Trigger label of a scheduled (cron or interval) automation run.
 const TRIGGER_CRON: &str = "cron";
-/// `AutomationRun.status` while a Launch/Prompt session has started or is
-/// queued and has not yet settled (`on_bus_event(session.ended)` recomputes it).
-const RUN_STATUS_STARTED: &str = "started";
-/// Bus event a queued launch resolves to (started, cancelled or failed).
-const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
-/// `session.dequeued` reason: the queued entry was withdrawn before starting.
-const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
-/// `session.dequeued` reason: the queued entry failed to start.
-const DEQUEUE_REASON_FAILED: &str = "failed";
 
 /// Marks one automation as running; dropping it releases the automation.
 /// After `keep_until_settled`, `release_pending` owns the release instead.
@@ -600,9 +578,9 @@ pub fn event_trigger_matches(
 /// The automation run status of an ended native run, `None` while it is still live.
 fn ended_run_status(status: RunStatus) -> Option<&'static str> {
     match status {
-        RunStatus::Done => Some(RUN_STATUS_DONE),
-        RunStatus::Failed => Some(RUN_STATUS_FAILED),
-        RunStatus::Cancelled => Some(RUN_STATUS_CANCELLED),
+        RunStatus::Done => Some(AutomationRunStatus::Done.as_str()),
+        RunStatus::Failed => Some(AutomationRunStatus::Failed.as_str()),
+        RunStatus::Cancelled => Some(AutomationRunStatus::Cancelled.as_str()),
         RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate | RunStatus::Paused => {
             None
         }
@@ -689,7 +667,7 @@ impl AutomationEngine {
     /// ended ones are closed, as no `run.ended` will come for them.
     fn restore_native_marks(&self) {
         for run in self.list_runs(None, RUNS_SCANNED) {
-            if run.status != RUN_STATUS_STARTED {
+            if run.status != AutomationRunStatus::Started.as_str() {
                 continue;
             }
             let Some(native_id) = run.session_id.as_deref() else {
@@ -727,7 +705,7 @@ impl AutomationEngine {
             return;
         };
         let run_id = run.id;
-        if run.status == RUN_STATUS_STARTED {
+        if run.status == AutomationRunStatus::Started.as_str() {
             self.settle_run(&run_id, status, None, None);
         }
         self.release_pending(|pending_run_id, _| pending_run_id == run_id);
@@ -807,7 +785,9 @@ impl AutomationEngine {
             .map(|run| (run.id.clone(), run))
             .collect();
         for run in latest.into_values() {
-            if run.status != RUN_STATUS_STARTED || !self.settles_with_session(&run) {
+            if run.status != AutomationRunStatus::Started.as_str()
+                || !self.settles_with_session(&run)
+            {
                 continue;
             }
             lock(&self.in_flight).insert(run.automation_id.clone());
@@ -919,11 +899,12 @@ impl AutomationEngine {
     /// Frees the in-flight mark of a queued run that never started, matched by queue id.
     /// Only `cancelled` and `failed` release it; `started` means the entry ran.
     fn release_pending_queue(&self, data: &Value) {
-        let status = match data["reason"].as_str().unwrap_or("") {
-            DEQUEUE_REASON_CANCELLED => RUN_STATUS_CANCELLED,
-            DEQUEUE_REASON_FAILED => RUN_STATUS_FAILED,
+        let status = match DequeueReason::from_label(data["reason"].as_str().unwrap_or("")) {
+            Some(DequeueReason::Cancelled) => AutomationRunStatus::Cancelled,
+            Some(DequeueReason::Failed) => AutomationRunStatus::Failed,
             _ => return,
-        };
+        }
+        .as_str();
         let Some(queue_id) = data["queueId"].as_str() else {
             return;
         };
@@ -967,7 +948,12 @@ impl AutomationEngine {
         run.error = error.or(run.error);
         if let Some(a) = &automation {
             let delivery = delivery_trace(&a.delivery, &run.status, None);
-            match run.trace.iter_mut().rev().find(|s| s.step == STEP_DELIVERY) {
+            match run
+                .trace
+                .iter_mut()
+                .rev()
+                .find(|s| s.step == TraceStepKind::Delivery.as_str())
+            {
                 Some(step) => *step = delivery,
                 None => run.trace.push(delivery),
             }
@@ -1020,10 +1006,14 @@ impl AutomationEngine {
                 };
                 let session = self.sessions.get(id);
                 let status = match session.as_ref().map(|record| record.status) {
-                    Some(SessionStatus::Done) => RUN_STATUS_DONE,
-                    Some(SessionStatus::Cancelled) => RUN_STATUS_CANCELLED,
-                    Some(SessionStatus::Failed | SessionStatus::Orphaned) => RUN_STATUS_FAILED,
-                    None if missing_is_gone && queue_id.is_some() => RUN_STATUS_CANCELLED,
+                    Some(SessionStatus::Done) => AutomationRunStatus::Done.as_str(),
+                    Some(SessionStatus::Cancelled) => AutomationRunStatus::Cancelled.as_str(),
+                    Some(SessionStatus::Failed | SessionStatus::Orphaned) => {
+                        AutomationRunStatus::Failed.as_str()
+                    }
+                    None if missing_is_gone && queue_id.is_some() => {
+                        AutomationRunStatus::Cancelled.as_str()
+                    }
                     _ => {
                         if missing_is_gone {
                             if let Some(p) = lock(&self.pending_runs).get_mut(&run_id) {
@@ -1059,11 +1049,11 @@ impl AutomationEngine {
     fn emit_skipped(&self, a: &Automation, trigger: &str, reason: &str) {
         self.bus.emit(
             AUTOMATION_SKIPPED_EVENT,
-            json!({
-                "automationId": a.id,
-                "name": a.name,
-                "trigger": trigger,
-                "skipped": reason,
+            payload_of(AutomationSkippedEvent {
+                automation_id: &a.id,
+                name: &a.name,
+                trigger,
+                skipped: reason,
             }),
         );
     }
@@ -1084,7 +1074,7 @@ impl AutomationEngine {
         ctx: Value,
     ) -> anyhow::Result<AutomationRun> {
         let run = self.run_automation(id, reason, ctx)?;
-        if run.status == RUN_STATUS_STARTED && self.settles_with_session(&run) {
+        if run.status == AutomationRunStatus::Started.as_str() && self.settles_with_session(&run) {
             guard.keep_until_settled(&run);
             // A native run may have ended before the mark was kept.
             if let Some(native_id) = run.session_id.as_deref() {
@@ -1110,7 +1100,7 @@ impl AutomationEngine {
             Err(why) => {
                 self.emit_skipped(&a, reason, why);
                 let mut run = new_run(&a, reason);
-                run.status = OUTCOME_SKIPPED.to_string();
+                run.status = AutomationRunStatus::Skipped.as_str().to_string();
                 run.note = Some(why.to_string());
                 run.ended_at = Some(run.started_at.clone());
                 Ok(run)
@@ -1134,7 +1124,11 @@ impl AutomationEngine {
             if let Err(e) = me.run_admitted(guard, &a.id, trigger, ctx) {
                 me.bus.emit(
                     EVENT_AUTOMATION_ERROR,
-                    json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
+                    payload_of(AutomationErrorEvent {
+                        automation_id: &a.id,
+                        name: &a.name,
+                        error: e.to_string(),
+                    }),
                 );
             }
         });
@@ -1270,7 +1264,11 @@ impl AutomationEngine {
         self.reschedule(&a);
         self.bus.emit(
             EVENT_AUTOMATION_SAVED,
-            json!({ "automationId": a.id, "name": a.name, "enabled": a.enabled }),
+            payload_of(AutomationSavedEvent {
+                automation_id: &a.id,
+                name: &a.name,
+                enabled: a.enabled,
+            }),
         );
         Ok(a)
     }
@@ -1329,7 +1327,7 @@ impl AutomationEngine {
 
     /// The 5-hour window is the real budget on a Max subscription.
     fn utilization_block(&self, limit: Option<f64>) -> Option<String> {
-        let default_max = std::env::var("AIDP_MAX_UTILIZATION")
+        let default_max = std::env::var(aidp_util::env::MAX_UTILIZATION_ENV)
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
             .or_else(|| {
@@ -1378,8 +1376,8 @@ impl AutomationEngine {
         }
 
         run.trace.push(trace_step(
-            STEP_TRIGGER,
-            OUTCOME_MATCHED,
+            TraceStepKind::Trigger.as_str(),
+            TraceOutcome::Matched.as_str(),
             None,
             json!({ "reason": reason }),
         ));
@@ -1395,20 +1393,20 @@ impl AutomationEngine {
             }
             Action::NoOp => {
                 trace_without_session(&a.action, &rctx, &mut run);
-                run.status = RUN_STATUS_DONE.to_string();
+                run.status = AutomationRunStatus::Done.as_str().to_string();
                 run.ended_at = Some(now_iso());
                 Ok(())
             }
         };
         if let Err(e) = outcome {
-            run.status = RUN_STATUS_FAILED.to_string();
+            run.status = AutomationRunStatus::Failed.as_str().to_string();
             run.error = Some(e.to_string());
             run.ended_at = Some(now_iso());
         }
-        if run.status == RUN_STATUS_STARTED {
+        if run.status == AutomationRunStatus::Started.as_str() {
             run.trace.push(trace_step(
-                STEP_DELIVERY,
-                OUTCOME_PENDING,
+                TraceStepKind::Delivery.as_str(),
+                TraceOutcome::Pending.as_str(),
                 Some(
                     "outcome not yet settled; delivery re-evaluated when the session ends"
                         .to_string(),
@@ -1423,12 +1421,17 @@ impl AutomationEngine {
         self.record_run(&run);
         self.bus.emit(
             EVENT_AUTOMATION_RUN,
-            json!({
-                "automationId": a.id, "name": a.name, "runId": run.id,
-                "status": run.status, "reason": reason, "sessionId": run.session_id, "note": run.note,
+            payload_of(AutomationRunEvent {
+                automation_id: &a.id,
+                name: &a.name,
+                run_id: &run.id,
+                status: &run.status,
+                reason,
+                session_id: run.session_id.as_deref(),
+                note: run.note.as_deref(),
             }),
         );
-        if run.status != RUN_STATUS_STARTED {
+        if run.status != AutomationRunStatus::Started.as_str() {
             let outcome = run.status.clone();
             self.deliver(&a, &run, None, &outcome);
         }
@@ -1448,20 +1451,20 @@ impl AutomationEngine {
             return Ok(());
         };
         if let Some(why) = self.utilization_block(options.max_utilization) {
-            run.status = OUTCOME_SKIPPED.to_string();
+            run.status = AutomationRunStatus::Skipped.as_str().to_string();
             run.note = Some(why.clone());
             run.ended_at = Some(now_iso());
             run.trace.push(trace_step(
-                STEP_GUARDRAIL,
-                OUTCOME_BLOCKED,
+                TraceStepKind::Guardrail.as_str(),
+                TraceOutcome::Blocked.as_str(),
                 Some(why),
                 Value::Null,
             ));
             return Ok(());
         }
         run.trace.push(trace_step(
-            STEP_GUARDRAIL,
-            OUTCOME_PASSED,
+            TraceStepKind::Guardrail.as_str(),
+            TraceOutcome::Passed.as_str(),
             None,
             Value::Null,
         ));
@@ -1508,10 +1511,10 @@ impl AutomationEngine {
         rctx["now"] = json!(now);
 
         let mut trace: Vec<TraceStep> = vec![trace_step(
-            STEP_TRIGGER,
-            OUTCOME_MATCHED,
+            TraceStepKind::Trigger.as_str(),
+            TraceOutcome::Matched.as_str(),
             None,
-            json!({ "reason": REASON_TEST }),
+            json!({ "reason": "test" }),
         )];
 
         let mut would_run = true;
@@ -1529,13 +1532,16 @@ impl AutomationEngine {
                     .map(|e| e["data"].clone())
                     .unwrap_or(Value::Null);
                 match event_trigger_matches(&a.trigger, &ty, &data) {
-                    Ok(()) => {
-                        trace.push(trace_step(STEP_FILTER, OUTCOME_PASSED, None, Value::Null))
-                    }
+                    Ok(()) => trace.push(trace_step(
+                        TraceStepKind::Filter.as_str(),
+                        TraceOutcome::Passed.as_str(),
+                        None,
+                        Value::Null,
+                    )),
                     Err(reason) => {
                         trace.push(trace_step(
-                            STEP_FILTER,
-                            OUTCOME_REJECTED,
+                            TraceStepKind::Filter.as_str(),
+                            TraceOutcome::Rejected.as_str(),
                             Some(reason),
                             Value::Null,
                         ));
@@ -1545,14 +1551,14 @@ impl AutomationEngine {
                 }
             }
             Trigger::Webhook => trace.push(trace_step(
-                STEP_FILTER,
-                OUTCOME_NOT_APPLICABLE,
+                TraceStepKind::Filter.as_str(),
+                TraceOutcome::NotApplicable.as_str(),
                 Some("webhook triggers have no filter".to_string()),
                 Value::Null,
             )),
             _ => trace.push(trace_step(
-                STEP_FILTER,
-                OUTCOME_NOT_APPLICABLE,
+                TraceStepKind::Filter.as_str(),
+                TraceOutcome::NotApplicable.as_str(),
                 Some("no filter concept for this trigger".to_string()),
                 Value::Null,
             )),
@@ -1562,27 +1568,27 @@ impl AutomationEngine {
             Action::Launch { options, .. } | Action::Prompt { options, .. } => {
                 if let Some(why) = self.utilization_block(options.max_utilization) {
                     trace.push(trace_step(
-                        STEP_GUARDRAIL,
-                        OUTCOME_BLOCKED,
+                        TraceStepKind::Guardrail.as_str(),
+                        TraceOutcome::Blocked.as_str(),
                         Some(why),
                         Value::Null,
                     ));
                     if would_run {
                         would_run = false;
-                        status = OUTCOME_SKIPPED.to_string();
+                        status = AutomationRunStatus::Skipped.as_str().to_string();
                     }
                 } else {
                     trace.push(trace_step(
-                        STEP_GUARDRAIL,
-                        OUTCOME_PASSED,
+                        TraceStepKind::Guardrail.as_str(),
+                        TraceOutcome::Passed.as_str(),
                         None,
                         Value::Null,
                     ));
                 }
             }
             _ => trace.push(trace_step(
-                STEP_GUARDRAIL,
-                OUTCOME_NOT_APPLICABLE,
+                TraceStepKind::Guardrail.as_str(),
+                TraceOutcome::NotApplicable.as_str(),
                 Some(DETAIL_NO_SESSION.to_string()),
                 Value::Null,
             )),
@@ -1591,7 +1597,7 @@ impl AutomationEngine {
         trace.push(render_action_trace(&a.action, &rctx));
 
         let outcome_for_delivery = if would_run {
-            RUN_STATUS_DONE
+            AutomationRunStatus::Done.as_str()
         } else {
             status.as_str()
         };
@@ -1601,13 +1607,13 @@ impl AutomationEngine {
             Some("hypothetical: dry-run, nothing sent"),
         ));
 
-        Ok(json!({
-            "automationId": a.id,
-            "name": a.name,
-            "dryRun": true,
-            "wouldRun": would_run,
-            "status": status,
-            "trace": trace,
+        Ok(payload_of(AutomationDryRun {
+            automation_id: &a.id,
+            name: &a.name,
+            dry_run: true,
+            would_run,
+            status,
+            trace,
         }))
     }
 
@@ -1671,7 +1677,11 @@ impl AutomationEngine {
             let detail = aidp_integrations::redact_url_in(&e.to_string(), url);
             self.bus.emit(
                 EVENT_AUTOMATION_ERROR,
-                json!({ "automationId": a.id, "name": a.name, "error": format!("delivery: {detail}") }),
+                payload_of(AutomationErrorEvent {
+                    automation_id: &a.id,
+                    name: &a.name,
+                    error: format!("delivery: {detail}"),
+                }),
             );
         }
     }
@@ -1693,14 +1703,18 @@ impl AutomationEngine {
                     .and_then(|id| self.sessions.get(id))
             };
             if ty == EVENT_SESSION_ENDED && data[SESSION_RELAUNCHING_KEY] != true {
-                let status = match data["status"].as_str().unwrap_or("") {
-                    RUN_STATUS_DONE => RUN_STATUS_DONE,
-                    RUN_STATUS_CANCELLED => RUN_STATUS_CANCELLED,
-                    _ => RUN_STATUS_FAILED,
-                };
+                let ended = data["status"]
+                    .as_str()
+                    .and_then(AutomationRunStatus::from_label);
+                let status = match ended {
+                    Some(AutomationRunStatus::Done) => AutomationRunStatus::Done,
+                    Some(AutomationRunStatus::Cancelled) => AutomationRunStatus::Cancelled,
+                    _ => AutomationRunStatus::Failed,
+                }
+                .as_str();
                 self.settle_run(run_id, status, None, session().as_ref());
                 self.release_pending(|pending_run_id, _| pending_run_id == run_id);
-            } else if ty == EVENT_SESSION_QUESTION {
+            } else if ty == SESSION_QUESTION_EVENT {
                 let a = data["automationId"].as_str().and_then(|id| self.get(id));
                 if let (Some(run), Some(a)) = (self.find_run(run_id), a) {
                     self.deliver(&a, &run, session().as_ref(), OUTCOME_QUESTION);
@@ -1898,8 +1912,8 @@ fn action_request(action: &Action, rctx: &Value) -> Option<(StartRequest, bool)>
 /// Traces an action that starts no session: no guardrail applies to it.
 fn trace_without_session(action: &Action, rctx: &Value, run: &mut AutomationRun) {
     run.trace.push(trace_step(
-        STEP_GUARDRAIL,
-        OUTCOME_NOT_APPLICABLE,
+        TraceStepKind::Guardrail.as_str(),
+        TraceOutcome::NotApplicable.as_str(),
         Some(DETAIL_NO_SESSION.to_string()),
         Value::Null,
     ));
@@ -1920,7 +1934,7 @@ fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyho
     trace_without_session(action, rctx, run);
     let u = render(url, rctx);
     let lowered = u.trim_start().to_ascii_lowercase();
-    if !lowered.starts_with(URL_SCHEME_HTTP) && !lowered.starts_with(URL_SCHEME_HTTPS) {
+    if !lowered.starts_with(HTTP_SCHEME) && !lowered.starts_with(HTTPS_SCHEME) {
         bail!(WEBHOOK_SCHEME_REFUSED);
     }
     let mut r = match HttpMethod::parse(method.as_deref()) {
@@ -1928,7 +1942,7 @@ fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyho
         Some(HttpMethod::Post) => crate::net::agent().post(&u),
         None => bail!(WEBHOOK_METHOD_REFUSED),
     };
-    r = r.set(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON);
+    r = r.set(CONTENT_TYPE, APPLICATION_JSON);
     if let Some(h) = headers {
         for (k, v) in h {
             r = r.set(k, v);
@@ -1940,15 +1954,15 @@ fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyho
         .unwrap_or_else(|| rctx.to_string());
     match r.send_string(&payload) {
         Ok(resp) => {
-            run.status = RUN_STATUS_DONE.to_string();
+            run.status = AutomationRunStatus::Done.as_str().to_string();
             run.note = Some(format!("HTTP {}", resp.status()));
         }
         Err(ureq::Error::Status(code, _)) => {
-            run.status = RUN_STATUS_FAILED.to_string();
+            run.status = AutomationRunStatus::Failed.as_str().to_string();
             run.note = Some(format!("HTTP {code}"));
         }
         Err(e) => {
-            run.status = RUN_STATUS_FAILED.to_string();
+            run.status = AutomationRunStatus::Failed.as_str().to_string();
             run.error = Some(aidp_integrations::redact_url_in(&e.to_string(), &u));
         }
     }
@@ -2012,19 +2026,19 @@ fn command_step(a: &Automation, rctx: &Value, run: &mut AutomationRun) {
         context: &rctx.to_string(),
     });
     match result.exit {
-        CommandExit::Code(0) => run.status = RUN_STATUS_DONE.to_string(),
+        CommandExit::Code(0) => run.status = AutomationRunStatus::Done.as_str().to_string(),
         CommandExit::Code(code) => {
-            run.status = RUN_STATUS_FAILED.to_string();
+            run.status = AutomationRunStatus::Failed.as_str().to_string();
             run.error = Some(exit_code_error(code));
         }
         CommandExit::TimedOut => {
-            run.status = RUN_STATUS_FAILED.to_string();
+            run.status = AutomationRunStatus::Failed.as_str().to_string();
             run.error = Some(timeout_error(
                 timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
             ));
         }
         CommandExit::Failed(error) => {
-            run.status = RUN_STATUS_FAILED.to_string();
+            run.status = AutomationRunStatus::Failed.as_str().to_string();
             run.error = Some(error);
         }
     }

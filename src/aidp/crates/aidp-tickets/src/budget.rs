@@ -21,11 +21,17 @@
 //! from them, persisted in the `meta` table of the state database.
 
 use crate::models::constants::state_keys::META_BUDGET_STATS;
+use crate::models::enums::unknown_policy::UnknownPolicy;
+use crate::models::enums::verdict_kind::VerdictKind;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use aidp_util::time::MILLIS_PER_MINUTE;
 use chrono::{TimeZone, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Margin added after a window reset before a waiting launch is retried.
+pub(crate) const RESET_GRACE_MS: i64 = MILLIS_PER_MINUTE;
 
 /// One rate-limit window's live state.
 ///
@@ -65,6 +71,32 @@ pub enum WindowKind {
     SevenDay,
 }
 
+impl WindowKind {
+    /// The key of the window in the dispatcher's JSON, its serialized form.
+    pub const fn short_key(self) -> &'static str {
+        match self {
+            Self::FiveHour => "5h",
+            Self::SevenDay => "7d",
+        }
+    }
+
+    /// The name a provider gives the window in its rate signals.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::FiveHour => "five_hour",
+            Self::SevenDay => "seven_day",
+        }
+    }
+
+    /// Length of the rolling window.
+    pub const fn seconds(self) -> i64 {
+        match self {
+            Self::FiveHour => 5 * 3600,
+            Self::SevenDay => 7 * 86_400,
+        }
+    }
+}
+
 /// The budget guard's decision for this tick.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +125,18 @@ pub enum Verdict {
     },
     /// Refuse every launch this tick, with no instant to resume at.
     Paused { why: String },
+}
+
+impl Verdict {
+    /// The verdict without its figures.
+    pub const fn kind(&self) -> VerdictKind {
+        match self {
+            Self::Allow { .. } => VerdictKind::Allow,
+            Self::Conservative { .. } => VerdictKind::Conservative,
+            Self::Wait { .. } => VerdictKind::Wait,
+            Self::Paused { .. } => VerdictKind::Paused,
+        }
+    }
 }
 
 /// Decide how many more dispatcher sessions may launch this tick, applying
@@ -149,23 +193,24 @@ pub fn verdict(
     if !five_hour_fresh {
         if let Some(week) = seven_day.filter(|week| week.utilization >= cfg.max_utilization_7d) {
             return Verdict::Wait {
-                until_ms: week.resets_at_s * 1000 + 60_000,
+                until_ms: week.resets_at_s * 1000 + RESET_GRACE_MS,
                 window: WindowKind::SevenDay,
                 utilization: week.utilization,
                 limit: cfg.max_utilization_7d,
             };
         }
-        match cfg.unknown_policy.as_str() {
-            "allow" => {
+        match UnknownPolicy::from_label(&cfg.unknown_policy).unwrap_or(UnknownPolicy::Conservative)
+        {
+            UnknownPolicy::Allow => {
                 five_hour = None;
                 seven_day = None;
             }
-            "block" => {
+            UnknownPolicy::Block => {
                 return Verdict::Paused {
                     why: "aucun instantané d'utilisation et unknown_policy=block".to_string(),
                 };
             }
-            _ => {
+            UnknownPolicy::Conservative => {
                 return Verdict::Conservative {
                     max_launches: 1usize.saturating_sub(running_dispatcher),
                     why: "utilisation inconnue jusqu'au premier instantané",
@@ -215,7 +260,7 @@ pub fn verdict(
         return if wait_on_5h {
             match five_hour {
                 Some(w) => Verdict::Wait {
-                    until_ms: w.resets_at_s * 1000 + 60_000,
+                    until_ms: w.resets_at_s * 1000 + RESET_GRACE_MS,
                     window: WindowKind::FiveHour,
                     utilization: u5,
                     limit: cfg.max_utilization_5h,
@@ -227,7 +272,7 @@ pub fn verdict(
         } else {
             match seven_day {
                 Some(w) => Verdict::Wait {
-                    until_ms: w.resets_at_s * 1000 + 60_000,
+                    until_ms: w.resets_at_s * 1000 + RESET_GRACE_MS,
                     window: WindowKind::SevenDay,
                     utilization: u7,
                     limit: cfg.max_utilization_7d,
@@ -414,3 +459,7 @@ fn nearest_rank(values: &[f64], p: f64) -> f64 {
         .min(n - 1);
     sorted[idx]
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/window_kind_tests.rs"]
+mod tests;

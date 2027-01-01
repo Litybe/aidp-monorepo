@@ -2,6 +2,7 @@
 
 use crate::gh::{gh_stdout, in_dir, pr_resolve_checked, repo_slug};
 use crate::graphql_args::GraphqlArgs;
+use crate::models::constants::gh_args::{API_COMMAND, REPOS_SEGMENT};
 use crate::IntegrationError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -88,7 +89,7 @@ pub enum ReviewDecision {
 }
 
 /// Where a review decision came from.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewSource {
@@ -110,6 +111,19 @@ pub enum PrState {
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+impl PrState {
+    /// The ticket-side state; `None` when it could not be read.
+    pub fn ticket_state(self) -> Option<aidp_tickets::models::enums::pr_state::PrState> {
+        use aidp_tickets::models::enums::pr_state::PrState as TicketPrState;
+        match self {
+            PrState::Open => Some(TicketPrState::Open),
+            PrState::Merged => Some(TicketPrState::Merged),
+            PrState::Closed => Some(TicketPrState::Closed),
+            PrState::Unknown => None,
+        }
+    }
 }
 
 /// Whether the PR merges cleanly into its base.
@@ -143,7 +157,7 @@ pub enum MergeStateStatus {
 }
 
 /// A part of the status document that could not be read.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DegradedRead {
@@ -154,7 +168,7 @@ pub enum DegradedRead {
 }
 
 /// Identifier of one merge gate condition.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GateItemId {
@@ -237,6 +251,19 @@ pub enum CheckStatus {
     Context(StatusContextState),
 }
 
+/// Not derived: `untagged` would read every context state as `Run(Unknown)`.
+impl<'de> Deserialize<'de> for CheckStatus {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        match CheckRunStatus::deserialize(&value) {
+            Ok(status) if status != CheckRunStatus::Unknown => Ok(CheckStatus::Run(status)),
+            _ => StatusContextState::deserialize(&value)
+                .map(CheckStatus::Context)
+                .map_err(serde::de::Error::custom),
+        }
+    }
+}
+
 /// Sentences the gate returns as `reason`.
 pub mod reason {
     pub const MERGED: &str = "this PR is already merged";
@@ -259,19 +286,9 @@ pub mod reason {
     pub const MANY_THREADS_SUFFIX: &str = "review conversations are still unresolved";
 }
 
-mod gh_args {
-    pub const API: &str = "api";
-    pub const GRAPHQL_LABEL: &str = "gh api graphql";
-    pub const COMPARE_LABEL: &str = "gh api compare";
-    pub const RULES_LABEL: &str = "gh api rules";
-    pub const REPOS_SEGMENT: &str = "repos";
-    pub const RULES_SEGMENT: &str = "rules/branches";
-    pub const COMPARE_SEGMENT: &str = "compare";
-    pub const COMPARE_RANGE_SEPARATOR: &str = "...";
-    pub const NO_PR_MESSAGE: &str = "pull request";
-    pub const NO_REPOSITORY_MESSAGE: &str = "repository";
-    pub const MISSING_PR_PAYLOAD: &str = "GitHub returned no pull request payload";
-}
+const NO_PR_MESSAGE: &str = "pull request";
+const NO_REPOSITORY_MESSAGE: &str = "repository";
+const MISSING_PR_PAYLOAD: &str = "GitHub returned no pull request payload";
 
 const PR_STATUS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number){number url title state isDraft headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision author{login} latestOpinionatedReviews(first:30){nodes{author{login} state submittedAt commit{oid}}} reviews(last:100){nodes{author{login} state submittedAt commit{oid}}} reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state targetUrl}}}}}}} reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id author{login} createdAt}}}}}}}";
 const PR_CONTEXTS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state targetUrl}}}}}}}}}}";
@@ -279,7 +296,7 @@ const CONTEXTS_POINTER: &str =
     "/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup/contexts";
 
 /// A check run or status context, reduced to what the verdict needs.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckEntry {
     pub name: String,
@@ -294,7 +311,7 @@ pub struct CheckEntry {
 }
 
 /// Verdict over the deduplicated checks of a PR head commit.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChecksReport {
     pub verdict: ChecksVerdict,
@@ -482,7 +499,7 @@ pub fn checks_verdict(rollup: &Value) -> ChecksReport {
 }
 
 /// One reviewer's latest opinionated review.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Reviewer {
     pub login: String,
@@ -493,7 +510,7 @@ pub struct Reviewer {
 }
 
 /// Review decision, where it came from and who is involved.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReviewReport {
     pub decision: ReviewDecision,
@@ -613,7 +630,7 @@ pub struct GateFacts {
 }
 
 /// One gate condition and its result.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GateItem {
     pub id: GateItemId,
@@ -624,7 +641,7 @@ pub struct GateItem {
 }
 
 /// The merge verdict: `reason` is the first failing item's sentence.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Gate {
     pub ok: bool,
@@ -809,12 +826,8 @@ pub fn rules_require_thread_resolution(rules: &Value) -> bool {
 /// Reads the rules that apply to `base`. A failed read is degraded, never
 /// blocking.
 pub fn fetch_branch_rules(repo: &str, base: &str) -> BranchRules {
-    let path = format!(
-        "{}/{repo}/{}/{base}",
-        gh_args::REPOS_SEGMENT,
-        gh_args::RULES_SEGMENT
-    );
-    let parsed = gh_stdout(gh_args::RULES_LABEL, &[gh_args::API, &path])
+    let path = format!("{REPOS_SEGMENT}/{repo}/rules/branches/{base}");
+    let parsed = gh_stdout("gh api rules", &[API_COMMAND, &path])
         .ok()
         .and_then(|body| serde_json::from_str::<Value>(&body).ok());
     match parsed {
@@ -835,7 +848,7 @@ pub fn needs_compare(state: PrState) -> bool {
     state == PrState::Open
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Branch {
     #[serde(rename = "ref")]
@@ -845,7 +858,7 @@ pub struct Branch {
     pub sha: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadsReport {
@@ -856,7 +869,7 @@ pub struct ThreadsReport {
 }
 
 /// The status document served by `aidp gh pr-status` and the daemon.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrStatus {
@@ -1046,14 +1059,13 @@ pub fn build_status(
 }
 
 fn split_slug(repo: &str) -> Result<(&str, &str), IntegrationError> {
-    repo.split_once('/').ok_or_else(|| {
-        IntegrationError::not_found(format!("{} {repo}", gh_args::NO_REPOSITORY_MESSAGE))
-    })
+    repo.split_once('/')
+        .ok_or_else(|| IntegrationError::not_found(format!("{} {repo}", NO_REPOSITORY_MESSAGE)))
 }
 
 fn fetch_graphql(repo: &str, number: u64) -> Result<Value, IntegrationError> {
     let mut data = merge_graphql_pages(query_pages(repo, number, PR_STATUS_QUERY)?)
-        .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))?;
+        .ok_or_else(|| IntegrationError::upstream(MISSING_PR_PAYLOAD.to_string()))?;
     let more_contexts = data
         .pointer(CONTEXTS_POINTER)
         .and_then(|contexts| contexts.get(wire::PAGE_INFO))
@@ -1092,7 +1104,7 @@ fn query_pages(repo: &str, number: u64, query: &str) -> Result<Value, Integratio
         .typed("number", number)
         .into_vec();
     let body = gh_stdout(
-        gh_args::GRAPHQL_LABEL,
+        "gh api graphql",
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(|error| IntegrationError::upstream(error.to_string()))?;
@@ -1127,13 +1139,8 @@ pub(crate) fn merge_graphql_pages(parsed: Value) -> Option<Value> {
 }
 
 fn fetch_behind_by(repo: &str, base: &str, head_sha: &str) -> Option<u64> {
-    let path = format!(
-        "{}/{repo}/{}/{base}{}{head_sha}",
-        gh_args::REPOS_SEGMENT,
-        gh_args::COMPARE_SEGMENT,
-        gh_args::COMPARE_RANGE_SEPARATOR
-    );
-    let body = gh_stdout(gh_args::COMPARE_LABEL, &[gh_args::API, &path]).ok()?;
+    let path = format!("{REPOS_SEGMENT}/{repo}/compare/{base}...{head_sha}");
+    let body = gh_stdout("gh api compare", &[API_COMMAND, &path]).ok()?;
     serde_json::from_str::<Value>(&body)
         .ok()?
         .get(wire::BEHIND_BY)?
@@ -1152,9 +1159,7 @@ pub fn pr_status_with_rules(
         .get(wire::REPOSITORY)
         .and_then(|repository| repository.get(wire::PULL_REQUEST))
         .filter(|value| !value.is_null())
-        .ok_or_else(|| {
-            IntegrationError::not_found(format!("{} #{number}", gh_args::NO_PR_MESSAGE))
-        })?;
+        .ok_or_else(|| IntegrationError::not_found(format!("{} #{number}", NO_PR_MESSAGE)))?;
     let state: PrState = lowercase_or_default(pr, wire::STATE);
     let base = text(pr, wire::BASE_REF_NAME).unwrap_or_default();
     let behind_by = match text(pr, wire::HEAD_REF_OID) {
@@ -1164,7 +1169,7 @@ pub fn pr_status_with_rules(
     let branch_rules = rules(repo, &base);
     let read_at = aidp_util::time::iso_millis(chrono::Utc::now());
     build_status(repo, &data, behind_by, branch_rules, read_at)
-        .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
+        .ok_or_else(|| IntegrationError::upstream(MISSING_PR_PAYLOAD.to_string()))
 }
 
 /// Reads a PR's status. `repo` and `number` default to the current checkout
@@ -1180,11 +1185,10 @@ pub fn pr_status(
             Some(value) => value,
             None => pr_resolve_checked(number_text.as_deref(), repo)?
                 .and_then(|pr| pr.get(wire::NUMBER).and_then(Value::as_u64))
-                .ok_or_else(|| IntegrationError::not_found(gh_args::NO_PR_MESSAGE.to_string()))?,
+                .ok_or_else(|| IntegrationError::not_found(NO_PR_MESSAGE.to_string()))?,
         };
-        let slug = repo_slug(repo).ok_or_else(|| {
-            IntegrationError::not_found(gh_args::NO_REPOSITORY_MESSAGE.to_string())
-        })?;
+        let slug = repo_slug(repo)
+            .ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY_MESSAGE.to_string()))?;
         pr_status_with_rules(&slug, resolved_number, &fetch_branch_rules)
     };
     match dir {

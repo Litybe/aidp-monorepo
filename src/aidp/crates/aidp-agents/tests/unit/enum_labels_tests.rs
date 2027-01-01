@@ -26,6 +26,8 @@ fn session_event_kinds_are_frozen() {
             "error",
             "user_reply",
             "user_message",
+            "model",
+            "image",
         ]
     );
 }

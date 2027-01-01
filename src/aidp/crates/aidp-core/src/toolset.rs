@@ -97,18 +97,12 @@ const READ_ONLY_ALLOW: [&str; 7] = [
 const READ_ONLY_DENY: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
 /// The tool-restriction matrix — **deliberately partial on this first pass**.
-/// `analyzer` / `planner` / `reviewer`, at ANY `scope_mode`, resolve to the
+/// `analyzer` / `planner` / `reviewer`, at ANY scope, resolve to the
 /// same read-only allowlist: none of the three needs to edit the working
 /// tree to do its job. `executor` (and any role this lot does not name, e.g.
 /// a template author's own custom `agent:`) gets `None` — no restriction is
 /// defined for it, so [`agent_type_for`] leaves it as the bare role.
-///
-/// `scope_mode` is accepted (not merely ignored) because a future, less
-/// partial matrix is expected to vary the allowlist by scope (e.g. a
-/// `tests`-scoped executor might one day get its own restricted variant);
-/// nothing in this first jet does that yet.
-pub fn tools_for(role: &str, scope_mode: &str) -> Option<ToolSet> {
-    let _ = scope_mode; // reserved for a future, scope-varying matrix.
+pub fn tools_for(role: &str) -> Option<ToolSet> {
     match AgentRole::parse(role) {
         AgentRole::Analyzer | AgentRole::Planner | AgentRole::Reviewer => Some(ToolSet {
             allow: READ_ONLY_ALLOW.to_vec(),
@@ -133,16 +127,16 @@ pub fn restricted_type_name(role: &str) -> String {
 /// `enforcement != Strict` (the default, `Off`) ALWAYS returns `role`
 /// unchanged — no run in flight changes shape until a human opts a pipeline
 /// into `strict` (guardrail 2). `role == "executor"` ALWAYS returns
-/// `"executor"` unchanged, regardless of `scope_mode` or `enforcement`
+/// `"executor"` unchanged, regardless of `enforcement`
 /// (guardrail 1) — `~/.claude/agents/executor.md` is never substituted.
 /// Any other role with no entry in [`tools_for`] (a template's own custom
 /// `agent:`) also passes through unchanged: this module does not invent a
 /// restriction for a role it does not know.
-pub fn agent_type_for(role: &str, scope_mode: &str, enforcement: ToolEnforcement) -> String {
+pub fn agent_type_for(role: &str, enforcement: ToolEnforcement) -> String {
     if enforcement != ToolEnforcement::Strict || AgentRole::parse(role) == AgentRole::Executor {
         return role.to_string();
     }
-    match tools_for(role, scope_mode) {
+    match tools_for(role) {
         Some(_) => restricted_type_name(role),
         None => role.to_string(),
     }
@@ -159,7 +153,7 @@ pub fn agent_type_for(role: &str, scope_mode: &str, enforcement: ToolEnforcement
 /// agent-frontmatter shape changes — see the module doc's "Explicit
 /// fallback" section.
 pub fn render_registry_md(role: &str, model: &str, source_body: &str) -> Option<String> {
-    let ts = tools_for(role, "")?;
+    let ts = tools_for(role)?;
     let name = restricted_type_name(role);
     let tools_line = ts.allow.join(", ");
     Some(format!(
@@ -186,12 +180,15 @@ pub fn commands_dir() -> Option<PathBuf> {
 }
 
 fn claude_subdir(subdir: &str) -> Option<PathBuf> {
-    aidp_util::paths::home_dir().map(|home| home.join(CLAUDE_HOME_DIR).join(subdir))
+    aidp_util::paths::home_dir().map(|home| {
+        home.join(crate::models::constants::skills::CLAUDE_DIRECTORY)
+            .join(subdir)
+    })
 }
 
-const CLAUDE_HOME_DIR: &str = ".claude";
 const AGENTS_SUBDIR: &str = "agents";
-const COMMANDS_SUBDIR: &str = "commands";
+/// Sub-folder of the Claude Code home holding the slash commands.
+pub const COMMANDS_SUBDIR: &str = "commands";
 
 /// True when `<dir>/<agent_type>.md` exists AND declares a `tools:` line.
 /// This is the exact rule both `doctor`'s `agent_toolsets` check (main.rs)
@@ -213,12 +210,7 @@ pub fn strict_agent_types(pipe: &Pipeline) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for st in pipeline::flat_stages(pipe) {
         let role = st.agent.as_deref().unwrap_or(AgentRole::Executor.as_str());
-        let scope_mode = st
-            .scope
-            .as_ref()
-            .and_then(|s| s.mode.as_deref())
-            .unwrap_or("stage_dir_only");
-        let restricted = agent_type_for(role, scope_mode, ToolEnforcement::Strict);
+        let restricted = agent_type_for(role, ToolEnforcement::Strict);
         if restricted != role {
             out.insert(restricted);
         }

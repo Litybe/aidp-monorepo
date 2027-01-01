@@ -1,18 +1,18 @@
 //! Names of the pipeline inputs a flow step fills from the ticket it delivers.
 
 /// Input naming the run's feature folder and branch.
-pub const INPUT_FEATURE: &str = "feature";
+pub const INPUT_FEATURE: &str = aidp_core::run::layout::INPUT_FEATURE;
 /// Input carrying the GitHub issue number of an issue-mode run (the run reads the issue itself).
-pub const INPUT_ISSUE: &str = "issue";
+pub const INPUT_ISSUE: &str = aidp_tickets::plan::ISSUE_INPUT;
 /// Input carrying the free-text demand of a prompt-mode run.
-pub const INPUT_PROMPT: &str = "prompt";
+pub const INPUT_PROMPT: &str = aidp_core::run::layout::INPUT_PROMPT;
 /// Input carrying the run depth.
-pub const INPUT_TRACK: &str = "track";
+pub const INPUT_TRACK: &str = aidp_core::run::layout::INPUT_TRACK;
 /// Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket).
 pub const INPUT_BASE_BRANCH: &str = "base_branch";
-pub const GITHUB_BASE_BRANCH: &str = "base_branch";
+pub const GITHUB_BASE_BRANCH: &str = aidp_flows::models::constants::merge::GITHUB_BASE_BRANCH;
 /// Run input naming the ticket route, read by the model policy.
-pub const INPUT_ROUTE: &str = "route";
+pub const INPUT_ROUTE: &str = aidp_core::run::layout::INPUT_ROUTE;
 /// Input telling a run who publishes its branch.
 pub const INPUT_PUBLISH: &str = "publish";
 /// `publish` value of a run whose flow publishes the branch: the run commits and never pushes.
@@ -28,6 +28,6 @@ pub const TICKET_SOURCE: &str = "source";
 /// Ticket field carrying the run depth.
 pub const TICKET_TRACK: &str = "track";
 /// Ticket field holding the GitHub metadata of a mirror.
-pub const TICKET_GITHUB: &str = "github";
+pub const TICKET_GITHUB: &str = aidp_flows::models::constants::merge::TICKET_GITHUB;
 /// Field of the GitHub metadata carrying the issue number.
 pub const GITHUB_NUMBER: &str = "number";

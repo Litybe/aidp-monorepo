@@ -1,4 +1,5 @@
 use crate::git::{Branch, GitInfo};
+use crate::services::Kind;
 use crate::tail_gate::OpId;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
@@ -16,21 +17,21 @@ pub enum Msg {
     Log(String),
     Step(String),
     Done,
-    ServiceDone(usize),
-    /// A start of this service (index) chose these log files (stdout, stderr; a fallback name
+    ServiceDone(Kind),
+    /// A start of this service chose these log files (stdout, stderr; a fallback name
     /// when the rotation was blocked): tail exactly them, from offset 0.
-    TailTo(usize, Vec<std::path::PathBuf>),
-    /// An operation (start / stop) concerning this service (index) begins. Sent only by
+    TailTo(Kind, Vec<std::path::PathBuf>),
+    /// An operation (start / stop) concerning this service begins. Sent only by
     /// `OpGuard::begin`.
-    OpBegin(usize, OpId),
+    OpBegin(Kind, OpId),
     /// The operation ended (stopped, start failed, service up / exited / bound, or the
     /// guard was dropped by a panic): one final read. Sent only by `OpGuard::drop`.
-    OpEnd(usize, OpId),
+    OpEnd(Kind, OpId),
     /// The service exited by itself: one final read.
-    SelfExit(usize),
+    SelfExit(Kind),
     /// The close sequence finished: every service is stopped.
     ExitReady,
-    Status([bool; 3]),
+    Status([bool; Kind::COUNT]),
     Git(GitInfo),
     Branches(Vec<Branch>),
 }
@@ -73,12 +74,12 @@ impl Tx {
 #[must_use = "dropping the guard ends the operation at once"]
 pub struct OpGuard {
     tx: Tx,
-    kind: usize,
+    kind: Kind,
     id: OpId,
 }
 
 impl OpGuard {
-    pub fn begin(tx: &Tx, kind: usize) -> Self {
+    pub fn begin(tx: &Tx, kind: Kind) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let _ = tx.send(Msg::OpBegin(kind, id));
@@ -190,8 +191,8 @@ mod tests {
     fn replay(rx: &Receiver<Msg>, g: &mut Gate, now: Instant) {
         while let Ok(m) = rx.try_recv() {
             match m {
-                Msg::OpBegin(k, id) => g.begin(k, id, now),
-                Msg::OpEnd(k, id) => g.end(k, id),
+                Msg::OpBegin(k, id) => g.begin(k.idx(), id, now),
+                Msg::OpEnd(k, id) => g.end(k.idx(), id),
                 _ => {}
             }
         }
@@ -216,7 +217,7 @@ mod tests {
         let t0 = Instant::now();
         let mut g = Gate::default();
         {
-            let _op = OpGuard::begin(&tx, 1);
+            let _op = OpGuard::begin(&tx, Kind::Web);
             replay(&rx, &mut g, t0);
             assert!(g.tick(t0, &mut |_| {}).is_some());
         }
@@ -231,7 +232,7 @@ mod tests {
         let t0 = Instant::now();
         let mut g = Gate::default();
         let r = catch_unwind(AssertUnwindSafe(|| {
-            let _op = OpGuard::begin(&tx, 0);
+            let _op = OpGuard::begin(&tx, Kind::Daemon);
             panic!("boom between OpBegin and OpEnd");
         }));
         assert!(r.is_err());
@@ -245,7 +246,7 @@ mod tests {
         let tx = Tx::new(s);
         let t0 = Instant::now();
         let mut g = Gate::default();
-        let op = OpGuard::begin(&tx, 2);
+        let op = OpGuard::begin(&tx, Kind::Desk);
         let h = thread::spawn(move || {
             let _op = op;
             panic!("probe thread died");

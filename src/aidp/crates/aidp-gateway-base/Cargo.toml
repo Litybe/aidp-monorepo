@@ -17,6 +17,7 @@ aidp-daemon-client = { path = "../aidp-daemon-client" }
 aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
+aidp-flows = { path = "../aidp-flows" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-state = { path = "../aidp-state" }
 aidp-unity = { path = "../aidp-unity" }

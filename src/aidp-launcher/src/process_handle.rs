@@ -19,11 +19,14 @@ pub enum WaitResult {
     Failed(u32),
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+const WAIT_OBJECT_0: u32 = 0;
+#[cfg_attr(not(windows), allow(dead_code))]
+const WAIT_TIMEOUT: u32 = 258;
+
 /// Maps a `WaitForSingleObject` return value (`last_error` is read only on failure).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn classify_wait(ret: u32, last_error: impl FnOnce() -> u32) -> WaitResult {
-    const WAIT_OBJECT_0: u32 = 0;
-    const WAIT_TIMEOUT: u32 = 258;
     match ret {
         WAIT_OBJECT_0 => WaitResult::Exited,
         WAIT_TIMEOUT => WaitResult::TimedOut,
@@ -79,6 +82,8 @@ pub enum TerminateResult {
     /// image path unreadable or different from the one seen at attach): nothing was killed, a
     /// recycled pid must never be hit.
     Unverified,
+    /// The root is dead but a descendant outlived `TREE_GONE_BOUND`.
+    Survivors,
     /// Any other OS error (code).
     Failed(u32),
 }
@@ -317,7 +322,7 @@ impl ProcHandle {
             .map_or(TerminateResult::Failed(0), |h| Self::kill_tree(h, self.pid))
     }
 
-    /// Kills the root and every descendant seen before the kill. `Failed(259)` when a
+    /// Kills the root and every descendant seen before the kill. `Survivors` when a
     /// descendant is still alive after `TREE_GONE_BOUND` (the root itself is then dead).
     fn kill_tree(h: &sys::Inner, pid: u32) -> TerminateResult {
         let kids = descendants(pid);
@@ -330,7 +335,7 @@ impl ProcHandle {
         let start = std::time::Instant::now();
         while !kids.iter().all(|&k| pid_gone(k)) {
             if start.elapsed() >= TREE_GONE_BOUND {
-                return TerminateResult::Failed(259);
+                return TerminateResult::Survivors;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -411,7 +416,7 @@ pub fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
 #[cfg(windows)]
 mod sys {
     use super::Duration;
-    use super::{classify_wait, IdleResult, WaitResult};
+    use super::{classify_wait, IdleResult, WaitResult, WAIT_TIMEOUT};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
@@ -537,8 +542,8 @@ mod sys {
         // SAFETY: valid handle with SYNCHRONIZE | PROCESS_QUERY_INFORMATION access.
         match unsafe { WaitForInputIdle(h.0, ms) } {
             0 => IdleResult::Idle,
-            258 => IdleResult::TimedOut, // WAIT_TIMEOUT
-            _ => IdleResult::Unknown,    // WAIT_FAILED (no queue, ...)
+            WAIT_TIMEOUT => IdleResult::TimedOut,
+            _ => IdleResult::Unknown, // WAIT_FAILED (no queue, ...)
         }
     }
 
@@ -975,7 +980,7 @@ mod tests {
         let mut c = spawn_tree();
         let kids = wait_for_tree(c.id());
         let h = ProcHandle::open_spawned(c.id()).unwrap();
-        assert_ne!(h.terminate_group(), TerminateResult::Failed(259));
+        assert_ne!(h.terminate_group(), TerminateResult::Survivors);
         let _ = c.wait();
         assert!(kids.iter().all(|&k| pid_gone(k)), "survivors in {kids:?}");
     }
@@ -997,7 +1002,7 @@ mod tests {
         let crate::pidfile::Attach::Attached(h) = crate::pidfile::attach(&path, None) else {
             panic!("not re-attached");
         };
-        assert_ne!(h.terminate_group(), TerminateResult::Failed(259));
+        assert_ne!(h.terminate_group(), TerminateResult::Survivors);
         let _ = c.wait();
         assert!(kids.iter().all(|&k| pid_gone(k)), "survivors in {kids:?}");
         let _ = std::fs::remove_dir_all(&dir);

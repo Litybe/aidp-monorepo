@@ -1,11 +1,18 @@
 use crate::error::MemoryError;
 use crate::models::enums::{
-    Domain, GraphAction, GraphEdgeKind, MemoryKind, MemoryStatus, ModelState, NoteStatus,
-    ProposalAction, ProposalOutcome, ProposalScope, RefType, Route, Source,
+    ChunkKind, Domain, GraphAction, GraphEdgeKind, GraphSourceKind, MemoryKind, MemoryStatus,
+    ModelState, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope, RefType, Route, Source,
+    Via,
 };
 
 #[test]
 fn stored_spellings_are_frozen() {
+    assert_eq!(
+        ChunkKind::LABELS,
+        ["section", "type", "members", "method", "text"]
+    );
+    assert_eq!(GraphSourceKind::LABELS, ["scip", "graphify"]);
+    assert_eq!(Via::LABELS, ["bm25", "graph", "vector", "hybrid"]);
     assert_eq!(
         Domain::LABELS,
         [

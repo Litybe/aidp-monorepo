@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use anyhow::anyhow;
 use serde::Serialize;
 
+use crate::models::enums::usage_group::UsageGroup;
 use crate::models::TokenTotals;
 use crate::sessions::{RateLimitInfo, SessionRecord};
 use crate::store::{append_jsonl, read_jsonl};
@@ -166,25 +167,24 @@ pub(crate) fn by_total(left: (u64, &str), right: (u64, &str)) -> Ordering {
     right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1))
 }
 
-fn bucket_key(record: &SessionRecord, group_by: &str) -> (String, Option<String>) {
-    match group_by {
-        "day" => {
+fn bucket_key(record: &SessionRecord, group: UsageGroup) -> (String, Option<String>) {
+    match group {
+        UsageGroup::Day => {
             let day = record
                 .started_at
                 .get(..10)
                 .unwrap_or(record.started_at.as_str());
             (day.to_string(), None)
         }
-        "project" => (record.project_id.clone(), Some(record.project_name.clone())),
-        "template" => (
+        UsageGroup::Project => (record.project_id.clone(), Some(record.project_name.clone())),
+        UsageGroup::Template => (
             record
                 .template_id
                 .clone()
                 .unwrap_or_else(|| "none".to_string()),
             None,
         ),
-        "origin" => (record.origin.kind.clone(), None),
-        _ => unreachable!("group_by validated by caller"),
+        UsageGroup::Origin => (record.origin.kind.clone(), None),
     }
 }
 
@@ -198,12 +198,13 @@ where
     I: IntoIterator,
     I::Item: Borrow<SessionRecord>,
 {
-    let group_by = if group_by.is_empty() { "day" } else { group_by };
-    if !matches!(group_by, "day" | "project" | "template" | "origin") {
-        return Err(anyhow!(
-            "groupBy must be one of day|project|template|origin|ticket|model|stage|route"
-        ));
-    }
+    let group = if group_by.is_empty() {
+        UsageGroup::Day
+    } else {
+        UsageGroup::from_label(group_by).ok_or_else(|| {
+            anyhow!("groupBy must be one of day|project|template|origin|ticket|model|stage|route")
+        })?
+    };
 
     let mut totals = UsageBucket {
         key: "total".to_string(),
@@ -219,7 +220,7 @@ where
         }
         totals.add_session(r);
 
-        let (key, label) = bucket_key(r, group_by);
+        let (key, label) = bucket_key(r, group);
         let bucket = buckets.entry(key.clone()).or_insert_with(|| UsageBucket {
             key: key.clone(),
             label: label.clone(),
@@ -232,7 +233,7 @@ where
     }
 
     let mut buckets: Vec<UsageBucket> = buckets.into_values().collect();
-    if group_by == "day" {
+    if group == UsageGroup::Day {
         buckets.sort_by(|a, b| a.key.cmp(&b.key));
     } else {
         buckets.sort_by(|a, b| by_total((a.total_tokens, &a.key), (b.total_tokens, &b.key)));
@@ -241,7 +242,7 @@ where
     Ok(UsageReport {
         from: from.map(|s| s.to_string()),
         to: to.map(|s| s.to_string()),
-        group_by: group_by.to_string(),
+        group_by: group.as_str().to_string(),
         totals,
         buckets,
     })

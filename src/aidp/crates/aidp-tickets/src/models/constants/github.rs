@@ -12,9 +12,6 @@ pub const DEFAULT_SYNC_MINUTES: u32 = 10;
 /// Default cap on the open issues read per repository and sync.
 pub const DEFAULT_LIMIT: u32 = 200;
 
-/// Separator between the owner and the name of a repository.
-pub const REPO_SEPARATOR: char = '/';
-
 /// Separator between a status and a blocked reason in a `status_labels` key.
 pub const STATUS_REASON_SEPARATOR: char = ':';
 
@@ -29,6 +26,8 @@ pub const SKIP_REASON: &str = "skip";
 
 /// Blocked reason of a complete issue still waiting for its ready label.
 pub const NOT_READY_REASON: &str = "not-ready";
+/// Block reason of a ticket whose pull request was closed unmerged.
+pub const PR_CLOSED_REASON: &str = "pr-closed";
 
 /// Prefix of the blocked reason that hands the ticket to the state label it carried on GitHub.
 pub const LABEL_REASON_PREFIX: &str = "label:";
@@ -105,3 +104,9 @@ pub const BUG_REARM_WINDOW_HOURS: i64 = 24;
 
 /// Key of the parent's note frontmatter holding the [`crate::models::bug_rearm::BugRearm`].
 pub const BUG_REARM_KEY: &str = "bug_rearm";
+
+/// The `source` of a ticket mirrored from GitHub.
+pub const SOURCE_GITHUB: &str = "github";
+
+/// `GH-`, the start of a mirror key under the default prefix.
+pub const DEFAULT_MIRROR_KEY_START: &str = "GH-";

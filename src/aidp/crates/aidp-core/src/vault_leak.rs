@@ -5,6 +5,7 @@
 //! mistakenly writes a vault-shaped relative path like `Pipelines/<repo>/<feature>/<run>/<stage>/<file>`,
 //! which then gets resolved against the repo's working directory instead of the vault.
 
+use aidp_util::names::{AIDP_DIR, KNOWLEDGE_DIR, PIPELINES_DIR};
 use aidp_util::paths::to_forward_slashes;
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +63,7 @@ fn classify_path(path: &str) -> Option<VaultLeak> {
     let first_component = components[0];
 
     // Check for leading component matches (case-insensitive)
-    if first_component.eq_ignore_ascii_case("Pipelines") {
+    if first_component.eq_ignore_ascii_case(PIPELINES_DIR) {
         return Some(VaultLeak {
             path: path.to_string(),
             kind: LeakKind::RunArtifact,
@@ -71,7 +72,7 @@ fn classify_path(path: &str) -> Option<VaultLeak> {
         });
     }
 
-    if first_component.eq_ignore_ascii_case("Knowledge") {
+    if first_component.eq_ignore_ascii_case(KNOWLEDGE_DIR) {
         return Some(VaultLeak {
             path: path.to_string(),
             kind: LeakKind::KnowledgeNote,
@@ -81,7 +82,7 @@ fn classify_path(path: &str) -> Option<VaultLeak> {
     }
 
     // Check for .aidp/pipelines or .aidp/knowledge prefix
-    if (first_component == ".aidp") && components.len() > 1 {
+    if (first_component == AIDP_DIR) && components.len() > 1 {
         let second = components[1];
         if second.eq_ignore_ascii_case("pipelines") || second.eq_ignore_ascii_case("knowledge") {
             return Some(VaultLeak {

@@ -1,7 +1,7 @@
 use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_util::env::GEMINI_BIN_ENV;
 
 use super::gemini_program;
-use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
 
 const PROGRAM: &str = "gemini";
 

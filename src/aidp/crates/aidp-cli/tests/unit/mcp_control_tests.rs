@@ -411,3 +411,35 @@ fn unity_scriptable_table_needs_a_script_and_patch_posts_to_its_route() {
     );
     assert_eq!(none["result"]["isError"], true);
 }
+
+#[test]
+fn every_advertised_tool_has_a_handler_and_every_handler_is_advertised() {
+    let advertised: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+    assert_eq!(advertised, ControlTool::LABELS);
+}
+
+#[test]
+fn the_hand_written_schemas_name_the_limits_the_code_applies() {
+    for tool in &TOOLS {
+        let schema: serde_json::Value = serde_json::from_str(tool.schema).unwrap();
+        let limit = &schema["properties"]["limit"];
+        if !limit.is_null() {
+            assert_eq!(limit["maximum"], MAX_LIMIT, "{}", tool.name);
+            assert_eq!(
+                limit["description"],
+                format!("Maximum entries returned (default {DEFAULT_LIMIT})."),
+                "{}",
+                tool.name
+            );
+        }
+        let when = &schema["properties"]["when"];
+        if !when.is_null() {
+            assert_eq!(
+                when["enum"],
+                serde_json::json!(WHEN_VALUES),
+                "{}",
+                tool.name
+            );
+        }
+    }
+}

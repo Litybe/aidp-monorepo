@@ -5,10 +5,8 @@ pub use aidp_util::env::HERMES_BIN_ENV;
 
 pub const CRON_DIR: &str = "cron";
 pub const JOBS_FILE: &str = "jobs.json";
-pub const JOBS_KEY: &str = "jobs";
 pub const ID_KEY: &str = "id";
 pub const NAME_KEY: &str = "name";
-pub const ENABLED_KEY: &str = "enabled";
 pub const STATE_KEY: &str = "state";
 pub const SCHEDULE_DISPLAY_KEY: &str = "schedule_display";
 pub const NEXT_RUN_KEY: &str = "next_run_at";

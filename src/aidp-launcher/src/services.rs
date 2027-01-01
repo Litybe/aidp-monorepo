@@ -23,7 +23,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Daemon, Kind::Web, Kind::Desk];
+    pub const COUNT: usize = 3;
+    pub const ALL: [Kind; Self::COUNT] = [Kind::Daemon, Kind::Web, Kind::Desk];
 
     /// Display name.
     pub fn label(self) -> &'static str {
@@ -67,7 +68,7 @@ struct Slot {
     unmanaged: Option<u32>,
 }
 
-type Slots = Arc<[Mutex<Slot>; 3]>;
+type Slots = Arc<[Mutex<Slot>; Kind::COUNT]>;
 
 /// Tracks the processes the launcher started (this session or a previous one).
 #[derive(Default)]
@@ -80,9 +81,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn snapshot(slots: &Slots) -> [bool; 3] {
-    [0, 1, 2].map(|i| {
-        let s = lock(&slots[i]);
+fn snapshot(slots: &Slots) -> [bool; Kind::COUNT] {
+    Kind::ALL.map(|kind| {
+        let s = lock(&slots[kind.idx()]);
         s.handle.is_some() || s.unmanaged.is_some()
     })
 }
@@ -102,8 +103,8 @@ pub fn pid_path(kind: Kind, cfg: &Config) -> PathBuf {
 pub fn log_files(kind: Kind, cfg: &Config) -> [(PathBuf, String); 2] {
     let (out, err) = match kind {
         Kind::Daemon => {
-            let d = std::path::Path::new(&cfg.gateway_dir);
-            (d.join("daemon.out.log"), d.join("daemon.err.log"))
+            let [out, err] = spec::daemon_logs(cfg);
+            (out, err)
         }
         Kind::Web => (spec::data_log("web", false), spec::data_log("web", true)),
         Kind::Desk => (spec::data_log("desk", false), spec::data_log("desk", true)),
@@ -203,7 +204,7 @@ impl Services {
     }
 
     /// Statuses of all services, in `Kind::ALL` order.
-    pub fn all_status(&self) -> [bool; 3] {
+    pub fn all_status(&self) -> [bool; Kind::COUNT] {
         snapshot(&self.slots)
     }
 
@@ -266,7 +267,7 @@ impl Services {
                 WaitResult::Exited => {
                     if clear(&slots, kind, &h, &pid) {
                         log(&tx, format!("[{}] exited", kind.tag()));
-                        let _ = tx.send(Msg::SelfExit(kind.idx()));
+                        let _ = tx.send(Msg::SelfExit(kind));
                     }
                 }
                 other => {
@@ -298,7 +299,7 @@ impl Services {
     pub fn start(&self, kind: Kind, cfg: &Config, tx: &Tx) {
         // The guard ends the operation on every path, panics included: it is dropped here, or
         // moved into the readiness thread (which drops it when that thread ends or dies).
-        let op = OpGuard::begin(tx, kind.idx());
+        let op = OpGuard::begin(tx, kind);
         let handle = self
             .start_inner(kind, cfg, tx)
             .then(|| lock(&self.slots[kind.idx()]).handle.clone())
@@ -437,7 +438,7 @@ impl Services {
         }
         // The log files are fresh (rotated, or fallback names): tail the files actually used,
         // from offset 0.
-        let _ = tx.send(Msg::TailTo(kind.idx(), spec.log_paths()));
+        let _ = tx.send(Msg::TailTo(kind, spec.log_paths()));
         log(
             tx,
             format!("[{}] started (PID {})", kind.tag(), handle.pid()),
@@ -450,7 +451,7 @@ impl Services {
     /// waited on through the handle; `TerminateProcess` only follows a failure or a timeout.
     /// Web stops its whole job object / process group, desk is terminated.
     pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
-        let _op = OpGuard::begin(tx, kind.idx()); // ends on return and on panic
+        let _op = OpGuard::begin(tx, kind); // ends on return and on panic
         self.stop_inner(kind, cfg, tx);
     }
 
@@ -498,7 +499,7 @@ impl Services {
                 keep(job);
                 return;
             }
-            if r == TerminateResult::Failed(259) {
+            if r == TerminateResult::Survivors {
                 log(
                     tx,
                     format!(

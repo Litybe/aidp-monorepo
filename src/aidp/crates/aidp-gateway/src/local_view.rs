@@ -15,6 +15,8 @@ use crate::run_files::{content_type_of, RunFilesReply, MAX_FILE_BYTES};
 use crate::session_images::{guard_path, Refusal};
 use crate::session_text_files::is_denied_name;
 use crate::static_ui::decode_segments;
+use aidp_gateway_base::models::constants::http_api::NO_FILE;
+use aidp_gateway_base::models::constants::http_api::TOO_LARGE;
 use aidp_util::url::encode_segment;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;

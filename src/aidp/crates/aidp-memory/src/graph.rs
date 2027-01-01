@@ -1,12 +1,18 @@
 //! Reader of the graphify code graph (`graphify-out/graph.json`).
 
 use crate::models::constants::paths::GRAPH_FILE;
+use crate::models::enums::GraphEdgeKind;
 use aidp_util::paths::to_forward_slashes;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
 
-const FOLLOWED_RELATIONS: [&str; 4] = ["calls", "inherits", "implements", "references"];
+const FOLLOWED_RELATIONS: &[GraphEdgeKind] = &[
+    GraphEdgeKind::Calls,
+    GraphEdgeKind::Inherits,
+    GraphEdgeKind::Implements,
+    GraphEdgeKind::References,
+];
 const LINE_PREFIX: char = 'L';
 
 #[derive(Deserialize)]
@@ -106,7 +112,9 @@ impl CodeGraph {
             graph.neighbours.push(Vec::new());
         }
         for link in &raw.links {
-            if !FOLLOWED_RELATIONS.contains(&link.relation.as_str()) {
+            if !GraphEdgeKind::from_label(&link.relation)
+                .is_some_and(|kind| FOLLOWED_RELATIONS.contains(&kind))
+            {
                 continue;
             }
             if let (Some(&from), Some(&to)) = (

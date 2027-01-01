@@ -17,7 +17,7 @@ fn inbox_entry_only_for_active_statuses() {
     assert_eq!(entry.kind, InboxKind::ModelUpdate.as_str());
     assert_eq!(entry.action, InboxAction::Decide.as_str());
     assert_eq!(entry.fingerprint.as_deref(), Some("prop-1"));
-    assert_eq!(entry.urgency, INBOX_URGENCY);
+    assert_eq!(entry.urgency, PROPOSAL_URGENCY);
 
     let applying = sample_proposal(ModelUpdateStatus::Applying, None);
     assert_eq!(

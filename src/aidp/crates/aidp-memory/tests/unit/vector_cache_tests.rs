@@ -85,13 +85,7 @@ fn cached_search_equals_the_sql_search() {
     let dir = tempfile::tempdir().unwrap();
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let matrix = cache
-        .matrix(
-            &store,
-            PROJECT,
-            FAKE_MODEL,
-            HashEmbedder::new("m").dim(),
-            None,
-        )
+        .matrix(&store, PROJECT, FAKE_MODEL, HashEmbedder::new("m").dim())
         .unwrap();
     assert!(!matrix.is_empty());
     for text in QUERIES {
@@ -109,12 +103,8 @@ fn cache_is_reused_until_a_write_changes_the_vectors() {
     let dir = tempfile::tempdir().unwrap();
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
-    let first = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
-    let again = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let first = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
+    let again = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     assert!(Arc::ptr_eq(&first, &again));
     store
         .write(|transaction| {
@@ -122,9 +112,7 @@ fn cache_is_reused_until_a_write_changes_the_vectors() {
             Ok(())
         })
         .unwrap();
-    let reloaded = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let reloaded = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     assert!(!Arc::ptr_eq(&first, &reloaded));
     assert!(!first.is_empty());
     assert!(reloaded.is_empty());
@@ -136,9 +124,7 @@ fn a_write_by_another_connection_invalidates_the_cache() {
     let dir = tempfile::tempdir().unwrap();
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
-    let before = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let before = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     let other = MemoryStore::open(&dir.path().join("memory.db")).unwrap();
     other
         .write(|transaction| {
@@ -149,9 +135,7 @@ fn a_write_by_another_connection_invalidates_the_cache() {
             Ok(())
         })
         .unwrap();
-    let after = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let after = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     assert!(!before.is_empty());
     assert!(after.is_empty());
 }
@@ -162,21 +146,17 @@ fn cache_is_scoped_by_project_and_model() {
     let dir = tempfile::tempdir().unwrap();
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
-    let own = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let own = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     let other_project = cache
-        .matrix(&store, MISSING_PROJECT, FAKE_MODEL, dim, None)
+        .matrix(&store, MISSING_PROJECT, FAKE_MODEL, dim)
         .unwrap();
-    let other_model = cache
-        .matrix(&store, PROJECT, OTHER_MODEL, dim, None)
-        .unwrap();
+    let other_model = cache.matrix(&store, PROJECT, OTHER_MODEL, dim).unwrap();
     assert!(!own.is_empty());
     assert!(other_project.is_empty());
     assert!(other_model.is_empty());
     assert_eq!(
         cache
-            .matrix(&store, GLOBAL_PROJECT, FAKE_MODEL, dim, None)
+            .matrix(&store, GLOBAL_PROJECT, FAKE_MODEL, dim)
             .unwrap()
             .len(),
         0
@@ -199,9 +179,7 @@ fn an_idle_matrix_is_dropped_and_reloaded_on_the_next_use() {
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
     let cache = VectorCache::new(bounds(4, usize::MAX));
-    let first = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let first = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     let path = store.file_path().unwrap().to_path_buf();
     assert_eq!(cache.cached_for(&path), 1);
 
@@ -217,12 +195,10 @@ fn an_idle_matrix_is_dropped_and_reloaded_on_the_next_use() {
         max_matrices: 1,
         max_bytes: usize::MAX,
     });
-    kept.matrix(&store, "p", "m", 2, None).unwrap();
+    kept.matrix(&store, "p", "m", 2).unwrap();
     assert_eq!(kept.evict_idle_at(later), 0);
     assert!(cache.is_empty());
-    let reloaded = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let reloaded = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     assert!(!Arc::ptr_eq(&first, &reloaded));
     assert_eq!(reloaded.len(), first.len());
 }
@@ -233,19 +209,13 @@ fn the_least_recently_used_matrix_goes_when_the_count_cap_is_passed() {
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
     let cache = VectorCache::new(bounds(2, usize::MAX));
-    let own = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let own = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     for project in EXTRA_PROJECTS {
-        cache
-            .matrix(&store, project, FAKE_MODEL, dim, None)
-            .unwrap();
+        cache.matrix(&store, project, FAKE_MODEL, dim).unwrap();
         assert!(cache.len() <= 2);
     }
     assert_eq!(cache.len(), 2);
-    let again = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let again = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     assert!(!Arc::ptr_eq(&own, &again), "the oldest matrix was evicted");
 }
 
@@ -255,13 +225,11 @@ fn the_byte_cap_keeps_the_matrix_just_used_even_when_it_alone_is_over() {
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
     let cache = VectorCache::new(bounds(8, 1));
-    let own = cache
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
-        .unwrap();
+    let own = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
     assert!(own.bytes() > 1);
     assert_eq!(cache.len(), 1);
     cache
-        .matrix(&store, EXTRA_PROJECTS[0], FAKE_MODEL, dim, None)
+        .matrix(&store, EXTRA_PROJECTS[0], FAKE_MODEL, dim)
         .unwrap();
     assert_eq!(cache.len(), 1);
 }
@@ -272,7 +240,7 @@ fn a_vector_costs_four_bytes_a_component_plus_seventeen_bytes_of_bookkeeping() {
     let store = indexed_file_store(&dir, FAKE_MODEL);
     let dim = HashEmbedder::new("m").dim();
     let matrix = VectorCache::new(bounds(4, usize::MAX))
-        .matrix(&store, PROJECT, FAKE_MODEL, dim, None)
+        .matrix(&store, PROJECT, FAKE_MODEL, dim)
         .unwrap();
     let per_vector =
         dim * BYTES_PER_COMPONENT + size_of::<i64>() + size_of::<f64>() + size_of::<Source>();

@@ -2,6 +2,7 @@
 
 use crate::models::body_payload::BodyPayload;
 use crate::models::comment_write_outcome::CommentWriteOutcome;
+use crate::models::constants::gh_args::{API_COMMAND, INPUT_FLAG, METHOD_FLAG};
 use crate::models::enums::comment_kind::CommentKind;
 use crate::models::enums::review_event::ReviewEvent;
 use crate::models::inline_comment_payload::InlineCommentPayload;
@@ -17,9 +18,6 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const GH_API: &str = "api";
-const METHOD_FLAG: &str = "-X";
-const INPUT_FLAG: &str = "--input";
 const POST: &str = "POST";
 const PATCH: &str = "PATCH";
 const DELETE: &str = "DELETE";
@@ -95,7 +93,7 @@ pub(crate) fn send(
     path: String,
     payload: Option<&impl Serialize>,
 ) -> Result<String, IntegrationError> {
-    let mut args = strings(&[GH_API, METHOD_FLAG, method]);
+    let mut args = strings(&[API_COMMAND, METHOD_FLAG, method]);
     args.push(path);
     let file = match payload {
         Some(body) => Some(BodyFile::write(body)?),
@@ -257,7 +255,7 @@ pub fn comment_author(
     kind: CommentKind,
     id: u64,
 ) -> Result<String, IntegrationError> {
-    let args = vec![GH_API.to_string(), comment_path(repo, kind, id)];
+    let args = vec![API_COMMAND.to_string(), comment_path(repo, kind, id)];
     let value = parse(&run_gh(runner, args)?)?;
     value
         .get(wire::USER)

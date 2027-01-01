@@ -1,11 +1,13 @@
 //! Data source behind `GET /api/diagnostics`.
 //! Doctor is obtained by shelling out to the gateway's own binary, degrading gracefully.
 
+use crate::models::cleanup_report::CleanupReport;
 use crate::models::doctor_summary::{
     DoctorSummary, CURRENT_EXE_UNAVAILABLE, DOCTOR_OUTPUT_UNPARSEABLE, DOCTOR_PROBE_PANICKED,
     DOCTOR_SPAWN_FAILED,
 };
 use crate::models::enums::SessionStatus;
+use crate::models::login_report::LoginReport;
 use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
@@ -32,15 +34,6 @@ const THREADS_KEY: &str = "threads";
 
 /// Key of the worktrees whose deletion keeps failing in the `GET /api/diagnostics` body.
 const WORKTREES_REMOVE_FAILED_KEY: &str = "worktreesRemoveFailed";
-
-/// Key of the purged session ids in the `POST /api/health/cleanup` body.
-const CLEANUP_PURGED_KEY: &str = "purged";
-
-/// Key of the purged session count in the `POST /api/health/cleanup` body.
-const CLEANUP_COUNT_KEY: &str = "count";
-
-/// Key of the worktree sweep result in the `POST /api/health/cleanup` body.
-const CLEANUP_WORKTREES_KEY: &str = "worktrees";
 
 /// Key of the `aidp` binary report in the `GET /api/diagnostics` body.
 const AIDP_BINARY_KEY: &str = "aidpBinary";
@@ -69,6 +62,9 @@ const NAME_KEY: &str = "name";
 /// Doctor check name reported when hooks are missing.
 const HOOKS_INSTALLED_CHECK: &str = "hooks_installed";
 
+/// Characters of an error kept in the login detail.
+const DETAIL_CHARS: usize = 200;
+
 /// Subtype an authentication error result carries.
 const AUTH_ERROR_SUBTYPE: &str = "error_authentication";
 
@@ -83,9 +79,6 @@ const EVENT_RESULT_KEY: &str = "result";
 
 /// Session event key carrying its subtype.
 const EVENT_SUBTYPE_KEY: &str = "subtype";
-
-/// Key of the login state in the login block.
-const LOGIN_STATE_KEY: &str = "state";
 
 /// Claude login state reported to clients.
 #[derive(Clone, Copy)]
@@ -189,7 +182,11 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
                 .unwrap_or("");
             let subtype = e.get(EVENT_SUBTYPE_KEY).and_then(Value::as_str);
             if looks_like_auth_error(result, subtype) {
-                Some(aidp_util::text::ellipsize(result.trim(), 200, "\u{2026}"))
+                Some(aidp_util::text::ellipsize(
+                    result.trim(),
+                    DETAIL_CHARS,
+                    "\u{2026}",
+                ))
             } else {
                 None
             }
@@ -313,12 +310,13 @@ pub fn worktree_remove_failures() -> Vec<WorktreeRemoveFailure> {
 
 /// The `POST /api/health/cleanup` body: purged sessions and the worktree sweep.
 pub fn cleanup_json(purged: &[String], sweep: &WorktreeSweepReport) -> Value {
-    json!({
-        OK_KEY: true,
-        CLEANUP_COUNT_KEY: purged.len(),
-        CLEANUP_PURGED_KEY: purged,
-        CLEANUP_WORKTREES_KEY: sweep,
+    serde_json::to_value(CleanupReport {
+        count: purged.len(),
+        ok: true,
+        purged,
+        worktrees: sweep,
     })
+    .unwrap_or_default()
 }
 
 /// Process-wide cache of the `aidp doctor` summary.
@@ -533,50 +531,41 @@ fn doctor_json_for_command(cmd: Command) -> Value {
 /// Login state from the provider login probe; an inconclusive
 /// probe falls back to the turn-event heuristic over recent sessions.
 pub fn login_state(sessions: &SessionManager) -> Value {
-    login_state_from(cached_login_probe(sessions), sessions)
+    serde_json::to_value(login_report(cached_login_probe(sessions), sessions)).unwrap_or_default()
+}
+
+fn login_report_of(state: LoginState, source: LoginSource, detail: Option<String>) -> LoginReport {
+    LoginReport {
+        checked_at: crate::time::now_iso(),
+        detail,
+        source: source.as_str(),
+        state: state.as_str(),
+    }
 }
 
 /// Turn a login probe outcome into the login state, falling
 /// back to the turn-event heuristic when the probe is inconclusive.
-fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Value {
+fn login_report(login_probe: ProbeOutcome, sessions: &SessionManager) -> LoginReport {
     if let Some((success, stdout, stderr)) = login_probe {
         let combined = format!("{stdout}\n{stderr}");
         if looks_like_auth_error(&combined, None) {
-            return json!({
-                LOGIN_STATE_KEY: LoginState::Expired.as_str(),
-                "source": LoginSource::Probe.as_str(),
-                "detail": combined.trim().chars().take(200).collect::<String>(),
-                "checkedAt": crate::time::now_iso(),
-            });
+            let detail = combined.trim().chars().take(DETAIL_CHARS).collect();
+            return login_report_of(LoginState::Expired, LoginSource::Probe, Some(detail));
         }
         if success {
-            return json!({
-                LOGIN_STATE_KEY: LoginState::Ok.as_str(),
-                "source": LoginSource::Probe.as_str(),
-                "detail": Value::Null,
-                "checkedAt": crate::time::now_iso(),
-            });
+            return login_report_of(LoginState::Ok, LoginSource::Probe, None);
         }
     }
 
     for rec in sessions.list(None, None, 20) {
         let events = sessions.events(&rec.id);
         if let Some(detail) = expired_from_events(&events) {
-            return json!({
-                LOGIN_STATE_KEY: LoginState::Expired.as_str(),
-                "source": LoginSource::TurnEnd.as_str(),
-                "detail": format!("{detail} (session {})", rec.id),
-                "checkedAt": crate::time::now_iso(),
-            });
+            let detail = format!("{detail} (session {})", rec.id);
+            return login_report_of(LoginState::Expired, LoginSource::TurnEnd, Some(detail));
         }
     }
 
-    json!({
-        LOGIN_STATE_KEY: LoginState::Unknown.as_str(),
-        "source": LoginSource::None.as_str(),
-        "detail": Value::Null,
-        "checkedAt": crate::time::now_iso(),
-    })
+    login_report_of(LoginState::Unknown, LoginSource::None, None)
 }
 
 /// Assemble the `GET /api/diagnostics` JSON body.
@@ -588,9 +577,9 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         .map(|f| !f.iter().any(|v| v.as_str() == Some(HOOKS_INSTALLED_CHECK)))
         .unwrap_or(false);
 
-    let login = login_state_from(login_probe, sessions);
-    let login_expired =
-        login.get(LOGIN_STATE_KEY).and_then(Value::as_str) == Some(LoginState::Expired.as_str());
+    let report = login_report(login_probe, sessions);
+    let login_expired = report.state == LoginState::Expired.as_str();
+    let login = serde_json::to_value(report).unwrap_or_default();
 
     let provider_login = sessions
         .default_provider()

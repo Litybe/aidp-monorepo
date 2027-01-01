@@ -1941,7 +1941,7 @@ fn dequeued_events(manager: &SessionManager) -> Vec<Value> {
         .bus
         .recent(1000, 0)
         .into_iter()
-        .filter(|event| event["type"] == EVENT_DEQUEUED)
+        .filter(|event| event["type"] == SESSION_DEQUEUED_EVENT)
         .map(|event| event["data"].clone())
         .collect()
 }
@@ -2018,7 +2018,7 @@ fn the_dequeued_launch_starts_the_queued_session_itself() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["queueId"], queued_id.as_str());
     assert_eq!(events[0]["sessionId"], queued_id.as_str());
-    assert_eq!(events[0]["reason"], DEQUEUE_STARTED);
+    assert_eq!(events[0]["reason"], DequeueReason::Started.as_str());
     manager.cancel(&queued_id).ok();
 }
 
@@ -2050,7 +2050,7 @@ fn a_launch_that_fails_ends_its_session_failed() {
     assert!(record.last_text.is_some_and(|text| !text.is_empty()));
     assert_eq!(queue_rows(&manager), 0);
     let events = dequeued_events(&manager);
-    assert_eq!(events[0]["reason"], DEQUEUE_FAILED);
+    assert_eq!(events[0]["reason"], DequeueReason::Failed.as_str());
     assert_eq!(events[0]["queueId"], entry.id.as_str());
     assert!(events[0]["error"].is_string());
 }

@@ -20,6 +20,64 @@ pub const ENV_ALLOWED_ORIGINS: &str = "AIDP_ALLOWED_ORIGINS";
 pub const HERMES_BIN_ENV: &str = "AIDP_HERMES_BIN";
 /// Hermes' own state directory.
 pub const HERMES_HOME_ENV: &str = "HERMES_HOME";
+/// Root of the vault; `off` disables it.
+pub const VAULT_ENV: &str = "AIDP_VAULT";
+/// Folder the ticket worktrees are created in.
+pub const WORKTREE_ROOT_ENV: &str = "AIDP_WORKTREE_ROOT";
+/// The pipeline stage a child process runs.
+pub const STAGE_ENV: &str = "AIDP_STAGE";
+/// Set for a session nobody watches.
+pub const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
+/// Set for a session started without a terminal.
+pub const HEADLESS_SESSION_ENV: &str = "AIDP_HEADLESS_SESSION";
+/// Branch a session may push.
+pub const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
+/// Longest chain of sessions launching sessions.
+pub const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
+/// Budget utilization above which nothing more launches.
+pub const MAX_UTILIZATION_ENV: &str = "AIDP_MAX_UTILIZATION";
+/// Set to forbid every outbound call.
+pub const OFFLINE_ENV: &str = "AIDP_OFFLINE";
+/// Set to serve the HTTP API read-only.
+pub const READ_ONLY_ENV: &str = "AIDP_READ_ONLY";
+/// Token the CLI hooks present to the daemon.
+pub const HOOK_TOKEN_ENV: &str = "AIDP_HOOK_TOKEN";
+/// Folder the daemon serves the studio from.
+pub const UI_DIR_ENV: &str = "AIDP_UI_DIR";
+/// Confirms a state directory outside the default one.
+pub const GATEWAY_DIR_ACK_ENV: &str = "AIDP_GATEWAY_DIR_ACK";
+/// The automation a command runs for.
+pub const AUTOMATION_ID_ENV: &str = "AIDP_AUTOMATION_ID";
+/// The automation run a command runs for.
+pub const AUTOMATION_RUN_ID_ENV: &str = "AIDP_AUTOMATION_RUN_ID";
+/// What fired the automation.
+pub const AUTOMATION_CONTEXT_ENV: &str = "AIDP_AUTOMATION_CONTEXT";
+/// Set while a memory distillation runs, so it does not start another.
+pub const MEMORY_DISTILLING_ENV: &str = "AIDP_MEMORY_DISTILLING";
+/// Price table of the models.
+pub const MODEL_PRICES_ENV: &str = "AIDP_MODEL_PRICES";
+/// The `graphify` executable.
+pub const GRAPHIFY_BIN_ENV: &str = "AIDP_GRAPHIFY_BIN";
+/// The `claude` executable.
+pub const CLAUDE_BIN_ENV: &str = "AIDP_CLAUDE_BIN";
+/// Folder of the Claude Code transcripts.
+pub const CLAUDE_PROJECTS_DIR_ENV: &str = "AIDP_CLAUDE_PROJECTS_DIR";
+/// Keeps an API key in the environment of a Claude session.
+pub const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
+/// The `gemini` executable.
+pub const GEMINI_BIN_ENV: &str = "AIDP_GEMINI_BIN";
+/// The `antigravity` executable.
+pub const ANTIGRAVITY_BIN_ENV: &str = "AIDP_ANTIGRAVITY_BIN";
+/// Makes the default state directory unusable.
+pub const FORBID_DEFAULT_STATE_ENV: &str = "AIDP_FORBID_DEFAULT_STATE";
+/// Lifts the default state directory guard, even inside a test binary.
+pub const ALLOW_DEFAULT_STATE_ENV: &str = "AIDP_ALLOW_DEFAULT_STATE";
+/// The user's home on Unix.
+pub const HOME_ENV: &str = "HOME";
+/// The user's home on Windows.
+pub const USER_PROFILE_ENV: &str = "USERPROFILE";
+/// Per-user application data on Windows.
+pub const LOCAL_APP_DATA_ENV: &str = "LOCALAPPDATA";
 
 /// The token of `AIDP_UI_TOKEN`, trimmed; `None` when unset or blank.
 pub fn ui_token() -> Option<String> {

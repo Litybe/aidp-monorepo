@@ -11,10 +11,6 @@ use crate::models::squad_prs_query::SquadPrsQuery;
 use crate::pr_detail_routes as prd;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 
-pub(super) const QUERY_UNREAD: &str = "unread";
-pub(super) const ATTENTION_READ_EVENT: &str = "pr.attention_read";
-pub(super) const ATTENTION_READ_MESSAGE: &str = "fingerprints or all=true is required";
-
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
         app,
@@ -63,7 +59,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             app.flows.as_deref(),
         )),
         (Method::Get, ["prs", "attention"]) => {
-            let unread = flag_param(q, QUERY_UNREAD, false);
+            let unread = flag_param(q, "unread", false);
             let items = app.pr_attention.list(unread);
             Reply::Json(
                 STATUS_OK,
@@ -77,13 +73,16 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             };
             let has_fingerprints = request.fingerprints.as_ref().is_some_and(|f| !f.is_empty());
             if request.all != Some(true) && !has_fingerprints {
-                return Ok(err(STATUS_BAD_REQUEST, ATTENTION_READ_MESSAGE));
+                return Ok(err(
+                    STATUS_BAD_REQUEST,
+                    "fingerprints or all=true is required",
+                ));
             }
             let response = AttentionReadResponse {
                 count: app.pr_attention.mark_read(&request),
             };
             let payload = serde_json::to_value(response)?;
-            app.bus.emit(ATTENTION_READ_EVENT, payload.clone());
+            app.bus.emit("pr.attention_read", payload.clone());
             Reply::Json(STATUS_OK, payload)
         }
         (Method::Post, ["prs", "marks"]) => {

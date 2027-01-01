@@ -491,3 +491,15 @@ fn a_note_citing_missing_files_names_them_and_counts_no_day() {
     assert!(!block.contains("precede 0 jours"), "{block}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_reply_fields_name_every_envelope_status() {
+    let status_line = super::REPLY_FIELDS.lines().next().unwrap();
+    let known: Vec<String> = crate::models::enums::envelope_status::EnvelopeStatus::ALL
+        .iter()
+        .filter(|status| **status != crate::models::enums::envelope_status::EnvelopeStatus::Unknown)
+        .map(|status| format!("`{}`", status.as_str()))
+        .collect();
+    assert!(known.iter().all(|label| status_line.contains(label)));
+    assert_eq!(status_line.matches('`').count(), 2 * (known.len() + 1));
+}

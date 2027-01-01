@@ -24,29 +24,35 @@ pub struct Palette {
     pub code_k: Color32,
 }
 
+/// Window title; `set_titlebar` finds the window by it.
+pub const APP_TITLE: &str = "AIDP Launcher";
+
 const fn hex(h: u32) -> Color32 {
     Color32::from_rgb((h >> 16) as u8, (h >> 8) as u8, h as u8)
 }
 
+/// The dark tokens; the log view draws with them in both themes.
+pub const DARK: Palette = Palette {
+    canvas: hex(0x16130f),
+    panel: hex(0x1d1913),
+    card: hex(0x25201a),
+    raised: hex(0x2f2921),
+    line: hex(0x3a3328),
+    line_strong: hex(0x51483a),
+    ink: hex(0xefe6d4),
+    ink_soft: hex(0xd7ccb6),
+    ink_muted: hex(0xb0a48c),
+    accent: hex(0x7bd88f),
+    on_accent: hex(0x0b1a0f),
+    err: hex(0xff8a7a),
+    term: hex(0x100e0b),
+    code_k: hex(0xe6c27d),
+};
+
 impl Theme {
     pub fn palette(self) -> Palette {
         match self {
-            Theme::Dark => Palette {
-                canvas: hex(0x16130f),
-                panel: hex(0x1d1913),
-                card: hex(0x25201a),
-                raised: hex(0x2f2921),
-                line: hex(0x3a3328),
-                line_strong: hex(0x51483a),
-                ink: hex(0xefe6d4),
-                ink_soft: hex(0xd7ccb6),
-                ink_muted: hex(0xb0a48c),
-                accent: hex(0x7bd88f),
-                on_accent: hex(0x0b1a0f),
-                err: hex(0xff8a7a),
-                term: hex(0x100e0b),
-                code_k: hex(0xe6c27d),
-            },
+            Theme::Dark => DARK,
             Theme::Light => Palette {
                 canvas: hex(0xf3ecdc),
                 panel: hex(0xfaf5e8),
@@ -238,7 +244,7 @@ pub fn set_titlebar(theme: Theme) -> bool {
     }
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_CAPTION_COLOR: u32 = 35;
-    let title: Vec<u16> = "AIDP Launcher\0".encode_utf16().collect();
+    let title: Vec<u16> = format!("{APP_TITLE}\0").encode_utf16().collect();
     // SAFETY: plain Win32 calls on a handle just returned by FindWindowW; the attribute
     // values are 4-byte locals that outlive the calls.
     unsafe {

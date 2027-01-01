@@ -6,6 +6,7 @@ use crate::args::common::DaemonUrl;
 use crate::args::RunOp;
 use crate::args_io::{apply_key_value_inputs, parse_inputs_json, read_arg_or_stdin};
 use crate::ctx::Ctx;
+use crate::models::constants::gateway_refusal::{HTTP_BAD_REQUEST_PREFIX, HTTP_NOT_FOUND_PREFIX};
 use crate::models::envelopes::RecordResumeEnvelope;
 use crate::models::exec_request::ExecRequest;
 use crate::models::exec_summary::ExecSummary;
@@ -23,8 +24,6 @@ use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_util::env::AUTO_APPROVE_GATES_ENV;
 use std::path::{Path, PathBuf};
 
-const HTTP_NOT_FOUND_PREFIX: &str = "HTTP 404";
-const HTTP_BAD_REQUEST_PREFIX: &str = "HTTP 400";
 const FOREGROUND_TIMEOUT_SECS: u64 = 7 * 24 * 3600;
 const EXECUTION_PLAN_FILE: &str = "execution-plan.json";
 const UNKNOWN_WORKFLOW_STATUS: &str = "unknown";

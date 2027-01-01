@@ -2,12 +2,14 @@
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
 use crate::bus::Bus;
+use crate::models::constants::pr_status_keys::{KEY_HEAD, KEY_NUMBER, KEY_REPO, KEY_SHA};
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
 use crate::swr_cache::SwrCache;
 use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
+use aidp_core::models::constants::git::HEAD_REF;
 use aidp_core::models::enums::HasErrorKind;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::settings::current;
@@ -15,6 +17,7 @@ use aidp_core::tool_client::ToolClient;
 use aidp_core::DomainError;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
+use aidp_integrations::models::enums::github_event::GithubEvent;
 use aidp_integrations::pr::{
     conclusion_outcome, entry_outcome, fetch_branch_rules, pr_status_with_rules, BranchRules,
     CheckConclusion, CheckOutcome,
@@ -35,39 +38,21 @@ pub const TICKET_BRANCH_PREFIX: &str = FEATURE_BRANCH_PREFIX;
 /// Every branch prefix a ticket's work can use, the default one first.
 pub const TICKET_BRANCH_PREFIXES: [&str; 2] = [TICKET_BRANCH_PREFIX, FIX_BRANCH_PREFIX];
 
-const EVENT_PULL_REQUEST: &str = "pull_request";
-const EVENT_PULL_REQUEST_REVIEW: &str = "pull_request_review";
-const EVENT_PULL_REQUEST_REVIEW_COMMENT: &str = "pull_request_review_comment";
-const EVENT_PULL_REQUEST_REVIEW_THREAD: &str = "pull_request_review_thread";
-const EVENT_ISSUE_COMMENT: &str = "issue_comment";
-const KEY_ISSUE: &str = "issue";
-const CI_UNKNOWN: &str = "unknown";
-const EVENT_CHECK_RUN: &str = "check_run";
-const EVENT_CHECK_SUITE: &str = "check_suite";
+const KEY_PULL_REQUEST: &str = "pull_request";
 const KEY_REPOSITORY: &str = "repository";
 const KEY_FULL_NAME: &str = "full_name";
-const KEY_NUMBER: &str = "number";
-const KEY_PULL_REQUESTS: &str = "pull_requests";
-const KEY_REPO: &str = "repo";
-const KEY_SHA: &str = "sha";
-const KEY_HEAD: &str = "head";
-const EVENT_STATUS: &str = "status";
-const KEY_REASON: &str = "reason";
-const URL_SEPARATOR: char = '/';
 /// How long a failed branch lookup (`gh` absent, unauthenticated, offline) answers `None` without rerunning `gh`.
 const BRANCH_FAILURE_TTL_MS: i64 = 60_000;
 const MAX_BRANCH_FAILURES: usize = 256;
 /// How long a ticket found without a pull request stays remembered before probing `gh` again.
 const NO_TICKET_PR_TTL_MS: i64 = 300_000;
 const MAX_NO_TICKET_PRS: usize = 256;
-/// What `git rev-parse --abbrev-ref HEAD` prints on a detached head.
 const GH_RUN_FIELDS: &str = "name,status,conclusion,url,headSha";
 const GH_RUN_LIMIT: &str = "30";
-const DETACHED_HEAD: &str = "HEAD";
 
 /// True when `branch` names no branch (detached head), so no pull request can be asked.
 pub fn is_detached_head(branch: &str) -> bool {
-    branch == DETACHED_HEAD
+    branch == HEAD_REF
 }
 
 /// A failed route: the status/message pair plus an optional machine-read reason.
@@ -101,7 +86,7 @@ impl PrRouteError {
     pub fn body(&self) -> Value {
         let mut body = self.error.body();
         if let Some(reason) = self.reason {
-            body[KEY_REASON] = json!(reason);
+            body["reason"] = json!(reason);
         }
         body
     }
@@ -249,7 +234,7 @@ impl PrStatusCache {
         base: &str,
         fetch: impl FnOnce() -> BranchRules,
     ) -> BranchRules {
-        let key = format!("{repo}{URL_SEPARATOR}{base}");
+        let key = format!("{repo}/{base}");
         let now = self.clock.now_ms();
         let cached = lock(&self.rules).get(&key).copied();
         if let Some((rules, stored_at)) = cached {
@@ -303,7 +288,7 @@ impl PrStatusCache {
 
 fn pull_request_numbers(container: &Value) -> Vec<u64> {
     container
-        .get(KEY_PULL_REQUESTS)
+        .get("pull_requests")
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
@@ -323,29 +308,31 @@ pub fn pr_targets_from_webhook(event: &str, body: &Value) -> Vec<(String, u64)> 
     else {
         return Vec::new();
     };
-    let numbers = match event {
-        EVENT_PULL_REQUEST
-        | EVENT_PULL_REQUEST_REVIEW
-        | EVENT_PULL_REQUEST_REVIEW_COMMENT
-        | EVENT_PULL_REQUEST_REVIEW_THREAD => body
-            .get(EVENT_PULL_REQUEST)
+    let numbers = match GithubEvent::from_label(event) {
+        Some(
+            GithubEvent::PullRequest
+            | GithubEvent::PullRequestReview
+            | GithubEvent::PullRequestReviewComment
+            | GithubEvent::PullRequestReviewThread,
+        ) => body
+            .get(KEY_PULL_REQUEST)
             .and_then(|pull_request| pull_request.get(KEY_NUMBER))
             .and_then(Value::as_u64)
             .or_else(|| body.get(KEY_NUMBER).and_then(Value::as_u64))
             .into_iter()
             .collect(),
-        EVENT_CHECK_RUN | EVENT_CHECK_SUITE => body
+        Some(GithubEvent::CheckRun | GithubEvent::CheckSuite) => body
             .get(event)
             .map(pull_request_numbers)
             .unwrap_or_default(),
-        EVENT_ISSUE_COMMENT => body
-            .get(KEY_ISSUE)
-            .filter(|issue| issue.get(EVENT_PULL_REQUEST).is_some())
+        Some(GithubEvent::IssueComment) => body
+            .get("issue")
+            .filter(|issue| issue.get(KEY_PULL_REQUEST).is_some())
             .and_then(|issue| issue.get(KEY_NUMBER))
             .and_then(Value::as_u64)
             .into_iter()
             .collect(),
-        _ => Vec::new(),
+        Some(GithubEvent::WorkflowRun | GithubEvent::Status) | None => Vec::new(),
     };
     numbers
         .into_iter()
@@ -355,7 +342,7 @@ pub fn pr_targets_from_webhook(event: &str, body: &Value) -> Vec<(String, u64)> 
 
 /// The `(repo, sha)` a `status` webhook delivery concerns, if it is one.
 pub fn status_target_from_webhook(event: &str, body: &Value) -> Option<(String, String)> {
-    if event != EVENT_STATUS {
+    if GithubEvent::from_label(event) != Some(GithubEvent::Status) {
         return None;
     }
     let repo = body
@@ -707,7 +694,7 @@ fn ci_of_head(
     refresh: bool,
 ) -> SessionCi {
     let unknown = || SessionCi {
-        verdict: CI_UNKNOWN.to_string(),
+        verdict: "unknown".to_string(),
         ..SessionCi::default()
     };
     let slot = (cwd.to_path_buf(), sha.clone());

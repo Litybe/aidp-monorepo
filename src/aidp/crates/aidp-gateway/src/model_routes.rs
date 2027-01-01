@@ -9,6 +9,7 @@ use crate::models::constants::model_service::{
     CODE_BATCH_TOO_LARGE, CODE_MODEL_MISSING, CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED,
     SEGMENT_EMBED_PENDING, SEGMENT_MODEL, SEGMENT_START, SEGMENT_STOP,
 };
+use crate::models::constants::routes::MEMORY_SEGMENT;
 use crate::models::enums::ApiStatus;
 use crate::models::model_error_body::ModelErrorBody;
 use crate::models::model_patch_body::ModelPatchBody;
@@ -23,8 +24,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use tiny_http::Method;
-
-const MEMORY_SEGMENT: &str = "memory";
 
 fn json_reply(status: u16, body: &impl Serialize) -> Reply {
     (status, serde_json::to_value(body).unwrap_or(Value::Null))

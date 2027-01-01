@@ -6,7 +6,6 @@ use crate::models::{ApiError, Attachment};
 use aidp_agents::AgentImage;
 
 const MAX_DECODED_BYTES: usize = 5 * 1024 * 1024;
-const UNSUPPORTED_MEDIA_TYPE_DETAIL: &str = "unsupported mediaType";
 
 /// Validate each attachment and build the images to send with a message.
 /// A failure is a 400 naming the offending index.
@@ -41,7 +40,7 @@ pub fn parse_attachments(values: &[Value]) -> Result<Vec<Attachment>, ApiError> 
         .map(|(index, value)| {
             serde_json::from_value(value.clone()).map_err(|error| {
                 if names_unknown_media_type(value) {
-                    rejection(index, UNSUPPORTED_MEDIA_TYPE_DETAIL)
+                    rejection(index, "unsupported mediaType")
                 } else {
                     rejection(index, &error.to_string())
                 }

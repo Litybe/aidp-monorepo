@@ -10,3 +10,7 @@ pub const PERSONA_SEPARATOR: &str = "\n\n";
 pub const NO_STDOUT_MESSAGE: &str = "no stdout";
 /// Reported when a message is sent to a session whose input is closed.
 pub const INPUT_CLOSED_MESSAGE: &str = "session input closed";
+/// How long a usage probe of a CLI may run.
+pub const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest error line a usage probe reports.
+pub const MAX_ERROR_CHARS: usize = 200;

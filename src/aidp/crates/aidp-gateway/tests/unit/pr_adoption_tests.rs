@@ -1,7 +1,6 @@
 use super::*;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_tickets::models::enums::pr_state::PrState;
-use std::process::Output;
 
 const OPEN_LIST: &[u8] = include_bytes!("../fixtures/ticket_adoption/gh_pr_list_open.json");
 const MERGED_LIST: &[u8] = include_bytes!("../fixtures/ticket_adoption/gh_pr_list_merged.json");
@@ -14,33 +13,26 @@ const OPEN_LIST_NUMBER: u64 = 61;
 
 const FIX_BRANCH: &str = "fix/SVC-1";
 
-/// Answers `gh pr view fix/SVC-1` only.
-struct FixBranchGh;
+#[test]
+fn a_bug_fix_branch_pull_request_is_found_for_its_ticket() {
+    let gh = ScriptedRunner::new()
+        .rule(FIX_BRANCH, 0, OPEN_VIEW)
+        .fail("pr view", "no pull requests found for branch");
+    let _installed = aidp_core::host_runner::install(gh.runner());
 
-impl ProcessRunner for FixBranchGh {
-    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        if !spec.args.iter().any(|arg| arg == FIX_BRANCH) {
-            return Err(std::io::ErrorKind::NotFound.into());
-        }
-        Ok(Output {
-            status: Default::default(),
-            stdout: OPEN_VIEW.as_bytes().to_vec(),
-            stderr: Vec::new(),
-        })
-    }
+    let candidate = find_for_ticket(Path::new("."), TICKET_KEY)
+        .unwrap()
+        .unwrap();
 
-    fn spawn(&self, _: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        Err(std::io::ErrorKind::Unsupported.into())
-    }
+    assert_eq!(candidate.adopted.branch, FIX_BRANCH);
 }
 
 #[test]
-fn a_bug_fix_branch_pull_request_is_found_for_its_ticket() {
-    let _installed = aidp_core::host_runner::install(std::sync::Arc::new(FixBranchGh));
+fn a_gh_failure_is_not_read_as_no_pull_request() {
+    let gh = ScriptedRunner::new().fail("pr view", "HTTP 401: Bad credentials");
+    let _installed = aidp_core::host_runner::install(gh.runner());
 
-    let candidate = find_for_ticket(Path::new("."), TICKET_KEY).unwrap();
-
-    assert_eq!(candidate.adopted.branch, FIX_BRANCH);
+    assert!(find_for_ticket(Path::new("."), TICKET_KEY).is_err());
 }
 
 /// An open pull request in a `gh pr list` payload is adoptable as open.

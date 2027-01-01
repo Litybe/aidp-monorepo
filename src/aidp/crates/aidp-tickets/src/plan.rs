@@ -10,11 +10,12 @@
 //! separate constructor the caller uses to build one of `plan`'s inputs
 //! ahead of time — `plan` itself never touches disk.
 //!
-//! This module must not depend on `aidp-core` or `aidp-gateway` — see this
-//! crate's top-level doc comment for why. `TemplateCatalog` is therefore a
-//! minimal, hand-rolled read of `templates/*.yaml`, not a reuse of whatever
-//! richer template model those crates already have.
+//! This module must not depend on `aidp-gateway` — see this crate's
+//! top-level doc comment for why. `TemplateCatalog` is a minimal,
+//! hand-rolled read of `templates/*.yaml`, not a reuse of whatever richer
+//! template model the other crates have.
 
+use aidp_core::run::layout::INPUT_PROMPT;
 use aidp_util::paths::same_path;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -24,14 +25,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::blockers;
 use crate::model::{Source, Status, Ticket};
+use crate::models::constants::cli::UNROUTED_SERVICE;
+use crate::models::enums::origin_kind::OriginKind;
 use crate::models::enums::{DispatcherLaunch, LaunchDetail};
 use crate::models::track::Track;
 
 /// Template input carrying a GitHub issue number (issue mode of `dev-unity` and its siblings).
 pub const ISSUE_INPUT: &str = "issue";
-
-/// Template input carrying a free-text demand (prompt mode).
-pub const PROMPT_INPUT: &str = "prompt";
 
 /// Wire prefix of [`SkipReason::WaitingOn`].
 pub const SKIP_WAITING_ON_PREFIX: &str = "waiting-on:";
@@ -453,7 +453,7 @@ pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, S
     };
 
     let issue_usable = issue.filter(|_| templates.declares(template, ISSUE_INPUT));
-    let prompt_usable = templates.declares(template, PROMPT_INPUT);
+    let prompt_usable = templates.declares(template, INPUT_PROMPT);
     if !templates.known(template) || (issue_usable.is_none() && !prompt_usable) {
         return Err(SkipReason::TemplateWithoutDemandMode);
     }
@@ -467,7 +467,7 @@ pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, S
 }
 
 fn ensure_routed(t: &Ticket) -> Result<(), SkipReason> {
-    if t.service.is_empty() || t.service == "unrouted" {
+    if t.service.is_empty() || t.service == UNROUTED_SERVICE {
         return Err(SkipReason::NeedsRouting);
     }
     Ok(())
@@ -663,7 +663,11 @@ pub fn test_lane_key(t: &Ticket) -> (u8, u8, DateTime<Utc>, String) {
 
 /// The dev and bug slots in use: what the dispatcher started plus the flows of each lane.
 pub fn lane_usage(running: &[RunningSlot], lanes: &LaneLoad<'_>) -> (usize, usize) {
-    let dispatched = || running.iter().filter(|r| r.origin_kind == "dispatcher");
+    let dispatched = || {
+        running
+            .iter()
+            .filter(|r| r.origin_kind == OriginKind::Dispatcher.as_str())
+    };
     let bugs = dispatched()
         .filter(|r| {
             r.ticket_key
@@ -676,9 +680,6 @@ pub fn lane_usage(running: &[RunningSlot], lanes: &LaneLoad<'_>) -> (usize, usiz
         bugs + lanes.bug_flows,
     )
 }
-
-/// Origin of the sessions a flow starts: governed by the flow lanes, not by project occupancy.
-const FLOW_ORIGIN: &str = "flow";
 
 /// [`plan_with_blockers`] with the three lanes. Dev lane: `Todo`/`Queued` tickets, bounded by
 /// `cfg.slots` (dispatcher sessions plus `lanes.dev_flows`). Bug lane: the bug tickets of that
@@ -709,7 +710,7 @@ pub fn plan_with_lanes(
     // flows work in their own worktrees, so a session in the main checkout never blocks them.
     let test_checkout_busy: HashSet<String> = running
         .iter()
-        .filter(|r| r.test_checkout && r.origin_kind != FLOW_ORIGIN)
+        .filter(|r| r.test_checkout && r.origin_kind != OriginKind::Flow.as_str())
         .map(|r| r.project.clone())
         .collect();
     let mut launches: Vec<Launch> = Vec::new();

@@ -15,6 +15,7 @@ use crate::models::enums::model_update_decision::ModelUpdateDecision;
 use crate::models::enums::model_update_error::ModelUpdateError;
 use crate::models::enums::model_update_status::ModelUpdateStatus;
 use crate::models::model_update_proposal::ModelUpdateProposal;
+use aidp_gateway_base::models::constants::inbox_urgency::PROPOSAL_URGENCY;
 
 struct InFlightGuard(Arc<AtomicBool>);
 
@@ -48,7 +49,7 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
                 .message
                 .clone()
                 .filter(|msg| !msg.trim().is_empty())
-                .unwrap_or_else(|| FAILED_DETAIL_FALLBACK.to_string()),
+                .unwrap_or_else(|| "Échec de l’application.".to_string()),
         ),
         ModelUpdateStatus::Pending => {
             let mut parts: Vec<String> = proposal
@@ -66,7 +67,7 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
     Some(InboxEntry {
         kind: InboxKind::ModelUpdate.as_str().to_string(),
         action: InboxAction::Decide.as_str().to_string(),
-        title: DEFAULT_TITLE.to_string(),
+        title: "Nouveau modèle disponible".to_string(),
         detail,
         session_id: None,
         fingerprint: Some(proposal.id.clone()),
@@ -74,7 +75,7 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
         project_id: None,
         project_name: None,
         at: proposal.updated_at.clone(),
-        urgency: INBOX_URGENCY,
+        urgency: PROPOSAL_URGENCY,
     })
 }
 
@@ -101,8 +102,8 @@ pub fn script_path() -> Option<PathBuf> {
 }
 
 fn python_binary() -> Option<PathBuf> {
-    aidp_core::program::resolve_program(PYTHON_PROGRAM)
-        .or_else(|| aidp_core::program::resolve_program(PYTHON3_PROGRAM))
+    aidp_core::program::resolve_program("python")
+        .or_else(|| aidp_core::program::resolve_program("python3"))
 }
 
 fn build_args(
@@ -128,7 +129,10 @@ fn build_args(
 
 /// Fails a proposal left `applying` by a previous daemon, so that it can be decided again.
 pub fn recover_interrupted(state_dir: &Path) {
-    mark_failed_if_still_applying(state_dir, INTERRUPTED_MESSAGE.to_string());
+    mark_failed_if_still_applying(
+        state_dir,
+        "application interrompue par un redémarrage du daemon".to_string(),
+    );
 }
 
 fn mark_failed_if_still_applying(state_dir: &Path, message: String) {
@@ -178,10 +182,12 @@ pub fn decide(
     if decision == ModelUpdateDecision::Apply {
         validate_map(&proposal, map)?;
     }
-    let script = script_path()
-        .ok_or_else(|| ModelUpdateError::Unavailable(SCRIPT_MISSING_MESSAGE.to_string()))?;
-    let python = python_binary()
-        .ok_or_else(|| ModelUpdateError::Unavailable(PYTHON_MISSING_MESSAGE.to_string()))?;
+    let script = script_path().ok_or_else(|| {
+        ModelUpdateError::Unavailable("script model_bump.py introuvable".to_string())
+    })?;
+    let python = python_binary().ok_or_else(|| {
+        ModelUpdateError::Unavailable("exécutable python introuvable".to_string())
+    })?;
     proposal.status = ModelUpdateStatus::Applying;
     proposal.message = None;
     proposal.updated_at = crate::time::now_iso();
@@ -199,7 +205,10 @@ pub fn decide(
         let result = runner.output(&spec);
         match result {
             Err(error) => {
-                mark_failed_if_still_applying(&dir, format!("{SPAWN_FAILED_MESSAGE} : {error}"));
+                mark_failed_if_still_applying(
+                    &dir,
+                    format!("échec du lancement du script model_bump.py : {error}"),
+                );
             }
             Ok(output) if !output.status.success() => {
                 let stderr = String::from_utf8_lossy(&output.stderr);

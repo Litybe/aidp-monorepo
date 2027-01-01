@@ -155,7 +155,9 @@ pub fn extract_event_entry(event: &Value) -> Option<(SessionSearchRole, String, 
         | SessionEventKind::TurnEnd
         | SessionEventKind::Raw
         | SessionEventKind::Log
-        | SessionEventKind::Error => None,
+        | SessionEventKind::Error
+        | SessionEventKind::Model
+        | SessionEventKind::Image => None,
     }
 }
 

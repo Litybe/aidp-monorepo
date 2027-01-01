@@ -6,9 +6,9 @@ use aidp_agents::{
 };
 
 use super::evaluate_provider_quotas;
-use crate::models::constants::quota_eval::{
-    DEFAULT_FIVE_HOUR_SECS, DEFAULT_SEVEN_DAY_SECS, MILLIS_PER_SECOND, WINDOW_MONTHLY,
-};
+use crate::models::constants::quota_eval::WINDOW_MONTHLY;
+use aidp_tickets::budget::WindowKind;
+use aidp_util::time::MILLIS_PER_SECOND;
 
 const NOW_MS: i64 = 1_798_190_000_000;
 const RESET_5H_RFC3339: &str = "2026-12-25T14:03:25+00:00";
@@ -117,11 +117,11 @@ fn windows_without_reset_timestamp_receive_nominal_future_resets() {
     assert_eq!(info.five_hour.as_ref().unwrap().utilization, 0.0);
     assert_eq!(
         info.five_hour.as_ref().unwrap().resets_at,
-        now_secs + DEFAULT_FIVE_HOUR_SECS
+        now_secs + WindowKind::FiveHour.seconds()
     );
     assert_eq!(
         info.seven_day.as_ref().unwrap().resets_at,
-        now_secs + DEFAULT_SEVEN_DAY_SECS
+        now_secs + WindowKind::SevenDay.seconds()
     );
 }
 

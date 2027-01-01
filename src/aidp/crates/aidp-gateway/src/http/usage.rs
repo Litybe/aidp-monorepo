@@ -2,6 +2,8 @@
 
 use super::*;
 
+const DEFAULT_RATE_HISTORY_LIMIT: usize = 200;
+
 pub(super) const DEFAULT_USAGE_GROUP: &str = "day";
 pub(super) const QUERY_FROM: &str = "from";
 pub(super) const QUERY_TO: &str = "to";
@@ -98,7 +100,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Get, ["usage", "rate-limit"]) => Reply::Json(
             STATUS_OK,
-            json!(app.sessions.rate_limit_history(qn(QUERY_LIMIT, 200))),
+            json!(app
+                .sessions
+                .rate_limit_history(qn(QUERY_LIMIT, DEFAULT_RATE_HISTORY_LIMIT))),
         ),
 
         _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),

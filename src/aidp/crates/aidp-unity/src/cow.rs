@@ -11,12 +11,13 @@ use crate::models::constants::cow::{
     PROBE_SRC_FILE, REFS_MAX, ROBOCOPY_BASE_FLAGS, ROBOCOPY_EXCLUDE_DIRS_FLAG,
     ROBOCOPY_EXCLUDE_FILES_FLAG, ROBOCOPY_MAX_OK_EXIT, ROBOCOPY_PROGRAM, TREE_EXCLUDE,
 };
-use crate::models::constants::ready::{GIT_CHANGE_DIR, GIT_PROGRAM};
+use crate::models::constants::ready::GIT_PROGRAM;
 use crate::models::enums::{CowHydrateAction, CowInterlockStatus};
 use crate::models::{
     CowDoctorReport, CowGoldenMeta, CowHydrateReport, CowProbeReport, CowSeedReport,
 };
 use crate::project::editor_version;
+use aidp_core::models::constants::git::{GIT_DIR_FLAG, HEAD_REF, REV_PARSE};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -393,10 +394,10 @@ fn verify_clone(runner: &dyn ProcessRunner, stdout: &str) -> Result<VerifiedClon
 
 fn head_commit(runner: &dyn ProcessRunner, project: &Path) -> Option<String> {
     let spec = ProcessSpec::new(GIT_PROGRAM).args([
-        GIT_CHANGE_DIR,
+        GIT_DIR_FLAG,
         &project.to_string_lossy(),
-        "rev-parse",
-        "HEAD",
+        REV_PARSE,
+        HEAD_REF,
     ]);
     let output = runner.output(&spec).ok()?;
     let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();

@@ -5,24 +5,26 @@
 use crate::config::Config;
 use crate::graceful;
 use crate::jobs::{log, Msg, Tx};
+use crate::proc_util::exe_name;
 use crate::services::{lock, Kind, Services};
 use crate::swap::{self, Undo};
 use aidp_api_types::models::constants::update_package::{
     APPLY_FILE, LAST_ERROR_FILE, MANIFEST_FILE, UPDATES_DIR,
 };
 use aidp_api_types::models::enums::package_error::PackageError;
+use aidp_api_types::models::update_last_error::UpdateLastError;
 use aidp_api_types::update_package::{parse_manifest, verify_files};
 use aidp_api_types::{UpdateApplyFile, UpdateWhen};
 use aidp_daemon_client::{loopback_url, TOKEN_HEADER, UPDATE_PATH};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const AIDP_EXE: &str = "aidp.exe";
-const DESK_EXE: &str = "aidp-desk.exe";
-const LAUNCHER_EXE: &str = "aidp-launcher.exe";
+const AIDP_NAME: &str = "aidp";
+const DESK_NAME: &str = "aidp-desk";
+const LAUNCHER_NAME: &str = "aidp-launcher";
 const BIN_DIR: &str = "bin";
 const STUDIO_DIST: &str = "studio/dist";
 const POLL: Duration = Duration::from_secs(2);
@@ -38,12 +40,6 @@ const SIZE_DIFFERS: &str = "taille différente du manifest";
 const SHA_DIFFERS: &str = "sha256 différent du manifest";
 const UNREADABLE_APPLY: &str = "apply.json illisible";
 const LAUNCHER_START_CHECK: Duration = Duration::from_secs(3);
-
-#[derive(Serialize)]
-struct LastError<'a> {
-    version: &'a str,
-    error: &'a str,
-}
 
 /// What the daemon says on `GET /api/update`.
 #[derive(Debug, Deserialize)]
@@ -137,7 +133,10 @@ fn write_apply(updates: &Path, apply: &UpdateApplyFile) -> std::io::Result<()> {
 }
 
 fn write_last_error(updates: &Path, version: &str, error: &str) {
-    if let Ok(text) = serde_json::to_string_pretty(&LastError { version, error }) {
+    if let Ok(text) = serde_json::to_string_pretty(&UpdateLastError {
+        version: version.into(),
+        error: error.into(),
+    }) {
         let _ = std::fs::write(updates.join(LAST_ERROR_FILE), text);
     }
 }
@@ -168,9 +167,10 @@ pub fn append_last_error(cfg: &Config, note: &str) {
 pub fn changes(package: &Path, cfg: &Config) -> Changes {
     let bin = Path::new(&cfg.bin_dir);
     let package_bin = package.join(BIN_DIR);
+    let (aidp, desk) = (exe_name(AIDP_NAME), exe_name(DESK_NAME));
     Changes {
-        aidp: swap::file_differs(&package_bin.join(AIDP_EXE), &bin.join(AIDP_EXE)),
-        desk: swap::file_differs(&package_bin.join(DESK_EXE), &bin.join(DESK_EXE)),
+        aidp: swap::file_differs(&package_bin.join(&aidp), &bin.join(&aidp)),
+        desk: swap::file_differs(&package_bin.join(&desk), &bin.join(&desk)),
         studio: swap::dir_differs(&package.join(STUDIO_DIST), Path::new(&cfg.ui_dir)),
     }
 }
@@ -224,15 +224,17 @@ fn swap_all(
         )?;
     }
     if changed.aidp {
+        let aidp = exe_name(AIDP_NAME);
         push(
-            swap::swap_file(&package_bin.join(AIDP_EXE), &bin.join(AIDP_EXE)),
-            AIDP_EXE,
+            swap::swap_file(&package_bin.join(&aidp), &bin.join(&aidp)),
+            &aidp,
         )?;
     }
     if changed.desk {
+        let desk = exe_name(DESK_NAME);
         push(
-            swap::swap_file(&package_bin.join(DESK_EXE), &bin.join(DESK_EXE)),
-            DESK_EXE,
+            swap::swap_file(&package_bin.join(&desk), &bin.join(&desk)),
+            &desk,
         )?;
     }
     Ok(())
@@ -288,7 +290,7 @@ fn run_apply(
         svc.stop(kind);
     }
     let restart_all = |svc: &dyn Control| {
-        for kind in [Kind::Daemon, Kind::Web, Kind::Desk] {
+        for kind in Kind::ALL {
             if stopped.contains(&kind) {
                 svc.start(kind);
             }
@@ -337,7 +339,7 @@ fn replace_launcher(package: &Path, tx: &Tx) {
     let Ok(current) = std::env::current_exe() else {
         return;
     };
-    let new = package.join(BIN_DIR).join(LAUNCHER_EXE);
+    let new = package.join(BIN_DIR).join(exe_name(LAUNCHER_NAME));
     let undo = match swap::swap_file(&new, &current) {
         Ok(Some(undo)) => undo,
         Ok(None) => return,
@@ -615,9 +617,9 @@ mod tests {
         std::fs::write(pkg.join("studio/dist/i.html"), "v2").unwrap();
         std::fs::create_dir_all(&ui).unwrap();
         std::fs::write(ui.join("i.html"), "v1").unwrap();
-        std::fs::write(pkg.join("bin").join(DESK_EXE), "d2").unwrap();
+        std::fs::write(pkg.join("bin").join(exe_name(DESK_NAME)), "d2").unwrap();
         // a folder where the daemon exe should be: its copy fails after the dist swap
-        std::fs::create_dir_all(pkg.join("bin").join(AIDP_EXE)).unwrap();
+        std::fs::create_dir_all(pkg.join("bin").join(exe_name(AIDP_NAME))).unwrap();
         let cfg = Config {
             bin_dir: bin.display().to_string(),
             ui_dir: ui.display().to_string(),

@@ -7,7 +7,7 @@ mod fold;
 mod gates;
 mod import;
 mod init;
-mod layout;
+pub mod layout;
 mod purge;
 mod reconcile;
 mod render;

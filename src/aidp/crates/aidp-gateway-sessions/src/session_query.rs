@@ -343,10 +343,7 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
                 out.push_str("\n\n");
             }
             Some(SessionEventKind::ToolUse) => {
-                let name = ev
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(DEFAULT_TOOL_NAME);
+                let name = ev.get("name").and_then(Value::as_str).unwrap_or("tool");
                 let input = ev.get("input").cloned().unwrap_or(Value::Null);
                 out.push_str(&format!(
                     "**Tool call: {name}**\n\n```json\n{}\n```\n\n",
@@ -427,7 +424,7 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
                     .unwrap_or_default();
                 out.push_str(&format!("**Error:** {message}\n\n"));
             }
-            None => {
+            Some(SessionEventKind::Model | SessionEventKind::Image) | None => {
                 out.push_str(&format!(
                     "**Unknown event ({kind}):**\n\n```json\n{}\n```\n\n",
                     serde_json::to_string_pretty(ev).unwrap_or_default()

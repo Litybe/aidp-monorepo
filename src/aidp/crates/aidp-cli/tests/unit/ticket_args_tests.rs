@@ -21,3 +21,23 @@ fn every_listed_ticket_value_is_a_domain_spelling() {
     assert_listed_names_are_read_back(ISSUE_TYPE, 4);
     assert_listed_names_are_read_back(TRACK, 4);
 }
+
+#[test]
+fn the_help_lists_every_variant_of_the_closed_ticket_sets() {
+    assert_eq!(
+        STATUS.listed.iter().map(|c| c.2).collect::<Vec<_>>(),
+        Status::ALL
+    );
+    assert_eq!(
+        PRIORITY.listed.iter().map(|c| c.2).collect::<Vec<_>>(),
+        Priority::ALL
+    );
+    assert_eq!(
+        SOURCE.listed.iter().map(|c| c.2).collect::<Vec<_>>(),
+        Source::ALL
+    );
+    assert_eq!(
+        TRACK.listed.iter().map(|c| c.2).collect::<Vec<_>>(),
+        Track::ALL
+    );
+}

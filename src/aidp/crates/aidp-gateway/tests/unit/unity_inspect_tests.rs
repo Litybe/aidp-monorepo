@@ -141,9 +141,9 @@ fn patch_route_dry_run_keeps_cache_and_apply_invalidates_it() {
 
 #[test]
 fn only_inspection_routes_match() {
-    assert!(is_inspect_route(&["unity", "prefabs"]));
-    assert!(is_inspect_route(&["unity", "prefab", "patch"]));
-    assert!(is_inspect_route(&["unity", "anim"]));
+    assert!(InspectRoute::parse(&["unity", "prefabs"]).is_some());
+    assert!(InspectRoute::parse(&["unity", "prefab", "patch"]).is_some());
+    assert!(InspectRoute::parse(&["unity", "anim"]).is_some());
     for route in [
         &["unity", "animators"][..],
         &["unity", "animator"],
@@ -152,12 +152,12 @@ fn only_inspection_routes_match() {
         &["unity", "scriptable", "patch"],
         &["unity", "scenes"],
     ] {
-        assert!(is_inspect_route(route), "{route:?}");
+        assert!(InspectRoute::parse(route).is_some(), "{route:?}");
     }
-    assert!(!is_inspect_route(&["unity", "scenes", "patch"]));
-    assert!(!is_inspect_route(&["unity", "scriptable"]));
-    assert!(!is_inspect_route(&["unity", "status"]));
-    assert!(!is_inspect_route(&["unity", "anim", "patch"]));
+    assert!(InspectRoute::parse(&["unity", "scenes", "patch"]).is_none());
+    assert!(InspectRoute::parse(&["unity", "scriptable"]).is_none());
+    assert!(InspectRoute::parse(&["unity", "status"]).is_none());
+    assert!(InspectRoute::parse(&["unity", "anim", "patch"]).is_none());
 }
 
 #[test]
@@ -201,10 +201,10 @@ fn scriptable_patch_route_confines_to_assets_and_invalidates_cache() {
 
 #[test]
 fn palette_build_and_profiler_routes_match_by_method() {
-    assert!(is_inspect_route(&["unity", "palette"]));
-    assert!(is_inspect_route(&["unity", "build"]));
-    assert!(is_inspect_route(&["unity", "profiler", "snapshot"]));
-    assert!(!is_inspect_route(&["unity", "profiler"]));
+    assert!(InspectRoute::parse(&["unity", "palette"]).is_some());
+    assert!(InspectRoute::parse(&["unity", "build"]).is_some());
+    assert!(InspectRoute::parse(&["unity", "profiler", "snapshot"]).is_some());
+    assert!(InspectRoute::parse(&["unity", "profiler"]).is_none());
 }
 
 #[test]
@@ -259,4 +259,15 @@ fn a_refused_patch_body_carries_error_and_code() {
     };
     assert_eq!((status, value["code"].as_str()), (400, Some("bad_request")));
     assert!(value["error"].is_string());
+}
+
+#[test]
+fn a_route_is_parsed_once_with_its_method() {
+    let route = InspectRoute::parse(&["unity", "scriptables", "table"]);
+    assert_eq!(route, Some(InspectRoute::ScriptableTable));
+    assert!(!InspectRoute::ScriptableTable.is_post());
+    let patch = InspectRoute::parse(&["unity", "prefab", "patch"]);
+    assert_eq!(patch, Some(InspectRoute::PatchPrefab));
+    assert!(InspectRoute::PatchPrefab.is_post());
+    assert_eq!(InspectRoute::parse(&["unity", "file", "patch"]), None);
 }

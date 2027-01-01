@@ -1,6 +1,6 @@
 //! P6: project health (missing scripts, broken GUIDs, import settings, unused assets) and GUID dependencies.
 
-use super::kinds::{AUDIO_EXTS, TEXTURE_EXTS};
+use super::asset_kind::AssetKind;
 use super::{audio::audio_warnings, sprites::pixel_art_warning, ProjectIndex};
 use crate::UnityError;
 use serde::Serialize;
@@ -8,7 +8,6 @@ use std::path::Path;
 
 /// Most `unused_asset` issues returned; `unused_total` keeps the real count.
 const MAX_UNUSED: usize = 200;
-const UNUSED_EXTS: [&str; 2] = ["prefab", "mat"];
 const UNUSED_EXCLUDED_PREFIXES: [&str; 3] = [
     "Assets/Resources/",
     "Assets/StreamingAssets/",
@@ -77,9 +76,7 @@ pub struct UnityAssetDeps {
 
 pub(super) fn is_unused_candidate(path: &str, ext: &str) -> bool {
     !UNUSED_EXCLUDED_PREFIXES.iter().any(|p| path.starts_with(p))
-        && [&TEXTURE_EXTS[..], &AUDIO_EXTS[..], &UNUSED_EXTS[..]]
-            .iter()
-            .any(|exts| exts.contains(&ext))
+        && AssetKind::from_extension(ext) != AssetKind::Other
 }
 
 pub fn inspect_health(project_root: &Path) -> Result<UnityHealthReport, UnityError> {

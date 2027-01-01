@@ -26,5 +26,5 @@ pub const KEY_STATUS: &str = "status";
 pub const KEY_CONCLUSION: &str = "conclusion";
 pub const OUTPUT_PASSED: &str = "passed";
 pub const OUTPUT_FAILING: &str = "failing";
-pub const OUTPUT_HEAD_SHA: &str = "head_sha";
+pub const OUTPUT_HEAD_SHA: &str = aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 pub const OUTPUT_PENDING: &str = "pending";

@@ -1,6 +1,9 @@
 //! Claude Code provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
+use aidp_agents::config::CLAUDE_HOME_DIR;
 pub(crate) use aidp_agents::config::CLAUDE_PROGRAM;
+use aidp_agents::config::CLAUDE_PROVIDER;
+use aidp_util::env::CLAUDE_PROJECTS_DIR_ENV;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::ops::ControlFlow;
@@ -22,6 +25,7 @@ use aidp_agents::{
 use aidp_core::process_runner::{
     for_each_line, wait_for_child, ProcessRunner, ProcessSpec, SpawnedChild,
 };
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use aidp_provider_stdio::streams::closed_input;
 use aidp_provider_stdio::ExitSignal;
 use aidp_util::sync::{lock, try_lock};
@@ -40,7 +44,7 @@ use crate::models::constants::claude_profile::{
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
 use crate::models::constants::claude_workspace::{
     HOME_AGENTS_DIR, HOME_COMMANDS_DIR, HOME_SETTINGS_FILE, HOME_SKILLS_DIR, HOME_TRANSCRIPTS_DIR,
-    LOCAL_SETTINGS_FILE, TRANSCRIPTS_ENV, WORKSPACE_DIR,
+    LOCAL_SETTINGS_FILE,
 };
 use crate::models::enums::{
     ContentBlockType, ControlSubtype, PermissionBehavior, StreamMessageType, TextBlockType,
@@ -55,13 +59,13 @@ use crate::models::{
 };
 
 /// Provider id of the Claude Code CLI.
-pub const CLAUDE_PROVIDER_ID: &str = "claude";
+pub const CLAUDE_PROVIDER_ID: &str = CLAUDE_PROVIDER;
 pub(crate) const BASE_CLAUDE_ARGS: &[&str] = &[
     "-p",
     "--output-format",
-    "stream-json",
+    STREAM_JSON,
     "--input-format",
-    "stream-json",
+    STREAM_JSON,
     "--verbose",
     "--permission-mode",
 ];
@@ -878,7 +882,7 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn workspace_dir(&self) -> Option<String> {
-        Some(WORKSPACE_DIR.to_string())
+        Some(CLAUDE_HOME_DIR.to_string())
     }
 
     fn layout(&self) -> ProviderLayout {
@@ -889,7 +893,7 @@ impl AgentProvider for ClaudeCodeProvider {
             skills_dir: own(HOME_SKILLS_DIR),
             settings_file: own(HOME_SETTINGS_FILE),
             transcripts_dir: own(HOME_TRANSCRIPTS_DIR),
-            transcripts_env: own(TRANSCRIPTS_ENV),
+            transcripts_env: own(CLAUDE_PROJECTS_DIR_ENV),
         }
     }
 

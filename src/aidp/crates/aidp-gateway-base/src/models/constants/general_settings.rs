@@ -16,9 +16,9 @@ pub const KEY_AUTO_CLOSE: &str = "sessions.auto_close";
 pub const KEY_MAX_PARALLEL: &str = "sessions.max_parallel";
 pub const KEY_PERMISSION_MODE: &str = "sessions.default_permission_mode";
 
-pub const ENV_VAULT: &str = "AIDP_VAULT";
-pub const ENV_MAX_CHAIN_DEPTH: &str = "AIDP_MAX_CHAIN_DEPTH";
-pub const ENV_MAX_UTILIZATION: &str = "AIDP_MAX_UTILIZATION";
+pub const ENV_VAULT: &str = aidp_util::env::VAULT_ENV;
+pub const ENV_MAX_CHAIN_DEPTH: &str = aidp_util::env::MAX_CHAIN_DEPTH_ENV;
+pub const ENV_MAX_UTILIZATION: &str = aidp_util::env::MAX_UTILIZATION_ENV;
 
 /// Keys a daemon restart is needed for; every other one is read at use time.
 pub const RESTART_KEYS: [&str; 2] = [KEY_VAULT, KEY_ALLOWED_ORIGINS];
@@ -26,7 +26,8 @@ pub const RESTART_KEYS: [&str; 2] = [KEY_VAULT, KEY_ALLOWED_ORIGINS];
 pub const DEFAULT_MAX_CHAIN_DEPTH: u64 = 3;
 pub const DEFAULT_MAX_UTILIZATION: f64 = 0.9;
 pub const DEFAULT_MAX_PARALLEL: u64 = 3;
-pub const DEFAULT_PERMISSION_MODE: &str = "default";
+pub const DEFAULT_PERMISSION_MODE: &str =
+    aidp_agents::models::enums::permission_mode::PermissionMode::Default.legacy_wire_str();
 
 pub const CHAIN_DEPTH_RANGE: (u64, u64) = (1, 10);
 pub const UTILIZATION_RANGE: (f64, f64) = (0.1, 1.0);

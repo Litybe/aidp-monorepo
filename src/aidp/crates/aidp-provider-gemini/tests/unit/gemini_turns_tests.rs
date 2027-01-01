@@ -1,3 +1,4 @@
+use aidp_util::env::GEMINI_BIN_ENV;
 use std::collections::VecDeque;
 use std::io::{Cursor, Read, Write};
 use std::path::PathBuf;
@@ -14,7 +15,6 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::gemini_provider::GeminiProvider;
-use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
 use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 
 const SUCCESS: &str = include_str!("../fixtures/gemini/success.jsonl");

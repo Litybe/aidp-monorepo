@@ -8,11 +8,12 @@ use crate::flows::registry::{
 };
 use crate::flows::FlowEngineConfig;
 use aidp_core::id::SystemIdGen;
-use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, ScriptedProcessRunner, SpawnedChild};
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::model::IssueType;
 use serde::Serialize;
 use serde_json::json;
+use std::process::Output;
 use std::time::Duration;
 
 const CONFIG_FLOW: &str = include_str!("../fixtures/dispatcher_launch/config_flow.yaml");
@@ -584,4 +585,49 @@ fn the_test_lane_checkout_is_the_main_checkout_unless_a_test_checkout_is_set() {
     assert!(!super::in_test_checkout(Some(&project), r"D:\game"));
     assert!(super::in_test_checkout(Some(&project), r"C:\test"));
     assert!(super::in_test_checkout(None, r"D:\anything"));
+}
+
+const GITHUB_ORIGIN: &[u8] = b"https://github.com/acme/svc.git\n";
+
+/// Answers `git remote get-url` with a GitHub origin and fails to start anything else, `gh` included.
+struct GhUnavailable;
+
+impl ProcessRunner for GhUnavailable {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+        if !spec.args.iter().any(|arg| arg == "get-url") {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        Ok(Output {
+            status: Default::default(),
+            stdout: GITHUB_ORIGIN.to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn spawn(&self, _: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[test]
+fn a_github_project_whose_pr_check_fails_is_not_launched() {
+    let _installed = aidp_core::host_runner::install(Arc::new(GhUnavailable));
+    let rig = rig("pr-check-failed", CONFIG_SESSION);
+    let project = rig._state.child(SERVICE);
+    std::fs::create_dir_all(&project).unwrap();
+    rig.dispatcher.projects.add(project.to_str().unwrap());
+    seed_ticket(&rig.store, KEY);
+    let launch = plan::Launch {
+        flow: None,
+        ..launch_of(KEY)
+    };
+    let updated: HashMap<String, DateTime<Utc>> =
+        [(KEY.to_string(), reload(&rig.store, KEY).updated)].into();
+
+    let outcome =
+        rig.dispatcher
+            .execute_launch_reason(&rig.store, &launch, &updated, DISPATCH_REASON);
+
+    assert_eq!(skip_reason(outcome), "pr-check-failed");
+    assert_eq!(reload(&rig.store, KEY).status, Status::Todo);
 }

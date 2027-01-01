@@ -1,5 +1,5 @@
 use super::json_rpc_error::JsonRpcError;
-use crate::models::constants::mcp_rag::JSON_RPC_VERSION;
+use aidp_agents::models::constants::json_rpc::JSON_RPC_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 

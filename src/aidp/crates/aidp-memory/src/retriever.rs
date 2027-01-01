@@ -9,7 +9,7 @@ use crate::models::constants::limits::{
     GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, MIN_CANDIDATES,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
-use crate::models::enums::Source;
+use crate::models::enums::{Source, Via};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::store::MemoryStore;
@@ -19,8 +19,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub(crate) const VIA_BM25: &str = "bm25";
-const VIA_GRAPH: &str = "graph";
 const NAME_MATCH_SEEDS: usize = 3;
 const NAME_MATCH_SHARE: f64 = 0.6;
 pub(crate) const CHUNK_COLUMNS: &str =
@@ -83,7 +81,7 @@ impl<'a> Bm25Retriever<'a> {
             let rows = statement.query_map(
                 rusqlite::params![expression, query.project, limit as i64],
                 |row| {
-                    let mut hit = hit_from_row(row, VIA_BM25)?;
+                    let mut hit = hit_from_row(row, Via::Bm25)?;
                     hit.score = -row.get::<_, f64>(7)? * source_weight(&hit);
                     Ok(hit)
                 },
@@ -103,11 +101,11 @@ impl<'a> Bm25Retriever<'a> {
             .query_row(
                 &format!(
                     "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.project = ?1 AND c.path = ?2 \
-                     AND c.source = 'code' AND c.line_start <= ?3 AND c.line_end >= ?3 \
+                     AND c.source = ?4 AND c.line_start <= ?3 AND c.line_end >= ?3 \
                      ORDER BY c.line_end - c.line_start LIMIT 1"
                 ),
-                rusqlite::params![project, file, line],
-                |row| hit_from_row(row, VIA_GRAPH),
+                rusqlite::params![project, file, line, Source::Code.as_str()],
+                |row| hit_from_row(row, Via::Graph),
             )
             .ok()
     }
@@ -261,7 +259,7 @@ fn keep_best(map: &mut HashMap<String, Hit>, hit: Hit) {
     }
 }
 
-pub(crate) fn hit_from_row(row: &Row, via: &str) -> rusqlite::Result<Hit> {
+pub(crate) fn hit_from_row(row: &Row, via: Via) -> rusqlite::Result<Hit> {
     let source: String = row.get(1)?;
     Ok(Hit {
         id: row.get(0)?,
@@ -278,7 +276,7 @@ pub(crate) fn hit_from_row(row: &Row, via: &str) -> rusqlite::Result<Hit> {
         title: row.get(5)?,
         text: row.get(6)?,
         score: 0.0,
-        via: via.to_string(),
+        via: via.as_str().to_string(),
     })
 }
 

@@ -1,11 +1,11 @@
 //! The GitHub quotas of the authenticated user, read through `gh api rate_limit`.
 
 use crate::gh_runner::GhRunner;
+use crate::models::constants::gh_args::API_COMMAND;
 use crate::models::constants::github_rate_limit::{
     GH_RATE_LIMIT_PATH, KEY_LIMIT, KEY_REMAINING, KEY_RESET, KEY_USED, MESSAGE_NO_RATE_LIMIT,
     PTR_CORE_BUCKET, PTR_GRAPHQL_BUCKET,
 };
-use crate::models::constants::squad::GH_API;
 use crate::models::github_rate_bucket::GithubRateBucket;
 use crate::models::github_rate_limit::GithubRateLimit;
 use aidp_core::clock::Clock;
@@ -26,7 +26,7 @@ fn bucket(response: &Value, pointer: &str) -> Option<GithubRateBucket> {
 
 /// The GraphQL and REST quotas; the call itself costs nothing against them.
 pub fn rate_limit(runner: &dyn GhRunner, clock: &dyn Clock) -> Result<GithubRateLimit, String> {
-    let args = [GH_API, GH_RATE_LIMIT_PATH].map(str::to_string);
+    let args = [API_COMMAND, GH_RATE_LIMIT_PATH].map(str::to_string);
     let response: Value =
         serde_json::from_str(&runner.run(&args)?).map_err(|_| MESSAGE_NO_RATE_LIMIT.to_string())?;
     Ok(GithubRateLimit {

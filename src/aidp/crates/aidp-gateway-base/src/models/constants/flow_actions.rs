@@ -6,10 +6,10 @@ pub const ACTION_GIT_WORKTREE: &str = "git.worktree";
 pub const ACTION_GIT_BRANCH: &str = "git.branch";
 pub const ACTION_GIT_CHECKOUT: &str = "git.checkout";
 pub const ACTION_GIT_RESTORE: &str = "git.restore";
-pub const ACTION_GIT_PUSH: &str = "git.push";
+pub const ACTION_GIT_PUSH: &str = aidp_flows::models::constants::manual::PUBLISH_ACTION;
 pub const ACTION_GH_PR_CREATE: &str = "gh.pr_create";
 pub const ACTION_GH_PR_READY: &str = "gh.pr_ready";
-pub const ACTION_GH_MERGE: &str = "gh.merge";
+pub const ACTION_GH_MERGE: &str = aidp_flows::models::constants::merge::MERGE_ACTION;
 /// Dispatches a GitHub Actions workflow, waits for its run and fetches its artifact.
 pub const ACTION_GH_WORKFLOW_RUN: &str = "gh.workflow_run";
 pub const ACTION_GH_ISSUE_LABEL: &str = "gh.issue_label";
@@ -17,7 +17,7 @@ pub const ACTION_GH_ISSUE_COMMENT: &str = "gh.issue_comment";
 /// Posts a report as a conversation comment on the ticket's pull request.
 pub const ACTION_GH_PR_COMMENT: &str = "gh.pr_comment";
 /// Asks the approvals policy of the repository whether the pull request may merge by itself.
-pub const ACTION_APPROVALS_CHECK: &str = "approvals.check";
+pub const ACTION_APPROVALS_CHECK: &str = aidp_flows::models::constants::merge::POLICY_ACTION;
 pub const ACTION_WORKTREE_REMOVE: &str = "worktree.remove";
 pub const ACTION_TICKET_TO_TEST: &str = "ticket.to_test";
 /// Raises the bug issue of a failed test, as a sub-issue of the ticket under test.
@@ -33,7 +33,8 @@ pub const ACTION_UNITY_SYNC: &str = "unity.sync";
 /// Local editor sync back to the base branch, at the end of a test flow.
 pub const ACTION_UNITY_RESTORE: &str = "unity.restore";
 /// State label (and phase) the `ticket.to_test` action sets.
-pub const STATE_TO_TEST: &str = "to-test";
+pub const STATE_TO_TEST: &str =
+    aidp_tickets::models::enums::state_label::StateLabel::ToTest.suffix();
 
 pub const VERB_FLOW: &str = "flow";
 pub const VERB_FLOW_GIT_BRANCH: &str = "git-branch";
@@ -81,8 +82,8 @@ pub const FLAG_TIMEOUT_MINUTES: &str = "--timeout-minutes";
 pub const FLAG_CODE_REVIEW: &str = "--code-review";
 /// `aidp gh pr-policy` flag naming the commit the review read.
 pub const FLAG_REVIEWED_SHA: &str = "--reviewed-sha";
-pub const CODE_REVIEW_PASS: &str = "pass";
-pub const CODE_REVIEW_FAIL: &str = "fail";
+pub const CODE_REVIEW_PASS: &str = aidp_flows::models::constants::policy::CODE_REVIEW_PASS;
+pub const CODE_REVIEW_FAIL: &str = aidp_flows::models::constants::policy::CODE_REVIEW_FAIL;
 /// Verdicts of a review stage, as `steps.<review>.outputs.verdict` holds them.
 pub const REVIEW_VERDICT_DONE: &str = "done";
 pub const REVIEW_VERDICT_NEED_FIX: &str = "need-fix";
@@ -103,8 +104,6 @@ pub const PLACEHOLDER_PR_BODY_ARG: &str = "{pr_body}";
 pub const PLACEHOLDER_STATE_ARG: &str = "{state}";
 pub const PLACEHOLDER_BODY_FILE_ARG: &str = "{body}";
 
-pub const WITH_TO: &str = "to";
-pub const WITH_STATUS: &str = "status";
 /// Set by the daemon on a `gh.merge` a human approved or asked by hand, never by a flow.
 pub const WITH_IGNORE_CHECKS: &str = "ignore_checks";
 pub const WITH_COST_FOOTER: &str = "cost_footer";
@@ -145,8 +144,8 @@ pub const LOCAL_KEY_SEPARATOR: &str = "-";
 pub const MERGE_NOT_APPROVED_MESSAGE: &str =
     "gh.merge refused: no human step of this run was approved and the approvals policy did not allow the merge";
 /// `gh.merge` output: the pull request is merged.
-pub const OUTPUT_MERGED: &str = "merged";
+pub const OUTPUT_MERGED: &str = aidp_flows::models::constants::merge::OUTPUT_MERGED;
 /// `gh.merge` output: the pull request conflicts with its base and was not merged.
-pub const OUTPUT_CONFLICT: &str = "conflict";
+pub const OUTPUT_CONFLICT: &str = aidp_flows::models::constants::merge::OUTPUT_CONFLICT;
 /// Published by the flow executor after a successful `gh.merge`: `{ key, repo }`.
 pub const EVENT_FLOW_MERGED: &str = "flow.merged";

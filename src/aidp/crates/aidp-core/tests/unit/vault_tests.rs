@@ -135,13 +135,13 @@ fn written_state_lands_in_the_vault_not_in_the_repo() {
         repo_state_dir_in(Some(&vault), &ws),
         vault.root.join(PIPELINES_DIR).join("repo").join(STATE_DIR)
     );
-    assert_eq!(repo_state_dir_in(None, &ws), ws.join(LEGACY_DIR));
+    assert_eq!(repo_state_dir_in(None, &ws), ws.join(AIDP_DIR));
 
     let marker = repo_state_path_in(Some(&vault), &ws, RUN_IN_FLIGHT_FILE);
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     std::fs::write(&marker, "{}").unwrap();
     assert!(
-        !ws.join(LEGACY_DIR).exists(),
+        !ws.join(AIDP_DIR).exists(),
         "a run must not create .aidp/ in the target repo"
     );
 
@@ -153,9 +153,9 @@ fn written_state_lands_in_the_vault_not_in_the_repo() {
 #[test]
 fn a_stray_legacy_file_is_migrated_and_the_empty_folder_pruned() {
     let (root, ws, vault) = state_fixture("state-migrate");
-    std::fs::create_dir_all(ws.join(LEGACY_DIR)).unwrap();
+    std::fs::create_dir_all(ws.join(AIDP_DIR)).unwrap();
     std::fs::write(
-        ws.join(LEGACY_DIR).join(CI_AUTOPILOT_STATE_FILE),
+        ws.join(AIDP_DIR).join(CI_AUTOPILOT_STATE_FILE),
         r#"{"version":1}"#,
     )
     .unwrap();
@@ -168,7 +168,7 @@ fn a_stray_legacy_file_is_migrated_and_the_empty_folder_pruned() {
         "the ledger's contents survive the move"
     );
     assert!(
-        !ws.join(LEGACY_DIR).exists(),
+        !ws.join(AIDP_DIR).exists(),
         "an emptied .aidp/ is removed rather than left as a husk"
     );
 
@@ -180,7 +180,7 @@ fn a_stray_legacy_file_is_migrated_and_the_empty_folder_pruned() {
 #[test]
 fn migration_leaves_user_owned_config_alone() {
     let (root, ws, vault) = state_fixture("state-migrate-config");
-    let legacy = ws.join(LEGACY_DIR);
+    let legacy = ws.join(AIDP_DIR);
     std::fs::create_dir_all(&legacy).unwrap();
     std::fs::write(legacy.join(RUN_IN_FLIGHT_FILE), "{}").unwrap();
     std::fs::write(legacy.join("dev-target.json"), "{}").unwrap();
@@ -204,9 +204,9 @@ fn a_vault_copy_wins_over_the_stray_it_replaces() {
     let target = repo_state_dir_in(Some(&vault), &ws).join(RUN_IN_FLIGHT_FILE);
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&target, r#"{"run_id":"vault"}"#).unwrap();
-    std::fs::create_dir_all(ws.join(LEGACY_DIR)).unwrap();
+    std::fs::create_dir_all(ws.join(AIDP_DIR)).unwrap();
     std::fs::write(
-        ws.join(LEGACY_DIR).join(RUN_IN_FLIGHT_FILE),
+        ws.join(AIDP_DIR).join(RUN_IN_FLIGHT_FILE),
         r#"{"run_id":"stray"}"#,
     )
     .unwrap();
@@ -218,7 +218,7 @@ fn a_vault_copy_wins_over_the_stray_it_replaces() {
         std::fs::read_to_string(&resolved).unwrap(),
         r#"{"run_id":"vault"}"#
     );
-    assert!(!ws.join(LEGACY_DIR).exists());
+    assert!(!ws.join(AIDP_DIR).exists());
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -268,7 +268,7 @@ fn a_linked_worktree_shares_the_main_checkouts_state() {
 #[test]
 fn repo_state_path_is_pure_until_migration_runs() {
     let (root, ws, vault) = state_fixture("state-pure-path");
-    let legacy_dir = ws.join(LEGACY_DIR);
+    let legacy_dir = ws.join(AIDP_DIR);
     std::fs::create_dir_all(&legacy_dir).unwrap();
     std::fs::write(legacy_dir.join(RUN_IN_FLIGHT_FILE), r#"{"run_id":"x"}"#).unwrap();
 
@@ -486,7 +486,7 @@ fn worktrees_root_prefers_env_then_config_then_the_vault() {
     let vault = scratch.child("vault");
     let from_env = scratch.child("env-root");
     let from_config = scratch.child("config-root");
-    let config = scratch.child(CONFIG_FILE_NAME);
+    let config = scratch.child(CONFIG_JSON_FILE);
     let body = serde_json::json!({ CONFIG_WORKTREE_ROOT_KEY: from_config.to_string_lossy() });
     std::fs::write(&config, body.to_string()).unwrap();
     let env_value = from_env.to_string_lossy();

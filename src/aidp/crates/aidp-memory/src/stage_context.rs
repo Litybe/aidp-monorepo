@@ -5,9 +5,8 @@ use crate::context::{issue_query_text, ticket_route};
 use crate::embedder::Embedder;
 use crate::error::Result;
 use crate::manager::MemoryManager;
-use crate::models::constants::knowledge::{
-    DEMOTED_HEADING_PREFIX, HEADING_PREFIX, STAGE_QUERY_SEPARATOR,
-};
+use crate::models::constants::knowledge::{DEMOTED_HEADING_PREFIX, STAGE_QUERY_SEPARATOR};
+use crate::models::constants::markdown::SECTION_PREFIX;
 use crate::models::context_request::ContextRequest;
 use crate::models::enums::Route;
 use crate::models::shared_embedder::SharedEmbedder;
@@ -155,7 +154,7 @@ impl ContextProvider for KnowledgeContextProvider {
 fn demote_headings(markdown: &str) -> String {
     markdown
         .lines()
-        .map(|line| match line.strip_prefix(HEADING_PREFIX) {
+        .map(|line| match line.strip_prefix(SECTION_PREFIX) {
             Some(rest) => format!("{DEMOTED_HEADING_PREFIX}{rest}"),
             None => line.to_string(),
         })

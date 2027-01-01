@@ -7,6 +7,7 @@ use crate::models::constants::session_checkpoints::{
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
 use aidp_core::git::head_commit;
+use aidp_core::models::constants::git::INDEX_FILE_ENV;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
 use anyhow::{anyhow, bail, Context};
@@ -14,7 +15,6 @@ use std::collections::HashSet;
 use std::path::Path;
 
 const MAX_LABEL_CHARS: usize = 60;
-const ENV_GIT_INDEX_FILE: &str = "GIT_INDEX_FILE";
 const ENV_GIT_AUTHOR_NAME: &str = "GIT_AUTHOR_NAME";
 const ENV_GIT_AUTHOR_EMAIL: &str = "GIT_AUTHOR_EMAIL";
 const ENV_GIT_COMMITTER_NAME: &str = "GIT_COMMITTER_NAME";
@@ -46,6 +46,10 @@ pub fn checkpoint_ref(session_id: &str, turn: u32) -> String {
     format!("{REF_PREFIX}/{}/{turn}", sanitize_session_id(session_id))
 }
 
+fn subject_prefix(turn: u32) -> String {
+    format!("aidp checkpoint {turn}: ")
+}
+
 /// Pure: ref prefix listing every checkpoint of `session_id`.
 pub fn checkpoint_ref_prefix(session_id: &str) -> String {
     format!("{REF_PREFIX}/{}/", sanitize_session_id(session_id))
@@ -67,7 +71,7 @@ pub fn parse_checkpoints(raw: &str) -> Vec<SessionCheckpoint> {
                 return None;
             }
             let label = subject
-                .strip_prefix(&format!("aidp checkpoint {turn}: "))
+                .strip_prefix(&subject_prefix(turn))
                 .unwrap_or(subject)
                 .to_string();
             Some(SessionCheckpoint {
@@ -161,14 +165,14 @@ pub fn create_checkpoint_on(
     ));
     let _cleanup = TempIndex(idx_path.clone());
     let idx_str = idx_path.to_string_lossy().to_string();
-    let idx_env = [(ENV_GIT_INDEX_FILE, idx_str.as_str())];
+    let idx_env = [(INDEX_FILE_ENV, idx_str.as_str())];
     if let Some(head) = head_sha.as_deref() {
         run_git_on(runner, cwd, &["read-tree", head], &idx_env)?;
     }
     run_git_on(runner, cwd, &["add", "-A"], &idx_env)?;
     let tree_sha = run_git_on(runner, cwd, &["write-tree"], &idx_env)?;
     let clean_label = compact_label(label);
-    let msg = format!("aidp checkpoint {turn}: {clean_label}");
+    let msg = format!("{}{clean_label}", subject_prefix(turn));
     let mut commit_args = vec!["commit-tree", tree_sha.as_str()];
     if let Some(head) = head_sha.as_deref() {
         commit_args.push("-p");

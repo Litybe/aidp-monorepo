@@ -1,4 +1,5 @@
 use crate::error::FlowError;
+use crate::models::constants::policy::{KEYWORD_FALSE, KEYWORD_TRUE};
 use crate::models::enums::Token;
 pub use crate::models::enums::{BinaryOp, Expr};
 pub use crate::models::Context;
@@ -17,8 +18,6 @@ const MAX_SOURCE_BYTES: usize = 16 * 1024;
 const MAX_OPERATORS: usize = 256;
 const SOURCE_TOO_LONG: &str = "expression too long";
 const TOO_MANY_OPERATORS: &str = "expression has too many operators";
-const KEYWORD_TRUE: &str = "true";
-const KEYWORD_FALSE: &str = "false";
 const KEYWORD_NULL: &str = "null";
 
 fn is_ident_start(ch: char) -> bool {

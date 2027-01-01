@@ -1,6 +1,6 @@
 //! P5: audio clips with their import settings and references.
 
-use super::kinds::AUDIO_EXTS;
+use super::asset_kind::AssetKind;
 use super::{Asset, ProjectIndex};
 use crate::UnityError;
 use serde::Serialize;
@@ -52,7 +52,7 @@ pub fn inspect_audio_with_index(index: &ProjectIndex) -> Vec<AudioClip> {
         .assets
         .iter()
         .enumerate()
-        .filter(|(_, a)| !a.is_dir && AUDIO_EXTS.contains(&a.extension().as_str()))
+        .filter(|(_, a)| !a.is_dir && AssetKind::from_extension(&a.extension()) == AssetKind::Audio)
         .map(|(i, a)| {
             let meta = a.audio.clone().unwrap_or_default();
             AudioClip {

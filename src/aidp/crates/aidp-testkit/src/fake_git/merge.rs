@@ -72,7 +72,7 @@ fn parse(text: &str) -> Vec<(String, Vec<Hunk>)> {
             match marker {
                 PATCH_REMOVED => hunk.removed.push(content.to_string()),
                 PATCH_ADDED => hunk.added.push(content.to_string()),
-                PATCH_CONTEXT => {
+                " " => {
                     hunk.removed.push(content.to_string());
                     hunk.added.push(content.to_string());
                 }
@@ -97,7 +97,7 @@ pub fn apply(text: &str, root: &Path, write: bool) -> Result<(), String> {
                     lines.len() >= start + hunk.removed.len()
                         && lines[*start..start + hunk.removed.len()] == hunk.removed[..]
                 })
-                .ok_or_else(|| format!("{PATCH_DOES_NOT_APPLY}: {path}"))?;
+                .ok_or_else(|| format!("error: patch failed: {path}"))?;
             lines.splice(position..position + hunk.removed.len(), hunk.added.clone());
             cursor = position + hunk.added.len();
         }

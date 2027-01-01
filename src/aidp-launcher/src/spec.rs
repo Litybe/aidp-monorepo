@@ -22,12 +22,26 @@ pub struct Spec {
     pub job: Option<&'static str>,
 }
 
+/// Names the daemon reads; the launcher does not depend on `aidp-util`, which declares them too.
+const GATEWAY_DIR_ENV: &str = "AIDP_GATEWAY_DIR";
+const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
+const VAULT_ENV: &str = "AIDP_VAULT";
+const SOURCE_ROOT_ENV: &str = "AIDP_SOURCE_ROOT";
+const UI_TOKEN_ENV: &str = "AIDP_UI_TOKEN";
+const ALLOWED_ORIGINS_ENV: &str = "AIDP_ALLOWED_ORIGINS";
+
 /// Job object of the daemon tree (agent sessions, their node / MCP servers, git...).
 pub const DAEMON_JOB: &str = "aidp-launcher-daemon";
 /// Job object of the web dev server tree.
 pub const WEB_JOB: &str = "aidp-launcher-web";
 /// At most this many fallback log files (`x.out.<UTC stamp>.log`) are kept per stream.
 pub const MAX_FALLBACK_LOGS: usize = 5;
+
+/// Stdout and stderr log files of the daemon, in `gateway_dir`.
+pub fn daemon_logs(cfg: &Config) -> [PathBuf; 2] {
+    let dir = Path::new(&cfg.gateway_dir);
+    [dir.join("daemon.out.log"), dir.join("daemon.err.log")]
+}
 
 /// Name of the daemon executable.
 pub fn daemon_exe(cfg: &Config) -> PathBuf {
@@ -37,11 +51,7 @@ pub fn daemon_exe(cfg: &Config) -> PathBuf {
 /// Daemon: `aidp gateway serve --ui-dir <dist> [--bind 0.0.0.0]` with the
 /// environment of `start-daemon.ps1`. `token` is only used with LAN access.
 pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
-    daemon_spec_with(
-        cfg,
-        token,
-        std::env::var_os("AIDP_ALLOWED_ORIGINS").is_some(),
-    )
+    daemon_spec_with(cfg, token, std::env::var_os(ALLOWED_ORIGINS_ENV).is_some())
 }
 
 /// Folder the daemon serves: `ui_dir`, or its `.old` backup when only that one exists (a swap
@@ -57,10 +67,10 @@ pub fn effective_ui_dir(cfg: &Config) -> String {
 
 fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) -> Spec {
     let mut env: Vec<(String, String)> = vec![
-        ("AIDP_GATEWAY_DIR".into(), cfg.gateway_dir.clone()),
-        ("AIDP_SKILL_ROOT".into(), cfg.skill_root.clone()),
-        ("AIDP_VAULT".into(), cfg.vault.clone()),
-        ("AIDP_SOURCE_ROOT".into(), cfg.source_root.clone()),
+        (GATEWAY_DIR_ENV.into(), cfg.gateway_dir.clone()),
+        (SKILL_ROOT_ENV.into(), cfg.skill_root.clone()),
+        (VAULT_ENV.into(), cfg.vault.clone()),
+        (SOURCE_ROOT_ENV.into(), cfg.source_root.clone()),
     ];
     let mut args: Vec<String> = ["gateway", "serve", "--ui-dir"]
         .iter()
@@ -69,26 +79,23 @@ fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) 
     args.push(effective_ui_dir(cfg));
     if cfg.lan_access {
         if let Some(t) = token {
-            env.push(("AIDP_UI_TOKEN".into(), t.to_string()));
+            env.push((UI_TOKEN_ENV.into(), t.to_string()));
         }
         args.push("--bind".into());
         args.push("0.0.0.0".into());
         // Origin of the Android app's webview (src/aidp-android); an inherited value wins.
         if !origins_inherited {
-            env.push((
-                "AIDP_ALLOWED_ORIGINS".into(),
-                "http://tauri.localhost".into(),
-            ));
+            env.push((ALLOWED_ORIGINS_ENV.into(), "http://tauri.localhost".into()));
         }
     }
-    let dir = Path::new(&cfg.gateway_dir);
+    let [out_log, err_log] = daemon_logs(cfg);
     Spec {
         program: daemon_exe(cfg).to_string_lossy().into_owned(),
         args,
         cwd: None,
         env,
-        stdout_file: Some(dir.join("daemon.out.log")),
-        stderr_file: Some(dir.join("daemon.err.log")),
+        stdout_file: Some(out_log),
+        stderr_file: Some(err_log),
         job: Some(DAEMON_JOB),
     }
 }
@@ -367,7 +374,7 @@ pub fn web_spec(cfg: &Config) -> Option<Spec> {
     Some(Spec {
         program,
         args: parts.collect(),
-        cwd: Some(Path::new(&cfg.repo_root).join("src").join("aidp-studio")),
+        cwd: Some(cfg.studio_dir()),
         env: Vec::new(),
         stdout_file: Some(data_log("web", false)),
         stderr_file: Some(data_log("web", true)),

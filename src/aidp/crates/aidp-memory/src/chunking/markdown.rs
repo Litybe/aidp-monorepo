@@ -1,14 +1,14 @@
 //! Markdown chunker: one section per heading, long sections cut with a light overlap.
 
 use super::pack_lines;
+use crate::models::constants::markdown::TITLE_JOINER;
+use crate::models::enums::ChunkKind;
 use crate::models::raw_chunk::RawChunk;
+use aidp_util::text::CODE_FENCE;
 
 const FRONTMATTER_MAX_LINES: usize = 200;
-const CODE_FENCES: [&str; 2] = ["```", "~~~"];
-const HEADING_MARK: char = '#';
+const CODE_FENCES: [&str; 2] = [CODE_FENCE, "~~~"];
 const MAX_HEADING_LEVEL: usize = 6;
-const TITLE_JOINER: &str = " > ";
-const KIND_SECTION: &str = "section";
 
 /// Cuts a Markdown or plain text file; `fallback_title` names text before the first heading.
 pub fn chunk_markdown(text: &str, fallback_title: &str) -> Vec<RawChunk> {
@@ -78,7 +78,7 @@ fn frontmatter_end(text: &str) -> usize {
 fn parse_heading(line: &str) -> Option<(usize, String)> {
     let level = line
         .chars()
-        .take_while(|&character| character == HEADING_MARK)
+        .take_while(|&character| character == '#')
         .count();
     if level == 0 || level > MAX_HEADING_LEVEL {
         return None;
@@ -87,7 +87,7 @@ fn parse_heading(line: &str) -> Option<(usize, String)> {
     if !rest.starts_with(char::is_whitespace) {
         return None;
     }
-    let name = rest.trim().trim_end_matches(HEADING_MARK).trim();
+    let name = rest.trim().trim_end_matches('#').trim();
     if name.is_empty() {
         None
     } else {
@@ -106,11 +106,11 @@ fn flush_section(section: &[(usize, &str)], title: &str, chunks: &mut Vec<RawChu
             .text
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .all(|line| line.starts_with(HEADING_MARK));
+            .all(|line| line.starts_with('#'));
         if heading_only {
             continue;
         }
-        chunks.push(RawChunk::from_piece(piece, title, KIND_SECTION, None));
+        chunks.push(RawChunk::from_piece(piece, title, ChunkKind::Section, None));
     }
 }
 

@@ -2,13 +2,15 @@
 
 use crate::models::enums::FieldKind;
 use crate::models::setting_field::SettingField;
+use aidp_core::models::enums::model_tier::ModelTier;
+use aidp_tickets::models::enums::unknown_policy::UnknownPolicy;
 
 /// First path segment of the routes.
 pub const SETTINGS_SEGMENT: &str = "settings";
 /// Dispatcher configuration file.
-pub const CONFIG_FILE: &str = "config.yaml";
+pub const CONFIG_FILE: &str = aidp_util::names::CONFIG_YAML_FILE;
 /// Routing file.
-pub const ROUTING_FILE: &str = "routing.yaml";
+pub const ROUTING_FILE: &str = aidp_util::names::ROUTING_FILE;
 /// Event published after a settings file changed.
 pub const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 /// Key of the changed section in the event.
@@ -113,7 +115,12 @@ pub const MODEL_STAGES: [&str; 16] = [
     "write",
 ];
 /// Model tiers a policy may use.
-pub const MODEL_TIERS: [&str; 4] = ["low", "medium", "high", "fabulous"];
+pub const MODEL_TIERS: [&str; 4] = [
+    ModelTier::Low.as_str(),
+    ModelTier::Medium.as_str(),
+    ModelTier::High.as_str(),
+    ModelTier::Fabulous.as_str(),
+];
 
 /// Most dispatcher slots a settings update accepts.
 pub const MAX_SLOTS: u64 = 32;
@@ -121,9 +128,6 @@ pub const MAX_SLOTS: u64 = 32;
 pub const MAX_HEAVY_WINDOW_MINUTES: u64 = 300;
 /// Highest percentage of `stop_at_7d_percent`.
 pub const MAX_PERCENT: f64 = 100.0;
-
-/// Accepted `budget.unknown_policy` words.
-pub const UNKNOWN_POLICIES: &[&str] = &["conservative", "allow", "block"];
 
 /// Every leaf `PUT /api/settings/budget` may set.
 pub const BUDGET_FIELDS: &[SettingField] = &[
@@ -145,7 +149,7 @@ pub const BUDGET_FIELDS: &[SettingField] = &[
     },
     SettingField {
         path: &["budget", "unknown_policy"],
-        kind: FieldKind::Choice(UNKNOWN_POLICIES),
+        kind: FieldKind::Choice(UnknownPolicy::LABELS),
     },
     SettingField {
         path: &["budget", "learn"],

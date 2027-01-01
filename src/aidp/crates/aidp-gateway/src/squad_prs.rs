@@ -26,6 +26,7 @@ use aidp_core::clock::{Clock, SystemClock};
 use aidp_integrations::gh::{in_dir, repo_slug};
 use aidp_integrations::gh_runner::OsGhRunner;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
+use aidp_integrations::models::enums::github_event::GithubEvent;
 use aidp_integrations::models::enums::lane::Lane;
 use aidp_integrations::models::pr_mark::PrMark;
 use aidp_integrations::models::squad_config::SquadConfig;
@@ -53,21 +54,6 @@ pub const ATTENTION_EVENT: &str = "pr.attention";
 pub const SQUAD_REPOS_CACHE_DIR: &str = "squad";
 /// Last fetch, kept across daemon restarts so a restart lists at once and refreshes incrementally.
 pub const SQUAD_SNAPSHOT_FILE: &str = "squad-prs.json";
-pub const WEBHOOK_EVENTS: &[&str] = &[
-    EVENT_PULL_REQUEST,
-    EVENT_PULL_REQUEST_REVIEW,
-    EVENT_PULL_REQUEST_REVIEW_COMMENT,
-    EVENT_PULL_REQUEST_REVIEW_THREAD,
-    EVENT_CHECK_SUITE,
-    EVENT_ISSUE_COMMENT,
-];
-
-const EVENT_PULL_REQUEST: &str = "pull_request";
-const EVENT_PULL_REQUEST_REVIEW: &str = "pull_request_review";
-const EVENT_PULL_REQUEST_REVIEW_COMMENT: &str = "pull_request_review_comment";
-const EVENT_PULL_REQUEST_REVIEW_THREAD: &str = "pull_request_review_thread";
-const EVENT_CHECK_SUITE: &str = "check_suite";
-const EVENT_ISSUE_COMMENT: &str = "issue_comment";
 const CHANGES_REQUESTED_DETAIL: &str = "reviewers";
 const MESSAGE_NOT_IN_INBOX: &str = "pull request not in the squad inbox";
 
@@ -285,7 +271,17 @@ impl SquadPrsCache {
 
 /// True for the GitHub events that can change the inbox.
 pub fn is_inbox_event(event: &str) -> bool {
-    WEBHOOK_EVENTS.contains(&event)
+    matches!(
+        GithubEvent::from_label(event),
+        Some(
+            GithubEvent::PullRequest
+                | GithubEvent::PullRequestReview
+                | GithubEvent::PullRequestReviewComment
+                | GithubEvent::PullRequestReviewThread
+                | GithubEvent::CheckSuite
+                | GithubEvent::IssueComment
+        )
+    )
 }
 
 fn matches_text(row: &SquadPrRow, needle: &str) -> bool {

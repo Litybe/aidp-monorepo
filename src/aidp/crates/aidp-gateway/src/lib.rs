@@ -53,6 +53,7 @@ pub mod json_store;
 pub mod launch_defaults;
 pub mod launch_gates;
 pub mod legacy_archive;
+mod lenient_body;
 pub mod local_view;
 pub mod manual_run;
 mod mcp_entry;

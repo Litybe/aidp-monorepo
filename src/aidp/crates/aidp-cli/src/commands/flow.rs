@@ -4,11 +4,14 @@ use crate::args::flow::Op;
 use crate::ctx::Ctx;
 use crate::models::constants::flow_git::*;
 use crate::models::constants::flow_pr::*;
+use crate::models::constants::gateway_refusal::{HTTP_BAD_REQUEST_PREFIX, HTTP_NOT_FOUND_PREFIX};
 use crate::models::enums::{BranchKind, ValidationStatus};
 use crate::models::ticket_heading::TicketHeading;
 use crate::models::validation_report_body::ValidationReportBody;
+use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
 use aidp_core::tool_client::ToolClient;
 use aidp_core::{ExitStatus, Format, TypedExit};
+use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 use aidp_flows::{validate, Catalog, FlowDef, Report};
 use aidp_gateway::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
 use aidp_gateway::flows::http_routes::FlowVerb;
@@ -17,8 +20,10 @@ use aidp_integrations::models::flow_branch_report::FlowBranchReport;
 use aidp_integrations::models::flow_pr_file::FlowPrFile;
 use aidp_integrations::models::flow_pr_report::FlowPrReport;
 use aidp_integrations::{branch_publish, gh};
+use aidp_memory::models::constants::knowledge_proposals::{WIKILINK_CLOSE, WIKILINK_OPEN};
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_util::names::PR_FILE;
 use aidp_util::text::split_frontmatter;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -34,13 +39,10 @@ mod unity_restore;
 mod unity_sync;
 
 const HTTP_CONFLICT_PREFIX: &str = "HTTP 409";
-const HTTP_NOT_FOUND_PREFIX: &str = "HTTP 404";
-const HTTP_BAD_REQUEST_PREFIX: &str = "HTTP 400";
 const HTTP_UNAUTHORIZED_PREFIX: &str = "HTTP 401";
 const UNREACHABLE_PREFIX: &str = "gateway unreachable";
 const SETTING_SEPARATOR: char = '=';
 const NO_VALUE_LABEL: &str = "-";
-const LINE_SEPARATOR: &str = "\n";
 const GIT_FAILED_MESSAGE: &str = "git failed";
 
 /// Dispatches `aidp flow`: `validate` and `show` read a file, every other verb calls the daemon.
@@ -218,11 +220,7 @@ fn render(format: Format, value: &Value) -> anyhow::Result<CommandOutput> {
 /// One line per run for a list, a key/status line for one run, pretty JSON otherwise.
 fn text_view(value: &Value) -> String {
     match value {
-        Value::Array(runs) => runs
-            .iter()
-            .map(run_line)
-            .collect::<Vec<_>>()
-            .join(LINE_SEPARATOR),
+        Value::Array(runs) => runs.iter().map(run_line).collect::<Vec<_>>().join("\n"),
         Value::Object(map) if map.contains_key(FIELD_KEY) && map.contains_key(FIELD_STATUS) => {
             run_line(value)
         }
@@ -368,7 +366,7 @@ fn text_report(path: &Path, report: &Report) -> String {
             .iter()
             .map(|issue| format!("warning: {}", issue.message)),
     );
-    lines.join(LINE_SEPARATOR)
+    lines.join("\n")
 }
 
 fn typed(status: ExitStatus, message: impl Into<String>) -> anyhow::Error {
@@ -505,7 +503,7 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
     let listed = git_stdout(
         ctx,
         &workspace,
-        &[GIT_LS_REMOTE, GIT_HEADS_FLAG, ORIGIN_REMOTE, &branch],
+        &[git::LS_REMOTE, GIT_HEADS_FLAG, ORIGIN_REMOTE, &branch],
     )?;
     let ticket_base = base_branch_of(ctx, key);
     if listed.trim().is_empty() {
@@ -517,11 +515,11 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
                 git_stdout(
                     ctx,
                     &workspace,
-                    &[GIT_SWITCH, GIT_CREATE_FLAG, &branch, &start],
+                    &[git::SWITCH, GIT_CREATE_FLAG, &branch, &start],
                 )?;
             }
             None => {
-                git_stdout(ctx, &workspace, &[GIT_SWITCH, GIT_CREATE_FLAG, &branch])?;
+                git_stdout(ctx, &workspace, &[git::SWITCH, GIT_CREATE_FLAG, &branch])?;
             }
         }
         return report_output(&FlowBranchReport {
@@ -529,11 +527,11 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
             created: true,
         });
     }
-    git_stdout(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE, &branch])?;
+    git_stdout(ctx, &workspace, &[git::FETCH, ORIGIN_REMOTE, &branch])?;
     let base_ref = match ticket_base {
         Some(own) => format!("{ORIGIN_REMOTE}/{own}"),
-        None if git_succeeds(ctx, &workspace, &verify_args(ORIGIN_HEAD_REF))? => {
-            ORIGIN_HEAD_REF.to_string()
+        None if git_succeeds(ctx, &workspace, &verify_args(git::ORIGIN_HEAD_REF))? => {
+            git::ORIGIN_HEAD_REF.to_string()
         }
         None if git_succeeds(ctx, &workspace, &verify_args(ORIGIN_DEFAULT_REF))? => {
             ORIGIN_DEFAULT_REF.to_string()
@@ -545,7 +543,7 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
     };
     let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
     checkout::refuse_foreign_commits(ctx, &workspace, &remote_ref, &base_ref)?;
-    git_stdout(ctx, &workspace, &[GIT_SWITCH, &branch])?;
+    git_stdout(ctx, &workspace, &[git::SWITCH, &branch])?;
     report_output(&FlowBranchReport {
         branch,
         created: false,
@@ -556,12 +554,12 @@ pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> 
 /// fetched and is not known locally either) and the default branch (best effort).
 fn refresh_start_refs(ctx: &Ctx, workspace: &Path, own_base: Option<&str>) -> anyhow::Result<()> {
     if let Ok(default) = checkout::base_branch(ctx, workspace) {
-        let _ = git_output(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, &default]);
+        let _ = git_output(ctx, workspace, &[git::FETCH, ORIGIN_REMOTE, &default]);
     }
     let Some(own) = own_base else {
         return Ok(());
     };
-    let fetched = git_output(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, own])?;
+    let fetched = git_output(ctx, workspace, &[git::FETCH, ORIGIN_REMOTE, own])?;
     let remote_ref = format!("{ORIGIN_REMOTE}/{own}");
     if fetched.status.success() || git_succeeds(ctx, workspace, &verify_args(&remote_ref))? {
         return Ok(());
@@ -637,9 +635,9 @@ fn pr_create(
             pr_url: text(PR_URL_FIELD),
             repository: text(PR_REPO_FIELD),
             branch: branch.clone(),
-            commit_sha: pull[PR_HEAD_SHA_FIELD].as_str().map(str::to_string),
+            commit_sha: pull[OUTPUT_HEAD_SHA].as_str().map(str::to_string),
         };
-        let pr_path = body_file.with_file_name(PR_FILE_NAME);
+        let pr_path = body_file.with_file_name(PR_FILE);
         std::fs::write(&pr_path, serde_json::to_string_pretty(&file)?)?;
         report_output(&FlowPrReport {
             pr: pr_path.display().to_string(),
@@ -719,7 +717,7 @@ fn open_pr_of(branch: &str) -> anyhow::Result<Option<Value>> {
 /// `<type>(<KEY>): <summary>`, the type being `fix` for a bug and `feat` otherwise.
 pub(crate) fn pr_title(heading: &TicketHeading) -> String {
     format!(
-        "{}({}){TITLE_SEPARATOR}{}",
+        "{}({}): {}",
         BranchKind::from(heading.issue_type).commit_type(),
         heading.key,
         heading.summary

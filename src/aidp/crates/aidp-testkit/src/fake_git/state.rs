@@ -5,8 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use aidp_core::models::constants::git::{HEAD_REF, LOCAL_REF_PREFIX, REVISION_PATH_SEPARATOR};
+use aidp_util::names::GIT_DIR;
+use aidp_util::paths::{to_forward_slashes, VERBATIM_PREFIX};
+
 use crate::models::constants::fake_git::*;
-use aidp_util::paths::to_forward_slashes;
 
 pub type Files = BTreeMap<String, Vec<u8>>;
 
@@ -59,7 +62,7 @@ pub fn key(path: &Path) -> PathBuf {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let text = resolved.to_string_lossy();
     PathBuf::from(to_forward_slashes(
-        text.strip_prefix(UNC_PREFIX).unwrap_or(&text),
+        text.strip_prefix(VERBATIM_PREFIX).unwrap_or(&text),
     ))
 }
 
@@ -75,7 +78,7 @@ fn scan_into(root: &Path, directory: &Path, files: &mut Files) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if entry.file_name() == GIT_MARKER {
+        if entry.file_name() == GIT_DIR {
             continue;
         }
         if path.is_dir() {
@@ -113,7 +116,7 @@ impl State {
         let tree = self
             .trees
             .iter()
-            .filter(|(path, _)| wanted.starts_with(path) && path.join(GIT_MARKER).exists())
+            .filter(|(path, _)| wanted.starts_with(path) && path.join(GIT_DIR).exists())
             .max_by_key(|(path, _)| path.as_os_str().len());
         if let Some((path, tree)) = tree {
             return Some(Context {
@@ -158,17 +161,17 @@ impl State {
                 .repos
                 .get(&tree.repo)?
                 .refs
-                .get(&format!("{HEADS_PREFIX}{name}"))
+                .get(&format!("{LOCAL_REF_PREFIX}{name}"))
                 .cloned(),
         }
     }
 
     pub fn resolve(&self, context: &Context, spec: &str) -> Option<String> {
-        if let Some(base) = spec.strip_suffix(PARENT_SUFFIX) {
+        if let Some(base) = spec.strip_suffix("^1") {
             let id = self.resolve(context, base)?;
             return self.commits.get(&id)?.parents.first().cloned();
         }
-        if spec == HEAD_NAME {
+        if spec == HEAD_REF {
             let tree = self.trees.get(context.tree.as_ref()?)?;
             return self.head_id(tree);
         }
@@ -178,7 +181,7 @@ impl State {
         let repo = self.repos.get(&context.repo)?;
         [
             spec.to_string(),
-            format!("{HEADS_PREFIX}{spec}"),
+            format!("{LOCAL_REF_PREFIX}{spec}"),
             format!("{REMOTES_PREFIX}{spec}"),
         ]
         .iter()
@@ -215,7 +218,7 @@ impl State {
     }
 
     pub fn range(&self, spec: &str, context: &Context, first_parent: bool) -> Option<Vec<String>> {
-        let (excluded, tip) = match spec.split_once(RANGE_SEPARATOR) {
+        let (excluded, tip) = match spec.split_once("..") {
             Some((base, tip)) => (self.ancestors(&self.resolve(context, base)?), tip),
             None => (HashSet::new(), spec),
         };
@@ -313,13 +316,13 @@ impl State {
 
 /// Whether the root `.gitignore` of `root` names `path`: exact names and `*suffix` patterns.
 pub fn ignored(root: &Path, path: &str) -> bool {
-    let rules = std::fs::read_to_string(root.join(IGNORE_FILE)).unwrap_or_default();
+    let rules = std::fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
     let name = path.rsplit('/').next().unwrap_or(path);
     rules
         .lines()
         .map(str::trim)
         .filter(|rule| !rule.is_empty())
-        .any(|rule| match rule.strip_prefix(IGNORE_WILDCARD) {
+        .any(|rule| match rule.strip_prefix('*') {
             Some(suffix) => name.ends_with(suffix),
             None => path == rule || name == rule,
         })

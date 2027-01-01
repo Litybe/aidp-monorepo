@@ -12,9 +12,6 @@ use crate::models::constants::session_resume::{
 use aidp_core::DomainError;
 use std::time::Instant;
 
-const SESSION_NOT_FOUND: &str = "session not found";
-const TOOL_CUT: &str = "Interrompu par la relance de la session.";
-
 /// Marks a session as being relaunched until dropped.
 struct RelaunchMark<'a> {
     relaunching: &'a Mutex<HashSet<String>>,
@@ -184,7 +181,7 @@ impl SessionManager {
             let result = json!({
                 "kind": SessionEventKind::ToolResult,
                 "toolUseId": tool,
-                "content": TOOL_CUT,
+                "content": "Interrompu par la relance de la session.",
                 "isError": true,
                 "ts": now_ms(),
             });

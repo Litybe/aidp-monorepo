@@ -12,9 +12,6 @@ use aidp_tickets::models::enums::BudgetRoute;
 use serde_json::{json, Value};
 use std::path::Path;
 
-const WHAT_TOKENS: &str = "tokens";
-const WHAT_GENERATIONS: &str = "générations Pixellab";
-
 struct TicketUse {
     route: Option<BudgetRoute>,
     tokens: u64,
@@ -48,13 +45,13 @@ pub fn exceeded(vault: &Path, key: &str, records: &[SessionRecord]) -> Option<Ce
     let used = usage_of(&RunCosts::open(vault), vault, key, records);
     let token_limit = ceilings.token_limit(&config.per_ticket, used.route, key);
     if check(used.tokens, token_limit).is_exceeded() {
-        return Some(hit(key, WHAT_TOKENS, used.tokens, token_limit));
+        return Some(hit(key, "tokens", used.tokens, token_limit));
     }
     let generation_limit = u64::from(ceilings.generation_limit(config.pixellab.per_ticket, key));
     let generations = u64::from(used.generations);
     check(generations, generation_limit)
         .is_exceeded()
-        .then(|| hit(key, WHAT_GENERATIONS, generations, generation_limit))
+        .then(|| hit(key, "générations Pixellab", generations, generation_limit))
 }
 
 fn hit(key: &str, what: &'static str, used: u64, limit: u64) -> CeilingHit {

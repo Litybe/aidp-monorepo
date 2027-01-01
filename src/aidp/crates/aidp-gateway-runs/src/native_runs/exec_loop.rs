@@ -10,6 +10,7 @@ use super::task_isolation::{self, IsolatedTask};
 use super::{
     NativeDeps, EVENT_RUN_ENDED, EVENT_RUN_STAGE_CHANGED, EVENT_RUN_STARTED, EVENT_RUN_WAITING_GATE,
 };
+use crate::models::constants::general_settings::DEFAULT_MAX_PARALLEL;
 use crate::models::constants::plan_task_prompt::SERIALIZED_HEADING;
 use crate::models::enums::apply_verdict::ApplyVerdict;
 use crate::models::enums::native_reason::NativeReason;
@@ -47,8 +48,6 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 
 const MAX_PARALLEL_SETTING: &str = "max_parallel";
-const DEFAULT_MAX_PARALLEL: usize = 3;
-const MERGE_OUT_REJECTED: &str = "merge output must stay inside the stage directory";
 const GATE_POLL: Duration = Duration::from_millis(500);
 const MAX_COMPILE_PASSES: usize = 64;
 const WILDCARD_GATE: &str = "*";
@@ -66,10 +65,7 @@ const MERGE_HEADING: &str = "\n\n## Merge\n\n";
 /// `needs_review` never stops it, on any stage: the stage did its work, its summary, assumptions and
 /// escalations stay in the reply and the signals, and the review that follows judges the gaps.
 pub fn pauses_run(status: EnvelopeStatus) -> bool {
-    !matches!(
-        status,
-        EnvelopeStatus::Completed | EnvelopeStatus::NeedsReview
-    )
+    !status.is_success()
 }
 
 /// The outcome a plan task or shard row already holds; `None` while it still has to run.
@@ -134,7 +130,7 @@ pub fn max_parallel(settings: &Settings) -> usize {
         .map_or_else(
             || {
                 crate::general_settings::max_parallel(&crate::general_settings::stored())
-                    .unwrap_or(DEFAULT_MAX_PARALLEL)
+                    .unwrap_or(DEFAULT_MAX_PARALLEL as usize)
             },
             |count| count as usize,
         )
@@ -1050,7 +1046,9 @@ impl RunExec {
                 )
             })
         {
-            return Ok(Some(format!("findings merge: {MERGE_OUT_REJECTED}")));
+            return Ok(Some(
+                "findings merge: merge output must stay inside the stage directory".to_string(),
+            ));
         }
         let out = self.dispatcher.stage_dir(&spec.name).join(&merge.out);
         std::fs::write(&out, serde_json::to_vec_pretty(&outcome.findings)?)?;

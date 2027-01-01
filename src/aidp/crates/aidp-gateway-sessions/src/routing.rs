@@ -9,12 +9,11 @@ use aidp_agents::routing::seconds_to_millis;
 use aidp_agents::{
     ProviderSignals, ProvidersConfig, RateWindowSignal, RouteRequest, RoutingDecision,
 };
+use aidp_tickets::budget::WindowKind;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::models::constants::routing::{
-    COOLDOWNS_FILE, DECISIONS_FILE, MAX_DECISIONS_BYTES, WINDOW_FIVE_HOUR, WINDOW_SEVEN_DAY,
-};
+use crate::models::constants::routing::{COOLDOWNS_FILE, DECISIONS_FILE, MAX_DECISIONS_BYTES};
 use crate::models::enums::routing_event::RoutingEvent;
 use crate::models::enums::session_status::SessionStatus;
 use crate::models::provider_cooldowns::ProviderCooldowns;
@@ -76,8 +75,8 @@ fn window_signal(name: &str, window: &RateLimitWindow) -> RateWindowSignal {
 
 fn window_signals(info: &RateLimitInfo) -> Vec<RateWindowSignal> {
     [
-        (WINDOW_FIVE_HOUR, &info.five_hour),
-        (WINDOW_SEVEN_DAY, &info.seven_day),
+        (WindowKind::FiveHour.wire_name(), &info.five_hour),
+        (WindowKind::SevenDay.wire_name(), &info.seven_day),
     ]
     .into_iter()
     .filter_map(|(name, window)| window.as_ref().map(|window| window_signal(name, window)))

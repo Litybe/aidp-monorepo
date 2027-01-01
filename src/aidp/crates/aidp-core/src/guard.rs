@@ -29,6 +29,7 @@
 //! trip this guard too — that is an accepted false positive (see the plan's
 //! C5 risk section), never a reason to suppress or truncate silently.
 
+use crate::models::constants::knowledge_labels::ROLE_SHIFT_LABEL;
 use once_cell::sync::Lazy;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -98,7 +99,7 @@ pub const PATTERNS: &[(&str, &str, Sev)] = &[
         Sev::Critical,
     ),
     (
-        "role-shift",
+        ROLE_SHIFT_LABEL,
         r"(?:^|\n|\\n)\s*(?:system|assistant|developer)\s*:\s*",
         Sev::High,
     ),
@@ -166,7 +167,7 @@ pub fn scan(text: &str) -> Vec<Finding> {
     COMPILED
         .iter()
         .filter(|p| {
-            if p.label == "role-shift" {
+            if p.label == ROLE_SHIFT_LABEL {
                 p.re.find_iter(text).any(|m| m.start() != 0)
             } else {
                 p.re.is_match(text)

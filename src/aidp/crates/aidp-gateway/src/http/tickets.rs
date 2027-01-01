@@ -1,8 +1,14 @@
 //! Tickets: listing, edition, manual start and transitions.
 
 use super::*;
+use crate::lenient_body::lenient_body;
+use crate::models::new_ticket_request::NewTicketRequest;
 use crate::models::ticket_flow_request::TicketFlowRequest;
 use crate::models::ticket_terminal_response::TicketTerminalResponse;
+use aidp_core::run::layout::INPUT_TRACK;
+use aidp_gateway_base::models::constants::http_api::QUERY_SERVICE;
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
+use aidp_tickets::models::constants::cli::DEFAULT_CANCEL_REASON;
 use aidp_tickets::models::constants::cli::DETAIL_PURGED_FIELD;
 use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
@@ -10,26 +16,11 @@ use aidp_tickets::models::local_ticket::LocalTicket;
 use aidp_tickets::transition::transition;
 use aidp_tickets::Track;
 
-pub(super) const NO_PROJECT_MESSAGE_PREFIX: &str = "no project for service ";
-pub(super) const QUERY_INCLUDE_DONE: &str = "include_done";
-pub(super) const QUERY_KEYS: &str = "keys";
-pub(super) const QUERY_SERVICE: &str = "service";
+const DEFAULT_TICKETS_LIMIT: usize = 200;
+
 pub(super) const QUERY_SOURCE: &str = "source";
-pub(super) const TICKET_COST_NOT_FOUND: &str = "no session or note for this ticket";
 pub(super) const SERVICE_REQUIRED_MESSAGE: &str = "service is required";
-pub(super) const SERVICE_FIELD: &str = "service";
-pub(super) const TEMPLATE_FIELD: &str = "template";
-pub(super) const TRACK_FIELD: &str = "track";
-pub(super) const FLOW_FIELD: &str = "flow";
-pub(super) const SUMMARY_REQUIRED_MESSAGE: &str = "summary is required";
-pub(super) const STATUS_REQUIRED_MESSAGE: &str = "status is required";
-pub(super) const DISPATCHER_PAUSED_MESSAGE: &str =
-    "dispatcher paused: the start is recorded and runs when the dispatcher resumes";
 pub(super) const MANUAL_START_REASON: &str = "manual-start";
-pub(super) const PR_REQUIRED_MESSAGE: &str = "pr (url or number) is required";
-pub(super) const CANCELLED_BY_USER: &str = "cancelled-by-user";
-/// Published on every manual transition, as the dispatcher does for its own.
-pub(super) const EVENT_TICKET_STATUS: &str = "ticket.status";
 pub(super) const REASON_SKIPPED: &str = "skipped";
 pub(super) const MODE_PAUSED: &str = "paused";
 
@@ -46,7 +37,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let qn = |key: &str, default: usize| number_param(q, key, default);
     Ok(match (method.clone(), segs) {
         (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => {
-            let keys: Option<Vec<String>> = qs(QUERY_KEYS).map(|raw| {
+            let keys: Option<Vec<String>> = qs("keys").map(|raw| {
                 aidp_util::text::comma_list(&raw)
                     .map(str::to_string)
                     .collect()
@@ -73,7 +64,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 rate_limit.as_ref(),
             ) {
                 Some(report) => Reply::Json(STATUS_OK, json!(report)),
-                None => err(STATUS_NOT_FOUND, TICKET_COST_NOT_FOUND),
+                None => err(STATUS_NOT_FOUND, "no session or note for this ticket"),
             }
         }
         (
@@ -114,14 +105,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 updated_since_ms: None,
             };
             let names_finished = filter.status.iter().any(|status| status.is_finished());
-            let include_done = flag_param(q, QUERY_INCLUDE_DONE, false);
+            let include_done = flag_param(q, "include_done", false);
             let mut tickets = if include_done || names_finished {
                 store.list(&filter)
             } else {
                 store.list_live(&filter)
             };
             order_to_test_lane(&mut tickets);
-            tickets.truncate(qn(QUERY_LIMIT, 200));
+            tickets.truncate(qn(QUERY_LIMIT, DEFAULT_TICKETS_LIMIT));
             let views: Vec<Value> = tickets
                 .iter()
                 .map(crate::ticket_sync::ticket_view)
@@ -166,7 +157,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let Some(project) = app.projects.get(&ticket.service) else {
                 return Ok(err(
                     STATUS_NOT_FOUND,
-                    format!("{NO_PROJECT_MESSAGE_PREFIX}{}", ticket.service),
+                    format!("no project for service {}", ticket.service),
                 ));
             };
             let project_dir = PathBuf::from(project.path);
@@ -288,7 +279,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .ok()
                 .and_then(|request| request.pr.gh_reference())
             else {
-                return Ok(err(STATUS_BAD_REQUEST, PR_REQUIRED_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, "pr (url or number) is required"));
             };
             match app.dispatcher.adopt_ticket(&store, key, &reference) {
                 Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(response)?),
@@ -300,7 +291,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let reason = body["reason"]
                 .as_str()
                 .map(str::to_string)
-                .unwrap_or_else(|| CANCELLED_BY_USER.to_string());
+                .unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
             match cancel_ticket_http(&store, &app.bus, app.flows.as_ref(), key, reason) {
                 Ok(v) => Reply::Json(STATUS_OK, v),
                 Err(e) => err(STATUS_CONFLICT, e),
@@ -338,7 +329,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Post, ["tickets", key, "status"]) => {
             let store = ticket_store_or_503!(app);
             let Some(status_str) = body["status"].as_str() else {
-                return Ok(err(STATUS_BAD_REQUEST, STATUS_REQUIRED_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, "status is required"));
             };
             let to = match status_str.parse::<Status>() {
                 Ok(s) => s,
@@ -480,43 +471,41 @@ pub(super) fn ticket_terminal(
 /// Creates a local ticket from a request body, over the public store and note API,
 /// as `aidp ticket new` does from its flags.
 pub(super) fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::Result<Value> {
-    let service = body["service"]
-        .as_str()
+    let asked: NewTicketRequest = lenient_body(body);
+    let service = asked
+        .service
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!(SERVICE_REQUIRED_MESSAGE))?;
-    let summary = body["summary"]
-        .as_str()
+    let summary = asked
+        .summary
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow!(SUMMARY_REQUIRED_MESSAGE))?;
-    let allow_unknown_service = body["allowUnknownService"].as_bool().unwrap_or(false);
-    TicketStore::check_service(store.vault_root(), service, allow_unknown_service)?;
+        .ok_or_else(|| anyhow!("summary is required"))?;
+    TicketStore::check_service(store.vault_root(), service, asked.allow_unknown_service)?;
 
-    let issue_type = match body["type"].as_str() {
+    let issue_type = match asked.issue_type.as_deref() {
         Some(s) => s.parse::<IssueType>()?,
         None => IssueType::Task,
     };
-    let priority = match body["priority"].as_str() {
+    let priority = match asked.priority.as_deref() {
         Some(s) => s.parse::<Priority>()?,
         None => Priority::Medium,
     };
 
-    let track = body[TRACK_FIELD]
-        .as_str()
+    let track = asked
+        .track
+        .as_deref()
         .map(str::parse::<Track>)
         .transpose()?;
 
-    let template = body["template"].as_str().map(str::to_string);
-    let epic = body["epic"].as_str().map(str::to_string);
-    let labels: Vec<String> = body["labels"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let labels: Vec<String> = asked
+        .labels
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
 
     let draft = LocalTicket {
         service: service.to_string(),
@@ -524,10 +513,10 @@ pub(super) fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::
         issue_type,
         priority,
         labels,
-        template,
+        template: asked.template,
         track,
-        epic,
-        body: body["body"].as_str().map(str::to_string),
+        epic: asked.epic,
+        body: asked.body,
     };
     let key = store.create_local(draft, Actor::Human)?;
 
@@ -669,12 +658,12 @@ impl StartOverrides {
                 .map(str::to_string)
         };
         Ok(Self {
-            service: field(SERVICE_FIELD),
-            template: field(TEMPLATE_FIELD),
-            track: field(TRACK_FIELD)
+            service: field("service"),
+            template: field("template"),
+            track: field(INPUT_TRACK)
                 .map(|value| value.parse::<Track>())
                 .transpose()?,
-            flow: field(FLOW_FIELD),
+            flow: field("flow"),
         })
     }
 
@@ -766,7 +755,9 @@ pub(super) fn manual_start_ticket(
     if !force && report["mode"] == json!(MODE_PAUSED) {
         return Ok(StartOutcome::Refused {
             status: STATUS_LOCKED,
-            message: DISPATCHER_PAUSED_MESSAGE.to_string(),
+            message:
+                "dispatcher paused: the start is recorded and runs when the dispatcher resumes"
+                    .to_string(),
         });
     }
 

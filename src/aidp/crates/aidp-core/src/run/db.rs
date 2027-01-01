@@ -22,9 +22,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-/// The input of a run that names its budget route.
-const ROUTE_INPUT: &str = "route";
-
 /// The database serving a run: the one bound to its vault, else to its workspace (a legacy
 /// `.aidp/pipelines` run), else the default state database of the process. Imports the run
 /// tree of the vault or workspace into it the first time.
@@ -307,7 +304,7 @@ fn write_split(
     });
     let route_input = state
         .inputs
-        .get(ROUTE_INPUT)
+        .get(crate::run::layout::INPUT_ROUTE)
         .and_then(|value| value.as_str())
         .map(str::to_string);
     transaction.execute(
@@ -838,7 +835,11 @@ pub fn run_dir_for_in(
 ) -> std::path::PathBuf {
     load_in(vault, workspace_root, run_id)
         .map(|state| state.run_dir)
-        .unwrap_or_else(|_| workspace_root.join(LEGACY_WORKSPACE_PIPELINES).join(run_id))
+        .unwrap_or_else(|_| {
+            workspace_root
+                .join(aidp_util::names::LEGACY_PIPELINES_DIR)
+                .join(run_id)
+        })
 }
 
 #[cfg(test)]

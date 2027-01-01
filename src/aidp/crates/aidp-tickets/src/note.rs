@@ -15,6 +15,7 @@
 //! acceptance criterion of this lot.
 
 use crate::model::Ticket;
+use crate::models::constants::github::NOTES_LOCALES_HEADING;
 use crate::safe_name;
 use aidp_util::text::split_frontmatter;
 use anyhow::Context;
@@ -280,13 +281,19 @@ pub fn normalise_body(input: &str) -> String {
 /// follows the vision document instead — it is the more recent decision, and
 /// it is the shape `discover_prompt` actually consumes in this repo.
 pub fn default_body(key: &str, summary: &str) -> String {
+    let title = title_line(key, summary);
     format!(
-        "# {key} - {summary}\n\n\
+        "{title}\n\n\
         ## 🎯 Objectif\n\n\
         ## 🔧 Impacts techniques\n\n\
         ## ✅ Critères d'acceptation\n\n\
-        ## Notes locales\n"
+        {NOTES_LOCALES_HEADING}\n"
     )
+}
+
+/// The H1 line that opens a ticket body.
+pub(crate) fn title_line(key: &str, summary: &str) -> String {
+    format!("# {key} - {summary}")
 }
 
 fn yaml_type_name(v: &serde_yaml::Value) -> &'static str {

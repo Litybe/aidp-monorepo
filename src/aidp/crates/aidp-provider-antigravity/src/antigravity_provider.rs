@@ -1,5 +1,6 @@
 //! Antigravity CLI provider: what the shared CLI provider does the Antigravity way.
 
+use aidp_provider_stdio::models::constants::child_process;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,19 +16,19 @@ use crate::antigravity_catalog::{antigravity_catalog, launch_slug, list_models};
 use crate::antigravity_program::antigravity_program;
 use crate::antigravity_turns::AntigravityDialect;
 use crate::models::antigravity_provider::AntigravityCli;
-use crate::models::constants::antigravity_catalog::LIST_MODELS_FAILED;
 use crate::models::constants::antigravity_launch::{
-    CONVERSATION_FLAG, DISPLAY_NAME, INACTIVITY_TIMEOUT, LAUNCH_POLICY, MODEL_FLAG,
-    RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
+    CONVERSATION_FLAG, DISPLAY_NAME, LAUNCH_POLICY, MODEL_FLAG, RESERVED_ENV_PREFIXES,
 };
-use crate::models::constants::antigravity_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
+use crate::models::constants::antigravity_messages::{
+    INVALID_SESSION_ID, LIST_MODELS_FAILED, UNENFORCED_LOG_MESSAGE,
+};
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
 pub use crate::models::AntigravityProvider;
 
 impl CliDescriptor for AntigravityCli {
     const DISPLAY_NAME: &'static str = DISPLAY_NAME;
-    const STARTUP_TIMEOUT: Duration = STARTUP_TIMEOUT;
-    const INACTIVITY_TIMEOUT: Duration = INACTIVITY_TIMEOUT;
+    const STARTUP_TIMEOUT: Duration = child_process::STARTUP_TIMEOUT;
+    const INACTIVITY_TIMEOUT: Duration = child_process::INACTIVITY_TIMEOUT;
     const RESERVED_ENV_PREFIXES: &'static [&'static str] = &RESERVED_ENV_PREFIXES;
     const QUOTA_MARKERS: &'static [&'static str] = QUOTA_MARKERS;
     const RESUME_FLAG: &'static str = CONVERSATION_FLAG;

@@ -14,11 +14,8 @@ use crate::models::{DoctorCandidate, DoctorFlowSnapshot};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::models::EffectId;
 use aidp_flows::{effect_id, FlowStatus, StepKind, StepReason, StepState, StepStatus};
-use aidp_util::time::millis_of;
+use aidp_util::time::{millis_of, MILLIS_PER_HOUR, MILLIS_PER_MINUTE};
 use std::collections::BTreeSet;
-
-const MILLIS_PER_MINUTE: i64 = 60_000;
-const MILLIS_PER_HOUR: i64 = 60 * MILLIS_PER_MINUTE;
 
 /// Escalation reasons a human or the product chose: not a pipeline failure.
 const HUMAN_OR_PRODUCT_REASONS: [StepReason; 5] = [

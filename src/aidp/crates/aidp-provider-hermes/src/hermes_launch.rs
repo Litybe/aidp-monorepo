@@ -1,14 +1,14 @@
 //! What a `hermes` launch is made of: argv, prompt and process description.
 
+use aidp_agents::models::constants::provider_config::{PROVIDER_FLAG, PROVIDER_FLAG_PREFIX};
 use aidp_agents::AgentSpec;
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 
 use crate::models::constants::hermes_acp::{CUSTOM_PROVIDER_PREFIX, PROVIDER_SEPARATOR};
 use crate::models::constants::hermes_launch::{
     CHAT_COMMAND, FORMAT_FLAG, MODEL_FLAG, ONESHOT_FLAG, QUERY_FILE_FLAG, REASONING_FLAG,
-    RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, SOURCE_TOOL, STDIN_FILE, STREAM_JSON,
-    YOLO_FLAG,
+    RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, STDIN_FILE, YOLO_FLAG,
 };
-use crate::models::constants::hermes_usage::{PROVIDER_FLAG, PROVIDER_FLAG_PREFIX};
 
 /// True for a Hermes session id safe on argv: `local-` and 64 hex digits is longer than the shared
 /// identifier limit, so only the length differs from `aidp_agents::identifier::is_safe_identifier`.
@@ -29,7 +29,7 @@ pub fn hermes_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>
         STREAM_JSON,
         YOLO_FLAG,
         SOURCE_FLAG,
-        SOURCE_TOOL,
+        "tool",
     ]
     .map(str::to_string)
     .to_vec();

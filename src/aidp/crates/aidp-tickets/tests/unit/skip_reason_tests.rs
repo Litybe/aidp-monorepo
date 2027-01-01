@@ -16,6 +16,8 @@ fn every_variant_serializes_to_its_stable_slug() {
         (SkipReason::StartFailed, "start-failed"),
         (SkipReason::QueueRace, "queue-race"),
         (SkipReason::WorkspaceBusy, "workspace-busy"),
+        (SkipReason::PrCheckFailed, "pr-check-failed"),
+        (SkipReason::NoSlot, "no-slot"),
     ];
     for (reason, expected) in cases {
         assert_eq!(reason.as_str(), expected);

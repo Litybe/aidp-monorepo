@@ -5,7 +5,16 @@ use std::path::Path;
 
 /// The byte order mark Windows PowerShell 5.1 puts before the text it writes.
 pub const BYTE_ORDER_MARK: char = '\u{feff}';
-const FRONTMATTER_FENCE: &str = "---";
+/// Line that opens and closes a Markdown frontmatter.
+pub const FRONTMATTER_FENCE: &str = "---";
+/// Fence of a Markdown code block.
+pub const CODE_FENCE: &str = "```";
+/// Fence of a code block that itself holds [`CODE_FENCE`].
+pub const LONG_CODE_FENCE: &str = "````";
+pub const THOUSAND: u64 = 1_000;
+pub const MILLION: u64 = 1_000_000;
+/// Turns a ratio into a percentage.
+pub const PERCENT: f64 = 100.0;
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 const UTF16_LE_BOM: [u8; 2] = [0xFF, 0xFE];
 const UTF16_BE_BOM: [u8; 2] = [0xFE, 0xFF];

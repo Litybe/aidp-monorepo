@@ -7,15 +7,17 @@ use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::constants::memory_hook::{
-    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR, ENV_DISTILLING,
-    ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START,
-    EVENT_SUBAGENT_START, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
-    NO_PROVIDER, TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
+    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR,
+    ENV_DISTILLING_VALUE, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START,
+    GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION, NO_PROVIDER,
+    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
 use crate::models::hook_reply::HookReply;
 use aidp_agents::CompletionRequest;
+#[cfg(windows)]
+use aidp_core::models::constants::process_tree::POWERSHELL_FLAGS;
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::Format;
@@ -30,6 +32,7 @@ use aidp_memory::models::transcript_cursor::TranscriptCursor;
 use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
 use aidp_memory::MemoryManager;
+use aidp_util::env::{MEMORY_DISTILLING_ENV, RUN_ENV};
 use aidp_util::fs::write_atomic;
 use anyhow::Context;
 use std::collections::BTreeMap;
@@ -44,7 +47,7 @@ pub(super) fn deadline_passed(elapsed: Duration, deadline: Duration) -> bool {
 
 /// Answers one hook event; silent on any failure and inside pipelines.
 pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
-    if [ENV_PIPELINE_RUN, ENV_DISTILLING]
+    if [RUN_ENV, MEMORY_DISTILLING_ENV]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
     {
@@ -213,8 +216,10 @@ fn launch_distill_if_due(
         trigger,
         || {
             let mut spec = detached_distill_spec(&journal.session_id, note, &payload.cwd)?;
-            spec.envs
-                .insert(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string());
+            spec.envs.insert(
+                MEMORY_DISTILLING_ENV.to_string(),
+                ENV_DISTILLING_VALUE.to_string(),
+            );
             spec.detached = true;
             spec.owned_process_group = cfg!(windows);
             runner.spawn(&spec).context("extraction not started")?;
@@ -320,12 +325,9 @@ fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Resul
         cwd,
     );
     Ok(
-        ProcessSpec::new(aidp_core::settings::current().programs.powershell()).args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ]),
+        ProcessSpec::new(aidp_core::settings::current().programs.powershell())
+            .args(POWERSHELL_FLAGS)
+            .args([&script]),
     )
 }
 
@@ -399,7 +401,10 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
         prompt: prompt.to_string(),
         model: settings.agents.distill_model().to_string(),
         work_dir: scratch.to_string_lossy().to_string(),
-        env: vec![(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string())],
+        env: vec![(
+            MEMORY_DISTILLING_ENV.to_string(),
+            ENV_DISTILLING_VALUE.to_string(),
+        )],
         timeout: settings.agents.distill_timeout(),
     };
     Ok(provider.complete(&request)?)

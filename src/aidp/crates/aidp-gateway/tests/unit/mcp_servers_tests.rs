@@ -35,7 +35,7 @@ fn a_streamable_http_entry_is_http_and_can_be_switched_back_on() {
     let declared = json!({"mcpServers": {NAME:
         {"type": "streamable-http", "serverUrl": URL, "enabled": false}}});
     std::fs::write(root.join(MCP_FILE), declared.to_string()).unwrap();
-    let listed = list_servers(root, SOURCE_PROJECT, &registry).unwrap();
+    let listed = list_servers(root, McpServerSource::Project, &registry).unwrap();
     assert_eq!(listed[0].transport, McpTransport::Http);
     assert_eq!(listed[0].url.as_deref(), Some(URL));
     assert!(!listed[0].enabled);
@@ -43,7 +43,7 @@ fn a_streamable_http_entry_is_http_and_can_be_switched_back_on() {
         enabled: Some(true),
         ..Default::default()
     };
-    let summary = upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    let summary = upsert_server(root, NAME, toggle, McpServerSource::Project).unwrap();
     assert!(summary.enabled);
     assert_eq!(summary.url.as_deref(), Some(URL));
     assert!(file_text(root).contains("streamable-http"));
@@ -57,7 +57,7 @@ fn an_unknown_type_with_a_command_stays_stdio_in_the_listing_registry_and_toggle
     let registry = McpConfigurationRegistry::default();
     let declared = json!({"mcpServers": {NAME: {"type": UNKNOWN_TYPE, "command": COMMAND}}});
     std::fs::write(root.join(MCP_FILE), declared.to_string()).unwrap();
-    let listed = list_servers(root, SOURCE_PROJECT, &registry).unwrap();
+    let listed = list_servers(root, McpServerSource::Project, &registry).unwrap();
     assert_eq!(listed[0].transport, McpTransport::Stdio);
     sync_registry(&registry, WORKSPACE_REGISTRY_KEY, root).unwrap();
     let id = format!("{REGISTRY_ID_PREFIX}{WORKSPACE_REGISTRY_KEY}");
@@ -69,7 +69,7 @@ fn an_unknown_type_with_a_command_stays_stdio_in_the_listing_registry_and_toggle
         enabled: Some(false),
         ..Default::default()
     };
-    let summary = upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    let summary = upsert_server(root, NAME, toggle, McpServerSource::Project).unwrap();
     assert_eq!(summary.transport, McpTransport::Stdio);
     assert!(!summary.enabled);
 }
@@ -85,9 +85,9 @@ fn an_unknown_type_switched_to_http_is_written_as_http() {
         url: Some(URL.to_string()),
         ..Default::default()
     };
-    upsert_server(root, NAME, switch, SOURCE_PROJECT).unwrap();
+    upsert_server(root, NAME, switch, McpServerSource::Project).unwrap();
     let document: Value = serde_json::from_str(&file_text(root)).unwrap();
-    assert_eq!(document[KEY_SERVERS][NAME][KEY_TYPE], TYPE_HTTP);
+    assert_eq!(document[SERVERS_KEY][NAME][TYPE_KEY], TYPE_HTTP);
 }
 
 #[test]
@@ -95,9 +95,9 @@ fn mcp_upsert_writes_the_file_and_the_listing_hides_secret_values() {
     let workspace = TempWorkspace::new("mcp_servers_list");
     let root = workspace.path();
     let registry = McpConfigurationRegistry::default();
-    upsert_server(root, NAME, stdio_request(SECRET), SOURCE_PROJECT).unwrap();
+    upsert_server(root, NAME, stdio_request(SECRET), McpServerSource::Project).unwrap();
     assert!(file_text(root).contains(SECRET));
-    let listing = list_servers(root, SOURCE_PROJECT, &registry).unwrap();
+    let listing = list_servers(root, McpServerSource::Project, &registry).unwrap();
     assert_eq!(listing.len(), 1);
     assert_eq!(listing[0].env_keys, vec![TOKEN_KEY.to_string()]);
     assert!(!serde_json::to_string(&listing).unwrap().contains(SECRET));
@@ -107,14 +107,14 @@ fn mcp_upsert_writes_the_file_and_the_listing_hides_secret_values() {
 fn mcp_update_keeps_a_secret_left_empty_and_the_toggle_keeps_everything() {
     let workspace = TempWorkspace::new("mcp_servers_keep");
     let root = workspace.path();
-    upsert_server(root, NAME, stdio_request(SECRET), SOURCE_PROJECT).unwrap();
-    upsert_server(root, NAME, stdio_request(""), SOURCE_PROJECT).unwrap();
+    upsert_server(root, NAME, stdio_request(SECRET), McpServerSource::Project).unwrap();
+    upsert_server(root, NAME, stdio_request(""), McpServerSource::Project).unwrap();
     assert!(file_text(root).contains(SECRET));
     let toggle = McpServerUpsertRequest {
         enabled: Some(false),
         ..Default::default()
     };
-    let disabled = upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    let disabled = upsert_server(root, NAME, toggle, McpServerSource::Project).unwrap();
     assert!(!disabled.enabled);
     assert!(file_text(root).contains(SECRET));
     let toggle = McpServerUpsertRequest {
@@ -122,7 +122,7 @@ fn mcp_update_keeps_a_secret_left_empty_and_the_toggle_keeps_everything() {
         ..Default::default()
     };
     assert!(
-        upsert_server(root, NAME, toggle, SOURCE_PROJECT)
+        upsert_server(root, NAME, toggle, McpServerSource::Project)
             .unwrap()
             .enabled
     );
@@ -133,7 +133,7 @@ fn mcp_validation_refuses_bad_names_and_incomplete_transports() {
     let workspace = TempWorkspace::new("mcp_servers_invalid");
     let root = workspace.path();
     let refused = |name: &str, request: McpServerUpsertRequest| {
-        upsert_server(root, name, request, SOURCE_PROJECT)
+        upsert_server(root, name, request, McpServerSource::Project)
             .unwrap_err()
             .downcast::<McpServerInvalid>()
             .unwrap()
@@ -172,7 +172,7 @@ fn mcp_delete_removes_the_server_and_the_registry_follows() {
         )])),
         ..Default::default()
     };
-    upsert_server(root, NAME, http, SOURCE_PROJECT).unwrap();
+    upsert_server(root, NAME, http, McpServerSource::Project).unwrap();
     sync_registry(&registry, WORKSPACE_REGISTRY_KEY, root).unwrap();
     let id = format!("{REGISTRY_ID_PREFIX}{WORKSPACE_REGISTRY_KEY}");
     assert_eq!(
@@ -243,9 +243,9 @@ fn mcp_update_of_an_sse_server_keeps_its_type() {
         enabled: Some(false),
         ..Default::default()
     };
-    upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    upsert_server(root, NAME, toggle, McpServerSource::Project).unwrap();
     let document: Value = serde_json::from_str(&file_text(root)).unwrap();
-    assert_eq!(document[KEY_SERVERS][NAME][KEY_TYPE], TYPE_SSE);
+    assert_eq!(document[SERVERS_KEY][NAME][TYPE_KEY], TYPE_SSE);
 }
 
 #[test]
@@ -256,9 +256,9 @@ fn mcp_servers_that_are_not_an_object_are_refused_and_left_on_disk() {
     std::fs::write(root.join(MCP_FILE), text).unwrap();
     let registry = McpConfigurationRegistry::default();
     for error in [
-        upsert_server(root, NAME, stdio_request(SECRET), SOURCE_PROJECT).unwrap_err(),
+        upsert_server(root, NAME, stdio_request(SECRET), McpServerSource::Project).unwrap_err(),
         delete_server(root, NAME).unwrap_err(),
-        list_servers(root, SOURCE_PROJECT, &registry).unwrap_err(),
+        list_servers(root, McpServerSource::Project, &registry).unwrap_err(),
         sync_registry(&registry, WORKSPACE_REGISTRY_KEY, root).unwrap_err(),
     ] {
         assert_eq!(
@@ -274,4 +274,17 @@ fn mcp_server_names_are_never_dot_entries() {
     assert!(!valid_name("."));
     assert!(!valid_name(".."));
     assert!(valid_name(".hidden-server_1"));
+}
+
+#[test]
+fn each_server_source_keeps_its_published_word() {
+    let sources = [
+        McpServerSource::Project,
+        McpServerSource::Workspace,
+        McpServerSource::Runtime,
+    ];
+    assert_eq!(
+        serde_json::to_string(&sources).unwrap(),
+        r#"["project","workspace","runtime"]"#
+    );
 }

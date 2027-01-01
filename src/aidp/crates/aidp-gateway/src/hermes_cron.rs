@@ -31,7 +31,7 @@ pub fn parse_jobs(raw: &str) -> Vec<HermesCronJob> {
     let Ok(root) = serde_json::from_str::<Value>(raw) else {
         return Vec::new();
     };
-    root.get(JOBS_KEY)
+    root.get("jobs")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -41,10 +41,7 @@ pub fn parse_jobs(raw: &str) -> Vec<HermesCronJob> {
                 name: text(job, NAME_KEY).unwrap_or_else(|| id.clone()),
                 id,
                 schedule: text(job, SCHEDULE_DISPLAY_KEY).unwrap_or_default(),
-                enabled: job
-                    .get(ENABLED_KEY)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true),
+                enabled: job.get("enabled").and_then(Value::as_bool).unwrap_or(true),
                 state: text(job, STATE_KEY).unwrap_or_default(),
                 next_run_at: text(job, NEXT_RUN_KEY),
                 last_run_at: text(job, LAST_RUN_KEY),

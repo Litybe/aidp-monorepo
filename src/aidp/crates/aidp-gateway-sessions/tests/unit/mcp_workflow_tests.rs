@@ -1,4 +1,5 @@
 use super::*;
+use aidp_agents::models::constants::mcp::RAG_SERVER_NAME;
 use aidp_testkit::TempWorkspace;
 
 const ART_FLOW: &str = "game-art-goal";
@@ -48,7 +49,7 @@ fn the_user_list_replaces_the_rules_and_the_declared_servers() {
 #[test]
 fn a_pipeline_declares_its_servers_and_the_ones_it_composes() {
     let workspace = TempWorkspace::new("mcp-workflow-compose");
-    let templates = workspace.path().join(PIPELINE_TEMPLATES_DIR);
+    let templates = workspace.path().join(TEMPLATES_DIR);
     std::fs::create_dir_all(&templates).expect("templates");
     std::fs::write(
         templates.join("child-goal.yaml"),
@@ -78,6 +79,6 @@ fn a_launch_adds_the_workflow_servers_to_the_defaults() {
 
     assert_eq!(
         store.session(SESSION).enabled,
-        Some(owned([SERVER_NAME, DEFAULT_ACTIVE_SERVER, DECLARED]))
+        Some(owned([SERVER_NAME, RAG_SERVER_NAME, DECLARED]))
     );
 }

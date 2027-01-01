@@ -34,7 +34,7 @@ use crate::models::constants::github::{
     ACCEPTANCE_CRITERION_PATTERN, BUG_LABEL, CLOSED_REASON, CLOSED_UNDONE_REASON, CLOSES_PREFIX,
     CLOSING_KEYWORD_PREFIX, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOTES_LOCALES_HEADING, NOT_READY_REASON,
-    PRIORITY_LABEL_PREFIX, SKIP_REASON, VALID_REGEX,
+    PRIORITY_LABEL_PREFIX, SKIP_REASON, SOURCE_GITHUB, VALID_REGEX,
 };
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
@@ -51,9 +51,6 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
-
-/// The source a sync report names.
-const SOURCE_GITHUB: &str = "github";
 
 /// Blocked reasons the sync owns: a mirror blocked for one of them is re-evaluated each sync.
 const GATE_REASONS: [&str; 4] = [
@@ -449,7 +446,7 @@ pub fn with_closing_line(body: &str, number: u64) -> String {
 fn build_body(key: &str, issue: &GithubIssue) -> String {
     let body = note::normalise_body(&issue.body);
     let body = body.trim();
-    let mut out = format!("# {key} - {}\n\n", issue.title.trim());
+    let mut out = format!("{}\n\n", note::title_line(key, issue.title.trim()));
     if !body.is_empty() {
         out.push_str(body);
         out.push_str("\n\n");

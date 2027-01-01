@@ -1,3 +1,4 @@
+use super::enums::HeartbeatState;
 use serde::Deserialize;
 
 /// The editor heartbeat file; every field may be absent.
@@ -5,6 +6,6 @@ use serde::Deserialize;
 #[serde(default, rename_all = "camelCase")]
 pub struct Heartbeat {
     pub at: Option<String>,
-    pub state: Option<String>,
+    pub state: Option<HeartbeatState>,
     pub stale_after_seconds: Option<i64>,
 }

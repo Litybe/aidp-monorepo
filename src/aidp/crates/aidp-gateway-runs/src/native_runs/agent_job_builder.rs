@@ -20,6 +20,7 @@ use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::permission_intent::PermissionIntent;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::session_job::SessionJob;
+use crate::native_runs::agent_verdict::FIRST_ATTEMPT;
 use aidp_core::models::enums::{AgentRole, ToolEnforcement};
 use aidp_core::pipeline::Pipeline;
 use aidp_core::run::RunState;
@@ -27,9 +28,6 @@ use aidp_core::skills;
 use aidp_util::hash::sha256_hex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// The first attempt of an agent job; the board numbers it and gives it an id.
-const FIRST_ATTEMPT: u32 = 1;
 
 /// The prompt block for `text`, with its fingerprint and length.
 pub fn prompt_of(text: &str) -> AgentJobPrompt {

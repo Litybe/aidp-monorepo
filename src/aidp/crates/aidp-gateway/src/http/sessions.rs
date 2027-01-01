@@ -1,28 +1,33 @@
 //! Sessions, their files, git and streams, the external sessions, the terminals and the queue.
 
 use super::*;
+use crate::lenient_body::lenient_body;
 use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
-use crate::models::constants::mcp_hub::{
-    INVALID_ENABLE, INVALID_LIST, SESSION_MCP_EVENT, SESSION_MCP_SEGMENT,
-};
+use crate::models::constants::mcp_hub::{INVALID_ENABLE, INVALID_LIST, SESSION_MCP_EVENT};
+use crate::models::constants::mcp_servers::MCP_SEGMENT;
+use crate::models::constants::provider_models::PROVIDER_NOT_FOUND;
+use crate::models::constants::routes::QUERY_PROJECT_ID;
+use crate::models::constants::routes::QUERY_TEXT;
 use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::mcp_hub_enable_input::McpHubEnableInput;
 use crate::models::mcp_hub_list_input::McpHubListInput;
+use crate::models::resume_request_body::ResumeBody;
+use crate::models::terminal_input_request::TerminalInputRequest;
+use crate::models::terminal_resize_request::TerminalResizeRequest;
+use crate::models::upload_request::UploadRequest;
 use aidp_util::paths::{path_key, path_under};
+
+const DEFAULT_HISTORY_LIMIT: usize = 200;
+const TERMINAL_NOT_FOUND: &str = "terminal not found";
+const DEFAULT_TERMINAL_COLS: u16 = 100;
+const DEFAULT_TERMINAL_ROWS: u16 = 30;
+const DEFAULT_RESUME_PROMPT: &str = "Continue the pipeline from where it stopped.";
 
 pub(super) const CONTENT_TYPE_MARKDOWN: &str = "text/markdown; charset=utf-8";
 pub(super) const CONTENT_TYPE_TEXT: &str = "text/plain; charset=utf-8";
-pub(super) const QUERY_PROJECT_ID: &str = "projectId";
-pub(super) const QUERY_TEXT: &str = "q";
-pub(super) const QUERY_FILE: &str = "file";
-pub(super) const QUERY_PR: &str = "pr";
 pub(super) const QUEUE_ENTRY_NOT_FOUND: &str = "queue entry not found";
-pub(super) const NO_DIFF_MESSAGE: &str = "no diff for that file";
-pub(super) const NO_RUN_LINKED_MESSAGE: &str = "no vault run linked to this session";
-/// `stream` value of an overflow event raised by a session stream.
-pub(super) const SSE_STREAM_SESSION: &str = "session";
 
 /// The slash commands a session in `cwd` offers, with the servers of MCP configuration `config_id`.
 fn slash_command_reply(
@@ -147,12 +152,12 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let projects = app.projects.list();
             let providers_list = app.sessions.providers();
             let params = crate::session_search::SearchParams {
-                query: qs(ss::QUERY_TEXT).unwrap_or_default(),
-                providers: qs(ss::QUERY_PROVIDER).into_iter().collect(),
-                projects: qs(ss::QUERY_PROJECT).into_iter().collect(),
+                query: qs(QUERY_TEXT).unwrap_or_default(),
+                providers: qs(QUERY_PROVIDER).into_iter().collect(),
+                projects: qs(QUERY_PROJECT).into_iter().collect(),
                 days: qs(ss::QUERY_DAYS).and_then(|v| v.parse::<u32>().ok()),
                 roles: crate::session_search::parse_roles(qs(ss::QUERY_ROLE).as_deref()),
-                limit: qn(ss::QUERY_LIMIT, ss::DEFAULT_LIMIT),
+                limit: qn(QUERY_LIMIT, ss::DEFAULT_LIMIT),
                 offset: qn(ss::QUERY_OFFSET, 0),
             };
             let response = crate::session_search::execute_search(
@@ -216,7 +221,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(STATUS_OK, body)
         }
         (Method::Get, ["sessions"]) => {
-            let want = Some(qn(QUERY_LIMIT, 200)).filter(|n| *n > 0).unwrap_or(200);
+            let want = Some(qn(QUERY_LIMIT, DEFAULT_HISTORY_LIMIT))
+                .filter(|n| *n > 0)
+                .unwrap_or(DEFAULT_HISTORY_LIMIT);
             let status = qs(QUERY_STATUS)
                 .map(|text| {
                     SessionStatus::from_label(&text)
@@ -247,7 +254,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Err(error) => return Ok(api_err(invalid_body(error))),
             };
             if r.origin.is_none() {
-                r.origin = Some(Origin::new(ORIGIN_API));
+                r.origin = Some(Origin::new(OriginKind::Api.as_str()));
             }
             r.auto_approve_gates = sanitize_auto_approve_gates(r.auto_approve_gates);
             match app.launcher.launch(r, false) {
@@ -266,7 +273,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Some(s) => Reply::Json(STATUS_OK, json!(s)),
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
-        (method, ["sessions", id, SESSION_MCP_SEGMENT])
+        (method, ["sessions", id, MCP_SEGMENT])
             if matches!(method, Method::Get | Method::Put | Method::Post) =>
         {
             match app.sessions.get(id) {
@@ -418,8 +425,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         },
         (Method::Post, ["sessions", id, "files"]) => {
-            let name = body["filename"].as_str().unwrap_or_default();
-            let data = body["dataBase64"].as_str().unwrap_or_default();
+            let upload: UploadRequest = lenient_body(&body);
+            let (name, data) = (upload.filename.as_str(), upload.data_base64.as_str());
             if name.trim().is_empty() || data.is_empty() {
                 return Ok(err(STATUS_BAD_REQUEST, "filename and dataBase64 required"));
             }
@@ -498,7 +505,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         name: None,
                         path: Some(rec.cwd.clone()),
                     }),
-                    origin: Some(Origin::new(ORIGIN_UI)),
+                    origin: Some(Origin::new(OriginKind::Ui.as_str())),
                     auto_close: Some(false),
                     title: Some(format!("{base_title} {}", ckpt::FORK_TITLE_SUFFIX)),
                     provider: rec.provider.clone(),
@@ -639,14 +646,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
-                if let Some(f) = qs(QUERY_FILE) {
+                if let Some(f) = qs("file") {
                     let base = rec.start_sha.as_deref().unwrap_or("");
                     match crate::changes::file_diff(cwd, base, &f) {
                         Some(diff) => Reply::Text(STATUS_OK, diff, CONTENT_TYPE_TEXT),
-                        None => err(STATUS_NOT_FOUND, NO_DIFF_MESSAGE),
+                        None => err(STATUS_NOT_FOUND, "no diff for that file"),
                     }
                 } else {
-                    let want_pr = flag_param(q, QUERY_PR, true);
+                    let want_pr = flag_param(q, "pr", true);
                     let body = crate::changes::build_response(
                         cwd,
                         &rec.id,
@@ -820,7 +827,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 rec.workflow_run_id.as_deref(),
             ) {
                 Some(payload) => Reply::Json(STATUS_OK, payload),
-                None => err(STATUS_NOT_FOUND, NO_RUN_LINKED_MESSAGE),
+                None => err(STATUS_NOT_FOUND, "no vault run linked to this session"),
             },
         },
 
@@ -886,16 +893,17 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Get, ["terminals", id, "stream"]) => {
             if app.terminals.get(id).is_none() {
-                err(STATUS_NOT_FOUND, "terminal not found")
+                err(STATUS_NOT_FOUND, TERMINAL_NOT_FOUND)
             } else {
                 Reply::Stream(Box::new(terminal_stream(app, id)))
             }
         }
         (Method::Post, ["terminals", id, "input"]) => {
-            let bytes = if let Some(b64) = body["b64"].as_str() {
-                crate::terminals::decode_b64(b64).map_err(|_| anyhow!("invalid base64"))?
-            } else if let Some(text) = body["text"].as_str() {
-                text.as_bytes().to_vec()
+            let input: TerminalInputRequest = lenient_body(&body);
+            let bytes = if let Some(b64) = input.b64 {
+                crate::terminals::decode_b64(&b64).map_err(|_| anyhow!("invalid base64"))?
+            } else if let Some(text) = input.text {
+                text.into_bytes()
             } else {
                 return Err(anyhow!("b64 or text is required"));
             };
@@ -905,8 +913,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Post, ["terminals", id, "resize"]) => {
-            let cols = body["cols"].as_u64().unwrap_or(100) as u16;
-            let rows = body["rows"].as_u64().unwrap_or(30) as u16;
+            let size: TerminalResizeRequest = lenient_body(&body);
+            let cols = size.cols.unwrap_or(DEFAULT_TERMINAL_COLS);
+            let rows = size.rows.unwrap_or(DEFAULT_TERMINAL_ROWS);
             match app.terminals.resize(id, cols, rows) {
                 Ok(()) => ok(),
                 Err(msg) => err(STATUS_NOT_FOUND, msg),
@@ -916,7 +925,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if app.terminals.close(id) {
                 ok()
             } else {
-                err(STATUS_NOT_FOUND, "terminal not found")
+                err(STATUS_NOT_FOUND, TERMINAL_NOT_FOUND)
             }
         }
         (
@@ -936,7 +945,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .into_iter()
                 .find(|candidate| candidate.id() == *provider);
             match found.map(|found| found.session_history(&cwd, id)) {
-                None => err(STATUS_NOT_FOUND, "provider not found"),
+                None => err(STATUS_NOT_FOUND, PROVIDER_NOT_FOUND),
                 Some(Ok(events)) => Reply::Json(STATUS_OK, json!({ "events": events })),
                 Some(Err(aidp_agents::AgentError::NotFound(message))) => {
                     err(STATUS_NOT_FOUND, message)
@@ -1013,20 +1022,24 @@ fn cli_archives(app: &App, records: &[SessionRecord]) -> HashMap<String, bool> {
     archived
 }
 
+/// The statuses of a session with a process, as `SessionStatus` defines them.
+pub(super) fn live_statuses() -> impl Iterator<Item = SessionStatus> {
+    SessionStatus::ALL
+        .into_iter()
+        .filter(|status| status.is_live())
+}
+
 /// The daemon rows of the merged list: the `want` last active chats, as many workflow sessions whose
 /// ticket is not merged yet (see `open_ticket_since`), plus every live session of the asked origins.
 pub(super) fn unified_records(app: &App, origin: Option<&str>, want: usize) -> Vec<SessionRecord> {
     let origins = crate::unified_sessions::daemon_origins(origin);
-    let live = [
-        SessionStatus::Running,
-        SessionStatus::WaitingUser,
-        SessionStatus::Idle,
-    ]
-    .map(|status| crate::models::SessionQuery {
-        status: Some(status),
-        origins: Some(origins.clone()),
-        ..Default::default()
-    });
+    let live: Vec<_> = live_statuses()
+        .map(|status| crate::models::SessionQuery {
+            status: Some(status),
+            origins: Some(origins.clone()),
+            ..Default::default()
+        })
+        .collect();
     let (workflows, chats) = crate::unified_sessions::split_workflows(origins);
     let since = crate::unified_sessions::idle_limit(chrono::Utc::now());
     let recent = [(chats, None), (workflows, Some(since))]
@@ -1208,7 +1221,7 @@ pub(super) fn terminal_stream(app: &Arc<App>, id: &str) -> ChanReader {
 pub(super) fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
     let owner = app.clone();
     let id = id.to_string();
-    sse_reader(app, SSE_STREAM_SESSION, Some(id.clone()), move |sink| {
+    sse_reader(app, "session", Some(id.clone()), move |sink| {
         if !sink.connected() {
             return;
         }
@@ -1259,4 +1272,78 @@ pub(super) fn shares_cwd(records: &[SessionRecord], id: &str, cwd: &str) -> bool
     records
         .iter()
         .any(|other| other.id != id && aidp_util::paths::same_path(&other.cwd, cwd))
+}
+
+/// Continues a conversation under its own id; a pipeline or workflow session continues in a new chat.
+fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
+    let Some(parent) = app.sessions.get(id) else {
+        return err(STATUS_NOT_FOUND, SESSION_NOT_FOUND);
+    };
+    if parent.engine == ENGINE_PROMPT && !parent.is_automatic() {
+        if !parent.status.is_final() {
+            let reason = crate::models::constants::session_resume::RELAUNCH_NOT_ENDED;
+            return err(STATUS_CONFLICT, reason);
+        }
+        let asked: ResumeBody = lenient_body(body);
+        let change = StartRequest {
+            follow_up: asked.prompt.filter(|prompt| !prompt.trim().is_empty()),
+            permission_mode: asked.permission_mode,
+            max_budget_usd: asked.max_budget_usd,
+            auto_close: asked.auto_close,
+            ..Default::default()
+        };
+        return match app.sessions.relaunch(id, change) {
+            Ok(record) => Reply::Json(STATUS_OK, json!(record)),
+            Err(e) => api_err(e),
+        };
+    }
+    match app.sessions.start(resume_request(parent, body)) {
+        Ok(l) => Reply::Json(STATUS_OK, l.to_json()),
+        Err(e) => api_err(e),
+    }
+}
+
+/// The launch that resumes `parent` in the folder it worked in, for the same ticket.
+pub(super) fn resume_request(parent: SessionRecord, body: &Value) -> StartRequest {
+    let asked: ResumeBody = lenient_body(body);
+    let prompt = asked
+        .prompt
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_RESUME_PROMPT.to_string());
+    let mut origin = asked
+        .origin
+        .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
+    origin.r#ref = Some(parent.id.clone());
+    origin.label = Some(
+        format!("resume {}", parent.template_id.clone().unwrap_or_default())
+            .trim()
+            .to_string(),
+    );
+    let auto_close = asked
+        .auto_close
+        .unwrap_or(origin.kind != OriginKind::Ui.as_str());
+    StartRequest {
+        project_id: parent.project_id.clone(),
+        engine: Some(ENGINE_PROMPT.to_string()),
+        prompt: Some(prompt),
+        permission_mode: Some(
+            asked
+                .permission_mode
+                .unwrap_or(parent.permission_mode.clone()),
+        ),
+        model: parent.model.clone(),
+        max_budget_usd: asked.max_budget_usd.or(parent.max_budget_usd),
+        target: parent.target,
+        title: asked.title,
+        workspace: Some(crate::models::WorkspaceRequest {
+            kind: crate::models::enums::WorkspaceKind::Path,
+            ticket: None,
+            name: None,
+            path: Some(parent.cwd),
+        }),
+        resume_from: Some(parent.id),
+        origin: Some(origin),
+        auto_close: Some(auto_close),
+        ..Default::default()
+    }
 }

@@ -46,7 +46,7 @@ pub const EVAL_DIR: &str = "_eval";
 pub const CSHARP_EXT: &str = "cs";
 /// Extension of Markdown files.
 pub const MARKDOWN_EXT: &str = "md";
-/// Path separator stored in the index.
+/// Separator of the folders of an index path or a vault path.
 pub const SEPARATOR: char = '/';
 /// File holding the model service settings, under the memory folder.
 pub const MODEL_SETTINGS_FILE: &str = "model.json";

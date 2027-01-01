@@ -132,7 +132,6 @@ pub const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 /// Size of each backward read performed by [`read_jsonl_bounded`].
 const CHUNK_SIZE: u64 = 64 * 1024;
 
-const NEWLINE: u8 = b'\n';
 const CARRIAGE_RETURN: &[u8] = b"\r";
 
 /// Records read from a JSONL log, oldest first; `truncated` is true when
@@ -235,7 +234,7 @@ pub fn read_jsonl_bounded<T: DeserializeOwned>(file: &Path) -> JsonlRead<T> {
         position = start;
         chunk.extend_from_slice(&carry);
         let complete_region = if start > 0 {
-            let Some(first_newline) = chunk.iter().position(|&byte| byte == NEWLINE) else {
+            let Some(first_newline) = chunk.iter().position(|&byte| byte == b'\n') else {
                 carry = chunk;
                 continue;
             };
@@ -264,7 +263,7 @@ fn read_chunk(handle: &mut fs::File, start: u64, len: u64) -> Option<Vec<u8>> {
 
 /// Parses the complete lines of `region` from last to first into `sink`.
 fn collect_lines_newest_first<T: DeserializeOwned>(region: &[u8], sink: &mut Vec<T>) {
-    for line in region.split(|&byte| byte == NEWLINE).rev() {
+    for line in region.split(|&byte| byte == b'\n').rev() {
         let line = line.strip_suffix(CARRIAGE_RETURN).unwrap_or(line);
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;

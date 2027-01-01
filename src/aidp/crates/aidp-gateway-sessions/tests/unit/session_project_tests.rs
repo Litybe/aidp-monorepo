@@ -37,7 +37,10 @@ fn unknown_project_id_stays_not_found() {
     let workspace = TempWorkspace::new("session_project_unknown");
     let projects = Projects::load(&workspace.child("state"));
     let error = launch_project(&projects, &request(UNKNOWN_ID, None)).unwrap_err();
-    assert_eq!(error.to_string(), project_const::PROJECT_NOT_FOUND);
+    assert_eq!(
+        error.to_string(),
+        crate::models::constants::http_api::PROJECT_NOT_FOUND
+    );
 }
 
 #[test]

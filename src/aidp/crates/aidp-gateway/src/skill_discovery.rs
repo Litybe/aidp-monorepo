@@ -1,9 +1,10 @@
 //! The skills on disk: one folder per `SKILL.md`, named by its frontmatter or else by the folder.
 
 use crate::models::constants::slash_commands::{
-    FRONTMATTER_DESCRIPTION, FRONTMATTER_NAME, MAX_ENTRIES, SKILL_MANIFEST,
+    FRONTMATTER_DESCRIPTION, FRONTMATTER_NAME, MAX_ENTRIES,
 };
 use crate::slash_commands::{frontmatter, read_bounded};
+use aidp_util::names::SKILL_MANIFEST;
 use std::path::{Path, PathBuf};
 
 /// The `SKILL.md` files under `root`, in folders up to `max_depth` below it.

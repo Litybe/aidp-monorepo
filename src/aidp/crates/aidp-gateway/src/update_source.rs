@@ -3,6 +3,10 @@
 use crate::models::constants::update::*;
 use aidp_api_types::models::constants::update_package::MANIFEST_FILE;
 use aidp_core::bounded_process::run_bounded;
+use aidp_integrations::models::constants::gh_args::JQ_FLAG;
+use aidp_integrations::models::constants::gh_args::JSON_FLAG;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
+use aidp_integrations::models::constants::gh_args::VIEW_COMMAND;
 use anyhow::{anyhow, ensure, Context};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,7 +37,7 @@ fn run(command: &mut Command, limit: Duration) -> anyhow::Result<String> {
 fn tar_program() -> PathBuf {
     match std::env::var_os(SYSTEM_ROOT_ENV) {
         Some(root) if cfg!(windows) => PathBuf::from(root).join(TAR_WINDOWS_RELATIVE),
-        _ => PathBuf::from(TAR_PROGRAM),
+        _ => PathBuf::from("tar"),
     }
 }
 
@@ -48,7 +52,7 @@ pub fn ensure_safe_entries(listing: &str) -> anyhow::Result<()> {
             || entry
                 .split(['/', '\\'])
                 .any(|part| part == ".." || part.contains(':'));
-        ensure!(!escapes, "{UNSAFE_ENTRY_MESSAGE}: {entry}");
+        ensure!(!escapes, "archive entry escapes the package: {entry}");
     }
     Ok(())
 }
@@ -58,13 +62,13 @@ impl ReleaseSource for GhReleaseSource {
         let tag = run(
             Command::new(crate::models::constants::process::GH_PROGRAM).args([
                 GH_RELEASE,
-                GH_VIEW,
-                GH_REPO_FLAG,
+                VIEW_COMMAND,
+                REPO_FLAG,
                 RELEASE_REPO,
-                GH_JSON_FLAG,
-                GH_TAG_FIELD,
-                GH_JQ_FLAG,
-                GH_TAG_JQ,
+                JSON_FLAG,
+                "tagName",
+                JQ_FLAG,
+                ".tagName",
             ]),
             Duration::from_secs(CHECK_TIMEOUT_SECS),
         )?;
@@ -76,9 +80,9 @@ impl ReleaseSource for GhReleaseSource {
         std::fs::create_dir_all(dest)?;
         run(
             Command::new(crate::models::constants::process::GH_PROGRAM)
-                .args([GH_RELEASE, GH_DOWNLOAD, tag, GH_REPO_FLAG, RELEASE_REPO])
+                .args([GH_RELEASE, "download", tag, REPO_FLAG, RELEASE_REPO])
                 .args([GH_PATTERN_FLAG, MANIFEST_FILE, GH_PATTERN_FLAG, ZIP_PATTERN])
-                .arg(GH_DIR_FLAG)
+                .arg("-D")
                 .arg(dest),
             Duration::from_secs(DOWNLOAD_TIMEOUT_SECS),
         )?;
@@ -86,18 +90,15 @@ impl ReleaseSource for GhReleaseSource {
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .find(|path| path.extension().is_some_and(|ext| ext == "zip"))
-            .ok_or_else(|| anyhow!(NO_ZIP_MESSAGE))?;
+            .ok_or_else(|| anyhow!("the release carries no package zip"))?;
         let tar_limit = Duration::from_secs(TAR_TIMEOUT_SECS);
-        let listing = run(
-            Command::new(tar_program()).arg(TAR_LIST_FLAG).arg(&zip),
-            tar_limit,
-        )?;
+        let listing = run(Command::new(tar_program()).arg("-tf").arg(&zip), tar_limit)?;
         ensure_safe_entries(&listing)?;
         run(
             Command::new(tar_program())
-                .arg(TAR_EXTRACT_FLAG)
+                .arg("-xf")
                 .arg(&zip)
-                .arg(TAR_DIR_FLAG)
+                .arg("-C")
                 .arg(dest),
             tar_limit,
         )?;

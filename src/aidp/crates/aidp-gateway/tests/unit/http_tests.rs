@@ -1,7 +1,8 @@
-use super::sessions::sanitize_auto_approve_gates;
+use super::sessions::{live_statuses, resume_request, sanitize_auto_approve_gates};
 use super::tickets::*;
 use super::*;
 use aidp_core::DomainError;
+use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use aidp_integrations::IntegrationError;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::model::Autopilot;
@@ -1505,4 +1506,12 @@ fn a_checkout_is_shared_whatever_the_spelling_of_its_path() {
         "self",
         r"D:\Work\Repo2"
     ));
+}
+
+#[test]
+fn the_merged_list_asks_for_every_live_status() {
+    let asked: Vec<SessionStatus> = live_statuses().collect();
+    assert!(asked.contains(&SessionStatus::Starting));
+    assert!(asked.contains(&SessionStatus::Cancelling));
+    assert!(asked.iter().all(|status| status.is_live()));
 }

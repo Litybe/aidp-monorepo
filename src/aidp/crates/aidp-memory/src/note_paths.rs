@@ -3,15 +3,14 @@
 use crate::error::{MemoryError, Result};
 use crate::models::constants::knowledge::KNOWLEDGE_DIR;
 use crate::models::constants::knowledge_proposals::{
-    FOLDER_SEPARATOR, NAME_COLLISION_SEPARATOR, NOTES_SUBDIR, NOTE_EXTENSION, WIKILINK_CLOSE,
-    WIKILINK_OPEN,
+    NAME_COLLISION_SEPARATOR, NOTES_SUBDIR, WIKILINK_CLOSE, WIKILINK_OPEN,
 };
+use crate::models::constants::paths::{MARKDOWN_EXT, SEPARATOR};
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::{Domain, ProposalScope};
 use aidp_util::first_free::first_free;
 use std::path::{Component, Path, PathBuf};
 
-const PARENT_SEGMENT: &str = "..";
 const ALTERNATE_SEPARATOR: char = '\\';
 const INTERNAL_PREFIX: char = '_';
 
@@ -19,17 +18,17 @@ const INTERNAL_PREFIX: char = '_';
 pub fn note_rel_path(scope: ProposalScope, repo: &str, domain: Domain, slug: &str) -> String {
     let owner = match scope {
         ProposalScope::Global => GLOBAL_PROJECT.to_string(),
-        ProposalScope::Project => format!("{repo}{FOLDER_SEPARATOR}{NOTES_SUBDIR}"),
+        ProposalScope::Project => format!("{repo}{SEPARATOR}{NOTES_SUBDIR}"),
     };
-    format!("{KNOWLEDGE_DIR}{FOLDER_SEPARATOR}{owner}{FOLDER_SEPARATOR}{domain}{FOLDER_SEPARATOR}{slug}.{NOTE_EXTENSION}")
+    format!("{KNOWLEDGE_DIR}{SEPARATOR}{owner}{SEPARATOR}{domain}{SEPARATOR}{slug}.{MARKDOWN_EXT}")
 }
 
 /// A vault-relative path under `Knowledge/`; `..`, absolute paths and other folders are refused.
 pub fn knowledge_rel_path(raw: &str) -> Result<String> {
     let unified = raw
         .trim()
-        .replace(ALTERNATE_SEPARATOR, &FOLDER_SEPARATOR.to_string());
-    let prefix = format!("{KNOWLEDGE_DIR}{FOLDER_SEPARATOR}");
+        .replace(ALTERNATE_SEPARATOR, &SEPARATOR.to_string());
+    let prefix = format!("{KNOWLEDGE_DIR}{SEPARATOR}");
     let relative = unified.strip_prefix(&prefix).unwrap_or(&unified);
     let path = Path::new(relative);
     let escapes = path.is_absolute()
@@ -38,9 +37,7 @@ pub fn knowledge_rel_path(raw: &str) -> Result<String> {
         || path
             .components()
             .any(|part| !matches!(part, Component::Normal(_)))
-        || relative
-            .split(FOLDER_SEPARATOR)
-            .any(|part| part == PARENT_SEGMENT);
+        || relative.split(SEPARATOR).any(|part| part == "..");
     if escapes {
         return Err(MemoryError::Invalid(format!(
             "`{raw}` is not a path under {KNOWLEDGE_DIR}/"
@@ -53,9 +50,9 @@ pub fn knowledge_rel_path(raw: &str) -> Result<String> {
 pub fn ensure_note_target(rel: &str, repo: &str) -> Result<()> {
     let rel = knowledge_rel_path(rel)?;
     let below = rel
-        .strip_prefix(&format!("{KNOWLEDGE_DIR}{FOLDER_SEPARATOR}"))
+        .strip_prefix(&format!("{KNOWLEDGE_DIR}{SEPARATOR}"))
         .unwrap_or(&rel);
-    let segments: Vec<&str> = below.split(FOLDER_SEPARATOR).collect();
+    let segments: Vec<&str> = below.split(SEPARATOR).collect();
     let owned = match segments.as_slice() {
         [owner, rest @ ..] if *owner == GLOBAL_PROJECT => !rest.is_empty(),
         [owner, subdir, rest @ ..] if *owner == repo && *subdir == NOTES_SUBDIR => !rest.is_empty(),
@@ -65,7 +62,7 @@ pub fn ensure_note_target(rel: &str, repo: &str) -> Result<()> {
         .iter()
         .skip(1)
         .any(|segment| segment.starts_with(INTERNAL_PREFIX));
-    let markdown = below.ends_with(&format!(".{NOTE_EXTENSION}"));
+    let markdown = below.ends_with(&format!(".{MARKDOWN_EXT}"));
     if !owned || internal || !markdown {
         return Err(MemoryError::Invalid(format!(
             "`{rel}` is not a note this repo may change"
@@ -76,24 +73,22 @@ pub fn ensure_note_target(rel: &str, repo: &str) -> Result<()> {
 
 /// The absolute path of a vault-relative path.
 pub fn absolute(vault_root: &Path, rel: &str) -> PathBuf {
-    rel.split(FOLDER_SEPARATOR)
+    rel.split(SEPARATOR)
         .fold(vault_root.to_path_buf(), |path, part| path.join(part))
 }
 
 /// `[[Knowledge/.../slug]]` for a vault-relative note path, quoted for a YAML value.
 pub fn wikilink(rel: &str) -> String {
-    let stem = rel
-        .strip_suffix(&format!(".{NOTE_EXTENSION}"))
-        .unwrap_or(rel);
+    let stem = rel.strip_suffix(&format!(".{MARKDOWN_EXT}")).unwrap_or(rel);
     format!("\"{WIKILINK_OPEN}{stem}{WIKILINK_CLOSE}\"")
 }
 
 /// `<dir>/<stem>.md`, or `<stem>-2.md`, `<stem>-3.md`... when the name is taken.
 pub fn free_path(dir: &Path, stem: &str) -> PathBuf {
     first_free(|counter| match counter {
-        1 => dir.join(format!("{stem}.{NOTE_EXTENSION}")),
+        1 => dir.join(format!("{stem}.{MARKDOWN_EXT}")),
         _ => dir.join(format!(
-            "{stem}{NAME_COLLISION_SEPARATOR}{counter}.{NOTE_EXTENSION}"
+            "{stem}{NAME_COLLISION_SEPARATOR}{counter}.{MARKDOWN_EXT}"
         )),
     })
 }
@@ -105,7 +100,7 @@ pub fn vault_relative(vault_root: &Path, path: &Path) -> String {
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_string())
         .collect::<Vec<_>>()
-        .join(&FOLDER_SEPARATOR.to_string())
+        .join(&SEPARATOR.to_string())
 }
 
 #[cfg(test)]

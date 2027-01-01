@@ -2,13 +2,15 @@
 
 use crate::models::constants::agent_tools::{KEY_ENABLED, KEY_SERVER_URL};
 use crate::models::constants::mcp_hub::STDIO_TYPE;
-use crate::models::constants::mcp_servers::{KEY_DISABLED, KEY_TYPE, KEY_URL};
+use crate::models::constants::mcp_servers::KEY_DISABLED;
+use aidp_agents::models::constants::mcp::TYPE_KEY;
+use aidp_agents::models::constants::mcp::URL_KEY;
 use aidp_agents::McpTransport;
 use serde_json::Value;
 
 /// The `url` of the entry, else its `serverUrl`.
 pub(crate) fn url(entry: &Value) -> Option<&Value> {
-    [KEY_URL, KEY_SERVER_URL]
+    [URL_KEY, KEY_SERVER_URL]
         .into_iter()
         .filter_map(|key| entry.get(key))
         .find(|value| value.is_string())
@@ -16,7 +18,7 @@ pub(crate) fn url(entry: &Value) -> Option<&Value> {
 
 /// Any `type` but `stdio` is HTTP; without a `type`, an entry with a URL is.
 pub(crate) fn transport(entry: &Value) -> McpTransport {
-    let http = match entry.get(KEY_TYPE).and_then(Value::as_str) {
+    let http = match entry.get(TYPE_KEY).and_then(Value::as_str) {
         Some(kind) => kind != STDIO_TYPE,
         None => url(entry).is_some(),
     };

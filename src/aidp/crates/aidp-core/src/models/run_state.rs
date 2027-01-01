@@ -33,6 +33,16 @@ aidp_util::string_enum! {
     }
 }
 
+impl StageStatus {
+    /// Whether the stage will not run again in this run.
+    pub const fn is_terminal(self) -> bool {
+        match self {
+            Self::Success | Self::Cancel | Self::Skipped => true,
+            Self::Pending | Self::InProgress => false,
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for StageStatus {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;

@@ -192,6 +192,17 @@ fn a_result_without_errors_is_ok() {
     assert!(text.get("reason").is_none());
 }
 
+#[test]
+fn a_field_of_another_type_counts_as_absent() {
+    let report = from_result(
+        "refresh-2".to_string(),
+        &json!({ "ok": "yes", "errors": [{ "line": "x" }], "warnings": -1, "durationMs": "1" }),
+    );
+    assert!(!report.ok);
+    assert_eq!(report.errors, [json!({ "line": "x" })]);
+    assert_eq!((report.warnings, report.duration_ms), (0, 0));
+}
+
 fn dir_of(workspace: &Path, parts: &[&str; 3]) -> PathBuf {
     parts
         .iter()

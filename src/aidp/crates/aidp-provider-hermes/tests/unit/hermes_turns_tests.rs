@@ -11,10 +11,11 @@ use aidp_agents::{
     PermissionMode, ProviderEntry,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::hermes_provider::HermesProvider;
-use crate::models::constants::hermes_acp::{TRANSPORT_ENV, TRANSPORT_STREAM_JSON};
+use crate::models::constants::hermes_acp::TRANSPORT_ENV;
 use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
 
 const SUCCESS: &str = include_str!("../fixtures/hermes/success.jsonl");
@@ -200,7 +201,7 @@ fn session_timed(
     std::fs::write(&binary, "").unwrap();
     let guard = EnvGuard::with(&[
         (HERMES_BIN_ENV, Some(binary.to_str().unwrap())),
-        (TRANSPORT_ENV, Some(TRANSPORT_STREAM_JSON)),
+        (TRANSPORT_ENV, Some(STREAM_JSON)),
     ]);
     let runner = Arc::new(runner);
     let mut provider = HermesProvider::new(runner.clone(), "hermes", "hermes", entry);

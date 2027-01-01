@@ -11,6 +11,8 @@ use crate::models::prune_report::PruneReport;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
 use aidp_state::migrations::run_migrations;
+use aidp_state::models::constants::pragmas::WAL_CHECKPOINT_TRUNCATE;
+use aidp_state::models::constants::schema::PRAGMA_USER_VERSION;
 use aidp_state::wal::enable_wal;
 use aidp_util::sync::{lock, try_lock};
 use rusqlite::{params, Connection, OpenFlags, Transaction};
@@ -18,11 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
 /// Merges the FTS segments, dropping the tombstones the deletions left (most of the index after a prune).
 const OPTIMIZE_CHUNKS_FTS: &str = "INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')";
-const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 const READER_UNAVAILABLE: &str = "the shared read connection vanished";
 
 /// Path of the database under a gateway state directory.
@@ -84,7 +84,7 @@ impl MemoryStore {
     pub fn schema_version(&self) -> Result<usize> {
         Ok(self
             .lock()
-            .pragma_query_value(None, USER_VERSION, |row| row.get(0))?)
+            .pragma_query_value(None, PRAGMA_USER_VERSION, |row| row.get(0))?)
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {

@@ -3,12 +3,12 @@
 //! launcher applies it.
 
 use crate::models::constants::update::*;
-use crate::models::update_apply_request::UpdateApplyRequest;
-use crate::models::update_last_error::UpdateLastError;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
 use crate::update_source::ReleaseSource;
 use aidp_api_types::models::constants::update_package::*;
+use aidp_api_types::models::update_apply_request::UpdateApplyRequest;
+use aidp_api_types::models::update_last_error::UpdateLastError;
 use aidp_api_types::models::update_manifest::UpdateManifest;
 use aidp_api_types::update_package::{parse_manifest, verify_files};
 use aidp_api_types::{UpdateApplyFile, UpdateState, UpdateStatus, UpdateWhen};
@@ -200,7 +200,10 @@ impl Updater {
         let built = (|| {
             self.source.fetch(tag, &temp)?;
             let manifest = verify_package(&temp)?;
-            anyhow::ensure!(manifest.version == version, VERSION_MISMATCH_MESSAGE);
+            anyhow::ensure!(
+                manifest.version == version,
+                "manifest version differs from the release"
+            );
             ensure_only_listed(&temp, &manifest)?;
             std::fs::rename(&temp, &target)?;
             Ok(())
@@ -268,7 +271,7 @@ impl Updater {
         let (version, dir) = self
             .ready_package()
             .filter(|(version, _)| is_newer(version, &self.current))
-            .ok_or_else(|| anyhow::anyhow!(NO_PACKAGE_MESSAGE))?;
+            .ok_or_else(|| anyhow::anyhow!("no verified update package is downloaded"))?;
         let file = UpdateApplyFile {
             version,
             dir: dir.display().to_string(),
@@ -296,7 +299,7 @@ pub fn handle(
     let status = |code: u16| (code, json!(app.updater.status(idle())));
     match (method, segments.as_slice()) {
         (Method::Get, [SEGMENT_UPDATE]) => Some(status(STATUS_OK)),
-        (Method::Post, [SEGMENT_UPDATE, action @ (SEGMENT_DOWNLOAD | SEGMENT_APPLY)]) => {
+        (Method::Post, [SEGMENT_UPDATE, action @ (SEGMENT_DOWNLOAD | "apply")]) => {
             if !crate::http::shutdown_peer_allowed(peer) {
                 return Some(ApiError::refused(STATUS_FORBIDDEN, NOT_LOOPBACK_MESSAGE));
             }
@@ -305,7 +308,10 @@ pub fn handle(
                 return Some(status(STATUS_ACCEPTED));
             }
             let Ok(request) = serde_json::from_value::<UpdateApplyRequest>(body.clone()) else {
-                return Some(ApiError::refused(STATUS_BAD_REQUEST, BAD_BODY_MESSAGE));
+                return Some(ApiError::refused(
+                    STATUS_BAD_REQUEST,
+                    "body must be {\"when\": \"idle\" | \"now\"}",
+                ));
             };
             Some(match app.updater.request_apply(request.when) {
                 Ok(()) => status(STATUS_OK),

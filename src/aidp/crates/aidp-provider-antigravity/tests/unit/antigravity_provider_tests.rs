@@ -1,3 +1,4 @@
+use aidp_util::env::ANTIGRAVITY_BIN_ENV;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -9,7 +10,6 @@ use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use super::AntigravityProvider;
-use crate::models::constants::antigravity_launch::ANTIGRAVITY_BIN_ENV;
 
 const PROVIDER_ID: &str = "antigravity";
 const SOURCE_KEY: &str = "ANTIGRAVITY_TEST_SOURCE";

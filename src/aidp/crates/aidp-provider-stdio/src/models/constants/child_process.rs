@@ -18,11 +18,11 @@ pub const INTERRUPTED_RESULT: &str = "[interrupted by user]";
 pub const LIST_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a message waits for the process of an already reported turn to exit.
 pub const FOLLOW_UP_WAIT: Duration = Duration::from_secs(2);
-/// Subtype of a failed turn.
-pub const ERROR_SUBTYPE: &str = "error";
-/// Subtype of a turn that succeeded.
-pub const SUCCESS_SUBTYPE: &str = "success";
-/// Subtype of a turn the user interrupted.
-pub const INTERRUPTED_SUBTYPE: &str = "interrupted";
 /// Between a message and its detail.
 pub const MESSAGE_SEPARATOR: &str = ": ";
+/// Output and input format of the CLIs that stream one JSON event per line.
+pub const STREAM_JSON: &str = "stream-json";
+/// How long a process may print nothing at startup.
+pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long a started process of a one-shot CLI may stay silent before its turn is failed.
+pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);

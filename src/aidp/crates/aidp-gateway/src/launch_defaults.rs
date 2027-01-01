@@ -5,11 +5,22 @@ use crate::models::constants::launch_defaults::*;
 use crate::models::provider_settings_view::ProviderSettingsView;
 use crate::models::provider_view::ProviderView;
 use aidp_agents::config::CLAUDE_PROVIDER;
-use aidp_agents::ProviderRunner;
+use aidp_agents::{PermissionMode, ProviderRunner};
 use aidp_api_types::{LaunchDefaults, ModelChoice};
 
-fn strings(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
+/// The spelling a front offers and sends back: the old names, except `bypass`.
+const fn offered_spelling(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Bypass => mode.as_wire_str(),
+        _ => mode.legacy_wire_str(),
+    }
+}
+
+fn spellings(modes: &[PermissionMode]) -> Vec<String> {
+    modes
+        .iter()
+        .map(|mode| offered_spelling(*mode).to_string())
+        .collect()
 }
 
 fn first_effort(choice: &ModelChoice) -> Option<String> {
@@ -22,15 +33,16 @@ fn first_effort(choice: &ModelChoice) -> Option<String> {
 
 fn capabilities(runner: Option<ProviderRunner>) -> (Vec<String>, Option<&'static str>) {
     match runner {
-        Some(ProviderRunner::Antigravity) => (strings(&AUTONOMOUS_MODES), Some(NOTE_ANTIGRAVITY)),
-        Some(ProviderRunner::Hermes) => (strings(&AUTONOMOUS_MODES), Some(NOTE_HERMES)),
-        Some(ProviderRunner::Gemini) => (strings(&GEMINI_MODES), Some(NOTE_GEMINI)),
-        _ => (strings(&ALL_MODES), None),
+        Some(ProviderRunner::Antigravity) => (spellings(&AUTONOMOUS_MODES), Some(NOTE_ANTIGRAVITY)),
+        Some(ProviderRunner::Hermes) => (spellings(&AUTONOMOUS_MODES), Some(NOTE_HERMES)),
+        Some(ProviderRunner::Gemini) => (spellings(&GEMINI_MODES), Some(NOTE_GEMINI)),
+        Some(ProviderRunner::Claude) | None => (spellings(&ALL_MODES), None),
     }
 }
 
 pub fn supports_plan(runner: Option<ProviderRunner>) -> bool {
-    capabilities(runner).0.iter().any(|mode| mode == MODE_PLAN)
+    let plan = offered_spelling(PermissionMode::Plan);
+    capabilities(runner).0.iter().any(|mode| mode == plan)
 }
 
 /// The provider a launch targets: `requested` when it is installed and pickable, else the configured default.
@@ -53,16 +65,12 @@ pub fn resolve(
     configured_mode: &str,
 ) -> LaunchDefaults {
     let (all, note) = capabilities(provider.and_then(|p| p.runner));
-    let manual: Vec<String> = all
-        .iter()
-        .filter(|mode| *mode != MODE_BYPASS)
-        .cloned()
-        .collect();
+    let bypass = offered_spelling(PermissionMode::Bypass);
+    let manual: Vec<String> = all.iter().filter(|mode| *mode != bypass).cloned().collect();
     let offered = if manual.is_empty() { all } else { manual };
-    let wanted = if configured_mode == MODE_BYPASS_CONFIGURED {
-        MODE_BYPASS
-    } else {
-        configured_mode
+    let wanted = match PermissionMode::parse(configured_mode) {
+        Some(mode) => offered_spelling(mode),
+        None => configured_mode,
     };
     let permission_mode = if offered.iter().any(|mode| mode == wanted) {
         wanted.to_string()
@@ -70,7 +78,7 @@ pub fn resolve(
         offered
             .first()
             .cloned()
-            .unwrap_or_else(|| MODE_DEFAULT.to_string())
+            .unwrap_or_else(|| offered_spelling(PermissionMode::Default).to_string())
     };
     let own: Vec<&String> = provider
         .map(|p| p.models.keys().collect())

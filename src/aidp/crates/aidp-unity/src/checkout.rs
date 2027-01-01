@@ -5,6 +5,7 @@ use crate::git::{git, git_succeeds};
 use crate::models::constants::ready::*;
 use crate::models::constants::sync::*;
 use crate::models::enums::CheckoutRule;
+use aidp_core::models::constants::git::{CHECKOUT, LOCAL_REF_PREFIX, QUIET_FLAG, TRACK_FLAG};
 use aidp_core::process_runner::ProcessRunner;
 use std::path::Path;
 
@@ -35,18 +36,18 @@ pub fn checkout_branch(
     let remote = format!("{GIT_REMOTE_PREFIX}{branch}");
     match rule {
         CheckoutRule::Ready => {
-            let local = format!("{GIT_LOCAL_REF_PREFIX}{branch}");
-            let verify = [GIT_VERIFY[0], GIT_VERIFY[1], GIT_QUIET, &local];
+            let local = format!("{LOCAL_REF_PREFIX}{branch}");
+            let verify = [GIT_VERIFY[0], GIT_VERIFY[1], QUIET_FLAG, &local];
             if git_succeeds(runner, project, &verify) {
-                git(runner, project, &[GIT_CHECKOUT, branch])?;
+                git(runner, project, &[CHECKOUT, branch])?;
             } else {
-                let create = [GIT_CHECKOUT, GIT_CHECKOUT_NEW, branch, GIT_TRACK, &remote];
+                let create = [CHECKOUT, GIT_CHECKOUT_NEW, branch, TRACK_FLAG, &remote];
                 git(runner, project, &create)?;
             }
         }
         CheckoutRule::Sync => {
-            if !git_succeeds(runner, project, &[GIT_CHECKOUT, branch]) {
-                let reset = [GIT_CHECKOUT, GIT_CHECKOUT_FORCE_NEW, branch, &remote];
+            if !git_succeeds(runner, project, &[CHECKOUT, branch]) {
+                let reset = [CHECKOUT, GIT_CHECKOUT_FORCE_NEW, branch, &remote];
                 git(runner, project, &reset)?;
             }
         }

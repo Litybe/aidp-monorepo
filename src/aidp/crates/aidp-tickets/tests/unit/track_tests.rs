@@ -42,3 +42,8 @@ fn serde_spelling_is_lowercase() {
         assert_eq!(serde_yaml::from_str::<Track>(wire).unwrap(), track);
     }
 }
+
+#[test]
+fn the_error_names_every_track() {
+    assert_eq!(EXPECTED, Track::LABELS.join("/"));
+}

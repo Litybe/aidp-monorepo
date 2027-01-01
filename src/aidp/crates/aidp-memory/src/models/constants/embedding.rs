@@ -19,9 +19,5 @@ pub const VECTOR_CANDIDATE_FACTOR: usize = 5;
 pub const BYTES_PER_COMPONENT: usize = 4;
 /// Vector similarity below which a chunk is not a candidate.
 pub const MIN_COSINE: f64 = 0.05;
-/// Via value of a hit found by vectors only.
-pub const VIA_VECTOR: &str = "vector";
-/// Via value of a hit found by both BM25 and vectors.
-pub const VIA_HYBRID: &str = "hybrid";
 /// Rows between two prunes of the running top list of a vector scan, as a multiple of the limit.
 pub const SCAN_PRUNE_FACTOR: usize = 2;

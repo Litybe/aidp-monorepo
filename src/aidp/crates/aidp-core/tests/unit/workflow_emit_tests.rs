@@ -3212,3 +3212,13 @@ fn graphify_skill_is_kept_with_a_knowledge_graph() {
     assert!(js.contains(GRAPHIFY_OPTION_ENTRY), "{js}");
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn the_plan_contract_example_is_a_valid_plan() {
+    let (_ws, st) = init_run_in_workspace("plan-example", PLANNED, serde_json::json!({}));
+    let pipe: Pipeline = serde_yaml::from_str(PLANNED).unwrap();
+    let contracts = plan_contracts(&st, &pipe).unwrap();
+    let after_fence = contracts["plan"].split("```json").nth(1).unwrap();
+    let example = after_fence.split("```").next().unwrap();
+    crate::plan::parse(example).unwrap();
+}

@@ -396,6 +396,25 @@ fn cleanup_body_carries_purged_sessions_and_the_worktree_sweep() {
     assert_eq!(body["worktrees"]["failed"][0]["attempts"], 3);
 }
 
+#[test]
+fn the_login_and_cleanup_reports_keep_their_wire_text() {
+    let login = serde_json::to_value(crate::models::login_report::LoginReport {
+        checked_at: "2026-01-01T00:00:00Z".to_string(),
+        detail: None,
+        source: "probe",
+        state: "ok",
+    })
+    .unwrap();
+    assert_eq!(
+        login.to_string(),
+        r#"{"checkedAt":"2026-01-01T00:00:00Z","detail":null,"source":"probe","state":"ok"}"#
+    );
+    assert_eq!(
+        cleanup_json(&["s-1".to_string()], &WorktreeSweepReport::default()).to_string(),
+        r#"{"count":1,"ok":true,"purged":["s-1"],"worktrees":{"failed":[],"removed":[]}}"#
+    );
+}
+
 struct RecordingProbeRunner {
     calls: std::sync::Mutex<Vec<Vec<String>>>,
 }

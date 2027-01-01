@@ -3,6 +3,10 @@
 use crate::gh::{derive_review_thread, THREADS_QUERY};
 use crate::graphql_args::GraphqlArgs;
 use crate::models::comment_point::CommentPoint;
+use crate::models::constants::gh_args::{API_COMMAND, HEADER_FLAG};
+use crate::models::constants::review_post::{
+    DIFF_ADDED, DIFF_NO_NEWLINE, DIFF_REMOVED, FIRST_PAGE,
+};
 use crate::models::enums::comment_kind::CommentKind;
 use crate::models::global_comment::GlobalComment;
 use crate::models::pr_commit::PrCommit;
@@ -43,17 +47,11 @@ query($owner:String!,$name:String!,$number:Int!,$cursor:String){
   }
 }"#;
 
-const GH_API: &str = "api";
-const HEADER_FLAG: &str = "-H";
 const DIFF_ACCEPT: &str = "Accept: application/vnd.github.v3.diff";
 const DIFF_HEADER_PREFIX: &str = "diff --git ";
-const ADDED: char = '+';
-const REMOVED: char = '-';
-const NO_NEWLINE_MARKER: char = '\\';
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
 const MAX_COMMENT_PAGES: usize = 50;
 const MAX_FILES_PER_PAGE: u32 = 100;
-const FIRST_PAGE: u32 = 1;
 const BAD_SLUG: &str = "repository slug (expected owner/name)";
 const NO_PR: &str = "pull request";
 const FILE_NOT_IN_DIFF: &str = "file in the pull request diff";
@@ -405,7 +403,7 @@ pub fn pr_files(
     let page = page.max(FIRST_PAGE);
     let per_page = per_page.clamp(FIRST_PAGE, MAX_FILES_PER_PAGE);
     let path = format!("repos/{repo}/pulls/{number}/files?per_page={per_page}&page={page}");
-    let body = run_gh(runner, vec![GH_API.to_string(), path])?;
+    let body = run_gh(runner, vec![API_COMMAND.to_string(), path])?;
     parse_files_page(&body, page, per_page)
 }
 
@@ -436,7 +434,7 @@ pub fn pr_file_diff(
     path: &str,
 ) -> Result<String, IntegrationError> {
     let args = vec![
-        GH_API.to_string(),
+        API_COMMAND.to_string(),
         HEADER_FLAG.to_string(),
         DIFF_ACCEPT.to_string(),
         format!("repos/{repo}/pulls/{number}"),
@@ -467,19 +465,19 @@ fn side_lines_per_hunk(patch: &str, side: DiffSide) -> Vec<Vec<u64>> {
             continue;
         };
         match line.chars().next() {
-            Some(ADDED) => {
+            Some(DIFF_ADDED) => {
                 if side == DiffSide::Right {
                     current.push(right);
                 }
                 right += 1;
             }
-            Some(REMOVED) => {
+            Some(DIFF_REMOVED) => {
                 if side == DiffSide::Left {
                     current.push(left);
                 }
                 left += 1;
             }
-            Some(NO_NEWLINE_MARKER) => {}
+            Some(DIFF_NO_NEWLINE) => {}
             _ => {
                 current.push(if side == DiffSide::Left { left } else { right });
                 left += 1;

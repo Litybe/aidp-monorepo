@@ -1,5 +1,6 @@
 //! Pipeline YAML loader, schema validation, topo-sort.
 
+use crate::run::layout::{INPUT_JIRA_KEY, INPUT_JIRA_KEYS, INPUT_TARGET};
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use once_cell::sync::Lazy;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,9 +13,6 @@ use crate::models::enums::AgentRole;
 const STAGE_TYPE_LOOP: &str = "loop";
 const STAGE_TYPE_PIPELINE: &str = "pipeline";
 const OUTPUT_NAME_KEY: &str = "name";
-const INPUT_JIRA_KEYS: &str = "jira_keys";
-const INPUT_JIRA_KEY: &str = "jira_key";
-const INPUT_TARGET: &str = "target";
 const RESEARCH_NAME_MARKERS: &[&str] = &["discover", "study", "explore", "research"];
 
 pub use crate::models::pipeline::{
@@ -290,7 +288,7 @@ pub fn discovery_roots(workspace_root: &Path, pipeline_path: &Path) -> Vec<PathB
     if let Some(root) = crate::skills::skill_root() {
         roots.push(root.join("templates"));
     }
-    roots.push(workspace_root.join(".aidp/pipeline/flow"));
+    roots.push(workspace_root.join(aidp_util::names::PROJECT_FLOW_DIR));
     roots
 }
 

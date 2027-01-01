@@ -1,10 +1,9 @@
 use std::sync::{Arc, Mutex};
 
+use aidp_agents::config::FAKE_PROVIDER;
 use aidp_agents::AgentSpec;
 
 use crate::models::fake_script::FakeScript;
-
-const PROVIDER_ID: &str = "fake";
 
 /// Scripted agent provider that runs no LLM and records launched specs.
 pub struct FakeProvider {
@@ -19,7 +18,7 @@ impl FakeProvider {
     /// Builds a provider that plays `script` on every start.
     pub fn new(script: FakeScript) -> Self {
         Self {
-            id: PROVIDER_ID.to_string(),
+            id: FAKE_PROVIDER.to_string(),
             script,
             launched: Arc::new(Mutex::new(Vec::new())),
             messages: Arc::new(Mutex::new(Vec::new())),

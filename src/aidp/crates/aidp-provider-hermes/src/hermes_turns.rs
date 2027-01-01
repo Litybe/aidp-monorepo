@@ -5,26 +5,14 @@ use aidp_provider_stdio::launch::{prompt, with_denied_mcp_note};
 use aidp_provider_stdio::{SessionMessages, StdioDialect};
 
 use crate::hermes_launch::{hermes_args, is_hermes_session_id};
-use crate::models::constants::hermes_messages::{
-    IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, NO_SESSION_MESSAGE, PROMPT_WRITE_LOG_MESSAGE,
-    SESSION_ID_DROPPED_LOG, STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
-};
+use crate::models::constants::hermes_messages::SESSION_MESSAGES;
 use crate::models::HermesTranslator;
 
 pub(crate) struct HermesDialect;
 
 impl StdioDialect for HermesDialect {
     type Translator = HermesTranslator;
-    const MESSAGES: SessionMessages = SessionMessages {
-        images_unsupported: IMAGES_UNSUPPORTED_MESSAGE,
-        inactivity: INACTIVITY_MESSAGE,
-        no_session: NO_SESSION_MESSAGE,
-        prompt_write_log: PROMPT_WRITE_LOG_MESSAGE,
-        session_id_dropped: SESSION_ID_DROPPED_LOG,
-        startup_silence: STARTUP_SILENCE_MESSAGE,
-        stderr_log: STDERR_LOG_MESSAGE,
-        turn_running: TURN_RUNNING_MESSAGE,
-    };
+    const MESSAGES: SessionMessages = SESSION_MESSAGES;
 
     fn args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>) -> Vec<String> {
         hermes_args(spec, fixed_args, resume)

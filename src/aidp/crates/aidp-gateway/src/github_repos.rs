@@ -6,10 +6,9 @@ use crate::models::constants::remote_sessions::{
 };
 use crate::models::github_repo::GithubRepo;
 use crate::projects::Project;
+use aidp_gateway_base::models::constants::general_settings::KEY_CLONE_ROOT;
 use aidp_util::repo_slug::RepoSlug;
 use std::path::{Path, PathBuf};
-
-const CLONE_ROOT_KEY: &str = "clone_root";
 
 /// What `POST /api/projects/clone` has to do for a destination.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,7 +28,7 @@ pub fn validate_repo(repo: &str) -> Result<&str, &'static str> {
 /// The roots to clone into: the `clone_root` of the user config when set, else `fallback`.
 pub fn clone_roots(config: &serde_json::Value, fallback: Vec<PathBuf>) -> Vec<PathBuf> {
     match config
-        .get(CLONE_ROOT_KEY)
+        .get(KEY_CLONE_ROOT)
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|root| !root.is_empty())

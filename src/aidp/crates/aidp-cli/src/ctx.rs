@@ -7,13 +7,11 @@ use aidp_core::vault::Vault;
 use aidp_core::Format;
 pub use aidp_util::env::SKILL_ROOT_ENV;
 pub use aidp_util::names::TEMPLATES_DIR;
+use aidp_util::names::{PROJECT_FLOW_DIR, SKILL_MANIFEST};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 const DEV_TEMPLATE_RELATIVE: &str = "templates/dev.yaml";
-/// Directory of the JSON schemas under the skill root.
-const PROJECT_FLOW_DIR: &str = ".aidp/pipeline/flow";
-const SKILL_MANIFEST: &str = "SKILL.md";
 const SKILL_ROOT_ANCESTOR_DEPTHS: std::ops::Range<usize> = 2..7;
 
 /// The flags declared once on the top-level command, valid before or after any verb.

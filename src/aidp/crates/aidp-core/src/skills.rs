@@ -2,17 +2,18 @@
 
 use crate::models::constants::skills::{
     CLAUDE_DIRECTORY, GRAPHIFY_CONTEXT_SKILL, INSTALLED_SKILL_DIRECTORY_PREFIX,
-    INSTALLED_SKILL_GENERATIONS, SKILLS_DIRECTORY, SKILL_DROPPED_WARNING_PREFIX,
-    SKILL_DROPPED_WARNING_SEPARATOR, SKILL_DROPPED_WARNING_STAGE_TEXT, SKILL_ROOT_ENV,
+    INSTALLED_SKILL_GENERATIONS, SKILL_DROPPED_WARNING_PREFIX, SKILL_DROPPED_WARNING_SEPARATOR,
+    SKILL_DROPPED_WARNING_STAGE_TEXT, SKILL_ROOT_ENV,
 };
 use crate::models::skill_entry::SkillEntry;
 use crate::pipeline::{Pipeline, Stage};
+use aidp_util::names::{SKILLS_DIR, SKILL_MANIFEST};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub fn resolve(name: &str, search_paths: &[&Path]) -> Option<PathBuf> {
     for root in search_paths {
-        let candidate = root.join(name).join("SKILL.md");
+        let candidate = root.join(name).join(SKILL_MANIFEST);
         if candidate.exists() {
             return Some(candidate);
         }
@@ -42,7 +43,7 @@ pub fn list(search_paths: &[&Path]) -> Vec<SkillEntry> {
 pub fn default_search_paths() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(home) = aidp_util::paths::home_dir() {
-        v.push(home.join(".claude/skills"));
+        v.push(home.join(format!("{CLAUDE_DIRECTORY}/{SKILLS_DIR}")));
     }
     v
 }
@@ -59,7 +60,7 @@ pub fn skill_root() -> Option<PathBuf> {
         .iter()
         .map(|generation| {
             home.join(CLAUDE_DIRECTORY)
-                .join(SKILLS_DIRECTORY)
+                .join(SKILLS_DIR)
                 .join(format!("{INSTALLED_SKILL_DIRECTORY_PREFIX}{generation}"))
         })
         .find(|candidate| candidate.exists())

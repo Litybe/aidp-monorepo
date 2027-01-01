@@ -12,11 +12,9 @@
 use crate::model::Status;
 use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
-    NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, REPO_SEPARATOR, SKIP_REASON,
+    NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, SKIP_REASON,
 };
-use crate::models::constants::state_keys::{
-    CONFIG_FILE, CONFIG_HASH_MAX_BYTES, ROUTING_FILE, SETTING_PATH_SEPARATOR,
-};
+use crate::models::constants::state_keys::{CONFIG_HASH_MAX_BYTES, SETTING_PATH_SEPARATOR};
 use crate::models::enums::dispatcher_launch::DispatcherLaunch;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::enums::BudgetRoute;
@@ -25,6 +23,8 @@ use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
 use crate::state_labels::blocked_key;
 use crate::store::Stamp;
+use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
+use aidp_util::repo_slug::REPO_SEPARATOR;
 use aidp_util::sync::lock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -713,7 +713,7 @@ pub fn load(vault_root: &Path) -> Config {
 
 /// [`load`] on the state directory itself.
 pub fn load_dir(config_dir: &Path) -> Config {
-    load_file(&config_dir.join(CONFIG_FILE))
+    load_file(&config_dir.join(CONFIG_YAML_FILE))
 }
 
 fn load_file(file: &Path) -> Config {
@@ -793,7 +793,7 @@ fn small_file_digest(file: &Path, stamp: Stamp) -> Option<[u8; 32]> {
 }
 
 fn apply_dir(dir: &Path) -> bool {
-    let file = dir.join(CONFIG_FILE);
+    let file = dir.join(CONFIG_YAML_FILE);
     let stamp = crate::store::stamp_of(&file);
     let blank = stamp.is_none_or(|(_, length)| length == 0);
     let digest = small_file_digest(&file, stamp);
@@ -939,7 +939,7 @@ fn check_routing_file(file: &Path) -> Result<(), String> {
 /// cannot: an unreadable file, or text that is not valid YAML (or not a valid `Config`).
 pub fn config_error_dir(config_dir: &Path) -> Option<String> {
     let stamps = (
-        crate::store::stamp_of(&config_dir.join(CONFIG_FILE)),
+        crate::store::stamp_of(&config_dir.join(CONFIG_YAML_FILE)),
         crate::store::stamp_of(&config_dir.join(ROUTING_FILE)),
     );
     let mut cache = lock(ERROR_CACHE.get_or_init(Mutex::default));
@@ -959,7 +959,7 @@ static ERROR_CACHE: OnceLock<Mutex<ErrorCache>> = OnceLock::new();
 type ErrorCache = HashMap<PathBuf, ((Stamp, Stamp), Option<String>)>;
 
 fn check_config_dir(config_dir: &Path) -> Option<String> {
-    parse_config_file(&config_dir.join(CONFIG_FILE))
+    parse_config_file(&config_dir.join(CONFIG_YAML_FILE))
         .err()
         .or_else(|| check_routing_file(&config_dir.join(ROUTING_FILE)).err())
 }

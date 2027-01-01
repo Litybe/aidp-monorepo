@@ -2,11 +2,17 @@
 //! Every directory walk is bounded in depth and in entries.
 
 use crate::models::constants::hermes_home::{HERMES_DIR, HERMES_HOME_DIR, LOCAL_APP_DATA_ENV};
+use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::slash_command_kind::SlashCommandKind;
 use crate::models::slash_command_item::SlashCommandItem;
 use crate::skill_discovery;
+use aidp_agents::config::CLAUDE_HOME_JSON;
+use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::{ProviderRunner, ProvidersConfig};
+use aidp_util::names::AGENTS_DIR;
+use aidp_util::names::CONFIG_YAML_FILE;
+use aidp_util::names::SKILLS_DIR;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -122,7 +128,7 @@ fn from_events(events: &[Value], merged: &mut Merged) {
                 KEY_DESCRIPTION,
             ),
             (KEY_SKILLS, SlashCommandKind::Skill, KEY_DESCRIPTION),
-            (KEY_MCP_SERVERS, SlashCommandKind::Mcp, KEY_STATUS),
+            (SERVERS_KEY, SlashCommandKind::Mcp, KEY_STATUS),
         ];
         for (key, kind, description_key) in lists {
             let Some(entries) = event.get(key).and_then(Value::as_array) else {
@@ -224,7 +230,7 @@ fn disk_commands(root: &Path, merged: &mut Merged) {
 }
 
 fn json_servers(value: &Value, merged: &mut Merged) {
-    if let Some(servers) = value.get(KEY_MCP_SERVERS).and_then(Value::as_object) {
+    if let Some(servers) = value.get(SERVERS_KEY).and_then(Value::as_object) {
         for name in servers.keys() {
             add(merged, SlashCommandKind::Mcp, name, None);
         }
@@ -255,14 +261,14 @@ fn yaml_servers(path: &Path, merged: &mut Merged) {
 }
 
 fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
-    if let Some(project) = read_json(&sources.cwd.join(MCP_JSON_FILE)) {
+    if let Some(project) = read_json(&sources.cwd.join(MCP_FILE)) {
         json_servers(&project, merged);
     }
     if let Some(home) = sources.home {
         if sources.hermes_home.is_none() {
-            yaml_servers(&home.join(HERMES_HOME_DIR).join(HERMES_CONFIG_FILE), merged);
+            yaml_servers(&home.join(HERMES_HOME_DIR).join(CONFIG_YAML_FILE), merged);
         }
-        if let Some(user) = read_json(&home.join(CLAUDE_JSON_FILE)) {
+        if let Some(user) = read_json(&home.join(CLAUDE_HOME_JSON)) {
             json_servers(&user, merged);
             let cwd_key = sources.cwd.to_string_lossy();
             if let Some(entry) = user.get(KEY_PROJECTS).and_then(|p| p.get(cwd_key.as_ref())) {
@@ -272,7 +278,7 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
     }
     let local = sources.local_app_data.map(|dir| dir.join(HERMES_DIR));
     if let Some(dir) = sources.hermes_home.map(Path::to_path_buf).or(local) {
-        yaml_servers(&dir.join(HERMES_CONFIG_FILE), merged);
+        yaml_servers(&dir.join(CONFIG_YAML_FILE), merged);
     }
 }
 

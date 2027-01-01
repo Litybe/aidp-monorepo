@@ -1,15 +1,12 @@
 //! The quota of an `agy` install: `agy usage --json` run once and parsed.
 
-use std::time::Duration;
-
+use aidp_agents::models::constants::child_process::{MAX_ERROR_CHARS, USAGE_TIMEOUT};
 use aidp_agents::{parse_reset_time, QuotaGroup, QuotaReport, QuotaWindow, UsageLevel};
 use aidp_provider_stdio::models::enums::usage_error::UsageError;
 use aidp_provider_stdio::streams::run_usage;
 use aidp_util::text::first_line;
 use serde_json::Value;
 
-const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_ERROR_CHARS: usize = 200;
 const EMPTY_MESSAGE: &str = "agy usage returned nothing";
 
 /// Parses the JSON `agy usage --json` prints; a failure carries the message the CLI printed.

@@ -25,7 +25,6 @@ const LOG_FILE: &str = "daemon.err.log.tail";
 const PR_FILE: &str = "pr-status.json";
 const UNITY_FILE: &str = "unity-status.json";
 const FILES_KEY: &str = "files";
-const INCIDENT_KEY: &str = "incident";
 
 /// What the bundle is built from.
 pub struct EvidenceSource<'a> {
@@ -76,7 +75,7 @@ pub fn write_bundle(bundle: &Path, source: &EvidenceSource<'_>) -> anyhow::Resul
         let text = serde_json::to_string_pretty(value)?;
         write_text(&evidence.join(name), &text, &mut files);
     }
-    let index = json!({ INCIDENT_KEY: source.candidate, FILES_KEY: files });
+    let index = json!({ "incident": source.candidate, FILES_KEY: files });
     write_text(
         &evidence.join(EVIDENCE_INDEX_FILE),
         &serde_json::to_string_pretty(&index)?,

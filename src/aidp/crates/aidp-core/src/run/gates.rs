@@ -15,13 +15,7 @@ use std::path::Path;
 /// One-word verdict for the whole run, shared by `aidp status`, the summary
 /// renderer and the generated Obsidian notes so all three agree.
 pub fn overall_status(state: &RunState) -> RunStatus {
-    let terminal = |s: &StageState| {
-        matches!(
-            s.status,
-            StageStatus::Success | StageStatus::Cancel | StageStatus::Skipped
-        )
-    };
-    let all_done = state.stages.iter().all(terminal);
+    let all_done = state.stages.iter().all(|s| s.status.is_terminal());
     if state.stages.iter().any(|s| s.status == StageStatus::Cancel) && all_done {
         RunStatus::Failed
     } else if all_done {

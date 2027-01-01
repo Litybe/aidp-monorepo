@@ -2,6 +2,7 @@
 
 use super::kinds::PaletteMode;
 use super::sprites::is_normal_map;
+use super::texture_type::TextureType;
 use super::{extension, skipped, ProjectIndex};
 use crate::assets::{unlinked_path, ASSETS_DIR};
 use crate::UnityError;
@@ -24,7 +25,6 @@ const DEFAULT_MAX_SPRITES: usize = 200;
 const TOP_DOMINANT: usize = 32;
 const TOP_EXTRACTED: usize = 16;
 const TOP_SAMPLES: usize = 8;
-const TEXTURE_TYPE_NORMAL_MAP: i64 = 1;
 
 /// Options of a palette scan.
 #[derive(Debug, Clone)]
@@ -323,7 +323,7 @@ fn is_albedo_png(asset: &super::Asset) -> bool {
     !asset.is_dir
         && asset.extension() == PNG_EXT
         && !is_normal_map(asset)
-        && asset.texture.as_ref().and_then(|t| t.texture_type) != Some(TEXTURE_TYPE_NORMAL_MAP)
+        && !TextureType::NormalMap.is(asset.texture.as_ref().and_then(|t| t.texture_type))
 }
 
 struct Scan {

@@ -15,6 +15,8 @@ pub const MAX_ACTIVE_MEMORIES_PER_PROJECT: usize = 40;
 pub const DEFAULT_K: usize = 20;
 /// Default `memory context` budget, in tokens.
 pub const DEFAULT_CONTEXT_BUDGET: usize = 2000;
+/// Budget of a search over the notes when the caller names none.
+pub const DEFAULT_SEARCH_BUDGET: usize = 1500;
 /// Share of the context budget the memories may use.
 pub const MEMORY_BUDGET_SHARE: f64 = 0.4;
 /// Candidates kept before the MMR pass, as a multiple of `k`.

@@ -73,3 +73,59 @@ fn count_newlines_counts_every_line_break() {
     assert_eq!(count_newlines(&b"a\nb\n\nc"[..]), 3);
     assert_eq!(count_newlines(&b""[..]), 0);
 }
+
+#[test]
+fn cost_report_keeps_its_text() {
+    let report = CostReport {
+        by_model: vec![],
+        pricing_version: None,
+        run_id: "r".into(),
+        stages: vec![CostStageRow {
+            cost_usd: None,
+            model: None,
+            source: "unavailable",
+            stage: "code".into(),
+            tokens: None,
+        }],
+        total_source: "unavailable",
+        total_usd: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&report).unwrap(),
+        r#"{"by_model":[],"pricing_version":null,"run_id":"r","stages":[{"cost_usd":null,"model":null,"source":"unavailable","stage":"code","tokens":null}],"total_source":"unavailable","total_usd":null}"#
+    );
+}
+
+#[test]
+fn counterfactual_report_keeps_its_text() {
+    let report = CounterfactualReport {
+        pricing_version_used: None,
+        results: vec![CounterfactualRow {
+            actual: 2.0,
+            baseline: "b".into(),
+            counterfactual: 3.0,
+            interpretation: "i".into(),
+            savings: 1.0,
+            savings_pct: 50.0,
+        }],
+        run_id: "r",
+        warning: "w",
+    };
+    assert_eq!(
+        serde_json::to_string(&report).unwrap(),
+        r#"{"pricing_version_used":null,"results":[{"actual":2.0,"baseline":"b","counterfactual":3.0,"interpretation":"i","savings":1.0,"savings_pct":50.0}],"run_id":"r","warning":"w"}"#
+    );
+}
+
+#[test]
+fn ledger_summary_keeps_its_text() {
+    let summary = LedgerSummary {
+        ledger_path: "l".into(),
+        lines_written: 2,
+        write_error: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&summary).unwrap(),
+        r#"{"ledger_path":"l","lines_written":2,"write_error":null}"#
+    );
+}

@@ -18,4 +18,3 @@ pub const MIN_CONNECT_SECONDS: u64 = 2;
 pub const MIN_TIMEOUT_SECONDS: u64 = 5;
 pub const MIN_LONG_READ_SECONDS: u64 = 30;
 pub const MAX_RATIO: f64 = 1.0;
-pub const SECONDS_PER_MINUTE: u64 = 60;

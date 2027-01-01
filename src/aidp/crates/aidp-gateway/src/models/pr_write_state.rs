@@ -1,6 +1,5 @@
+use aidp_integrations::models::constants::review_post::HEAD_SHA_POINTER;
 use serde_json::Value;
-
-const HEAD_SHA_POINTER: &str = "/head/sha";
 const HEAD_REF_POINTER: &str = "/head/ref";
 const AUTHOR_POINTER: &str = "/author";
 const VIEWER_POINTER: &str = "/viewer";

@@ -34,7 +34,9 @@ pub(crate) mod agent_sessions_fake;
 #[path = "../../tests/unit/lane_slot_tests.rs"]
 mod lane_slot_tests;
 
+use crate::models::constants::flow_execution::TICKET_KEY;
 use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
+use crate::models::constants::inbox_urgency::WAITING_URGENCY;
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::constants::ticket_flow::FLOW_ROUTE_MISSING;
 use crate::models::enums::ApiStatus;
@@ -65,14 +67,7 @@ pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.
 pub const FLOW_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-const FLOW_EXTENSION: &str = "yaml";
-const TICKET_KEY: &str = "key";
-const VIEW_REPO: &str = "repo";
 const VIEW_DETAIL_PURGED: &str = "detailPurged";
-const VIEW_INBOX: &str = "inbox";
-const INBOX_URGENCY: u8 = 0;
-const SETTINGS_NOT_OBJECT: &str = "settings must be a JSON object";
-const KEY_MISSING: &str = "ticket.key is required";
 
 /// Reply of a flow route lookup that found no handler.
 fn route_missing_reply() -> FlowReply {
@@ -190,7 +185,7 @@ impl FlowEngine {
     fn load_definition(&self, name: &str) -> anyhow::Result<FlowDef> {
         aidp_core::safe_name::check(FLOW_LABEL, name)?;
         for dir in &self.config.flow_dirs {
-            let file = dir.join(format!("{name}.{FLOW_EXTENSION}"));
+            let file = dir.join(format!("{name}.yaml"));
             if file.is_file() {
                 let text = std::fs::read_to_string(&file)?;
                 return Ok(FlowDef::from_yaml(&text)?);
@@ -321,7 +316,7 @@ impl FlowEngine {
             .ticket
             .get(TICKET_KEY)
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!(KEY_MISSING))?
+            .ok_or_else(|| anyhow::anyhow!("ticket.key is required"))?
             .to_string();
         aidp_core::safe_name::check(TICKET_KEY, &ticket_key)?;
         let key = request.execution_key.clone().unwrap_or(ticket_key);
@@ -366,7 +361,7 @@ impl FlowEngine {
         let mut state = FlowState::new(key, def);
         if let Some(settings) = request.settings.clone() {
             let Value::Object(map) = settings else {
-                anyhow::bail!(SETTINGS_NOT_OBJECT);
+                anyhow::bail!("settings must be a JSON object");
             };
             state.settings.extend(map);
         }
@@ -404,8 +399,8 @@ impl FlowEngine {
             .filter(|item| item.resolved_at.is_none())
             .collect();
         let mut view = serde_json::to_value(&state)?;
-        view[VIEW_REPO] = json!(repo);
-        view[VIEW_INBOX] = json!(open);
+        view["repo"] = json!(repo);
+        view["inbox"] = json!(open);
         view[VIEW_SESSIONS] = json!(runtime.sessions);
         view[VIEW_PR] = json!(facts::pull_request(&state));
         if self.executor.store.detail_purged(key)? {
@@ -758,7 +753,7 @@ impl FlowEngine {
                     project_id: None,
                     project_name: Some(entry.repo.clone()),
                     at: item.created_at,
-                    urgency: INBOX_URGENCY,
+                    urgency: WAITING_URGENCY,
                 });
             }
         }

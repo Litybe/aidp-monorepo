@@ -31,9 +31,10 @@ impl ProcessSource for SystemProcesses {
 
 #[cfg(windows)]
 fn system_processes() -> Vec<UnityProcess> {
+    use aidp_core::models::constants::process_tree::POWERSHELL_FLAGS;
     use aidp_core::models::constants::settings_programs::PROGRAM_POWERSHELL;
     let spec = ProcessSpec::new(PROGRAM_POWERSHELL)
-        .args(POWERSHELL_CIM_ARGS)
+        .args(POWERSHELL_FLAGS)
         .arg(CIM_SCRIPT);
     listed(spec, parse_cim_json)
 }

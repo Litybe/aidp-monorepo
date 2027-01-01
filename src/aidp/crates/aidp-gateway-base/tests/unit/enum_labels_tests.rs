@@ -64,3 +64,11 @@ fn wire_spellings_are_frozen() {
         ["project", "ticket", "scratch", "path", "prworktree"]
     );
 }
+
+#[test]
+fn the_routing_track_message_lists_every_track() {
+    assert_eq!(
+        crate::models::constants::settings::TRACK_NAMES,
+        aidp_tickets::models::track::Track::LABELS.join(", ")
+    );
+}

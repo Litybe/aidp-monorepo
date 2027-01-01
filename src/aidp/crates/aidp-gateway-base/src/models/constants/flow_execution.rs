@@ -10,9 +10,9 @@ pub const EXTERNAL_AGENTS_NEED_EXTERNAL_EXECUTOR: &str =
 pub use aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS;
 pub use aidp_util::env::{AIDP_BIN_ENV, GATEWAY_DIR_ENV, SKILL_ROOT_ENV};
 pub const GATEWAY_URL_ENV: &str = aidp_daemon_client::ENV_GATEWAY_URL;
-pub const UI_TOKEN_ENV: &str = "AIDP_UI_TOKEN";
-pub const VAULT_ENV: &str = "AIDP_VAULT";
-pub const VAULT_DISABLED: &str = "off";
+pub const UI_TOKEN_ENV: &str = aidp_util::env::ENV_UI_TOKEN;
+pub const VAULT_ENV: &str = aidp_util::env::VAULT_ENV;
+pub const VAULT_DISABLED: &str = aidp_core::vault::VAULT_DISABLED;
 pub const LOOPBACK_HTTP: &str = "http://127.0.0.1";
 pub const LOOPBACK_HTTP_V6: &str = "http://[::1]";
 pub const EMPTY_ACTION_ERROR: &str =

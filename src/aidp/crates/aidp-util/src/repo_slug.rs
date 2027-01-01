@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-const SEPARATOR: char = '/';
+/// Splits the owner from the name in `owner/name`.
+pub const REPO_SEPARATOR: char = '/';
 const URL_SEPARATORS: [char; 2] = ['/', ':'];
 const GIT_SUFFIX: &str = ".git";
 const EXTRA_CHARS: [char; 3] = ['-', '_', '.'];
@@ -22,7 +23,7 @@ impl RepoSlug {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || EXTRA_CHARS.contains(&c))
         };
-        let (owner, name) = value.split_once(SEPARATOR)?;
+        let (owner, name) = value.split_once(REPO_SEPARATOR)?;
         (valid(owner) && valid(name)).then(|| Self::new(owner, name))
     }
 
@@ -53,7 +54,7 @@ impl RepoSlug {
 
 impl fmt::Display for RepoSlug {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}{SEPARATOR}{}", self.owner, self.name)
+        write!(formatter, "{}{REPO_SEPARATOR}{}", self.owner, self.name)
     }
 }
 
