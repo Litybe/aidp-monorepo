@@ -22,6 +22,16 @@ aidp_util::string_enum! {
 }
 
 impl PermissionMode {
+    /// Every mode, in the order a front lists them and a refusal names them.
+    pub const OFFERED: [PermissionMode; Self::ALL.len()] = [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Bypass,
+        PermissionMode::Plan,
+        PermissionMode::Auto,
+        PermissionMode::DontAsk,
+    ];
+
     /// What a native stage session asks its agent for first.
     pub const STAGE_PREFERRED: PermissionMode = PermissionMode::Bypass;
 

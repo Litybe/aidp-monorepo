@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::enums::Via;
 
 fn hit(id: &str, text: &str) -> Hit {
     Hit {
@@ -10,7 +11,7 @@ fn hit(id: &str, text: &str) -> Hit {
         title: "Titre".into(),
         score: 1.0,
         text: text.into(),
-        via: "bm25".into(),
+        via: Via::Bm25,
     }
 }
 

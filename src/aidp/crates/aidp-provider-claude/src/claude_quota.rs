@@ -1,7 +1,9 @@
 //! The quota of an alias on its own endpoint: the usage a FreeLLMAPI server reports on `/v1/usage`.
 
 use crate::models::constants::claude_credentials::ANTHROPIC_BASE_URL_ENV;
+use crate::models::free_usage::FreeUsage;
 use aidp_agents::{ProviderEntry, QuotaReport, QuotaUsage};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::models::constants::claude_quota::{
@@ -45,22 +47,24 @@ pub(crate) fn free_llm_report(id: &str, entry: &ProviderEntry) -> Option<QuotaRe
 /// Maps a FreeLLMAPI `/v1/usage` body; `None` without a `month`. A cap is the sum of the keys'
 /// caps, `None` as soon as one key has none (unlimited).
 pub fn map_free_usage(body: &Value) -> Option<QuotaUsage> {
-    let period = body.get("month")?.as_str()?.to_string();
-    let keys = body.get("byKey").and_then(Value::as_array);
-    let cap = |field: &str| {
-        let caps: Option<Vec<u64>> = keys?.iter().map(|key| key[field].as_u64()).collect();
+    let free = FreeUsage::deserialize(body).ok()?;
+    let period = free.month?;
+    let cap = |caps: Vec<Option<u64>>| {
+        let caps: Option<Vec<u64>> = caps.into_iter().collect();
         caps.filter(|caps| !caps.is_empty())
             .map(|caps| caps.into_iter().fold(0u64, u64::saturating_add))
     };
+    let keys = free.by_key.unwrap_or_default();
     Some(QuotaUsage {
         period,
-        requests: body["requests"].as_u64().unwrap_or_default(),
-        tokens: body["tokens"].as_u64().unwrap_or_default(),
-        reset_at: body["resetsAt"]
-            .as_str()
+        requests: free.requests,
+        tokens: free.tokens,
+        reset_at: free
+            .resets_at
+            .as_deref()
             .and_then(aidp_agents::parse_reset_time),
-        request_cap: cap("requestCap"),
-        token_cap: cap("tokenCap"),
+        request_cap: cap(keys.iter().map(|key| key.request_cap).collect()),
+        token_cap: cap(keys.iter().map(|key| key.token_cap).collect()),
     })
 }
 

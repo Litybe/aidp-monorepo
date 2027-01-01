@@ -2,6 +2,10 @@
 
 pub const API_COMMAND: &str = "api";
 pub const GRAPHQL_COMMAND: &str = "graphql";
+pub const ERRORS_KEY: &str = "errors";
+pub const MESSAGE_KEY: &str = "message";
+pub const GRAPHQL_FAILED: &str = "GitHub refused the request";
+pub const ERROR_SEPARATOR: &str = "; ";
 pub const VIEW_COMMAND: &str = "view";
 
 pub const BODY_FILE_FLAG: &str = "--body-file";

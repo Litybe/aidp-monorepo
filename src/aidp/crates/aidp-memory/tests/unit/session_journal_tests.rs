@@ -130,3 +130,16 @@ fn a_complete_line_with_invalid_utf8_is_skipped() {
     assert_eq!(cursor.offset, bytes.len() as u64);
     assert_eq!(cursor.journal, journal());
 }
+
+#[test]
+fn a_field_or_a_block_of_another_type_is_ignored_alone() {
+    let mut journal = SessionJournal::default();
+    let prompt = r#"{"type":"user","sessionId":7,"gitBranch":["x"],"isMeta":"true","message":{"content":[3,{"type":"text","text":"garde"}]}}"#;
+    let reply = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":5,"notebook_path":"a.ipynb"}}]}}"#;
+    assert!(read_line(prompt, &mut journal));
+    assert!(read_line(reply, &mut journal));
+    assert_eq!(journal.prompts, ["garde"]);
+    assert_eq!(journal.files, ["a.ipynb"]);
+    assert_eq!(journal.session_id, "");
+    assert_eq!(journal.branch, None);
+}

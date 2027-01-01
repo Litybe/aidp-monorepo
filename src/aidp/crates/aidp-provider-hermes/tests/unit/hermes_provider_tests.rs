@@ -7,9 +7,10 @@ use aidp_agents::{
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
 use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_util::env::HERMES_TRANSPORT_ENV;
 
 use super::HermesProvider;
-use crate::models::constants::hermes_acp::{TRANSPORT_ACP, TRANSPORT_ENV};
+use crate::models::constants::hermes_acp::TRANSPORT_ACP;
 use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
 
 const PROVIDER_ID: &str = "hermes";
@@ -44,7 +45,7 @@ fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
     std::fs::write(&binary, "").unwrap();
     let guard = EnvGuard::with(&[
         (HERMES_BIN_ENV, Some(binary.to_str().unwrap())),
-        (TRANSPORT_ENV, Some(STREAM_JSON)),
+        (HERMES_TRANSPORT_ENV, Some(STREAM_JSON)),
     ]);
     (workspace, guard)
 }
@@ -323,7 +324,7 @@ fn interactive_command_resumes_with_the_conversation_flag() {
 #[test]
 fn only_the_acp_transport_takes_images() {
     for (transport, images) in [(STREAM_JSON, false), (TRANSPORT_ACP, true)] {
-        let _guard = EnvGuard::set(TRANSPORT_ENV, transport);
+        let _guard = EnvGuard::set(HERMES_TRANSPORT_ENV, transport);
         assert_eq!(provider().capabilities().images, images);
     }
 }

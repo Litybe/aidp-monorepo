@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::enums::Source;
+use crate::models::enums::Via;
 
 #[test]
 fn a_view_prints_the_line_range_and_rounds_the_score() {
@@ -12,7 +13,7 @@ fn a_view_prints_the_line_range_and_rounds_the_score() {
         title: "A".to_string(),
         score: 0.123_456,
         text: "x".to_string(),
-        via: "bm25".to_string(),
+        via: Via::Bm25,
     });
     assert_eq!(view.lines, "L3-L9");
     assert_eq!(view.citation, "Docs/a.md:L3-L9");

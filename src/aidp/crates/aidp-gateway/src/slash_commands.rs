@@ -1,7 +1,8 @@
 //! Skills, slash commands and MCP servers a session can use, merged from its events and the disk.
 //! Every directory walk is bounded in depth and in entries.
 
-use crate::models::constants::hermes_home::{HERMES_DIR, HERMES_HOME_DIR, LOCAL_APP_DATA_ENV};
+use crate::builtin_providers::layout_of;
+use crate::models::constants::hermes_home::{HERMES_HOME_DIR, LOCAL_APP_DATA_ENV};
 use crate::models::constants::mcp_servers::MCP_FILE;
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::slash_command_kind::SlashCommandKind;
@@ -60,7 +61,7 @@ pub fn collect_for_provider(
             &mut merged,
             SlashCommandKind::Command,
             COMPACT_COMMAND,
-            Some(COMPACT_DESCRIPTION),
+            Some("Compacter le contexte de la session"),
         );
     }
     let cwd = sources.cwd;
@@ -72,12 +73,15 @@ pub fn collect_for_provider(
     if let Some(home) = sources.home {
         skill_roots.push(home.join(CLAUDE_DIR).join(SKILLS_DIR));
         skill_roots.push(home.join(AGENTS_DIR).join(SKILLS_DIR));
-        skill_roots.push(home.join(HERMES_HOME_DIR).join(SKILLS_DIR));
         command_roots.push(home.join(CLAUDE_DIR).join(COMMANDS_DIR));
     }
-    if let Some(local) = sources.local_app_data {
-        skill_roots.push(local.join(HERMES_DIR).join(SKILLS_DIR));
-    }
+    let hermes = layout_of(ProviderRunner::Hermes);
+    skill_roots.extend(
+        hermes
+            .skill_roots
+            .iter()
+            .filter_map(|root| root.resolve(sources.home, sources.local_app_data)),
+    );
     for root in &skill_roots {
         disk_skills(root, &mut merged);
     }
@@ -122,13 +126,9 @@ fn from_events(events: &[Value], merged: &mut Merged) {
         .filter(|e| text(e, KEY_KIND) == Some(KIND_SYSTEM))
     {
         let lists = [
-            (
-                KEY_SLASH_COMMANDS,
-                SlashCommandKind::Command,
-                KEY_DESCRIPTION,
-            ),
+            ("slashCommands", SlashCommandKind::Command, KEY_DESCRIPTION),
             (KEY_SKILLS, SlashCommandKind::Skill, KEY_DESCRIPTION),
-            (SERVERS_KEY, SlashCommandKind::Mcp, KEY_STATUS),
+            (SERVERS_KEY, SlashCommandKind::Mcp, "status"),
         ];
         for (key, kind, description_key) in lists {
             let Some(entries) = event.get(key).and_then(Value::as_array) else {
@@ -276,9 +276,12 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
             }
         }
     }
-    let local = sources.local_app_data.map(|dir| dir.join(HERMES_DIR));
-    if let Some(dir) = sources.hermes_home.map(Path::to_path_buf).or(local) {
-        yaml_servers(&dir.join(CONFIG_YAML_FILE), merged);
+    let installed = layout_of(ProviderRunner::Hermes)
+        .mcp_config
+        .and_then(|file| file.resolve(None, sources.local_app_data));
+    let overridden = sources.hermes_home.map(|dir| dir.join(CONFIG_YAML_FILE));
+    if let Some(file) = overridden.or(installed) {
+        yaml_servers(&file, merged);
     }
 }
 

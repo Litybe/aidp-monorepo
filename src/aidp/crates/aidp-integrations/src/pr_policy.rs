@@ -3,46 +3,36 @@
 
 use crate::gh::{gh_stdout, repo_slug};
 use crate::graphql_args::GraphqlArgs;
+use crate::graphql_reply::graphql_reply;
+use crate::integration_error::gh_says_http_404;
 use crate::models::constants::gh_args::{API_COMMAND, HEADER_FLAG, JQ_FLAG, PAGINATE_FLAG};
 use crate::models::constants::pr_policy::{
-    ADDITIONS_KEY, AUTHOR_KEY, BASE_KEY, BOT_TYPENAME, COMMITS_NODES_POINTER,
-    COMMITS_TOTAL_POINTER, COMMIT_AUTHORS_POINTER, DEFAULT_BRANCH_POINTER, DELETIONS_KEY,
-    FACTS_LABEL, FACTS_QUERY, FILES_JQ, FILES_LABEL, FILE_PATH_KEY, FILE_PREVIOUS_KEY,
-    FILE_STATUS_KEY, HEAD_SHA_KEY, LOGIN_KEY, MAX_COMMITS, MAX_FILES, MISSING_PULL_REQUEST,
-    NOT_FOUND_MARKER, NO_REPOSITORY, POLICY_LABEL, PULL_REQUEST_KEY, RAW_ACCEPT_HEADER,
-    REPOSITORY_POINTER, REVIEWS_NODES_POINTER, REVIEW_APPROVED, REVIEW_CAN_PUSH_KEY,
-    REVIEW_COMMIT_POINTER, REVIEW_STATE_KEY, STATUS_ADDED, STATUS_COPIED, STATUS_REMOVED,
-    TOO_MANY_COMMITS, TOO_MANY_FILES, TYPENAME_KEY, USER_KEY,
+    BOT_TYPENAME, FACTS_LABEL, FACTS_QUERY, FILES_JQ, FILES_LABEL, MAX_COMMITS, MAX_FILES,
+    MISSING_PULL_REQUEST, NO_REPOSITORY, POLICY_LABEL, RAW_ACCEPT_HEADER, STATUS_ADDED,
+    STATUS_COPIED, STATUS_REMOVED, TOO_MANY_COMMITS, TOO_MANY_FILES,
 };
 use crate::models::pr_policy_inputs::PrPolicyInputs;
+use crate::models::wire_actor::WireActor;
+use crate::models::wire_connection::WireConnection;
+use crate::models::wire_envelope::WireEnvelope;
+use crate::models::wire_listed_file::WireListedFile;
+use crate::models::wire_pull_request::WirePullRequest;
+use crate::models::wire_repository::WireRepository;
+use crate::pr::ReviewState;
 use crate::IntegrationError;
 use aidp_flows::models::constants::ai_reviewer::LEGACY_POLICY_FILE_NAMES;
 use aidp_flows::models::constants::policy::POLICY_FILE_NAMES;
 use aidp_flows::models::enums::FileChange;
 use aidp_flows::models::{ChangedFile, PolicyAccount, PullRequestFacts};
+use serde::Deserialize;
 use serde_json::Value;
 
-fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
-
-fn text_at<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or_default()
-}
-
-fn nodes<'a>(value: &'a Value, pointer: &str) -> impl Iterator<Item = &'a Value> {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
 /// The account of an `author` or `user` node; a deleted or unlinked account is nobody.
-fn account(node: &Value) -> Option<PolicyAccount> {
-    let login = text_at(node, LOGIN_KEY);
+fn account(actor: Option<&WireActor>) -> Option<PolicyAccount> {
+    let actor = actor?;
+    let login = actor.login.as_deref().unwrap_or_default();
     (!login.is_empty())
-        .then(|| PolicyAccount::new(login, text_at(node, TYPENAME_KEY) == BOT_TYPENAME))
+        .then(|| PolicyAccount::new(login, actor.typename.as_deref() == Some(BOT_TYPENAME)))
 }
 
 fn push_distinct(accounts: &mut Vec<PolicyAccount>, found: Option<PolicyAccount>) {
@@ -58,9 +48,10 @@ fn push_distinct(accounts: &mut Vec<PolicyAccount>, found: Option<PolicyAccount>
 pub fn changed_files(listing: &str) -> Result<Vec<ChangedFile>, IntegrationError> {
     let mut files = Vec::new();
     for line in listing.lines().filter(|line| !line.trim().is_empty()) {
-        let entry: Value = serde_json::from_str(line).map_err(upstream)?;
-        let status = text_at(&entry, FILE_STATUS_KEY);
-        let previous = text_at(&entry, FILE_PREVIOUS_KEY);
+        let entry: Value = serde_json::from_str(line).map_err(IntegrationError::upstream_from)?;
+        let entry = WireListedFile::deserialize(entry).unwrap_or_default();
+        let status = entry.status.as_deref().unwrap_or_default();
+        let previous = entry.previous.as_deref().unwrap_or_default();
         let renamed = !previous.is_empty() && status != STATUS_COPIED;
         if renamed {
             files.push(ChangedFile {
@@ -75,7 +66,7 @@ pub fn changed_files(listing: &str) -> Result<Vec<ChangedFile>, IntegrationError
             _ => FileChange::Modified,
         };
         files.push(ChangedFile {
-            path: text_at(&entry, FILE_PATH_KEY).to_string(),
+            path: entry.path.clone().unwrap_or_default(),
             change,
         });
     }
@@ -88,60 +79,61 @@ pub fn changed_files(listing: &str) -> Result<Vec<ChangedFile>, IntegrationError
 /// The facts of the `pullRequest` node of the facts query. An approval counts when it is on the
 /// head commit and comes from an account that can push.
 pub fn facts_of(
-    pull_request: &Value,
+    pull_request: &WirePullRequest,
     files: Vec<ChangedFile>,
 ) -> Result<PullRequestFacts, IntegrationError> {
     let total = pull_request
-        .pointer(COMMITS_TOTAL_POINTER)
-        .and_then(Value::as_u64);
+        .commits
+        .as_ref()
+        .and_then(|commits| commits.total_count);
     if total.is_none_or(|count| count > MAX_COMMITS) {
         return Err(IntegrationError::conflict(TOO_MANY_COMMITS.to_string()));
     }
-    let opened_by = pull_request
-        .get(AUTHOR_KEY)
-        .and_then(account)
-        .unwrap_or_default();
+    let opened_by = account(pull_request.author.as_ref()).unwrap_or_default();
     let mut authors = Vec::new();
     push_distinct(
         &mut authors,
         Some(opened_by.clone()).filter(|opener| !opener.login.is_empty()),
     );
-    for commit in nodes(pull_request, COMMITS_NODES_POINTER) {
-        for author in nodes(commit, COMMIT_AUTHORS_POINTER) {
-            push_distinct(&mut authors, author.get(USER_KEY).and_then(account));
+    for node in WireConnection::items(&pull_request.commits) {
+        let Some(commit) = &node.commit else {
+            continue;
+        };
+        for author in WireConnection::items(&commit.authors) {
+            push_distinct(&mut authors, account(author.user.as_deref()));
         }
     }
-    let head_sha = text_at(pull_request, HEAD_SHA_KEY);
+    let head_sha = pull_request.head_ref_oid.as_deref().unwrap_or_default();
     let mut approved_by = Vec::new();
-    for review in nodes(pull_request, REVIEWS_NODES_POINTER) {
-        let counts = text_at(review, REVIEW_STATE_KEY) == REVIEW_APPROVED
-            && review.get(REVIEW_CAN_PUSH_KEY).and_then(Value::as_bool) == Some(true)
+    for review in WireConnection::items(&pull_request.latest_opinionated_reviews) {
+        let counts = review.state == Some(ReviewState::Approved)
+            && review.author_can_push_to_repository == Some(true)
             && review
-                .pointer(REVIEW_COMMIT_POINTER)
-                .and_then(Value::as_str)
+                .commit
+                .as_ref()
+                .and_then(|commit| commit.oid.as_deref())
                 == Some(head_sha);
         if counts {
-            push_distinct(&mut approved_by, review.get(AUTHOR_KEY).and_then(account));
+            push_distinct(&mut approved_by, account(review.author.as_ref()));
         }
     }
-    let lines = |key: &str| {
-        pull_request
-            .get(key)
-            .and_then(Value::as_u64)
-            .unwrap_or_default()
-    };
     Ok(PullRequestFacts {
         files,
-        diff_lines: lines(ADDITIONS_KEY) + lines(DELETIONS_KEY),
+        diff_lines: pull_request.additions.unwrap_or_default()
+            + pull_request.deletions.unwrap_or_default(),
         authors,
         opened_by,
         approved_by,
-        base: text_at(pull_request, BASE_KEY).to_string(),
+        base: pull_request.base_ref_name.clone().unwrap_or_default(),
         classifiers: Default::default(),
     })
 }
 
-fn fetch_repository(owner: &str, name: &str, number: u64) -> Result<Value, IntegrationError> {
+fn fetch_repository(
+    owner: &str,
+    name: &str,
+    number: u64,
+) -> Result<WireRepository, IntegrationError> {
     let args = GraphqlArgs::new(FACTS_QUERY)
         .string("owner", owner)
         .string("name", name)
@@ -151,22 +143,14 @@ fn fetch_repository(owner: &str, name: &str, number: u64) -> Result<Value, Integ
         FACTS_LABEL,
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
     )
-    .map_err(upstream)?;
-    let parsed: Value = serde_json::from_str(&body).map_err(upstream)?;
-    parsed
-        .pointer(REPOSITORY_POINTER)
-        .filter(|repository| {
-            repository
-                .get(PULL_REQUEST_KEY)
-                .is_some_and(Value::is_object)
-        })
-        .cloned()
+    .map_err(IntegrationError::upstream_from)?;
+    let parsed = graphql_reply(&body).map_err(IntegrationError::upstream_from)?;
+    WireEnvelope::deserialize(parsed)
+        .unwrap_or_default()
+        .data
+        .and_then(|data| data.repository)
+        .filter(|repository| repository.pull_request.is_some())
         .ok_or_else(|| IntegrationError::not_found(MISSING_PULL_REQUEST.to_string()))
-}
-
-/// True when a `gh api` failure says the file does not exist, as opposed to an unreadable one.
-fn is_not_found(message: &str) -> bool {
-    message.contains(NOT_FOUND_MARKER)
 }
 
 /// Reads the first of `names` that exists on `branch`.
@@ -182,8 +166,8 @@ fn first_policy(
             &[API_COMMAND, HEADER_FLAG, RAW_ACCEPT_HEADER, &endpoint],
         ) {
             Ok(text) => return Ok(Some((path, text))),
-            Err(error) if is_not_found(&error.to_string()) => {}
-            Err(error) => return Err(upstream(error)),
+            Err(error) if gh_says_http_404(&error.to_string()) => {}
+            Err(error) => return Err(IntegrationError::upstream_from(error)),
         }
     }
     Ok(None)
@@ -202,27 +186,27 @@ fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, In
 /// Everything the approvals policy of pull request `pr` is evaluated from.
 pub fn pr_policy_inputs(pr: u64, repo: Option<&str>) -> Result<PrPolicyInputs, IntegrationError> {
     let slug =
-        repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
+        repo_slug(repo)?.ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
     let (owner, name) = slug
         .split_once('/')
         .ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
     let repository = fetch_repository(owner, name, pr)?;
-    let pull_request = &repository[PULL_REQUEST_KEY];
+    let pull_request = repository.pull_request.unwrap_or_default();
     let endpoint = format!("repos/{slug}/pulls/{pr}/files");
     let listing = gh_stdout(
         FILES_LABEL,
         &[API_COMMAND, PAGINATE_FLAG, &endpoint, JQ_FLAG, FILES_JQ],
     )
-    .map_err(upstream)?;
-    let facts = facts_of(pull_request, changed_files(&listing)?)?;
+    .map_err(IntegrationError::upstream_from)?;
+    let facts = facts_of(&pull_request, changed_files(&listing)?)?;
     let default_branch = repository
-        .pointer(DEFAULT_BRANCH_POINTER)
-        .and_then(Value::as_str)
+        .default_branch_ref
+        .and_then(|branch| branch.name)
         .unwrap_or_default();
-    let policy = fetch_policy(&slug, default_branch)?;
+    let policy = fetch_policy(&slug, &default_branch)?;
     Ok(PrPolicyInputs {
         facts,
-        head_sha: text_at(pull_request, HEAD_SHA_KEY).to_string(),
+        head_sha: pull_request.head_ref_oid.unwrap_or_default(),
         policy_path: policy.as_ref().map(|(path, _)| path.clone()),
         policy: policy.map(|(_, text)| text),
     })

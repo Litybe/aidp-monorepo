@@ -10,9 +10,6 @@ use std::sync::Mutex;
 
 const CAPACITY: usize = 500;
 const EVENT_ID_KEY: &str = "id";
-const EVENT_TYPE_KEY: &str = "type";
-const EVENT_TS_KEY: &str = "ts";
-const EVENT_DATA_KEY: &str = "data";
 
 /// Events a subscriber may have queued before further events are dropped for it.
 pub const SUBSCRIBER_CAPACITY: usize = 1024;
@@ -49,7 +46,7 @@ impl Bus {
     pub fn emit(&self, ty: &str, data: Value) -> Value {
         let mut g = lock(&self.inner);
         g.seq += 1;
-        let ev = json!({ EVENT_ID_KEY: g.seq, EVENT_TYPE_KEY: ty, EVENT_TS_KEY: now_ms(), EVENT_DATA_KEY: data });
+        let ev = json!({ EVENT_ID_KEY: g.seq, "type": ty, "ts": now_ms(), "data": data });
         g.buffer.push_back(ev.clone());
         while g.buffer.len() > CAPACITY {
             g.buffer.pop_front();

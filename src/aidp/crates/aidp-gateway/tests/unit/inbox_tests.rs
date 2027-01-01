@@ -162,8 +162,8 @@ fn gate_kind_action_and_identifier() {
     )];
     let out = build_inbox(&sessions, &[], &[], "2026-09-10T13:00:00Z");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, "gate");
-    assert_eq!(out[0].action, "reply");
+    assert_eq!(out[0].kind, InboxKind::Gate);
+    assert_eq!(out[0].action, InboxAction::Reply);
     assert_eq!(out[0].session_id.as_deref(), Some("s1"));
 }
 
@@ -178,8 +178,8 @@ fn failure_kind_action_and_identifier() {
     )];
     let out = build_inbox(&sessions, &[], &[], "2026-09-10T00:00:00Z");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, "failure");
-    assert_eq!(out[0].action, InboxAction::Open.as_str());
+    assert_eq!(out[0].kind, InboxKind::Failure);
+    assert_eq!(out[0].action, InboxAction::Open);
     assert_eq!(out[0].session_id.as_deref(), Some("s1"));
 }
 
@@ -205,8 +205,8 @@ fn skipped_automation_kind_action_and_identifier() {
     ];
     let out = build_inbox(&[], &runs, &[], "2026-09-10T13:00:00Z");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, "skippedAutomation");
-    assert_eq!(out[0].action, "dismiss");
+    assert_eq!(out[0].kind, InboxKind::SkippedAutomation);
+    assert_eq!(out[0].action, InboxAction::Dismiss);
     assert_eq!(out[0].automation_id.as_deref(), Some("auto1"));
     assert_eq!(out[0].detail.as_deref(), Some("no budget"));
 }
@@ -222,8 +222,8 @@ fn running_session_kind_action_and_identifier() {
     )];
     let out = build_inbox(&sessions, &[], &[], "2026-09-10T13:00:00Z");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, "runningSession");
-    assert_eq!(out[0].action, InboxAction::Open.as_str());
+    assert_eq!(out[0].kind, InboxKind::RunningSession);
+    assert_eq!(out[0].action, InboxAction::Open);
     assert_eq!(out[0].session_id.as_deref(), Some("s1"));
 }
 
@@ -261,7 +261,7 @@ fn gate_excludes_running_session_double_count() {
     )];
     let out = build_inbox(&sessions, &[], &[], "2026-09-10T13:00:00Z");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, "gate");
+    assert_eq!(out[0].kind, InboxKind::Gate);
 }
 
 #[test]
@@ -342,14 +342,14 @@ fn unparseable_now_keeps_failures_without_panic() {
     )];
     let out = build_inbox(&sessions, &[], &[], "not-a-timestamp");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, "failure");
+    assert_eq!(out[0].kind, InboxKind::Failure);
 }
 
 #[test]
 fn serde_round_trip_camel_case_and_omitted_optionals() {
     let entry = InboxEntry {
-        kind: "gate".to_string(),
-        action: "reply".to_string(),
+        kind: InboxKind::Gate,
+        action: InboxAction::Reply,
         title: "My Session".to_string(),
         detail: None,
         session_id: Some("s1".to_string()),
@@ -371,7 +371,7 @@ fn serde_round_trip_camel_case_and_omitted_optionals() {
     assert!(!obj.contains_key("session_id"));
 
     let round: InboxEntry = serde_json::from_value(v).unwrap();
-    assert_eq!(round.kind, "gate");
+    assert_eq!(round.kind, InboxKind::Gate);
     assert_eq!(round.session_id.as_deref(), Some("s1"));
 }
 fn mk_attention(fingerprint: &str, notified: bool, read: bool) -> PrAttentionRecord {
@@ -393,8 +393,8 @@ fn unread_notified_attention_becomes_an_entry() {
     let records = vec![mk_attention("fp1", true, false)];
     let out = build_inbox(&[], &[], &records, "2026-09-10T13:00:00Z");
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].kind, InboxKind::Attention.as_str());
-    assert_eq!(out[0].action, InboxAction::Open.as_str());
+    assert_eq!(out[0].kind, InboxKind::Attention);
+    assert_eq!(out[0].action, InboxAction::Open);
     assert_eq!(out[0].fingerprint.as_deref(), Some("fp1"));
     assert_eq!(out[0].urgency, 1);
 }

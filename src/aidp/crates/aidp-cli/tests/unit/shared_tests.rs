@@ -1,5 +1,7 @@
 use super::*;
+use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
 use aidp_core::process_runner::{ScriptedOutput, ScriptedProcessRunner, SpawnedChild};
+use aidp_util::names::GEMINI_DIR;
 use std::io::Read;
 use std::process::Output;
 use std::sync::{Arc, Mutex};

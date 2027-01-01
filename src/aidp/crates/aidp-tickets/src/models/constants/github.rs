@@ -15,23 +15,6 @@ pub const DEFAULT_LIMIT: u32 = 200;
 /// Separator between a status and a blocked reason in a `status_labels` key.
 pub const STATUS_REASON_SEPARATOR: char = ':';
 
-/// Blocked reason of an issue with no `CA-n` acceptance criterion.
-pub const NEEDS_REFINE_REASON: &str = "needs-refine";
-
-/// Blocked reason of an issue no routing rule matched.
-pub const NEEDS_ROUTING_REASON: &str = "needs-routing";
-
-/// Blocked reason of an issue labelled skip: never dispatched.
-pub const SKIP_REASON: &str = "skip";
-
-/// Blocked reason of a complete issue still waiting for its ready label.
-pub const NOT_READY_REASON: &str = "not-ready";
-/// Block reason of a ticket whose pull request was closed unmerged.
-pub const PR_CLOSED_REASON: &str = "pr-closed";
-
-/// Prefix of the blocked reason that hands the ticket to the state label it carried on GitHub.
-pub const LABEL_REASON_PREFIX: &str = "label:";
-
 /// Pattern of an acceptance criterion id in an issue body.
 pub const ACCEPTANCE_CRITERION_PATTERN: &str = r"\bCA-\d+\b";
 

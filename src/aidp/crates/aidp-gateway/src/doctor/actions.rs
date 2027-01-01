@@ -10,18 +10,22 @@ use crate::flows::executor::step_at_cursor;
 use crate::flows::facts;
 use crate::flows::registry::{FlowAction, SubprocessAction};
 use crate::flows::FlowEngine;
+use crate::lenient_body::lenient_body;
+use crate::models::bug_reading::BugReading;
 use crate::models::constants::doctor::{
-    AIDP_LABEL, AIDP_TICKET, DOCTOR_ACTOR, GH_PROGRAM, GH_REPO_FLAG, GH_UPDATE_BRANCH,
-    HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP,
-    HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_FILES,
-    PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO, PARAM_RESOURCE, PARAM_STEP, PARAM_SUMMARY,
-    REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST,
+    DOCTOR_ACTOR, GH_PROGRAM, GH_REPO_FLAG, GH_UPDATE_BRANCH, HARNESS_AUTHOR, HARNESS_BASE,
+    HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP, HARNESS_REPO_SKILL, PARAM_CRITERION,
+    PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_FILES, PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO,
+    PARAM_RESOURCE, PARAM_STEP, PARAM_SUMMARY, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY,
+    STATE_TO_TEST,
 };
 use crate::models::constants::flow_actions::{
-    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
+    PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, VERB_TICKET, VERB_TICKET_LABEL,
+    WITH_ALLOW_EXTRA,
 };
 use crate::models::enums::file_change_status::FileChangeStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
+use crate::models::rearm_reading::RearmReading;
 use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
 use crate::unity_lock::resource_key;
 use aidp_core::bounded_process::finish_within;
@@ -184,7 +188,8 @@ fn requeue(target: &ActionTarget<'_>, state: &str) -> DoctorActionResult {
 }
 
 fn label(target: &ActionTarget<'_>, ticket: &str, state: &str) -> DoctorActionResult {
-    let action = SubprocessAction::new([AIDP_TICKET, AIDP_LABEL, PLACEHOLDER_KEY_ARG, state]);
+    let action =
+        SubprocessAction::new([VERB_TICKET, VERB_TICKET_LABEL, PLACEHOLDER_KEY_ARG, state]);
     let runner = target.engine.executor().ports().runner.clone();
     let context = ActionContext {
         key: ticket,
@@ -496,14 +501,16 @@ fn create_bug_ticket(target: &ActionTarget<'_>) -> DoctorActionResult {
     };
     match crate::flows::actions::BugCreateAction.run(&context, &with) {
         ActionOutcome::Ok(outputs) => {
-            if outputs.get("capped").and_then(Value::as_bool) == Some(true) {
+            let reading: BugReading =
+                lenient_body(&serde_json::to_value(outputs).unwrap_or_default());
+            if reading.capped == Some(true) {
                 return Refused(format!(
                     "`{ticket}` already holds the most bugs: none created"
                 ));
             }
-            let number = outputs
-                .get("number")
-                .map(Value::to_string)
+            let number = reading
+                .number
+                .map(|number| number.to_string())
                 .unwrap_or_default();
             Done(format!(
                 "bug #{number} raised under `{ticket}`; the ticket waits for it"
@@ -705,7 +712,9 @@ pub fn follow_up(target: &ActionTarget<'_>, action: DoctorAction) -> FollowUp {
     }
     if relaunch {
         notes.push(match abort_dead_flow(target) {
-            Done(detail) => format!("test relaunched: {detail}"),
+            Done(detail) | DoctorActionResult::Opened { detail, .. } => {
+                format!("test relaunched: {detail}")
+            }
             Failed(detail) | Refused(detail) => format!("test not relaunched: {detail}"),
         });
     }
@@ -726,7 +735,9 @@ fn rearm_cap(target: &ActionTarget<'_>, ticket: &str) -> Result<bool, String> {
     };
     match action.run(&context, &BTreeMap::new()) {
         ActionOutcome::Ok(outputs) => {
-            Ok(outputs.get("rearmed").and_then(Value::as_bool) != Some(false))
+            let reading: RearmReading =
+                lenient_body(&serde_json::to_value(outputs).unwrap_or_default());
+            Ok(reading.rearmed != Some(false))
         }
         other => Err(format!("{other:?}")),
     }
@@ -894,7 +905,10 @@ fn push_patch(
         ],
     );
     match created {
-        Ok(url) => Done(format!("pull request opened on {repo}: {url}")),
+        Ok(url) => DoctorActionResult::Opened {
+            detail: format!("pull request opened on {repo}: {url}"),
+            url,
+        },
         Err(error) => Failed(format!(
             "branch `{branch}` pushed, pull request not opened: {error}"
         )),

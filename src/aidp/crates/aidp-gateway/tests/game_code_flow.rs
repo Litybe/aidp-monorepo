@@ -26,6 +26,7 @@ use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
 use aidp_integrations::mock::{serve_on, MockHandle};
+use aidp_integrations::pr::{build_status, BranchRules, PrStatus};
 use aidp_testkit::scripted_child::ScriptedChild;
 use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use serde_json::{json, Value};
@@ -45,11 +46,12 @@ const README_CONTENTS: &str = "game
 struct DevPr;
 
 impl aidp_gateway::models::PrStatusSource for DevPr {
-    fn status(&self, _key: &str) -> Option<Value> {
-        Some(
-            json!({ "number": PR_NUMBER, "url": format!("https://github.com/{REPO}/pull/{PR_NUMBER}"),
-                     "repo": REPO, "head": { "sha": HEAD_SHA } }),
-        )
+    fn status(&self, _key: &str) -> Option<PrStatus> {
+        let data = json!({ "repository": { "pullRequest": {
+            "number": PR_NUMBER, "url": format!("https://github.com/{REPO}/pull/{PR_NUMBER}"),
+            "headRefOid": HEAD_SHA,
+        } } });
+        build_status(REPO, &data, None, BranchRules::default(), String::new())
     }
 }
 

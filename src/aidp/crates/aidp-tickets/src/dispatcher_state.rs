@@ -22,7 +22,10 @@
 //! (`writer_shape_round_trips_through_the_tolerant_reader`) proves the two
 //! shapes still agree on the wire.
 
-use serde::{Deserialize, Serialize};
+use crate::budget::WindowKind;
+use crate::models::enums::dispatcher_mode::DispatcherMode;
+use crate::models::enums::verdict_kind::VerdictKind;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// `dispatcher.json`'s exact shape — a contract shared
 /// with `docs/gateway-api.md`. Every field is
@@ -32,8 +35,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatcherState {
-    /// `"normal"` | `"waiting"` | `"paused"`. `"waiting"` is lot 10a's.
-    pub mode: String,
+    /// `None`, written as an empty string, before a first tick or for an unknown label.
+    #[serde(with = "mode_text")]
+    pub mode: Option<DispatcherMode>,
     pub paused: bool,
     /// `null` until lot 10a's budget guard can set it.
     pub wait_until: Option<String>,
@@ -133,9 +137,10 @@ pub struct ProviderBudgetState {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetState {
-    /// `"allow"` | `"conservative"` | `"wait"` | `"paused"`; empty string
-    /// on a state that predates a first budget-aware tick.
-    pub verdict: String,
+    /// `None`, written as an empty string, before a first budget-aware tick or for an unknown
+    /// label.
+    #[serde(with = "verdict_text")]
+    pub verdict: Option<VerdictKind>,
     pub max_launches: usize,
     /// Human-readable explanation, e.g. `"fenêtre 5 h à 87 % ≥ 80 %"`. Empty when there is nothing to say.
     pub why: String,
@@ -149,7 +154,8 @@ pub struct BudgetState {
     /// RFC3339, or `null` when no 5h window is known.
     pub resets_at_5h: Option<String>,
     /// `"5h"` | `"7d"` | `null` — which window a `wait` verdict is waiting on.
-    pub wait_window: Option<String>,
+    #[serde(default, deserialize_with = "known_window")]
+    pub wait_window: Option<WindowKind>,
     /// RFC3339 of the snapshot this verdict was computed from, or `null`.
     pub observed_at: Option<String>,
     /// Provider carrying launches for this tick when multi-provider routing is active.
@@ -161,6 +167,56 @@ pub struct BudgetState {
     /// Per-provider breakdown across the routing chain evaluated for this tick.
     #[serde(default)]
     pub providers: Vec<ProviderBudgetState>,
+}
+
+/// An unknown window label reads as `None` so the rest of the state still loads.
+fn known_window<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<WindowKind>, D::Error> {
+    let label = Option::<String>::deserialize(deserializer)?;
+    Ok(label.and_then(|label| {
+        [WindowKind::FiveHour, WindowKind::SevenDay]
+            .into_iter()
+            .find(|window| window.short_key() == label)
+    }))
+}
+
+/// The wire form of [`DispatcherState::mode`]: the label, else an empty string.
+mod mode_text {
+    use super::DispatcherMode;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        mode: &Option<DispatcherMode>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(mode.map_or("", DispatcherMode::as_str))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<DispatcherMode>, D::Error> {
+        String::deserialize(deserializer).map(|label| DispatcherMode::from_label(&label))
+    }
+}
+
+/// The wire form of [`BudgetState::verdict`]: the label, else an empty string.
+mod verdict_text {
+    use super::VerdictKind;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        verdict: &Option<VerdictKind>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(verdict.map_or("", VerdictKind::as_str))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<VerdictKind>, D::Error> {
+        String::deserialize(deserializer).map(|label| VerdictKind::from_label(&label))
+    }
 }
 
 #[cfg(test)]

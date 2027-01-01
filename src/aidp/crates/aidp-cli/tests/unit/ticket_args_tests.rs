@@ -37,6 +37,10 @@ fn the_help_lists_every_variant_of_the_closed_ticket_sets() {
         Source::ALL
     );
     assert_eq!(
+        ISSUE_TYPE.listed.iter().map(|c| c.2).collect::<Vec<_>>(),
+        IssueType::ALL
+    );
+    assert_eq!(
         TRACK.listed.iter().map(|c| c.2).collect::<Vec<_>>(),
         Track::ALL
     );

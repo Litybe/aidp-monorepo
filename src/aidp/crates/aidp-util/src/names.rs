@@ -42,3 +42,5 @@ pub const AGENTS_DIR: &str = ".agents";
 pub const GEMINI_DIR: &str = ".gemini";
 /// Ticket worktrees under a project.
 pub const WORKTREES_DIR: &str = "worktrees";
+/// Added to the name of a file to keep its previous content.
+pub const BACKUP_SUFFIX: &str = ".bak";

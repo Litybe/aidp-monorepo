@@ -32,11 +32,9 @@ pub struct RunCosts {
 }
 
 impl RunCosts {
-    /// The figures of the database serving `vault`; empty for an empty vault path.
-    pub fn open(vault: &Path) -> Self {
-        let database = (!vault.as_os_str().is_empty())
-            .then(|| database_of_vault(vault))
-            .flatten();
+    /// The figures of the database serving `vault`; empty without a vault.
+    pub fn open(vault: Option<&Path>) -> Self {
+        let database = vault.and_then(database_of_vault);
         RunCosts { database }
     }
 

@@ -16,7 +16,3 @@ pub const HOLDER_SESSION_PREFIX: &str = "session ";
 pub const HOLDER_WORKFLOW_STAGE: &str = "workflow stage";
 /// Text naming a workflow stage in the busy message of the fix route.
 pub const HOLDER_STAGE_PREFIX: &str = "workflow stage ";
-/// Text naming the run of a workflow stage in the busy message of the fix route.
-pub const HOLDER_RUN_INFIX: &str = " of run ";
-/// Text naming the session holding the branch in the busy message of the fix route.
-pub const HOLDER_SESSION_INFIX: &str = " of session ";

@@ -35,6 +35,7 @@ struct FakeGithub {
     created: Mutex<Vec<(String, String, Vec<String>)>>,
     comments: Mutex<Vec<(u64, String)>>,
     fail_link: Mutex<bool>,
+    fail_listing: Mutex<bool>,
 }
 
 impl FakeGithub {
@@ -160,6 +161,9 @@ impl GithubPort for FakeGithub {
     }
 
     fn sub_issues(&self, _repo: &str, parent: u64) -> anyhow::Result<Vec<SubIssue>> {
+        if *self.fail_listing.lock().unwrap() {
+            anyhow::bail!("gh is down");
+        }
         Ok(self
             .sub_issues
             .lock()
@@ -329,6 +333,19 @@ fn a_link_that_fails_still_leaves_the_bug_and_its_blocker() {
     assert!(outcome.changed && !outcome.linked);
     assert_eq!(outcome.bug, "GH-301");
     assert_eq!(blockers_of(&mirror(&workspace, PARENT_KEY)).len(), 1);
+}
+
+#[test]
+fn an_unreadable_sub_issue_list_raises_no_bug() {
+    let fake = FakeGithub::default();
+    let workspace = vault_with_parent("bug-listing-fails", &fake);
+    *fake.fail_listing.lock().unwrap() = true;
+    let store = TicketStore::open(workspace.path()).unwrap();
+
+    let raised = create_allowing(&store, &fake, PARENT_KEY, "feat/x", "s", "w", "r", 0);
+
+    assert!(raised.is_err());
+    assert!(fake.created.lock().unwrap().is_empty());
 }
 
 #[test]

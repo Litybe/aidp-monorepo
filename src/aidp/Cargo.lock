@@ -61,6 +61,7 @@ name = "aidp-cli"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-daemon-client",
  "aidp-flows",
@@ -97,6 +98,7 @@ dependencies = [
 name = "aidp-core"
 version = "8.9.0"
 dependencies = [
+ "aidp-agents",
  "aidp-state",
  "aidp-testkit",
  "aidp-util",
@@ -426,6 +428,7 @@ name = "aidp-provider-hermes"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-provider-stdio",
  "aidp-testkit",
@@ -445,6 +448,7 @@ name = "aidp-provider-stdio"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-util",
  "aidp-workspace-hack",
@@ -467,6 +471,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -562,6 +567,8 @@ dependencies = [
  "once_cell",
  "proc-macro2",
  "quote",
+ "regex-automata",
+ "regex-syntax",
  "rusqlite",
  "rustix",
  "serde",

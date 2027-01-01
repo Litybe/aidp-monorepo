@@ -11,7 +11,6 @@ use crate::pr_comments::count_conversation_comments;
 use crate::workflow_run::artifact_names_args;
 use crate::IntegrationError;
 use aidp_util::paths::file_stem_string;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -24,10 +23,9 @@ fn run_gh(args: &[&str], repo: Option<&str>) -> Result<String, IntegrationError>
     gh(args, repo).map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
-fn field<'a>(resolved: &'a Value, key: &str) -> Result<&'a str, IntegrationError> {
-    resolved
-        .get(key)
-        .and_then(Value::as_str)
+fn required<'a>(value: &'a Option<String>, key: &str) -> Result<&'a str, IntegrationError> {
+    value
+        .as_deref()
         .ok_or_else(|| IntegrationError::upstream(format!("pull request without {key}")))
 }
 
@@ -136,10 +134,10 @@ pub fn pr_tests(
 ) -> Result<PrTestsFetch, IntegrationError> {
     let resolved = pr_resolve_checked(Some(&number.to_string()), repo)?
         .ok_or_else(|| IntegrationError::not_found(NO_PULL_REQUEST))?;
-    let slug = field(&resolved, REPO_KEY)?;
+    let slug = required(&resolved.repo, REPO_KEY)?;
     let mut fetch = PrTestsFetch {
-        head_sha: field(&resolved, HEAD_SHA_KEY)?.to_string(),
-        run: newest_run(workflow, field(&resolved, HEAD_REF_KEY)?, repo)?,
+        head_sha: required(&resolved.head_sha, HEAD_SHA_KEY)?.to_string(),
+        run: newest_run(workflow, required(&resolved.head_ref, HEAD_REF_KEY)?, repo)?,
         test_rounds: count_conversation_comments(slug, number, TEST_ROUND_MARKER)?,
         ..PrTestsFetch::default()
     };

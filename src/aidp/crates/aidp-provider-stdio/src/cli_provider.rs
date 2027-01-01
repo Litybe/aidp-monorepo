@@ -6,11 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aidp_agents::models::model_map::ModelMap;
 use aidp_agents::{
     AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ExternalSession,
     ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
-    ProviderEntry, QuotaReport, QuotaSubscription, TokenUsage, VoiceSupport,
+    ProviderEntry, ProviderLayout, QuotaReport, QuotaSubscription, TokenUsage, VoiceSupport,
 };
+use aidp_api_types::SubagentUsage;
 use aidp_core::process_runner::ProcessRunner;
 
 use crate::launch::{check_launch, is_reserved_env, launch_env, unenforced_restrictions};
@@ -104,6 +106,25 @@ pub trait CliDescriptor: Default + Send + Sync + Sized + 'static {
 
     fn list_all_external_sessions() -> Vec<ExternalSessionSummary> {
         Vec::new()
+    }
+
+    fn layout() -> ProviderLayout {
+        ProviderLayout::default()
+    }
+
+    fn subagent_usages(
+        _provider: &CliProvider<Self>,
+        _parent_session_id: &str,
+    ) -> Vec<SubagentUsage> {
+        Vec::new()
+    }
+
+    fn subagent_transcript(_requested: &str) -> Option<String> {
+        None
+    }
+
+    fn model_map() -> Option<ModelMap> {
+        None
     }
 
     fn archived_sessions(
@@ -247,6 +268,22 @@ impl<D: CliDescriptor> AgentProvider for CliProvider<D> {
 
     fn quota_source_key(&self) -> Option<String> {
         D::quota_source_key(self)
+    }
+
+    fn layout(&self) -> ProviderLayout {
+        D::layout()
+    }
+
+    fn subagent_usages(&self, parent_session_id: &str) -> Vec<SubagentUsage> {
+        D::subagent_usages(self, parent_session_id)
+    }
+
+    fn subagent_transcript(&self, requested: &str) -> Option<String> {
+        D::subagent_transcript(requested)
+    }
+
+    fn model_map(&self) -> Option<ModelMap> {
+        D::model_map()
     }
 
     fn interactive_command(

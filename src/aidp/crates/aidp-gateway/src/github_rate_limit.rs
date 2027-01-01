@@ -20,7 +20,7 @@ pub struct GhRateLimitReader;
 
 impl RateLimitReader for GhRateLimitReader {
     fn read(&self) -> Result<GithubRateLimit, String> {
-        rate_limit(&OsGhRunner::new(), &SystemClock)
+        rate_limit(&OsGhRunner::new(), &SystemClock).map_err(|error| error.to_string())
     }
 }
 

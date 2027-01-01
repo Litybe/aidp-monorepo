@@ -2,8 +2,7 @@
 //! terms to recognize. The audio goes from the front to Google, never through the daemon.
 
 use crate::models::constants::dictation::{
-    DEFAULT_TERMS, HEADER_API_KEY, INVALID_ANSWER, KEY_FILE, MAX_TERMS, NOT_CONFIGURED, TOKEN_URL,
-    UNREACHABLE, VOCABULARY_FILE,
+    DEFAULT_TERMS, KEY_FILE, MAX_TERMS, NOT_CONFIGURED, TOKEN_URL, VOCABULARY_FILE,
 };
 use crate::models::dictation_session::DictationSession;
 use crate::models::enums::ApiStatus;
@@ -52,18 +51,25 @@ pub fn open_session(
 pub fn mint_token(key: &str) -> Result<String, Failure> {
     let answer = crate::net::agent()
         .post(TOKEN_URL)
-        .set(HEADER_API_KEY, key)
+        .set("x-goog-api-key", key)
         .send_json(GeminiAuthTokenRequest { uses: 1 });
     match answer {
         Ok(response) => response
             .into_json::<GeminiAuthToken>()
             .map(|token| token.name)
-            .map_err(|_| (ApiStatus::Upstream, INVALID_ANSWER.to_string())),
+            .map_err(|_| {
+                (
+                    ApiStatus::Upstream,
+                    "Gemini answered without a token".to_string(),
+                )
+            }),
         Err(ureq::Error::Status(status, _)) => Err((
             ApiStatus::Upstream,
             format!("Gemini refused the key or the request (HTTP {status})"),
         )),
-        Err(ureq::Error::Transport(_)) => Err((ApiStatus::Upstream, UNREACHABLE.to_string())),
+        Err(ureq::Error::Transport(_)) => {
+            Err((ApiStatus::Upstream, "Gemini is unreachable".to_string()))
+        }
     }
 }
 

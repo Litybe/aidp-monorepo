@@ -7,6 +7,7 @@ use crate::models::constants::knowledge_proposals::{
     WIKILINK_OPEN,
 };
 use crate::models::constants::paths::{MARKDOWN_EXT, SEPARATOR};
+use crate::models::enums::open_label::OpenLabel;
 use crate::models::enums::{Domain, NoteStatus, ProposalAction, ProposalOutcome, ProposalScope};
 use crate::models::inbox_decision::InboxDecision;
 use crate::models::inbox_entry::InboxEntry;
@@ -42,8 +43,15 @@ impl KnowledgeInbox {
     /// The notes waiting for review, by file name.
     pub fn list(&self) -> Result<Vec<InboxEntry>> {
         let dir = self.vault.inbox_dir();
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            return Ok(Vec::new());
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(cause) => {
+                return Err(MemoryError::Unreadable {
+                    context: format!("cannot read {}", dir.display()),
+                    cause,
+                })
+            }
         };
         let mut files: Vec<PathBuf> = entries
             .flatten()
@@ -60,15 +68,21 @@ impl KnowledgeInbox {
     fn entry_of(&self, path: &Path) -> Result<InboxEntry> {
         let content = std::fs::read_to_string(path)?;
         let stem = file_stem_string(path);
-        let front = front_of(&content);
+        let front = front_of(&content).unwrap_or_else(|error| {
+            tracing::warn!(path = %path.display(), %error, "inbox note listed without its frontmatter");
+            InboxFrontmatter::default()
+        });
+        let domain = front.domain.clone().unwrap_or_default();
+        let action = match &front.action {
+            Some(raw) => ProposalAction::from_label(raw)
+                .map_or_else(|| OpenLabel::Other(raw.clone()), OpenLabel::Known),
+            None => OpenLabel::Known(ProposalAction::Add),
+        };
         Ok(InboxEntry {
             path: vault_relative(&self.vault.root, path),
             title: parse_knowledge(&content, &stem).title,
-            domain: front.domain.clone().unwrap_or_default(),
-            action: front
-                .action
-                .clone()
-                .unwrap_or_else(|| ProposalAction::Add.to_string()),
+            domain: Domain::from_label(&domain).map_or(OpenLabel::Other(domain), OpenLabel::Known),
+            action,
             target: front.target.as_deref().map(unlink),
             candidate_of: front.candidate_of.as_deref().map(unlink),
             source: front.source,
@@ -79,7 +93,7 @@ impl KnowledgeInbox {
     pub fn approve(&self, name: &str) -> Result<InboxDecision> {
         let file = self.resolve(name)?;
         let content = std::fs::read_to_string(&file)?;
-        let front = front_of(&content);
+        let front = front_of(&content)?;
         let action = front
             .action
             .as_deref()
@@ -212,10 +226,17 @@ fn is_note(path: &Path) -> bool {
             .is_some_and(|extension| extension == MARKDOWN_EXT)
 }
 
-fn front_of(content: &str) -> InboxFrontmatter {
-    split_frontmatter(content)
-        .and_then(|(yaml, _)| serde_yaml::from_str(&yaml).ok())
-        .unwrap_or_default()
+/// The frontmatter of an inbox note; a note without one reads as empty.
+fn front_of(content: &str) -> Result<InboxFrontmatter> {
+    match split_frontmatter(content) {
+        Some((yaml, _)) if !yaml.trim().is_empty() => {
+            serde_yaml::from_str(&yaml).map_err(|error| MemoryError::Malformed {
+                context: "invalid inbox note frontmatter".to_string(),
+                cause: Box::new(error),
+            })
+        }
+        _ => Ok(InboxFrontmatter::default()),
+    }
 }
 
 /// `[[Knowledge/a/b]]` becomes `Knowledge/a/b.md`; other values are returned trimmed.

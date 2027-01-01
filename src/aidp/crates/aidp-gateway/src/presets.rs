@@ -6,6 +6,7 @@ use crate::ids::new_id;
 use crate::launcher::RunLauncher;
 use crate::lenient_body::lenient_body;
 use crate::models::enums::engine::Engine;
+use crate::models::enums::OriginKind;
 use crate::models::launched_run::LaunchedRun;
 use crate::models::preset_input::PresetInput;
 use crate::sessions::{Origin, StartRequest};
@@ -20,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const PRESETS_FILE: &str = "presets.json";
-const ORIGIN_KIND_PRESET: &str = "preset";
 const EVENT_PRESET_SAVED: &str = "preset.saved";
 pub(crate) const NOT_FOUND_MESSAGE: &str = "preset not found";
 
@@ -183,7 +183,7 @@ impl Presets {
             model: preset.model.clone(),
             effort: preset.effort.clone(),
             origin: Some(Origin {
-                kind: ORIGIN_KIND_PRESET.to_string(),
+                kind: OriginKind::Preset.as_str().to_string(),
                 r#ref: Some(preset.id.clone()),
                 label: Some(preset.name.clone()),
             }),

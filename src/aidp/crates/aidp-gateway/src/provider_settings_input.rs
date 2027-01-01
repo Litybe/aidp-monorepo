@@ -16,10 +16,8 @@ use aidp_agents::{
 use serde_json::{Map, Value};
 
 use crate::models::constants::provider_settings::{
-    MESSAGE_BAD_CONDITION, MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_CLAUDE_RUNNER,
-    MESSAGE_COOLDOWN, MESSAGE_DUPLICATE_ENV, MESSAGE_DUPLICATE_ID, MESSAGE_NO_STORED_SECRET,
-    MESSAGE_NO_VALUE, MESSAGE_RESERVED_ID, MESSAGE_RUNNER_REQUIRED, MESSAGE_UNENFORCED_RULES,
-    MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS, SECRET_NAME_WORDS,
+    MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_DUPLICATE_ENV, SECRET_NAME_MARKERS,
+    SECRET_NAME_WORDS,
 };
 use crate::models::enums::ProviderSettingsFailure;
 use crate::models::provider_env_from_input::ProviderEnvFromInput;
@@ -29,14 +27,10 @@ use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
 use crate::models::setting_issue::SettingIssue;
 
-const DEFAULT_KEY: &str = "default";
 const ENV_KEY: &str = "env";
-const ARGS_KEY: &str = "args";
 const ENV_FROM_KEY: &str = "envFrom";
-const ENV_FROM_FILE_KEY: &str = "env_from";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
-const UNENFORCED_RULES_FILE_KEY: &str = "unenforced_rules";
-const RESERVED_IDS: [&str; 2] = [FAKE_PROVIDER, DEFAULT_KEY];
+const RESERVED_IDS: [&str; 2] = [FAKE_PROVIDER, "default"];
 const REDACTION: &str = "\"…\"";
 
 /// The config document a valid request stands for, and the config it loads as.
@@ -216,9 +210,9 @@ fn build_entry(
     let refusal = if id.is_empty() {
         Some(MESSAGE_BLANK)
     } else if RESERVED_IDS.contains(&id) {
-        Some(MESSAGE_RESERVED_ID)
+        Some("reserved id")
     } else if built.entries.contains_key(id) {
-        Some(MESSAGE_DUPLICATE_ID)
+        Some("duplicate provider id")
     } else {
         None
     };
@@ -246,7 +240,7 @@ fn build_entry(
         args: input
             .args
             .clone()
-            .unwrap_or_else(|| stored_field(current, id, ARGS_KEY)),
+            .unwrap_or_else(|| stored_field(current, id, "args")),
         models: aidp_agents::canonical_models(&input.models),
         runner,
         env,
@@ -282,7 +276,7 @@ fn build_unenforced_rules(
     issues: &mut Vec<SettingIssue>,
 ) -> UnenforcedRules {
     let Some(named) = input.unenforced_rules.as_deref() else {
-        return stored_field(current, id, UNENFORCED_RULES_FILE_KEY);
+        return stored_field(current, id, "unenforced_rules");
     };
     UnenforcedRules::ALL
         .into_iter()
@@ -290,7 +284,7 @@ fn build_unenforced_rules(
         .unwrap_or_else(|| {
             issues.push(SettingIssue::new(
                 format!("{prefix}.{UNENFORCED_RULES_KEY}"),
-                MESSAGE_UNENFORCED_RULES,
+                "must be refuse or allow",
             ));
             UnenforcedRules::default()
         })
@@ -306,12 +300,12 @@ fn build_runner(
     let path = format!("{prefix}.runner");
     if id == CLAUDE_PROVIDER {
         if named.is_some_and(|name| name != ProviderRunner::Claude.as_str()) {
-            issues.push(SettingIssue::new(path, MESSAGE_CLAUDE_RUNNER));
+            issues.push(SettingIssue::new(path, "the claude entry runs on claude"));
         }
         return None;
     }
     let Some(name) = named else {
-        issues.push(SettingIssue::new(path, MESSAGE_RUNNER_REQUIRED));
+        issues.push(SettingIssue::new(path, "a runner is required"));
         return None;
     };
     let found = ProviderRunner::ALL
@@ -351,7 +345,10 @@ fn build_env(
             issues.push(SettingIssue::new(path, MESSAGE_DUPLICATE_ENV));
         } else {
             match (&item.value, item.keep) {
-                (Some(_), true) => issues.push(SettingIssue::new(path, MESSAGE_VALUE_AND_KEEP)),
+                (Some(_), true) => issues.push(SettingIssue::new(
+                    path,
+                    "give either value or keep, not both",
+                )),
                 (Some(value), false) => {
                     env.insert(name.to_string(), value.clone());
                 }
@@ -362,9 +359,9 @@ fn build_env(
                     Some(value) => {
                         env.insert(name.to_string(), value.to_string());
                     }
-                    None => issues.push(SettingIssue::new(path, MESSAGE_NO_STORED_SECRET)),
+                    None => issues.push(SettingIssue::new(path, "no stored value to keep")),
                 },
-                (None, false) => issues.push(SettingIssue::new(path, MESSAGE_NO_VALUE)),
+                (None, false) => issues.push(SettingIssue::new(path, "give a value or keep: true")),
             }
         }
     }
@@ -380,7 +377,7 @@ fn build_env_from(
     issues: &mut Vec<SettingIssue>,
 ) -> BTreeMap<String, String> {
     let Some(links) = input.env_from.as_deref() else {
-        return stored_field(current, id, ENV_FROM_FILE_KEY);
+        return stored_field(current, id, "env_from");
     };
     let mut env_from = BTreeMap::new();
     for ProviderEnvFromInput { name, source } in links {
@@ -403,7 +400,7 @@ fn build_routing(input: &RoutingInput, issues: &mut Vec<SettingIssue>) -> Routin
         Some(minutes) if minutes < 0 => {
             issues.push(SettingIssue::new(
                 format!("{ROUTING_KEY}.cooldownMinutes"),
-                MESSAGE_COOLDOWN,
+                "must be 0 or more",
             ));
             DEFAULT_COOLDOWN_MINUTES
         }
@@ -450,7 +447,7 @@ fn build_conditions(
             Err(error) => issues.push(SettingIssue::new(
                 format!("{prefix}.when.{key}"),
                 format!(
-                    "{MESSAGE_BAD_CONDITION}: {}",
+                    "unknown or malformed condition: {}",
                     redact_quoted(&error.to_string())
                 ),
             )),

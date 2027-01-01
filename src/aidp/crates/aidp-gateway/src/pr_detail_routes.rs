@@ -33,6 +33,7 @@ use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::pr_file::PrFile;
 use aidp_integrations::models::review_draft::ReviewDraft;
+use aidp_integrations::pr::wire_name;
 use aidp_integrations::pr_detail::{line_in_diff, pr_detail, pr_file_diff, pr_files};
 use aidp_integrations::pr_writes;
 use aidp_unity::diff_alerts::unity_diff_alerts;
@@ -42,14 +43,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 const MAX_FILE_DIFF_FALLBACKS: usize = 10;
-const NO_HEAD_MESSAGE: &str = "pull request status carries no head sha";
-const NOT_YOUR_COMMENT_MESSAGE: &str = "only the author of a comment can change it";
-const OWN_PR_MESSAGE: &str = "cannot approve or request changes on your own pull request";
-const LINE_OUTSIDE_DIFF_MESSAGE: &str = "the line is outside the diff of the file";
-const FILE_NOT_IN_DIFF_MESSAGE: &str = "the file is not part of the pull request diff";
-const EMPTY_BODY_MESSAGE: &str = "the comment body is empty";
-const EMPTY_REVIEW_MESSAGE: &str = "a comment review needs a summary or at least one draft";
-const NO_BLOB_MESSAGE: &str = "the file has no blob sha to mark";
 const BAD_COMMENT_ID_MESSAGE: &str = "comment id must be numeric";
 
 fn to_value(payload: impl Serialize) -> Result<Value, PrRouteError> {
@@ -74,8 +67,12 @@ fn read_state(
     number: u64,
 ) -> Result<PrWriteState, PrRouteError> {
     let status = handle_status(ctx.cache, repo, number, true)?;
-    PrWriteState::from_status(&status)
-        .ok_or_else(|| PrRouteError::refused(ApiStatus::Upstream, NO_HEAD_MESSAGE))
+    PrWriteState::from_status(&status).ok_or_else(|| {
+        PrRouteError::refused(
+            ApiStatus::Upstream,
+            "pull request status carries no head sha",
+        )
+    })
 }
 
 fn finish(
@@ -110,7 +107,7 @@ fn find_file(
     }
     Err(PrRouteError::refused(
         ApiStatus::BadRequest,
-        FILE_NOT_IN_DIFF_MESSAGE,
+        "the file is not part of the pull request diff",
     ))
 }
 
@@ -137,7 +134,7 @@ fn ensure_in_diff(
     } else {
         Err(PrRouteError::refused(
             ApiStatus::BadRequest,
-            LINE_OUTSIDE_DIFF_MESSAGE,
+            "the line is outside the diff of the file",
         ))
     }
 }
@@ -166,7 +163,7 @@ fn ensure_own_comment(
         Some(viewer) if viewer.eq_ignore_ascii_case(&author) => Ok(()),
         _ => Err(PrRouteError::refused(
             ApiStatus::Forbidden,
-            NOT_YOUR_COMMENT_MESSAGE,
+            "only the author of a comment can change it",
         )),
     }
 }
@@ -175,7 +172,7 @@ fn ensure_body(body: &str) -> Result<(), PrRouteError> {
     if body.trim().is_empty() {
         return Err(PrRouteError::refused(
             ApiStatus::BadRequest,
-            EMPTY_BODY_MESSAGE,
+            "the comment body is empty",
         ));
     }
     Ok(())
@@ -312,22 +309,15 @@ pub fn handle_diff(
             }
         })
         .collect();
-    let pointer = |p: &str| {
-        status
-            .as_ref()
-            .and_then(|v| v.pointer(p))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
     let alerts = unity_diff_alerts(&files, !listed.has_more);
     to_value(StructuredDiff {
-        title: pointer("/title"),
-        branch: pointer("/head/ref"),
-        base_branch: pointer("/base/ref"),
+        title: status.as_ref().and_then(|found| found.title.clone()),
+        branch: status.as_ref().map(|found| found.head.name.clone()),
+        base_branch: status.as_ref().map(|found| found.base.name.clone()),
         repo: Some(query.repo.clone()),
         number: u32::try_from(query.number).ok(),
-        head_sha: pointer("/head/sha"),
-        state: pointer("/state"),
+        head_sha: status.as_ref().and_then(|found| found.head.sha.clone()),
+        state: status.as_ref().map(|found| wire_name(found.state)),
         commit_sha: None,
         commit_message: None,
         insertions: total_insertions,
@@ -525,13 +515,16 @@ fn ensure_review_allowed(
         ReviewEvent::Approve | ReviewEvent::RequestChanges
     );
     if judges && state.is_own_pr() {
-        return Err(PrRouteError::refused(ApiStatus::Conflict, OWN_PR_MESSAGE)
-            .because(PrRefusalReason::OwnPr));
+        return Err(PrRouteError::refused(
+            ApiStatus::Conflict,
+            "cannot approve or request changes on your own pull request",
+        )
+        .because(PrRefusalReason::OwnPr));
     }
     if request.event == ReviewEvent::Comment && request.body.trim().is_empty() && draft_count == 0 {
         return Err(PrRouteError::refused(
             ApiStatus::BadRequest,
-            EMPTY_REVIEW_MESSAGE,
+            "a comment review needs a summary or at least one draft",
         ));
     }
     Ok(())
@@ -594,9 +587,9 @@ pub fn handle_viewed(
 ) -> Result<Value, PrRouteError> {
     if request.viewed {
         let file = find_file(ctx, &request.repo, request.number, &request.path)?;
-        let sha = file
-            .sha
-            .ok_or_else(|| PrRouteError::refused(ApiStatus::BadRequest, NO_BLOB_MESSAGE))?;
+        let sha = file.sha.ok_or_else(|| {
+            PrRouteError::refused(ApiStatus::BadRequest, "the file has no blob sha to mark")
+        })?;
         ctx.viewed
             .mark(&request.repo, request.number, &request.path, &sha)
             .map_err(PrRouteError::store)?;

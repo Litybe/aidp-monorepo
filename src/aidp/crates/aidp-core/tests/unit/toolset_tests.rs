@@ -127,7 +127,7 @@ fn fixture_pipeline(stages: Vec<Stage>) -> Pipeline {
         id: "toolset-test".to_string(),
         name: String::new(),
         description: String::new(),
-        kind: "pipeline".to_string(),
+        kind: "pipeline".into(),
         policy: Vec::new(),
         inputs: Default::default(),
         settings: Default::default(),
@@ -168,4 +168,19 @@ fn bare_stage(name: &str) -> Stage {
         knowledge: None,
         body: Vec::new(),
     }
+}
+
+#[test]
+fn an_unreadable_agent_definition_is_warned_and_an_absent_one_is_not() {
+    let workspace = aidp_testkit::TempWorkspace::new("toolset-unreadable");
+    let dir = workspace.path();
+    assert_eq!(
+        crate::captured_logs::logs_of(|| assert!(!registry_has_toolset(dir, "reviewer"))),
+        ""
+    );
+    std::fs::write(dir.join("reviewer.md"), [0xC3, 0x28]).unwrap();
+
+    let logs = crate::captured_logs::logs_of(|| assert!(!registry_has_toolset(dir, "reviewer")));
+
+    assert!(logs.contains("reviewer.md"), "{logs}");
 }

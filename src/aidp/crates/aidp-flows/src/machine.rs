@@ -16,7 +16,7 @@ use crate::models::constants::merge::{
     DEPLOY_ACTION_PREFIX, MERGE_ACTION, MERGE_NOT_DONE_DETAIL, OUTPUT_CONFLICT, OUTPUT_DECISION,
     OUTPUT_MERGED,
 };
-use crate::models::constants::resource;
+use crate::models::constants::ticket_source::TICKET_SOURCE;
 pub use crate::models::enums::{
     ActionOutcome, EffectKind, EffectName, Event, FlowEvent, HumanDecision, ManualRequest,
     PipelineRunStatus, StepReason,
@@ -47,7 +47,6 @@ const CTX_TICKET: &str = "ticket";
 const CTX_STATUS: &str = "status";
 const CTX_OUTPUTS: &str = "outputs";
 const CTX_ITERATION: &str = "iteration";
-const TICKET_SOURCE: &str = "source";
 
 fn context_of(state: &FlowState, prefix: &str) -> Context {
     let mut steps = Map::new();
@@ -254,7 +253,7 @@ impl Run<'_> {
                 rid.clone(),
                 StepState {
                     status: StepStatus::Skipped,
-                    reason: Some(StepReason::Forced.as_str().to_string()),
+                    reason: Some(StepReason::Forced),
                     detail: Some(format!("{FORCED_DETAIL_PREFIX}{name}")),
                     outputs: outputs.clone(),
                     finished_at: Some(self.at.clone()),
@@ -509,7 +508,7 @@ impl Run<'_> {
     fn mark_skipped(&mut self, rid: &str, reason: StepReason, detail: String) {
         if let Some(step_state) = self.state.steps.get_mut(rid) {
             step_state.status = StepStatus::Skipped;
-            step_state.reason = Some(reason.as_str().to_string());
+            step_state.reason = Some(reason);
             step_state.detail = Some(detail.clone());
             step_state.finished_at = Some(self.at.clone());
         }
@@ -656,7 +655,7 @@ impl Run<'_> {
         };
         if let Some(step_state) = self.state.steps.get_mut(&rid) {
             step_state.status = StepStatus::WaitingExternal;
-            step_state.reason = Some(reason.as_str().to_string());
+            step_state.reason = Some(reason);
             step_state.detail = Some(detail.clone());
         }
         self.journal(format!("step {rid} waiting: {detail}"));
@@ -675,7 +674,7 @@ impl Run<'_> {
                 .is_some_and(|step| step.on_error == OnError::Warn);
         if let Some(step_state) = self.state.steps.get_mut(&rid) {
             step_state.status = status;
-            step_state.reason = Some(reason.as_str().to_string());
+            step_state.reason = Some(reason);
             step_state.detail = Some(detail.clone());
             step_state.finished_at = Some(self.at.clone());
             if warn_only {
@@ -883,7 +882,9 @@ impl Run<'_> {
                 };
                 self.fail_current(StepStatus::Failed, StepReason::PipelineFailed, detail)
             }
-            _ => self.fail_current(
+            PipelineRunStatus::Orphaned
+            | PipelineRunStatus::Cancelled
+            | PipelineRunStatus::Other(_) => self.fail_current(
                 StepStatus::Escalated,
                 StepReason::RunStatus,
                 format!("pipeline run ended {}", run_status.as_str()),
@@ -931,7 +932,7 @@ impl Run<'_> {
         self.expect_running_pipeline(step, "starting")?;
         if let Some(step_state) = self.state.steps.get_mut(step) {
             step_state.status = StepStatus::WaitingExternal;
-            step_state.reason = Some(StepReason::Budget.as_str().to_string());
+            step_state.reason = Some(StepReason::Budget);
         }
         self.hold_start(step);
         self.journal(format!("step {step} waiting for budget"));
@@ -943,7 +944,7 @@ impl Run<'_> {
         self.expect_running_pipeline(step, "starting")?;
         if let Some(step_state) = self.state.steps.get_mut(step) {
             step_state.status = StepStatus::WaitingExternal;
-            step_state.reason = Some(format!("{}{resource}", resource::REASON_PREFIX));
+            step_state.reason = Some(StepReason::waiting_for(resource));
         }
         self.hold_start(step);
         self.journal(format!("step {step} waiting for resource {resource}"));
@@ -956,7 +957,7 @@ impl Run<'_> {
         self.expect_running_pipeline(step, "starting")?;
         if let Some(step_state) = self.state.steps.get_mut(step) {
             step_state.status = StepStatus::WaitingHuman;
-            step_state.reason = Some(StepReason::TicketBudget.as_str().to_string());
+            step_state.reason = Some(StepReason::TicketBudget);
             step_state.detail = Some(detail.to_string());
         }
         self.hold_start(step);
@@ -975,7 +976,7 @@ impl Run<'_> {
         };
         let known = step_state.has_reason(StepReason::AgentQuestion)
             && step_state.detail.as_deref() == Some(detail);
-        step_state.reason = Some(StepReason::AgentQuestion.as_str().to_string());
+        step_state.reason = Some(StepReason::AgentQuestion);
         step_state.detail = Some(detail.to_string());
         if !known {
             self.journal(format!("step {step} waiting for an answer: {detail}"));
@@ -1167,7 +1168,7 @@ impl Run<'_> {
     fn fail_as_aborted(&mut self, rid: &str) {
         if let Some(step_state) = self.state.steps.get_mut(rid) {
             step_state.status = StepStatus::Failed;
-            step_state.reason = Some(StepReason::Aborted.as_str().to_string());
+            step_state.reason = Some(StepReason::Aborted);
             step_state.finished_at = Some(self.at.clone());
         }
     }

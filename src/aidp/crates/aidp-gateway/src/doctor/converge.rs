@@ -13,6 +13,7 @@ use crate::models::{
 };
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
+use aidp_integrations::pr::{wire_name, PrStatus};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -42,7 +43,6 @@ const EXIT_ONE_FRAGMENTS: [&str; 7] = [
     "exit status 1",
     "exit=1",
 ];
-const FIDELITY_KEY: &str = "fidelity_exit_1";
 const KNOWN_SIGNATURES: [(&str, &str); 2] = [
     ("no_player_in_scene", "no player in the scene"),
     (
@@ -260,7 +260,7 @@ pub fn pr_lag(
     branch: &str,
     base: &str,
     tip: &str,
-    pr_status: Option<&Value>,
+    pr_status: Option<&PrStatus>,
 ) -> DoctorPrLag {
     let behind_by = git
         .run(&["rev-list", "--count", &format!("{tip}..{base}")])
@@ -289,9 +289,7 @@ pub fn pr_lag(
         behind_by,
         mergeable,
         conflicts,
-        pr_mergeable: pr_status
-            .and_then(|status| status.get("mergeable"))
-            .cloned(),
+        pr_mergeable: pr_status.map(|status| Value::String(wire_name(status.mergeable))),
         unavailable: None,
     }
 }
@@ -364,7 +362,7 @@ pub fn signatures(text: &str) -> Vec<(String, String)> {
         let key = if let Some(key) = known {
             key
         } else if fidelity {
-            FIDELITY_KEY.to_string()
+            "fidelity_exit_1".to_string()
         } else if ERROR_WORDS.iter().any(|word| lower.contains(word)) && !reports_no_error(&lower) {
             normalize_line(line)
         } else {
@@ -448,7 +446,11 @@ pub struct Gathered {
 
 /// Fetches `main` and the branch of `ticket`, then reads what its bugs changed, which
 /// test-infrastructure files it changed, and how far it lags behind `main`.
-pub fn gather(git: &Git<'_>, ticket: &str, pr_status: Option<&Value>) -> Result<Gathered, String> {
+pub fn gather(
+    git: &Git<'_>,
+    ticket: &str,
+    pr_status: Option<&PrStatus>,
+) -> Result<Gathered, String> {
     let branch = parent_branch(ticket);
     fetch(git, &branch);
     let tip = tip_of(git, &branch).ok_or_else(|| format!("branch `{branch}` is unknown"))?;

@@ -14,6 +14,7 @@ use crate::models::constants::cost::{
 use crate::pipeline::Stage;
 use crate::run::ComplexityBucket;
 use crate::tokens::TokenUsage;
+use aidp_agents::models::token_usage::per_million;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -186,7 +187,6 @@ impl PriceTable {
     /// billed at half price. Zero when the grid failed to load.
     pub fn cost_usd(&self, tier: &str, u: &TokenUsage, service_tier: Option<&str>) -> f64 {
         let p = self.price(tier);
-        let per_million = |tokens: u64, rate: f64| (tokens as f64) * rate / 1_000_000.0;
 
         let split_total = u.cache_creation_5m_tokens + u.cache_creation_1h_tokens;
         let unsplit = u.cache_creation_input_tokens.saturating_sub(split_total);

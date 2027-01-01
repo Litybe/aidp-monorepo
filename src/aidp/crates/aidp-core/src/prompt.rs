@@ -14,7 +14,7 @@ use crate::run::layout::{
 };
 use crate::run::RunState;
 use crate::skills;
-use aidp_util::env::{RUN_ENV, STAGE_ENV};
+use aidp_util::env::{AGENT_SESSION_ENV, RUN_ENV, STAGE_ENV};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -140,7 +140,7 @@ fn build_prompt_with_form(
     s.push_str("```\n");
     s.push_str(&format!("{RUN_ENV}={}\n", state.run_id));
     s.push_str(&format!("{STAGE_ENV}={}\n", stage.name));
-    s.push_str("AIDP_AGENT_SESSION=1\n");
+    s.push_str(&format!("{AGENT_SESSION_ENV}=1\n"));
     s.push_str("```\n\n");
     s.push_str(environment_outro(form));
 

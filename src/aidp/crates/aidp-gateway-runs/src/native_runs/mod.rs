@@ -26,7 +26,7 @@ use crate::models::agent_job_ack::AgentJobAck;
 use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
 use crate::models::budget_guard::BudgetGuard;
-use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
+use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB};
 use crate::models::constants::flow_inputs::INPUT_PROMPT;
 use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
@@ -45,6 +45,7 @@ use crate::projects::Projects;
 use crate::sessions::SessionManager;
 use crate::threads;
 use aidp_core::git::{Git, GitCli};
+use aidp_core::models::enums::run_mode::RunMode;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_summary::RunSummary;
@@ -110,8 +111,8 @@ fn run_vault(
     match request.vault.as_deref() {
         Some(root) => aidp_core::vault::resolve(Some(root), workspace),
         None => match default_vault {
-            Some(root) if root.as_os_str().is_empty() => None,
-            Some(root) => aidp_core::vault::resolve(Some(root), workspace),
+            Some(root) => aidp_util::paths::non_empty(root)
+                .and_then(|root| aidp_core::vault::resolve(Some(root), workspace)),
             None => aidp_core::vault::resolve_global(),
         },
     }
@@ -404,12 +405,12 @@ impl NativeRunManager {
             }
         }
         crate::models::flow_execution_policy::validate_mcp_configuration(
-            request.mcp_servers.as_deref(),
+            request.limits.mcp_servers.as_deref(),
         )?;
         self.deps
             .sessions
             .mcp_configurations()
-            .resolve(request.mcp_config_id.as_deref())?;
+            .resolve(request.limits.mcp_config_id.as_deref())?;
         let project = self
             .deps
             .projects
@@ -430,7 +431,7 @@ impl NativeRunManager {
             inputs_of(&request),
             vault.as_ref(),
             &ports,
-            Some(run::NATIVE_RUN_MODE),
+            Some(RunMode::Native),
         )?;
         aidp_core::model_policy::apply(
             &mut state,
@@ -989,7 +990,7 @@ impl NativeRunManager {
     fn external_run(&self, run_id: &str, job_id: &str) -> anyhow::Result<Arc<LiveRun>> {
         let live = self.live_or_load(run_id)?;
         if !live.uses_external_agents() {
-            return Err(conflict(ERROR_NOT_EXTERNAL.to_string()));
+            return Err(conflict("the run does not use external agents".to_string()));
         }
         match agent_board::parse_job_id(job_id) {
             Some((owner, _)) if owner == run_id => Ok(live),

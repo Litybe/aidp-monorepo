@@ -1,3 +1,5 @@
+pub mod capture_file;
+pub mod capture_list;
 pub mod constants;
 pub mod diff_alert;
 pub mod diff_file;
@@ -28,6 +30,10 @@ pub mod subscription_quota;
 pub mod subscription_window;
 pub mod unity_console_entry;
 pub mod unity_console_response;
+pub mod unity_editor;
+pub mod unity_lock;
+pub mod unity_playtest;
+pub mod unity_status;
 pub mod update_apply_file;
 pub mod update_apply_request;
 pub mod update_last_error;

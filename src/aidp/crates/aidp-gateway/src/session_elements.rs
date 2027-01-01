@@ -3,6 +3,7 @@
 use crate::models::constants::session_elements::*;
 use crate::session_images::{extract_image_refs, image_mime};
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_agents::models::session_event_view::SessionEventView;
 use aidp_api_types::{SessionElement, SessionElementKind};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -79,11 +80,9 @@ fn element(kind: SessionElementKind, target: String, at: Option<u64>) -> Session
 }
 
 fn tool_targets(event: &Value, cwd: &str) -> Vec<(SessionElementKind, String)> {
-    let tool = event
-        .get(EVENT_NAME_KEY)
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let Some(input) = event.get(EVENT_INPUT_KEY).filter(|input| input.is_object()) else {
+    let event = SessionEventView(event);
+    let tool = event.name().unwrap_or_default();
+    let Some(input) = event.input().filter(|input| input.is_object()) else {
         return Vec::new();
     };
     let mut found = Vec::new();
@@ -100,7 +99,7 @@ fn tool_targets(event: &Value, cwd: &str) -> Vec<(SessionElementKind, String)> {
             }
         }
     }
-    if let Some(url) = input.get(URL_KEY).and_then(Value::as_str) {
+    if let Some(url) = input.get("url").and_then(Value::as_str) {
         if !urls_of(url).is_empty() {
             found.push((SessionElementKind::Web, url.trim().to_string()));
         }
@@ -151,31 +150,30 @@ pub fn elements_from_events(
             entry.kind = SessionElementKind::Attachment;
         }
     };
-    for event in events {
-        let at = event.get(EVENT_TIME_KEY).and_then(Value::as_u64);
-        let text = event
-            .get(EVENT_TEXT_KEY)
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let kind = event
-            .get(EVENT_KIND_KEY)
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if kind == KIND_IMAGE_EVENT {
-            if let Some(path) = event.get(EVENT_PATH_KEY).and_then(Value::as_str) {
-                keep(element(SessionElementKind::Image, path.to_string(), at));
+    for raw in events {
+        let event = SessionEventView(raw);
+        let at = event.at();
+        let text = event.text().unwrap_or_default();
+        match event.kind() {
+            Some(SessionEventKind::Image) => {
+                if let Some(path) = event.path() {
+                    keep(element(SessionElementKind::Image, path.to_string(), at));
+                }
             }
-        } else if kind == SessionEventKind::ToolUse.as_str() {
-            for (kind, target) in tool_targets(event, cwd) {
-                keep(element(kind, target, at));
+            Some(SessionEventKind::ToolUse) => {
+                for (kind, target) in tool_targets(raw, cwd) {
+                    keep(element(kind, target, at));
+                }
             }
-        } else if kind == SessionEventKind::Text.as_str() {
-            for url in urls_of(text) {
-                keep(element(SessionElementKind::Web, url, at));
+            Some(SessionEventKind::Text) => {
+                for url in urls_of(text) {
+                    keep(element(SessionElementKind::Web, url, at));
+                }
+                for path in extract_image_refs(text) {
+                    keep(element(SessionElementKind::Image, path, at));
+                }
             }
-            for path in extract_image_refs(text) {
-                keep(element(SessionElementKind::Image, path, at));
-            }
+            _ => {}
         }
     }
     for attachment in attachments {

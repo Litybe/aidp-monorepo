@@ -1,6 +1,7 @@
 //! Upstream MCP definitions of the user's Hermes and Claude Code configs. Values never leave the process.
 
 use crate::agent_tools::{approved_claude_servers, read_yaml, AgentToolsSources};
+use crate::builtin_providers::layout_of;
 use crate::mcp_entry;
 use crate::models::constants::agent_tools::HERMES_ENV_FILE;
 use crate::models::constants::hermes_home::HERMES_DIR;
@@ -16,9 +17,8 @@ use aidp_agents::models::constants::mcp::COMMAND_KEY;
 use aidp_agents::models::constants::mcp::ENV_KEY;
 use aidp_agents::models::constants::mcp::HEADERS_KEY;
 use aidp_agents::models::constants::mcp::SERVERS_KEY;
-use aidp_agents::{McpServerConfig, McpTransport};
+use aidp_agents::{McpServerConfig, McpTransport, ProviderRunner};
 use aidp_util::env;
-use aidp_util::names::CONFIG_YAML_FILE;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -46,7 +46,10 @@ pub fn load(
                 .or_insert_with(|| definition(name, entry, &lookup));
         }
     };
-    let hermes = hermes.and_then(|directory| read_yaml(&directory.join(CONFIG_YAML_FILE)));
+    let hermes = layout_of(ProviderRunner::Hermes)
+        .mcp_config
+        .and_then(|file| file.resolve(None, local_app_data))
+        .and_then(|file| read_yaml(&file));
     for (name, entry) in servers(hermes.as_ref(), KEY_MCP_SERVERS_YAML) {
         add(name, entry);
     }

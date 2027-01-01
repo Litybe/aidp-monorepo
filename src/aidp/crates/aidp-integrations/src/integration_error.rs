@@ -5,6 +5,9 @@ use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use aidp_core::tool_client::ToolError;
 use aidp_core::DomainError;
 
+const GH_HTTP_404: &str = "HTTP 404";
+const GH_NOT_FOUND: &str = "Not Found";
+
 #[derive(Debug, thiserror::Error)]
 pub enum IntegrationError {
     #[error(transparent)]
@@ -32,6 +35,21 @@ impl IntegrationError {
     pub fn upstream(message: impl Into<String>) -> Self {
         DomainError::Upstream(message.into()).into()
     }
+
+    /// `error` as an upstream failure carrying its text.
+    pub fn upstream_from(error: impl std::fmt::Display) -> Self {
+        Self::upstream(error.to_string())
+    }
+}
+
+/// True when `gh` reports a 404 status: the only absence a merge policy may accept.
+pub(crate) fn gh_says_http_404(message: &str) -> bool {
+    message.contains(GH_HTTP_404)
+}
+
+/// True when what `gh` printed says the resource does not exist.
+pub(crate) fn gh_says_not_found(message: &str) -> bool {
+    message.contains(GH_NOT_FOUND) || gh_says_http_404(message)
 }
 
 impl From<std::io::Error> for IntegrationError {

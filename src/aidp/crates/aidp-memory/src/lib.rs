@@ -29,6 +29,7 @@ pub mod knowledge_inbox;
 pub mod knowledge_ingest;
 pub mod knowledge_note;
 pub mod knowledge_proposals;
+mod lenient;
 pub mod manager;
 mod memory_vectors;
 pub mod mmr;

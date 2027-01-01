@@ -3,7 +3,9 @@
 use crate::models::constants::console::*;
 use crate::models::{CompileError, LenientCompileResult};
 use crate::status::{last_compile, last_heartbeat};
+use aidp_api_types::models::enums::unity_console_source::UnityConsoleSource;
 use aidp_api_types::{UnityConsoleEntry, UnityConsoleLevel, UnityConsoleResponse};
+use aidp_util::env::UNITY_LOG_ENV;
 use aidp_util::paths::to_forward_slashes;
 use serde::de::value::Error as ValueError;
 use serde::de::IntoDeserializer;
@@ -157,7 +159,7 @@ pub fn parse_editor_log(text: &str) -> Vec<UnityConsoleEntry> {
                 stack: None,
                 file,
                 line,
-                source: SOURCE_EDITOR_LOG.to_string(),
+                source: UnityConsoleSource::EditorLog,
             });
             index += 1;
             continue;
@@ -180,7 +182,7 @@ pub fn parse_editor_log(text: &str) -> Vec<UnityConsoleEntry> {
                 stack: (!stack_lines.is_empty()).then(|| stack_lines.join("\n")),
                 file: None,
                 line: None,
-                source: SOURCE_EDITOR_LOG.to_string(),
+                source: UnityConsoleSource::EditorLog,
             });
             index = next;
             continue;
@@ -190,12 +192,19 @@ pub fn parse_editor_log(text: &str) -> Vec<UnityConsoleEntry> {
     entries
 }
 
+/// The level a `level` query names, in any case; `None`, which keeps every entry, for another word.
+pub fn level_filter(word: &str) -> Option<UnityConsoleLevel> {
+    let word = word.to_lowercase();
+    let parsed: Result<_, ValueError> = UnityConsoleLevel::deserialize(word.into_deserializer());
+    parsed.ok()
+}
+
 /// Collects Unity console entries from compile results, heartbeat and `Editor.log`, filtered and bounded.
 pub fn collect_console(
     project_id: &str,
     project_path: &Path,
     editor_log: Option<&Path>,
-    level_filter: Option<&str>,
+    level_filter: Option<UnityConsoleLevel>,
     limit: usize,
 ) -> UnityConsoleResponse {
     let bounded = limit.clamp(1, MAX_CONSOLE_LIMIT);
@@ -220,7 +229,7 @@ pub fn collect_console(
                 stack: None,
                 file,
                 line,
-                source: SOURCE_COMPILE.to_string(),
+                source: UnityConsoleSource::Compile,
             });
         }
     }
@@ -241,7 +250,7 @@ pub fn collect_console(
                     stack: None,
                     file: None,
                     line: None,
-                    source: SOURCE_HEARTBEAT.to_string(),
+                    source: UnityConsoleSource::Heartbeat,
                 });
             }
         }
@@ -268,15 +277,9 @@ pub fn collect_console(
         }
     }
 
-    let wanted = level_filter.and_then(|level| {
-        let level = level.to_lowercase();
-        let parsed: Result<_, ValueError> =
-            UnityConsoleLevel::deserialize(level.into_deserializer());
-        parsed.ok()
-    });
     let entries: Vec<UnityConsoleEntry> = all
         .into_iter()
-        .filter(|entry| wanted.is_none_or(|lvl| entry.level == lvl))
+        .filter(|entry| level_filter.is_none_or(|level| entry.level == level))
         .take(bounded)
         .collect();
 

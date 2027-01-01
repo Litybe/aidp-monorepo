@@ -1,5 +1,6 @@
-use crate::models::constants::hermes_acp::{DEFAULT_TRANSPORT, TRANSPORT_ACP, TRANSPORT_ENV};
+use crate::models::constants::hermes_acp::{DEFAULT_TRANSPORT, TRANSPORT_ACP};
 use aidp_provider_stdio::models::constants::child_process::STREAM_JSON;
+use aidp_util::env::HERMES_TRANSPORT_ENV;
 
 /// How a Hermes session talks to the CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,6 @@ impl HermesTransport {
 
     /// The transport the environment asks for.
     pub fn from_env() -> Self {
-        Self::parse(std::env::var(TRANSPORT_ENV).ok().as_deref())
+        Self::parse(std::env::var(HERMES_TRANSPORT_ENV).ok().as_deref())
     }
 }

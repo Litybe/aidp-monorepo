@@ -29,13 +29,6 @@ pub const NOTE_SUFFIX: &str = ".md";
 pub const DASHBOARD_NOTE: &str = "_Pipelines.md";
 /// Name of the generated flow note, in a ticket folder.
 pub const FLOW_NOTE: &str = "_flow.md";
-/// Frontmatter key the generator wrote first, followed by the note kind.
-pub const KIND_KEY_PREFIX: &str = "aidp: ";
-/// Last line of every generated note but the flow note.
-pub const GENERATED_FOOTER: &str =
-    "*Note générée par `aidp` — toute édition manuelle sera écrasée au prochain run.*";
-/// Frontmatter line the flow note carries.
-pub const FLOW_NOTE_TAGS_LINE: &str = "tags: [aidp/flow]";
 /// Heading prefix of the flow note.
 pub const FLOW_NOTE_HEADING_PREFIX: &str = "# Flow ";
 /// Lines a frontmatter may span before the note is no longer taken for a generated one.
@@ -54,6 +47,3 @@ pub const TEXT_ISSUE_LIMIT: usize = 20;
 pub const NATIVE_WITHOUT_STATE_REASON: &str = "native-run.json without a run-state.json beside it";
 /// Reason listed for run files deeper than the run importer reads.
 pub const BEYOND_IMPORT_DEPTH_REASON: &str = "not a run folder: deeper than the run importer reads (repo/feature/run id), so it is not imported and stays in place";
-/// Reason listed for a file of the ticket folder that no importer reads.
-pub const UNREAD_FILE_REASON: &str =
-    "not read by any importer (nothing of it is in the database); it is moved with its folder";

@@ -1,4 +1,6 @@
 use super::*;
+use serde::Deserialize;
+use serde_json::json;
 use std::time::Duration;
 
 fn process(pid: u32, command_line: &str) -> UnityProcess {
@@ -187,4 +189,24 @@ fn heartbeat_is_read_as_written() {
         value["editor"]["heartbeat"]["at"],
         "2026-11-09T10:00:02.120Z"
     );
+}
+
+#[test]
+fn an_empty_status_keeps_its_wire_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_string_lossy().replace('\\', "/");
+
+    let value = status("p1", &path, &[], None, &[]);
+
+    assert_eq!(
+        value,
+        json!({
+            "project": "p1",
+            "editor": { "running": false, "pid": null, "projectPath": path, "heartbeat": null },
+            "lock": { "held": false, "holder": null, "waiting": [] },
+            "lastCompile": null,
+            "lastPlaytest": null,
+        })
+    );
+    UnityStatus::deserialize(&value).unwrap();
 }

@@ -259,7 +259,7 @@ fn the_report_reads_the_run_states_of_the_vault() {
     .unwrap();
     crate::pixellab_usage::record_run(&seeded);
 
-    let cost = issue_cost_report(vault.path(), KEY, &[]);
+    let cost = issue_cost_report(Some(vault.path()), KEY, &[]);
 
     assert_eq!(cost.runs.len(), 1);
     assert_eq!(cost.totals.cost_usd, 0.75);
@@ -275,7 +275,7 @@ fn the_report_reads_the_run_states_of_the_vault() {
 
 #[test]
 fn an_issue_without_runs_or_vault_reports_zeroes() {
-    let cost = issue_cost_report(Path::new(""), KEY, &[]);
+    let cost = issue_cost_report(None, KEY, &[]);
 
     assert_eq!(cost.key, KEY);
     assert!(cost.runs.is_empty());

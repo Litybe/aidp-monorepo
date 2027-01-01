@@ -3,12 +3,12 @@
 
 use crate::doctor::ports::{DoctorSettings, HarnessRepos};
 use crate::models::constants::doctor::{
-    CLONE_REMOTE, ENV_SOURCE_ROOT, GITHUB_HOST, HARNESS_REPOS, HARNESS_REPO_AIDP,
-    HARNESS_REPO_SKILL,
+    CLONE_REMOTE, GITHUB_HOST, HARNESS_REPOS, HARNESS_REPO_AIDP, HARNESS_REPO_SKILL,
 };
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_tickets::config::DoctorConfig;
+use aidp_util::env::ENV_SOURCE_ROOT;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

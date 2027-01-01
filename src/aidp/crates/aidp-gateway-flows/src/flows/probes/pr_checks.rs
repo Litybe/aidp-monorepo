@@ -1,6 +1,5 @@
 use crate::flows::registry::WaitProbe;
 use crate::models::constants::flow_probes::*;
-use crate::models::constants::pr_status_keys::{KEY_CHECKS, KEY_HEAD, KEY_SHA};
 use crate::models::{ProbeContext, ProbeOutcome};
 use aidp_integrations::pr::{entry_outcome, CheckOutcome};
 use serde_json::{json, Value};
@@ -14,22 +13,12 @@ impl WaitProbe for PrChecksProbe {
         let Some(status) = context.pr_status.refresh(&context.key) else {
             return ProbeOutcome::pending(None);
         };
-        let head_sha = status
-            .get(KEY_HEAD)
-            .and_then(|head| head.get(KEY_SHA))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let head_sha = status.head.sha.as_deref().unwrap_or_default();
         let expected = with.get(WITH_HEAD_SHA).and_then(Value::as_str);
         if expected.is_some_and(|sha| sha != head_sha) {
             return ProbeOutcome::pending(None);
         }
-        let Some(runs) = status
-            .get(KEY_CHECKS)
-            .and_then(|checks| checks.get(KEY_RUNS))
-            .and_then(Value::as_array)
-        else {
-            return ProbeOutcome::pending(None);
-        };
+        let runs = &status.checks.runs;
         if runs.is_empty() && context.now_ms - context.started_ms < CHECKS_NONE_GRACE_MS {
             return ProbeOutcome::pending(None);
         }
@@ -38,7 +27,7 @@ impl WaitProbe for PrChecksProbe {
         for run in runs {
             match entry_outcome(run) {
                 CheckOutcome::Waiting => pending += 1,
-                CheckOutcome::Fail => failing.push(run_name(run)),
+                CheckOutcome::Fail => failing.push(run.name.clone()),
                 CheckOutcome::Pass => {}
             }
         }
@@ -52,11 +41,4 @@ impl WaitProbe for PrChecksProbe {
             (OUTPUT_PENDING.to_string(), json!(0)),
         ]))
     }
-}
-
-fn run_name(run: &Value) -> String {
-    run.get(KEY_NAME)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
 }

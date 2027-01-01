@@ -1,6 +1,7 @@
 //! End-to-end tests of `aidp skill-rules check` against throwaway git repositories.
 
 use crate::common::*;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +14,6 @@ const FINDINGS_FILE: &str = "f.json";
 const MERGED_FILE: &str = "merged.json";
 const SKILL_RULES_ARG: &str = "skill-rules";
 const CHECK_ARG: &str = "check";
-const REPO_FLAG: &str = "--repo";
 const BASE_FLAG: &str = "--base";
 const FINDINGS_ARG: &str = "findings";
 const MERGE_ARG: &str = "merge";

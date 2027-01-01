@@ -5,5 +5,5 @@ use crate::prs::PrStatusCache;
 pub struct PrActionContext<'a> {
     pub cache: &'a PrStatusCache,
     pub bus: &'a Bus,
-    pub vault_root: &'a std::path::Path,
+    pub vault_root: Option<&'a std::path::Path>,
 }

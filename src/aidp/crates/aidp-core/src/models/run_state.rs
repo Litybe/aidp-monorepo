@@ -4,6 +4,7 @@ use crate::clock::Clock;
 use crate::cost::PriceTable;
 use crate::git::Git;
 use crate::id::IdGen;
+use crate::models::enums::run_mode::RunMode;
 use crate::process_runner::ProcessRunner;
 use crate::usage_reader::UsageReader;
 use serde::{Deserialize, Serialize};
@@ -139,7 +140,7 @@ pub struct RunState {
     pub init_warnings: Vec<String>,
     /// Execution mode, `workflow` or `native`; `None` for a Workflow-driven run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
+    pub mode: Option<RunMode>,
     /// True when the run is autonomous: stages never ask, they journal assumptions.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autonomous: bool,
@@ -246,25 +247,38 @@ pub struct StageState {
 }
 
 impl StageUsage {
+    /// The four counters, as the provider contract carries them.
+    pub fn counts(&self) -> aidp_agents::TokenUsage {
+        aidp_agents::TokenUsage {
+            input: self.input,
+            output: self.output,
+            cache_creation: self.cache_creation,
+            cache_read: self.cache_read,
+        }
+    }
+
     /// Every token counted: input, output, cache creation and cache read.
     pub fn billable(&self) -> u64 {
-        self.input + self.output + self.cache_creation + self.cache_read
+        self.counts().total()
     }
 
     /// Adds the four counters of `extra`; model, pricing and cost are the caller's rules.
     pub fn add(&mut self, extra: &StageUsage) {
-        self.input += extra.input;
-        self.output += extra.output;
-        self.cache_creation += extra.cache_creation;
-        self.cache_read += extra.cache_read;
+        self.add_counts(&extra.counts());
     }
 
     /// Adds the counters of one transcript.
     pub(crate) fn add_transcript(&mut self, usage: &crate::tokens::TokenUsage) {
-        self.input += usage.input_tokens;
-        self.output += usage.output_tokens;
-        self.cache_creation += usage.cache_creation_input_tokens;
-        self.cache_read += usage.cache_read_input_tokens;
+        self.add_counts(&usage.counts());
+    }
+
+    fn add_counts(&mut self, extra: &aidp_agents::TokenUsage) {
+        let mut counts = self.counts();
+        counts.add(extra);
+        self.input = counts.input;
+        self.output = counts.output;
+        self.cache_creation = counts.cache_creation;
+        self.cache_read = counts.cache_read;
     }
 }
 

@@ -15,8 +15,8 @@ use crate::bus::Bus;
 use crate::health::{cached_provider_health, invalidate_provider_probe};
 use crate::http::{shutdown_peer_allowed, App};
 use crate::models::constants::provider_settings::{
-    DEFAULT_PREVIEW_ROLE, MASK, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
-    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
+    DEFAULT_PREVIEW_ROLE, MASK, SECTION_PROVIDERS, SEGMENT_COOLDOWN, SEGMENT_PROVIDERS,
+    SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
 };
 use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
@@ -40,8 +40,6 @@ use crate::provider_settings_input::{
 use crate::sessions::SessionManager;
 
 const UNKNOWN_PROVIDER: &str = "unknown provider";
-const INVALID_PREVIEW: &str = "invalid route preview body";
-const INVALID_CONFIG: &str = "config.json holds providers or routing the daemon refuses";
 
 type Failure = ProviderSettingsFailure;
 
@@ -90,7 +88,10 @@ fn stored_providers(document: &Value) -> Result<ProvidersConfig, Failure> {
     ProvidersConfig::from_config_json(document).map_err(|error| {
         Failure::Api(
             ApiStatus::Conflict,
-            format!("{INVALID_CONFIG}: {}", redact_quoted(&error.to_string())),
+            format!(
+                "config.json holds providers or routing the daemon refuses: {}",
+                redact_quoted(&error.to_string())
+            ),
         )
     })
 }
@@ -248,8 +249,12 @@ pub fn replace(
     body: &Value,
     secrets_writable: bool,
 ) -> Result<ProvidersConfig, Failure> {
-    let request: ProviderSettingsRequest = serde_json::from_value(body.clone())
-        .map_err(|_| Failure::Invalid(vec![SettingIssue::new("", MESSAGE_BAD_SHAPE)]))?;
+    let request: ProviderSettingsRequest = serde_json::from_value(body.clone()).map_err(|_| {
+        Failure::Invalid(vec![SettingIssue::new(
+            "",
+            "the body is not a provider settings document",
+        )])
+    })?;
     refuse_remote_secrets(&request, secrets_writable)?;
     let file = require_config_file()?;
     let config = {
@@ -276,8 +281,12 @@ pub fn replace(
 }
 
 fn preview(app: &App, body: &Value) -> Result<Value, Failure> {
-    let request: RoutePreviewRequest = serde_json::from_value(body.clone())
-        .map_err(|_| Failure::Api(ApiStatus::BadRequest, INVALID_PREVIEW.to_string()))?;
+    let request: RoutePreviewRequest = serde_json::from_value(body.clone()).map_err(|_| {
+        Failure::Api(
+            ApiStatus::BadRequest,
+            "invalid route preview body".to_string(),
+        )
+    })?;
     let route = RouteRequest {
         role: request
             .role

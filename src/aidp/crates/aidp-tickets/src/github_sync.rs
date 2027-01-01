@@ -33,11 +33,11 @@ use crate::models::blocker_link::BlockerLink;
 use crate::models::constants::github::{
     ACCEPTANCE_CRITERION_PATTERN, BUG_LABEL, CLOSED_REASON, CLOSED_UNDONE_REASON, CLOSES_PREFIX,
     CLOSING_KEYWORD_PREFIX, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
-    NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOTES_LOCALES_HEADING, NOT_READY_REASON,
-    PRIORITY_LABEL_PREFIX, SKIP_REASON, SOURCE_GITHUB, VALID_REGEX,
+    NOTES_LOCALES_HEADING, PRIORITY_LABEL_PREFIX, SOURCE_GITHUB, VALID_REGEX,
 };
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
+use crate::models::enums::BlockedReason;
 use crate::models::github_issue::{GithubIssue, IssueDependency};
 use crate::models::github_meta::GithubMeta;
 use crate::models::github_port::GithubPort;
@@ -53,12 +53,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 
 /// Blocked reasons the sync owns: a mirror blocked for one of them is re-evaluated each sync.
-const GATE_REASONS: [&str; 4] = [
-    NEEDS_ROUTING_REASON,
-    NEEDS_REFINE_REASON,
-    SKIP_REASON,
-    NOT_READY_REASON,
-];
+fn is_sync_owned(reason: &str) -> bool {
+    matches!(
+        BlockedReason::parse(reason),
+        Some(
+            BlockedReason::NeedsRouting
+                | BlockedReason::NeedsRefine
+                | BlockedReason::Skip
+                | BlockedReason::NotReady
+        )
+    )
+}
 
 /// Sync options.
 #[derive(Debug, Clone, Default)]
@@ -219,6 +224,7 @@ fn pull_repo(
         HashMap::new()
     };
     let views = RefCell::new(HashMap::new());
+    let unread = RefCell::new(Vec::new());
     for issue in issues {
         if let Some(label) = state_labels::current(&issue.labels, cfg) {
             *report.labels_seen.entry(label).or_insert(0) += 1;
@@ -231,6 +237,7 @@ fn pull_repo(
             complete,
             children: &children,
             views: &views,
+            unread: &unread,
         };
         let native_links = native.get(&issue.number);
         let mut blocked_by = lookup.resolve(issue, native_links);
@@ -247,6 +254,7 @@ fn pull_repo(
                 .push(format!("{}: {e:#}", repo.key_of(issue.number)));
         }
     }
+    report.errors.append(&mut unread.borrow_mut());
     settle_absent(store, port, cfg, repo, &open, &children, opts, now, report);
 }
 
@@ -315,6 +323,8 @@ struct BlockerLookup<'a> {
     children: &'a HashMap<u64, Vec<u64>>,
     /// Remote states already read during this sync, by (repo, number).
     views: &'a RefCell<HashMap<(String, u64), IssueState>>,
+    /// Referenced issues that could not be read and so count as open.
+    unread: &'a RefCell<Vec<String>>,
 }
 
 impl BlockerLookup<'_> {
@@ -386,7 +396,12 @@ impl BlockerLookup<'_> {
                 let fetched = match self.port.view(&target.repo, reference.number) {
                     Ok(Some(found)) => found.state,
                     Ok(None) => IssueState::Closed,
-                    Err(_) => IssueState::Open,
+                    Err(e) => {
+                        self.unread
+                            .borrow_mut()
+                            .push(format!("{}#{}: {e:#}", target.repo, reference.number));
+                        IssueState::Open
+                    }
                 };
                 self.views.borrow_mut().insert(memo_key, fetched);
                 fetched
@@ -481,28 +496,28 @@ fn merged_body(fresh: &str, old_body: &str) -> String {
 fn target_for(intent: &LabelIntent, cfg: &GithubConfig) -> (Status, Option<String>) {
     match intent {
         LabelIntent::Unlabelled | LabelIntent::Triage if cfg.ready_required => {
-            (Status::Blocked, Some(NOT_READY_REASON.to_string()))
+            (Status::Blocked, Some(BlockedReason::NotReady.to_string()))
         }
         LabelIntent::Unlabelled
         | LabelIntent::Triage
         | LabelIntent::Ready
         | LabelIntent::ToTest => (Status::Todo, None),
-        LabelIntent::Skip => (Status::Blocked, Some(SKIP_REASON.to_string())),
+        LabelIntent::Skip => (Status::Blocked, Some(BlockedReason::Skip.to_string())),
         LabelIntent::Held(label) => (Status::Blocked, Some(state_labels::held_reason(label))),
     }
 }
 
 /// The status the gates impose, `None` when every gate passes.
 fn gate_target(intent: &LabelIntent, gates: Gates) -> Option<(Status, Option<String>)> {
-    let blocked = |reason: &str| Some((Status::Blocked, Some(reason.to_string())));
+    let blocked = |reason: BlockedReason| Some((Status::Blocked, Some(reason.to_string())));
     if *intent == LabelIntent::Skip {
-        return blocked(SKIP_REASON);
+        return blocked(BlockedReason::Skip);
     }
     if !gates.routed {
-        return blocked(NEEDS_ROUTING_REASON);
+        return blocked(BlockedReason::NeedsRouting);
     }
     if !gates.has_criteria {
-        return blocked(NEEDS_REFINE_REASON);
+        return blocked(BlockedReason::NeedsRefine);
     }
     None
 }
@@ -526,9 +541,7 @@ fn decide(
     match current {
         None => target_for(intent, cfg),
         Some(_) if label_changed => target_for(intent, cfg),
-        Some((Status::Blocked, Some(reason))) if GATE_REASONS.contains(&reason) => {
-            target_for(intent, cfg)
-        }
+        Some((Status::Blocked, Some(reason))) if is_sync_owned(reason) => target_for(intent, cfg),
         Some((status, reason)) => (status, reason.map(str::to_string)),
     }
 }
@@ -539,7 +552,8 @@ fn is_editable(ticket: &Ticket) -> bool {
         .autopilot
         .blocked_reason
         .as_deref()
-        .is_some_and(|reason| reason.starts_with("gate:"));
+        .and_then(BlockedReason::parse)
+        .is_some_and(|reason| matches!(reason, BlockedReason::Gate(_)));
     matches!(
         ticket.status,
         Status::Todo | Status::Queued | Status::Blocked | Status::Cancelled
@@ -700,7 +714,7 @@ fn apply_issue(
         if !gates.routed {
             report.unrouted += 1;
         }
-        if reason.as_deref() == Some(NEEDS_REFINE_REASON) {
+        if BlockedReason::NeedsRefine.is(reason.as_deref()) {
             report.triaged += 1;
         }
         if opts.dry_run {
@@ -712,7 +726,7 @@ fn apply_issue(
         return Ok(());
     }
 
-    if store.detail_purged(&key) {
+    if store.detail_purged(&key)? {
         report.unchanged += 1;
         return Ok(());
     }
@@ -759,8 +773,8 @@ fn apply_issue(
                 cfg,
             );
             let why = journal_reason(label_changed, label.as_deref(), reason.as_deref());
-            let triage_now = reason.as_deref() == Some(NEEDS_REFINE_REASON)
-                && old.autopilot.blocked_reason.as_deref() != Some(NEEDS_REFINE_REASON);
+            let triage_now = BlockedReason::NeedsRefine.is(reason.as_deref())
+                && !BlockedReason::NeedsRefine.is(old.autopilot.blocked_reason.as_deref());
             events = transition(&mut ticket, status, reason, &why, now)?;
             if triage_now {
                 report.triaged += 1;
@@ -818,10 +832,18 @@ fn settle_absent(
     now: DateTime<Utc>,
     report: &mut Report,
 ) {
-    let mirrors = store.list(&ListFilter {
+    let mirrors = match store.list(&ListFilter {
         source: Some(Source::Github),
         ..ListFilter::default()
-    });
+    }) {
+        Ok(mirrors) => mirrors,
+        Err(error) => {
+            report
+                .errors
+                .push(format!("{:#}", anyhow::Error::new(error)));
+            return;
+        }
+    };
     for ticket in mirrors {
         let Some(meta) = ticket.github.as_ref() else {
             continue;
@@ -835,6 +857,7 @@ fn settle_absent(
         let number = meta.number;
         match port.view(&repo.repo, number) {
             Ok(Some(issue)) if issue.state == IssueState::Open => {
+                let unread = RefCell::new(Vec::new());
                 let lookup = BlockerLookup {
                     port,
                     cfg,
@@ -843,6 +866,7 @@ fn settle_absent(
                     complete: false,
                     children,
                     views: &RefCell::new(HashMap::new()),
+                    unread: &unread,
                 };
                 let blocked_by = if cfg.native_dependencies {
                     match port.blocked_by(&repo.repo, number) {
@@ -859,6 +883,7 @@ fn settle_absent(
                 } else {
                     lookup.resolve(&issue, None)
                 };
+                report.errors.append(&mut unread.borrow_mut());
                 if let Err(e) = apply_issue(store, cfg, repo, &issue, blocked_by, opts, now, report)
                 {
                     report.errors.push(format!("{}: {e:#}", ticket.key));
@@ -944,11 +969,14 @@ pub fn push_labels_since(
     let cfg = &store.config().github;
     let mut pushed = 0;
     let mut errors = Vec::new();
-    let mirrors = store.list(&ListFilter {
+    let mirrors = match store.list(&ListFilter {
         source: Some(Source::Github),
         updated_since_ms: since_ms,
         ..ListFilter::default()
-    });
+    }) {
+        Ok(mirrors) => mirrors,
+        Err(error) => return (0, vec![format!("{:#}", anyhow::Error::new(error))]),
+    };
     for ticket in mirrors {
         let Some(meta) = ticket.github.as_ref() else {
             continue;

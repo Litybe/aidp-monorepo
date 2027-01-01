@@ -1,8 +1,7 @@
 //! The incidents of the doctor, persisted under `<state dir>/doctor/incidents.json`.
 
 use crate::models::constants::doctor::{
-    ACTION_KEY_SUFFIX, ATTEMPT_WINDOW_MS, BUDGET_RAISED_NOTE, DOCTOR_DIR, INCIDENTS_FILE,
-    MAX_ACTIONS_PER_INCIDENT,
+    ATTEMPT_WINDOW_MS, BUDGET_RAISED_NOTE, DOCTOR_DIR, INCIDENTS_FILE, MAX_ACTIONS_PER_INCIDENT,
 };
 use crate::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use crate::models::{DoctorActionOutcome, DoctorCandidate, DoctorIncident};
@@ -20,7 +19,7 @@ pub struct IncidentStore {
 
 /// Idempotency key of attempt `attempt` (from 1) of incident `id`.
 pub fn action_key(id: &str, attempt: usize) -> String {
-    format!("{id}{ACTION_KEY_SUFFIX}:{attempt}")
+    format!("{id}:action:{attempt}")
 }
 
 /// The unreadable-document report of the incidents file under `state_dir`, when it is one.

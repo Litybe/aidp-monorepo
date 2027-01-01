@@ -1,5 +1,6 @@
 use super::*;
 use crate::gh::with_runner;
+use crate::models::enums::workflow_conclusion::WorkflowConclusion;
 use aidp_core::models::process::ScriptedOutput;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use serde_json::json;
@@ -161,12 +162,21 @@ fn candidate(database_id: u64, status: &str, conclusion: &str) -> WorkflowRunCan
     WorkflowRunCandidate {
         database_id,
         workflow_name: WORKFLOW.to_string(),
-        status: status.to_string(),
-        conclusion: conclusion.to_string(),
+        status: status.to_string().into(),
+        conclusion: conclusion.to_string().into(),
         head_sha: SHA.to_string(),
         url: String::new(),
         created_at: String::new(),
     }
+}
+
+#[test]
+fn an_unknown_run_status_keeps_its_text() {
+    let run: WorkflowRunCandidate =
+        serde_json::from_str(r#"{"databaseId":1,"status":"on_hold"}"#).unwrap();
+    assert_eq!(run.status, WorkflowStatus::Unknown("on_hold".to_string()));
+    assert_eq!(run.status.to_string(), "on_hold");
+    assert_eq!(run.conclusion.to_string(), "");
 }
 
 #[test]
@@ -252,7 +262,7 @@ fn a_report_already_downloaded_is_read_again() {
             &request,
             RUN_ID,
             String::new(),
-            "success".to_string(),
+            WorkflowConclusion::Success,
             SHA.to_string(),
         )
         .unwrap()

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlatformReport {
     pub schema: u32,
-    pub platform: String,
+    pub platform: TestPlatform,
     pub ok: bool,
     pub total: u64,
     pub passed: u64,
@@ -29,7 +29,7 @@ impl PlatformReport {
     ) -> Self {
         PlatformReport {
             schema: REPORT_SCHEMA,
-            platform: platform.as_str().to_string(),
+            platform,
             ok: outcome.ko.is_empty(),
             total: counts.total,
             passed: counts.passed,

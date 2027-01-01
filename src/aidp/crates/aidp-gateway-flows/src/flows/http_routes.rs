@@ -9,7 +9,6 @@ use crate::models::constants::http_api::{
 };
 use crate::models::constants::http_status::STATUS_CREATED;
 pub use crate::models::constants::static_ui::API_PREFIX;
-use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::FlowVerb;
 use crate::models::error_body::ErrorBody;
@@ -51,7 +50,6 @@ pub const BODY_ACTION: &str = "action";
 pub const BODY_PIPELINE: &str = "pipeline";
 pub const BODY_WITH: &str = "with";
 pub const BODY_EXISTING: &str = "existing";
-const KEY_FIELD: &str = "key";
 const JOB_ID_SEPARATOR: &str = "/";
 const ENTRIES_FIELD: &str = "entries";
 const DEFAULT_ACTOR: &str = "api";
@@ -217,7 +215,7 @@ fn step_decision(
                 Err(error) => return Some(error_reply(&error)),
             };
             if let Some(error) = comment_error {
-                view[FIELD_COMMENT_ERROR] = Value::String(error);
+                view["commentError"] = Value::String(error);
             }
             return Some(FlowReply::ok(view));
         }
@@ -236,7 +234,7 @@ fn step_decision(
 
 fn read_external_jobs(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.external_jobs(key) {
-        Ok(jobs) => FlowReply::ok(json!({ KEY_FIELD: key, "jobs": jobs })),
+        Ok(jobs) => FlowReply::ok(json!({ "key": key, "jobs": jobs })),
         Err(error) => error_reply(&error),
     }
 }
@@ -317,7 +315,7 @@ fn read_run(engine: &FlowEngine, key: &str) -> FlowReply {
 
 fn read_journal(engine: &FlowEngine, key: &str) -> FlowReply {
     match engine.journal(key) {
-        Ok(lines) => FlowReply::ok(json!({ KEY_FIELD: key, ENTRIES_FIELD: lines })),
+        Ok(lines) => FlowReply::ok(json!({ "key": key, ENTRIES_FIELD: lines })),
         Err(error) => error_reply(&error),
     }
 }

@@ -29,6 +29,7 @@ use crate::clock::{Clock, SystemClock};
 use crate::graph;
 use crate::json_schema::CompiledSchema;
 use crate::models::enums::schema_compile_error::SchemaCompileError;
+use crate::models::enums::task_kind::TaskKind;
 use aidp_util::fs::{read_text_capped, ReadCappedError};
 use aidp_util::paths::to_forward_slashes;
 use serde::{Deserialize, Serialize};
@@ -70,8 +71,8 @@ pub struct Plan {
 pub struct Task {
     pub id: String,
     pub title: String,
-    #[serde(default = "default_kind")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: TaskKind,
     pub prompt: String,
     #[serde(default)]
     pub instructions: Vec<String>,
@@ -97,10 +98,6 @@ pub struct Task {
     pub outputs: Vec<String>,
     #[serde(default)]
     pub notes: String,
-}
-
-fn default_kind() -> String {
-    "code".to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +177,7 @@ fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
                 );
             }
         }
-        if !KINDS.contains(&t.kind.as_str()) {
+        if matches!(t.kind, TaskKind::Other(_)) {
             anyhow::bail!(
                 "task `{}` has kind `{}` — expected one of {:?}",
                 t.id,
@@ -314,7 +311,7 @@ impl Schedule {
                 .map(|t| TaskState {
                     id: t.task.id.clone(),
                     title: t.task.title.clone(),
-                    kind: t.task.kind.clone(),
+                    kind: t.task.kind.to_string(),
                     wave: t.wave,
                     deps: t.deps.clone(),
                     mutex_after: t.mutex_after.clone(),
@@ -332,11 +329,11 @@ impl Schedule {
 /// `kinds` filters which tasks this stage claims (empty = all). `max_parallel`
 /// is the stage's concurrency cap — it never changes the graph, only how many
 /// ready tasks the emitted script lets run at once.
-pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[String]) -> anyhow::Result<Schedule> {
+pub fn schedule(plan: &Plan, max_parallel: u32, kinds: &[TaskKind]) -> anyhow::Result<Schedule> {
     let claimed: Vec<&Task> = plan
         .tasks
         .iter()
-        .filter(|t| kinds.is_empty() || kinds.iter().any(|k| k == &t.kind))
+        .filter(|t| kinds.is_empty() || kinds.contains(&t.kind))
         .collect();
     if claimed.is_empty() {
         anyhow::bail!(

@@ -2,9 +2,7 @@
 
 use super::actions::{skipped_when_flagged, waiting_when_flagged};
 use super::registry::{ActionContext, FlowAction, SubprocessAction};
-use crate::models::constants::flow_actions::{
-    FLAG_WAIT_MULTIPLIER, VERB_FLOW, VERB_FLOW_UNITY_REFRESH,
-};
+use crate::models::constants::flow_actions::{VERB_FLOW, VERB_FLOW_UNITY_REFRESH};
 use aidp_flows::ActionOutcome;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -27,7 +25,7 @@ impl FlowAction for UnityRefreshAction {
         let multiplier = self.extensions.multiplier(context.key);
         let mut args = vec![VERB_FLOW.to_string(), VERB_FLOW_UNITY_REFRESH.to_string()];
         if multiplier > 1 {
-            args.push(FLAG_WAIT_MULTIPLIER.to_string());
+            args.push("--wait-multiplier".to_string());
             args.push(multiplier.to_string());
         }
         let timeout = aidp_core::settings::current()

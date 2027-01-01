@@ -162,9 +162,25 @@ fn an_oversized_scip_index_is_invalid() {
     let path = dir.path().join(SCIP_FILE);
     std::fs::File::create(&path)
         .unwrap()
-        .set_len(MAX_SCIP_FILE_BYTES + 1)
+        .set_len(MAX_INDEX_FILE_BYTES + 1)
         .unwrap();
     let store = MemoryStore::open_in_memory().unwrap();
     let outcome = import_scip(&store, PROJECT, &path);
     assert!(matches!(outcome, Err(MemoryError::Invalid(_))));
+}
+
+#[test]
+fn an_oversized_graphify_index_is_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("graph.json");
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(MAX_INDEX_FILE_BYTES + 1)
+        .unwrap();
+    let store = MemoryStore::open_in_memory().unwrap();
+    let error = import_graphify(&store, PROJECT, &path).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("the graphify index is larger than {MAX_INDEX_FILE_BYTES} bytes")
+    );
 }

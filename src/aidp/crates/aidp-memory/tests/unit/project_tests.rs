@@ -119,9 +119,18 @@ fn registered_keys_are_recognised_by_name_and_id() {
         gateway.path(),
         &format!(r#"{{"id":"p1","name":"{REGISTERED_NAME}","path":"Z:/source"}}"#),
     );
-    assert!(is_registered(REGISTERED_NAME, Some(gateway.path())));
-    assert!(is_registered("p1", Some(gateway.path())));
-    assert!(!is_registered(WORKTREE_FOLDER, Some(gateway.path())));
+    assert!(is_registered(REGISTERED_NAME, Some(gateway.path())).unwrap());
+    assert!(is_registered("p1", Some(gateway.path())).unwrap());
+    assert!(!is_registered(WORKTREE_FOLDER, Some(gateway.path())).unwrap());
+}
+
+#[test]
+fn a_registry_that_does_not_parse_is_not_read_as_empty() {
+    let gateway = tempfile::tempdir().unwrap();
+    std::fs::write(gateway.path().join(PROJECTS_FILE), "[{").unwrap();
+    let lookup = resolve_project(None, Some(gateway.path()), gateway.path()).unwrap_err();
+    assert!(lookup.to_string().contains(PROJECTS_FILE), "{lookup}");
+    assert!(is_registered(REGISTERED_NAME, Some(gateway.path())).is_err());
 }
 
 #[test]

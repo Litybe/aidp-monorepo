@@ -14,8 +14,8 @@ fn sample_proposal(status: ModelUpdateStatus, message: Option<&str>) -> ModelUpd
 fn inbox_entry_only_for_active_statuses() {
     let pending = sample_proposal(ModelUpdateStatus::Pending, None);
     let entry = inbox_entry(&pending).expect("pending entry");
-    assert_eq!(entry.kind, InboxKind::ModelUpdate.as_str());
-    assert_eq!(entry.action, InboxAction::Decide.as_str());
+    assert_eq!(entry.kind, InboxKind::ModelUpdate);
+    assert_eq!(entry.action, InboxAction::Decide);
     assert_eq!(entry.fingerprint.as_deref(), Some("prop-1"));
     assert_eq!(entry.urgency, PROPOSAL_URGENCY);
 

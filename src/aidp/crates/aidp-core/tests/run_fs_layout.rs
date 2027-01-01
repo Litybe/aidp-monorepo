@@ -16,7 +16,7 @@ fn runs_are_grouped_under_the_ticket() {
     let pipelines = ws.join(".aidp/pipelines");
     assert_eq!(st.run_dir, pipelines.join("PIXEL-42").join(&st.run_id));
     assert_eq!(st.ticket_root(), pipelines.join("PIXEL-42"));
-    assert_eq!(run_dir_for_in(None, &ws, &st.run_id), st.run_dir);
+    assert_eq!(run_dir_for_in(None, &ws, &st.run_id).unwrap(), st.run_dir);
     assert_eq!(load_in(None, &ws, &st.run_id).unwrap().run_dir, st.run_dir);
     let sd = |n: &str| {
         st.stages
@@ -48,17 +48,23 @@ fn run_resolves_from_any_dir_inside_the_workspace() {
     let st = init(&p, &ws, serde_json::json!({"target": "PIXEL-42"}), None).unwrap();
     let nested = ws.join("src/Domain");
     std::fs::create_dir_all(&nested).unwrap();
-    assert_eq!(run_dir_for_in(None, &nested, &st.run_id), st.run_dir);
+    assert_eq!(
+        run_dir_for_in(None, &nested, &st.run_id).unwrap(),
+        st.run_dir
+    );
     assert_eq!(
         load_in(None, &nested, &st.run_id).unwrap().run_id,
         st.run_id
     );
-    assert_eq!(run_dir_for_in(None, &st.run_dir, &st.run_id), st.run_dir);
+    assert_eq!(
+        run_dir_for_in(None, &st.run_dir, &st.run_id).unwrap(),
+        st.run_dir
+    );
     assert_eq!(
         load_in(None, &st.run_dir, &st.run_id).unwrap().run_id,
         st.run_id
     );
-    let miss = run_dir_for_in(None, &ws, "20990101-000000-zzzz");
+    let miss = run_dir_for_in(None, &ws, "20990101-000000-zzzz").unwrap();
     assert_eq!(
         miss,
         ws.join(".aidp/pipelines").join("20990101-000000-zzzz")
@@ -79,7 +85,7 @@ fn target_less_run_falls_back_to_no_ticket() {
             .join("_no-ticket")
             .join(&st.run_id)
     );
-    assert_eq!(run_dir_for_in(None, &ws, &st.run_id), st.run_dir);
+    assert_eq!(run_dir_for_in(None, &ws, &st.run_id).unwrap(), st.run_dir);
     let st2 = init(&p, &ws, serde_json::json!({"jira_key": "AB-1"}), None).unwrap();
     assert_eq!(st2.ticket_root(), ws.join(".aidp/pipelines").join("AB-1"));
 }
@@ -104,7 +110,7 @@ fn runs_are_grouped_under_the_feature() {
         st.run_dir,
         pipelines.join("PIXEL-1+PIXEL-2").join(&st.run_id)
     );
-    assert_eq!(run_dir_for_in(None, &ws, &st.run_id), st.run_dir);
+    assert_eq!(run_dir_for_in(None, &ws, &st.run_id).unwrap(), st.run_dir);
     assert_eq!(
         st.stage_dir("discover", Placement::Ticket),
         st.ticket_root().join("discover")
@@ -210,8 +216,14 @@ fn run_dir_for_finds_vault_runs_and_still_finds_legacy_ones() {
     let legacy = init(&p, &ws, serde_json::json!({"target": "PIXEL-0"}), None).unwrap();
 
     let v = Some(&vault);
-    assert_eq!(run_dir_for_in(v, &ws, &vaulted.run_id), vaulted.run_dir);
-    assert_eq!(run_dir_for_in(v, &ws, &legacy.run_id), legacy.run_dir);
+    assert_eq!(
+        run_dir_for_in(v, &ws, &vaulted.run_id).unwrap(),
+        vaulted.run_dir
+    );
+    assert_eq!(
+        run_dir_for_in(v, &ws, &legacy.run_id).unwrap(),
+        legacy.run_dir
+    );
     assert!(
         legacy.run_dir.starts_with(ws.join(".aidp")),
         "the legacy run stayed in the repo"
@@ -222,5 +234,8 @@ fn run_dir_for_finds_vault_runs_and_still_finds_legacy_ones() {
         "pre-v7 runs stay loadable once a vault exists"
     );
 
-    assert_eq!(run_dir_for_in(None, &ws, &legacy.run_id), legacy.run_dir);
+    assert_eq!(
+        run_dir_for_in(None, &ws, &legacy.run_id).unwrap(),
+        legacy.run_dir
+    );
 }

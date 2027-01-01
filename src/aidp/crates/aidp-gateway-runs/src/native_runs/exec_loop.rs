@@ -32,6 +32,7 @@ use aidp_core::exec_plan::{
 use aidp_core::expr;
 use aidp_core::findings::{self, MergeInput};
 use aidp_core::models::enums::run_status::RunStatus;
+use aidp_core::models::enums::task_kind::TaskKind;
 use aidp_core::models::enums::{AgentRole, ItemFailurePolicy};
 use aidp_core::pipeline::{self, Pipeline, Settings};
 use aidp_core::plan::{self, Schedule, ScheduledTask, Serialization, TaskStatus};
@@ -47,7 +48,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-const MAX_PARALLEL_SETTING: &str = "max_parallel";
 const GATE_POLL: Duration = Duration::from_millis(500);
 const MAX_COMPILE_PASSES: usize = 64;
 const WILDCARD_GATE: &str = "*";
@@ -56,10 +56,6 @@ const SHARDS_DIR: &str = "shards";
 const SHARD_PREFIX: &str = "shard-";
 const FINDINGS_OUTPUT: &str = "findings";
 const LABEL_SEPARATOR: &str = ", ";
-const REPLY_OVERRIDE_HEADING: &str = "\n\n## Reply location\n\n";
-const SHARD_HEADING: &str = "\n\n## Fan-out shard\n\n";
-const TASK_HEADING: &str = "\n\n## Plan task\n\n";
-const MERGE_HEADING: &str = "\n\n## Merge\n\n";
 
 /// True when a reply with `status` stops the run: only a hard failure (`failed`, `blocked`, unknown).
 /// `needs_review` never stops it, on any stage: the stage did its work, its summary, assumptions and
@@ -100,7 +96,7 @@ fn blocked_reply(run: &SessionRun) -> Option<&NativeReplyEnvelope> {
     let SessionOutcome::Completed(envelope) = &run.outcome else {
         return None;
     };
-    let status = EnvelopeStatus::parse(&envelope.status);
+    let status = envelope.status.kind();
     let open = status != EnvelopeStatus::Completed
         && needs_auto_answer(status, &envelope.ask_user_questions);
     open.then_some(envelope)
@@ -124,9 +120,7 @@ pub fn when_skip_reason(expression: &str) -> String {
 pub fn max_parallel(settings: &Settings) -> usize {
     let ceiling = aidp_core::settings::current().gateway.max_live_sessions();
     settings
-        .extra
-        .get(MAX_PARALLEL_SETTING)
-        .and_then(|value| value.as_u64())
+        .max_parallel()
         .map_or_else(
             || {
                 crate::general_settings::max_parallel(&crate::general_settings::stored())
@@ -206,7 +200,7 @@ fn bullet_list(items: &[String]) -> String {
 
 fn reply_override(reply_dir: &Path) -> String {
     format!(
-        "{REPLY_OVERRIDE_HEADING}For this session only, write the reply envelope to `{}` instead of the path above.",
+        "\n\n## Reply location\n\nFor this session only, write the reply envelope to `{}` instead of the path above.",
         reply_dir.join(REPLY_FILE).display()
     )
 }
@@ -219,7 +213,7 @@ fn task_section(
 ) -> String {
     let task = &scheduled.task;
     let mut text = format!(
-        "{TASK_HEADING}`{}` — {}\n\nkind: `{}`\n\n",
+        "\n\n## Plan task\n\n`{}` — {}\n\nkind: `{}`\n\n",
         task.id, task.title, task.kind
     );
     text.push_str(&format!("{}\n\n", task.prompt));
@@ -523,7 +517,7 @@ fn session_succeeded(run: &SessionRun) -> bool {
     matches!(
         &run.outcome,
         SessionOutcome::Completed(envelope)
-            if !pauses_run(EnvelopeStatus::parse(&envelope.status))
+            if !pauses_run(envelope.status.kind())
     )
 }
 
@@ -534,7 +528,7 @@ struct IsolationSetup<'a> {
 }
 
 fn merge_section(hint: Option<&str>, digest: &[String], shared_files: &[String]) -> String {
-    let mut text = format!("{MERGE_HEADING}All items of this stage have run. Reconcile their work and produce the stage outputs.\n\n");
+    let mut text = String::from("\n\n## Merge\n\nAll items of this stage have run. Reconcile their work and produce the stage outputs.\n\n");
     if let Some(hint) = hint {
         text.push_str(&format!("{hint}\n\n"));
     }
@@ -953,7 +947,7 @@ impl RunExec {
             SessionOutcome::Failed(reason) => return self.fail_stage(name, &reason),
             SessionOutcome::Completed(envelope) => envelope,
         };
-        let status = EnvelopeStatus::parse(&envelope.status);
+        let status = envelope.status.kind();
         let failure = if pauses_run(status) {
             Some(format!(
                 "reply status {}: {}",
@@ -1281,7 +1275,7 @@ impl RunExec {
         let label = row_name(&spec.name, &id);
         let reply_dir = stage_dir.join(SHARDS_DIR).join(&id);
         let prompt = format!(
-            "{base}{SHARD_HEADING}You handle shard {} of the fan-out. Your items: {}.{}",
+            "{base}\n\n## Fan-out shard\n\nYou handle shard {} of the fan-out. Your items: {}.{}",
             index + 1,
             labels.join(LABEL_SEPARATOR),
             reply_override(&reply_dir)
@@ -1327,9 +1321,8 @@ impl RunExec {
             }
             SessionOutcome::Cancelled => return Ok(RunStatus::Cancelled),
         };
-        let failure = violation.or_else(|| {
-            pauses_run(EnvelopeStatus::parse(&envelope.status)).then(|| envelope.summary.clone())
-        });
+        let failure = violation
+            .or_else(|| pauses_run(envelope.status.kind()).then(|| envelope.summary.clone()));
         let failed = failure.is_some();
         match failure {
             Some(reason) => {
@@ -1409,7 +1402,7 @@ impl RunExec {
         spec: &StageSpec,
         plan_path: &str,
         stage_max: u32,
-        kinds: &[String],
+        kinds: &[TaskKind],
         merge_hint: Option<&str>,
     ) -> anyhow::Result<RunStatus> {
         if let Some(status) = self.enter_stage(spec)? {

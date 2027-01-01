@@ -3,8 +3,7 @@
 use super::*;
 use crate::models::constants::dictation::{DICTATION_SEGMENT, NOT_CONFIGURED, SESSION_SEGMENT};
 use crate::models::constants::mcp_hub::{
-    INVALID_LIST, INVALID_OVERRIDE, MCP_HUB_SEGMENT, NO_SKILL_ROOT, UNKNOWN_WORKFLOW,
-    WORKFLOWS_SEGMENT,
+    INVALID_LIST, MCP_HUB_SEGMENT, NO_SKILL_ROOT, UNKNOWN_WORKFLOW, WORKFLOWS_SEGMENT,
 };
 use crate::models::enums::mcp_server_source::McpServerSource;
 use crate::models::mcp_hub_list_input::McpHubListInput;
@@ -43,7 +42,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             match request {
                 Ok(request) => match app.sessions.mcp_configurations().upsert(request.id.clone(), request.configuration) {
                     Ok(()) => Reply::Json(STATUS_OK, serde_json::to_value(crate::models::mcp_configuration_registered::McpConfigurationRegistered { id: request.id })?),
-                    Err(_) => err(STATUS_BAD_REQUEST, aidp_agents::models::constants::mcp::INVALID_CONFIGURATION),
+                    Err(error) => err(STATUS_BAD_REQUEST, error.to_string()),
                 },
                 Err(_) => err(STATUS_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_REQUEST),
             }
@@ -287,7 +286,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 app.sessions.configured_skill_root(),
             ) {
                 (Err(_), _, _) => err(STATUS_NOT_FOUND, UNKNOWN_WORKFLOW),
-                (_, Err(_), _) => err(STATUS_BAD_REQUEST, INVALID_OVERRIDE),
+                (_, Err(_), _) => err(
+                    STATUS_BAD_REQUEST,
+                    "expected {\"enabled\": [server] | null}",
+                ),
                 (_, _, None) => err(STATUS_NOT_FOUND, NO_SKILL_ROOT),
                 (Ok(kind), Ok(input), Some(root)) => match crate::mcp_workflows::set_override(
                     app.sessions.mcp_hub(),
@@ -307,16 +309,19 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             serde_json::to_value(crate::hermes_cron::list_jobs())?,
         ),
         (Method::Put, ["hermes", "cron", id]) => {
-            use crate::models::constants::hermes_cron::*;
             use crate::models::enums::hermes_cron_error::HermesCronError;
-            match body.get(ENABLED_BODY_KEY).and_then(Value::as_bool) {
-                None => err(STATUS_BAD_REQUEST, ENABLED_REQUIRED_MESSAGE),
+            match body.get("enabled").and_then(Value::as_bool) {
+                None => err(STATUS_BAD_REQUEST, "body must be {\"enabled\": true|false}"),
                 Some(enabled) => match crate::hermes_cron::set_enabled(id, enabled) {
                     Ok(job) => Reply::Json(STATUS_OK, serde_json::to_value(job)?),
-                    Err(HermesCronError::InvalidId) => err(STATUS_BAD_REQUEST, INVALID_ID_MESSAGE),
-                    Err(HermesCronError::NotFound) => err(STATUS_NOT_FOUND, JOB_NOT_FOUND_MESSAGE),
+                    Err(HermesCronError::InvalidId) => {
+                        err(STATUS_BAD_REQUEST, "invalid cron job id")
+                    }
+                    Err(HermesCronError::NotFound) => err(STATUS_NOT_FOUND, "cron job not found"),
                     Err(HermesCronError::Unavailable(message)) => err(STATUS_UNAVAILABLE, message),
-                    Err(HermesCronError::TimedOut) => err(STATUS_GATEWAY_TIMEOUT, TIMEOUT_MESSAGE),
+                    Err(HermesCronError::TimedOut) => {
+                        err(STATUS_GATEWAY_TIMEOUT, "hermes cron command timed out")
+                    }
                     Err(HermesCronError::Failed(message)) => err(STATUS_BAD_GATEWAY, message),
                 },
             }
@@ -395,7 +400,7 @@ pub(super) fn status_json(app: &App) -> Value {
         "hooksEnabled": !app.hook_token.is_empty(),
         "skillRoot": app.skill_root.as_ref().map(|p| p.display().to_string()),
         "aidpBin": app.sessions.runtime_environment().get(crate::models::constants::flow_execution::AIDP_BIN_ENV).cloned().or_else(|| std::env::current_exe().ok().map(|path| path.display().to_string())),
-        "vault": (!app.vault_root.as_os_str().is_empty()).then(|| app.vault_root.display().to_string()),
+        "vault": app.vault_root.as_ref().map(|vault| vault.display().to_string()),
         "stateDir": app.state_dir.display().to_string(),
         "rateLimit": app.sessions.rate_limit(),
         crate::models::constants::runtime_api::CAPABILITIES: crate::models::gateway_capabilities::GatewayCapabilities::CURRENT,

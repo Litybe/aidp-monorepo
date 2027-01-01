@@ -258,3 +258,17 @@ fn reply_with_a_utf8_bom_is_accepted() {
     let envelope = read_reply(dir.path(), AgentRole::Reviewer, &declared()).unwrap();
     assert_eq!(envelope.status, "completed");
 }
+
+#[test]
+fn an_unknown_reply_status_is_written_back_as_the_agent_wrote_it() {
+    let envelope: NativeReplyEnvelope =
+        serde_json::from_str(r#"{"status":"Mostly done","summary":"s"}"#).unwrap();
+    assert_eq!(
+        envelope.status.kind(),
+        aidp_core::run::EnvelopeStatus::Unknown
+    );
+    assert_eq!(
+        serde_json::to_value(&envelope).unwrap()["status"],
+        "Mostly done"
+    );
+}

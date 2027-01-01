@@ -2,10 +2,15 @@
 
 use super::*;
 use crate::lenient_body::lenient_body;
+use crate::models::dispatch_report::DispatchReport;
 use crate::models::new_ticket_request::NewTicketRequest;
+use crate::models::start_ticket_request::StartTicketRequest;
+use crate::models::ticket_cancel_request::TicketCancelRequest;
+use crate::models::ticket_complexity_request::TicketComplexityRequest;
 use crate::models::ticket_flow_request::TicketFlowRequest;
+use crate::models::ticket_route_request::TicketRouteRequest;
+use crate::models::ticket_status_request::TicketStatusRequest;
 use crate::models::ticket_terminal_response::TicketTerminalResponse;
-use aidp_core::run::layout::INPUT_TRACK;
 use aidp_gateway_base::models::constants::http_api::QUERY_SERVICE;
 use aidp_gateway_base::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use aidp_tickets::models::constants::cli::DEFAULT_CANCEL_REASON;
@@ -15,13 +20,13 @@ use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::models::local_ticket::LocalTicket;
 use aidp_tickets::transition::transition;
 use aidp_tickets::Track;
+use serde::Deserialize;
 
 const DEFAULT_TICKETS_LIMIT: usize = 200;
 
 pub(super) const QUERY_SOURCE: &str = "source";
 pub(super) const SERVICE_REQUIRED_MESSAGE: &str = "service is required";
 pub(super) const MANUAL_START_REASON: &str = "manual-start";
-pub(super) const REASON_SKIPPED: &str = "skipped";
 pub(super) const MODE_PAUSED: &str = "paused";
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
@@ -50,8 +55,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 with_ticket: true,
                 ..Default::default()
             });
-            let report =
-                crate::cost_routes::ticket_costs_report(&all, &app.vault_root, keys.as_deref());
+            let report = crate::cost_routes::ticket_costs_report(
+                &all,
+                app.vault_root.as_deref(),
+                keys.as_deref(),
+            );
             Reply::Json(STATUS_OK, json!(report))
         }
         (Method::Get, ["tickets", key, crate::routes::TICKET_COST_SEGMENT]) => {
@@ -60,7 +68,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             match crate::cost_routes::ticket_cost_report(
                 key,
                 &all,
-                &app.vault_root,
+                app.vault_root.as_deref(),
                 rate_limit.as_ref(),
             ) {
                 Some(report) => Reply::Json(STATUS_OK, json!(report)),
@@ -78,7 +86,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(
                 STATUS_OK,
                 json!(crate::issue_cost::issue_cost_report(
-                    &app.vault_root,
+                    app.vault_root.as_deref(),
                     key,
                     &all
                 )),
@@ -107,9 +115,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let names_finished = filter.status.iter().any(|status| status.is_finished());
             let include_done = flag_param(q, "include_done", false);
             let mut tickets = if include_done || names_finished {
-                store.list(&filter)
+                store.list(&filter)?
             } else {
-                store.list_live(&filter)
+                store.list_live(&filter)?
             };
             order_to_test_lane(&mut tickets);
             tickets.truncate(qn(QUERY_LIMIT, DEFAULT_TICKETS_LIMIT));
@@ -202,7 +210,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
                 Err(e) => return Ok(api_err(e)),
             };
-            if store.detail_purged(key) {
+            if store.detail_purged(key)? {
                 return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
             }
             let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
@@ -222,7 +230,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok((stored, ticket_body, _extra)) => {
                     let mut ticket = crate::ticket_sync::ticket_view(&stored);
                     crate::ticket_links::attach_one(&store, &stored, &mut ticket);
-                    if store.detail_purged(key) {
+                    if store.detail_purged(key)? {
                         ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
                     }
                     crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
@@ -248,10 +256,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["tickets", key, "start"]) => {
             let store = ticket_store_or_503!(app);
-            if store.detail_purged(key) {
+            if store.detail_purged(key)? {
                 return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
             }
-            let force = body["force"].as_bool().unwrap_or(false);
+            let force = lenient_body::<StartTicketRequest>(&body).force;
             let overrides = match StartOverrides::from_body(&body)
                 .and_then(|parsed| parsed.check_service(&store).map(|()| parsed))
                 .and_then(|parsed| match &parsed.flow {
@@ -288,9 +296,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["tickets", key, "cancel"]) => {
             let store = ticket_store_or_503!(app);
-            let reason = body["reason"]
-                .as_str()
-                .map(str::to_string)
+            let reason = lenient_body::<TicketCancelRequest>(&body)
+                .reason
                 .unwrap_or_else(|| DEFAULT_CANCEL_REASON.to_string());
             match cancel_ticket_http(&store, &app.bus, app.flows.as_ref(), key, reason) {
                 Ok(v) => Reply::Json(STATUS_OK, v),
@@ -299,18 +306,19 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["tickets", key, "route"]) => {
             let store = ticket_store_or_503!(app);
-            let Some(service) = body["service"].as_str() else {
+            let asked: TicketRouteRequest = lenient_body(&body);
+            let Some(service) = asked.service.as_deref() else {
                 return Ok(err(STATUS_BAD_REQUEST, SERVICE_REQUIRED_MESSAGE));
             };
-            let template = body["template"].as_str();
-            match route_ticket_http(&store, key, service, template) {
+            match route_ticket_http(&store, key, service, asked.template.as_deref()) {
                 Ok(v) => Reply::Json(STATUS_OK, v),
                 Err(e) => api_err(e),
             }
         }
         (Method::Post, ["tickets", key, "complexity"]) => {
             let store = ticket_store_or_503!(app);
-            let size = body["complexity"].as_str();
+            let asked: TicketComplexityRequest = lenient_body(&body);
+            let size = asked.complexity.as_deref();
             if size.is_some_and(|size| {
                 !aidp_tickets::models::constants::complexity::COMPLEXITY_SIZES.contains(&size)
             }) {
@@ -328,16 +336,16 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         }
         (Method::Post, ["tickets", key, "status"]) => {
             let store = ticket_store_or_503!(app);
-            let Some(status_str) = body["status"].as_str() else {
+            let asked: TicketStatusRequest = lenient_body(&body);
+            let Some(status_str) = asked.status.as_deref() else {
                 return Ok(err(STATUS_BAD_REQUEST, "status is required"));
             };
             let to = match status_str.parse::<Status>() {
                 Ok(s) => s,
                 Err(e) => return Ok(api_err(e)),
             };
-            let reason = body["reason"].as_str().map(str::to_string);
-            let force = body["force"].as_bool().unwrap_or(false);
-            let phase = match body["phase"].as_str() {
+            let (reason, force) = (asked.reason, asked.force);
+            let phase = match asked.phase.as_deref() {
                 Some(text) => match model::Phase::parse(text) {
                     Some(phase) => Some(phase),
                     None => {
@@ -650,20 +658,19 @@ impl StartOverrides {
     /// Reads the optional `service`, `template` and `track` of a start request body; blank
     /// values count as absent and an unparsable `track` is an error.
     pub fn from_body(body: &Value) -> anyhow::Result<Self> {
-        let field = |name: &str| {
-            body[name]
-                .as_str()
-                .map(str::trim)
+        let asked: StartTicketRequest = lenient_body(body);
+        let field = |value: Option<String>| {
+            value
+                .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
-                .map(str::to_string)
         };
         Ok(Self {
-            service: field("service"),
-            template: field("template"),
-            track: field(INPUT_TRACK)
+            service: field(asked.service),
+            template: field(asked.template),
+            track: field(asked.track)
                 .map(|value| value.parse::<Track>())
                 .transpose()?,
-            flow: field("flow"),
+            flow: field(asked.flow),
         })
     }
 
@@ -745,14 +752,12 @@ pub(super) fn manual_start_ticket(
         app.dispatcher.tick_local(MANUAL_START_REASON)
     };
 
-    let launched_now = report["launched"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(key)));
-    if launched_now {
+    let outcome = DispatchReport::deserialize(&report).unwrap_or_default();
+    if outcome.launched.iter().any(|launched| launched == key) {
         return Ok(StartOutcome::Ok(report));
     }
 
-    if !force && report["mode"] == json!(MODE_PAUSED) {
+    if !force && outcome.mode.as_deref() == Some(MODE_PAUSED) {
         return Ok(StartOutcome::Refused {
             status: STATUS_LOCKED,
             message:
@@ -761,14 +766,8 @@ pub(super) fn manual_start_ticket(
         });
     }
 
-    if let Some(entry) = report[REASON_SKIPPED]
-        .as_array()
-        .and_then(|a| a.iter().find(|e| e["key"].as_str() == Some(key)))
-    {
-        let reason = entry["reason"]
-            .as_str()
-            .unwrap_or(REASON_SKIPPED)
-            .to_string();
+    if let Some(entry) = outcome.skipped.into_iter().find(|entry| entry.key == key) {
+        let reason = entry.reason;
         if matches!(
             AdoptionReason::from_label(&reason),
             Some(AdoptionReason::Adopted | AdoptionReason::AdoptedMerged)

@@ -249,9 +249,9 @@ fn kinds_filter_claims_a_subset() {
         task("T2", "tests", &["T1"], &["tests/a.cs"])
     ));
     let plan = parse(&text).unwrap();
-    let code = schedule(&plan, 4, &["code".to_string()]).unwrap();
+    let code = schedule(&plan, 4, &["code".into()]).unwrap();
     assert_eq!(code.tasks.len(), 1);
-    let tests = schedule(&plan, 4, &["tests".to_string()]).unwrap();
+    let tests = schedule(&plan, 4, &["tests".into()]).unwrap();
     assert_eq!(tests.tasks.len(), 1);
     // T2's cross-stage dep can't be enforced inside the tests stage — warned.
     assert!(
@@ -260,7 +260,7 @@ fn kinds_filter_claims_a_subset() {
         tests.warnings
     );
     // A filter that matches nothing is an error, never an empty stage.
-    assert!(schedule(&plan, 4, &["docs".to_string()]).is_err());
+    assert!(schedule(&plan, 4, &["docs".into()]).is_err());
 }
 
 #[test]
@@ -321,4 +321,11 @@ fn to_state_snapshots_the_schedule() {
     assert_eq!(st.tasks.len(), 2);
     assert!(st.tasks.iter().all(|t| t.status == TaskStatus::Pending));
     assert_eq!(st.waves.len(), 2);
+}
+
+#[test]
+fn an_unknown_task_kind_survives_and_prints_as_written() {
+    let kind = crate::models::enums::task_kind::TaskKind::from("ui");
+    assert_eq!(serde_json::to_value(&kind).unwrap(), "ui");
+    assert_eq!(format!("{kind} {kind:?}"), "ui \"ui\"");
 }

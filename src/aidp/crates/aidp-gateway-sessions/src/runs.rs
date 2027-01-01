@@ -3,6 +3,9 @@
 
 use crate::models::constants::run_event::EVENT_TICKET_KEY;
 use crate::models::enums::native_stage_status::NativeStageStatus;
+use crate::models::run_lookup::RunLookup;
+use crate::models::run_stage_view::RunStageView;
+use crate::models::run_view::RunView;
 use crate::models::{AidpCommand, CurrentGate};
 use crate::vault_database::database_of_vault;
 use aidp_core::models::enums::run_status::RunStatus;
@@ -146,15 +149,24 @@ fn unpersisted_anchor_gate(run_dir: &Path, run_state: &RunState) -> Option<Resum
 }
 
 /// `currentGate` payload for a gate whose resume anchor was never persisted.
-fn unpersisted_gate_payload(run_dir: &Path, run_state: &RunState, anchor: ResumeAnchor) -> Value {
+fn unpersisted_gate_payload(
+    run_dir: &Path,
+    run_state: &RunState,
+    anchor: ResumeAnchor,
+) -> CurrentGate {
     let result_path = run_dir.join(WORKFLOW_RESULT_FILE);
     let resume_command =
         AidpCommand::record_resume_from_result(&run_state.run_id, &result_path).to_string();
-    CurrentGate::unpersisted(anchor.pending_gate, anchor.workflow_run_id, resume_command).to_value()
+    CurrentGate::unpersisted(anchor.pending_gate, anchor.workflow_run_id, resume_command)
 }
 
-/// Re-read the stored state of the run in `run_dir` as the camelCase payload the HTTP layer serves.
+/// [`run_view`] as the payload the HTTP layer serves.
 pub fn normalize(run_dir: &Path) -> Option<Value> {
+    run_view(run_dir).map(|view| json!(view))
+}
+
+/// Re-read the stored state of the run in `run_dir`.
+pub fn run_view(run_dir: &Path) -> Option<RunView> {
     let state = read_run_state(run_dir)?;
 
     let mut stages = Vec::with_capacity(state.stages.len());
@@ -174,15 +186,15 @@ pub fn normalize(run_dir: &Path) -> Option<Value> {
         if !(status.is_settled() || status == NativeStageStatus::Cancelled) {
             normalized_all_terminal = false;
         }
-        stages.push(json!({
-            "name": stage.name,
-            "status": status.as_str(),
-            "startedAt": stage.started_at,
-            "endedAt": stage.finished_at,
-            "durationMs": stage.duration_ms,
-            "tokensUsed": stage.tokens_used,
-            "stageDir": stage.stage_dir.to_string_lossy(),
-        }));
+        stages.push(RunStageView {
+            duration_ms: stage.duration_ms,
+            ended_at: stage.finished_at.clone(),
+            name: stage.name.clone(),
+            stage_dir: stage.stage_dir.to_string_lossy().into_owned(),
+            started_at: stage.started_at.clone(),
+            status: status.as_str(),
+            tokens_used: stage.tokens_used,
+        });
     }
 
     let pending_gate = state.pending_gate.as_deref().filter(|s| !s.is_empty());
@@ -207,45 +219,39 @@ pub fn normalize(run_dir: &Path) -> Option<Value> {
     };
 
     let current_gate = match (pending_gate, unpersisted_anchor) {
-        (Some(stage), _) => Some(CurrentGate::persisted(stage).to_value()),
+        (Some(stage), _) => Some(CurrentGate::persisted(stage)),
         (None, Some(anchor)) => Some(unpersisted_gate_payload(run_dir, &state, anchor)),
         (None, None) => None,
     };
 
-    Some(json!({
-        "runId": state.run_id,
-        "pipelineId": state.pipeline_id,
-        "repo": state.repo,
-        "feature": state.feature,
-        "runDir": run_dir.to_string_lossy(),
-        "workspaceRoot": state.workspace_root.to_string_lossy(),
-        "startedAt": state.started_at,
-        "workflowRunId": state.workflow_run_id,
-        "status": status.as_str(),
-        "currentGate": current_gate,
-        "stageCount": stages.len(),
-        "doneCount": done_count,
-        "stages": stages,
-    }))
+    Some(RunView {
+        current_gate,
+        done_count,
+        feature: state.feature,
+        pipeline_id: state.pipeline_id,
+        repo: state.repo,
+        run_dir: run_dir.to_string_lossy().into_owned(),
+        run_id: state.run_id,
+        stage_count: stages.len(),
+        stages,
+        started_at: state.started_at,
+        status: status.as_str(),
+        workflow_run_id: state.workflow_run_id,
+        workspace_root: state.workspace_root.to_string_lossy().into_owned(),
+    })
 }
 
 /// Resolve then normalise a session's run; the function the HTTP route calls.
-/// `workflow_run_id` is the run id captured on the session record.
-pub fn for_session_with_run_id(
-    rec_id: &str,
-    cwd: &str,
-    started_at: &str,
-    workflow_run_id: Option<&str>,
-) -> Option<Value> {
-    let candidate = resolve_candidate(cwd, workflow_run_id)?;
+pub fn for_session_with_run_id(session: RunLookup<'_>) -> Option<Value> {
+    let candidate = resolve_candidate(session.cwd, session.workflow_run_id)?;
     let delta_seconds = candidate
         .started_at_parsed
-        .zip(chrono::DateTime::parse_from_rfc3339(started_at).ok())
+        .zip(chrono::DateTime::parse_from_rfc3339(session.started_at).ok())
         .map(|(run_ts, session_ts)| (run_ts - session_ts).num_seconds());
 
     let mut normalized = normalize(&candidate.run_ref.run_dir)?;
     if let Value::Object(ref mut m) = normalized {
-        m.insert("sessionId".to_string(), json!(rec_id));
+        m.insert("sessionId".to_string(), json!(session.session_id));
         m.insert(
             "match".to_string(),
             json!({ "by": MatchBy::RunId.as_str(), "deltaSeconds": delta_seconds }),
@@ -464,24 +470,16 @@ fn watch_running_sessions(
             continue;
         }
 
-        let Some(normalized) = normalize(&run_dir) else {
+        let Some(view) = run_view(&run_dir) else {
             continue;
         };
 
-        let stages: Vec<(String, String)> = normalized["stages"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .map(|s| {
-                        (
-                            s["name"].as_str().unwrap_or("").to_string(),
-                            s["status"].as_str().unwrap_or("").to_string(),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let current_gate = normalized["currentGate"].clone();
+        let stages: Vec<(String, String)> = view
+            .stages
+            .iter()
+            .map(|stage| (stage.name.clone(), stage.status.to_string()))
+            .collect();
+        let current_gate = json!(view.current_gate);
 
         let changed = match prev {
             None => true,
@@ -498,13 +496,13 @@ fn watch_running_sessions(
                 SESSION_RUN_EVENT,
                 json!({
                     "sessionId": rec.id,
-                    "runId": normalized["runId"],
-                    EVENT_TICKET_KEY: normalized["feature"],
-                    "status": normalized["status"],
+                    "runId": view.run_id,
+                    EVENT_TICKET_KEY: view.feature,
+                    "status": view.status,
                     "stage": stage_name,
                     "stageStatus": stage_status,
-                    "doneCount": normalized["doneCount"],
-                    "stageCount": normalized["stageCount"],
+                    "doneCount": view.done_count,
+                    "stageCount": view.stage_count,
                     "currentGate": current_gate,
                 }),
             );

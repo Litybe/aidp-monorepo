@@ -14,7 +14,7 @@ use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::store::MemoryStore;
 use crate::text::{match_expression, query_terms};
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -96,8 +96,8 @@ impl<'a> Bm25Retriever<'a> {
         project: &str,
         file: &str,
         line: u32,
-    ) -> Option<Hit> {
-        connection
+    ) -> Result<Option<Hit>> {
+        Ok(connection
             .query_row(
                 &format!(
                     "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.project = ?1 AND c.path = ?2 \
@@ -107,7 +107,7 @@ impl<'a> Bm25Retriever<'a> {
                 rusqlite::params![project, file, line, Source::Code.as_str()],
                 |row| hit_from_row(row, Via::Graph),
             )
-            .ok()
+            .optional()?)
     }
 
     fn expand(&self, query: &SearchQuery, hits: &[Hit]) -> Result<Vec<Hit>> {
@@ -137,7 +137,7 @@ impl<'a> Bm25Retriever<'a> {
                     seeds.push((position, best));
                     if let Some(symbol) = graph.symbol(position) {
                         if let Some(mut hit) =
-                            self.chunk_at(connection, &query.project, &symbol.file, symbol.line)
+                            self.chunk_at(connection, &query.project, &symbol.file, symbol.line)?
                         {
                             hit.score = best * NAME_MATCH_SHARE;
                             keep_best(&mut added, hit);
@@ -155,7 +155,7 @@ impl<'a> Bm25Retriever<'a> {
                         continue;
                     };
                     if let Some(mut hit) =
-                        self.chunk_at(connection, &query.project, &symbol.file, symbol.line)
+                        self.chunk_at(connection, &query.project, &symbol.file, symbol.line)?
                     {
                         hit.score = score * GRAPH_DAMPING;
                         keep_best(&mut added, hit);
@@ -231,7 +231,10 @@ pub(crate) fn project_scope(parameter: &str) -> String {
 pub(crate) fn path_pattern(query: &SearchQuery) -> Result<Option<glob::Pattern>> {
     match &query.path_glob {
         Some(glob) => Ok(Some(glob::Pattern::new(glob).map_err(|error| {
-            crate::error::MemoryError::Invalid(format!("invalid --path glob: {error}"))
+            crate::error::MemoryError::Malformed {
+                context: "invalid --path glob".to_string(),
+                cause: Box::new(error),
+            }
         })?)),
         None => Ok(None),
     }
@@ -276,7 +279,7 @@ pub(crate) fn hit_from_row(row: &Row, via: Via) -> rusqlite::Result<Hit> {
         title: row.get(5)?,
         text: row.get(6)?,
         score: 0.0,
-        via: via.as_str().to_string(),
+        via,
     })
 }
 

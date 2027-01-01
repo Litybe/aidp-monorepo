@@ -12,16 +12,14 @@ use std::sync::Mutex;
 pub const STATE_SUBDIR: &str = "prs";
 
 const FILE_SEPARATOR: &str = "__";
-const OWNER_FIELD: &str = "repo owner";
-const NAME_FIELD: &str = "repo name";
 
 /// State file of one PR; owner and name must be safe path components.
 pub fn state_file(state_dir: &Path, repo: &str, number: u64) -> anyhow::Result<PathBuf> {
     let (owner, name) = repo
         .split_once(REPO_SEPARATOR)
         .ok_or_else(|| anyhow::anyhow!("repo `{repo}` must be owner/name"))?;
-    safe_name::check(OWNER_FIELD, owner)?;
-    safe_name::check(NAME_FIELD, name)?;
+    safe_name::check("repo owner", owner)?;
+    safe_name::check("repo name", name)?;
     let file = format!("{owner}{FILE_SEPARATOR}{name}{FILE_SEPARATOR}{number}.json");
     Ok(state_dir.join(STATE_SUBDIR).join(file))
 }

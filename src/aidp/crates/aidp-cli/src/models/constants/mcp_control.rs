@@ -5,7 +5,6 @@ use crate::models::tool_spec::ToolSpec;
 
 pub const SERVER_NAME: &str = "aidp-control";
 
-pub const METHOD_GET: &str = "GET";
 pub const UPDATE_APPLY_PATH: &str = "/api/update/apply";
 pub const RUNS_PATH: &str = "/api/runs";
 pub const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
@@ -28,8 +27,6 @@ pub const UNITY_PALETTE_PATH: &str = "/api/unity/palette";
 pub const UNITY_BUILD_PATH: &str = "/api/unity/build";
 pub const UNITY_PROFILER_SNAPSHOT_PATH: &str = "/api/unity/profiler/snapshot";
 pub const EVENTS_SEGMENT: &str = "events";
-pub const ENGINE_PROMPT: &str = "prompt";
-pub const WHEN_VALUES: [&str; 2] = ["idle", "now"];
 
 pub const DEFAULT_LIMIT: usize = 20;
 pub const MAX_LIMIT: usize = 200;

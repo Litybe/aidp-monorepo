@@ -63,13 +63,13 @@ fn graph_expansion_adds_called_neighbours_with_damped_score() {
     let dir = tempfile::tempdir().unwrap();
     let (store, project) = indexed_store(dir.path());
     let without = search(&store, None, "jumpHeight Jump");
-    assert!(without.iter().all(|h| h.via == "bm25"));
+    assert!(without.iter().all(|h| h.via == Via::Bm25));
     let with = search(&store, Some(project.root), "Jump");
     let neighbour = with
         .iter()
         .find(|h| h.title == "Health.ApplyDamage")
         .expect("neighbour via calls edge");
-    assert_eq!(neighbour.via, "graph");
+    assert_eq!(neighbour.via, Via::Graph);
     let direct = with
         .iter()
         .find(|h| h.title == "PlayerMovement.Jump")
@@ -168,7 +168,7 @@ fn a_changed_source_weight_changes_the_lookup() {
         title: String::new(),
         score: 1.0,
         text: String::new(),
-        via: String::new(),
+        via: Via::Bm25,
     };
     assert_eq!(source_weight(&hit), 3.0);
 }
@@ -188,7 +188,7 @@ fn an_out_of_range_source_weight_is_bounded() {
         title: String::new(),
         score: 1.0,
         text: String::new(),
-        via: String::new(),
+        via: Via::Bm25,
     };
     assert_eq!(source_weight(&hit), 1000.0);
 }

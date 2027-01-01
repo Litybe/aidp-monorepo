@@ -43,7 +43,6 @@ pub mod transition;
 
 pub use aidp_core::Format as Fmt;
 pub use cli::{BodySource, ListQuery, NewTicket, PlanOutput, TicketEdit};
-pub use models::enums::SkipReason;
 pub use models::track::Track;
 
 #[cfg(test)]

@@ -12,11 +12,9 @@
 
 use crate::config::GithubConfig;
 use crate::model::{Phase, Status, Ticket};
-use crate::models::constants::github::{
-    LABEL_REASON_PREFIX, NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOT_READY_REASON, SKIP_REASON,
-    STATUS_REASON_SEPARATOR,
-};
+use crate::models::constants::github::STATUS_REASON_SEPARATOR;
 use crate::models::enums::state_label::StateLabel;
+use crate::models::enums::BlockedReason;
 
 /// The state label a ticket wants on its issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,12 +113,10 @@ pub fn wanted(ticket: &Ticket, cfg: &GithubConfig) -> WantedLabel {
     }
     match ticket.status {
         Status::Cancelled => WantedLabel::Keep,
-        Status::Blocked => match reason {
-            Some(held) if held.starts_with(LABEL_REASON_PREFIX) => {
-                WantedLabel::Exactly(held[LABEL_REASON_PREFIX.len()..].to_string())
-            }
-            Some(NOT_READY_REASON) => WantedLabel::Nothing,
-            Some(reason) => exactly(
+        Status::Blocked => match reason.map(|text| (text, BlockedReason::parse(text))) {
+            Some((_, Some(BlockedReason::Label(label)))) => WantedLabel::Exactly(label),
+            Some((_, Some(BlockedReason::NotReady))) => WantedLabel::Nothing,
+            Some((reason, _)) => exactly(
                 status_label(cfg, &blocked_key(reason))
                     .or_else(|| status_label(cfg, Status::Blocked.as_str())),
             ),
@@ -204,10 +200,12 @@ pub fn intent(label: Option<&str>, cfg: &GithubConfig) -> LabelIntent {
     if is(Status::Todo.as_str()) || is(Status::Queued.as_str()) {
         return LabelIntent::Ready;
     }
-    if is(&blocked_key(SKIP_REASON)) {
+    if is(&blocked_key(&BlockedReason::Skip.to_string())) {
         return LabelIntent::Skip;
     }
-    if is(&blocked_key(NEEDS_REFINE_REASON)) || is(&blocked_key(NEEDS_ROUTING_REASON)) {
+    if is(&blocked_key(&BlockedReason::NeedsRefine.to_string()))
+        || is(&blocked_key(&BlockedReason::NeedsRouting.to_string()))
+    {
         return LabelIntent::Triage;
     }
     LabelIntent::Held(label.to_string())
@@ -215,7 +213,7 @@ pub fn intent(label: Option<&str>, cfg: &GithubConfig) -> LabelIntent {
 
 /// The blocked reason that hands a ticket to the state label `label`.
 pub fn held_reason(label: &str) -> String {
-    format!("{LABEL_REASON_PREFIX}{label}")
+    BlockedReason::Label(label.to_string()).to_string()
 }
 
 #[cfg(test)]

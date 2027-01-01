@@ -12,6 +12,4 @@ pub const MESSAGE_START: &str = "<message>";
 pub const MESSAGE_END: &str = "</message>";
 pub const CDATA_START: &str = "<![CDATA[";
 pub const CDATA_END: &str = "]]>";
-pub const ENTITY_START: char = '&';
-pub const ENTITY_END: char = ';';
 pub const ENTITY_MAX_LENGTH: usize = 10;

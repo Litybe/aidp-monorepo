@@ -79,6 +79,12 @@ pub const TRACK: Choices<Track> = Choices {
     spelling: |typed| typed.parse().ok(),
 };
 
+const _: () = assert!(STATUS.listed.len() == Status::ALL.len());
+const _: () = assert!(PRIORITY.listed.len() == Priority::ALL.len());
+const _: () = assert!(SOURCE.listed.len() == Source::ALL.len());
+const _: () = assert!(ISSUE_TYPE.listed.len() == IssueType::ALL.len());
+const _: () = assert!(TRACK.listed.len() == Track::ALL.len());
+
 #[cfg(test)]
 #[path = "../../tests/unit/ticket_args_tests.rs"]
 mod tests;

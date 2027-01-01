@@ -7,7 +7,6 @@ pub use crate::models::constants::http_status::{
 pub const MAX_MEDIA_BYTES: u64 = 100 * 1024 * 1024;
 pub const QUERY_DOWNLOAD: &str = "download";
 pub const NOT_A_MEDIA_FILE: &str = "not an image, audio or video file";
-pub const NOT_DOWNLOADABLE: &str = "file is not downloadable";
 pub const HEADER_RANGE: &str = "Range";
 pub const HEADER_ACCEPT_RANGES: &str = "Accept-Ranges";
 pub const HEADER_CONTENT_RANGE: &str = "Content-Range";

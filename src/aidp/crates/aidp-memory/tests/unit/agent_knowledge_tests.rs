@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_roles::domains_for;
+use crate::models::enums::Via;
 use std::sync::Mutex;
 
 fn hit(index: usize, text: &str) -> Hit {
@@ -12,7 +13,7 @@ fn hit(index: usize, text: &str) -> Hit {
         title: format!("Note {index}"),
         score: 1.0,
         text: text.to_string(),
-        via: "bm25".to_string(),
+        via: Via::Bm25,
     }
 }
 

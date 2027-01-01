@@ -39,7 +39,6 @@ pub const REVIEW_ID_PREFIX: &str = "review-";
 pub const ANSI_ESCAPE: char = '\u{1b}';
 
 pub const SKILL_VIEW_TOOL: &str = "skill_view";
-pub const DELEGATE_TOOL: &str = "delegate_task";
 pub const SKILL_LOADING_PREFIX: &str = "Loading skill '";
 pub const SKILL_NAME_END: char = '\'';
 pub const NUMBER_SEPARATOR: &str = ". ";
@@ -57,11 +56,8 @@ pub const EDIT_POLICY_SESSION: &str = "session";
 pub const YOLO_ENV: &str = "HERMES_YOLO_MODE";
 pub const YOLO_ENV_VALUE: &str = "1";
 pub const AUTO_MODEL: &str = "auto";
-pub const METHOD_NOT_FOUND_CODE: i64 = -32601;
 pub const METHOD_NOT_FOUND_MESSAGE: &str = "method not found";
 
-/// Environment variable that picks the transport, read when a session starts.
-pub const TRANSPORT_ENV: &str = "AIDP_HERMES_TRANSPORT";
 pub const TRANSPORT_ACP: &str = "acp";
 pub const DEFAULT_TRANSPORT: HermesTransport = HermesTransport::Acp;
 

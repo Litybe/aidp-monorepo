@@ -7,9 +7,9 @@ use crate::models::agent_job::AgentJob;
 use crate::models::agent_usage_report::AgentUsageReport;
 use crate::models::constants::agent_jobs::{REASON_STALE_JOB, WAKE_SLICE};
 use crate::models::enums::agent_job_kind::AgentJobKind;
-use crate::models::enums::agent_job_state::AgentJobState;
 use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::session_outcome::SessionOutcome;
+use crate::models::enums::AgentJobPhase;
 use crate::models::session_run::SessionRun;
 use aidp_core::run::StageUsage;
 use aidp_core::tokens::TokenUsage;
@@ -75,15 +75,15 @@ pub fn external_attempts(
                 usage,
             ));
         };
-        match record.state {
-            AgentJobState::Pending | AgentJobState::Claimed => {
+        match record.phase {
+            AgentJobPhase::Pending | AgentJobPhase::Claimed => {
                 control.wait_for_wake(WAKE_SLICE);
                 continue;
             }
-            AgentJobState::Cancelled => {
+            AgentJobPhase::Cancelled => {
                 return Ok(finish(SessionOutcome::Cancelled, usage));
             }
-            AgentJobState::Done => {}
+            AgentJobPhase::Done | AgentJobPhase::Consumed => {}
         }
         if let Some(report) = record.report.as_ref() {
             let measured = report

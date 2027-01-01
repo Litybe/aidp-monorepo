@@ -1,4 +1,4 @@
-use super::{CompareOp, Quantifier};
+use super::{CompareOp, Fact, Quantifier};
 
 /// A parsed `if` of a policy rule or override.
 #[derive(Debug, Clone, PartialEq)]
@@ -6,7 +6,7 @@ pub enum PolicyCondition {
     Literal(bool),
     Compare {
         quantifier: Option<Quantifier>,
-        left: String,
+        left: Fact,
         op: CompareOp,
         right: String,
     },

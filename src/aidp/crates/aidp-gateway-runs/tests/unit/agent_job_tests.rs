@@ -331,13 +331,15 @@ fn upstream_lists_the_declared_outputs_of_the_needed_stages() {
 #[test]
 fn the_tool_limits_name_denied_tools_without_any_server_definition() {
     let request = StartNativeRun {
-        strict_mcp_config: Some(true),
-        mcp_config_id: Some("ada".to_string()),
-        denied_shell_commands: vec!["curl".to_string()],
-        denied_mcp_tools: [("atlassian".to_string(), vec!["createJiraIssue".to_string()])]
-            .into_iter()
-            .collect(),
-        mcp_servers: Some(vec![json!({"name": "secret", "token": "t"})]),
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: Some(true),
+            mcp_config_id: Some("ada".to_string()),
+            denied_shell_commands: vec!["curl".to_string()],
+            denied_mcp_tools: [("atlassian".to_string(), vec!["createJiraIssue".to_string()])]
+                .into_iter()
+                .collect(),
+            mcp_servers: Some(vec![json!({"name": "secret", "token": "t"})]),
+        },
         ..StartNativeRun::default()
     };
     let job = build(

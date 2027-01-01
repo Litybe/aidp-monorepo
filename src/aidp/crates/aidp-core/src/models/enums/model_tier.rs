@@ -1,3 +1,6 @@
+use aidp_agents::models::constants::model_tier::{
+    FABULOUS_ALIAS, HIGH_ALIAS, LOW_ALIAS, MEDIUM_ALIAS,
+};
 use serde::{Deserialize, Serialize};
 
 aidp_util::string_enum! {
@@ -27,10 +30,10 @@ impl ModelTier {
     /// The Claude Code `--model` alias of the tier, for the places that talk to Claude Code directly.
     pub const fn claude_alias(self) -> &'static str {
         match self {
-            Self::Medium => "sonnet",
-            Self::High => "opus",
-            Self::Low => "haiku",
-            Self::Fabulous => "fable",
+            Self::Medium => MEDIUM_ALIAS,
+            Self::High => HIGH_ALIAS,
+            Self::Low => LOW_ALIAS,
+            Self::Fabulous => FABULOUS_ALIAS,
         }
     }
 }

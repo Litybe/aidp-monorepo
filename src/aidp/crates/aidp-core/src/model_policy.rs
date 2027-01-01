@@ -16,19 +16,31 @@ pub type ModelPolicy = BTreeMap<String, BTreeMap<String, ModelTier>>;
 pub const MODELS_KEY: &str = "models";
 const CLI_SEPARATOR: char = '=';
 
-/// The policy of the config file `config_file`; a missing or invalid file yields an empty policy.
+/// The policy of the config file `config_file`; a missing file yields an empty policy, an
+/// unreadable or invalid one too, with a warning.
 pub fn load_policy(config_file: &Path) -> ModelPolicy {
-    let Ok(text) = aidp_util::text::read_text_file(config_file) else {
-        return ModelPolicy::new();
+    let path = config_file.display();
+    let text = match aidp_util::text::read_text_file(config_file) {
+        Ok(text) => text,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%error, %path, "unreadable config file, `models` policy ignored");
+            }
+            return ModelPolicy::new();
+        }
     };
-    let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return ModelPolicy::new();
+    let document = match serde_yaml::from_str::<serde_yaml::Value>(&text) {
+        Ok(document) => document,
+        Err(error) => {
+            tracing::warn!(%error, %path, "invalid config file, `models` policy ignored");
+            return ModelPolicy::new();
+        }
     };
     let Some(models) = document.get(MODELS_KEY).cloned() else {
         return ModelPolicy::new();
     };
     serde_yaml::from_value(models).unwrap_or_else(|error| {
-        tracing::warn!(%error, "invalid `models` policy ignored");
+        tracing::warn!(%error, %path, "invalid `models` policy ignored");
         ModelPolicy::new()
     })
 }

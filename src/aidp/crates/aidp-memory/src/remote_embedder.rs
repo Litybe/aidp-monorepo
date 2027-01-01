@@ -73,9 +73,15 @@ impl RemoteEmbedder {
         }
         let response: EmbedResponse = request
             .send_json(&body)
-            .map_err(|error| MemoryError::Embedding(format!("daemon embed failed: {error}")))?
+            .map_err(|error| MemoryError::EmbeddingFailed {
+                context: "daemon embed failed".to_string(),
+                cause: Box::new(error),
+            })?
             .into_json()
-            .map_err(|error| MemoryError::Embedding(format!("daemon embed reply: {error}")))?;
+            .map_err(|error| MemoryError::EmbeddingFailed {
+                context: "daemon embed reply".to_string(),
+                cause: Box::new(error),
+            })?;
         if response.model != self.model_id || response.dim != self.dim {
             return Err(MemoryError::Embedding(format!(
                 "the daemon now serves {} ({} values), expected {} ({})",
@@ -95,9 +101,15 @@ fn probe(agent: &ureq::Agent, base_url: &str, token: Option<&str>) -> Result<Mod
     }
     request
         .call()
-        .map_err(|error| MemoryError::Embedding(format!("daemon not reachable: {error}")))?
+        .map_err(|error| MemoryError::EmbeddingFailed {
+            context: "daemon not reachable".to_string(),
+            cause: Box::new(error),
+        })?
         .into_json()
-        .map_err(|error| MemoryError::Embedding(format!("daemon model status: {error}")))
+        .map_err(|error| MemoryError::EmbeddingFailed {
+            context: "daemon model status".to_string(),
+            cause: Box::new(error),
+        })
 }
 
 impl Embedder for RemoteEmbedder {

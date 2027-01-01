@@ -5,8 +5,6 @@ pub const TICKET_PROJECT: &str = "project";
 pub const TICKET_SERVICE: &str = "service";
 pub const TICKET_TYPE: &str = "type";
 pub const EMPTY_CLIENT_REQUEST_ID: &str = "clientRequestId must not be blank";
-pub const EXTERNAL_AGENTS_NEED_EXTERNAL_EXECUTOR: &str =
-    "externalAgents requires executor external";
 pub use aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS;
 pub use aidp_util::env::{AIDP_BIN_ENV, GATEWAY_DIR_ENV, SKILL_ROOT_ENV};
 pub const GATEWAY_URL_ENV: &str = aidp_daemon_client::ENV_GATEWAY_URL;

@@ -1,12 +1,11 @@
 //! The one place that resolves where the state database lives.
 
 use crate::models::constants::paths::{
-    CARGO_MANIFEST_DIR_ENV, DB_FILE, DEFAULT_STATE_FORBIDDEN, GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV,
-    GATEWAY_DIR_NAME, HOME_AIDP_DIR, INHERITED_GATEWAY_DIR_FORBIDDEN, TEST_BINARY_DIR,
-    UNRESOLVED_STATE_DIR,
+    CARGO_MANIFEST_DIR_ENV, DB_FILE, GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME,
+    HOME_AIDP_DIR, TEST_BINARY_DIR,
 };
+use crate::state_error::StateError;
 use aidp_util::env::{ALLOW_DEFAULT_STATE_ENV, FORBID_DEFAULT_STATE_ENV};
-use anyhow::anyhow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -47,7 +46,7 @@ pub fn is_cargo_test_binary(exe: &Path, run_by_cargo: bool) -> bool {
 /// The state directory for the shared default database; an error while the default is forbidden.
 pub fn default_state_dir() -> anyhow::Result<PathBuf> {
     if default_state_forbidden() {
-        anyhow::bail!(DEFAULT_STATE_FORBIDDEN);
+        return Err(StateError::DefaultStateForbidden.into());
     }
     state_dir()
 }
@@ -67,12 +66,12 @@ pub fn state_dir() -> anyhow::Result<PathBuf> {
         if !dir.is_empty() {
             let acknowledged = std::env::var(GATEWAY_DIR_ACK_ENV).ok();
             if !gateway_dir_allowed(&dir, acknowledged.as_deref()) {
-                anyhow::bail!(INHERITED_GATEWAY_DIR_FORBIDDEN);
+                return Err(StateError::InheritedGatewayDir.into());
             }
             return Ok(PathBuf::from(dir));
         }
     }
-    let home = aidp_util::paths::home_dir().ok_or_else(|| anyhow!(UNRESOLVED_STATE_DIR))?;
+    let home = aidp_util::paths::home_dir().ok_or(StateError::NoHome)?;
     Ok(home.join(HOME_AIDP_DIR).join(GATEWAY_DIR_NAME))
 }
 

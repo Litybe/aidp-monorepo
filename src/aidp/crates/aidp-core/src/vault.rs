@@ -441,7 +441,7 @@ pub fn repo_state_path_in(vault: Option<&Vault>, workspace_root: &Path, name: &s
 
 /// Move every [`KNOWN_STATE_FILES`] entry left in `<repo>/.aidp/` into [`repo_state_dir_in`], then prune the folder if empty.
 /// Explicit and separate from reading; when both copies exist the vault one wins and the stray is deleted.
-pub fn migrate_repo_state(vault: Option<&Vault>, workspace_root: &Path) -> anyhow::Result<()> {
+pub fn migrate_repo_state(vault: Option<&Vault>, workspace_root: &Path) {
     let anchor = main_worktree_root(workspace_root);
     let legacy_dir = anchor.join(AIDP_DIR);
     for name in KNOWN_STATE_FILES {
@@ -452,30 +452,30 @@ pub fn migrate_repo_state(vault: Option<&Vault>, workspace_root: &Path) -> anyho
         }
     }
     prune_legacy_dir(&legacy_dir);
-    Ok(())
 }
 
 fn migrate_state_file(legacy: &Path, target: &Path) {
+    if let Err(error) = move_state_file(legacy, target) {
+        tracing::warn!(%error, path = %legacy.display(), "legacy state file not migrated");
+    }
+}
+
+/// Moves `legacy` to `target`; an existing target wins and the stray copy is deleted.
+fn move_state_file(legacy: &Path, target: &Path) -> std::io::Result<()> {
     if let Some(parent) = target.parent() {
-        if std::fs::create_dir_all(parent).is_err() {
-            return;
-        }
+        std::fs::create_dir_all(parent)?;
     }
-    if !target.exists() {
-        if std::fs::rename(legacy, target).is_ok() {
-            if let Some(dir) = legacy.parent() {
-                prune_legacy_dir(dir);
-            }
-            return;
+    let moved = !target.exists() && std::fs::rename(legacy, target).is_ok();
+    if !moved {
+        if !target.exists() {
+            std::fs::copy(legacy, target)?;
         }
-        if std::fs::copy(legacy, target).is_err() {
-            return;
-        }
+        std::fs::remove_file(legacy)?;
     }
-    let _ = std::fs::remove_file(legacy);
     if let Some(dir) = legacy.parent() {
         prune_legacy_dir(dir);
     }
+    Ok(())
 }
 
 /// Drop `<repo>/.aidp` once empty, since the same folder holds hand-written user input.
@@ -555,7 +555,7 @@ fn normalize(p: &Path) -> PathBuf {
 }
 
 /// Ensure `.git/info/exclude` carries the vault-path ignore rules; idempotent, returns whether it wrote.
-/// An unresolvable `.git` or unwritable file returns `Ok(false)`, an unreadable one an error; a linked worktree writes to the main checkout.
+/// An unresolvable `.git` returns `Ok(false)`, a file that cannot be read or written an error; a linked worktree writes to the main checkout.
 pub fn ensure_repo_ignores_vault_paths(workspace_root: &Path) -> std::io::Result<bool> {
     let anchor = main_worktree_root(workspace_root);
     let git_dir = if anchor.join(GIT_DIR).is_dir() {
@@ -573,9 +573,7 @@ pub fn ensure_repo_ignores_vault_paths(workspace_root: &Path) -> std::io::Result
 
     let exclude_path = git_dir.join(GIT_INFO_DIR).join(GIT_EXCLUDE_FILE);
 
-    if std::fs::create_dir_all(git_dir.join(GIT_INFO_DIR)).is_err() {
-        return Ok(false);
-    }
+    std::fs::create_dir_all(git_dir.join(GIT_INFO_DIR))?;
 
     let ignore_block =
         format!("{EXCLUDE_MARKER}\n{PIPELINES_DIR}/\n{KNOWLEDGE_DIR}/\n{AIDP_DIR}/pipelines/\n");
@@ -601,9 +599,7 @@ pub fn ensure_repo_ignores_vault_paths(workspace_root: &Path) -> std::io::Result
         [trimmed, b"\n", ignore_block.as_bytes()].concat()
     };
 
-    if std::fs::write(&exclude_path, new_contents).is_err() {
-        return Ok(false);
-    }
+    std::fs::write(&exclude_path, new_contents)?;
 
     Ok(true)
 }

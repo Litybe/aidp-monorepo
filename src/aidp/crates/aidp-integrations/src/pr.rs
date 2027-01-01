@@ -2,67 +2,26 @@
 
 use crate::gh::{gh_stdout, in_dir, pr_resolve_checked, repo_slug};
 use crate::graphql_args::GraphqlArgs;
+use crate::graphql_reply::graphql_reply;
 use crate::models::constants::gh_args::{API_COMMAND, REPOS_SEGMENT};
+use crate::models::wire_actor::WireActor;
+use crate::models::wire_check::WireCheck;
+use crate::models::wire_connection::WireConnection;
+use crate::models::wire_data::WireData;
+use crate::models::wire_pull_request::WirePullRequest;
+use crate::models::wire_review::WireReview;
+use crate::models::wire_rollup::WireRollup;
+use crate::models::wire_rule::WireRule;
+use crate::models::wire_rule_parameters::WireRuleParameters;
+use crate::models::wire_thread::WireThread;
 use crate::IntegrationError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
-/// Wire names read from GitHub payloads.
-mod wire {
-    pub const APPROVING_REVIEW_COUNT: &str = "required_approving_review_count";
-    pub const AUTHOR: &str = "author";
-    pub const BASE_REF_NAME: &str = "baseRefName";
-    pub const BEHIND_BY: &str = "behind_by";
-    pub const COMMIT: &str = "commit";
-    pub const COMMITS: &str = "commits";
-    pub const CONCLUSION: &str = "conclusion";
-    pub const CONTEXT: &str = "context";
-    pub const CONTEXTS: &str = "contexts";
-    pub const CHECK_WORKFLOW_NAME: &str = "/checkSuite/workflowRun/workflow/name";
-    pub const DATA: &str = "data";
-    pub const DETAILS_URL: &str = "detailsUrl";
-    pub const HEAD_REF_NAME: &str = "headRefName";
-    pub const HEAD_REF_OID: &str = "headRefOid";
-    pub const IS_DRAFT: &str = "isDraft";
-    pub const IS_RESOLVED: &str = "isResolved";
-    pub const COMMENTS: &str = "comments";
-    pub const REVIEWS: &str = "reviews";
-    pub const ID: &str = "id";
-    pub const PAGE_INFO: &str = "pageInfo";
-    pub const HAS_NEXT_PAGE: &str = "hasNextPage";
-    pub const TOTAL_COUNT: &str = "totalCount";
-    pub const OID: &str = "oid";
-    pub const LATEST_REVIEWS: &str = "latestOpinionatedReviews";
-    pub const LOGIN: &str = "login";
-    pub const MERGEABLE: &str = "mergeable";
-    pub const MERGE_STATE_STATUS: &str = "mergeStateStatus";
-    pub const NAME: &str = "name";
-    pub const NODES: &str = "nodes";
-    pub const NUMBER: &str = "number";
-    pub const PARAMETERS: &str = "parameters";
-    pub const PULL_REQUEST: &str = "pullRequest";
-    pub const REPOSITORY: &str = "repository";
-    pub const REQUESTED_REVIEWER: &str = "requestedReviewer";
-    pub const REVIEW_DECISION: &str = "reviewDecision";
-    pub const REVIEW_REQUESTS: &str = "reviewRequests";
-    pub const REVIEW_THREADS: &str = "reviewThreads";
-    pub const RULE_TYPE: &str = "type";
-    pub const STARTED_AT: &str = "startedAt";
-    pub const STATE: &str = "state";
-    pub const STATUS: &str = "status";
-    pub const STATUS_CHECK_ROLLUP: &str = "statusCheckRollup";
-    pub const SUBMITTED_AT: &str = "submittedAt";
-    pub const TARGET_URL: &str = "targetUrl";
-    pub const THREAD_RULE: &str = "required_review_thread_resolution";
-    pub const PULL_REQUEST_RULE: &str = "pull_request";
-    pub const TITLE: &str = "title";
-    pub const TYPENAME: &str = "__typename";
-    pub const URL: &str = "url";
-    pub const VIEWER: &str = "viewer";
-    pub const STATUS_CONTEXT_TYPE: &str = "StatusContext";
-}
+const STATUS_CONTEXT_TYPE: &str = "StatusContext";
+const PULL_REQUEST_RULE: &str = "pull_request";
 
 /// Verdict over the checks of a PR head commit.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -328,21 +287,9 @@ pub enum CheckOutcome {
     Fail,
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-fn nodes<'a>(value: &'a Value, key: &str) -> Option<&'a Vec<Value>> {
-    value.get(key)?.get(wire::NODES)?.as_array()
-}
-
-fn wire_enum<T: DeserializeOwned>(value: &Value, key: &str) -> Option<T> {
-    serde_json::from_value(value.get(key)?.clone()).ok()
-}
-
-fn lowercase_enum<T: DeserializeOwned>(value: &Value, key: &str) -> Option<T> {
-    let lowered = text(value, key)?.to_lowercase();
-    serde_json::from_value(Value::String(lowered)).ok()
+/// Enum read from a GitHub upper-case value, for enums serialized in snake case.
+fn lowercase_enum<T: DeserializeOwned>(text: Option<&str>) -> Option<T> {
+    serde_json::from_value(Value::String(text?.to_lowercase())).ok()
 }
 
 fn context_outcome(state: StatusContextState) -> CheckOutcome {
@@ -380,43 +327,53 @@ fn run_outcome(status: CheckRunStatus, conclusion: Option<CheckConclusion>) -> C
     }
 }
 
-/// Weighs one serialized `CheckEntry`, a check run or a status context.
-pub fn entry_outcome(entry: &Value) -> CheckOutcome {
-    let conclusion: Option<CheckConclusion> = wire_enum(entry, wire::CONCLUSION);
-    if conclusion.is_some() {
-        return conclusion_outcome(conclusion);
+/// Weighs one `CheckEntry`, a check run or a status context.
+pub fn entry_outcome(entry: &CheckEntry) -> CheckOutcome {
+    if entry.conclusion.is_some() {
+        return conclusion_outcome(entry.conclusion);
     }
-    match wire_enum::<CheckRunStatus>(entry, wire::STATUS) {
-        Some(status) if status != CheckRunStatus::Unknown => run_outcome(status, None),
-        _ => wire_enum(entry, wire::STATUS).map_or(CheckOutcome::Fail, context_outcome),
+    match entry.status {
+        CheckStatus::Run(CheckRunStatus::Unknown) => CheckOutcome::Fail,
+        CheckStatus::Run(status) => run_outcome(status, None),
+        CheckStatus::Context(state) => context_outcome(state),
     }
 }
 
-fn parse_check_entry(node: &Value) -> Option<(CheckEntry, CheckOutcome)> {
-    if text(node, wire::TYPENAME).as_deref() == Some(wire::STATUS_CONTEXT_TYPE) {
-        let state: StatusContextState = wire_enum(node, wire::STATE)?;
+/// The wire spelling of a unit enum of the status document.
+pub fn wire_name(value: impl Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn parse_check_entry(node: &WireCheck) -> Option<(CheckEntry, CheckOutcome)> {
+    if node.typename.as_deref() == Some(STATUS_CONTEXT_TYPE) {
+        let state = node.state?;
         let entry = CheckEntry {
-            name: text(node, wire::CONTEXT)?,
+            name: node.context.clone()?,
             status: CheckStatus::Context(state),
             conclusion: None,
-            url: text(node, wire::TARGET_URL),
+            url: node.target_url.clone(),
             started_at: String::new(),
             workflow: None,
         };
         return Some((entry, context_outcome(state)));
     }
-    let status: CheckRunStatus = wire_enum(node, wire::STATUS)?;
-    let conclusion: Option<CheckConclusion> = wire_enum(node, wire::CONCLUSION);
+    let status = node.status?;
+    let conclusion = node.conclusion;
     let entry = CheckEntry {
-        name: text(node, wire::NAME)?,
+        name: node.name.clone()?,
         status: CheckStatus::Run(status),
         conclusion,
-        url: text(node, wire::DETAILS_URL),
-        started_at: text(node, wire::STARTED_AT).unwrap_or_default(),
+        url: node.details_url.clone(),
+        started_at: node.started_at.clone().unwrap_or_default(),
         workflow: node
-            .pointer(wire::CHECK_WORKFLOW_NAME)
-            .and_then(Value::as_str)
-            .map(str::to_string),
+            .check_suite
+            .as_ref()
+            .and_then(|suite| suite.workflow_run.as_ref())
+            .and_then(|run| run.workflow.as_ref())
+            .and_then(|workflow| workflow.name.clone()),
     };
     Some((entry, run_outcome(status, conclusion)))
 }
@@ -462,14 +419,18 @@ pub fn checks_verdict(rollup: &Value) -> ChecksReport {
             degraded: false,
         };
     }
-    let Some(contexts) = nodes(rollup, wire::CONTEXTS) else {
+    let contexts = WireRollup::deserialize(rollup)
+        .unwrap_or_default()
+        .contexts
+        .unwrap_or_default();
+    let Some(nodes) = contexts.nodes else {
         return ChecksReport {
             verdict: ChecksVerdict::None,
             runs: Vec::new(),
             degraded: true,
         };
     };
-    let parsed = contexts.iter().filter_map(parse_check_entry).collect();
+    let parsed = nodes.iter().filter_map(parse_check_entry).collect();
     let latest = dedupe_latest(parsed);
     let verdict = if latest.is_empty() {
         ChecksVerdict::None
@@ -489,11 +450,9 @@ pub fn checks_verdict(rollup: &Value) -> ChecksReport {
     ChecksReport {
         verdict,
         runs: latest.into_iter().map(|(entry, _)| entry).collect(),
-        degraded: rollup
-            .get(wire::CONTEXTS)
-            .and_then(|contexts| contexts.get(wire::PAGE_INFO))
-            .and_then(|page| page.get(wire::HAS_NEXT_PAGE))
-            .and_then(Value::as_bool)
+        degraded: contexts
+            .page_info
+            .and_then(|page| page.has_next_page)
             .unwrap_or(false),
     }
 }
@@ -522,50 +481,51 @@ pub struct ReviewReport {
     pub degraded: bool,
 }
 
-fn reviewer_of(review: &Value) -> Option<Reviewer> {
+fn login_of(actor: &Option<WireActor>) -> Option<String> {
+    actor.as_ref().and_then(|actor| actor.login.clone())
+}
+
+fn reviewer_of(review: &WireReview) -> Option<Reviewer> {
     Some(Reviewer {
-        login: text(review.get(wire::AUTHOR)?, wire::LOGIN)?,
-        state: wire_enum(review, wire::STATE)?,
-        at: text(review, wire::SUBMITTED_AT),
-        commit_sha: review
-            .get(wire::COMMIT)
-            .and_then(|commit| text(commit, wire::OID)),
+        login: login_of(&review.author)?,
+        state: review.state?,
+        at: review.submitted_at.clone(),
+        commit_sha: review.commit.as_ref().and_then(|commit| commit.oid.clone()),
     })
 }
 
-fn parse_reviewers(pr: &Value) -> Option<Vec<Reviewer>> {
-    let reviews = nodes(pr, wire::LATEST_REVIEWS)?;
+fn parse_reviewers(pr: &WirePullRequest) -> Option<Vec<Reviewer>> {
+    let reviews = pr.latest_opinionated_reviews.as_ref()?.nodes.as_ref()?;
     Some(reviews.iter().filter_map(reviewer_of).collect())
 }
 
-fn parse_requested(pr: &Value) -> Vec<String> {
-    nodes(pr, wire::REVIEW_REQUESTS)
-        .map(|requests| {
-            requests
-                .iter()
-                .filter_map(|request| {
-                    let reviewer = request.get(wire::REQUESTED_REVIEWER)?;
-                    text(reviewer, wire::LOGIN).or_else(|| text(reviewer, wire::NAME))
-                })
-                .collect()
+fn parse_requested(pr: &WirePullRequest) -> Vec<String> {
+    WireConnection::items(&pr.review_requests)
+        .iter()
+        .filter_map(|request| {
+            let reviewer = request.requested_reviewer.as_ref()?;
+            reviewer.login.clone().or_else(|| reviewer.name.clone())
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// GitHub's own `reviewDecision`, when the node carries one.
-fn github_decision(pr: &Value) -> Option<ReviewDecision> {
-    text(pr, wire::REVIEW_DECISION)?;
-    Some(lowercase_enum(pr, wire::REVIEW_DECISION).unwrap_or_default())
+fn github_decision(pr: &WirePullRequest) -> Option<ReviewDecision> {
+    let decision = pr.review_decision.as_deref()?;
+    Some(lowercase_enum(Some(decision)).unwrap_or_default())
 }
 
 /// Review state of a pull request node. GitHub's own `reviewDecision` wins
 /// when set; otherwise the decision is derived from the latest reviews.
 pub fn review_state(pr: &Value) -> ReviewReport {
+    review_of(&WirePullRequest::deserialize(pr).unwrap_or_default())
+}
+
+fn review_of(pr: &WirePullRequest) -> ReviewReport {
     let reviewers = parse_reviewers(pr);
     let requested = parse_requested(pr);
-    let submitted = nodes(pr, wire::REVIEWS)
-        .into_iter()
-        .flatten()
+    let submitted = WireConnection::items(&pr.reviews)
+        .iter()
         .filter_map(reviewer_of)
         .filter(|review| !matches!(review.state, ReviewState::Pending | ReviewState::Dismissed))
         .collect();
@@ -782,19 +742,22 @@ pub struct BranchRules {
     pub degraded: bool,
 }
 
-/// The highest `required_approving_review_count` among the `pull_request`
-/// rules; 0 when none applies.
-pub fn rules_required_approving_review_count(rules: &Value) -> u64 {
+/// The parameters of the `pull_request` rules of a rules reply.
+fn pull_request_rules(rules: &Value) -> impl Iterator<Item = WireRuleParameters> + '_ {
     rules
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|rule| text(rule, wire::RULE_TYPE).as_deref() == Some(wire::PULL_REQUEST_RULE))
-        .filter_map(|rule| {
-            rule.get(wire::PARAMETERS)
-                .and_then(|parameters| parameters.get(wire::APPROVING_REVIEW_COUNT))
-                .and_then(Value::as_u64)
-        })
+        .filter_map(|rule| WireRule::deserialize(rule).ok())
+        .filter(|rule| rule.kind.as_deref() == Some(PULL_REQUEST_RULE))
+        .filter_map(|rule| rule.parameters)
+}
+
+/// The highest `required_approving_review_count` among the `pull_request`
+/// rules; 0 when none applies.
+pub fn rules_required_approving_review_count(rules: &Value) -> u64 {
+    pull_request_rules(rules)
+        .filter_map(|parameters| parameters.required_approving_review_count)
         .max()
         .unwrap_or(0)
 }
@@ -811,16 +774,8 @@ fn approving_reviewers(review: &ReviewReport) -> u64 {
 /// True when the rules array holds a `pull_request` rule that requires thread
 /// resolution.
 pub fn rules_require_thread_resolution(rules: &Value) -> bool {
-    rules.as_array().is_some_and(|list| {
-        list.iter().any(|rule| {
-            text(rule, wire::RULE_TYPE).as_deref() == Some(wire::PULL_REQUEST_RULE)
-                && rule
-                    .get(wire::PARAMETERS)
-                    .and_then(|parameters| parameters.get(wire::THREAD_RULE))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-        })
-    })
+    pull_request_rules(rules)
+        .any(|parameters| parameters.required_review_thread_resolution == Some(true))
 }
 
 /// Reads the rules that apply to `base`. A failed read is degraded, never
@@ -896,72 +851,48 @@ pub struct PrStatus {
     pub read_at: String,
 }
 
-fn lowercase_or_default<T: DeserializeOwned + Default>(value: &Value, key: &str) -> T {
-    lowercase_enum(value, key).unwrap_or_default()
-}
-
-fn unresolved_threads(pr: &Value) -> Option<u64> {
-    let threads = nodes(pr, wire::REVIEW_THREADS)?;
+fn unresolved_threads(pr: &WirePullRequest) -> Option<u64> {
+    let threads = pr.review_threads.as_ref()?.nodes.as_ref()?;
     Some(
         threads
             .iter()
-            .filter(|thread| {
-                !thread
-                    .get(wire::IS_RESOLVED)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
+            .filter(|node| {
+                let thread = WireThread::deserialize(*node).unwrap_or_default();
+                !thread.is_resolved.unwrap_or(false)
             })
             .count() as u64,
     )
 }
 
 /// Threads needing a response, excluding resolved and author-answered conversations.
-fn actionable_threads(pr: &Value, viewer: Option<&str>) -> Option<Vec<String>> {
-    let connection = pr.get(wire::REVIEW_THREADS)?;
-    if connection
-        .get(wire::PAGE_INFO)?
-        .get(wire::HAS_NEXT_PAGE)?
-        .as_bool()?
-    {
+fn actionable_threads(pr: &WirePullRequest, viewer: Option<&str>) -> Option<Vec<String>> {
+    let connection = pr.review_threads.as_ref()?;
+    if connection.page_info.as_ref()?.has_next_page? {
         return None;
     }
-    let author = pr
-        .get(wire::AUTHOR)
-        .and_then(|author| author.get(wire::LOGIN))
-        .and_then(Value::as_str);
+    let author = pr.author.as_ref().and_then(|actor| actor.login.as_deref());
     let mut actionable = Vec::new();
-    for thread in nodes(pr, wire::REVIEW_THREADS)? {
-        if thread.get(wire::IS_RESOLVED)?.as_bool()? {
+    for node in connection.nodes.as_ref()? {
+        let thread = WireThread::deserialize(node).unwrap_or_default();
+        if thread.is_resolved? {
             continue;
         }
-        let comment = nodes(thread, wire::COMMENTS)?.last()?;
+        let comments = thread.comments.as_ref()?;
+        let comment = comments.nodes.as_ref()?.last()?;
         let login = comment
-            .get(wire::AUTHOR)
-            .and_then(|author| author.get(wire::LOGIN))
-            .and_then(Value::as_str);
-        let replied = thread
-            .get(wire::COMMENTS)?
-            .get(wire::TOTAL_COUNT)?
-            .as_u64()?
-            > 1;
+            .author
+            .as_ref()
+            .and_then(|actor| actor.login.as_deref());
+        let replied = comments.total_count? > 1;
         if !replied || login.is_none() || (login != author && login != viewer) {
-            actionable.push(format!(
-                "{}:{}",
-                text(thread, wire::ID)?,
-                text(comment, wire::ID)?
-            ));
+            actionable.push(format!("{}:{}", thread.id.as_ref()?, comment.id.as_ref()?));
         }
     }
     Some(actionable)
 }
 
-fn rollup_of(pr: &Value) -> &Value {
-    pr.get(wire::COMMITS)
-        .and_then(|commits| commits.get(wire::NODES))
-        .and_then(|list| list.get(0))
-        .and_then(|node| node.get(wire::COMMIT))
-        .and_then(|commit| commit.get(wire::STATUS_CHECK_ROLLUP))
-        .unwrap_or(&Value::Null)
+fn pull_request_of(data: WireData) -> Option<WirePullRequest> {
+    data.repository?.pull_request
 }
 
 /// Folds the GraphQL `data` object, the optional `behind_by` and the branch
@@ -973,31 +904,28 @@ pub fn build_status(
     rules: BranchRules,
     read_at: String,
 ) -> Option<PrStatus> {
-    let pr = data
-        .get(wire::REPOSITORY)?
-        .get(wire::PULL_REQUEST)
-        .filter(|value| !value.is_null())?;
-    let state: PrState = lowercase_or_default(pr, wire::STATE);
-    let is_draft = pr
-        .get(wire::IS_DRAFT)
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let checks = checks_verdict(rollup_of(pr));
-    let review = review_state(pr);
-    let thread_count = unresolved_threads(pr);
-    let viewer = data
-        .get(wire::VIEWER)
-        .and_then(|viewer| viewer.get(wire::LOGIN))
-        .and_then(Value::as_str);
-    let actionable_ids = actionable_threads(pr, viewer);
+    let data = WireData::deserialize(data).unwrap_or_default();
+    let viewer = login_of(&data.viewer);
+    let pr = pull_request_of(data)?;
+    let state: PrState = lowercase_enum(pr.state.as_deref()).unwrap_or_default();
+    let is_draft = pr.is_draft.unwrap_or(false);
+    let rollup = WireConnection::items(&pr.commits)
+        .first()
+        .and_then(|node| node.commit.as_ref())
+        .map_or(&Value::Null, |commit| &commit.status_check_rollup);
+    let checks = checks_verdict(rollup);
+    let review = review_of(&pr);
+    let thread_count = unresolved_threads(&pr);
+    let actionable_ids = actionable_threads(&pr, viewer.as_deref());
     let threads = ThreadsReport {
         actionable: actionable_ids.as_ref().map(|ids| ids.len() as u64),
         actionable_ids,
         unresolved: thread_count.unwrap_or(0),
         require_resolution: rules.require_thread_resolution,
     };
-    let mergeable: Mergeable = lowercase_or_default(pr, wire::MERGEABLE);
-    let merge_state_status: MergeStateStatus = lowercase_or_default(pr, wire::MERGE_STATE_STATUS);
+    let mergeable: Mergeable = lowercase_enum(pr.mergeable.as_deref()).unwrap_or_default();
+    let merge_state_status: MergeStateStatus =
+        lowercase_enum(pr.merge_state_status.as_deref()).unwrap_or_default();
     let gate = merge_gate(&GateFacts {
         state,
         is_draft,
@@ -1027,26 +955,22 @@ pub fn build_status(
     }
     Some(PrStatus {
         repo: repo.to_string(),
-        number: pr.get(wire::NUMBER).and_then(Value::as_u64)?,
-        url: text(pr, wire::URL),
-        title: text(pr, wire::TITLE),
+        number: pr.number?,
+        url: pr.url,
+        title: pr.title,
         behind_by: behind_by.filter(|_| needs_compare(state)),
         state,
         is_draft,
         head: Branch {
-            name: text(pr, wire::HEAD_REF_NAME).unwrap_or_default(),
-            sha: text(pr, wire::HEAD_REF_OID),
+            name: pr.head_ref_name.unwrap_or_default(),
+            sha: pr.head_ref_oid,
         },
         base: Branch {
-            name: text(pr, wire::BASE_REF_NAME).unwrap_or_default(),
+            name: pr.base_ref_name.unwrap_or_default(),
             sha: None,
         },
-        author: pr
-            .get(wire::AUTHOR)
-            .and_then(|author| text(author, wire::LOGIN)),
-        viewer: data
-            .get(wire::VIEWER)
-            .and_then(|viewer| text(viewer, wire::LOGIN)),
+        author: login_of(&pr.author),
+        viewer,
         review,
         checks,
         mergeable,
@@ -1068,9 +992,9 @@ fn fetch_graphql(repo: &str, number: u64) -> Result<Value, IntegrationError> {
         .ok_or_else(|| IntegrationError::upstream(MISSING_PR_PAYLOAD.to_string()))?;
     let more_contexts = data
         .pointer(CONTEXTS_POINTER)
-        .and_then(|contexts| contexts.get(wire::PAGE_INFO))
-        .and_then(|page| page.get(wire::HAS_NEXT_PAGE))
-        .and_then(Value::as_bool)
+        .and_then(|contexts| WireConnection::<Value>::deserialize(contexts).ok())
+        .and_then(|contexts| contexts.page_info)
+        .and_then(|page| page.has_next_page)
         .unwrap_or(false);
     if more_contexts {
         if let Ok(pages) = query_pages(repo, number, PR_CONTEXTS_QUERY) {
@@ -1085,13 +1009,13 @@ fn replace_contexts(data: &mut Value, pages: &Value) -> Option<()> {
     let mut nodes = Vec::new();
     let mut page_info = None;
     for page in pages.as_array()? {
-        let contexts = page.get(wire::DATA)?.pointer(CONTEXTS_POINTER)?;
-        nodes.extend(contexts.get(wire::NODES)?.as_array()?.iter().cloned());
-        page_info = contexts.get(wire::PAGE_INFO);
+        let contexts = page.get("data")?.pointer(CONTEXTS_POINTER)?;
+        nodes.extend(contexts.get("nodes")?.as_array()?.iter().cloned());
+        page_info = contexts.get("pageInfo");
     }
     let target = data.pointer_mut(CONTEXTS_POINTER)?;
-    target[wire::PAGE_INFO] = page_info?.clone();
-    target[wire::NODES] = Value::Array(nodes);
+    target["pageInfo"] = page_info?.clone();
+    target["nodes"] = Value::Array(nodes);
     Some(())
 }
 
@@ -1108,7 +1032,7 @@ fn query_pages(repo: &str, number: u64, query: &str) -> Result<Value, Integratio
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(|error| IntegrationError::upstream(error.to_string()))?;
-    serde_json::from_str(&body).map_err(|error| IntegrationError::upstream(error.to_string()))
+    graphql_reply(&body).map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
 /// Combines paginated GraphQL review threads while retaining the first page's PR facts.
@@ -1118,22 +1042,22 @@ pub(crate) fn merge_graphql_pages(parsed: Value) -> Option<Value> {
         page => vec![page],
     };
     let mut pages = pages.into_iter();
-    let mut data = pages.next()?.get(wire::DATA)?.clone();
+    let mut data = pages.next()?.get("data")?.clone();
     for page in pages {
         let connection = page
-            .get(wire::DATA)?
-            .get(wire::REPOSITORY)?
-            .get(wire::PULL_REQUEST)?
-            .get(wire::REVIEW_THREADS)?;
+            .get("data")?
+            .get("repository")?
+            .get("pullRequest")?
+            .get("reviewThreads")?;
         let target = data
-            .get_mut(wire::REPOSITORY)?
-            .get_mut(wire::PULL_REQUEST)?
-            .get_mut(wire::REVIEW_THREADS)?;
+            .get_mut("repository")?
+            .get_mut("pullRequest")?
+            .get_mut("reviewThreads")?;
         target
-            .get_mut(wire::NODES)?
+            .get_mut("nodes")?
             .as_array_mut()?
-            .extend(connection.get(wire::NODES)?.as_array()?.iter().cloned());
-        target[wire::PAGE_INFO] = connection.get(wire::PAGE_INFO)?.clone();
+            .extend(connection.get("nodes")?.as_array()?.iter().cloned());
+        target["pageInfo"] = connection.get("pageInfo")?.clone();
     }
     Some(data)
 }
@@ -1143,7 +1067,7 @@ fn fetch_behind_by(repo: &str, base: &str, head_sha: &str) -> Option<u64> {
     let body = gh_stdout("gh api compare", &[API_COMMAND, &path]).ok()?;
     serde_json::from_str::<Value>(&body)
         .ok()?
-        .get(wire::BEHIND_BY)?
+        .get("behind_by")?
         .as_u64()
 }
 
@@ -1155,14 +1079,11 @@ pub fn pr_status_with_rules(
     rules: &dyn Fn(&str, &str) -> BranchRules,
 ) -> Result<PrStatus, IntegrationError> {
     let data = fetch_graphql(repo, number)?;
-    let pr = data
-        .get(wire::REPOSITORY)
-        .and_then(|repository| repository.get(wire::PULL_REQUEST))
-        .filter(|value| !value.is_null())
+    let pr = pull_request_of(WireData::deserialize(&data).unwrap_or_default())
         .ok_or_else(|| IntegrationError::not_found(format!("{} #{number}", NO_PR_MESSAGE)))?;
-    let state: PrState = lowercase_or_default(pr, wire::STATE);
-    let base = text(pr, wire::BASE_REF_NAME).unwrap_or_default();
-    let behind_by = match text(pr, wire::HEAD_REF_OID) {
+    let state: PrState = lowercase_enum(pr.state.as_deref()).unwrap_or_default();
+    let base = pr.base_ref_name.unwrap_or_default();
+    let behind_by = match pr.head_ref_oid {
         Some(sha) if needs_compare(state) => fetch_behind_by(repo, &base, &sha),
         _ => None,
     };
@@ -1184,10 +1105,10 @@ pub fn pr_status(
         let resolved_number = match number {
             Some(value) => value,
             None => pr_resolve_checked(number_text.as_deref(), repo)?
-                .and_then(|pr| pr.get(wire::NUMBER).and_then(Value::as_u64))
+                .map(|pr| pr.number)
                 .ok_or_else(|| IntegrationError::not_found(NO_PR_MESSAGE.to_string()))?,
         };
-        let slug = repo_slug(repo)
+        let slug = repo_slug(repo)?
             .ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY_MESSAGE.to_string()))?;
         pr_status_with_rules(&slug, resolved_number, &fetch_branch_rules)
     };

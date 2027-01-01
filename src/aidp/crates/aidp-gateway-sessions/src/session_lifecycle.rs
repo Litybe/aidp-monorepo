@@ -1,6 +1,7 @@
 //! The lifecycle side of the session manager: persistence, state transitions, finish and end hooks.
 
 use super::*;
+use crate::models::session_summary::SessionSummary;
 
 struct IdLockGuard<'a> {
     id_locks: &'a Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -263,28 +264,25 @@ impl SessionManager {
     }
 
     pub(super) fn summary(rec: &SessionRecord) -> Value {
-        let mut summary = json!({
-            "sessionId": rec.id,
-            "projectId": rec.project_id,
-            "projectName": rec.project_name,
-            "engine": rec.engine,
-            "templateId": rec.template_id,
-            "target": rec.target,
-            "status": rec.status,
-            "origin": rec.origin,
-            "automationId": rec.automation_id,
-            "automationRunId": rec.automation_run_id,
-            "title": rec.title,
-            "kind": rec.kind(),
-            "pinned": rec.pinned,
-            "archived": rec.archived,
-            "unread": rec.unread,
-            "context": rec.context,
-            "tasks": rec.tasks,
-        });
-        if rec.resumed {
-            summary["resumed"] = json!(true);
-        }
-        summary
+        json!(SessionSummary {
+            archived: rec.archived,
+            automation_id: rec.automation_id.as_deref(),
+            automation_run_id: rec.automation_run_id.as_deref(),
+            context: rec.context.as_ref(),
+            engine: &rec.engine,
+            kind: rec.kind(),
+            origin: &rec.origin,
+            pinned: rec.pinned,
+            project_id: &rec.project_id,
+            project_name: &rec.project_name,
+            resumed: rec.resumed,
+            session_id: &rec.id,
+            status: rec.status,
+            target: rec.target.as_deref(),
+            tasks: &rec.tasks,
+            template_id: rec.template_id.as_deref(),
+            title: rec.title.as_deref(),
+            unread: rec.unread,
+        })
     }
 }

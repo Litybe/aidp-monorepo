@@ -1,5 +1,6 @@
 //! The only subscriber of the workspace: every log goes to stderr, never to stdout.
 
+use aidp_util::env::LOG_ENV;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,7 +12,6 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{fmt, EnvFilter, Layer};
 
 const RUST_LOG_VAR: &str = "RUST_LOG";
-const AIDP_LOG_VAR: &str = "AIDP_LOG";
 /// Verbosity requested with `-v`, `-vv` and `-vvv`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Verbosity {
@@ -126,7 +126,7 @@ fn environment_filter(verbose: u8, default_level: LevelFilter) -> EnvFilter {
     build_filter(
         verbose,
         std::env::var(RUST_LOG_VAR).ok(),
-        std::env::var(AIDP_LOG_VAR).ok(),
+        std::env::var(LOG_ENV).ok(),
         default_level,
     )
 }

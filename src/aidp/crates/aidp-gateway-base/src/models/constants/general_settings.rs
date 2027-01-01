@@ -35,11 +35,5 @@ pub const MAX_PARALLEL_RANGE: (u64, u64) = (1, 16);
 
 pub const MESSAGE_INVALID: &str = "invalid general settings";
 pub const CODE_INVALID: &str = "invalid_settings";
-pub const MESSAGE_UNKNOWN_KEY: &str = "unknown setting";
 pub const MESSAGE_NOT_OBJECT: &str = "must be an object";
 pub const MESSAGE_ABSOLUTE_PATH: &str = "must be an absolute path";
-pub const MESSAGE_ORIGIN_LIST: &str = "must be a list of http:// or https:// origins";
-pub const MESSAGE_BOOL: &str = "must be true, false or null";
-pub const MESSAGE_PERMISSION_MODE: &str =
-    "must be a permission mode, e.g. default, acceptEdits, plan or bypassPermissions";
-pub const MESSAGE_RANGE: &str = "must be a number between";

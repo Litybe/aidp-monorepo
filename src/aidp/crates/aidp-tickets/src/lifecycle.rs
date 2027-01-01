@@ -26,6 +26,7 @@ use crate::model::{Actor, Status, Ticket};
 use crate::models::adopted_pr::AdoptedPr;
 use crate::models::enums::adoption_reason::AdoptionReason;
 pub use crate::models::enums::pr_state::PrState;
+use crate::models::enums::BlockedReason;
 use chrono::{DateTime, Utc};
 
 /// How a dispatched session finished, as reported by the daemon.
@@ -42,7 +43,7 @@ pub enum SessionOutcome {
 pub struct PrInfo {
     pub url: String,
     pub number: Option<u64>,
-    pub state: Option<String>,
+    pub state: Option<PrState>,
 }
 
 /// Confirm `from -> to` is legal for [`Actor::Dispatcher`] before a
@@ -154,7 +155,7 @@ pub fn on_ended(
                 t.autopilot.pr = Some(crate::model::Pr {
                     url: info.url,
                     number: info.number,
-                    state: info.state.as_deref().and_then(PrState::from_wire),
+                    state: info.state,
                     commented: false,
                 });
                 t.autopilot.blocked_reason = None;
@@ -196,7 +197,7 @@ pub fn on_gate(t: &mut Ticket, stage: &str) -> Option<Event> {
     let from = t.status;
     let to = Status::Blocked;
     let now = Utc::now();
-    let blocked_reason = format!("gate:{stage}");
+    let blocked_reason = BlockedReason::Gate(stage.to_string()).to_string();
     let session_id = t.autopilot.session_id.clone();
 
     if !transition_is_legal(from, to) {
@@ -245,7 +246,10 @@ pub fn on_pr_state(t: &mut Ticket, state: PrState) -> Option<Event> {
 
     let (to, reason, blocked_reason) = match state {
         PrState::Merged => (Status::Done, "pr-merged", None),
-        PrState::Closed => (Status::Blocked, "pr-closed", Some("pr-closed".to_string())),
+        PrState::Closed => {
+            let closed = BlockedReason::PrClosed.to_string();
+            (Status::Blocked, "pr-closed", Some(closed))
+        }
         PrState::Open => return None,
     };
 

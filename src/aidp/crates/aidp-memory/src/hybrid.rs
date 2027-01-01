@@ -14,6 +14,7 @@ use crate::retriever::{
 };
 use crate::store::MemoryStore;
 use crate::vector_cache::matrix_for;
+use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -68,8 +69,10 @@ impl<'a> HybridRetriever<'a> {
                 "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.rowid = ?1"
             ))?;
             for (similarity, chunk_id) in scored {
-                let hit = statement.query_row([chunk_id], |row| hit_from_row(row, Via::Vector));
-                let Ok(mut hit) = hit else { continue };
+                let hit = statement
+                    .query_row([chunk_id], |row| hit_from_row(row, Via::Vector))
+                    .optional()?;
+                let Some(mut hit) = hit else { continue };
                 if pattern
                     .as_ref()
                     .is_some_and(|glob| !glob.matches(&hit.path))
@@ -121,7 +124,7 @@ pub fn rrf_fuse(lexical: Vec<Hit>, vector: Vec<Hit>) -> Vec<Hit> {
         match fused.get_mut(&hit.id) {
             Some(existing) => {
                 existing.score += share;
-                existing.via = Via::Hybrid.as_str().to_string();
+                existing.via = Via::Hybrid;
             }
             None => {
                 let mut hit = hit;

@@ -1,5 +1,7 @@
 //! Names, limits and texts of the `aidp mcp rag` server.
 
+use aidp_memory::models::enums::Via;
+
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
 pub const TOOL_NAME: &str = "rag_search";
 pub const METHOD_PING: &str = "ping";
@@ -14,7 +16,7 @@ pub const DEFAULT_K: usize = 10;
 pub const SEARCH_PATH: &str = "/api/rag/search";
 pub const READ_TIMEOUT_SECS: u64 = 20;
 pub const CONNECT_TIMEOUT_MS: u64 = 500;
-pub const HYBRID_VIAS: [&str; 2] = ["hybrid", "vector"];
+pub const HYBRID_VIAS: [&str; 2] = [Via::Hybrid.as_str(), Via::Vector.as_str()];
 pub const MODE_HYBRID: &str = "hybrid";
 pub const MODE_LEXICAL: &str = "lexical only";
 pub const MODE_LEXICAL_FALLBACK: &str =

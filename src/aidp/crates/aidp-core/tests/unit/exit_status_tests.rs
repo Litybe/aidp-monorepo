@@ -41,4 +41,9 @@ fn from_kind_covers_every_error_kind() {
         ExitStatus::UpstreamFailure
     );
     assert_eq!(ExitStatus::from_kind(ErrorKind::Io), ExitStatus::Internal);
+    assert_eq!(ExitStatus::from_kind(ErrorKind::Invalid), ExitStatus::Usage);
+    assert_eq!(
+        ExitStatus::from_kind(ErrorKind::Internal),
+        ExitStatus::Internal
+    );
 }

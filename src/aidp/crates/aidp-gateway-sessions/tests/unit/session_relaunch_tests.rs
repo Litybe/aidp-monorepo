@@ -19,6 +19,9 @@ const OFF: &str = "off";
 const MODEL: &str = "sonnet";
 const PLAN: &str = "plan";
 const TOOL: &str = "tool-1";
+const DENIED_COMMAND: &str = "curl";
+const DENIED_SERVER: &str = "github";
+const DENIED_TOOL: &str = "create_issue";
 const PAGE: usize = 100;
 const WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
@@ -239,6 +242,28 @@ fn a_relaunch_without_a_message_waits_idle() {
     assert_eq!(relaunched.status, SessionStatus::Idle);
     assert_eq!(relaunched.model.as_deref(), Some(MODEL));
     assert_eq!(world.provider.messages(), vec![PROMPT.to_string()]);
+    world.manager.shutdown();
+}
+
+/// What the change denies reaches the relaunched agent, beside the MCP configuration of the record.
+#[test]
+fn a_relaunch_keeps_the_restrictions_of_the_change() {
+    let world = world(holding());
+    let limits = crate::models::mcp_launch_limits::McpLaunchLimits {
+        strict_mcp_config: Some(true),
+        denied_shell_commands: vec![DENIED_COMMAND.to_string()],
+        denied_mcp_tools: [(DENIED_SERVER.to_string(), vec![DENIED_TOOL.to_string()])].into(),
+        ..Default::default()
+    };
+    let change = StartRequest {
+        limits: limits.clone(),
+        ..StartRequest::default()
+    };
+    world.manager.relaunch(&world.id, change).unwrap();
+    let spec = world.provider.launched().pop().unwrap();
+    assert_eq!(spec.strict_mcp_config, limits.strict_mcp_config);
+    assert_eq!(spec.denied_shell_commands, limits.denied_shell_commands);
+    assert_eq!(spec.denied_mcp_tools, limits.denied_mcp_tools);
     world.manager.shutdown();
 }
 

@@ -273,11 +273,23 @@ fn writers(key: &str, group: Option<&str>, count: usize) -> Vec<WriterLane> {
     vec![(key.to_string(), group.map(str::to_string)); count]
 }
 
+fn lane<'a>(
+    workspace_key: &'a str,
+    read_only: bool,
+    shared_writer_group: Option<&'a str>,
+) -> LaneRequest<'a> {
+    LaneRequest {
+        workspace_key,
+        read_only,
+        shared_writer_group,
+    }
+}
+
 #[test]
 fn second_writer_on_one_key_is_queued_as_workspace_busy() {
     let running = writers("/wt", None, 1);
     assert_eq!(
-        admit_lane("/wt", false, None, &running, &[], READ_ONLY_CEILING),
+        admit_lane(lane("/wt", false, None), &running, &[], READ_ONLY_CEILING),
         Admission::Queue
     );
     assert_eq!(queue_reason(false), QueueReason::WorkspaceBusy);
@@ -287,7 +299,12 @@ fn second_writer_on_one_key_is_queued_as_workspace_busy() {
 fn writer_of_the_same_group_is_admitted_beside_live_writers() {
     let running = writers("/wt", Some(RUN_A), 2);
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_A), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_A)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
 }
@@ -296,7 +313,12 @@ fn writer_of_the_same_group_is_admitted_beside_live_writers() {
 fn writer_of_another_group_is_queued() {
     let running = writers("/wt", Some(RUN_A), 1);
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_B), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_B)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Queue
     );
 }
@@ -305,11 +327,16 @@ fn writer_of_another_group_is_queued() {
 fn ungrouped_writer_is_queued_behind_a_grouped_one() {
     let running = writers("/wt", Some(RUN_A), 1);
     assert_eq!(
-        admit_lane("/wt", false, None, &running, &[], READ_ONLY_CEILING),
+        admit_lane(lane("/wt", false, None), &running, &[], READ_ONLY_CEILING),
         Admission::Queue
     );
     assert_eq!(
-        admit_lane("/wt", false, Some(""), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some("")),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Queue
     );
 }
@@ -319,7 +346,12 @@ fn one_ungrouped_live_writer_blocks_a_grouped_one() {
     let mut running = writers("/wt", Some(RUN_A), 1);
     running.extend(writers("/wt", None, 1));
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_A), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_A)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Queue
     );
 }
@@ -328,7 +360,12 @@ fn one_ungrouped_live_writer_blocks_a_grouped_one() {
 fn grouped_writer_on_a_free_workspace_starts() {
     let running = writers("/other", Some(RUN_B), 1);
     assert_eq!(
-        admit_lane("/wt", false, Some(RUN_A), &running, &[], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", false, Some(RUN_A)),
+            &running,
+            &[],
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
 }
@@ -337,7 +374,7 @@ fn grouped_writer_on_a_free_workspace_starts() {
 fn plan_session_is_admitted_beside_a_running_writer() {
     let running = writers("/wt", None, 1);
     assert_eq!(
-        admit_lane("/wt", true, None, &running, &[], READ_ONLY_CEILING),
+        admit_lane(lane("/wt", true, None), &running, &[], READ_ONLY_CEILING),
         Admission::Start
     );
 }
@@ -346,15 +383,25 @@ fn plan_session_is_admitted_beside_a_running_writer() {
 fn fourth_plan_session_on_one_key_is_queued() {
     let read_only = keys("/wt", READ_ONLY_CEILING);
     assert_eq!(
-        admit_lane("/wt", true, None, &[], &read_only[..2], READ_ONLY_CEILING),
+        admit_lane(
+            lane("/wt", true, None),
+            &[],
+            &read_only[..2],
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
     assert_eq!(
-        admit_lane("/wt", true, None, &[], &read_only, READ_ONLY_CEILING),
+        admit_lane(lane("/wt", true, None), &[], &read_only, READ_ONLY_CEILING),
         Admission::Queue
     );
     assert_eq!(
-        admit_lane("/other", true, None, &[], &read_only, READ_ONLY_CEILING),
+        admit_lane(
+            lane("/other", true, None),
+            &[],
+            &read_only,
+            READ_ONLY_CEILING
+        ),
         Admission::Start
     );
     assert_eq!(queue_reason(true), QueueReason::ReadOnlyCeiling);

@@ -9,19 +9,21 @@
 //! failed, not the 40 000-line raw log.
 
 use crate::graphql_args::GraphqlArgs;
+use crate::graphql_reply::graphql_reply;
+use crate::models::checks_summary::ChecksSummary;
 use crate::models::constants::gh_flow as flow;
-use crate::models::constants::pr_checks::{
-    CONCLUSION_FAILURE, CONCLUSION_NONE, CONCLUSION_PENDING, CONCLUSION_SUCCESS, NO_CHECKS_GRACE,
-    NO_CHECKS_REPORTED, WATCH_TIMEOUT,
-};
-use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM, GIT_NOT_FOUND};
+use crate::models::constants::pr_checks::{NO_CHECKS_GRACE, NO_CHECKS_REPORTED, WATCH_TIMEOUT};
+use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM};
 use crate::models::enums::addressed::Addressed;
 use crate::models::enums::last_by::LastBy;
 use crate::models::raw_thread_comment::RawThreadComment;
 use crate::models::raw_thread_node::RawThreadNode;
+use crate::models::resolved_pr::ResolvedPr;
 use crate::models::review_thread::ReviewThread;
+use crate::models::review_threads::ReviewThreads;
 use crate::models::thread_comment::ThreadComment;
-use aidp_core::models::process::ProcessSpec;
+use crate::pr::ChecksVerdict;
+use crate::IntegrationError;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::tool_client::ToolClient;
 use serde_json::{json, Value};
@@ -35,6 +37,9 @@ use tempfile::NamedTempFile;
 
 const VIEWER_LOGIN_POINTER: &str = "/viewer/login";
 const REVIEW_THREAD_NODES_POINTER: &str = "/repository/pullRequest/reviewThreads/nodes";
+const NO_THREADS_REPLY: &str = "gh api graphql returned no review threads";
+/// `gh pr view` of a number no pull request has.
+const UNKNOWN_PR_NUMBER: &str = "Could not resolve to a PullRequest";
 
 thread_local! {
     /// Directory every `git`/`gh` command built in this module runs in, while
@@ -120,41 +125,39 @@ fn resolve_program_for_run(logical: &str, not_found: &str) -> anyhow::Result<Str
         .ok_or_else(|| anyhow::anyhow!("{not_found}"))
 }
 
-fn run_process(program: String, args: Vec<String>) -> std::io::Result<std::process::Output> {
-    let cwd = WORKING_DIR.with(|cell| cell.borrow().clone());
-    let spec = ProcessSpec {
-        program,
-        args,
-        cwd,
-        piped_stdout: true,
-        piped_stderr: true,
-        ..ProcessSpec::default()
-    };
-    let Some(runner) = injected_runner() else {
-        return OsProcessRunner.output(&spec);
-    };
-    let not_found = if aidp_core::offline::is_gh_program(&spec.program) {
-        GH_NOT_FOUND
-    } else {
-        GIT_NOT_FOUND
-    };
-    runner.output(&spec).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => std::io::Error::new(error.kind(), not_found),
+fn working_dir() -> Option<PathBuf> {
+    WORKING_DIR.with(|cell| cell.borrow().clone())
+}
+
+/// The one way this module starts `gh`: offline refusal, configured program, the runner of
+/// [`with_runner`] and the directory of [`in_dir`]. The inner result is the launch itself.
+fn launch(args: &[String]) -> anyhow::Result<std::io::Result<std::process::Output>> {
+    ensure_reachable()?;
+    let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
+    let injected = injected_runner();
+    let is_injected = injected.is_some();
+    let runner = injected.unwrap_or_else(|| Arc::new(OsProcessRunner));
+    let mut client = ToolClient::gh(runner.as_ref()).at(&program);
+    if let Some(dir) = working_dir() {
+        client = client.within(&dir);
+    }
+    Ok(client.launch(args).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound if is_injected => {
+            std::io::Error::new(error.kind(), GH_NOT_FOUND)
+        }
         _ => error,
-    })
+    }))
 }
 
 // ----------------------------------------------------------------- shell ----
 
 fn gh_output(args: &[&str], repo: Option<&str>) -> anyhow::Result<std::process::Output> {
-    ensure_reachable()?;
-    let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
     let mut full_args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     if let Some(r) = repo {
         full_args.push("--repo".to_string());
         full_args.push(r.to_string());
     }
-    run_process(program, full_args).map_err(|e| anyhow::anyhow!("spawn gh: {e}"))
+    launch(&full_args)?.map_err(|e| anyhow::anyhow!("spawn gh: {e}"))
 }
 
 fn gh_failure(args: &[&str], out: &std::process::Output) -> anyhow::Error {
@@ -171,12 +174,6 @@ pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
         return Err(gh_failure(args, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
-}
-
-/// Like `gh` but returns `None` instead of an error - for probes that are
-/// allowed to come up empty (no PR for this branch, no runs yet).
-fn gh_opt(args: &[&str], repo: Option<&str>) -> Option<String> {
-    gh(args, repo).ok()
 }
 
 const MAX_PR_BODY_BYTES: usize = 256 * 1024;
@@ -238,8 +235,6 @@ fn pr_create_on(
     };
 
     let result = (|| -> anyhow::Result<String> {
-        ensure_reachable()?;
-        let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
         let mut args = vec![
             "pr".to_string(),
             "create".to_string(),
@@ -261,7 +256,7 @@ fn pr_create_on(
         if draft {
             args.push("--draft".to_string());
         }
-        let out = run_process(program, args).map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
+        let out = launch(&args)?.map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
         if !out.status.success() {
             anyhow::bail!("gh pr create: {}", String::from_utf8_lossy(&out.stderr));
         }
@@ -278,20 +273,21 @@ fn json_of(s: &str) -> Value {
 
 // -------------------------------------------------------------- pr / repo ----
 
-pub fn repo_slug(repo: Option<&str>) -> Option<String> {
+pub fn repo_slug(repo: Option<&str>) -> Result<Option<String>, IntegrationError> {
     if let Some(r) = repo {
-        return Some(r.to_string());
+        return Ok(Some(r.to_string()));
     }
-    let out = gh_opt(&["repo", "view", "--json", "nameWithOwner"], None)?;
-    json_of(&out)
+    let out = gh(&["repo", "view", "--json", "nameWithOwner"], None)
+        .map_err(|e| IntegrationError::upstream(e.to_string()))?;
+    Ok(json_of(&out)
         .get("nameWithOwner")
         .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
+        .map(|s| s.to_string()))
 }
 
 pub fn current_branch() -> Option<String> {
     let runner = injected_runner().unwrap_or_else(|| Arc::new(OsProcessRunner));
-    let cwd = WORKING_DIR.with(|cell| cell.borrow().clone());
+    let cwd = working_dir();
     let git = ToolClient::git(runner.as_ref(), cwd.as_deref().unwrap_or(Path::new(".")));
     aidp_core::git::current_branch(&git).ok().flatten()
 }
@@ -309,7 +305,7 @@ pub fn is_no_pr_found(message: &str) -> bool {
 /// Collapses every `gh` failure into `None` alongside the ordinary "no PR for
 /// this branch" case - use [`pr_resolve_checked`] where the two must be told
 /// apart.
-pub fn pr_resolve(pr: Option<&str>, repo: Option<&str>) -> Option<Value> {
+pub fn pr_resolve(pr: Option<&str>, repo: Option<&str>) -> Option<ResolvedPr> {
     pr_resolve_checked(pr, repo).ok().flatten()
 }
 
@@ -319,7 +315,7 @@ pub fn pr_resolve(pr: Option<&str>, repo: Option<&str>) -> Option<Value> {
 pub fn pr_resolve_checked(
     pr: Option<&str>,
     repo: Option<&str>,
-) -> Result<Option<Value>, crate::IntegrationError> {
+) -> Result<Option<ResolvedPr>, IntegrationError> {
     let mut args: Vec<String> = vec!["pr".into(), "view".into()];
     if let Some(p) = pr.filter(|s| !s.is_empty() && !s.contains("{{")) {
         args.push(p.to_string());
@@ -330,31 +326,32 @@ pub fn pr_resolve_checked(
     let out = match gh(&refs, repo) {
         Ok(out) => out,
         Err(e) if is_no_pr_found(&e.to_string()) => return Ok(None),
-        Err(e) => return Err(crate::IntegrationError::upstream(e.to_string())),
+        Err(e) => return Err(IntegrationError::upstream(e.to_string())),
     };
     let v = json_of(&out);
-    let Some(number) = v.get("number").and_then(|n| n.as_i64()) else {
+    let Some(number) = v.get("number").and_then(Value::as_u64) else {
         return Ok(None);
     };
-    Ok(Some(json!({
-        "number": number,
-        "url": v.get("url"),
-        "title": v.get("title"),
-        "state": v.get("state"),
-        "head_ref": v.get("headRefName"),
-        "base_ref": v.get("baseRefName"),
-        "head_sha": v.get("headRefOid"),
-        "is_draft": v.get("isDraft"),
-        "mergeable": v.get("mergeable"),
-        "repo": repo_slug(repo),
-    })))
+    let text = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
+    Ok(Some(ResolvedPr {
+        base_ref: text("baseRefName"),
+        head_ref: text("headRefName"),
+        head_sha: text("headRefOid"),
+        is_draft: v.get("isDraft").and_then(Value::as_bool),
+        mergeable: text("mergeable"),
+        number,
+        repo: repo_slug(repo).ok().flatten(),
+        state: text("state"),
+        title: text("title"),
+        url: text("url"),
+    }))
 }
 
 // ---------------------------------------------------------------- checks ----
 
 /// Every check run on the PR, bucketed by `gh pr checks` (pass | fail | pending | skipping | cancel).
 /// A non-zero exit with a JSON array on stdout is data.
-pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> {
+pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<ChecksSummary> {
     let mut args: Vec<String> = vec!["pr".into(), "checks".into()];
     if let Some(p) = pr.filter(|s| !s.is_empty()) {
         args.push(p.to_string());
@@ -382,21 +379,21 @@ pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> 
     };
     let pending = pick("pending");
     let conclusion = if !failing.is_empty() {
-        CONCLUSION_FAILURE
+        ChecksVerdict::Failed
     } else if !pending.is_empty() {
-        CONCLUSION_PENDING
+        ChecksVerdict::Pending
     } else if all.is_empty() {
-        CONCLUSION_NONE
+        ChecksVerdict::None
     } else {
-        CONCLUSION_SUCCESS
+        ChecksVerdict::Passed
     };
-    Ok(json!({
-        "conclusion": conclusion,
-        "total": all.len(),
-        "failing": failing,
-        "pending": pending,
-        "all": all,
-    }))
+    Ok(ChecksSummary {
+        conclusion,
+        total: all.len(),
+        failing,
+        pending,
+        all,
+    })
 }
 
 /// [`pr_checks`] polled until no check is pending or one has failed; an error past `timeout`.
@@ -405,18 +402,18 @@ pub fn pr_checks_watch(
     repo: Option<&str>,
     timeout: Duration,
     poll_interval: Duration,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<ChecksSummary> {
     let started = Instant::now();
     loop {
         let checks = pr_checks(pr, repo)?;
         let unregistered =
-            checks["conclusion"] == CONCLUSION_NONE && started.elapsed() < NO_CHECKS_GRACE;
-        if checks["conclusion"] != CONCLUSION_PENDING && !unregistered {
+            checks.conclusion == ChecksVerdict::None && started.elapsed() < NO_CHECKS_GRACE;
+        if checks.conclusion != ChecksVerdict::Pending && !unregistered {
             return Ok(checks);
         }
         let remaining = timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            return Err(crate::IntegrationError::upstream(WATCH_TIMEOUT).into());
+            return Err(IntegrationError::upstream(WATCH_TIMEOUT).into());
         }
         std::thread::sleep(poll_interval.min(remaining));
     }
@@ -447,7 +444,7 @@ pub fn pr_review_threads(
     pr: Option<&str>,
     repo: Option<&str>,
     include_resolved: bool,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<ReviewThreads> {
     pr_review_threads_with_handed(pr, repo, include_resolved, &HashSet::new())
 }
 
@@ -457,15 +454,14 @@ pub fn pr_review_threads_with_handed(
     repo: Option<&str>,
     include_resolved: bool,
     handed: &HashSet<String>,
-) -> anyhow::Result<Value> {
-    let resolved = pr_resolve(pr, repo)
+) -> anyhow::Result<ReviewThreads> {
+    let resolved = pr_resolve_checked(pr, repo)?
         .ok_or_else(|| anyhow::anyhow!("no pull request for this branch (and none given)"))?;
-    let number = resolved.get("number").and_then(|n| n.as_i64()).unwrap_or(0);
-    let slug = resolved
-        .get("repo")
-        .and_then(|r| r.as_str())
-        .ok_or_else(|| anyhow::anyhow!("cannot resolve owner/repo"))?
-        .to_string();
+    let number = resolved.number;
+    let slug = match resolved.repo {
+        Some(slug) => slug,
+        None => repo_slug(repo)?.ok_or_else(|| anyhow::anyhow!("cannot resolve owner/repo"))?,
+    };
     let (owner, name) = slug
         .split_once('/')
         .ok_or_else(|| anyhow::anyhow!("bad repo slug {slug}"))?;
@@ -477,7 +473,8 @@ pub fn pr_review_threads_with_handed(
         .typed("number", number)
         .into_vec();
     let text = gh(&args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
-    let v = crate::pr::merge_graphql_pages(json_of(&text)).unwrap_or_default();
+    let v = crate::pr::merge_graphql_pages(graphql_reply(&text)?)
+        .ok_or_else(|| IntegrationError::upstream(NO_THREADS_REPLY))?;
     let viewer = v
         .pointer(VIEWER_LOGIN_POINTER)
         .and_then(|login| login.as_str())
@@ -491,25 +488,29 @@ pub fn pr_review_threads_with_handed(
     let all_threads: Vec<ReviewThread> = nodes
         .iter()
         .map(|node| derive_review_thread(node, viewer, handed))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let unresolved = all_threads.iter().filter(|t| !t.is_resolved).count();
     let threads: Vec<ReviewThread> = all_threads
         .into_iter()
         .filter(|thread| include_resolved || !thread.is_resolved)
         .collect();
-    Ok(json!({
-        "pr": number,
-        "repo": slug,
-        "total": nodes.len(),
-        "unresolved": unresolved,
-        "threads": threads,
-    }))
+    Ok(ReviewThreads {
+        pr: number,
+        repo: slug,
+        total: nodes.len(),
+        unresolved,
+        threads,
+    })
 }
 
 /// Builds a thread from a raw GraphQL node, deriving `lastBy`, `addressed` and
 /// `waitingOnReviewer` without any gh call.
-pub fn derive_review_thread(node: &Value, viewer: &str, handed: &HashSet<String>) -> ReviewThread {
-    let raw: RawThreadNode = serde_json::from_value(node.clone()).unwrap_or_default();
+pub fn derive_review_thread(
+    node: &Value,
+    viewer: &str,
+    handed: &HashSet<String>,
+) -> Result<ReviewThread, serde_json::Error> {
+    let raw: RawThreadNode = serde_json::from_value(node.clone())?;
     let total = raw.comments.total_count;
     let comments: Vec<ThreadComment> = raw
         .comments
@@ -533,7 +534,7 @@ pub fn derive_review_thread(node: &Value, viewer: &str, handed: &HashSet<String>
         Addressed::No
     };
     let first = comments.first();
-    ReviewThread {
+    Ok(ReviewThread {
         thread_id,
         reply_to_id: first.and_then(|c| c.id.clone()),
         is_resolved,
@@ -549,7 +550,7 @@ pub fn derive_review_thread(node: &Value, viewer: &str, handed: &HashSet<String>
         last_by,
         addressed,
         comments,
-    }
+    })
 }
 
 fn thread_comment(raw: RawThreadComment, viewer: &str) -> ThreadComment {
@@ -570,9 +571,8 @@ fn thread_comment(raw: RawThreadComment, viewer: &str) -> ThreadComment {
 
 /// Runs `gh` with `args` and returns its stdout, failing with `label` and stderr.
 pub(crate) fn gh_stdout(label: &str, args: &[&str]) -> anyhow::Result<String> {
-    ensure_reachable()?;
-    let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
-    let out = run_process(program, args.iter().map(|s| (*s).to_string()).collect())?;
+    let args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    let out = launch(&args)??;
     if !out.status.success() {
         anyhow::bail!("{label}: {}", String::from_utf8_lossy(&out.stderr));
     }
@@ -598,9 +598,20 @@ pub fn pr_diff(pr: &str) -> anyhow::Result<String> {
     gh_stdout("gh pr diff", &["pr", "diff", pr])
 }
 
-/// The PR in play, or `{found:false}` when none resolves.
-pub fn pr_resolve_or_missing(pr: Option<&str>, repo: Option<&str>) -> Value {
-    pr_resolve(pr, repo).unwrap_or_else(|| json!({"found": false}))
+/// The PR in play, or `{found:false}` when none resolves; any other `gh` failure is an error.
+pub fn pr_resolve_or_missing(
+    pr: Option<&str>,
+    repo: Option<&str>,
+) -> Result<Value, IntegrationError> {
+    let found = match pr_resolve_checked(pr, repo) {
+        Err(error) if error.to_string().contains(UNKNOWN_PR_NUMBER) => None,
+        other => other?,
+    };
+    Ok(match found {
+        Some(resolved) => serde_json::to_value(resolved)
+            .map_err(|error| IntegrationError::upstream(error.to_string()))?,
+        None => json!({"found": false}),
+    })
 }
 
 #[cfg(test)]

@@ -3,17 +3,19 @@
 use super::*;
 use crate::lenient_body::lenient_body;
 use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
-use crate::models::constants::mcp_hub::{INVALID_ENABLE, INVALID_LIST, SESSION_MCP_EVENT};
+use crate::models::constants::mcp_hub::{INVALID_LIST, SESSION_MCP_EVENT};
 use crate::models::constants::mcp_servers::MCP_SEGMENT;
 use crate::models::constants::provider_models::PROVIDER_NOT_FOUND;
+use crate::models::constants::routes::MIME_MARKDOWN;
+use crate::models::constants::routes::MIME_PLAIN;
 use crate::models::constants::routes::QUERY_PROJECT_ID;
 use crate::models::constants::routes::QUERY_TEXT;
 use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
-use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::mcp_hub_enable_input::McpHubEnableInput;
 use crate::models::mcp_hub_list_input::McpHubListInput;
 use crate::models::resume_request_body::ResumeBody;
+use crate::models::session_model_request::SessionModelRequest;
 use crate::models::terminal_input_request::TerminalInputRequest;
 use crate::models::terminal_resize_request::TerminalResizeRequest;
 use crate::models::upload_request::UploadRequest;
@@ -25,8 +27,6 @@ const DEFAULT_TERMINAL_COLS: u16 = 100;
 const DEFAULT_TERMINAL_ROWS: u16 = 30;
 const DEFAULT_RESUME_PROMPT: &str = "Continue the pipeline from where it stopped.";
 
-pub(super) const CONTENT_TYPE_MARKDOWN: &str = "text/markdown; charset=utf-8";
-pub(super) const CONTENT_TYPE_TEXT: &str = "text/plain; charset=utf-8";
 pub(super) const QUEUE_ENTRY_NOT_FOUND: &str = "queue entry not found";
 
 /// The slash commands a session in `cwd` offers, with the servers of MCP configuration `config_id`.
@@ -80,7 +80,7 @@ fn session_mcp(app: &Arc<App>, method: &Method, id: &str, cwd: &Path, body: Valu
         },
         Method::Post => match serde_json::from_value::<McpHubEnableInput>(body) {
             Ok(input) => crate::mcp_hub_catalog::enable(store, id, &definitions, &input.server),
-            Err(_) => return err(STATUS_BAD_REQUEST, INVALID_ENABLE),
+            Err(_) => return err(STATUS_BAD_REQUEST, "server is required"),
         },
         _ => Ok(crate::mcp_hub_catalog::session(store, id, &definitions)),
     };
@@ -109,7 +109,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     Ok(match (method.clone(), segs) {
         (Method::Get, ["sessions", SEGMENT_LAUNCH_DEFAULTS]) => {
             let Some(view) = crate::provider_settings::current_view(app) else {
-                return Ok(api_err(anyhow!(PROVIDERS_CONFIG_INVALID)));
+                return Ok(api_err(anyhow!("providers config is invalid")));
             };
             let provider = crate::launch_defaults::pick(&view, qs(QUERY_PROVIDER).as_deref());
             let runner = provider.and_then(|picked| {
@@ -143,11 +143,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (Method::Get, ["sessions", "search"]) => {
             use crate::models::constants::session_search as ss;
             let records = unified_records(app, None, 200);
-            let files =
-                match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
-                    Ok(files) => files,
-                    Err(error) => return Ok(api_err(error)),
-                };
+            let files = match listed_external_sessions(
+                &app.sessions,
+                app.vault_root.as_deref(),
+                &app.state_dir,
+            ) {
+                Ok(files) => files,
+                Err(error) => return Ok(api_err(error)),
+            };
             let unified = crate::unified_sessions::merge(files, records, None);
             let projects = app.projects.list();
             let providers_list = app.sessions.providers();
@@ -198,7 +201,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             );
             let transcripts = origin.as_deref().is_none_or(|kind| kind == ORIGIN_EXTERNAL);
             let files = if transcripts {
-                match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
+                match listed_external_sessions(
+                    &app.sessions,
+                    app.vault_root.as_deref(),
+                    &app.state_dir,
+                ) {
                     Ok(files) => files,
                     Err(error) => return Ok(api_err(error)),
                 }
@@ -227,7 +234,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let status = qs(QUERY_STATUS)
                 .map(|text| {
                     SessionStatus::from_label(&text)
-                        .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
+                        .ok_or_else(|| anyhow!("unknown session status: {text}"))
                 })
                 .transpose()?;
             let query = crate::models::SessionQuery {
@@ -321,7 +328,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     "build" => aidp_agents::PermissionMode::AcceptEdits,
                     other => match aidp_agents::PermissionMode::parse(other) {
                         Some(mode) => mode,
-                        None => return Ok(err(STATUS_BAD_REQUEST, ckpt::MODE_EXPECTED)),
+                        None => return Ok(err(STATUS_BAD_REQUEST, "mode attendu : plan ou build")),
                     },
                 };
                 let runner = crate::provider_settings::current_view(app)
@@ -334,7 +341,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 if target == aidp_agents::PermissionMode::Plan
                     && !crate::launch_defaults::supports_plan(runner)
                 {
-                    return Ok(err(STATUS_CONFLICT, ckpt::MODE_PLAN_UNAVAILABLE));
+                    return Ok(err(
+                        STATUS_CONFLICT,
+                        "Mode Plan non disponible pour ce fournisseur.",
+                    ));
                 }
                 let custom_prompt = req.prompt.filter(|p| !p.trim().is_empty());
                 if rec.permission_mode == target.as_wire_str() && custom_prompt.is_none() {
@@ -349,7 +359,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     ));
                 }
                 if rec.session_id_for_resume().is_none() {
-                    return Ok(err(STATUS_CONFLICT, ckpt::MODE_NO_RESUME_ID));
+                    return Ok(err(STATUS_CONFLICT, "Impossible de changer de mode en cours de session : aucun identifiant de reprise fournisseur disponible."));
                 }
                 let prompt = custom_prompt.unwrap_or_else(|| {
                     if target == aidp_agents::PermissionMode::Plan {
@@ -372,9 +382,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                             switched: true,
                             note: Some(
                                 if target == aidp_agents::PermissionMode::Plan {
-                                    ckpt::MODE_NOTE_PLAN
+                                    "Session reprise en mode Plan."
                                 } else {
-                                    ckpt::MODE_NOTE_BUILD
+                                    "Session reprise en mode Build."
                                 }
                                 .to_string(),
                             ),
@@ -390,14 +400,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 err(STATUS_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
             }
             Some(rec) => {
-                let pick = |name: &str| {
-                    body[name]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
+                let asked: SessionModelRequest = lenient_body(&body);
+                let pick = |value: Option<String>| {
+                    value
+                        .map(|value| value.trim().to_string())
+                        .filter(|value| !value.is_empty())
                 };
-                let (model, effort) = (pick("model"), pick("effort"));
+                let (model, effort) = (pick(asked.model), pick(asked.effort));
                 if model.is_none() && effort.is_none() {
                     return Ok(err(STATUS_BAD_REQUEST, "model or effort required"));
                 }
@@ -439,7 +448,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if app.sessions.get(id).is_none() {
                 err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)
             } else {
-                match crate::builtin_providers::hermes_transcript(&qs("path").unwrap_or_default()) {
+                let path = qs("path").unwrap_or_default();
+                match app.sessions.subagent_transcript(&path) {
                     Some(text) => Reply::Json(STATUS_OK, json!({ "text": text })),
                     None => err(STATUS_NOT_FOUND, "transcript not found"),
                 }
@@ -450,12 +460,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Some(rec) => {
                 let rows = rec
                     .session_id_for_resume()
-                    .map(|parent| {
-                        crate::builtin_providers::hermes_subagent_usages(
-                            &parent,
-                            rec.provider.as_deref(),
-                        )
-                    })
+                    .zip(rec.provider.as_deref())
+                    .map(|(parent, provider)| app.sessions.subagent_usages(provider, &parent))
                     .unwrap_or_default();
                 Reply::Json(STATUS_OK, serde_json::to_value(rows)?)
             }
@@ -473,13 +479,19 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     .provider_capabilities(rec.provider.as_deref())
                     .is_some_and(|c| c.fork);
                 if !supports_fork {
-                    return Ok(err(STATUS_CONFLICT, ckpt::FORK_UNAVAILABLE));
+                    return Ok(err(
+                        STATUS_CONFLICT,
+                        "Bifurcation non disponible pour ce fournisseur.",
+                    ));
                 }
                 if rec.session_id_for_resume().is_none() {
-                    return Ok(err(STATUS_CONFLICT, ckpt::FORK_NO_RESUME_ID));
+                    return Ok(err(
+                        STATUS_CONFLICT,
+                        "Identifiant de session fournisseur absent pour bifurquer.",
+                    ));
                 }
                 if rec.status.is_live() || live_sharing_cwd(app, id, &rec.cwd) {
-                    return Ok(err(STATUS_CONFLICT, ckpt::BLOCKED_FORK_LIVE_SOURCE));
+                    return Ok(err(STATUS_CONFLICT, "La session source est active dans ce dossier : terminez-la avant de bifurquer."));
                 }
                 let prompt = req
                     .prompt
@@ -509,7 +521,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     auto_close: Some(false),
                     title: Some(format!("{base_title} {}", ckpt::FORK_TITLE_SUFFIX)),
                     provider: rec.provider.clone(),
-                    mcp_config_id: rec.mcp_config_id.clone(),
+                    limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                        mcp_config_id: rec.mcp_config_id.clone(),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 };
                 match app.sessions.start(start_req) {
@@ -533,9 +548,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let (is_worktree, root) = crate::changes::worktree_info(cwd);
                 let guard = crate::session_checkpoints::rewind_guard(
-                    root.is_some(),
-                    is_worktree,
-                    rec.status.is_live(),
+                    crate::models::rewind_state::RewindState {
+                        in_git_repo: root.is_some(),
+                        is_worktree,
+                        is_live: rec.status.is_live(),
+                    },
                 );
                 let provider_caps = app.sessions.provider_capabilities(rec.provider.as_deref());
                 let supports_fork = provider_caps.is_some_and(|c| c.fork);
@@ -573,18 +590,20 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let (is_worktree, root) = crate::changes::worktree_info(cwd);
                 if let Err(reason) = crate::session_checkpoints::rewind_guard(
-                    root.is_some(),
-                    is_worktree,
-                    rec.status.is_live(),
+                    crate::models::rewind_state::RewindState {
+                        in_git_repo: root.is_some(),
+                        is_worktree,
+                        is_live: rec.status.is_live(),
+                    },
                 ) {
                     return Ok(err(STATUS_CONFLICT, reason));
                 }
                 if live_sharing_cwd(app, id, &rec.cwd) {
-                    return Ok(err(STATUS_CONFLICT, ckpt::BLOCKED_SHARED_CWD));
+                    return Ok(err(STATUS_CONFLICT, "Une autre session active partage ce dossier : terminez-la avant de rembobiner ou bifurquer."));
                 }
                 let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
                 let Some(ckpt_found) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
-                    return Ok(err(STATUS_NOT_FOUND, ckpt::CHECKPOINT_NOT_FOUND));
+                    return Ok(err(STATUS_NOT_FOUND, "checkpoint introuvable pour ce tour"));
                 };
                 if let Err(error) = crate::session_checkpoints::create_checkpoint(
                     cwd,
@@ -614,11 +633,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                                 ..Default::default()
                             };
                             match app.sessions.relaunch(id, change) {
-                                Ok(_) => (true, Some(ckpt::NOTE_CLAUDE_FORK_LIMIT.to_string())),
+                                Ok(_) => (true, Some("Fichiers restaurés, la session continue (limite de Claude : il garde tout l'historique, sans troncature au tour exact).".to_string())),
                                 Err(error) => return Ok(api_err(error)),
                             }
                         } else {
-                            (false, Some(ckpt::NOTE_CONVERSATION_NOT_REWOUND.to_string()))
+                            (false, Some("Fichiers restaurés. Conversation non rembobinée : ce fournisseur ne supporte pas le retour conversationnel à un tour antérieur.".to_string()))
                         }
                     }
                 };
@@ -639,7 +658,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
         (Method::Get, ["sessions", id, "export.md"]) => match app.sessions.export_markdown(id) {
-            Some(md) => Reply::Text(STATUS_OK, md, CONTENT_TYPE_MARKDOWN),
+            Some(md) => Reply::Text(STATUS_OK, md, MIME_MARKDOWN),
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
         (Method::Get, ["sessions", id, "changes"]) => match app.sessions.get(id) {
@@ -649,7 +668,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 if let Some(f) = qs("file") {
                     let base = rec.start_sha.as_deref().unwrap_or("");
                     match crate::changes::file_diff(cwd, base, &f) {
-                        Some(diff) => Reply::Text(STATUS_OK, diff, CONTENT_TYPE_TEXT),
+                        Some(diff) => Reply::Text(STATUS_OK, diff, MIME_PLAIN),
                         None => err(STATUS_NOT_FOUND, "no diff for that file"),
                     }
                 } else {
@@ -657,7 +676,6 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     let body = crate::changes::build_response(
                         cwd,
                         &rec.id,
-                        &rec.cwd,
                         rec.start_sha.as_deref(),
                         want_pr,
                     );
@@ -671,7 +689,8 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let scope =
                     qs(crate::models::constants::session_git_ops::QUERY_SCOPE).unwrap_or_default();
-                let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), &scope);
+                let scope = crate::models::enums::diff_scope::DiffScope::from_query(&scope);
+                let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), scope);
                 Reply::Json(STATUS_OK, serde_json::to_value(diff)?)
             }
         },
@@ -730,6 +749,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     &app.sessions
                         .live_events(id)
                         .unwrap_or_else(|| app.sessions.events(id)),
+                    &|| app.sessions.model_map(),
                 ))?,
             ),
         },
@@ -763,7 +783,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 let roots = session_file_roots(app, id, &rec.cwd, true);
                 match crate::session_text_files::read_text(&qs("path").unwrap_or_default(), &roots)
                 {
-                    Ok(text) => Reply::Text(STATUS_OK, text, CONTENT_TYPE_TEXT),
+                    Ok(text) => Reply::Text(STATUS_OK, text, MIME_PLAIN),
                     Err(refusal) => refusal_reply(refusal),
                 }
             }
@@ -820,15 +840,17 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         },
         (Method::Get, ["sessions", id, "run"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
-            Some(rec) => match crate::runs::for_session_with_run_id(
-                &rec.id,
-                &rec.cwd,
-                &rec.started_at,
-                rec.workflow_run_id.as_deref(),
-            ) {
-                Some(payload) => Reply::Json(STATUS_OK, payload),
-                None => err(STATUS_NOT_FOUND, "no vault run linked to this session"),
-            },
+            Some(rec) => {
+                match crate::runs::for_session_with_run_id(crate::models::run_lookup::RunLookup {
+                    session_id: &rec.id,
+                    cwd: &rec.cwd,
+                    started_at: &rec.started_at,
+                    workflow_run_id: rec.workflow_run_id.as_deref(),
+                }) {
+                    Some(payload) => Reply::Json(STATUS_OK, payload),
+                    None => err(STATUS_NOT_FOUND, "no vault run linked to this session"),
+                }
+            }
         },
 
         (Method::Get, ["remote-sessions"]) => {
@@ -861,10 +883,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             if app.remote_sessions.stop(id) {
                 ok()
             } else {
-                err(
-                    STATUS_NOT_FOUND,
-                    crate::models::constants::remote_sessions::REMOTE_SESSION_NOT_FOUND,
-                )
+                err(STATUS_NOT_FOUND, "remote session not found")
             }
         }
         (Method::Get, ["terminals"]) => {
@@ -931,7 +950,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         (
             Method::Get,
             [crate::routes::EXTERNAL_SESSIONS_SEGMENT] | [crate::routes::CLAUDE_SESSIONS_SEGMENT],
-        ) => list_all_claude_sessions(&app.sessions, &app.vault_root, &app.state_dir),
+        ) => list_all_claude_sessions(&app.sessions, app.vault_root.as_deref(), &app.state_dir),
         (Method::Get, ["provider-sessions", provider, id, "history"]) => {
             let Some(cwd) = qs("cwd").filter(|cwd| Path::new(cwd).is_absolute()) else {
                 return Ok(err(STATUS_BAD_REQUEST, "cwd must be an absolute path"));
@@ -996,7 +1015,10 @@ pub(super) fn visible_sessions(
         let fetched = found.len();
         found.retain(|record| {
             record.cwd.is_empty()
-                || !crate::session_visibility::hidden_session_cwd(&record.cwd, &app.vault_root)
+                || !crate::session_visibility::hidden_session_cwd(
+                    &record.cwd,
+                    app.vault_root.as_deref(),
+                )
         });
         if found.len() >= want || fetched < fetch {
             found.truncate(want);
@@ -1096,7 +1118,7 @@ pub(super) fn external_sessions<T>(
 /// Every interactive session the registered providers stored on this machine, per provider newest first.
 pub(super) fn listed_external_sessions(
     sessions: &SessionManager,
-    vault: &Path,
+    vault: Option<&Path>,
     state_dir: &Path,
 ) -> Result<Vec<(String, aidp_agents::ExternalSessionSummary)>, ApiError> {
     let mut listed = external_sessions(
@@ -1114,7 +1136,7 @@ pub(super) fn listed_external_sessions(
 
 pub(super) fn list_all_claude_sessions(
     sessions: &SessionManager,
-    vault: &Path,
+    vault: Option<&Path>,
     state_dir: &Path,
 ) -> Reply {
     match listed_external_sessions(sessions, vault, state_dir) {
@@ -1150,7 +1172,8 @@ pub(super) fn session_file_roots(
         .iter()
         .map(|project| PathBuf::from(&project.path))
         .collect();
-    let base = crate::workspace_resolver::image_base_roots(&project_paths, Some(&app.vault_root));
+    let base =
+        crate::workspace_resolver::image_base_roots(&project_paths, app.vault_root.as_deref());
     let mut roots = crate::session_images::image_roots(&base, app.sessions.images_dir(id), cwd);
     if with_uploads {
         roots.push(app.sessions.uploads_dir(id));

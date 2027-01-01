@@ -12,7 +12,7 @@ use crate::models::constants::sql::{
     SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
 };
 use crate::models::constants::state_keys::{LEGACY_ARCHIVE_DIR, META_COUNTER};
-use crate::models::enums::StateLabel;
+use crate::models::enums::{StateLabel, TicketError};
 use crate::models::local_ticket::LocalTicket;
 use crate::state_access;
 use crate::{note, safe_name, ticket_rows};
@@ -32,6 +32,20 @@ const STATUS_CHUNK: usize = 400;
 
 /// Service names that can never be a real service, whatever `--allow-unknown-service` says.
 const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_SERVICE, LEGACY_ARCHIVE_DIR, STATE_DIR];
+
+/// Names the read that failed, keeping its cause.
+pub(crate) fn read_failed(what: impl Into<String>) -> impl FnOnce(anyhow::Error) -> TicketError {
+    let what = what.into();
+    |source| TicketError::Read { what, source }
+}
+
+/// `read`, else the empty value and one warning, for a caller that carries on without it.
+pub fn or_warn<T: Default>(read: Result<T, TicketError>) -> T {
+    read.unwrap_or_else(|error| {
+        tracing::warn!("{:#}", anyhow::Error::new(error));
+        T::default()
+    })
+}
 
 /// The gateway over the ticket tables of the state database. Holds no ticket in memory across
 /// calls; the two YAML config files are cached by their modification stamp.
@@ -115,27 +129,23 @@ impl TicketStore {
     }
 
     /// Tickets matching `filter`, in dequeue order ([`crate::order::sort_key`]).
-    /// A read failure is reported and yields an empty listing.
-    pub fn list(&self, filter: &ListFilter) -> Vec<Ticket> {
+    pub fn list(&self, filter: &ListFilter) -> Result<Vec<Ticket>, TicketError> {
         self.query(filter, false)
     }
 
     /// [`Self::list`] without the finished tickets: status `done` or `cancelled`, or the done
     /// state label.
-    pub fn list_live(&self, filter: &ListFilter) -> Vec<Ticket> {
+    pub fn list_live(&self, filter: &ListFilter) -> Result<Vec<Ticket>, TicketError> {
         let done_label = StateLabel::Done.label(&self.config.github.label_prefix);
-        let mut tickets = self.query(filter, true);
+        let mut tickets = self.query(filter, true)?;
         tickets.retain(|ticket| !ticket.labels.contains(&done_label));
-        tickets
+        Ok(tickets)
     }
 
-    fn query(&self, filter: &ListFilter, live: bool) -> Vec<Ticket> {
+    fn query(&self, filter: &ListFilter, live: bool) -> Result<Vec<Ticket>, TicketError> {
         self.database
             .read(|connection| ticket_rows::query(connection, filter, live))
-            .unwrap_or_else(|error| {
-                tracing::warn!("listing tickets failed: {error:#}");
-                Vec::new()
-            })
+            .map_err(read_failed("listing tickets"))
     }
 
     /// One ticket by key (a primary-key lookup, archived included): the ticket, its body and the
@@ -153,7 +163,7 @@ impl TicketStore {
     }
 
     /// True when the detail (body, extra keys, journal) of ticket `key` was purged.
-    pub fn detail_purged(&self, key: &str) -> bool {
+    pub fn detail_purged(&self, key: &str) -> Result<bool, TicketError> {
         self.database
             .read(|connection| {
                 Ok(connection
@@ -161,7 +171,7 @@ impl TicketStore {
                     .optional()?
                     .is_some_and(|purged| purged != 0))
             })
-            .unwrap_or(false)
+            .map_err(read_failed(format!("reading the purge mark of {key}")))
     }
 
     /// The ticket of `key` rendered as a note (frontmatter and body), for text and route retrieval.
@@ -173,7 +183,11 @@ impl TicketStore {
 
     /// The latest write time, in milliseconds, among the mirrors of `source` written after
     /// `since_ms`; `None` when none was. One indexed aggregate, no row is loaded.
-    pub fn latest_update_since(&self, source: Source, since_ms: i64) -> Option<i64> {
+    pub fn latest_update_since(
+        &self,
+        source: Source,
+        since_ms: i64,
+    ) -> Result<Option<i64>, TicketError> {
         self.database
             .read(|connection| {
                 Ok(connection.query_row(
@@ -182,12 +196,11 @@ impl TicketStore {
                     |row| row.get::<_, Option<i64>>(0),
                 )?)
             })
-            .ok()
-            .flatten()
+            .map_err(read_failed("reading the latest ticket update"))
     }
 
     /// Keys of the live (not archived) bug tickets, from one indexed query.
-    pub fn bug_keys(&self) -> std::collections::HashSet<String> {
+    pub fn bug_keys(&self) -> Result<std::collections::HashSet<String>, TicketError> {
         self.database
             .read(|connection| {
                 let mut statement = connection.prepare_cached(SELECT_BUG_KEYS)?;
@@ -196,14 +209,11 @@ impl TicketStore {
                     .collect::<Result<_, _>>()?;
                 Ok(keys)
             })
-            .unwrap_or_else(|error| {
-                tracing::warn!("listing bug tickets failed: {error:#}");
-                Default::default()
-            })
+            .map_err(read_failed("listing bug tickets"))
     }
 
     /// The status of each of `keys` that exists (archived included); unknown keys are absent.
-    pub fn statuses_of(&self, keys: &[String]) -> HashMap<String, Status> {
+    pub fn statuses_of(&self, keys: &[String]) -> Result<HashMap<String, Status>, TicketError> {
         let mut statuses = HashMap::new();
         for chunk in keys.chunks(STATUS_CHUNK) {
             let marks = vec!["?"; chunk.len()].join(", ");
@@ -216,17 +226,17 @@ impl TicketStore {
                     })?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             });
-            for (key, status) in found.unwrap_or_default() {
+            for (key, status) in found.map_err(read_failed("reading ticket statuses"))? {
                 if let Ok(status) = status.parse() {
                     statuses.insert(key, status);
                 }
             }
         }
-        statuses
+        Ok(statuses)
     }
 
     /// The live ticket of `service` (case-insensitive) whose recorded PR has this number.
-    pub fn find_by_pr(&self, service: &str, number: u64) -> Option<Ticket> {
+    pub fn find_by_pr(&self, service: &str, number: u64) -> Result<Option<Ticket>, TicketError> {
         self.database
             .read(|connection| {
                 let data: Option<String> = connection
@@ -236,13 +246,13 @@ impl TicketStore {
                         |row| row.get(0),
                     )
                     .optional()?;
-                Ok(data.and_then(|text| serde_json::from_str(&text).ok()))
+                Ok(data.map(|text| serde_json::from_str(&text)).transpose()?)
             })
-            .unwrap_or(None)
+            .map_err(read_failed(format!("looking up PR #{number} of {service}")))
     }
 
     /// Every ticket key, archived included. Only for callers that truly need all of them.
-    pub fn all_keys(&self) -> Vec<String> {
+    pub fn all_keys(&self) -> Result<Vec<String>, TicketError> {
         self.database
             .read(|connection| {
                 let mut statement = connection.prepare_cached(SELECT_ALL_KEYS)?;
@@ -251,7 +261,7 @@ impl TicketStore {
                     .collect::<Result<_, _>>()?;
                 Ok(keys)
             })
-            .unwrap_or_default()
+            .map_err(read_failed("listing ticket keys"))
     }
 
     /// True when a ticket with this key exists, archived or not.

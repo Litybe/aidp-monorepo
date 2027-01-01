@@ -749,7 +749,6 @@ pub async fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result
 
 /// `phase`: start | update | clear; `kind` (start): simple | semantic | lines.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn term_select(
     terms: State<'_, Terms>,
     id: u32,

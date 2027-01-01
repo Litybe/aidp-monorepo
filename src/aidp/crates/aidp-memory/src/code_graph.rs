@@ -8,7 +8,7 @@ use crate::models::code_edge::CodeEdge;
 use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::{
-    GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_LIMIT, MAX_PATH_VISITS, MAX_SCIP_FILE_BYTES,
+    GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_INDEX_FILE_BYTES, MAX_LIMIT, MAX_PATH_VISITS,
     SCIP_CANDIDATES, UNKNOWN_KIND,
 };
 use crate::models::constants::paths::GRAPH_FILE;
@@ -34,15 +34,19 @@ const CALL_KINDS: &[GraphEdgeKind] = &[GraphEdgeKind::Calls, GraphEdgeKind::Refe
 
 /// Replaces the graph of `project` with the content of a SCIP index.
 pub fn import_scip(store: &MemoryStore, project: &str, path: &Path) -> Result<GraphImportReport> {
-    check_scip_size(std::fs::metadata(path)?.len())?;
+    check_index_size(GraphSourceKind::Scip, std::fs::metadata(path)?.len())?;
     let data = parse(GraphSourceKind::Scip, &std::fs::read(path)?)?;
     replace(store, project, GraphSourceKind::Scip, &data, None)
 }
 
-fn check_scip_size(size: u64) -> Result<()> {
-    if size > MAX_SCIP_FILE_BYTES {
+pub(crate) fn check_index_size(source_kind: GraphSourceKind, size: u64) -> Result<()> {
+    if size > MAX_INDEX_FILE_BYTES {
+        let label = match source_kind {
+            GraphSourceKind::Scip => "SCIP",
+            GraphSourceKind::Graphify => "graphify",
+        };
         return Err(MemoryError::Invalid(format!(
-            "the SCIP index is larger than {MAX_SCIP_FILE_BYTES} bytes"
+            "the {label} index is larger than {MAX_INDEX_FILE_BYTES} bytes"
         )));
     }
     Ok(())
@@ -54,6 +58,7 @@ pub fn import_graphify(
     project: &str,
     path: &Path,
 ) -> Result<GraphImportReport> {
+    check_index_size(GraphSourceKind::Graphify, std::fs::metadata(path)?.len())?;
     let data = parse(GraphSourceKind::Graphify, &std::fs::read(path)?)?;
     replace(store, project, GraphSourceKind::Graphify, &data, None)
 }
@@ -109,11 +114,9 @@ fn import_changed(
     {
         return Ok(true);
     }
-    if source_kind == GraphSourceKind::Scip {
-        if let Err(error) = check_scip_size(metadata.len()) {
-            tracing::warn!(path = %path.display(), %error, "code graph not imported");
-            return Ok(false);
-        }
+    if let Err(error) = check_index_size(source_kind, metadata.len()) {
+        tracing::warn!(path = %path.display(), %error, "code graph not imported");
+        return Ok(false);
     }
     let bytes = std::fs::read(&path)?;
     let current = StoredFile {

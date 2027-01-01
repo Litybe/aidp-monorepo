@@ -15,7 +15,7 @@ const BARE_PR: u64 = 8;
 struct FixtureRunner;
 
 impl GhRunner for FixtureRunner {
-    fn run(&self, args: &[String]) -> Result<String, String> {
+    fn run(&self, args: &[String]) -> Result<String, crate::IntegrationError> {
         let detail = args.iter().any(|arg| arg.contains(DETAIL_QUERY_MARKER));
         Ok(if detail { DETAIL } else { LISTING }.to_string())
     }

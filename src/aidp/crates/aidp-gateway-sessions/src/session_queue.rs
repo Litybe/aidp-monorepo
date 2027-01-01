@@ -1,6 +1,7 @@
 //! The queue side of the session manager: admission replay, promotion, cancel and restart requeue.
 
 use super::*;
+use crate::models::session_dequeued::SessionDequeued;
 
 impl SessionManager {
     /// Launches the queued sessions the previous stop left to resume; a no-op when there is none.
@@ -97,9 +98,11 @@ impl SessionManager {
         }
         let lane_admits = |key: &str, c: &QueuedLaunch| {
             crate::queue::admit_lane(
-                key,
-                queued_read_only(c),
-                queued_writer_group(c).as_deref(),
+                crate::models::lane_request::LaneRequest {
+                    workspace_key: key,
+                    read_only: queued_read_only(c),
+                    shared_writer_group: queued_writer_group(c).as_deref(),
+                },
                 &writer_keys,
                 &read_only_keys,
                 gateway.read_only_sessions(),
@@ -134,11 +137,9 @@ impl SessionManager {
             Ok(Launch::Started(rec)) => {
                 self.bus.emit(
                     SESSION_DEQUEUED_EVENT,
-                    json!({
-                        "queueId": entry.id,
-                        "projectId": project_id,
-                        "reason": DequeueReason::Started.as_str(),
-                        "sessionId": rec.id,
+                    json!(SessionDequeued {
+                        session_id: Some(&rec.id),
+                        ..SessionDequeued::new(&entry.id, &project_id, DequeueReason::Started)
                     }),
                 );
                 true
@@ -171,11 +172,9 @@ impl SessionManager {
                 self.emit_updated(&entry.id);
                 self.bus.emit(
                     SESSION_DEQUEUED_EVENT,
-                    json!({
-                        "queueId": entry.id,
-                        "projectId": project_id,
-                        "reason": DequeueReason::Failed.as_str(),
-                        "error": text,
+                    json!(SessionDequeued {
+                        error: Some(&text),
+                        ..SessionDequeued::new(&entry.id, &project_id, DequeueReason::Failed)
                     }),
                 );
                 true
@@ -256,11 +255,11 @@ impl SessionManager {
         }
         self.bus.emit(
             SESSION_DEQUEUED_EVENT,
-            json!({
-                "queueId": entry.id,
-                "projectId": entry.project_id,
-                "reason": DequeueReason::Cancelled.as_str(),
-            }),
+            json!(SessionDequeued::new(
+                &entry.id,
+                &entry.project_id,
+                DequeueReason::Cancelled
+            )),
         );
         self.emit_updated(id);
         Ok(Some(entry.public()))
@@ -288,11 +287,11 @@ impl SessionManager {
         self.remove_session_files(&record.id);
         self.bus.emit(
             SESSION_DEQUEUED_EVENT,
-            json!({
-                "queueId": record.id,
-                "projectId": record.project_id,
-                "reason": DequeueReason::Cancelled.as_str(),
-            }),
+            json!(SessionDequeued::new(
+                &record.id,
+                &record.project_id,
+                DequeueReason::Cancelled
+            )),
         );
         Ok(())
     }
@@ -352,24 +351,60 @@ pub(super) fn import_queue_file(
             .get(&entry.project_id)
             .map(|project| project.path)
             .unwrap_or_default();
-        let record = serde_json::from_value::<SessionRecord>(json!({
-            "id": entry.id,
-            "projectId": entry.project_id,
-            "projectName": entry.project_name,
-            "cwd": cwd,
-            "engine": entry.engine,
-            "templateId": entry.template_id,
-            "target": entry.target,
-            "prompt": request.prompt.clone().unwrap_or_default(),
-            "permissionMode": request.permission_mode.clone().unwrap_or_default(),
-            "status": SessionStatus::Queued,
-            "startedAt": entry.queued_at,
-            "origin": entry.origin,
-            "title": resolve_title(&request),
-        }));
-        let saved = record
-            .map_err(anyhow::Error::from)
-            .and_then(|record| crate::session_db::save_queued(database, &record, entry));
+        let record = SessionRecord {
+            mcp_config_id: None,
+            id: entry.id.clone(),
+            provider: None,
+            provider_session_id: None,
+            project_id: entry.project_id.clone(),
+            project_name: entry.project_name.clone(),
+            cwd,
+            engine: entry.engine.clone(),
+            template_id: entry.template_id.clone(),
+            target: entry.target.clone(),
+            inputs: None,
+            prompt: request.prompt.clone().unwrap_or_default(),
+            permission_mode: request.permission_mode.clone().unwrap_or_default(),
+            effective_permission_mode: None,
+            model: None,
+            effort: None,
+            max_budget_usd: None,
+            status: SessionStatus::Queued,
+            started_at: entry.queued_at.clone(),
+            ended_at: None,
+            last_activity_at: None,
+            exit_code: None,
+            claude_session_id: None,
+            resumed_from: None,
+            resumed: false,
+            cost_usd: None,
+            cost_base_usd: None,
+            turns: 0,
+            last_text: None,
+            pending_question: None,
+            origin: entry.origin.clone(),
+            automation_id: None,
+            automation_run_id: None,
+            workflow_run_id: None,
+            event_count: 0,
+            auto_close: false,
+            usage: None,
+            title: resolve_title(&request),
+            pinned: false,
+            archived: false,
+            unread: false,
+            color: None,
+            icon: None,
+            start_sha: None,
+            context_from: None,
+            chain_depth: None,
+            workspace: None,
+            warnings: Vec::new(),
+            headless: false,
+            context: None,
+            tasks: Vec::new(),
+        };
+        let saved = crate::session_db::save_queued(database, &record, entry);
         if let Err(error) = saved {
             warn!(target: SESSIONS_LOG_TARGET, "queued launch {} not imported: {error:#}", entry.id);
         }

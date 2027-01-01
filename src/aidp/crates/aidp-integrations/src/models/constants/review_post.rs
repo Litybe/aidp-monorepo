@@ -11,15 +11,10 @@ pub const DIFF_ADDED: char = '+';
 pub const DIFF_REMOVED: char = '-';
 pub const DIFF_NO_NEWLINE: char = '\\';
 
-pub const HEAD_SHA_POINTER: &str = "/head/sha";
 pub const FILES_PER_PAGE: u32 = 100;
 pub const FIRST_PAGE: u32 = 1;
 pub const MAX_FILE_PAGES: u32 = 30;
 
-pub const THREADS_KEY: &str = "threads";
-pub const THREAD_ID_KEY: &str = "thread_id";
-pub const THREAD_PATH_KEY: &str = "path";
-pub const THREAD_LINE_KEY: &str = "line";
 pub const BODY_KEY: &str = "body";
 
 pub const COMMENT_HEADING_OPEN: &str = "**[";

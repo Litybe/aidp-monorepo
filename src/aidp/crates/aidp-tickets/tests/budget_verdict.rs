@@ -15,6 +15,7 @@ use aidp_tickets::budget::{
     verdict, BudgetStats, RateSnapshot, Sample, Verdict, Window, WindowKind,
 };
 use aidp_tickets::config::BudgetConfig;
+use aidp_tickets::models::enums::unknown_policy::UnknownPolicy;
 
 /// A fixed clock so every test's expectations are computable by hand:
 /// 2023-11-14T22:13:20Z, deliberately a round number of milliseconds so
@@ -455,6 +456,7 @@ fn percentiles_are_computed_over_at_most_the_last_30_samples() {
         root,
         aidp_tickets::models::constants::state_keys::META_BUDGET_STATS,
     )
+    .expect("a readable database")
     .expect("the saved statistics document");
     assert_eq!(json["templates"]["tmpl"]["samples"], 30);
     assert_eq!(
@@ -613,5 +615,16 @@ fn a_reset_weekly_window_no_longer_holds_launches() {
             }
         ),
         "{decided:?}"
+    );
+}
+
+#[test]
+fn an_unknown_policy_word_is_conservative_and_written_back() {
+    let cfg: BudgetConfig =
+        serde_json::from_value(serde_json::json!({ "unknown_policy": "maybe" })).unwrap();
+    assert_eq!(cfg.unknown_policy.policy(), UnknownPolicy::Conservative);
+    assert_eq!(
+        serde_json::to_value(&cfg).unwrap()["unknown_policy"],
+        "maybe"
     );
 }

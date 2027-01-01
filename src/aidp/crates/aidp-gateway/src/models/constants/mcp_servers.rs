@@ -13,10 +13,6 @@ pub const UNKNOWN_PROJECT: &str = "unknown project";
 pub const UNKNOWN_SERVER: &str = "unknown MCP server";
 pub const INVALID_FILE: &str = ".mcp.json is not a JSON object";
 pub const SERVERS_NOT_OBJECT: &str = ".mcp.json: mcpServers is not an object";
-pub const SERVER_LEFT_OUT: &str =
-    "MCP server left out of the registry: invalid, or a variable it names is not set";
-pub const HTTP_SCHEME: &str = "http://";
-pub const HTTPS_SCHEME: &str = "https://";
 pub const SERVERS_SEGMENT: &str = "servers";
 pub const MCP_SEGMENT: &str = "mcp";
 pub const PROJECT_QUERY: &str = "project_id";

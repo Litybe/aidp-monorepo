@@ -1,5 +1,6 @@
 use super::*;
 use aidp_flows::{FlowDef, Frame, FrameKind};
+use aidp_integrations::pr::{build_status, BranchRules};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ fn state_of(step: Step, status: StepStatus, reason: Option<&str>) -> FlowState {
         step.id,
         StepState {
             status,
-            reason: reason.map(str::to_string),
+            reason: reason.map(|text| StepReason::from(text.to_string())),
             ..StepState::default()
         },
     );
@@ -206,9 +207,14 @@ fn a_marked_passed_step_is_not_an_approval() {
 
 #[test]
 fn the_pull_request_merges_only_when_the_status_says_so() {
-    assert!(pr_mergeable(Some(&json!({ "mergeable": "mergeable" }))));
-    assert!(!pr_mergeable(Some(&json!({ "mergeable": "conflicting" }))));
-    assert!(!pr_mergeable(Some(&json!({}))));
+    let status = |mergeable: Option<&str>| {
+        let data =
+            json!({ "repository": { "pullRequest": { "number": 1, "mergeable": mergeable } } });
+        build_status("o/r", &data, None, BranchRules::default(), String::new()).unwrap()
+    };
+    assert!(pr_mergeable(Some(&status(Some("MERGEABLE")))));
+    assert!(!pr_mergeable(Some(&status(Some("CONFLICTING")))));
+    assert!(!pr_mergeable(Some(&status(None))));
     assert!(!pr_mergeable(None));
 }
 
@@ -363,4 +369,16 @@ fn only_meta_files_both_sides_added_are_resolved() {
         Err(vec!["Assets/Folder.meta".to_string()])
     );
     assert_eq!(meta_conflicts("M  Assets/A.cs\n"), Ok(Vec::new()));
+}
+
+#[test]
+fn a_mistyped_heartbeat_field_reads_as_absent() {
+    let status = json!({
+        "editor": {
+            "running": true,
+            "heartbeat": { "at": "2026-11-11T11:00:00Z", "staleAfterSeconds": "15" },
+        }
+    });
+    assert_eq!(heartbeat_silence(&status, at(NOW)), Some(3600));
+    assert_eq!(editor_blocked(&status, at(NOW)), Ok(()));
 }

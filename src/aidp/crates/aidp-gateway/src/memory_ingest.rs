@@ -30,6 +30,7 @@ use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
 };
 use aidp_memory::models::constants::limits::INGEST_MAX_DEPTH;
+use aidp_memory::models::constants::paths::MEMORY_DIR;
 use aidp_memory::models::constants::paths::{NOTES_DIR, PROPOSALS_FILE};
 use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
 use aidp_memory::models::ingest_report::IngestReport;
@@ -47,7 +48,7 @@ use aidp_memory::{
 use aidp_tickets::models::constants::github::DEFAULT_MIRROR_KEY_START;
 use aidp_util::hash::sha256_hex;
 use aidp_util::names::GIT_DIR;
-use aidp_util::paths::{path_key, same_path, to_forward_slashes};
+use aidp_util::paths::{non_empty, path_key, same_path, to_forward_slashes};
 use aidp_util::sync::lock;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
@@ -67,7 +68,6 @@ pub const EVENT_RAG_REINDEXED: &str = "rag.reindexed";
 /// Knowledge notes were written, merged, inboxed, rewritten or superseded from a run.
 pub const EVENT_KNOWLEDGE_CHANGED: &str = "knowledge.changed";
 
-const MEMORY_DIR: &str = "memory";
 const LEDGER_FILE: &str = "ingested.json";
 const SCRATCH_DIR: &str = "ingest-tmp";
 const LISTENER_THREAD: &str = "memory-listener";
@@ -184,7 +184,7 @@ type CoverageMemo = ((i64, i64), Instant, ModelChunks);
 /// The shared memory store of the daemon, opened once, with its background work.
 pub struct MemoryHub {
     state_dir: PathBuf,
-    vault_root: PathBuf,
+    vault_root: Option<PathBuf>,
     bus: Arc<Bus>,
     store: Mutex<Option<Arc<MemoryStore>>>,
     queue: Mutex<Queue>,
@@ -223,12 +223,13 @@ impl MemoryHub {
         bus: Arc<Bus>,
         model: Arc<ModelService>,
     ) -> Arc<Self> {
-        if !vault_root.as_os_str().is_empty() {
-            install_vault_glossary(vault_root);
+        let vault_root = non_empty(vault_root);
+        if let Some(vault) = vault_root {
+            install_vault_glossary(vault);
         }
         let hub = Arc::new(Self {
             state_dir: state_dir.to_path_buf(),
-            vault_root: vault_root.to_path_buf(),
+            vault_root: vault_root.map(Path::to_path_buf),
             bus,
             store: Mutex::new(None),
             queue: Mutex::new(Queue::default()),
@@ -307,11 +308,7 @@ impl MemoryHub {
             .store()
             .and_then(|store| store.read(|connection| vector_counts(connection, &model)));
         let chunks = match counts {
-            Ok((embedded, stale, total)) => ModelChunks {
-                total,
-                embedded,
-                stale,
-            },
+            Ok(chunks) => chunks,
             Err(_) => return ModelChunks::default(),
         };
         if let Some(generation) = generation {
@@ -398,30 +395,23 @@ impl MemoryHub {
 
     /// Directories outside the project that feed `ticket` and `knowledge`.
     pub fn extra_roots(&self, project: &ProjectRef) -> Vec<IndexRoot> {
-        if self.vault_root.as_os_str().is_empty() {
-            return Vec::new();
-        }
-        vec![roots::knowledge_root(&self.vault_root, &project.key)]
+        self.vault_root
+            .iter()
+            .map(|vault| roots::knowledge_root(vault, &project.key))
+            .collect()
     }
 
     /// `<vault>/Knowledge/_global`, indexed as `knowledge` under the `_global` project.
     pub fn global_knowledge_root(&self) -> Option<IndexRoot> {
-        if self.vault_root.as_os_str().is_empty() {
-            return None;
-        }
-        Some(roots::global_knowledge_root(&self.vault_root))
+        self.vault_root.as_deref().map(roots::global_knowledge_root)
     }
 
     /// Brings the vault notes of a project in step with the database; failures are logged.
     pub fn sync_notes(&self, project: &ProjectRef) {
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return;
-        }
-        let dir = self
-            .vault_root
-            .join(KNOWLEDGE_DIR)
-            .join(&project.key)
-            .join(NOTES_DIR);
+        };
+        let dir = vault.join(KNOWLEDGE_DIR).join(&project.key).join(NOTES_DIR);
         let outcome = self
             .store()
             .and_then(|store| MemoryManager::new(&store).sync_vault(&project.key, &dir));
@@ -534,10 +524,7 @@ impl MemoryHub {
 
     /// The state database of the vault, `None` when the daemon serves no vault.
     fn ticket_database(&self) -> Option<Arc<aidp_state::StateDb>> {
-        if self.vault_root.as_os_str().is_empty() {
-            return None;
-        }
-        aidp_state::resolve_for_vault(&self.vault_root)
+        aidp_state::resolve_for_vault(self.vault_root.as_deref()?)
             .ok()
             .map(|(database, _)| database)
     }
@@ -700,17 +687,16 @@ impl MemoryHub {
     ) -> Result<KnowledgeIngestReport, MemoryError> {
         let _gate = lock(&self.ingest_gate);
         let mut total = KnowledgeIngestReport::default();
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return Ok(total);
-        }
+        };
         let files = files_named(&facts.run_dir, KNOWLEDGE_PROPOSALS_FILE);
         if files.is_empty() {
             return Ok(total);
         }
         let store = self.store()?;
         let embedder = self.worker_embedder();
-        let mut ingestor =
-            KnowledgeIngestor::new(&store, &self.vault_root, &project.key, &project.key);
+        let mut ingestor = KnowledgeIngestor::new(&store, vault, &project.key, &project.key);
         if let Some(model) = embedder.as_deref() {
             ingestor = ingestor.with_embedder(model);
         }
@@ -781,11 +767,9 @@ impl MemoryHub {
     }
 
     fn ticket_route(&self, repo: &str, issue: &str) -> Option<aidp_memory::Route> {
-        if self.vault_root.as_os_str().is_empty() {
-            return None;
-        }
+        let vault = self.vault_root.as_deref()?;
         let issue = aidp_memory::context::safe_issue(issue)?;
-        let mirror = aidp_tickets::store::TicketStore::open(&self.vault_root)
+        let mirror = aidp_tickets::store::TicketStore::open(vault)
             .ok()?
             .note_text(issue, repo)?;
         aidp_memory::context::ticket_route(&mirror)
@@ -894,14 +878,14 @@ impl MemoryHub {
     /// Ingests the runs of the last 30 days that ended while the daemon was down, then re-indexes each project once.
     pub fn catch_up(self: &Arc<Self>, projects: &Projects) -> MemoryCatchUpReport {
         let mut report = MemoryCatchUpReport::default();
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return report;
-        }
+        };
         let since = Utc::now() - Duration::days(CATCH_UP_DAYS);
         for registered in projects.list() {
             let project = Self::project_ref(&registered);
             let repo = aidp_core::vault::repo_segment(&project.root);
-            let Some(database) = aidp_state::resolve_for_vault(&self.vault_root)
+            let Some(database) = aidp_state::resolve_for_vault(vault)
                 .ok()
                 .map(|(database, _)| database)
             else {

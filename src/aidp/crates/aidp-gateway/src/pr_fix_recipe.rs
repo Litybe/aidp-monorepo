@@ -29,7 +29,7 @@ fn fenced(body: &str) -> String {
 fn render_thread(thread: &PrFixThreadInput) -> String {
     let line = thread.line.map(|n| format!(":{n}")).unwrap_or_default();
     let mut block = format!(
-        "{THREAD_HEADING} {}\n{FILE_LABEL} {}{line}\n\n",
+        "### Thread {}\n{FILE_LABEL} {}{line}\n\n",
         escape(&thread.id),
         escape(&thread.path)
     );
@@ -48,11 +48,7 @@ fn render_thread(thread: &PrFixThreadInput) -> String {
 }
 
 fn render_point(point: &SelectionPoint) -> String {
-    format!(
-        "{POINT_HEADING} {}\n{}\n",
-        escape(&point.id),
-        fenced(&point.body)
-    )
+    format!("### Point {}\n{}\n", escape(&point.id), fenced(&point.body))
 }
 
 fn join_or_none(blocks: Vec<String>) -> String {

@@ -199,6 +199,11 @@ pub fn path_key(path: &str) -> String {
     }
 }
 
+/// `None` for the empty path, which configurations use for "not set".
+pub fn non_empty(path: &Path) -> Option<&Path> {
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
 /// The file name of `path` without its extension; empty when it has none.
 pub fn file_stem_string(path: &Path) -> String {
     path.file_stem()

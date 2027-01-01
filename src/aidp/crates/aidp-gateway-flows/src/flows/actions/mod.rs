@@ -75,8 +75,6 @@ impl FlowAction for SkippableSubprocessAction {
     }
 }
 
-const NOT_MERGED_MESSAGE: &str = "gh.merge finished without merging the pull request";
-
 /// A successful merge output must carry `merged: true` or `conflict: true` (the flow then resolves
 /// the conflict and merges again); anything else fails the step.
 pub fn merged_or_failed(outcome: ActionOutcome) -> ActionOutcome {
@@ -92,7 +90,9 @@ pub fn merged_or_failed(outcome: ActionOutcome) -> ActionOutcome {
         return ActionOutcome::Ok(normalized);
     }
     let detail = Value::Object(outputs.clone().into_iter().collect());
-    ActionOutcome::TechnicalError(format!("{NOT_MERGED_MESSAGE}: {detail}"))
+    ActionOutcome::TechnicalError(format!(
+        "gh.merge finished without merging the pull request: {detail}"
+    ))
 }
 
 /// `gh.merge`: done when the PR really is merged, or when it conflicts with its base (`conflict`).
@@ -151,7 +151,7 @@ impl IssueCommentAction {
             PLACEHOLDER_BODY_FILE_ARG,
         ];
         if with.get(WITH_COST_FOOTER).and_then(Value::as_bool) == Some(true) {
-            args.push(FLAG_COST_FOOTER);
+            args.push("--cost-footer");
         }
         SubprocessAction::new(args)
     }
@@ -220,7 +220,7 @@ impl ApprovalsCheckAction {
             _ => None,
         };
         if let Some(answer) = answer {
-            args.extend([FLAG_CODE_REVIEW, answer]);
+            args.extend(["--code-review", answer]);
         }
         let reviewed = with
             .get(WITH_REVIEWED_SHA)
@@ -228,7 +228,7 @@ impl ApprovalsCheckAction {
             .map(str::trim)
             .filter(|sha| !sha.is_empty());
         if let Some(sha) = reviewed {
-            args.extend([FLAG_REVIEWED_SHA, sha]);
+            args.extend(["--reviewed-sha", sha]);
         }
         SubprocessAction::new(args)
     }
@@ -305,7 +305,7 @@ impl BugCreateAction {
         }
         let allow_extra = with.get(WITH_ALLOW_EXTRA).and_then(Value::as_bool) == Some(true);
         if allow_extra {
-            args.push(FLAG_ALLOW_EXTRA.to_string());
+            args.push("--allow-extra".to_string());
         }
         if with.contains_key(WITH_BODY) {
             args.push(FLAG_BODY_FILE.to_string());

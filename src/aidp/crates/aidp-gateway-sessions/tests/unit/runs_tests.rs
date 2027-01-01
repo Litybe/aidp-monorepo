@@ -152,18 +152,22 @@ fn env_dependent_cases() {
     );
     assert!(!normalized["currentGate"].is_null());
 
-    let for_sess = for_session_with_run_id(
-        "sess-1",
-        "C:/code/repo-a",
-        "2026-01-01T10:00:00Z",
-        Some("wf-a"),
-    )
+    let for_sess = for_session_with_run_id(RunLookup {
+        session_id: "sess-1",
+        cwd: "C:/code/repo-a",
+        started_at: "2026-01-01T10:00:00Z",
+        workflow_run_id: Some("wf-a"),
+    })
     .unwrap();
     assert_eq!(for_sess["sessionId"], json!("sess-1"));
     assert_eq!(for_sess["match"]["by"], json!(MATCH_BY_RUN_ID_WIRE));
-    assert!(
-        for_session_with_run_id("sess-2", "C:/code/repo-a", "2026-01-01T10:00:00Z", None).is_none()
-    );
+    assert!(for_session_with_run_id(RunLookup {
+        session_id: "sess-2",
+        cwd: "C:/code/repo-a",
+        started_at: "2026-01-01T10:00:00Z",
+        workflow_run_id: None,
+    })
+    .is_none());
 }
 
 #[test]

@@ -45,11 +45,11 @@ pub fn validate_pipeline_file(
     let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
     let effective = aidp_core::compose::expand(&pipe, &refs)?;
     aidp_core::pipeline::topo_sort(&effective)?;
+    let mut warnings = inert_tools_warnings(&effective);
     if let Some(s) = inputs {
         let provided = crate::args_io::parse_inputs_json(s)?.into_iter().collect();
-        aidp_core::pipeline::validate_inputs(&pipe, &provided)?;
+        aidp_core::pipeline::validate_inputs_collect(&pipe, &provided, &mut warnings)?;
     }
-    let mut warnings = inert_tools_warnings(&effective);
     if let Some(w) = check_skills(&effective, path)? {
         warnings.push(w);
     }

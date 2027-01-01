@@ -66,6 +66,8 @@ impl ExitStatus {
             ErrorKind::Upstream => ExitStatus::UpstreamFailure,
             ErrorKind::ShuttingDown => ExitStatus::UpstreamFailure,
             ErrorKind::Io => ExitStatus::Internal,
+            ErrorKind::Invalid => ExitStatus::Usage,
+            ErrorKind::Internal => ExitStatus::Internal,
         }
     }
 }

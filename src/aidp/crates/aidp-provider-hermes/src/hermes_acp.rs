@@ -1,8 +1,10 @@
 //! One `hermes acp` process per session: JSON-RPC over stdio, a reader thread and a pump thread.
 //! Startup is synchronous; the pump answers the viewer's requests and forwards the translated events.
 
+use aidp_agents::models::constants::json_rpc::CODE_METHOD_NOT_FOUND;
 use aidp_agents::models::constants::json_rpc::METHOD_INITIALIZE;
 use aidp_agents::models::enums::turn_subtype::TurnSubtype;
+use aidp_agents::models::json_rpc_response::JsonRpcResponse;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::ops::ControlFlow;
@@ -40,7 +42,7 @@ use crate::models::acp_mcp_server::AcpMcpServer;
 use crate::models::acp_session_result::AcpSessionResult;
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, ACP_HTTP_TRANSPORT, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL,
-    CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, METHOD_CANCEL, METHOD_NOT_FOUND_CODE,
+    CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, METHOD_CANCEL,
     METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
     METHOD_SET_CONFIG, MODEL_OPTION_ID, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
 };
@@ -54,7 +56,7 @@ use crate::models::constants::hermes_messages::{
 };
 use crate::models::enums::{AcpAgentRequest, AcpPromptBlock};
 use crate::models::{
-    AcpCancelParams, AcpConfigParams, AcpErrorResponse, AcpInitializeParams, AcpLoadSessionParams,
+    AcpCancelParams, AcpConfigParams, AcpInitializeParams, AcpLoadSessionParams,
     AcpNewSessionParams, AcpNotification, AcpPromptParams, AcpRequest, HermesAcpControl,
     HermesAcpPumpGuard, HermesAcpSession, HermesAcpState, HermesProvider,
 };
@@ -504,8 +506,8 @@ impl HermesAcpSession {
             state.queued = None;
         }
         let message = match error {
-            AgentError::Spawn(message) | AgentError::Config(message) => message.clone(),
-            other => other.to_string(),
+            AgentError::Spawn(message) => message.clone(),
+            other => other.config_message().unwrap_or_else(|| other.to_string()),
         };
         self.report_start_failure(message);
         self.kill_child();
@@ -720,8 +722,12 @@ impl HermesAcpSession {
                 AcpAgentRequest::AutoAccept { reply } => self.write_frame(&reply),
                 AcpAgentRequest::Unsupported { id, method } => {
                     let message = format!("{METHOD_NOT_FOUND_MESSAGE}: {method}");
-                    to_frame(&AcpErrorResponse::new(id, METHOD_NOT_FOUND_CODE, &message))
-                        .and_then(|reply| self.write_frame(&reply))
+                    to_frame(&<JsonRpcResponse>::error(
+                        id,
+                        CODE_METHOD_NOT_FOUND,
+                        message,
+                    ))
+                    .and_then(|reply| self.write_frame(&reply))
                 }
                 AcpAgentRequest::Clarify { .. } => Ok(()),
             };
@@ -1013,7 +1019,9 @@ impl AgentControl for HermesAcpControl {
         let reply = {
             let mut state = lock(&session.state);
             if state.translator.refuses_answer(id, answers) {
-                return Err(AgentError::Config(UNLISTED_CHOICE_MESSAGE.to_string()));
+                return Err(AgentError::InvalidReply(
+                    UNLISTED_CHOICE_MESSAGE.to_string(),
+                ));
             }
             state.translator.clarify_reply(id, answers)
         };

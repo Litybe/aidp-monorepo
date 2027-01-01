@@ -42,7 +42,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     from.as_deref(),
                     to.as_deref(),
                     &group_by,
-                    &app.vault_root,
+                    app.vault_root.as_deref(),
                 );
                 return Ok(Reply::Json(STATUS_OK, json!(report)));
             }
@@ -52,7 +52,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Get, ["pixellab", "balance"]) => {
-            let reply = crate::pixellab_usage::balance_report(&app.vault_root);
+            let reply = crate::pixellab_usage::balance_report(app.vault_root.as_deref());
             Reply::Json(STATUS_OK, reply)
         }
         (Method::Get, ["cost", "anomalies"]) => {

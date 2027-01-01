@@ -72,6 +72,24 @@ pub const ANTIGRAVITY_BIN_ENV: &str = "AIDP_ANTIGRAVITY_BIN";
 pub const FORBID_DEFAULT_STATE_ENV: &str = "AIDP_FORBID_DEFAULT_STATE";
 /// Lifts the default state directory guard, even inside a test binary.
 pub const ALLOW_DEFAULT_STATE_ENV: &str = "AIDP_ALLOW_DEFAULT_STATE";
+/// The aidp sources, for a binary installed away from its workspace.
+pub const SOURCES_ENV: &str = "AIDP_SRC";
+/// Local clone of the daemon repository.
+pub const ENV_SOURCE_ROOT: &str = "AIDP_SOURCE_ROOT";
+/// Log filter of the CLI.
+pub const LOG_ENV: &str = "AIDP_LOG";
+/// Set in the prompt of every stage an agent runs.
+pub const AGENT_SESSION_ENV: &str = "AIDP_AGENT_SESSION";
+/// The Unity `Editor.log`, when not at its default place.
+pub const UNITY_LOG_ENV: &str = "AIDP_UNITY_EDITOR_LOG";
+/// File a Unity test run writes its progress to.
+pub const TEST_PROGRESS_ENV: &str = "AIDP_TEST_PROGRESS";
+/// Transport of the Hermes sessions.
+pub const HERMES_TRANSPORT_ENV: &str = "AIDP_HERMES_TRANSPORT";
+/// Largest request body the HTTP API reads.
+pub const MAX_BODY_BYTES_ENV: &str = "AIDP_MAX_BODY_BYTES";
+/// Most requests the HTTP API serves at once.
+pub const MAX_INFLIGHT_REQUESTS_ENV: &str = "AIDP_MAX_INFLIGHT_REQUESTS";
 /// The user's home on Unix.
 pub const HOME_ENV: &str = "HOME";
 /// The user's home on Windows.

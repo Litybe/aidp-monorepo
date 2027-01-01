@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::models::constants::session_events::ACTIVITY_KINDS;
+use crate::models::object_view::ObjectView;
+use crate::models::question_text::QuestionText;
+use crate::models::reply_answer::ReplyAnswer;
 
 const LAST_TEXT_MAX_CHARS: usize = 400;
 
@@ -605,7 +608,7 @@ impl SessionManager {
         if let Some(record) = self.snapshot(id) {
             let texts: Vec<Value> = questions
                 .as_array()
-                .map(|all| all.iter().map(|q| q["question"].clone()).collect())
+                .map(|all| all.iter().map(|q| QuestionText::of(q).question).collect())
                 .unwrap_or_default();
             let mut summary = Self::summary(&record);
             summary["questions"] = json!(texts);
@@ -887,11 +890,14 @@ pub(super) fn agent_answers(questions: &Value, replies: &Value) -> Vec<AgentAnsw
         .iter()
         .enumerate()
         .filter_map(|(index, question)| {
-            let text = question["question"].as_str().unwrap_or("");
-            let reply = replies
-                .get(text)
-                .or_else(|| replies.get(index.to_string()))?;
-            let labels = match &reply["answer"] {
+            let asked = QuestionText::of(question);
+            let text = asked.question.as_str().unwrap_or("");
+            let reply = ReplyAnswer::of(
+                replies
+                    .get(text)
+                    .or_else(|| replies.get(index.to_string()))?,
+            );
+            let labels = match &reply.answer {
                 Value::Array(labels) => labels
                     .iter()
                     .filter_map(Value::as_str)
@@ -903,7 +909,7 @@ pub(super) fn agent_answers(questions: &Value, replies: &Value) -> Vec<AgentAnsw
                 index,
                 question: text.to_string(),
                 labels,
-                note: reply["note"].as_str().map(str::to_string),
+                note: reply.note.as_str().map(str::to_string),
             })
         })
         .collect()

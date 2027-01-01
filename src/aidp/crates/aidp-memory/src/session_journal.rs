@@ -7,17 +7,20 @@ use crate::models::constants::sessions::{
     JOURNAL_MAX_FILES, JOURNAL_MAX_PROMPTS, JOURNAL_PROMPT_CHARS, JOURNAL_REPLY_CHARS,
     JOURNAL_SESSION_CHARS, PIPELINE_PROMPT_PREFIX, SHELL_TOOLS, TRANSCRIPT_HEAD_BYTES,
 };
+use crate::models::enums::transcript_content::TranscriptContent;
 use crate::models::session_journal::SessionJournal;
+use crate::models::transcript_block::TranscriptBlock;
 use crate::models::transcript_cursor::TranscriptCursor;
+use crate::models::transcript_line::TranscriptLine;
 use crate::text::short_hash;
 use aidp_util::text::ellipsize_trimmed;
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-const TYPE_FIELD: &str = "type";
 const TYPE_USER: &str = "user";
 const TYPE_ASSISTANT: &str = "assistant";
 const TYPE_TEXT: &str = "text";
@@ -153,13 +156,16 @@ fn read_line(line: &str, journal: &mut SessionJournal) -> bool {
     let Ok(entry) = serde_json::from_str::<Value>(line) else {
         return false;
     };
-    if !LINE_MARKERS.iter().any(|marker| line.contains(marker))
-        || entry["isSidechain"] == Value::Bool(true)
-        || entry["isMeta"] == Value::Bool(true)
-    {
+    if !LINE_MARKERS.iter().any(|marker| line.contains(marker)) {
         return true;
     }
-    match entry[TYPE_FIELD].as_str() {
+    let Ok(entry) = TranscriptLine::deserialize(entry) else {
+        return true;
+    };
+    if entry.is_sidechain == Some(true) || entry.is_meta == Some(true) {
+        return true;
+    }
+    match entry.kind.as_deref() {
         Some(TYPE_USER) => read_user(&entry, journal),
         Some(TYPE_ASSISTANT) => read_assistant(&entry, journal),
         _ => {}
@@ -167,41 +173,46 @@ fn read_line(line: &str, journal: &mut SessionJournal) -> bool {
     true
 }
 
-fn stamp(entry: &Value, journal: &mut SessionJournal) {
+fn stamp(entry: &TranscriptLine, journal: &mut SessionJournal) {
     if journal.session_id.is_empty() {
-        if let Some(session) = entry["sessionId"].as_str() {
-            journal.session_id = session.to_string();
+        if let Some(session) = &entry.session_id {
+            journal.session_id = session.clone();
         }
     }
-    if let Some(branch) = entry["gitBranch"].as_str().filter(|name| !name.is_empty()) {
+    if let Some(branch) = entry.git_branch.as_deref().filter(|name| !name.is_empty()) {
         journal.branch = Some(branch.to_string());
     }
-    if let Some(time) = entry["timestamp"].as_str() {
+    if let Some(time) = &entry.timestamp {
         if journal.started.is_none() {
-            journal.started = Some(time.to_string());
+            journal.started = Some(time.clone());
         }
-        journal.ended = Some(time.to_string());
+        journal.ended = Some(time.clone());
     }
 }
 
-fn prompt_text(content: &Value) -> Option<String> {
+/// The blocks that read as objects; any other entry of the array is skipped.
+fn readable(blocks: &[Value]) -> impl Iterator<Item = TranscriptBlock> + '_ {
+    blocks
+        .iter()
+        .filter_map(|block| TranscriptBlock::deserialize(block).ok())
+}
+
+fn prompt_text(content: &TranscriptContent) -> Option<String> {
     let text = match content {
-        Value::String(text) => text.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter(|block| block[TYPE_FIELD] == TYPE_TEXT)
-            .filter_map(|block| block[TYPE_TEXT].as_str())
+        TranscriptContent::Text(text) => text.clone(),
+        TranscriptContent::Blocks(blocks) => readable(blocks)
+            .filter(|block| block.kind.as_deref() == Some(TYPE_TEXT))
+            .filter_map(|block| block.text)
             .collect::<Vec<_>>()
             .join("\n"),
-        _ => return None,
     };
     let trimmed = text.trim();
     (!trimmed.is_empty() && !trimmed.starts_with(HARNESS_MESSAGE_PREFIX))
         .then(|| trimmed.to_string())
 }
 
-fn read_user(entry: &Value, journal: &mut SessionJournal) {
-    let Some(text) = prompt_text(&entry["message"]["content"]) else {
+fn read_user(entry: &TranscriptLine, journal: &mut SessionJournal) {
+    let Some(text) = entry.message.content.as_ref().and_then(prompt_text) else {
         return;
     };
     stamp(entry, journal);
@@ -213,18 +224,15 @@ fn read_user(entry: &Value, journal: &mut SessionJournal) {
     }
 }
 
-fn read_assistant(entry: &Value, journal: &mut SessionJournal) {
-    let Some(blocks) = entry["message"]["content"].as_array() else {
+fn read_assistant(entry: &TranscriptLine, journal: &mut SessionJournal) {
+    let Some(TranscriptContent::Blocks(blocks)) = &entry.message.content else {
         return;
     };
     stamp(entry, journal);
-    for block in blocks {
-        match block[TYPE_FIELD].as_str() {
+    for block in readable(blocks) {
+        match block.kind.as_deref() {
             Some(TYPE_TEXT) => {
-                if let Some(text) = block[TYPE_TEXT]
-                    .as_str()
-                    .filter(|text| !text.trim().is_empty())
-                {
+                if let Some(text) = block.text.filter(|text| !text.trim().is_empty()) {
                     journal.last_reply = Some(ellipsize_trimmed(
                         text.trim(),
                         JOURNAL_REPLY_CHARS,
@@ -232,23 +240,25 @@ fn read_assistant(entry: &Value, journal: &mut SessionJournal) {
                     ));
                 }
             }
-            Some(TYPE_TOOL_USE) => read_tool(block, journal),
+            Some(TYPE_TOOL_USE) => read_tool(&block, journal),
             _ => {}
         }
     }
 }
 
-fn read_tool(block: &Value, journal: &mut SessionJournal) {
-    let name = block["name"].as_str().unwrap_or_default();
+fn read_tool(block: &TranscriptBlock, journal: &mut SessionJournal) {
+    let name = block.name.as_deref().unwrap_or_default();
     if EDIT_TOOLS.contains(&name) {
-        let file = block["input"]["file_path"]
-            .as_str()
-            .or_else(|| block["input"]["notebook_path"].as_str());
+        let file = block
+            .input
+            .file_path
+            .as_deref()
+            .or(block.input.notebook_path.as_deref());
         if let Some(file) = file {
             push_unique(&mut journal.files, file, JOURNAL_MAX_FILES);
         }
     } else if SHELL_TOOLS.contains(&name) {
-        if let Some(subject) = block["input"]["command"].as_str().and_then(commit_subject) {
+        if let Some(subject) = block.input.command.as_deref().and_then(commit_subject) {
             push_unique(&mut journal.commits, &subject, JOURNAL_MAX_COMMITS);
         }
     }

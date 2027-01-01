@@ -10,8 +10,6 @@ pub const STEP_CHECKS: &str = "checks";
 pub const STEP_MERGE: &str = "merge";
 /// Message of the reply sent when a flow route lookup finds no handler.
 pub const FLOW_ROUTE_MISSING: &str = "flow route is not served";
-/// Body key carrying a PR comment failure after an accepted rejection.
-pub const FIELD_COMMENT_ERROR: &str = "commentError";
 /// Refusal of a start that names no flow.
 pub const FLOW_NOT_NAMED: &str =
     "no flow named: set `flow` in the request (`aidp flow start <KEY> --flow <name>`)";

@@ -35,7 +35,7 @@ fn a_wrong_vault_path_records_nothing_and_a_later_real_vault_still_imports() {
     let database = database(&workspace);
     let missing = workspace.path().join("nowhere");
     let store = TicketStore::open_with(&missing, database.clone()).unwrap();
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
     for key in ["vault_root", "tickets_imported", "tickets_import_report"] {
         let found = database
             .read(|connection| Ok(meta_get(connection, key)?))

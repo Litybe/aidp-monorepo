@@ -12,7 +12,7 @@ use crate::ticket_cost::{
 };
 use crate::usage::{in_range, UsageReport};
 use aidp_tickets::models::enums::BudgetRoute;
-use aidp_tickets::store::TicketStore;
+use aidp_tickets::store::{or_warn, TicketStore};
 use aidp_tickets::ticket_route::{route_of_template, route_of_ticket};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -45,15 +45,16 @@ where
 /// run in the index, else `fallback` (its sessions' template).
 pub(crate) fn route_of_key_in(
     index: &RunCosts,
-    vault: &Path,
+    vault: Option<&Path>,
     key: &str,
     fallback: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    let from_note = (!vault.as_os_str().is_empty())
-        .then(|| TicketStore::open(vault).ok())
-        .flatten()
-        .and_then(|store| store.get(key).ok())
-        .and_then(|(ticket, _, _)| route_of_ticket(&ticket))
+    let from_note = vault
+        .and_then(|vault| TicketStore::open(vault).ok())
+        .and_then(|store| {
+            let (ticket, _, _) = store.get(key).ok()?;
+            route_of_ticket(&ticket, &store.config().github.label_prefix)
+        })
         .map(|route| route.as_str().to_string());
     from_note.or_else(|| index.route_of(key)).or_else(fallback)
 }
@@ -111,7 +112,7 @@ pub fn usage_report<R>(
     from: Option<&str>,
     to: Option<&str>,
     group_by: &str,
-    vault: &Path,
+    vault: Option<&Path>,
 ) -> UsageReport
 where
     R: IntoIterator + Copy,
@@ -142,14 +143,13 @@ where
 pub fn ticket_cost_report(
     key: &str,
     records: &[SessionRecord],
-    vault: &Path,
+    vault: Option<&Path>,
     rate_limit: Option<&RateLimitInfo>,
 ) -> Option<TicketCost> {
     let has_sessions = records.iter().any(|record| ticket_of(record) == Some(key));
-    let has_note = !vault.as_os_str().is_empty()
-        && TicketStore::open(vault)
-            .ok()
-            .is_some_and(|store| store.get(key).is_ok());
+    let has_note = vault
+        .and_then(|vault| TicketStore::open(vault).ok())
+        .is_some_and(|store| store.get(key).is_ok());
     if !has_sessions && !has_note {
         return None;
     }
@@ -157,7 +157,7 @@ pub fn ticket_cost_report(
     let stages = index.stage_rows(key);
     let route = route_of_key_in(&index, vault, key, || template_route_of(records, key));
     let mut report = ticket_cost(key, records, &stages, route, rate_limit);
-    if !vault.as_os_str().is_empty() {
+    if let Some(vault) = vault {
         let (budget, pixellab) = crate::ticket_ceiling::report(vault, key, records);
         report.budget = Some(budget);
         report.pixellab = Some(pixellab);
@@ -169,7 +169,7 @@ pub fn ticket_cost_report(
 /// sessions. `keys` limits the answer; a ticket no session and no note knows is left out.
 pub fn ticket_costs_report<I>(
     records: I,
-    vault: &Path,
+    vault: Option<&Path>,
     keys: Option<&[String]>,
 ) -> BTreeMap<String, TicketCostBrief>
 where
@@ -178,16 +178,13 @@ where
 {
     let wanted: Option<HashSet<&str>> = keys.map(|keys| keys.iter().map(String::as_str).collect());
     let mut costs = ticket_totals(records, wanted.as_ref());
-    let noted: Vec<String> = if vault.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        TicketStore::open(vault)
-            .map(|store| match keys {
-                Some(keys) => store.statuses_of(keys).into_keys().collect(),
-                None => store.all_keys(),
-            })
-            .unwrap_or_default()
-    };
+    let noted: Vec<String> = vault
+        .and_then(|vault| TicketStore::open(vault).ok())
+        .map(|store| match keys {
+            Some(keys) => or_warn(store.statuses_of(keys)).into_keys().collect(),
+            None => or_warn(store.all_keys()),
+        })
+        .unwrap_or_default();
     for key in noted {
         if wanted
             .as_ref()

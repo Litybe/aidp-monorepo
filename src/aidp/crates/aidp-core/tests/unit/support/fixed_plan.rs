@@ -18,7 +18,7 @@ impl FixedPlan {
         Task {
             id,
             title: TASK_TITLE.to_string(),
-            kind: kind.to_string(),
+            kind: kind.into(),
             prompt: TASK_PROMPT.to_string(),
             files: vec![file.to_string()],
             ..Task::default()

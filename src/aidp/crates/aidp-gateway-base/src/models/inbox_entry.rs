@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+use super::enums::{InboxAction, InboxKind};
+
 /// One actionable item of the inbox.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxEntry {
-    /// gate | pr.attention | failure | skippedAutomation | runningSession
-    pub kind: String,
-    /// reply | open | launch | dismiss
-    pub action: String,
+    pub kind: InboxKind,
+    pub action: InboxAction,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,

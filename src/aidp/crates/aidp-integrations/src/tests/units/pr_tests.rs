@@ -824,8 +824,8 @@ fn actionable_threads_distinguish_roots_replies_and_human_followups() {
 #[test]
 fn incomplete_thread_pages_never_report_clean() {
     let mut document = data(ACTIONABLE_THREADS);
-    document[wire::REPOSITORY][wire::PULL_REQUEST][wire::REVIEW_THREADS][wire::PAGE_INFO]
-        [wire::HAS_NEXT_PAGE] = Value::Bool(true);
+    document["repository"]["pullRequest"]["reviewThreads"]["pageInfo"]["hasNextPage"] =
+        Value::Bool(true);
     let status = status_with(&document, NO_RULES);
     assert_eq!(status.threads.actionable, None);
 }
@@ -834,10 +834,10 @@ fn incomplete_thread_pages_never_report_clean() {
 #[test]
 fn paginated_thread_connections_are_combined_before_counting() {
     let mut first = data(ACTIONABLE_THREADS);
-    first[wire::REPOSITORY][wire::PULL_REQUEST][wire::REVIEW_THREADS][wire::PAGE_INFO]
-        [wire::HAS_NEXT_PAGE] = Value::Bool(true);
+    first["repository"]["pullRequest"]["reviewThreads"]["pageInfo"]["hasNextPage"] =
+        Value::Bool(true);
     let last = data(ACTIONABLE_THREADS);
-    let pages = Value::Array(vec![json!({wire::DATA: first}), json!({wire::DATA: last})]);
+    let pages = Value::Array(vec![json!({"data": first}), json!({"data": last})]);
     let merged = merge_graphql_pages(pages).unwrap();
     let status = status_with(&merged, NO_RULES);
     assert_eq!(status.threads.unresolved, 14);
@@ -940,6 +940,7 @@ fn a_thread_whose_last_comment_has_no_author_stays_actionable() {
              "comments": {"totalCount": 2, "nodes": [{"id": "C9", "author": null}]}}
         ]}
     });
+    let pr = WirePullRequest::deserialize(&pr).unwrap();
     assert_eq!(
         actionable_threads(&pr, Some("me")),
         Some(vec!["T1:C9".to_string()])
@@ -973,4 +974,20 @@ fn every_check_status_spelling_reads_back() {
         let is_run = matches!(read, CheckStatus::Run(_));
         assert_eq!(is_run, run.contains(&spelling), "{spelling}");
     }
+}
+
+#[test]
+fn a_field_of_the_wrong_type_reads_as_absent_and_keeps_its_neighbours() {
+    let mut document = data(OPEN_PENDING);
+    let pr = &mut document["repository"]["pullRequest"];
+    pr["title"] = json!(7);
+    pr["isDraft"] = json!("yes");
+    pr["author"] = json!("dev");
+    pr["reviewThreads"] = json!({"nodes": [null, {"isResolved": 1}]});
+    let status = status_with(&document, NO_RULES);
+    assert_eq!(status.title, None);
+    assert!(!status.is_draft);
+    assert_eq!(status.author, None);
+    assert_eq!(status.threads.unresolved, 2);
+    assert!(status.url.is_some());
 }

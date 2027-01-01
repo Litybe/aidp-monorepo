@@ -42,6 +42,7 @@ use crate::models::constants::ticket_flow::FLOW_ROUTE_MISSING;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
 use crate::models::inbox_entry::InboxEntry;
+use crate::models::ticket_snapshot::TicketSnapshot;
 pub use crate::models::FlowEngineConfig;
 use crate::models::{
     ApiError, ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest,
@@ -304,20 +305,17 @@ impl FlowEngine {
             request
                 .policy
                 .as_ref()
-                .and_then(|policy| policy.mcp_servers.as_deref()),
+                .and_then(|policy| policy.limits.mcp_servers.as_deref()),
         )?;
         self.executor.ports.sessions.validate_mcp_reference(
             request
                 .policy
                 .as_ref()
-                .and_then(|policy| policy.mcp_config_id.as_deref()),
+                .and_then(|policy| policy.limits.mcp_config_id.as_deref()),
         )?;
-        let ticket_key = request
-            .ticket
-            .get(TICKET_KEY)
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("ticket.key is required"))?
-            .to_string();
+        let ticket_key = TicketSnapshot::of(&request.ticket)
+            .key
+            .ok_or_else(|| anyhow::anyhow!("ticket.key is required"))?;
         aidp_core::safe_name::check(TICKET_KEY, &ticket_key)?;
         let key = request.execution_key.clone().unwrap_or(ticket_key);
         aidp_core::safe_name::check(
@@ -735,16 +733,12 @@ impl FlowEngine {
                         InboxKind::Gate
                     } else {
                         InboxKind::Human
-                    }
-                    .as_str()
-                    .to_string(),
+                    },
                     action: if asking {
                         InboxAction::Reply
                     } else {
                         InboxAction::Decide
-                    }
-                    .as_str()
-                    .to_string(),
+                    },
                     title: item.prompt.clone().unwrap_or_else(|| item.step.clone()),
                     detail: Some(format!("{} / {}", entry.key, item.step)),
                     session_id: item.session_id.clone(),

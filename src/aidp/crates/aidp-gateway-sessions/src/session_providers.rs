@@ -1,6 +1,7 @@
 //! The provider and runtime-environment side of the session manager: registry, config reload, rate limits.
 
 use super::*;
+use aidp_agents::models::model_map::ModelMap;
 
 impl SessionManager {
     /// Gives child agents this instance's environment, overriding conflicting launch values.
@@ -57,7 +58,7 @@ impl SessionManager {
         }
         let root = Path::new(value);
         if !root.is_absolute() {
-            bail!(crate::models::constants::launch_policy::INVALID_SCOPED_VAULT);
+            bail!("instance AIDP_VAULT must be an absolute path or off");
         }
         Ok(aidp_core::vault::resolve(Some(root), root))
     }
@@ -145,6 +146,45 @@ impl SessionManager {
         lock(&self.providers).values().cloned().collect()
     }
 
+    /// The provider registered under `id`.
+    pub fn provider_by_id(&self, id: &str) -> Option<Arc<dyn AgentProvider>> {
+        lock(&self.providers).get(id).cloned()
+    }
+
+    /// The delegation options of the first provider that has some, else those of Hermes' own config.
+    pub fn model_map(&self) -> ModelMap {
+        self.providers()
+            .iter()
+            .find_map(|provider| provider.model_map())
+            .or_else(|| self.unconfigured_hermes().model_map())
+            .unwrap_or_default()
+    }
+
+    /// The sub-agent transcript at `requested`, from whichever provider owns it.
+    pub fn subagent_transcript(&self, requested: &str) -> Option<String> {
+        self.providers()
+            .iter()
+            .find_map(|provider| provider.subagent_transcript(requested))
+            .or_else(|| self.unconfigured_hermes().subagent_transcript(requested))
+    }
+
+    /// The sub-agents of a session that ran on `provider_id`, registered or recorded as `hermes`.
+    pub fn subagent_usages(
+        &self,
+        provider_id: &str,
+        parent_session_id: &str,
+    ) -> Vec<aidp_api_types::SubagentUsage> {
+        let hermes = aidp_agents::ProviderRunner::Hermes.as_str();
+        self.provider_by_id(provider_id)
+            .or_else(|| (provider_id == hermes).then(|| self.unconfigured_hermes()))
+            .map(|provider| provider.subagent_usages(parent_session_id))
+            .unwrap_or_default()
+    }
+
+    fn unconfigured_hermes(&self) -> Arc<dyn AgentProvider> {
+        crate::builtin_providers::unconfigured_hermes(self.runner.clone())
+    }
+
     /// Capabilities reported by `provider_id`, or `None` when unknown.
     pub fn provider_capabilities(
         &self,
@@ -184,10 +224,7 @@ impl SessionManager {
                 allowed_push_branch: Some(branch.to_string()),
                 ..AgentSpec::default()
             })
-            .map_err(|error| match error {
-                AgentError::Config(message) => message,
-                other => other.to_string(),
-            })
+            .map_err(|error| error.config_message().unwrap_or_else(|| error.to_string()))
     }
 
     /// The provider a launch that names none runs on.
@@ -240,11 +277,11 @@ impl SessionManager {
         if changed {
             self.bus.emit(
                 EVENT_RATE_LIMIT,
-                json!({
-                    "status": next.status,
-                    "fiveHour": next.five_hour.as_ref().map(|w| w.utilization),
-                    "sevenDay": next.seven_day.as_ref().map(|w| w.utilization),
-                    "isUsingOverage": next.is_using_overage,
+                json!(crate::models::rate_limit_event::RateLimitEvent {
+                    five_hour: next.five_hour.as_ref().map(|w| w.utilization),
+                    is_using_overage: next.is_using_overage,
+                    seven_day: next.seven_day.as_ref().map(|w| w.utilization),
+                    status: &next.status,
                 }),
             );
             crate::usage::append_rate_limit(&self.state_dir, &next);

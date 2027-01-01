@@ -4,6 +4,7 @@ use super::*;
 use crate::models::constants::routes::QUERY_PATH;
 use crate::models::worktree_key_request::WorktreeKeyRequest;
 use crate::models::worktree_remove_response::WorktreeRemoveResponse;
+use aidp_tickets::models::enums::TicketError;
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -101,7 +102,7 @@ pub(super) fn list_worktrees(
     projects: &[Project],
     store: &TicketStore,
     project_filter: Option<&str>,
-) -> Vec<WorktreeRow> {
+) -> Result<Vec<WorktreeRow>, TicketError> {
     let runner = aidp_core::host_runner::current();
     let runner = &*runner;
     let mut listed = Vec::new();
@@ -116,8 +117,8 @@ pub(super) fn list_worktrees(
         }
     }
     let held_keys: Vec<String> = listed.iter().map(|(_, key, _)| key.clone()).collect();
-    let statuses = store.statuses_of(&held_keys);
-    std::thread::scope(|scope| {
+    let statuses = store.statuses_of(&held_keys)?;
+    Ok(std::thread::scope(|scope| {
         let workers: Vec<_> = listed
             .into_iter()
             .map(|(project, key, entry)| {
@@ -141,13 +142,13 @@ pub(super) fn list_worktrees(
             .into_iter()
             .filter_map(|worker| worker.join().ok())
             .collect()
-    })
+    }))
 }
 
 /// `list_worktrees` answered from the stale-while-revalidate cache of the app.
 pub(super) fn cached_worktrees(app: &App, project_filter: Option<String>) -> anyhow::Result<Value> {
     let projects = app.projects.list();
-    let vault = app.vault_root.clone();
+    let vault = app.vault_root.clone().unwrap_or_default();
     let slot = project_filter.clone().unwrap_or_default();
     app.route_caches.worktrees.get(slot, move || {
         let store = TicketStore::open(&vault)?;
@@ -155,7 +156,7 @@ pub(super) fn cached_worktrees(app: &App, project_filter: Option<String>) -> any
             &projects,
             &store,
             project_filter.as_deref()
-        )))
+        )?))
     })
 }
 

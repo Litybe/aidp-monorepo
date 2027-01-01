@@ -56,3 +56,47 @@ fn dispatcher_state_without_budget_key_still_deserializes() {
     let state: DispatcherState = serde_json::from_value(legacy).unwrap();
     assert_eq!(state.budget, BudgetState::default());
 }
+
+#[test]
+fn a_verdict_keeps_its_wire_spelling_and_an_unknown_one_still_loads() {
+    for label in ["allow", "conservative", "wait", "paused", ""] {
+        let mut value = serde_json::to_value(BudgetState::default()).unwrap();
+        value["verdict"] = label.into();
+        let state: BudgetState = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(state).unwrap(), value);
+    }
+    let mut value = serde_json::to_value(BudgetState::default()).unwrap();
+    value["verdict"] = "later".into();
+    let state: BudgetState = serde_json::from_value(value).unwrap();
+    assert_eq!(state.verdict, None);
+}
+
+#[test]
+fn the_mode_and_wait_window_keep_their_wire_spellings_and_unknown_ones_still_load() {
+    for (label, mode, window) in [
+        ("waiting", Some(DispatcherMode::Waiting), Some("5h")),
+        ("paused", Some(DispatcherMode::Paused), Some("7d")),
+        ("", None, None),
+    ] {
+        let mut wire = serde_json::to_value(DispatcherState::default()).unwrap();
+        wire["mode"] = label.into();
+        wire["budget"]["waitWindow"] = window.into();
+        let state: DispatcherState = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(state.mode, mode);
+        assert_eq!(serde_json::to_value(&state).unwrap(), wire);
+    }
+    let mut wire = serde_json::to_value(DispatcherState::default()).unwrap();
+    wire["mode"] = "hibernating".into();
+    wire["budget"]["waitWindow"] = "30d".into();
+    let state: DispatcherState = serde_json::from_value(wire).unwrap();
+    assert_eq!(state.mode, None);
+    assert_eq!(state.budget.wait_window, None);
+}
+
+#[test]
+fn a_budget_without_a_wait_window_key_still_loads() {
+    let mut value = serde_json::to_value(BudgetState::default()).unwrap();
+    value.as_object_mut().unwrap().remove("waitWindow");
+    let state: BudgetState = serde_json::from_value(value).unwrap();
+    assert_eq!(state.wait_window, None);
+}

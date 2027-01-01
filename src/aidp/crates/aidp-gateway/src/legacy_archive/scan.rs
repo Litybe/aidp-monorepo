@@ -26,7 +26,6 @@ use std::path::{Path, PathBuf};
 
 const FLOW_EXISTS: &str = "SELECT COUNT(*) FROM flows WHERE key = ?1";
 const NOT_IN_DATABASE: &str = "not in the database";
-const NOT_A_FLOW_STATE: &str = "not a flow state: left in place as a document";
 
 enum FlowStateFile {
     Flow(String),
@@ -185,7 +184,7 @@ impl Scanner<'_> {
             self.plan.listed.push(LegacyArchiveIssue {
                 category: ArchiveCategory::Todo,
                 path: path.display().to_string(),
-                reason: UNREAD_FILE_REASON.to_string(),
+                reason: "not read by any importer (nothing of it is in the database); it is moved with its folder".to_string(),
             });
         }
         self.add(ArchiveCategory::Todo, self.vault_root, &todo);
@@ -267,7 +266,11 @@ impl Scanner<'_> {
         };
         match flow_state_key(state) {
             FlowStateFile::Document => {
-                self.keep(ArchiveCategory::Flows, state, NOT_A_FLOW_STATE);
+                self.keep(
+                    ArchiveCategory::Flows,
+                    state,
+                    "not a flow state: left in place as a document",
+                );
                 return;
             }
             FlowStateFile::Unreadable => {

@@ -46,7 +46,11 @@ impl TicketBudgetCheck {
 impl TicketCeilings {
     /// Loads the ceilings of the vault's state database; a missing or invalid document means none raised.
     pub fn load(vault_root: &Path) -> TicketCeilings {
-        crate::state_access::load_document(vault_root, META_TICKET_CEILINGS).unwrap_or_default()
+        crate::store::or_warn(crate::state_access::load_document(
+            vault_root,
+            META_TICKET_CEILINGS,
+        ))
+        .unwrap_or_default()
     }
 
     /// Persists the ceilings to the vault's state database.

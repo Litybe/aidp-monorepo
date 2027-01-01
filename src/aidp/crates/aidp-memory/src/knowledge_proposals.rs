@@ -110,8 +110,11 @@ pub fn validate_proposal(proposal: &KnowledgeProposal) -> Result<()> {
 
 /// Parses a `knowledge-proposals.json`; one invalid proposal, an unknown field or more than five proposals refuse the whole file.
 pub fn parse_knowledge_proposals(bytes: &[u8]) -> Result<KnowledgeProposalFile> {
-    let file: KnowledgeProposalFile = serde_json::from_slice(bytes)
-        .map_err(|error| MemoryError::Invalid(format!("invalid knowledge proposals: {error}")))?;
+    let file: KnowledgeProposalFile =
+        serde_json::from_slice(bytes).map_err(|error| MemoryError::Malformed {
+            context: "invalid knowledge proposals".to_string(),
+            cause: Box::new(error),
+        })?;
     if file.proposals.len() > MAX_KNOWLEDGE_PROPOSALS {
         return Err(MemoryError::Invalid(format!(
             "{} proposals; at most {MAX_KNOWLEDGE_PROPOSALS} per file",

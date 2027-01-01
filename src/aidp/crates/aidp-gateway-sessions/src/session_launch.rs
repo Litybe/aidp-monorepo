@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::models::constants::http_api::PROJECT_NOT_FOUND;
-use crate::models::constants::session_elements::{IMAGES_ONLY_PROMPT, UPLOADED_FILES_HEADING};
+use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
 use crate::models::constants::session_project as project_const;
 use aidp_util::paths::{path_key, path_under};
 
@@ -22,9 +22,9 @@ impl SessionManager {
     ) -> anyhow::Result<Launch> {
         self.refuse_reserved_env(&req.env)?;
         AgentSpec {
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            mcp_servers: req.limits.mcp_servers.clone(),
+            denied_shell_commands: req.limits.denied_shell_commands.clone(),
+            denied_mcp_tools: req.limits.denied_mcp_tools.clone(),
             ..AgentSpec::default()
         }
         .validate_policy()?;
@@ -38,7 +38,7 @@ impl SessionManager {
         self.inherit_from_parent(&mut req)?;
         let mcp_configuration = self
             .mcp_configurations
-            .resolve(req.mcp_config_id.as_deref())?;
+            .resolve(req.limits.mcp_config_id.as_deref())?;
         let project = launch_project(&self.projects, &req)?;
         let (engine, images) = checked_launch(&req)?;
         let route_request = route_request(&req);
@@ -52,10 +52,10 @@ impl SessionManager {
         let screening_spec = AgentSpec {
             permission_mode,
             mcp_configuration: mcp_configuration.clone(),
-            strict_mcp_config: req.strict_mcp_config,
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            strict_mcp_config: req.limits.strict_mcp_config,
+            mcp_servers: req.limits.mcp_servers.clone(),
+            denied_shell_commands: req.limits.denied_shell_commands.clone(),
+            denied_mcp_tools: req.limits.denied_mcp_tools.clone(),
             max_budget_usd: req.max_budget_usd,
             allowed_tools: req.allowed_tools.clone(),
             autonomous: profile == SessionProfile::Autonomous,
@@ -136,10 +136,10 @@ impl SessionManager {
             allowed_tools: req.allowed_tools.clone(),
             additional_allowed_tools,
             add_dirs: req.add_dirs.clone(),
-            strict_mcp_config: req.strict_mcp_config,
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            strict_mcp_config: req.limits.strict_mcp_config,
+            mcp_servers: req.limits.mcp_servers.clone(),
+            denied_shell_commands: req.limits.denied_shell_commands.clone(),
+            denied_mcp_tools: req.limits.denied_mcp_tools.clone(),
             ask_questions,
             autonomous: profile == SessionProfile::Autonomous,
             allowed_push_branch,
@@ -173,7 +173,7 @@ impl SessionManager {
         self.mcp_hub.open(
             &id,
             req.resume_from.as_deref(),
-            &req.denied_mcp_tools,
+            &req.limits.denied_mcp_tools,
             &workflow_servers,
         )?;
         if crate::mcp_hub_launch::wanted(&req) {
@@ -208,7 +208,7 @@ impl SessionManager {
             }
         }
         let mut rec = SessionRecord {
-            mcp_config_id: req.mcp_config_id.clone(),
+            mcp_config_id: req.limits.mcp_config_id.clone(),
             id: id.clone(),
             provider: Some(provider.id().to_string()),
             provider_session_id: None,
@@ -406,8 +406,8 @@ impl SessionManager {
                     bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
                 }
                 req.provider = Some(parent_provider.to_string());
-                if req.mcp_config_id.is_none() {
-                    req.mcp_config_id = parent.mcp_config_id;
+                if req.limits.mcp_config_id.is_none() {
+                    req.limits.mcp_config_id = parent.mcp_config_id;
                 }
                 req.headless |= parent.headless;
             }
@@ -527,9 +527,11 @@ impl SessionManager {
         let live_sessions = lock(&self.live).len();
         let gateway = aidp_core::settings::current().gateway.clone();
         let lane_busy = crate::queue::admit_lane(
-            workspace_key,
-            read_only,
-            writer_group,
+            crate::models::lane_request::LaneRequest {
+                workspace_key,
+                read_only,
+                shared_writer_group: writer_group,
+            },
             &writer_keys,
             &read_only_keys,
             gateway.read_only_sessions(),
@@ -643,7 +645,7 @@ impl SessionManager {
             }
             return Ok(req);
         }
-        let mut lines = vec![UPLOADED_FILES_HEADING.to_string()];
+        let mut lines = vec!["Fichiers joints :".to_string()];
         for file in std::mem::take(&mut req.files) {
             let path = self.write_upload(id, &file.filename, &file.data_base64)?;
             lines.push(format!("- {}", path.display()));
@@ -742,7 +744,7 @@ impl SessionManager {
             if !provider_override.is_some_and(|id| BUILTIN_PROVIDERS.contains(&id)) {
                 return Err(AgentError::Config(format!(
                     "{}: {error}",
-                    crate::models::constants::launch_policy::PROVIDERS_REFUSED
+                    "config.json providers or routing cannot be read, so this launch is refused; fix the file or name a built-in provider"
                 ))
                 .into());
             }
@@ -759,12 +761,10 @@ impl SessionManager {
         let refuses = |id: &str| {
             let spec = screen?;
             let provider = lock(&self.providers).get(id).cloned()?;
-            provider.validate_spec(spec).err().map(|error| {
-                format!(
-                    "{}: {error}",
-                    crate::models::constants::launch_policy::ROUTING_REFUSED
-                )
-            })
+            provider
+                .validate_spec(spec)
+                .err()
+                .map(|error| format!("{}: {error}", "refuses this launch"))
         };
         let (resolved, decision) = resolve_screened(&request, route, &config, &signals, &refuses)?;
         let provider = lock(&self.providers)

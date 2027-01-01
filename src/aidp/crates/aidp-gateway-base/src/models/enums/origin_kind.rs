@@ -11,6 +11,9 @@ aidp_util::string_enum! {
         Review = "review",
         Run = "run",
         PrFix = "pr-fix",
+        Dispatcher = "dispatcher",
+        Preset = "preset",
+        StudioChat = "studio-chat",
     }
 }
 

@@ -8,9 +8,8 @@ use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR,
-    ENV_DISTILLING_VALUE, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START,
-    GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION, NO_PROVIDER,
-    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
+    ENV_DISTILLING_VALUE, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
+    NO_PROVIDER, TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -94,9 +93,9 @@ fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static 
     let manager = MemoryManager::new(&opened.store);
     let key = opened.project.key.as_str();
     let answer = match event {
-        MemoryHookEvent::SessionStart => (EVENT_SESSION_START, manager.session_digest(key)?),
+        MemoryHookEvent::SessionStart => (event.hook_name(), manager.session_digest(key)?),
         MemoryHookEvent::Prompt => (
-            EVENT_PROMPT_SUBMIT,
+            event.hook_name(),
             manager.prompt_recall(
                 key,
                 payload.prompt.as_deref().unwrap_or_default(),
@@ -138,7 +137,7 @@ fn subagent_knowledge(
         route,
         aidp_core::settings::current().memory.hook_max_chars(),
     )?;
-    Ok((!context.is_empty()).then_some((EVENT_SUBAGENT_START, context)))
+    Ok((!context.is_empty()).then_some((MemoryHookEvent::SubagentStart.hook_name(), context)))
 }
 
 fn record_session(

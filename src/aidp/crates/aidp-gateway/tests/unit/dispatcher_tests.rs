@@ -137,7 +137,7 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         Arc::new(aidp_testkit::FakeGit::new()),
     );
     let dispatcher = Dispatcher {
-        vault_root: PathBuf::new(),
+        vault_root: None,
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -259,7 +259,7 @@ fn inputs_file_is_ascii_escaped() {
 #[test]
 fn dispatcher_state_shape_is_stable() {
     let state = DispatcherState {
-        mode: "normal".to_string(),
+        mode: Some(DispatcherMode::Normal),
         paused: false,
         wait_until: None,
         last_tick_at: "2026-09-14T09:08:09Z".to_string(),
@@ -288,7 +288,7 @@ fn dispatcher_state_shape_is_stable() {
             }],
         },
         budget: BudgetState {
-            verdict: "allow".to_string(),
+            verdict: Some(aidp_tickets::models::enums::verdict_kind::VerdictKind::Allow),
             max_launches: 3,
             why: String::new(),
             utilization_5h: 0.42,
@@ -440,7 +440,7 @@ fn dispatcher_with_snapshot(
     );
 
     let d = Dispatcher {
-        vault_root: vault_root.to_path_buf(),
+        vault_root: Some(vault_root.to_path_buf()),
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -463,7 +463,7 @@ fn dispatcher_with_snapshot(
 
 /// The persisted dispatcher state of the vault at `vault_root`, `None` before the first write.
 fn persisted_dispatcher_state(vault_root: &Path) -> Option<Value> {
-    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE)
+    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE).unwrap()
 }
 
 #[test]
@@ -623,7 +623,7 @@ fn leaving_wait_emits_resumed_and_reopens_the_budget() {
     // recompute exactly as it would once a genuine `wait_until` passes.
     {
         let mut s = lock(&d.state);
-        s.mode = "waiting".to_string();
+        s.mode = Some(DispatcherMode::Waiting);
         s.wait_until = Some("2020-01-01T00:00:00.000Z".to_string());
     }
 
@@ -890,7 +890,7 @@ fn dispatcher_waiting_with_template(
     );
 
     let state = DispatcherState {
-        mode: "waiting".to_string(),
+        mode: Some(DispatcherMode::Waiting),
         wait_until: iso_of_millis(now_ms() + 5 * 60_000),
         slots: SlotsState {
             used: 0,
@@ -904,7 +904,7 @@ fn dispatcher_waiting_with_template(
     };
 
     let d = Dispatcher {
-        vault_root: vault_root.to_path_buf(),
+        vault_root: Some(vault_root.to_path_buf()),
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -977,14 +977,18 @@ fn it_forced_start_during_wait_launches_and_is_journalled_forced_over_budget() {
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
 
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-1", &project.name);
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "FORCE-1", &project.name);
     // A second, equally eligible candidate on its OWN project — proof
     // that the forced path never reaches `build_plan`/`plan::plan` at
     // all: it must not appear anywhere in the report, not even skipped.
     let _other_project_ws = TempWorkspace::new("dispatcher-force-other-project");
     let other_project_dir = _other_project_ws.path();
     let other_project = d.projects.add(&other_project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "OTHER-1", &other_project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "OTHER-1",
+        &other_project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-1");
 
@@ -1005,7 +1009,7 @@ fn it_forced_start_during_wait_launches_and_is_journalled_forced_over_budget() {
          never run for a forced-during-wait tick: {report}"
     );
 
-    let events = ledger::read(d.vault_root.as_path(), Some("FORCE-1"), 10);
+    let events = ledger::read(d.vault_root.as_deref().unwrap(), Some("FORCE-1"), 10);
     let queued_event = events
         .iter()
         .find(|e| e.to == Status::Queued)
@@ -1032,10 +1036,10 @@ fn it_try_forced_during_wait_is_inert_outside_waiting_mode() {
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("inert");
     {
         let mut s = lock(&d.state);
-        s.mode = "normal".to_string();
+        s.mode = Some(DispatcherMode::Normal);
         s.wait_until = None;
     }
-    let store = TicketStore::open(d.vault_root.as_path()).expect("open store");
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).expect("open store");
 
     assert!(
         d.try_forced_during_wait(&store, "manual-start", "WHATEVER")
@@ -1047,7 +1051,7 @@ fn it_try_forced_during_wait_is_inert_outside_waiting_mode() {
     // also fall through (`waiting_noop`'s own contract, shared here).
     {
         let mut s = lock(&d.state);
-        s.mode = "waiting".to_string();
+        s.mode = Some(DispatcherMode::Waiting);
         s.wait_until = Some("2020-01-01T00:00:00.000Z".to_string());
     }
     assert!(
@@ -1094,7 +1098,11 @@ fn it_forced_start_during_wait_still_skips_a_busy_project() {
         "the occupying session must actually start, not queue, for this test to mean anything"
     );
 
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-BUSY", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-BUSY",
+        &project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-BUSY");
 
@@ -1150,14 +1158,14 @@ fn it_queue_race_requeue_is_journaled_and_published_with_the_queue_move() {
             ..Default::default()
         })
         .expect("occupying start() must succeed");
-    write_force_test_ticket(d.vault_root.as_path(), "RACE-1", &project.name);
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "RACE-1", &project.name);
 
     let report = d.tick_local_forced("manual-start", "RACE-1");
 
     assert_eq!(report["skipped"][0]["reason"], "queue-race", "{report}");
-    let store = TicketStore::open(d.vault_root.as_path()).unwrap();
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
     assert_eq!(store.get("RACE-1").unwrap().0.status, Status::Todo);
-    let moves: Vec<_> = ledger::read(d.vault_root.as_path(), Some("RACE-1"), 10)
+    let moves: Vec<_> = ledger::read(d.vault_root.as_deref().unwrap(), Some("RACE-1"), 10)
         .into_iter()
         .map(|event| (event.from, event.to))
         .collect();
@@ -1183,7 +1191,11 @@ fn it_queue_race_requeue_is_journaled_and_published_with_the_queue_move() {
 fn it_unrouted_ticket_is_skipped_with_a_stable_reason_and_the_remedy_in_detail() {
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("unrouted");
 
-    write_force_test_ticket(d.vault_root.as_path(), "UNROUTED-1", "no-such-project");
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "UNROUTED-1",
+        "no-such-project",
+    );
 
     let report = d.tick_local_forced("manual-start", "UNROUTED-1");
 
@@ -1233,11 +1245,11 @@ fn dispatcher_paused_with_template(
     let (d, bus, vault_ws, state_ws, skill_ws) = dispatcher_waiting_with_template(tag);
     {
         let mut s = lock(&d.state);
-        s.mode = "normal".to_string();
+        s.mode = Some(DispatcherMode::Normal);
         s.wait_until = None;
     }
     aidp_tickets::testing::write_config(
-        d.vault_root.as_path(),
+        d.vault_root.as_deref().unwrap(),
         "dispatcher:\n  paused: true\n  slots: 5\n",
     );
     (d, bus, vault_ws, state_ws, skill_ws)
@@ -1252,7 +1264,11 @@ fn it_forced_start_during_pause_launches_and_is_journalled_forced_over_pause() {
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-launch");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-PAUSE-1", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-PAUSE-1",
+        &project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-PAUSE-1");
 
@@ -1268,7 +1284,7 @@ fn it_forced_start_during_pause_launches_and_is_journalled_forced_over_pause() {
          {report}"
     );
 
-    let events = ledger::read(d.vault_root.as_path(), Some("FORCE-PAUSE-1"), 10);
+    let events = ledger::read(d.vault_root.as_deref().unwrap(), Some("FORCE-PAUSE-1"), 10);
     let queued_event = events
         .iter()
         .find(|e| e.to == Status::Queued)
@@ -1295,12 +1311,19 @@ fn it_forced_start_during_pause_still_respects_the_slot_ceiling() {
     let _claude = stub_claude_bin();
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) =
         dispatcher_paused_with_template("pause-no-slot");
-    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n  slots: 0\n");
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_deref().unwrap(),
+        "dispatcher:\n  paused: true\n  slots: 0\n",
+    );
 
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-no-slot");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "FORCE-PAUSE-2", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-PAUSE-2",
+        &project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-PAUSE-2");
 
@@ -1332,7 +1355,7 @@ fn it_non_forced_start_during_pause_is_a_reportable_noop_not_launched() {
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-no-force");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "NOFORCE-1", &project.name);
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "NOFORCE-1", &project.name);
 
     let report = d.tick_local("manual-start");
 
@@ -1364,11 +1387,11 @@ fn dispatcher_normal_with_bad_permission_mode(
     let (d, bus, vault_ws, state_ws, skill_ws) = dispatcher_waiting_with_template(tag);
     {
         let mut s = lock(&d.state);
-        s.mode = "normal".to_string();
+        s.mode = Some(DispatcherMode::Normal);
         s.wait_until = None;
     }
     aidp_tickets::testing::write_config(
-        &d.vault_root,
+        d.vault_root.as_deref().unwrap(),
         "dispatcher:\n  permission_mode: not-a-real-mode\n  slots: 5\n",
     );
     (d, bus, vault_ws, state_ws, skill_ws)
@@ -1382,7 +1405,11 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
     let _project_ws = TempWorkspace::new("dispatcher-start-failed-project");
     let project_dir = _project_ws.path();
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_force_test_ticket(d.vault_root.as_path(), "START-FAIL-1", &project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "START-FAIL-1",
+        &project.name,
+    );
 
     let report = d.tick_local("test");
 
@@ -1403,7 +1430,7 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
     );
 
     // The persisted `.state/dispatcher.json` carries the same shape.
-    let persisted = persisted_dispatcher_state(d.vault_root.as_path()).unwrap();
+    let persisted = persisted_dispatcher_state(d.vault_root.as_deref().unwrap()).unwrap();
     let persisted_skipped = persisted["lastPlan"]["skipped"]
         .as_array()
         .expect("lastPlan.skipped must be an array");
@@ -1639,7 +1666,8 @@ mod run_correlation {
 }
 
 const LAUNCH_TEMPLATE: &str = "dev";
-const LAUNCH_TRACK: &str = "dev";
+const LAUNCH_TRACK: aidp_tickets::models::track::Track =
+    aidp_tickets::models::track::Track::Standard;
 const LAUNCH_SERVICE: &str = "svc";
 const LAUNCH_KEY: &str = "LOC-7";
 const LAUNCH_PROJECT: &str = "project-1";
@@ -1654,7 +1682,7 @@ fn sample_launch() -> plan::Launch {
         key: LAUNCH_KEY.to_string(),
         service: LAUNCH_SERVICE.to_string(),
         template: LAUNCH_TEMPLATE.to_string(),
-        track: LAUNCH_TRACK.to_string(),
+        track: LAUNCH_TRACK,
         demand: plan::Demand::Issue { number: 7 },
         manual: false,
         detail: None,
@@ -2231,7 +2259,10 @@ fn a_failure_is_judged_on_the_quota_of_the_provider_that_ran() {
 fn a_paused_dispatcher_announces_a_budget_wait_once() {
     let snap = rate_limit_snapshot("ok", 0.95, 5 * 3600);
     let (d, bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("waiting-paused", Some(snap));
-    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n");
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_deref().unwrap(),
+        "dispatcher:\n  paused: true\n",
+    );
 
     d.tick_local("first");
     d.tick_local("second");
@@ -2248,13 +2279,13 @@ fn a_paused_dispatcher_announces_a_budget_wait_once() {
 fn a_budget_wait_still_sweeps_the_orphaned_tickets() {
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("wait-sweep");
     write_test_ticket(
-        &d.vault_root,
+        d.vault_root.as_deref().unwrap(),
         "LOST-1",
         "nowhere",
         Status::InProgress,
         false,
     );
-    let store = TicketStore::open(&d.vault_root).unwrap();
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
     let (mut ticket, body, extra) = store.get("LOST-1").unwrap();
     ticket.autopilot.session_id = Some("gone".to_string());
     store.save(&mut ticket, &body, &extra).unwrap();
@@ -2269,13 +2300,16 @@ fn a_budget_wait_still_sweeps_the_orphaned_tickets() {
 fn a_forced_start_during_pause_does_not_count_a_bug_in_the_dev_slots() {
     let _env = vault_off();
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("pause-lanes");
-    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n  slots: 1\n");
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_deref().unwrap(),
+        "dispatcher:\n  paused: true\n  slots: 1\n",
+    );
     let bug_ws = TempWorkspace::new("dispatcher-force-project-pause-lanes-bug");
     let bug_project = d.projects.add(&bug_ws.path().to_string_lossy());
     let dev_ws = TempWorkspace::new("dispatcher-force-project-pause-lanes-dev");
     let dev_project = d.projects.add(&dev_ws.path().to_string_lossy());
-    write_force_test_ticket(&d.vault_root, "BUG-1", &bug_project.name);
-    let store = TicketStore::open(&d.vault_root).unwrap();
+    write_force_test_ticket(d.vault_root.as_deref().unwrap(), "BUG-1", &bug_project.name);
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
     let (mut bug, body, extra) = store.get("BUG-1").unwrap();
     bug.r#type = aidp_tickets::model::IssueType::Bug;
     bug.status = Status::InProgress;
@@ -2293,7 +2327,11 @@ fn a_forced_start_during_pause_does_not_count_a_bug_in_the_dev_slots() {
             ..StartRequest::default()
         })
         .expect("the bug session starts");
-    write_force_test_ticket(&d.vault_root, "FORCE-DEV", &dev_project.name);
+    write_force_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        "FORCE-DEV",
+        &dev_project.name,
+    );
 
     let report = d.tick_local_forced("manual-start", "FORCE-DEV");
 
@@ -2308,7 +2346,13 @@ fn vault_off() -> aidp_testkit::EnvGuard {
 /// A ticket in progress naming `named`, beside a live dispatcher session started for it.
 fn session_of_a_tracked_ticket(d: &Dispatcher, key: &str, project_dir: &Path) -> String {
     let project = d.projects.add(&project_dir.to_string_lossy());
-    write_test_ticket(&d.vault_root, key, &project.name, Status::InProgress, false);
+    write_test_ticket(
+        d.vault_root.as_deref().unwrap(),
+        key,
+        &project.name,
+        Status::InProgress,
+        false,
+    );
     d.sessions
         .start(StartRequest {
             project_id: project.id.clone(),
@@ -2332,7 +2376,7 @@ fn the_end_of_an_earlier_attempt_leaves_the_relaunched_ticket_alone() {
     d.first_tick.store(false, Ordering::SeqCst);
     let project_ws = TempWorkspace::new("dispatcher-stale-end-project");
     let session = session_of_a_tracked_ticket(&d, "STALE-1", project_ws.path());
-    let store = TicketStore::open(&d.vault_root).unwrap();
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
     let (mut ticket, body, extra) = store.get("STALE-1").unwrap();
     ticket.autopilot.session_id = Some("newer-attempt".to_string());
     store.save(&mut ticket, &body, &extra).unwrap();
@@ -2350,7 +2394,7 @@ fn a_gate_timeout_keeps_its_reason_when_the_cancelled_session_ends() {
     d.first_tick.store(false, Ordering::SeqCst);
     let project_ws = TempWorkspace::new("dispatcher-gate-late-project");
     let session = session_of_a_tracked_ticket(&d, "GATE-1", project_ws.path());
-    let store = TicketStore::open(&d.vault_root).unwrap();
+    let store = TicketStore::open(d.vault_root.as_deref().unwrap()).unwrap();
     let (mut ticket, body, extra) = store.get("GATE-1").unwrap();
     ticket.autopilot.session_id = Some(session.clone());
     ticket.autopilot.started_at = Some(Utc::now() - chrono::Duration::hours(1000));
@@ -2475,4 +2519,48 @@ fn reports_and_events_keep_their_wire_text() {
         .to_string(),
         r#"{"fiveHour":{"level":"ok","resetsAt":null,"utilization":0.5},"isUsingOverage":false,"observedAt":null,"sevenDay":null,"status":"allowed"}"#
     );
+}
+
+#[test]
+fn state_report_and_plan_preview_keep_their_wire_text() {
+    let state = report_value(DispatcherStateReport {
+        state: DispatcherState::default(),
+        config_error: None,
+    });
+    assert_eq!(
+        state,
+        serde_json::to_value(DispatcherState::default()).unwrap()
+    );
+    let broken = report_value(DispatcherStateReport {
+        state: DispatcherState::default(),
+        config_error: Some("bad yaml".to_string()),
+    });
+    assert_eq!(broken["configError"], json!("bad yaml"));
+    assert_eq!(broken["lastTickAt"], json!(""));
+
+    let plan = aidp_tickets::plan::DispatchPlan {
+        launches: Vec::new(),
+        skipped: Vec::new(),
+        slots_used: 1,
+        slots_max: 3,
+        test_slots_used: 0,
+        test_slots_max: 0,
+        bug_slots_used: 0,
+        bug_slots_max: 0,
+    };
+    let budget = BudgetState::default();
+    let running = report_value(PlanPreview {
+        plan: &plan,
+        mode: None,
+        budget: &budget,
+    });
+    assert!(running.get("mode").is_none());
+    assert_eq!(running["slotsMax"], json!(3));
+    assert_eq!(running["budget"], serde_json::to_value(&budget).unwrap());
+    let paused = report_value(PlanPreview {
+        plan: &plan,
+        mode: Some("paused"),
+        budget: &budget,
+    });
+    assert_eq!(paused["mode"], json!("paused"));
 }

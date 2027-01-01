@@ -1,6 +1,4 @@
-use crate::models::constants::pr_workspace_holder::{
-    HOLDER_RUN_INFIX, HOLDER_SESSION_INFIX, HOLDER_STAGE_PREFIX,
-};
+use crate::models::constants::pr_workspace_holder::HOLDER_STAGE_PREFIX;
 use serde::{Deserialize, Serialize};
 
 /// The stage or session currently holding a pull request branch.
@@ -20,10 +18,10 @@ impl PrWorkspaceHolder {
     pub fn describe(&self) -> String {
         let mut text = format!("{HOLDER_STAGE_PREFIX}{}", self.stage);
         if let Some(run_id) = &self.run_id {
-            text.push_str(&format!("{HOLDER_RUN_INFIX}{run_id}"));
+            text.push_str(&format!(" of run {run_id}"));
         }
         if let Some(session_id) = &self.session_id {
-            text.push_str(&format!("{HOLDER_SESSION_INFIX}{session_id}"));
+            text.push_str(&format!(" of session {session_id}"));
         }
         text
     }

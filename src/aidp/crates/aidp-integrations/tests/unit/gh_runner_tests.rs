@@ -11,6 +11,6 @@ fn the_injected_runner_follows_to_another_thread() {
             .join()
             .unwrap()
     });
-    assert_eq!(reply.as_deref(), Ok("reply"));
+    assert_eq!(reply.unwrap(), "reply");
     assert_eq!(gh.argvs().len(), 1);
 }

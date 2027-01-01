@@ -53,7 +53,7 @@ fn stage_rows_come_from_sql_and_the_runs_need_no_directory() {
     let vault = TempWorkspace::new("run-costs-stages");
     seed(vault.path(), "game", "20261109-000000-aaaa", "dev", None);
     seed(vault.path(), "game", "20261110-000000-bbbb", "dev", None);
-    let costs = RunCosts::open(vault.path());
+    let costs = RunCosts::open(Some(vault.path()));
     let rows = costs.stage_rows(KEY);
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[0].run_id, "20261110-000000-bbbb");
@@ -80,7 +80,7 @@ fn the_route_is_the_input_then_the_pipeline_and_the_newest_run_wins() {
         "art-produce",
         Some("art"),
     );
-    let costs = RunCosts::open(vault.path());
+    let costs = RunCosts::open(Some(vault.path()));
     assert_eq!(costs.route_of(KEY).as_deref(), Some("art"));
     assert_eq!(
         costs.route_of_run(KEY, "20261109-000000-aaaa").as_deref(),
@@ -91,7 +91,7 @@ fn the_route_is_the_input_then_the_pipeline_and_the_newest_run_wins() {
 
 #[test]
 fn an_empty_vault_path_reads_nothing() {
-    let costs = RunCosts::open(Path::new(""));
+    let costs = RunCosts::open(None);
     assert!(costs.stage_rows(KEY).is_empty());
     assert_eq!(costs.route_of(KEY), None);
     assert!(costs.latest_balance().is_none());

@@ -546,7 +546,10 @@ fn parse_refs(raw: &[String]) -> Result<Vec<MemoryRef>> {
 }
 
 fn invalid_note(error: serde_yaml::Error) -> MemoryError {
-    MemoryError::Invalid(format!("invalid note frontmatter: {error}"))
+    MemoryError::Malformed {
+        context: "invalid note frontmatter".to_string(),
+        cause: Box::new(error),
+    }
 }
 
 #[cfg(test)]

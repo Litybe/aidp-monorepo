@@ -8,7 +8,9 @@ use crate::models::constants::ticket_cost::{
 };
 use crate::models::enums::anomaly_status::AnomalyStatus;
 use crate::models::enums::cost_group::CostGroup;
+use crate::models::ticket_budget_block::TicketBudgetBlock;
 use crate::models::ticket_cost_brief::TicketCostBrief;
+use crate::models::ticket_pixellab_block::TicketPixellabBlock;
 pub use crate::models::TokenTotals;
 use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord};
 use crate::usage::{by_total, in_range, UsageBucket, UsageReport};
@@ -87,10 +89,10 @@ pub struct TicketCost {
     pub cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
-    pub budget: Option<serde_json::Value>,
+    pub budget: Option<TicketBudgetBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
-    pub pixellab: Option<serde_json::Value>,
+    pub pixellab: Option<TicketPixellabBlock>,
 }
 
 fn started_ms(record: &SessionRecord) -> Option<i64> {

@@ -1,9 +1,5 @@
 use super::*;
 use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
-use crate::models::constants::pr_fix_keys::{
-    KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_DIFF_HUNK, KEY_IS_RESOLVED, KEY_KIND, KEY_LINE,
-    KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
-};
 use crate::models::constants::pr_fix_limits::TAIL_LINE_SEPARATOR;
 use crate::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
 use crate::models::enums::{QueueReason, WorkspaceKind};
@@ -16,6 +12,7 @@ use aidp_core::clock::{Clock, FixedClock};
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::SpawnedChild;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
+use aidp_integrations::models::thread_comment::ThreadComment;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::process::Output;
@@ -76,7 +73,7 @@ const FIRST_TEXT: &str = "first";
 const LAST_TEXT: &str = "last";
 const IGNORED_TEXT: &str = "ignored";
 const HUNK_PATH: &str = "src/one.rs";
-const HUNK_LINE: u64 = 3;
+const HUNK_LINE: i64 = 3;
 const FIRST_AUTHOR: &str = "alice";
 const SECOND_AUTHOR: &str = "bob";
 
@@ -114,7 +111,7 @@ impl PrFixGithub for FakeGithub {
         Ok(self.pull.clone())
     }
 
-    fn threads(&self, _repo: &str, _number: u64) -> Result<Value, IntegrationError> {
+    fn threads(&self, _repo: &str, _number: u64) -> Result<ReviewThreads, IntegrationError> {
         let text = match self.script.reads.fetch_add(1, Ordering::SeqCst) {
             0 => THREADS_DOCUMENT,
             _ => self
@@ -733,9 +730,9 @@ fn pr_fix_never_removes_a_ticket_worktree() {
 #[test]
 fn pr_fix_transcript_tail_keeps_assistant_text_and_turn_results() {
     let events = vec![
-        json!({ (KEY_KIND): SessionEventKind::Text.as_str(), (KEY_TEXT): FIRST_TEXT }),
-        json!({ (KEY_KIND): IGNORED_KIND, (KEY_TEXT): IGNORED_TEXT }),
-        json!({ (KEY_KIND): SessionEventKind::TurnEnd.as_str(), (KEY_RESULT): LAST_TEXT }),
+        json!({ "kind": SessionEventKind::Text.as_str(), "text": FIRST_TEXT }),
+        json!({ "kind": IGNORED_KIND, "text": IGNORED_TEXT }),
+        json!({ "kind": SessionEventKind::TurnEnd.as_str(), "result": LAST_TEXT }),
     ];
     assert_eq!(
         transcript_tail(&events),
@@ -761,18 +758,25 @@ fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
 
 #[test]
 fn pr_fix_thread_input_reads_the_diff_hunk_of_the_first_comment() {
-    let document = json!({
-        (KEY_THREADS): [{
-            (KEY_THREAD_ID): HUNK_THREAD,
-            (KEY_IS_RESOLVED): false,
-            (KEY_PATH): HUNK_PATH,
-            (KEY_LINE): HUNK_LINE,
-            (KEY_COMMENTS): [
-                { (KEY_AUTHOR): FIRST_AUTHOR, (KEY_BODY): FIRST_TEXT, (KEY_DIFF_HUNK): HUNK },
-                { (KEY_AUTHOR): SECOND_AUTHOR, (KEY_BODY): LAST_TEXT, (KEY_DIFF_HUNK): IGNORED_TEXT }
-            ]
-        }]
-    });
+    let comment = |author: &str, body: &str, diff_hunk: &str| ThreadComment {
+        author: Some(author.to_string()),
+        body: Some(body.to_string()),
+        diff_hunk: Some(diff_hunk.to_string()),
+        ..Default::default()
+    };
+    let document = ReviewThreads {
+        threads: vec![ReviewThread {
+            thread_id: Some(HUNK_THREAD.to_string()),
+            path: Some(HUNK_PATH.to_string()),
+            line: Some(HUNK_LINE),
+            comments: vec![
+                comment(FIRST_AUTHOR, FIRST_TEXT, HUNK),
+                comment(SECOND_AUTHOR, LAST_TEXT, IGNORED_TEXT),
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
     let (open, dropped) = split_selection(&document, &[HUNK_THREAD.to_string()]);
     assert!(dropped.is_empty());
     assert_eq!(open[0].diff_hunk, HUNK);

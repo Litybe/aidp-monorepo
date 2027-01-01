@@ -4,6 +4,7 @@ pub use aidp_gateway_base::models::enums::*;
 
 pub mod anomaly_status;
 pub mod cost_group;
+pub mod diff_scope;
 pub mod routing_event;
 pub mod session_effect;
 pub mod session_event;

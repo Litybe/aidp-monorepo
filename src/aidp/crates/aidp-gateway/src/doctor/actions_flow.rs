@@ -106,8 +106,7 @@ pub(super) fn mark_step_passed(target: &ActionTarget<'_>) -> DoctorActionResult 
     let ticket = target.incident.candidate.ticket.as_str();
     let source = target.engine.executor().registry().pr_status_source();
     let has_pull_request = facts::pull_request(&state).is_some()
-        || facts::status_within(source, ticket, LIVE_STATUS_TIMEOUT)
-            .is_some_and(|status| status.get("number").is_some());
+        || facts::status_within(source, ticket, LIVE_STATUS_TIMEOUT).is_some();
     let recheck_clean =
         text_param(target, PARAM_RECHECK).is_some_and(|value| value == RECHECK_CLEAN);
     if let Err(reason) = preconditions::mark_passed(&state, &step, has_pull_request, recheck_clean)

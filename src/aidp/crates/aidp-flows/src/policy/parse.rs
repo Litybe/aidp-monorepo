@@ -372,8 +372,14 @@ fn ai_reviewer(map: &Mapping) -> Result<AiReviewer, PolicyError> {
 
 /// Parses the text of a policy file, or says why the file is refused.
 pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
-    let document: Value =
-        serde_yaml::from_str(text).map_err(|error| PolicyError::Yaml(error.to_string()))?;
+    let document: Value = serde_yaml::from_str(text).map_err(|error| {
+        let place = error.location();
+        PolicyError::Yaml {
+            message: error.to_string(),
+            line: place.as_ref().map(serde_yaml::Location::line),
+            column: place.as_ref().map(serde_yaml::Location::column),
+        }
+    })?;
     let map = mapping(&document, ROOT)?;
     check_keys(map, &TOP_LEVEL_KEYS, ROOT)?;
     if map.get(KEY_VERSION).and_then(Value::as_u64) != Some(POLICY_VERSION) {

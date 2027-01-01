@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard};
 use aidp_agents::ProvidersConfig;
 use serde_json::Value;
 
-use crate::models::constants::provider_settings::{BACKUP_SUFFIX, MESSAGE_NO_HOME};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure, SettingsFailure};
+use aidp_util::names::BACKUP_SUFFIX;
 
 const EMPTY_DOCUMENT: &str = "{}";
 #[cfg(unix)]
@@ -34,7 +34,12 @@ pub fn config_file() -> Option<PathBuf> {
 
 /// [`config_file`], or the failure of a write that has nowhere to go.
 pub fn require_config_file() -> Result<PathBuf, Failure> {
-    config_file().ok_or_else(|| Failure::Api(ApiStatus::Config, MESSAGE_NO_HOME.to_string()))
+    config_file().ok_or_else(|| {
+        Failure::Api(
+            ApiStatus::Config,
+            "no home directory to hold config.json".to_string(),
+        )
+    })
 }
 
 /// The text of `file`, `fallback` when it does not exist; `409` when it is not text.

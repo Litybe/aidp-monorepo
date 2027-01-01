@@ -183,7 +183,7 @@ fn resume_inherits_runtime_mcp_reference_and_refuses_it_after_runtime_restart() 
         )
         .unwrap();
     let mut request = start_request(&project.id);
-    request.mcp_config_id = Some(MCP_CONFIGURATION_ID.to_string());
+    request.limits.mcp_config_id = Some(MCP_CONFIGURATION_ID.to_string());
     let Launch::Started(parent) = manager.start(request).unwrap() else {
         panic!("session must start");
     };

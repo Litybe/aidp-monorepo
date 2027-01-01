@@ -13,7 +13,7 @@ pub(super) fn claimed_kinds(pipe: &Pipeline) -> Option<BTreeSet<String>> {
         if pt.kinds.is_empty() {
             return None;
         }
-        set.extend(pt.kinds.iter().cloned());
+        set.extend(pt.kinds.iter().map(ToString::to_string));
     }
     Some(set)
 }

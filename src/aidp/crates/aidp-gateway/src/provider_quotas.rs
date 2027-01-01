@@ -18,7 +18,6 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const STALE_LIMIT: Duration = Duration::from_secs(300);
 const BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
 const SUBSCRIPTION_STATUS: &str = "allowed";
-const ERROR_PANICKED: &str = "quota read panicked";
 const ERROR_STALE_QUOTA: &str = "quota refresh failed";
 
 fn cache() -> &'static SwrCache<String, Option<ProviderQuota>> {
@@ -94,7 +93,7 @@ fn collect_provider_quotas(
             .into_iter()
             .filter_map(|(id, handle)| match handle.join() {
                 Ok(quota) => quota,
-                Err(_) => Some(failed_quota(config, id, ERROR_PANICKED)),
+                Err(_) => Some(failed_quota(config, id, "quota read panicked")),
             })
             .collect()
     })

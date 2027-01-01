@@ -23,7 +23,6 @@ use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
 use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::flow_probes::OUTPUT_PASSED;
-use crate::models::constants::pr_status_keys::KEY_STATE;
 use crate::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
 use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::enums::agent_executor::AgentExecutor;
@@ -34,11 +33,12 @@ use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::ticket_status_event::TicketStatusEvent;
 use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
-use crate::models::{ActionJob, ExternalManualEntry, IndexEntry};
+use crate::models::{ActionJob, ExternalManualEntry, IndexEntry, StepLaunch};
 use crate::pr_workspace_holder;
 use crate::threads;
 use crate::time::now_iso_with;
 use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
+use aidp_agents::models::constants::launch_policy::DENY_ALL_TOOLS;
 use aidp_flows::machine::inbox_id;
 use aidp_flows::models::constants::resource;
 pub use aidp_flows::step_at_cursor;
@@ -48,6 +48,7 @@ use aidp_flows::{
     MANUAL_PREFIX,
 };
 use aidp_fsm::Machine;
+use aidp_integrations::pr::PrStatus;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
@@ -91,9 +92,6 @@ pub struct Executor {
     /// Runs being aborted: no pipeline starts for them while the abort waits for the key lock.
     aborting: Mutex<HashSet<String>>,
 }
-
-/// MCP server of the Unity editor, denied to the pipeline steps of worktree flows.
-const UNITY_MCP_ALL_TOOLS: &str = "*";
 
 /// True for the effects that need no later step: a journal line and a bus event.
 fn is_light(effect: &Effect) -> bool {
@@ -501,11 +499,13 @@ impl Executor {
             } => self.start_pipeline(
                 repo,
                 state,
-                &effect.id,
-                step,
-                template,
-                with,
-                effort.as_deref(),
+                StepLaunch {
+                    effect: &effect.id,
+                    step,
+                    template,
+                    with,
+                    effort: effort.as_deref(),
+                },
             )?,
             EffectKind::CancelSession { step } => self.cancel_session(repo, state, step)?,
             EffectKind::CreateInboxEntry {
@@ -753,17 +753,19 @@ impl Executor {
         guard.on_release(move || pr_workspace_holder::release(&vault, &repo, number, &holder))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_pipeline(
         self: &Arc<Self>,
         repo: &str,
         state: &FlowState,
-        effect: &str,
-        step: &str,
-        template: &str,
-        with: &BTreeMap<String, Value>,
-        effort: Option<&str>,
+        start: StepLaunch<'_>,
     ) -> anyhow::Result<()> {
+        let StepLaunch {
+            effect,
+            step,
+            template,
+            with,
+            effort,
+        } = start;
         let key = state.key.as_str();
         if lock(&self.aborting).contains(key) {
             return Ok(());
@@ -828,11 +830,7 @@ impl Executor {
             ticket_key: pipeline_inputs::ticket_key(state).to_string(),
             provider: None,
             permission_mode: None,
-            strict_mcp_config: None,
-            mcp_config_id: None,
-            mcp_servers: None,
-            denied_shell_commands: Vec::new(),
-            denied_mcp_tools: BTreeMap::new(),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits::default(),
             step: step.to_string(),
             template: template.to_string(),
             project,
@@ -859,11 +857,7 @@ impl Executor {
             launch.auto_approve_gates = Some(policy.auto_approve_gates);
             launch.provider = policy.provider;
             launch.permission_mode = policy.permission_mode;
-            launch.strict_mcp_config = policy.strict_mcp_config;
-            launch.mcp_config_id = policy.mcp_config_id;
-            launch.mcp_servers = policy.mcp_servers;
-            launch.denied_shell_commands = policy.denied_shell_commands;
-            launch.denied_mcp_tools = policy.denied_mcp_tools;
+            launch.limits = policy.limits;
             launch.headless = policy.headless;
             if policy.external_agents {
                 launch.agent_executor = AgentExecutor::External;
@@ -873,11 +867,12 @@ impl Executor {
             // The Unity MCP drives the one editor open on the test checkout: a worktree flow
             // (dev or bug lane) must not touch it.
             let tools = launch
+                .limits
                 .denied_mcp_tools
                 .entry(crate::models::constants::mcp_hub::UNITY_SERVER.to_string())
                 .or_default();
-            if !tools.iter().any(|tool| tool == UNITY_MCP_ALL_TOOLS) {
-                tools.push(UNITY_MCP_ALL_TOOLS.to_string());
+            if !tools.iter().any(|tool| tool == DENY_ALL_TOOLS) {
+                tools.push(DENY_ALL_TOOLS.to_string());
             }
         }
         match self.ports.sessions.start(&launch) {
@@ -1020,7 +1015,16 @@ impl Executor {
         let body = self.ticket_body(pipeline_inputs::ticket_key(state));
         let report = pipeline_inputs::report_path(state, with)
             .and_then(|path| std::fs::read_to_string(path).ok());
-        let inputs = pipeline_inputs::build(state, body.as_deref(), report.as_deref(), with);
+        let label_prefix = aidp_tickets::config::load(self.store.vault_root())
+            .github
+            .label_prefix;
+        let inputs = pipeline_inputs::build(
+            state,
+            body.as_deref(),
+            report.as_deref(),
+            with,
+            &label_prefix,
+        );
         let dir = self.store.inputs_dir(repo, &state.key);
         let launch_id = self.ports.ids.new_run_id(self.ports.clock.as_ref());
         let file = dir.join(format!(
@@ -1536,8 +1540,14 @@ impl Executor {
                 .is_retry(step_id)
                 .then_some(step.retry_effort.as_deref())
                 .flatten();
-            return self
-                .start_pipeline(repo, state, &effect, step_id, &template, &step.with, effort);
+            let start = StepLaunch {
+                effect: &effect,
+                step: step_id,
+                template: &template,
+                with: &step.with,
+                effort,
+            };
+            return self.start_pipeline(repo, state, start);
         };
         let event = match self.ports.sessions.state(session_id) {
             SessionState::Running => {
@@ -1548,7 +1558,7 @@ impl Executor {
                 outputs,
             } => Event::PipelineFinished {
                 effect_id: effect,
-                run_status: PipelineRunStatus::from(run_status),
+                run_status,
                 outputs,
                 at: self.now(),
             },
@@ -1721,7 +1731,7 @@ impl Executor {
                 SessionState::Ended {
                     run_status,
                     outputs,
-                } => (PipelineRunStatus::from(run_status), outputs),
+                } => (run_status, outputs),
                 SessionState::Gone => (PipelineRunStatus::Orphaned, BTreeMap::new()),
             };
             let outcome = self.deliver_locked(
@@ -1782,13 +1792,9 @@ fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
     Some(Value::Object(context))
 }
 
-/// Whether a pull request status document reports the `merged` state.
-pub(super) fn status_is_merged(status: &Value) -> bool {
-    status
-        .get(KEY_STATE)
-        .and_then(Value::as_str)
-        .and_then(PrState::from_wire)
-        == Some(PrState::Merged)
+/// Whether a pull request status reports the `merged` state.
+pub(super) fn status_is_merged(status: &PrStatus) -> bool {
+    status.state.ticket_state() == Some(PrState::Merged)
 }
 
 #[cfg(test)]

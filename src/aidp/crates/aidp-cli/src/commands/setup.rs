@@ -8,7 +8,6 @@ use aidp_core::user_settings;
 use std::path::{Path, PathBuf};
 
 const WINDOWS_COMMAND_KEY: &str = "_windows_command";
-const COMMAND_KEY: &str = "command";
 const HOOK_TYPE_KEY: &str = "type";
 const HOOK_TYPE_COMMAND: &str = "command";
 const COMMENT_KEY_PREFIX: char = '_';
@@ -148,7 +147,7 @@ fn resolve_platform_commands(value: &mut serde_json::Value) {
     walk_hook_objects(value, &mut |obj| {
         if let Some(win) = obj.get(WINDOWS_COMMAND_KEY).cloned() {
             if is_windows {
-                obj.insert(COMMAND_KEY.to_string(), win);
+                obj.insert("command".to_string(), win);
             }
             obj.remove(WINDOWS_COMMAND_KEY);
         }

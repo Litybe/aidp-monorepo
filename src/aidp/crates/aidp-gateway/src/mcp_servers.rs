@@ -13,6 +13,7 @@ use aidp_agents::models::constants::mcp::HEADERS_KEY;
 use aidp_agents::models::constants::mcp::SERVERS_KEY;
 use aidp_agents::models::constants::mcp::TYPE_KEY;
 use aidp_agents::models::constants::mcp::URL_KEY;
+use aidp_agents::models::constants::mcp::{HTTPS_SCHEME, HTTP_SCHEME};
 use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
 use aidp_util::sync::lock;
 use serde_json::{json, Map, Value};
@@ -314,7 +315,7 @@ pub fn sync_registry(
         .is_ok()
     });
     for server in refused {
-        tracing::warn!(server = %server.name, "{SERVER_LEFT_OUT}");
+        tracing::warn!(server = %server.name, "MCP server left out of the registry: invalid, or a variable it names is not set");
     }
     registry.upsert(
         format!("{REGISTRY_ID_PREFIX}{scope}"),

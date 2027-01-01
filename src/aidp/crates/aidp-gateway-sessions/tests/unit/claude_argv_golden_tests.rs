@@ -72,8 +72,11 @@ fn it_headless_stage_session_command_line_is_stable() {
         engine: Some(ENGINE_PROMPT.to_string()),
         prompt: Some("stage prompt".to_string()),
         permission_mode: Some(DEFAULT_MODE.to_string()),
-        strict_mcp_config: Some(true),
-        denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: Some(true),
+            denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
+            ..Default::default()
+        },
         add_dirs: vec![PathBuf::from(RUN_DIR), PathBuf::from(VAULT_DIR)],
         headless: true,
         ..base_request(project_id)
@@ -406,14 +409,17 @@ fn it_launch_matrix_command_lines_are_stable() {
         Box::new(|id| StartRequest {
             allowed_tools: vec!["Read".to_string(), "Bash(ls:*)".to_string()],
             add_dirs: vec![PathBuf::from("dir-a"), PathBuf::from("dir-b")],
-            denied_shell_commands: vec!["git push".to_string(), "rm".to_string()],
-            denied_mcp_tools: BTreeMap::from([
-                (
-                    "alpha".to_string(),
-                    vec!["one".to_string(), "two".to_string()],
-                ),
-                ("beta".to_string(), vec!["*".to_string()]),
-            ]),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                denied_shell_commands: vec!["git push".to_string(), "rm".to_string()],
+                denied_mcp_tools: BTreeMap::from([
+                    (
+                        "alpha".to_string(),
+                        vec!["one".to_string(), "two".to_string()],
+                    ),
+                    ("beta".to_string(), vec!["*".to_string()]),
+                ]),
+                ..Default::default()
+            },
             ..prompt_request(id)
         }),
     );
@@ -423,7 +429,10 @@ fn it_launch_matrix_command_lines_are_stable() {
             env: BTreeMap::from([(AUTONOMOUS_ENV.to_string(), "1".to_string())]),
             allowed_tools: vec!["Read".to_string()],
             add_dirs: vec![PathBuf::from("dir-a")],
-            denied_shell_commands: vec!["git push".to_string()],
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                denied_shell_commands: vec!["git push".to_string()],
+                ..Default::default()
+            },
             headless: true,
             ..prompt_request(id)
         }),
@@ -431,7 +440,10 @@ fn it_launch_matrix_command_lines_are_stable() {
     add(
         "strict_mcp",
         Box::new(|id| StartRequest {
-            strict_mcp_config: Some(true),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                strict_mcp_config: Some(true),
+                ..Default::default()
+            },
             ..prompt_request(id)
         }),
     );
@@ -449,7 +461,10 @@ fn it_launch_matrix_command_lines_are_stable() {
     cases.insert(
         "mcp_configuration".to_string(),
         record_with_mcp("claude_argv_matrix_mcp", |id| StartRequest {
-            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+                ..Default::default()
+            },
             ..prompt_request(id)
         }),
     );
@@ -493,7 +508,10 @@ fn it_launch_matrix_command_lines_are_stable() {
     cases.insert(
         "rag_project_with_user_mcp".to_string(),
         record_with_mcp("claude_argv_matrix_rag_mcp", |id| StartRequest {
-            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+                ..Default::default()
+            },
             rag_project: Some(RAG_PROJECT.to_string()),
             ..prompt_request(id)
         }),

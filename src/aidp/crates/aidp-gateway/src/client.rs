@@ -10,7 +10,7 @@ use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
 use crate::models::model_patch_body::ModelPatchBody;
 use crate::models::project_path_body::ProjectPathBody;
-use crate::models::{AdoptRequest, StartBody, StartOrigin, WorkspaceRequest};
+use crate::models::{AdoptRequest, Origin, StartBody, WorkspaceRequest};
 use crate::projects::Project;
 use crate::routes::{
     DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, FLOWS, MEMORY_MODEL, PROJECTS, TICKETS,
@@ -397,9 +397,9 @@ pub(crate) fn start_body(args: StartBodyArgs) -> Value {
         max_budget_usd: args.max_budget_usd,
         context_from: args.context_from,
         workspace: args.workspace,
-        origin: StartOrigin {
-            kind: OriginKind::Api.as_str().to_string(),
-            label: ORIGIN_LABEL_CLI.to_string(),
+        origin: Origin {
+            label: Some(ORIGIN_LABEL_CLI.to_string()),
+            ..Origin::new(OriginKind::Api.as_str())
         },
         auto_close: !args.keep_open,
     };

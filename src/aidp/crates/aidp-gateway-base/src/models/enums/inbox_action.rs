@@ -6,5 +6,7 @@ aidp_util::string_enum! {
         Open = "open",
         /// Answer the question of an agent session.
         Reply = "reply",
+        /// Acknowledge the entry without acting on it.
+        Dismiss = "dismiss",
     }
 }

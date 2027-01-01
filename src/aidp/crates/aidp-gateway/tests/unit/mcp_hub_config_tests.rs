@@ -1,4 +1,5 @@
 use super::*;
+use aidp_util::names::CONFIG_YAML_FILE;
 
 const HERMES_CONFIG: &str = "mcp_servers:\n  web:\n    url: https://example.test/mcp\n    headers:\n      Authorization: Bearer ${WEB_KEY}\n  off:\n    command: node\n    enabled: false\n  self:\n    command: aidp\n    args: [mcp, hub]\n  hub:\n    command: aidp\n    args: [mcp, hub]\n  broken:\n    command: ${NOPE}\n";
 const HERMES_ENV: &str = "WEB_KEY=\"k1\"\n";

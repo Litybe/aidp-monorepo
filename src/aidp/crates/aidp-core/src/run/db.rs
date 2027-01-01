@@ -10,6 +10,7 @@ use crate::models::constants::run_cold::{
     SELECT_RUN_DATA_NATIVE_COLD, UPSERT_RUN_COLD,
 };
 use crate::models::constants::run_sql::*;
+use crate::models::enums::run_mode::RunMode;
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use crate::models::run_split::RunSplit;
@@ -314,7 +315,7 @@ fn write_split(
             state.pipeline_id,
             state.repo,
             state.feature,
-            state.mode,
+            state.mode.as_ref().map(RunMode::as_str),
             route_input,
             path_text(&state.run_dir),
             path_text(&state.workspace_root),
@@ -827,19 +828,22 @@ pub fn load_from(database: &StateDb, run_id: &str) -> anyhow::Result<RunState> {
         })
 }
 
-/// The run directory recorded for `run_id`, else the legacy path under the workspace.
+/// The run directory recorded for `run_id`, else, when there is no such run, the legacy path
+/// under the workspace. A state that cannot be read is an error.
 pub fn run_dir_for_in(
     vault: Option<&crate::vault::Vault>,
     workspace_root: &Path,
     run_id: &str,
-) -> std::path::PathBuf {
-    load_in(vault, workspace_root, run_id)
-        .map(|state| state.run_dir)
-        .unwrap_or_else(|_| {
-            workspace_root
+) -> anyhow::Result<std::path::PathBuf> {
+    match load_in(vault, workspace_root, run_id) {
+        Ok(state) => Ok(state.run_dir),
+        Err(error) if matches!(error.downcast_ref(), Some(crate::Error::NotFound(_))) => {
+            Ok(workspace_root
                 .join(aidp_util::names::LEGACY_PIPELINES_DIR)
-                .join(run_id)
-        })
+                .join(run_id))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

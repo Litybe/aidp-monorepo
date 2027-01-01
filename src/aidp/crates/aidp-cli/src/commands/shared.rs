@@ -5,14 +5,16 @@ use aidp_agents::config::{
     CLAUDE_HOME_DIR as CLAUDE_DIR, CLAUDE_HOME_JSON as CLAUDE_JSON, CLAUDE_PROGRAM,
 };
 use aidp_agents::models::constants::mcp::{
-    ANTIGRAVITY_CONFIG_FILE, ARGS_KEY, COMMAND_KEY, ENV_KEY, HEADERS_KEY, SERVERS_KEY,
-    SERVER_URL_KEY, TYPE_KEY, URL_KEY,
+    ARGS_KEY, COMMAND_KEY, ENV_KEY, HEADERS_KEY, SERVERS_KEY, SERVER_URL_KEY, TYPE_KEY, URL_KEY,
 };
+use aidp_agents::ProviderRunner;
 use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::ExitStatus;
+use aidp_gateway::builtin_providers::layout_of;
+use aidp_gateway::models::constants::mcp_servers::TYPE_SSE;
 use aidp_util::fs::write_atomic;
-use aidp_util::names::{AGENTS_DIR, GEMINI_DIR, SKILLS_DIR};
+use aidp_util::names::{AGENTS_DIR, SKILLS_DIR};
 use aidp_util::paths::path_key;
 #[cfg(windows)]
 use aidp_util::paths::plain_path_str;
@@ -24,10 +26,8 @@ use std::path::{Path, PathBuf};
 /// How long one `claude mcp` call may run.
 const CLAUDE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 const MCP_FILE: &str = "mcp.json";
-const AGY_CONFIG_DIR: [&str; 2] = [GEMINI_DIR, "config"];
 const AGY_BACKUP_EXTENSION: &str = "json.bak";
 const SKIPPED_SKILL_ENTRIES: [&str; 2] = ["synced", ".trash"];
-const TYPE_SSE: &str = "sse";
 const STDIO_KEYS: [&str; 4] = [COMMAND_KEY, ARGS_KEY, ENV_KEY, "cwd"];
 const AGENTS_FILE: &str = "AGENTS.md";
 const CLAUDE_MD: &str = "CLAUDE.md";
@@ -101,7 +101,10 @@ fn plan_instructions(
         ));
     }
     let label = SharedTarget::Antigravity.label();
-    let dest = home.join(GEMINI_DIR).join(AGENTS_FILE);
+    let layout = layout_of(ProviderRunner::Antigravity);
+    let Some(dest) = layout.agents_file.map(|file| file.under(home)) else {
+        return Ok(None);
+    };
     let desired = format!("{GENERATED_HEADER}\n\n{source}");
     match read_text(&dest)? {
         Some(existing) if existing == desired => {
@@ -428,10 +431,10 @@ fn plan_antigravity(
     report: &mut SharedReport,
 ) -> anyhow::Result<()> {
     let label = SharedTarget::Antigravity.label();
-    let file = AGY_CONFIG_DIR
-        .iter()
-        .fold(home.to_path_buf(), |path, part| path.join(part))
-        .join(ANTIGRAVITY_CONFIG_FILE);
+    let layout = layout_of(ProviderRunner::Antigravity);
+    let Some(file) = layout.mcp_config.map(|file| file.under(home)) else {
+        return Ok(());
+    };
     let (translated, warnings) = translate_antigravity(servers);
     report.warnings.extend(warnings);
     let existing = read_text(&file)?;

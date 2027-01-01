@@ -50,7 +50,7 @@ fn run_plan(candidates: &[Ticket]) -> DispatchPlan {
     plan_with_blockers(
         candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &HashMap::new(),
@@ -71,7 +71,7 @@ fn open_blocker_skips_with_waiting_on_and_ticket_stays_todo() {
         result.skipped,
         vec![(
             BLOCKED_KEY.to_string(),
-            SkipReason::WaitingOn(vec![BLOCKER_KEY.to_string()])
+            PlanSkipReason::WaitingOn(vec![BLOCKER_KEY.to_string()])
         )]
     );
     assert_eq!(result.skipped[0].1.as_str(), "waiting-on:GH-1");
@@ -153,7 +153,7 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
     let result = plan_with_blockers(
         &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &HashMap::new(),
@@ -161,7 +161,7 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
     assert!(result.launches.is_empty());
     assert_eq!(
         result.skipped,
-        vec![(BLOCKED_KEY.to_string(), SkipReason::NoFlow)]
+        vec![(BLOCKED_KEY.to_string(), PlanSkipReason::NoFlow)]
     );
     assert_eq!(result.skipped[0].1.as_str(), SKIP_NO_FLOW);
 }
@@ -169,7 +169,7 @@ fn flow_mode_skips_a_ticket_naming_no_flow() {
 /// The waiting-on wire form joins the blocker keys with commas.
 #[test]
 fn waiting_on_wire_form_joins_keys_with_commas() {
-    let reason = SkipReason::WaitingOn(vec!["A".to_string(), "B".to_string()]);
+    let reason = PlanSkipReason::WaitingOn(vec!["A".to_string(), "B".to_string()]);
     assert_eq!(reason.as_str(), "waiting-on:A,B");
 }
 
@@ -200,7 +200,7 @@ fn run_local(blockers: &[&str], statuses: &[(&str, Status)]) -> DispatchPlan {
     plan_with_lanes(
         &[local_ticket(blockers)],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &HashMap::new(),
@@ -258,13 +258,13 @@ fn launches_of_one_pass_fill_the_worktree_cap() {
     let result = plan_with_worktrees(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog(),
         &cfg,
         &holders,
     );
     assert_eq!(result.launches.len(), 1);
-    let full = SkipReason::WorktreeCap(vec![
+    let full = PlanSkipReason::WorktreeCap(vec![
         "GH-8".to_string(),
         "GH-9".to_string(),
         result.launches[0].key.clone(),

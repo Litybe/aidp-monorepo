@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 
 use crate::automations::AutomationRun;
+use crate::models::enums::automation_run_status::AutomationRunStatus;
 use crate::models::enums::{InboxAction, InboxKind, SessionStatus};
 pub use crate::models::inbox_entry::InboxEntry;
 use crate::models::pr_attention_record::PrAttentionRecord;
@@ -43,8 +44,8 @@ fn attention_entries(attention: &[PrAttentionRecord]) -> Vec<InboxEntry> {
         .iter()
         .filter(|record| record.notified && !record.read)
         .map(|record| InboxEntry {
-            kind: InboxKind::Attention.as_str().to_string(),
-            action: InboxAction::Open.as_str().to_string(),
+            kind: InboxKind::Attention,
+            action: InboxAction::Open,
             title: format!("{}#{}", record.repo, record.number),
             detail: Some(record.signal.as_str().to_string()),
             session_id: None,
@@ -70,8 +71,8 @@ pub fn build_inbox(
     for s in sessions {
         if s.status == SessionStatus::WaitingUser && s.pending_question.is_some() {
             entries.push(InboxEntry {
-                kind: InboxKind::Gate.as_str().to_string(),
-                action: InboxAction::Reply.as_str().to_string(),
+                kind: InboxKind::Gate,
+                action: InboxAction::Reply,
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -100,8 +101,8 @@ pub fn build_inbox(
         };
         if in_window {
             entries.push(InboxEntry {
-                kind: "failure".to_string(),
-                action: InboxAction::Open.as_str().to_string(),
+                kind: InboxKind::Failure,
+                action: InboxAction::Open,
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),
@@ -130,7 +131,7 @@ pub fn build_inbox(
             Some(r) => *r,
             None => continue,
         };
-        if latest.status != "skipped" {
+        if latest.status != AutomationRunStatus::Skipped.as_str() {
             continue;
         }
         // Anchor is the automation's latest run's `started_at`, not `now`.
@@ -138,7 +139,7 @@ pub fn build_inbox(
         let skipped_in_window = group
             .iter()
             .filter(|r| {
-                r.status == "skipped"
+                r.status == AutomationRunStatus::Skipped.as_str()
                     && match &window_start {
                         Some(c) => r.started_at.as_str() >= c.as_str(),
                         None => true,
@@ -149,8 +150,8 @@ pub fn build_inbox(
             continue;
         }
         entries.push(InboxEntry {
-            kind: "skippedAutomation".to_string(),
-            action: "dismiss".to_string(),
+            kind: InboxKind::SkippedAutomation,
+            action: InboxAction::Dismiss,
             title: latest.automation_name.clone(),
             detail: latest.note.clone(),
             session_id: None,
@@ -167,8 +168,8 @@ pub fn build_inbox(
     for s in sessions {
         if s.status == SessionStatus::Running && s.pending_question.is_none() {
             entries.push(InboxEntry {
-                kind: "runningSession".to_string(),
-                action: InboxAction::Open.as_str().to_string(),
+                kind: InboxKind::RunningSession,
+                action: InboxAction::Open,
                 title: session_title(s),
                 detail: None,
                 session_id: Some(s.id.clone()),

@@ -2,15 +2,18 @@
 //! A failing `git` or `gh` yields `None` or empty, so the route answers outside a repository too.
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
+use crate::models::changes_response::ChangesResponse;
 use crate::models::constants::session_git_ops::{
     AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, HEAD_REF, LAST_RANGE, MERGE_BASE,
-    PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
+    PARENT_REF, REV_PARSE, VERIFY_FLAG,
 };
+use crate::models::enums::diff_scope::DiffScope;
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::git::{head_commit, parse_porcelain_z};
 use aidp_core::models::constants::git::{CAT_FILE, EXISTS_FLAG};
 use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_integrations::gh::is_no_pr_found;
+use aidp_integrations::models::pr_head::PrHead;
 use aidp_integrations::pr::PrState;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use aidp_util::paths::{same_path, to_forward_slashes};
@@ -307,11 +310,7 @@ pub fn merged_pr_oid(cwd: &Path, branch: &str) -> Option<String> {
         .get("state")
         .and_then(|state| PrState::deserialize(state).ok());
     (state == Some(PrState::Merged))
-        .then(|| {
-            view.get("headRefOid")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+        .then(|| PrHead::deserialize(&view).ok()?.head_ref_oid)
         .flatten()
 }
 
@@ -346,7 +345,7 @@ pub fn merged_prs(cwd: &Path) -> Vec<(String, String)> {
         .filter_map(|row| {
             Some((
                 row.get("headRefName")?.as_str()?.to_string(),
-                row.get("headRefOid")?.as_str()?.to_string(),
+                PrHead::deserialize(&row).ok()?.head_ref_oid?,
             ))
         })
         .collect()
@@ -364,7 +363,6 @@ pub fn merged_prs(cwd: &Path) -> Vec<(String, String)> {
 pub fn build_response(
     cwd: &Path,
     session_id: &str,
-    cwd_str: &str,
     start_sha: Option<&str>,
     want_pr: bool,
 ) -> Value {
@@ -378,32 +376,17 @@ pub fn build_response(
     let insertions: u32 = files.iter().filter_map(|f| f.insertions).sum();
     let deletions: u32 = files.iter().filter_map(|f| f.deletions).sum();
 
-    let mut obj = serde_json::Map::new();
-    obj.insert(
-        "sessionId".to_string(),
-        Value::String(session_id.to_string()),
-    );
-    obj.insert("cwd".to_string(), Value::String(cwd_str.to_string()));
-    if let Some(sha) = start_sha {
-        obj.insert("startSha".to_string(), Value::String(sha.to_string()));
-    }
-    if base_sha_missing {
-        obj.insert("baseShaMissing".to_string(), Value::Bool(true));
-    }
-    if let Some(branch) = current_branch(cwd) {
-        obj.insert("branch".to_string(), Value::String(branch));
-    }
-    obj.insert("files".to_string(), serde_json::to_value(files).unwrap());
-    obj.insert("insertions".to_string(), Value::from(insertions));
-    obj.insert("deletions".to_string(), Value::from(deletions));
-
-    if want_pr {
-        if let Some(pr_value) = pr(cwd) {
-            obj.insert("pr".to_string(), pr_value);
-        }
-    }
-
-    Value::Object(obj)
+    serde_json::json!(ChangesResponse {
+        base_sha_missing,
+        branch: current_branch(cwd),
+        cwd: cwd.display().to_string(),
+        deletions,
+        files,
+        insertions,
+        pr: want_pr.then(|| pr(cwd)).flatten(),
+        session_id,
+        start_sha,
+    })
 }
 
 /// Short SHA and subject of HEAD commit in `cwd`, if available.
@@ -555,12 +538,12 @@ fn merge_base_ref(cwd: &Path, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
-/// Structured diff for `scope`: `branch` (since the base branch), `last` (`HEAD~1..HEAD`), else uncommitted.
-pub fn build_scoped_diff(cwd: &Path, start_sha: Option<&str>, scope: &str) -> StructuredDiff {
+/// Structured diff of the session worktree for `scope`.
+pub fn build_scoped_diff(cwd: &Path, start_sha: Option<&str>, scope: DiffScope) -> StructuredDiff {
     let fallback = start_sha.unwrap_or(HEAD_REF);
     match scope {
-        SCOPE_BRANCH => build_diff_against(cwd, &merge_base_ref(cwd, fallback), status(cwd)),
-        SCOPE_LAST => {
+        DiffScope::Branch => build_diff_against(cwd, &merge_base_ref(cwd, fallback), status(cwd)),
+        DiffScope::Last => {
             let range = if run_git(cwd, &[REV_PARSE, VERIFY_FLAG, PARENT_REF]).is_some() {
                 LAST_RANGE
             } else {
@@ -568,7 +551,7 @@ pub fn build_scoped_diff(cwd: &Path, start_sha: Option<&str>, scope: &str) -> St
             };
             build_diff_against(cwd, range, Vec::new())
         }
-        _ => build_structured_diff(cwd, start_sha),
+        DiffScope::Uncommitted => build_structured_diff(cwd, start_sha),
     }
 }
 

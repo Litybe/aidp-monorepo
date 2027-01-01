@@ -1,3 +1,4 @@
+use aidp_agents::models::json_rpc_response::JsonRpcResponse;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -7,8 +8,8 @@ use crate::models::constants::hermes_acp::{
 };
 use crate::models::enums::AcpAgentRequest;
 use crate::models::{
-    AcpElicitationAnswer, AcpElicitationResult, AcpOutcome, AcpOutcomeResult, AcpResponse,
-    PendingClarify, PendingClarifyBatch, PendingPermission,
+    AcpElicitationAnswer, AcpElicitationResult, AcpOutcome, AcpOutcomeResult, PendingClarify,
+    PendingClarifyBatch, PendingPermission,
 };
 
 /// Turns the JSON-RPC frames of one `hermes acp` process into neutral agent events.
@@ -115,7 +116,7 @@ pub fn selected_reply(id: &Value, option_id: &str) -> serde_json::Result<Value> 
             option_id: Some(option_id.to_string()),
         },
     };
-    serde_json::to_value(AcpResponse::new(id.clone(), result))
+    serde_json::to_value(JsonRpcResponse::result(id.clone(), result))
 }
 
 /// The reply cancelling the viewer permission request `id`.
@@ -126,7 +127,7 @@ pub fn cancelled_reply(id: &Value) -> serde_json::Result<Value> {
             option_id: None,
         },
     };
-    serde_json::to_value(AcpResponse::new(id.clone(), result))
+    serde_json::to_value(JsonRpcResponse::result(id.clone(), result))
 }
 
 /// The reply to an elicitation `id`: `answer` accepted, or a cancel when there is none.
@@ -139,5 +140,5 @@ pub fn elicitation_reply(id: &Value, answer: Option<Value>) -> serde_json::Resul
         },
         content: answer.map(|answer| AcpElicitationAnswer { answer }),
     };
-    serde_json::to_value(AcpResponse::new(id.clone(), result))
+    serde_json::to_value(JsonRpcResponse::result(id.clone(), result))
 }

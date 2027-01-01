@@ -21,9 +21,11 @@ impl McpConfigurationRegistry {
                         || matches!(character, '-' | '_' | '.')),
             INVALID_ID
         );
-        configuration
-            .validate()
-            .map_err(|_| anyhow::anyhow!(INVALID_CONFIGURATION))?;
+        configuration.validate().map_err(|error| {
+            anyhow::anyhow!(error
+                .config_message()
+                .unwrap_or_else(|| INVALID_CONFIGURATION.to_string()))
+        })?;
         lock(&self.configurations).insert(configuration_id, Arc::new(configuration));
         Ok(())
     }

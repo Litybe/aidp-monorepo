@@ -4,9 +4,14 @@ use aidp_provider_stdio::models::constants::child_process;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use aidp_util::names::{GEMINI_DIR, SKILLS_DIR};
+
+use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
+use aidp_agents::models::enums::layout_base::LayoutBase;
+use aidp_agents::models::layout_path::LayoutPath;
 use aidp_agents::{
     AgentError, AgentHandle, AgentProvider, AgentSpec, ExternalSession, ExternalSessionSummary,
-    InteractiveRequest, ModelChoice,
+    InteractiveRequest, ModelChoice, ProviderLayout,
 };
 use aidp_provider_stdio::cli_provider::CliDescriptor;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
@@ -17,13 +22,31 @@ use crate::antigravity_program::antigravity_program;
 use crate::antigravity_turns::AntigravityDialect;
 use crate::models::antigravity_provider::AntigravityCli;
 use crate::models::constants::antigravity_launch::{
-    CONVERSATION_FLAG, DISPLAY_NAME, LAUNCH_POLICY, MODEL_FLAG, RESERVED_ENV_PREFIXES,
+    CONFIG_DIR, CONVERSATION_FLAG, DISPLAY_NAME, INSTRUCTIONS_FILE, LAUNCH_POLICY, MODEL_FLAG,
+    RESERVED_ENV_PREFIXES,
 };
 use crate::models::constants::antigravity_messages::{
     INVALID_SESSION_ID, LIST_MODELS_FAILED, UNENFORCED_LOG_MESSAGE,
 };
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
 pub use crate::models::AntigravityProvider;
+
+/// Where Antigravity keeps its files, all under `~/.gemini`.
+pub fn antigravity_layout() -> ProviderLayout {
+    let home = |parts| LayoutPath {
+        base: LayoutBase::Home,
+        parts,
+    };
+    ProviderLayout {
+        agents_file: Some(home(&[GEMINI_DIR, INSTRUCTIONS_FILE])),
+        mcp_config: Some(home(&[GEMINI_DIR, CONFIG_DIR, ANTIGRAVITY_CONFIG_FILE])),
+        skill_roots: vec![
+            home(&[GEMINI_DIR, CONFIG_DIR, SKILLS_DIR]),
+            home(&[GEMINI_DIR, SKILLS_DIR]),
+        ],
+        ..ProviderLayout::default()
+    }
+}
 
 impl CliDescriptor for AntigravityCli {
     const DISPLAY_NAME: &'static str = DISPLAY_NAME;
@@ -35,6 +58,10 @@ impl CliDescriptor for AntigravityCli {
     const INVALID_SESSION_ID: &'static str = INVALID_SESSION_ID;
     const UNENFORCED_LOG_MESSAGE: &'static str = UNENFORCED_LOG_MESSAGE;
     const LAUNCH_POLICY: LaunchPolicy = LAUNCH_POLICY;
+
+    fn layout() -> ProviderLayout {
+        antigravity_layout()
+    }
 
     fn resolve_program(program: &str, pinned: bool) -> Result<PathBuf, AgentError> {
         antigravity_program(program, pinned)

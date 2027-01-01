@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 aidp-util = { path = "../aidp-util" }
 aidp-agents = { path = "../aidp-agents" }
+aidp-api-types = { path = "../aidp-api-types" }
 aidp-core = { path = "../aidp-core" }
 aidp-provider-stdio = { path = "../aidp-provider-stdio" }
 chrono.workspace = true

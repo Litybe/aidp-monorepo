@@ -47,8 +47,10 @@ struct Proposal {
 
 /// Parses and validates one proposals document; nothing is created on error.
 fn parse(content: &str) -> Result<Vec<NewMemoryDraft>> {
-    let invalid =
-        |error: serde_json::Error| MemoryError::Invalid(format!("invalid proposals file: {error}"));
+    let invalid = |error: serde_json::Error| MemoryError::Malformed {
+        context: "invalid proposals file".to_string(),
+        cause: Box::new(error),
+    };
     let mut document: Value = serde_json::from_str(content).map_err(invalid)?;
     canonicalize_document(&mut document);
     let file: ProposalFile = serde_json::from_value(document).map_err(invalid)?;

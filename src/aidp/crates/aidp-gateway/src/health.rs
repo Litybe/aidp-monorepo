@@ -1,22 +1,29 @@
 //! Data source behind `GET /api/diagnostics`.
 //! Doctor is obtained by shelling out to the gateway's own binary, degrading gracefully.
 
+use crate::lenient_body::lenient_body;
 use crate::models::cleanup_report::CleanupReport;
-use crate::models::doctor_summary::{
-    DoctorSummary, CURRENT_EXE_UNAVAILABLE, DOCTOR_OUTPUT_UNPARSEABLE, DOCTOR_PROBE_PANICKED,
-    DOCTOR_SPAWN_FAILED,
-};
+use crate::models::doctor_probe_check::DoctorProbeCheck;
+use crate::models::doctor_probe_report::DoctorProbeReport;
+use crate::models::doctor_summary::DoctorSummary;
 use crate::models::enums::SessionStatus;
+use crate::models::health_report::HealthReport;
+use crate::models::hooks_status::HooksStatus;
 use crate::models::login_report::LoginReport;
+use crate::models::providers_config_status::ProvidersConfigStatus;
+use crate::models::session_counts::SessionCounts;
+use crate::models::state_dir_info::StateDirInfo;
 use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
-use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
+use aidp_agents::models::session_event_view::SessionEventView;
+use aidp_agents::PROVIDER_VERSION_ARG;
 use aidp_core::bounded_process::{finish_within, run_bounded};
 use aidp_core::process_runner::ProcessSpec;
 use aidp_util::sync::{lock, try_lock};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -28,15 +35,6 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a doctor or login probe result is reused before it is run again.
 const PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
-
-/// Key of the resident-loop snapshot in the `GET /api/diagnostics` body.
-const THREADS_KEY: &str = "threads";
-
-/// Key of the worktrees whose deletion keeps failing in the `GET /api/diagnostics` body.
-const WORKTREES_REMOVE_FAILED_KEY: &str = "worktreesRemoveFailed";
-
-/// Key of the `aidp` binary report in the `GET /api/diagnostics` body.
-const AIDP_BINARY_KEY: &str = "aidpBinary";
 
 /// Key carrying the failure reason in a degraded `aidpBinary` block.
 const AIDP_BINARY_ERROR_KEY: &str = "error";
@@ -50,14 +48,8 @@ const PROVIDER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Arguments of the doctor probe.
 const DOCTOR_ARGS: [&str; 3] = ["doctor", "--format", "json-compact"];
 
-/// Doctor envelope key holding the checks array.
-const CHECKS_KEY: &str = "checks";
-
-/// Doctor envelope key holding a boolean verdict.
-const OK_KEY: &str = "ok";
-
-/// Doctor check key holding the check name.
-const NAME_KEY: &str = "name";
+/// The doctor probe itself panicked while running on its own thread.
+const DOCTOR_PROBE_PANICKED: &str = "doctor probe panicked";
 
 /// Doctor check name reported when hooks are missing.
 const HOOKS_INSTALLED_CHECK: &str = "hooks_installed";
@@ -67,18 +59,6 @@ const DETAIL_CHARS: usize = 200;
 
 /// Subtype an authentication error result carries.
 const AUTH_ERROR_SUBTYPE: &str = "error_authentication";
-
-/// Session event key flagging an error.
-const EVENT_IS_ERROR_KEY: &str = "isError";
-
-/// Session event key naming its kind.
-const EVENT_KIND_KEY: &str = "kind";
-
-/// Session event key carrying its result text.
-const EVENT_RESULT_KEY: &str = "result";
-
-/// Session event key carrying its subtype.
-const EVENT_SUBTYPE_KEY: &str = "subtype";
 
 /// Claude login state reported to clients.
 #[derive(Clone, Copy)]
@@ -170,17 +150,11 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
     events
         .iter()
         .rev()
-        .find(|e| {
-            e.get(EVENT_KIND_KEY).and_then(Value::as_str)
-                == Some(SessionEventKind::TurnEnd.as_str())
-                && e.get(EVENT_IS_ERROR_KEY).and_then(Value::as_bool) == Some(true)
-        })
+        .map(SessionEventView)
+        .find(|e| e.kind() == Some(SessionEventKind::TurnEnd) && e.is_error())
         .and_then(|e| {
-            let result = e
-                .get(EVENT_RESULT_KEY)
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let subtype = e.get(EVENT_SUBTYPE_KEY).and_then(Value::as_str);
+            let result = e.result().unwrap_or("");
+            let subtype = e.subtype();
             if looks_like_auth_error(result, subtype) {
                 Some(aidp_util::text::ellipsize(
                     result.trim(),
@@ -496,31 +470,28 @@ fn doctor_command(
 /// failure or unparseable stdout is an error, the exit status is ignored.
 fn doctor_json() -> Value {
     let Some(exe) = std::env::current_exe().ok() else {
-        return DoctorSummary::unavailable(CURRENT_EXE_UNAVAILABLE).to_value();
+        return DoctorSummary::unavailable("current_exe unavailable").to_value();
     };
     doctor_json_for_command(doctor_command(&exe, &Default::default()))
 }
 
 fn doctor_json_for_command(cmd: Command) -> Value {
     let Some((_success, stdout, _stderr)) = run_bounded_with(cmd, PROBE_TIMEOUT) else {
-        return DoctorSummary::unavailable(DOCTOR_SPAWN_FAILED).to_value();
+        return DoctorSummary::unavailable("failed to spawn doctor").to_value();
     };
     let Ok(parsed) = serde_json::from_str::<Value>(stdout.trim()) else {
-        return DoctorSummary::unavailable(DOCTOR_OUTPUT_UNPARSEABLE).to_value();
+        return DoctorSummary::unavailable("unparseable doctor output").to_value();
     };
-    let checks = parsed
-        .get(CHECKS_KEY)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let report: DoctorProbeReport = lenient_body(&parsed);
+    let checks = report.checks;
     let failing: Vec<String> = checks
         .iter()
-        .filter(|c| c.get(OK_KEY).and_then(Value::as_bool) == Some(false))
-        .filter_map(|c| c.get(NAME_KEY).and_then(Value::as_str).map(str::to_string))
+        .map(lenient_body::<DoctorProbeCheck>)
+        .filter(|check| check.ok == Some(false))
+        .filter_map(|check| check.name)
         .collect();
-    let ok = parsed.get(OK_KEY).and_then(Value::as_bool).unwrap_or(false);
     DoctorSummary {
-        ok,
+        ok: report.ok,
         checks: checks.len(),
         failing,
         error: None,
@@ -571,20 +542,22 @@ fn login_report(login_probe: ProbeOutcome, sessions: &SessionManager) -> LoginRe
 /// Assemble the `GET /api/diagnostics` JSON body.
 pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: bool) -> Value {
     let (doctor, login_probe, aidp_binary) = runtime_health_inputs(sessions);
-    let doctor_ok = doctor.get(OK_KEY).and_then(Value::as_bool).unwrap_or(false);
-    let failing = doctor.get("failing").and_then(Value::as_array);
-    let hooks_installed = failing
-        .map(|f| !f.iter().any(|v| v.as_str() == Some(HOOKS_INSTALLED_CHECK)))
-        .unwrap_or(false);
+    let summary = DoctorSummary::deserialize(&doctor).ok();
+    let doctor_ok = summary.as_ref().is_some_and(|summary| summary.ok);
+    let hooks_installed = summary.as_ref().is_some_and(|summary| {
+        !summary
+            .failing
+            .iter()
+            .any(|name| name == HOOKS_INSTALLED_CHECK)
+    });
 
     let report = login_report(login_probe, sessions);
     let login_expired = report.state == LoginState::Expired.as_str();
-    let login = serde_json::to_value(report).unwrap_or_default();
 
     let provider_login = sessions
         .default_provider()
-        .map(|provider| json!({ provider.id(): login.clone() }))
-        .unwrap_or_else(|_| json!({}));
+        .map(|provider| BTreeMap::from([(provider.id().to_string(), &report)]))
+        .unwrap_or_default();
 
     let running = sessions.running_count();
     let orphaned = sessions
@@ -592,28 +565,29 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         .len();
 
     let providers_error = sessions.providers_error();
-    json!({
-        "ok": doctor_ok && hooks_installed && !login_expired && providers_error.is_none(),
-        "providersConfig": { "ok": providers_error.is_none(), "error": providers_error },
-        "doctor": doctor,
-        "hooks": {
-            "webhooksEnabled": hooks_enabled,
-            "hooksInstalled": hooks_installed,
+    let body = HealthReport {
+        ok: doctor_ok && hooks_installed && !login_expired && providers_error.is_none(),
+        providers_config: ProvidersConfigStatus {
+            ok: providers_error.is_none(),
+            error: providers_error,
         },
-        "claudeLogin": login,
-        "providerLogin": provider_login,
-        "stateDir": {
-            "path": state_dir.display().to_string(),
+        doctor,
+        hooks: HooksStatus {
+            webhooks_enabled: hooks_enabled,
+            hooks_installed,
         },
-        "sessions": {
-            "running": running,
-            "orphaned": orphaned,
+        claude_login: &report,
+        provider_login,
+        state_dir: StateDirInfo {
+            path: state_dir.display().to_string(),
         },
-        AIDP_BINARY_KEY: aidp_binary,
-        PROVIDERS_KEY: cached_providers_json(sessions),
-        WORKTREES_REMOVE_FAILED_KEY: worktree_remove_failures(),
-        THREADS_KEY: crate::threads::snapshot(),
-    })
+        sessions: SessionCounts { running, orphaned },
+        aidp_binary,
+        providers: cached_providers_json(sessions),
+        worktrees_remove_failed: worktree_remove_failures(),
+        threads: crate::threads::snapshot(),
+    };
+    serde_json::to_value(body).unwrap_or_default()
 }
 
 #[cfg(test)]

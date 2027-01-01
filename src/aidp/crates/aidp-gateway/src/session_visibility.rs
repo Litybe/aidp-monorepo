@@ -25,14 +25,14 @@ pub fn is_under_any(cwd: &str, roots: &[&Path]) -> bool {
 
 /// True for a session whose `cwd` lives in the vault or in `%APPDATA%` / `%LOCALAPPDATA%`.
 /// An empty `cwd` is kept.
-pub fn hidden_session_cwd(cwd: &str, vault: &Path) -> bool {
+pub fn hidden_session_cwd(cwd: &str, vault: Option<&Path>) -> bool {
     let app_dirs: Vec<PathBuf> = [APPDATA_ENV, LOCAL_APP_DATA_ENV]
         .iter()
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .collect();
     let mut roots: Vec<&Path> = app_dirs.iter().map(PathBuf::as_path).collect();
-    roots.push(vault);
+    roots.extend(vault);
     is_under_any(cwd, &roots)
 }
 

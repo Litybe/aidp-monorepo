@@ -62,8 +62,6 @@ pub const HARNESS_REPOS: [&str; 4] = [
     HARNESS_REPO_STUDIO,
     HARNESS_REPO_UNITY,
 ];
-/// Environment variable naming the local clone of the daemon repository.
-pub const ENV_SOURCE_ROOT: &str = "AIDP_SOURCE_ROOT";
 /// Name of the remote whose URL must name the repository of a clone.
 pub const CLONE_REMOTE: &str = aidp_core::models::constants::git::ORIGIN_REMOTE;
 /// Host of the remote URLs a clone may have.
@@ -76,8 +74,6 @@ pub const HARNESS_BRANCH_PREFIX: &str = "doctor/";
 pub const HARNESS_BASE: &str = "main";
 /// Remote the harness branch is fetched from and pushed to.
 pub const HARNESS_REMOTE: &str = aidp_core::models::constants::git::ORIGIN_REMOTE;
-/// Folder of the state dir holding the temporary worktrees of harness patches.
-pub const WORKTREES_DIR: &str = "worktrees";
 /// Author of the commit of a harness patch.
 pub const HARNESS_AUTHOR: [&str; 4] = [
     "-c",
@@ -99,8 +95,6 @@ pub const DOCTOR_LOOP: &str = "doctor";
 pub const INCIDENT_SEPARATOR: &str = "/";
 /// Prefix of the cause of an incident on a native run outside any flow.
 pub const RUN_CAUSE_PREFIX: &str = "run:";
-/// Suffix of the idempotency key of an incident's action; the attempt number follows.
-pub const ACTION_KEY_SUFFIX: &str = ":action";
 /// Parameter of `retry_step` naming the step.
 pub const PARAM_STEP: &str = "step";
 /// Parameter of `update_pr_branch` naming the PR number.
@@ -111,14 +105,6 @@ pub const PARAM_REPO: &str = "repo";
 pub const PARAM_RESOURCE: &str = "resource";
 /// Parameters that would turn a branch update into a rebase; refused.
 pub const REBASE_PARAMS: [&str; 2] = ["rebase", "force"];
-/// The `aidp` verb that labels a ticket.
-pub const AIDP_TICKET: &str = "ticket";
-/// The `aidp ticket` verb that changes the state label.
-pub const AIDP_LABEL: &str = "label";
-/// The `aidp ticket` verb that posts a comment.
-pub const AIDP_COMMENT: &str = "comment";
-/// Flag of `aidp ticket comment` naming the body file.
-pub const BODY_FILE_FLAG: &str = "--body-file";
 /// Label state that puts a ticket back into the test lane.
 pub const STATE_TO_TEST: &str =
     aidp_tickets::models::enums::state_label::StateLabel::ToTest.suffix();
@@ -194,16 +180,6 @@ pub const SAME_CAUSE_PERCENT: usize = 50;
 pub const UNKNOWN_FIELD: &str = "inconnu";
 /// Times the Unity compile gate wait and its heartbeat tolerance are multiplied by after `extend_unity_wait`.
 pub const UNITY_WAIT_MULTIPLIER: u32 = 3;
-/// Key of the editor object in the Unity status document.
-pub const UNITY_KEY_EDITOR: &str = "editor";
-/// Key of the running flag in the editor object.
-pub const UNITY_KEY_RUNNING: &str = "running";
-/// Key of the heartbeat in the editor object.
-pub const UNITY_KEY_HEARTBEAT: &str = "heartbeat";
-/// Key of the heartbeat time in the heartbeat object.
-pub const UNITY_KEY_HEARTBEAT_AT: &str = "at";
-/// Key of the silence limit the status gives, in seconds.
-pub const UNITY_KEY_STALE_AFTER: &str = "staleAfterSeconds";
 /// Fragments of a step id or action name that make a step a report or verdict step.
 pub const VERDICT_STEP_FRAGMENTS: [&str; 2] = ["report", "verdict"];
 /// Parameter of `mark_step_passed` telling the recheck of the evidence is clean.
@@ -212,10 +188,6 @@ pub const PARAM_RECHECK: &str = "recheck";
 pub const RECHECK_CLEAN: &str = "clean";
 /// Parameter of `retry_from_stage` naming the stage.
 pub const PARAM_STAGE: &str = "stage";
-/// Value of the live PR status `mergeable` field for a pull request that merges.
-pub const PR_MERGEABLE: &str = "mergeable";
-/// Key of the mergeable state in the live PR status.
-pub const PR_KEY_MERGEABLE: &str = "mergeable";
 /// Note a `nudge_budget` detail carries when it lifted the ceiling of the ticket.
 pub const BUDGET_RAISED_NOTE: &str = "ceiling raised";
 /// Extension of a Unity metadata file.
@@ -231,9 +203,6 @@ pub const MILLIS_PER_HOUR: i64 = aidp_util::time::MILLIS_PER_HOUR;
 pub const GIT_UNMERGED_BOTH_ADDED: &str = "AA";
 /// Prefix of a `git status --porcelain` line for any unmerged path.
 pub const GIT_UNMERGED_MARKERS: [&str; 7] = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"];
-/// Why a modal window cannot be closed: no channel reaches the editor's main thread.
-pub const NO_MODAL_CHANNEL: &str =
-    "no channel closes a Unity modal window: the playtest package cannot run while the editor's main thread is blocked";
 /// Commits `rebuild_branch` replays at most.
 pub const REBUILD_MAX_COMMITS: usize = 50;
 

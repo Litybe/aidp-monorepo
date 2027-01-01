@@ -70,10 +70,10 @@ fn offline(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
         "{NO_DAEMON}\nmodele: {}\nchemin: {}\ninstalle: {}\nchunks vectorises: {} / {}\nchunks d'un autre modele: {}\n",
         status.model,
         status.path.display(),
-        yes_no(status.present),
-        status.embedded_chunks,
-        status.total_chunks,
-        status.stale_chunks,
+        yes_no(status.installed),
+        status.chunks.embedded,
+        status.chunks.total,
+        status.chunks.stale,
     )))
 }
 

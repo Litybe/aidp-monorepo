@@ -53,7 +53,10 @@ fn allows_fallback_when_primary_is_saturated_and_secondary_has_room() {
     assert!(eval.providers[1].available);
 
     let state = to_budget_state(&eval, &cfg);
-    assert_eq!(state.verdict, "allow");
+    assert_eq!(
+        state.verdict,
+        Some(aidp_tickets::models::enums::verdict_kind::VerdictKind::Allow)
+    );
     assert_eq!(state.active_provider.as_deref(), Some("hermes-agy"));
     assert_eq!(state.fallback_from.as_deref(), Some("hermes-claude"));
     assert!(state.why.contains("hermes-agy"));

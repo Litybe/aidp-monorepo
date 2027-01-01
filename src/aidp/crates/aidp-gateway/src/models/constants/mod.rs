@@ -15,7 +15,6 @@ pub mod gateway_stop;
 pub mod legacy_archive;
 pub mod local_view;
 pub mod pr_detail_events;
-pub mod pr_fix_keys;
 pub mod pr_fix_limits;
 pub mod pr_fix_messages;
 pub mod pr_fix_permissions;

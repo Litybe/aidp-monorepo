@@ -4,29 +4,18 @@
 use super::glob::matches_pattern;
 use super::people::item_names;
 use crate::models::constants::policy::{
-    DIFF_VALUES, FACT_PR_APPROVED_BY, FACT_PR_AUTHORS, FACT_PR_BASE, FACT_PR_DIFF_LINES,
-    FACT_PR_FILES_ADDED, FACT_PR_FILES_CHANGED, FACT_PR_FILES_REMOVED, FACT_PR_OPENED_BY,
-    FACT_RULE_FILES_ADDED, FACT_RULE_FILES_CHANGED, FACT_RULE_FILES_REMOVED, KEYWORD_ALL,
-    KEYWORD_AND, KEYWORD_ANY, KEYWORD_FALSE, KEYWORD_OR, KEYWORD_TRUE, MAX_PARENTHESES_DEPTH,
-    VALUE_EMPTY,
+    DIFF_VALUES, KEYWORD_ALL, KEYWORD_AND, KEYWORD_ANY, KEYWORD_FALSE, KEYWORD_OR, KEYWORD_TRUE,
+    MAX_PARENTHESES_DEPTH, VALUE_EMPTY,
 };
-use crate::models::enums::{CompareOp, ConditionAnswer, PolicyCondition, PolicyError, Quantifier};
+use crate::models::enums::{
+    CompareOp, ConditionAnswer, Fact, ListFact, NumberFact, PolicyCondition, PolicyError,
+    Quantifier,
+};
 use crate::models::{AiReviewer, FileCounts, PolicyAccount, PullRequestFacts};
 use std::cmp::Ordering;
 
 const OPEN: &str = "(";
 const CLOSE: &str = ")";
-const NUMBER_FACTS: [&str; 7] = [
-    FACT_PR_FILES_CHANGED,
-    FACT_PR_FILES_ADDED,
-    FACT_PR_FILES_REMOVED,
-    FACT_PR_DIFF_LINES,
-    FACT_RULE_FILES_CHANGED,
-    FACT_RULE_FILES_ADDED,
-    FACT_RULE_FILES_REMOVED,
-];
-const LIST_FACTS: [&str; 2] = [FACT_PR_AUTHORS, FACT_PR_APPROVED_BY];
-
 fn failure(text: &str, message: impl Into<String>) -> PolicyError {
     PolicyError::Condition {
         text: text.to_string(),
@@ -174,7 +163,8 @@ impl Parser<'_> {
         if operator(&left).is_some() || [OPEN, CLOSE].contains(&left.as_str()) {
             return Err(failure(self.text, format!("`{left}` is not a name")));
         }
-        let is_list = LIST_FACTS.contains(&left.as_str());
+        let fact = Fact::from(left.clone());
+        let is_list = matches!(fact, Fact::List(_));
         let ordered = !matches!(op, CompareOp::Eq | CompareOp::Ne);
         if quantifier.is_some() && !is_list {
             return Err(failure(
@@ -188,14 +178,14 @@ impl Parser<'_> {
                 format!("write ANY or ALL before `{left}`"),
             ));
         }
-        if ordered && (is_list || left == FACT_PR_BASE || left == FACT_PR_OPENED_BY) {
+        if ordered && (is_list || matches!(fact, Fact::Base | Fact::OpenedBy)) {
             return Err(failure(
                 self.text,
                 format!("`{left}` only takes `=` and `!=`"),
             ));
         }
-        if NUMBER_FACTS.contains(&left.as_str())
-            && !NUMBER_FACTS.contains(&right.as_str())
+        if matches!(fact, Fact::Number(_))
+            && NumberFact::from_label(&right).is_none()
             && right.parse::<f64>().is_err()
         {
             return Err(failure(
@@ -205,7 +195,7 @@ impl Parser<'_> {
         }
         Ok(PolicyCondition::Compare {
             quantifier,
-            left,
+            left: fact,
             op,
             right,
         })
@@ -240,18 +230,17 @@ pub(crate) struct ConditionScope<'a> {
 }
 
 impl ConditionScope<'_> {
-    fn number(&self, name: &str) -> Option<f64> {
-        let value = match name {
-            FACT_PR_FILES_CHANGED => self.pull_request.changed,
-            FACT_PR_FILES_ADDED => self.pull_request.added,
-            FACT_PR_FILES_REMOVED => self.pull_request.removed,
-            FACT_PR_DIFF_LINES => self.facts.diff_lines,
-            FACT_RULE_FILES_CHANGED => self.rule.changed,
-            FACT_RULE_FILES_ADDED => self.rule.added,
-            FACT_RULE_FILES_REMOVED => self.rule.removed,
-            _ => return None,
+    fn number(&self, fact: NumberFact) -> f64 {
+        let value = match fact {
+            NumberFact::PrFilesChanged => self.pull_request.changed,
+            NumberFact::PrFilesAdded => self.pull_request.added,
+            NumberFact::PrFilesRemoved => self.pull_request.removed,
+            NumberFact::PrDiffLines => self.facts.diff_lines,
+            NumberFact::RuleFilesChanged => self.rule.changed,
+            NumberFact::RuleFilesAdded => self.rule.added,
+            NumberFact::RuleFilesRemoved => self.rule.removed,
         };
-        Some(value as f64)
+        value as f64
     }
 
     fn accounts(
@@ -297,32 +286,33 @@ impl ConditionScope<'_> {
     fn compare(
         &self,
         quantifier: Option<Quantifier>,
-        left: &str,
+        left: &Fact,
         op: CompareOp,
         right: &str,
     ) -> ConditionAnswer {
         let equality = |equal: bool| ConditionAnswer::from_bool(equal == (op == CompareOp::Eq));
-        if NUMBER_FACTS.contains(&left) {
-            let expected = self.number(right).or_else(|| right.parse::<f64>().ok());
-            let ordering = self
-                .number(left)
-                .zip(expected)
-                .and_then(|(value, wanted)| value.partial_cmp(&wanted));
-            return ConditionAnswer::from_bool(ordering.is_some_and(|found| op.holds(found)));
-        }
         match left {
-            FACT_PR_BASE => equality(matches_pattern(right, &self.facts.base)),
-            FACT_PR_OPENED_BY => equality(item_names(
+            Fact::Number(fact) => {
+                let expected = NumberFact::from_label(right)
+                    .map(|other| self.number(other))
+                    .or_else(|| right.parse::<f64>().ok());
+                let ordering = expected.and_then(|wanted| self.number(*fact).partial_cmp(&wanted));
+                ConditionAnswer::from_bool(ordering.is_some_and(|found| op.holds(found)))
+            }
+            Fact::Base => equality(matches_pattern(right, &self.facts.base)),
+            Fact::OpenedBy => equality(item_names(
                 right,
                 &self.facts.opened_by,
                 self.facts,
                 self.reviewer,
             )),
-            FACT_PR_AUTHORS => equality(self.accounts(quantifier, &self.facts.authors, right)),
-            FACT_PR_APPROVED_BY => {
+            Fact::List(ListFact::Authors) => {
+                equality(self.accounts(quantifier, &self.facts.authors, right))
+            }
+            Fact::List(ListFact::ApprovedBy) => {
                 equality(self.accounts(quantifier, &self.facts.approved_by, right))
             }
-            _ => self.classifier(left, op, right),
+            Fact::Classifier(name) => self.classifier(name, op, right),
         }
     }
 

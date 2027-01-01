@@ -1,7 +1,7 @@
 //! The routing side of the session manager: signals, decisions, cooldowns and the quota outcome of a session.
 
 use super::*;
-use crate::models::constants::bus_events::DISPATCHER_ORIGIN_KIND;
+use crate::models::enums::OriginKind;
 use crate::models::routing_status::RoutingStatus;
 use aidp_agents::routing::unavailable_reason;
 use aidp_agents::{ProviderSignals, RouteRequest, RoutingDecision};
@@ -277,7 +277,7 @@ impl SessionManager {
         let chain = crate::multi_budget::routing_chain(&config);
         let running_dispatcher = running_records
             .iter()
-            .filter(|rec| rec.origin.kind == DISPATCHER_ORIGIN_KIND)
+            .filter(|rec| rec.origin.is(OriginKind::Dispatcher))
             .count();
         let inputs: Vec<crate::models::provider_budget_input::ProviderBudgetInput> = chain
             .into_iter()
@@ -289,7 +289,7 @@ impl SessionManager {
                     Some(info) => running_records
                         .iter()
                         .filter(|rec| {
-                            rec.origin.kind == DISPATCHER_ORIGIN_KIND
+                            rec.origin.is(OriginKind::Dispatcher)
                                 && aidp_util::time::millis_of(&rec.started_at)
                                     .is_some_and(|at| at > info.observed_at)
                                 && if isolated {

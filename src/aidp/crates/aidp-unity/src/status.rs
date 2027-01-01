@@ -2,13 +2,16 @@
 
 use crate::bridge_file::read_json;
 use crate::models::constants::bridge::JSON_EXTENSION;
-use crate::models::constants::captures::{FIELD_ID, FIELD_PASSED};
 use crate::models::constants::ready::{COMPILE_RESULTS_DIR, HEARTBEAT_FILE};
 use crate::models::constants::status::*;
+use aidp_api_types::models::unity_editor::UnityEditor;
+use aidp_api_types::models::unity_lock::UnityLock;
+use aidp_api_types::models::unity_playtest::UnityPlaytest;
+use aidp_api_types::models::unity_status::UnityStatus;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_util::join_parts::join_parts;
 use aidp_util::paths::path_key;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -149,13 +152,15 @@ pub fn last_compile(project: &Path) -> Value {
 /// `{ id, passed, finishedAt }` of the latest playtest result (C2), `null` when there is none.
 /// `finishedAt` is the result's own field, else the time the file was written.
 pub fn last_playtest(project: &Path) -> Value {
-    let Some((value, modified)) = newest_json(&join_parts(project, &PLAYTEST_RESULTS)) else {
-        return Value::Null;
-    };
-    json!({
-        FIELD_ID: value.get(FIELD_ID).cloned().unwrap_or(Value::Null),
-        FIELD_PASSED: value.get(FIELD_PASSED).cloned().unwrap_or(Value::Null),
-        FIELD_FINISHED_AT: value
+    serde_json::to_value(latest_playtest(project)).unwrap_or_default()
+}
+
+pub(crate) fn latest_playtest(project: &Path) -> Option<UnityPlaytest> {
+    let (value, modified) = newest_json(&join_parts(project, &PLAYTEST_RESULTS))?;
+    Some(UnityPlaytest {
+        id: value.get("id").cloned().unwrap_or_default(),
+        passed: value.get("passed").cloned().unwrap_or_default(),
+        finished_at: value
             .get(FIELD_FINISHED_AT)
             .and_then(Value::as_str)
             .map_or_else(
@@ -181,22 +186,23 @@ pub fn status(
 ) -> Value {
     let editor = find_editor(processes, project_path);
     let project = Path::new(project_path);
-    json!({
-        "project": project_id,
-        "editor": {
-            "running": editor.is_some(),
-            "pid": editor.map(|process| process.pid),
-            "projectPath": project_path,
-            "heartbeat": last_heartbeat(project),
+    let body = UnityStatus {
+        project: project_id.to_string(),
+        editor: UnityEditor {
+            running: editor.is_some(),
+            pid: editor.map(|process| process.pid),
+            project_path: project_path.to_string(),
+            heartbeat: last_heartbeat(project),
         },
-        "lock": {
-            "held": holder.is_some(),
-            "holder": holder,
-            "waiting": waiting,
+        lock: UnityLock {
+            held: holder.is_some(),
+            holder: holder.and_then(|holder| serde_json::to_value(holder).ok()),
+            waiting: waiting.to_vec(),
         },
-        "lastCompile": last_compile(project),
-        "lastPlaytest": last_playtest(project),
-    })
+        last_compile: last_compile(project),
+        last_playtest: latest_playtest(project),
+    };
+    serde_json::to_value(body).unwrap_or_default()
 }
 
 #[cfg(test)]

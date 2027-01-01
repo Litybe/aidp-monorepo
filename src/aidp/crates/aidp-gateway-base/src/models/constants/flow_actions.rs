@@ -71,29 +71,15 @@ pub const FLAG_REPORT_CONFLICT: &str = "--report-conflict";
 /// `aidp gh pr-merge` merges although the checks fail or still run.
 pub const FLAG_IGNORE_CHECKS: &str = "--ignore-checks";
 pub const FLAG_BRANCH: &str = "--branch";
-pub const FLAG_WORKFLOW: &str = "--workflow";
-pub const FLAG_REPO: &str = "--repo";
-pub const FLAG_REF: &str = "--ref";
-pub const FLAG_INPUT: &str = "--input";
-pub const FLAG_ARTIFACT: &str = "--artifact";
 pub const FLAG_RUN_DIR: &str = "--run-dir";
-pub const FLAG_TIMEOUT_MINUTES: &str = "--timeout-minutes";
-/// `aidp gh pr-policy` flag carrying the answer of the review, read by `claude/code_review`.
-pub const FLAG_CODE_REVIEW: &str = "--code-review";
-/// `aidp gh pr-policy` flag naming the commit the review read.
-pub const FLAG_REVIEWED_SHA: &str = "--reviewed-sha";
 pub const CODE_REVIEW_PASS: &str = aidp_flows::models::constants::policy::CODE_REVIEW_PASS;
 pub const CODE_REVIEW_FAIL: &str = aidp_flows::models::constants::policy::CODE_REVIEW_FAIL;
 /// Verdicts of a review stage, as `steps.<review>.outputs.verdict` holds them.
 pub const REVIEW_VERDICT_DONE: &str = "done";
 pub const REVIEW_VERDICT_NEED_FIX: &str = "need-fix";
-/// `aidp flow unity-refresh` flag stretching the compile wait and the heartbeat tolerance.
-pub const FLAG_WAIT_MULTIPLIER: &str = "--wait-multiplier";
 pub const FLAG_DRAFT: &str = "--draft";
-pub const FLAG_COST_FOOTER: &str = "--cost-footer";
 pub const FLAG_REPORT_FILE: &str = "--report-file";
 pub const FLAG_SUMMARY_PREFIX: &str = "--summary=";
-pub const FLAG_ALLOW_EXTRA: &str = "--allow-extra";
 
 pub const PLACEHOLDER_KEY_ARG: &str = "{key}";
 pub const PLACEHOLDER_PR_ARG: &str = "{pr}";
@@ -137,8 +123,6 @@ pub const WITH_BODY_DIR: &str = "body_dir";
 pub const OUTPUT_SKIPPED: &str = "skipped";
 pub const OUTPUT_REASON: &str = "reason";
 pub const OUTPUT_WAITING_EXTERNAL: &str = "waiting_external";
-
-pub const LOCAL_KEY_SEPARATOR: &str = "-";
 
 /// Failure of a `gh.merge` step run with neither a human approval nor the approvals policy.
 pub const MERGE_NOT_APPROVED_MESSAGE: &str =

@@ -67,7 +67,7 @@ pub fn held_candidates(candidates: &[Ticket], inputs: &GateInputs<'_>) -> Vec<(S
         return Vec::new();
     }
     let balance = (reserve > 0.0)
-        .then(|| latest_balance(inputs.vault).and_then(|snapshot| snapshot.amount))
+        .then(|| latest_balance(Some(inputs.vault)).and_then(|snapshot| snapshot.amount))
         .flatten();
     let resets_at = inputs
         .snapshot
@@ -75,11 +75,12 @@ pub fn held_candidates(candidates: &[Ticket], inputs: &GateInputs<'_>) -> Vec<(S
         .map(|window| window.resets_at_s);
     let mut heavy_cache: HashMap<(String, Option<BudgetRoute>), bool> = HashMap::new();
     let mut held = Vec::new();
+    let label_prefix = aidp_tickets::config::load(inputs.vault).github.label_prefix;
     for ticket in candidates
         .iter()
         .filter(|ticket| ticket.autopilot.manual_priority != Some(true))
     {
-        let route = route_of_ticket(ticket);
+        let route = route_of_ticket(ticket, &label_prefix);
         if route == Some(BudgetRoute::Art) {
             if let Some(reason) = pixellab_hold(reserve, balance) {
                 held.push((ticket.key.clone(), reason));

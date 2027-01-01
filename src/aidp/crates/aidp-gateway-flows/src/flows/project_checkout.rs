@@ -11,8 +11,9 @@ use crate::models::constants::flow_actions::{
 };
 use crate::models::constants::project_checkout::{
     CHECKOUT_BLOCKED_DEFAULT, CHECKOUT_BLOCKED_PREFIX, CHECKOUT_UNEXPECTED, OUTPUT_BLOCKED,
-    OUTPUT_MESSAGE, PIPELINES_WITHOUT_CHECKOUT, PROJECT_UNKNOWN, STATE_UNREADABLE,
+    OUTPUT_MESSAGE, PIPELINES_WITHOUT_CHECKOUT, STATE_UNREADABLE,
 };
+use crate::models::enums::CheckoutState;
 use crate::models::ActionJob;
 use crate::prs::TICKET_BRANCH_PREFIXES;
 use crate::unity_lock::{self, Acquire};
@@ -123,10 +124,11 @@ fn parked_on_resource(state: &FlowState) -> bool {
         .and_then(|rid| state.steps.get(rid))
         .is_some_and(|step| {
             step.status == StepStatus::WaitingExternal
-                && [step.detail.as_deref(), step.reason.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|text| text.starts_with(resource::REASON_PREFIX))
+                && (step.waits_for_resource()
+                    || step
+                        .detail
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with(resource::REASON_PREFIX)))
         })
 }
 
@@ -231,7 +233,9 @@ impl Executor {
             return None;
         }
         let Some(resource_key) = self.project_resource(&state) else {
-            return Some(ActionOutcome::TechnicalError(PROJECT_UNKNOWN.to_string()));
+            return Some(ActionOutcome::TechnicalError(
+                "no project matches the ticket, the project checkout is not locked".to_string(),
+            ));
         };
         let (answer, change) = self
             .resources
@@ -285,7 +289,7 @@ impl Executor {
         if let Some(reason) = checkout_failure(&outcome) {
             return Some(ActionOutcome::BusinessError(reason));
         }
-        self.set_released(repo, &state.key, false);
+        self.set_released(repo, &state.key, CheckoutState::Held);
         None
     }
 
@@ -307,7 +311,7 @@ impl Executor {
         let outcome = self.run_registered(state, ACTION_GIT_CHECKOUT);
         let failure = checkout_failure(&outcome);
         if failure.is_none() && state.effects_applied.contains(RELEASED_MARKER) {
-            self.write_released(repo, &state.key, false);
+            self.write_released(repo, &state.key, CheckoutState::Held);
         }
         failure
     }
@@ -327,21 +331,20 @@ impl Executor {
 
     /// Sets or clears the marker that tells the checkout was given back.
     /// Under the key lock: a transition of the run saves its state from a copy loaded earlier.
-    pub(super) fn set_released(&self, repo: &str, key: &str, released: bool) {
+    pub(super) fn set_released(&self, repo: &str, key: &str, checkout: CheckoutState) {
         let guard = self.key_lock(key);
         let _held = lock(&guard);
-        self.write_released(repo, key, released);
+        self.write_released(repo, key, checkout);
     }
 
     /// [`Self::set_released`] for a caller that already holds the key lock.
-    fn write_released(&self, repo: &str, key: &str, released: bool) {
+    fn write_released(&self, repo: &str, key: &str, checkout: CheckoutState) {
         let Ok((_, mut state)) = self.load(key) else {
             return;
         };
-        let changed = if released {
-            state.effects_applied.insert(RELEASED_MARKER.to_string())
-        } else {
-            state.effects_applied.remove(RELEASED_MARKER)
+        let changed = match checkout {
+            CheckoutState::Released => state.effects_applied.insert(RELEASED_MARKER.to_string()),
+            CheckoutState::Held => state.effects_applied.remove(RELEASED_MARKER),
         };
         if changed {
             if let Err(error) = self.store.save_state(repo, &state, &self.now()) {
@@ -355,7 +358,7 @@ impl Executor {
     pub(super) fn project_job_done(self: &Arc<Self>, job: &ActionJob, outcome: &ActionOutcome) {
         let ok = matches!(outcome, ActionOutcome::Ok(_));
         if is_checkout_action(&job.name) && ok {
-            self.set_released(&job.repo, &job.key, false);
+            self.set_released(&job.repo, &job.key, CheckoutState::Held);
         }
         let ended = job.effect_id == END_RESTORE_EFFECT;
         if is_restore_action(&job.name) && ended && !ok {
@@ -373,7 +376,7 @@ impl Executor {
         }
         if is_restore_action(&job.name) && (ok || ended) {
             lock(&self.restore_failed).remove(&job.key);
-            self.set_released(&job.repo, &job.key, true);
+            self.set_released(&job.repo, &job.key, CheckoutState::Released);
             if let Ok((_, state)) = self.load(&job.key) {
                 self.sync_resources(&state);
             }

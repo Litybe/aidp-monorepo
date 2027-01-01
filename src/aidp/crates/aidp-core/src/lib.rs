@@ -102,6 +102,10 @@ pub fn gateway_state_dir() -> Option<std::path::PathBuf> {
 pub(crate) mod fake_ports;
 
 #[cfg(test)]
+#[path = "../tests/unit/support/captured_logs.rs"]
+pub(crate) mod captured_logs;
+
+#[cfg(test)]
 #[path = "../tests/unit/format_tests.rs"]
 mod format_tests;
 

@@ -1,4 +1,4 @@
-use super::mcp_message_error::McpMessageError;
+use aidp_agents::models::json_rpc_error::JsonRpcError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,5 +16,5 @@ pub struct McpMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<McpMessageError>,
+    pub error: Option<JsonRpcError>,
 }

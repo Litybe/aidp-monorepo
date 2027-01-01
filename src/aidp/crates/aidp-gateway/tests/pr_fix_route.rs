@@ -7,7 +7,6 @@ use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::lock::{LocalLock, WorkspaceGuard, WorkspaceLock};
 use aidp_gateway::models::constants::pr_fix::PR_FIX_EVENT;
 use aidp_gateway::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
-use aidp_gateway::models::constants::pr_fix_keys::{KEY_COMMENTS, KEY_THREADS, KEY_THREAD_ID};
 use aidp_gateway::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
 use aidp_gateway::models::enums::pr_fix_phase::PrFixPhase;
 use aidp_gateway::models::enums::pr_fix_reply_check::PrFixReplyCheck;
@@ -28,6 +27,8 @@ use aidp_gateway::projects::Project;
 use aidp_gateway::prs::PrRouteError;
 use aidp_gateway::sessions::StartRequest;
 use aidp_gateway::worktrees;
+use aidp_integrations::models::review_threads::ReviewThreads;
+use aidp_integrations::models::thread_comment::ThreadComment;
 use aidp_integrations::pr::PrState;
 use aidp_integrations::IntegrationError;
 use aidp_testkit::TempWorkspace;
@@ -80,13 +81,6 @@ const STATUS_CONFLICT: u16 = 409;
 const EVENT_LIMIT: usize = 100;
 const REPLY_BODY: &str = "done";
 
-/// A comment the viewer left on a thread.
-#[derive(serde::Serialize)]
-struct ViewerReply {
-    author: &'static str,
-    body: &'static str,
-}
-
 /// A scripted `gh`: serves one pull request and the thread document, records thread replies.
 struct FakeGh {
     pull: PrFixPull,
@@ -106,19 +100,20 @@ impl FakeGh {
     }
 
     /// The thread document where each replied thread gained a comment by the viewer.
-    fn document_with_replies(&self) -> Value {
-        let mut document: Value = serde_json::from_str(THREADS_DOCUMENT).unwrap();
+    fn document_with_replies(&self) -> ReviewThreads {
+        let mut document: ReviewThreads = serde_json::from_str(THREADS_DOCUMENT).unwrap();
         let replied = self.replied();
-        let threads = document[KEY_THREADS].as_array_mut().unwrap();
-        for thread in threads {
-            let id = thread[KEY_THREAD_ID].as_str().unwrap().to_string();
-            if replied.contains(&id) {
-                let reply = serde_json::to_value(ViewerReply {
-                    author: VIEWER,
-                    body: REPLY_BODY,
-                })
-                .unwrap();
-                thread[KEY_COMMENTS].as_array_mut().unwrap().push(reply);
+        for thread in &mut document.threads {
+            if thread
+                .thread_id
+                .as_ref()
+                .is_some_and(|id| replied.contains(id))
+            {
+                thread.comments.push(ThreadComment {
+                    author: Some(VIEWER.to_string()),
+                    body: Some(REPLY_BODY.to_string()),
+                    ..Default::default()
+                });
             }
         }
         document
@@ -132,7 +127,7 @@ impl PrFixGithub for GhPort {
         Ok(self.0.pull.clone())
     }
 
-    fn threads(&self, _repo: &str, _number: u64) -> Result<Value, IntegrationError> {
+    fn threads(&self, _repo: &str, _number: u64) -> Result<ReviewThreads, IntegrationError> {
         Ok(self.0.document_with_replies())
     }
 }

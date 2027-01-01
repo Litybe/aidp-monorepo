@@ -17,7 +17,7 @@ use crate::models::{
 use crate::ready::{heartbeat_is_fresh, read_heartbeat};
 use crate::refresh::{request_file, result_file};
 use aidp_core::models::constants::git::{
-    ADD, CHECKOUT, HEAD_REF, MESSAGE_FLAG, PATH_SEPARATOR_ARG,
+    ADD, CHECKOUT, HEAD_REF, MESSAGE_FLAG, ORIGIN_REMOTE, PATH_SEPARATOR_ARG,
 };
 use aidp_core::process_runner::ProcessRunner;
 use chrono::Utc;
@@ -84,11 +84,10 @@ fn commit_metas(
     metas: &[String],
 ) -> Result<(), UnityError> {
     git(runner, project, &with_paths(&[ADD], metas))?;
-    let mut commit = GIT_COMMIT_ONLY.to_vec();
-    commit.extend([MESSAGE_FLAG, META_COMMIT_MESSAGE]);
+    let commit = ["commit", "--only", MESSAGE_FLAG, META_COMMIT_MESSAGE];
     git(runner, project, &with_paths(&commit, metas))?;
     let refspec = format!("{PUSH_REFSPEC_PREFIX}{base}");
-    git(runner, project, &[GIT_PUSH[0], GIT_PUSH[1], &refspec])?;
+    git(runner, project, &["push", ORIGIN_REMOTE, &refspec])?;
     Ok(())
 }
 

@@ -21,6 +21,7 @@ use crate::models::constants::http_status::{
     STATUS_OK, STATUS_TOO_LARGE, STATUS_UNAUTHORIZED, STATUS_UNAVAILABLE, STATUS_UNSUPPORTED,
 };
 use crate::models::constants::routes::QUERY_REFRESH;
+use crate::models::constants::routes::QUERY_REPO;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
 use crate::models::enums::static_lookup::StaticLookup;
@@ -46,6 +47,7 @@ use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::QUERY_STATUS;
 use aidp_gateway_base::models::constants::http_api::SESSION_NOT_FOUND;
+use aidp_gateway_base::models::constants::static_ui::HEADER_VARY;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::{invalid_body, parse_body};
 use aidp_tickets::ledger::{self, Event};
@@ -54,11 +56,13 @@ use aidp_tickets::store::{ListFilter, TicketStore};
 use aidp_util::env::HOOK_TOKEN_ENV;
 use aidp_util::env::READ_ONLY_ENV;
 use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
+use aidp_util::env::{MAX_BODY_BYTES_ENV, MAX_INFLIGHT_REQUESTS_ENV};
 use aidp_util::http::APPLICATION_JSON;
 use aidp_util::http::AUTHORIZATION;
 use aidp_util::http::BEARER_PREFIX;
 use aidp_util::http::CONTENT_TYPE;
 use aidp_util::http::EVENT_STREAM;
+use aidp_util::paths::non_empty;
 use aidp_util::sync::lock;
 use aidp_util::url::decode_query;
 use anyhow::anyhow;
@@ -80,10 +84,7 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use tracing::{error, info, info_span, warn};
 
-const KEY_PROVIDER: &str = "provider";
 const WORKTREE_CAP_REASON: &str = "worktree_cap";
-const TICKET_NOT_FOUND_MESSAGE: &str = "no such ticket";
-const UNKNOWN_PROJECT_MESSAGE: &str = "no project registered for the ticket";
 const DEFAULT_BODY_CAPACITY: usize = 8192;
 const HEADER_CACHE_CONTROL: &str = "Cache-Control";
 const HEADER_CONTENT_SECURITY_POLICY: &str = "Content-Security-Policy";
@@ -93,10 +94,8 @@ const CACHE_PRIVATE_DAY: &str = "private, max-age=86400";
 const CSP_SANDBOX: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const NOSNIFF: &str = "nosniff";
 const HEADER_ORIGIN: &str = "Origin";
-const HEADER_VARY: &str = "Vary";
 const HEADER_HUB_SIGNATURE: &str = "X-Hub-Signature-256";
 const HEADER_GITHUB_EVENT: &str = "X-GitHub-Event";
-const QUERY_REPO: &str = "repo";
 const HEADER_ALLOW_ORIGIN: &str = "Access-Control-Allow-Origin";
 const HEADER_ALLOW_HEADERS: &str = "Access-Control-Allow-Headers";
 const HEADER_ALLOW_METHODS: &str = "Access-Control-Allow-Methods";
@@ -104,16 +103,12 @@ const HEADER_ALLOW_MAX_AGE: &str = "Access-Control-Max-Age";
 const CORS_MAX_AGE: &str = "86400";
 const CORS_ALLOWED_HEADERS: &str = "Content-Type, Authorization, X-Aidp-Token";
 const CACHE_NO_CACHE: &str = "no-cache";
-const INVALID_HEADER_MESSAGE: &str = "valid header";
 const SEGMENT_HOOKS: &str = "hooks";
 const SEGMENT_EVENTS: &str = "events";
-const ENV_MAX_BODY_BYTES: &str = "AIDP_MAX_BODY_BYTES";
 /// Minimum `AIDP_UI_TOKEN` length to listen off-loopback.
 const MIN_LAN_TOKEN_LEN: usize = 32;
 const QUERY_ES: &str = "es";
-use crate::models::constants::launch_defaults::{
-    PROVIDERS_CONFIG_INVALID, SEGMENT_LAUNCH_DEFAULTS,
-};
+use crate::models::constants::launch_defaults::SEGMENT_LAUNCH_DEFAULTS;
 use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, ORIGIN_EXTERNAL, QUERY_ORIGIN};
 use aidp_gateway_base::models::constants::http_api::QUERY_PROVIDER;
 const CACHE_INVALIDATOR_THREAD: &str = "cache-invalidator";
@@ -121,8 +116,6 @@ const MEMORY_EVENT_PREFIX: &str = "memory.";
 const HOME_NOT_FOUND: &str = "cannot locate the home directory";
 const ROUTE_NOT_FOUND: &str = "not found";
 const UNAUTHORIZED_MESSAGE: &str = "unauthorized";
-const FORBIDDEN_ORIGIN_MESSAGE: &str = "forbidden origin";
-const READ_ONLY_MESSAGE: &str = "read-only mode: set AIDP_READ_ONLY=0 to allow writes";
 const INVALID_JSON_MESSAGE: &str = "invalid JSON body";
 const FLOWS_UNAVAILABLE_MESSAGE: &str = "flows unavailable: no vault";
 
@@ -150,7 +143,8 @@ pub struct App {
     pub started_ms: i64,
     pub hook_token: String,
     pub state_dir: PathBuf,
-    pub vault_root: PathBuf,
+    /// `None` when no vault is configured.
+    pub vault_root: Option<PathBuf>,
     pub skill_root: Option<PathBuf>,
     pub ui_token: String,
     pub require_loopback_token: bool,
@@ -252,9 +246,6 @@ pub const TOO_MANY_REQUESTS_MESSAGE: &str = "too many requests in flight";
 
 /// Error message of the `503` answered when every stream slot is taken.
 pub const TOO_MANY_STREAMS_MESSAGE: &str = "too many open streams";
-
-/// Environment variable overriding [`MAX_INFLIGHT_REQUESTS`].
-const MAX_INFLIGHT_REQUESTS_ENV: &str = "AIDP_MAX_INFLIGHT_REQUESTS";
 
 /// Frames an SSE stream buffers before its forwarder waits; exceeds the
 /// connect frame plus the 100-event replay, so a replay never waits.
@@ -464,7 +455,7 @@ pub fn parse_max_body_bytes(raw: Option<&str>) -> usize {
 
 /// [`parse_max_body_bytes`] over the process environment, read in `serve_on()`.
 pub fn max_body_bytes_from_env() -> usize {
-    parse_max_body_bytes(std::env::var(ENV_MAX_BODY_BYTES).ok().as_deref())
+    parse_max_body_bytes(std::env::var(MAX_BODY_BYTES_ENV).ok().as_deref())
 }
 
 /// Configuration for starting an HTTP gateway daemon on a pre-bound listener.
@@ -611,8 +602,8 @@ fn ok() -> Reply {
 }
 
 /// Maps a PR route result onto its HTTP reply, keeping the machine-read `reason` of a 404.
-fn pr_reply(result: Result<Value, crate::prs::PrRouteError>) -> Reply {
-    match result {
+fn pr_reply<T: serde::Serialize>(result: Result<T, crate::prs::PrRouteError>) -> Reply {
+    match result.and_then(|value| Ok(serde_json::to_value(value)?)) {
         Ok(value) => Reply::Json(STATUS_OK, value),
         Err(error) => Reply::Json(error.status(), error.body()),
     }
@@ -640,7 +631,7 @@ fn pr_detail_call_in<T>(
     };
     let runner = aidp_core::host_runner::current();
     let runner = &*runner;
-    let bot_authors = aidp_integrations::squad::load_config().bot_authors;
+    let bot_authors = aidp_integrations::squad::load_config_or_warn().bot_authors;
     let ctx = PrDetailContext {
         cache: &app.pr_status,
         bus: &app.bus,
@@ -677,7 +668,7 @@ fn tag_provider<T: serde::Serialize>(listed: Vec<(String, T)>) -> Value {
             .into_iter()
             .map(|(provider, session)| {
                 let mut item = json!(session);
-                item[KEY_PROVIDER] = json!(provider);
+                item["provider"] = json!(provider);
                 item
             })
             .collect(),
@@ -784,11 +775,11 @@ fn serve_locked(
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
     let mut purge_database = None;
-    if !config.vault_root.as_os_str().is_empty() {
+    if let Some(vault) = non_empty(&config.vault_root) {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
-        aidp_state::bind_vault(&config.vault_root, database.clone());
-        aidp_tickets::config::apply_system_settings(&config.vault_root);
-        import_legacy_state(&database, &config.vault_root, &config.state_dir);
+        aidp_state::bind_vault(vault, database.clone());
+        aidp_tickets::config::apply_system_settings(vault);
+        import_legacy_state(&database, vault, &config.state_dir);
         purge_database = Some(database.clone());
         let backfill_database = database;
         std::thread::spawn(move || {
@@ -964,7 +955,7 @@ fn serve_locked(
         started_ms: now_ms(),
         hook_token: config.hook_token,
         state_dir: config.state_dir,
-        vault_root: config.vault_root,
+        vault_root: non_empty(&config.vault_root).map(Path::to_path_buf),
         skill_root: environment.skill_root,
         ui_token: config.ui_token,
         require_loopback_token,
@@ -1063,11 +1054,10 @@ fn runtime_environment(config: &HttpConfig, gateway_url: &str) -> BTreeMap<Strin
         (UI_TOKEN_ENV.to_string(), config.ui_token.clone()),
         (
             VAULT_ENV.to_string(),
-            if config.vault_root.as_os_str().is_empty() {
-                crate::models::constants::flow_execution::VAULT_DISABLED.to_string()
-            } else {
-                config.vault_root.to_string_lossy().to_string()
-            },
+            non_empty(&config.vault_root).map_or_else(
+                || crate::models::constants::flow_execution::VAULT_DISABLED.to_string(),
+                |vault| vault.to_string_lossy().to_string(),
+            ),
         ),
     ])
 }
@@ -1115,9 +1105,7 @@ fn start_flow_engine(
     crate::flows::recovery::Background,
 )> {
     use crate::flows::{executor::Ports, registry, FlowEngine, FlowEngineConfig};
-    if config.vault_root.as_os_str().is_empty() {
-        return None;
-    }
+    non_empty(&config.vault_root)?;
     let clock: Arc<dyn aidp_core::clock::Clock> = Arc::new(aidp_core::clock::SystemClock);
     let ports = Ports {
         sessions: Arc::new(
@@ -1230,7 +1218,7 @@ fn build_doctor(
         unity_modals: Arc::new(crate::doctor::ports::NoUnityModals),
         harness_repos: crate::doctor::harness_repos::resolver(
             settings,
-            std::env::var_os(crate::models::constants::doctor::ENV_SOURCE_ROOT).map(PathBuf::from),
+            std::env::var_os(aidp_util::env::ENV_SOURCE_ROOT).map(PathBuf::from),
             skill_root(),
         ),
         first_delay: FIRST_TICK_DELAY,
@@ -1303,7 +1291,7 @@ pub fn serve(
     if read_only {
         info!("AIDP_READ_ONLY — POST/PUT/PATCH/DELETE refused outside /api/hooks");
     }
-    if let Ok(raw) = std::env::var(ENV_MAX_BODY_BYTES) {
+    if let Ok(raw) = std::env::var(MAX_BODY_BYTES_ENV) {
         match parse_positive_byte_count(&raw) {
             Some(n) => info!(
                 "AIDP_MAX_BODY_BYTES={n} — request bodies above {n} bytes are refused with 413"
@@ -1455,7 +1443,7 @@ fn parse_allowed_origins(raw: &str) -> Vec<String> {
 }
 
 fn hdr(k: &str, v: &str) -> Header {
-    Header::from_bytes(k.as_bytes(), v.as_bytes()).expect(INVALID_HEADER_MESSAGE)
+    Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("valid header")
 }
 
 fn header_value(req: &Request, name: &str) -> String {
@@ -1744,7 +1732,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
     let reply = match decision {
         Gate::ForbiddenOrigin => {
             drain_body(&mut req);
-            err(STATUS_FORBIDDEN, FORBIDDEN_ORIGIN_MESSAGE)
+            err(STATUS_FORBIDDEN, "forbidden origin")
         }
         Gate::Unauthorized => {
             drain_body(&mut req);
@@ -1752,7 +1740,10 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
         }
         Gate::ReadOnly => {
             drain_body(&mut req);
-            err(STATUS_FORBIDDEN, READ_ONLY_MESSAGE)
+            err(
+                STATUS_FORBIDDEN,
+                "read-only mode: set AIDP_READ_ONLY=0 to allow writes",
+            )
         }
         Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
             drain_body(&mut req);
@@ -1772,7 +1763,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: CounterSlot) {
             } else {
                 err(
                     STATUS_FORBIDDEN,
-                    crate::models::constants::gateway_stop::NOT_LOOPBACK_MESSAGE,
+                    "shutdown is accepted from the loopback address only",
                 )
             }
         }
@@ -2096,20 +2087,14 @@ fn res_reply(r: anyhow::Result<()>) -> Reply {
     }
 }
 
-/// Opens the ticket store for a route handler, once a vault root is in hand.
-/// See [`ticket_store_or_503`] for the `503` answered when there is none.
-fn open_ticket_store(vault_root: &str) -> anyhow::Result<TicketStore> {
-    TicketStore::open(Path::new(vault_root))
-}
-
 /// Resolves the configured vault, answering `503` when there is none, then opens the
 /// ticket store. A macro because it must `return` out of `route()`.
 macro_rules! ticket_store_or_503 {
     ($app:expr) => {{
-        if $app.vault_root.as_os_str().is_empty() {
+        let Some(vault) = $app.vault_root.as_deref() else {
             return Ok(err(STATUS_UNAVAILABLE, NO_VAULT_MESSAGE));
-        }
-        open_ticket_store(&$app.vault_root.display().to_string())?
+        };
+        TicketStore::open(vault)?
     }};
 }
 use ticket_store_or_503;
@@ -2130,11 +2115,11 @@ fn ticket_project(
         });
     let project_name = local.or(external).ok_or_else(|| ApiError {
         status: ApiStatus::NotFound,
-        message: format!("{TICKET_NOT_FOUND_MESSAGE} {key}"),
+        message: format!("no such ticket {key}"),
     })?;
     let project = app.projects.get(&project_name).ok_or_else(|| ApiError {
         status: ApiStatus::NotFound,
-        message: format!("{UNKNOWN_PROJECT_MESSAGE} {key}"),
+        message: format!("no project registered for the ticket {key}"),
     })?;
     let repo = aidp_core::vault::repo_segment(Path::new(&project.path));
     Ok((project, repo))
@@ -2226,7 +2211,6 @@ fn workspace_files(
     q: &HashMap<String, String>,
 ) -> anyhow::Result<Reply> {
     use crate::models::constants::session_files::{DEFAULT_FILE_LIMIT, QUERY_FILTER};
-    use aidp_gateway_base::models::constants::http_api::QUERY_LIMIT;
     let Some(root) = root else {
         return Ok(err(STATUS_NOT_FOUND, missing));
     };

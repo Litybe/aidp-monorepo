@@ -27,7 +27,7 @@ fn run(command: &mut Command, limit: Duration) -> anyhow::Result<String> {
     let output = run_bounded(command, limit).context("spawn failed")?;
     ensure!(
         !output.timed_out(),
-        "{TIMEOUT_MESSAGE}: {} s",
+        "command timed out: {} s",
         limit.as_secs()
     );
     ensure!(output.success(), "{}", output.stderr_text().trim());

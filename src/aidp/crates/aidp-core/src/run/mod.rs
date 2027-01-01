@@ -45,9 +45,7 @@ pub use gates::{
     stage_skip, GateDecisionKind, ResumeAnchor, WORKFLOW_RESULT_FILE,
 };
 pub use import::{import_report, import_tree};
-pub use init::{
-    ensure_knowledge_snapshot, init, init_with, init_with_mode, new_run_id, NATIVE_RUN_MODE,
-};
+pub use init::{ensure_knowledge_snapshot, init, init_with, init_with_mode, new_run_id};
 pub use layout::{feature_key, INPUT_JIRA_KEY, INPUT_TARGET};
 pub use purge::{purge_details, purge_legacy_documents};
 pub use reconcile::{

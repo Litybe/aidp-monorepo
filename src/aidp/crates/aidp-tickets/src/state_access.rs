@@ -13,6 +13,8 @@ use crate::models::constants::state_keys::{
     IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
     META_TICKETS_IMPORTED, META_VAULT_ROOT,
 };
+use crate::models::enums::TicketError;
+use crate::store::read_failed;
 use aidp_state::meta::{meta_get, meta_set};
 use aidp_state::{import_state, StateDb};
 use aidp_util::names::{CONFIG_YAML_FILE, ROUTING_FILE};
@@ -219,20 +221,26 @@ pub fn state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
         .context("this state database has no directory for config files")
 }
 
-/// Loads the JSON document kept under `key`; absent, unreadable or invalid yields `None`.
-pub fn load_document<T: DeserializeOwned>(vault_root: &Path, key: &str) -> Option<T> {
-    let state = ready(vault_root).ok()?;
-    let text = state
-        .database
-        .read(|connection| Ok(meta_get(connection, key)?))
-        .ok()??;
-    match serde_json::from_str(&text) {
-        Ok(document) => Some(document),
-        Err(error) => {
-            tracing::warn!("invalid state document {key}: {error}; using defaults");
-            None
-        }
-    }
+/// Loads the JSON document kept under `key`; absent or invalid yields `None`, an unreadable
+/// database is an error.
+pub fn load_document<T: DeserializeOwned>(
+    vault_root: &Path,
+    key: &str,
+) -> Result<Option<T>, TicketError> {
+    let text = ready(vault_root)
+        .and_then(|state| {
+            state
+                .database
+                .read(|connection| Ok(meta_get(connection, key)?))
+        })
+        .map_err(read_failed(format!("reading state document {key}")))?;
+    Ok(text.and_then(|text| {
+        serde_json::from_str(&text)
+            .map_err(|error| {
+                tracing::warn!("invalid state document {key}: {error}; using defaults");
+            })
+            .ok()
+    }))
 }
 
 /// Changes the document of `key` in one write transaction; a stored one that does not read is left

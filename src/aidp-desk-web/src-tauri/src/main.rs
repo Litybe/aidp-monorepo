@@ -358,6 +358,17 @@ enum DropTarget {
     New,
 }
 
+/// What Studio reads: the receiving window's label, `""` for a new one, `"-"` when the tab stays.
+impl Serialize for DropTarget {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            DropTarget::Stay => "-",
+            DropTarget::Window(label) => label,
+            DropTarget::New => "",
+        })
+    }
+}
+
 /// Where a released tab goes. `trusted`: the page's own coordinates said the drag left the bar; otherwise (a `none` drop
 /// effect at 0,0 on WebView2) only a cursor outside the source window counts. A lone tab never opens a new window.
 fn drop_target(
@@ -379,7 +390,6 @@ fn drop_target(
 }
 
 /// A tab dropped at the cursor: moved into the other Desk window under it, else opened in a new window there.
-/// Returns the label of the receiving window, `""` for a new one, `"-"` when the tab stays.
 #[tauri::command]
 async fn drop_tab_at_cursor(
     app: tauri::AppHandle,
@@ -388,30 +398,28 @@ async fn drop_tab_at_cursor(
     title: String,
     trusted: bool,
     solo: bool,
-) -> Result<String, String> {
+) -> Result<DropTarget, String> {
     let cursor = app.cursor_position().map_err(|e| e.to_string())?;
     let cursor = (cursor.x, cursor.y);
     let source = match (window.outer_position(), window.outer_size()) {
         (Ok(p), Ok(s)) => Some((p.x, p.y, s.width, s.height)),
         _ => None,
     };
-    match drop_target(
+    let target = drop_target(
         cursor,
         &desk_rects(&app, window.label()),
         source,
         trusted,
         solo,
-    ) {
-        DropTarget::Window(target) => {
-            send_tab(&app, &target, &path, &title)?;
-            Ok(target)
-        }
+    );
+    match &target {
+        DropTarget::Window(label) => send_tab(&app, label, &path, &title)?,
         DropTarget::New => {
             spawn_window(&app, &path, Some(cursor))?;
-            Ok(String::new())
         }
-        DropTarget::Stay => Ok("-".into()),
+        DropTarget::Stay => {}
     }
+    Ok(target)
 }
 
 /// Event the Desk window under a dragged tab receives (`{ active, title }`), to show a ghost tab.

@@ -1,11 +1,7 @@
-//! Keys and separators used to read skills-loading signals from reply envelopes.
+//! Names and separators used to resolve and report a stage's skills.
 
 pub use aidp_util::env::SKILL_ROOT_ENV;
 
-/// Envelope key holding the reply's signals object.
-pub const SIGNALS_KEY: &str = "signals";
-/// Signal key listing the declared skills a reply did not load.
-pub const SKILLS_NOT_LOADED_KEY: &str = "skills_not_loaded";
 /// Separator between a plan stage name and its task id in a result key.
 pub const PLAN_TASK_SEPARATOR: char = '#';
 /// Skill that only has a purpose when the run carries a knowledge graph.

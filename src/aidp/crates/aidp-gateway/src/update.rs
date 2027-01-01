@@ -301,7 +301,10 @@ pub fn handle(
         (Method::Get, [SEGMENT_UPDATE]) => Some(status(STATUS_OK)),
         (Method::Post, [SEGMENT_UPDATE, action @ (SEGMENT_DOWNLOAD | "apply")]) => {
             if !crate::http::shutdown_peer_allowed(peer) {
-                return Some(ApiError::refused(STATUS_FORBIDDEN, NOT_LOOPBACK_MESSAGE));
+                return Some(ApiError::refused(
+                    STATUS_FORBIDDEN,
+                    "update actions are accepted from the loopback address only",
+                ));
             }
             if *action == SEGMENT_DOWNLOAD {
                 app.updater.spawn_refresh_if_stale(true);

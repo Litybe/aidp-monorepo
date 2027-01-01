@@ -25,7 +25,7 @@ impl From<aidp_agents::TokenUsage> for TokenTotals {
 impl TokenTotals {
     /// Every counter added up.
     pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_create
+        self.to_agent().total()
     }
 
     /// Cache reads and cache writes together.
@@ -34,10 +34,9 @@ impl TokenTotals {
     }
 
     pub fn add(&mut self, other: &TokenTotals) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_create += other.cache_create;
+        let mut counts = self.to_agent();
+        counts.add(&other.to_agent());
+        *self = counts.into();
     }
 
     /// The same counters in the provider contract's type.

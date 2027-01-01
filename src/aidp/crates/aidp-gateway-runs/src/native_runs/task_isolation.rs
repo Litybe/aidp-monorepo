@@ -4,9 +4,7 @@
 
 use super::scope_guard::is_exempt;
 use crate::models::constants::task_isolation::{
-    ALL_FLAG, APPLY_ARG, AUTHOR_EMAIL_CONFIG, AUTHOR_NAME_CONFIG, ERROR_PREFIX, FULL_INDEX_FLAG,
-    ISOLATION_DIR, NO_AUTOCRLF_CONFIG, NO_SIGN_CONFIG, PATCH_EXTENSION, PATCH_FAILED_PREFIX,
-    PATH_ERROR_SUFFIXES, PATH_LINE_SEPARATOR, STATE_PATCH_SUFFIX,
+    ISOLATION_DIR, NO_AUTOCRLF_CONFIG, PATCH_EXTENSION, PATH_ERROR_SUFFIXES, STATE_PATCH_SUFFIX,
 };
 use crate::models::constants::task_scope::{NUL_SEPARATED_FLAG, NUL_SEPARATOR};
 use crate::models::enums::apply_verdict::ApplyVerdict;
@@ -87,7 +85,7 @@ fn build(
             DIFF,
             HEAD_REF,
             BINARY_FLAG,
-            FULL_INDEX_FLAG,
+            "--full-index",
         ]),
     )?;
     let listing = output_of(
@@ -136,7 +134,7 @@ fn carry_state(
         &git(path).args([
             CONFIG_FLAG,
             NO_AUTOCRLF_CONFIG,
-            APPLY_ARG,
+            "apply",
             patch.to_string_lossy().as_ref(),
         ]),
     );
@@ -148,17 +146,17 @@ fn carry_state(
 fn commit_base(runner: &dyn ProcessRunner, path: &Path) -> anyhow::Result<()> {
     run_checked(
         runner,
-        &git(path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD, ALL_FLAG]),
+        &git(path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD, "-A"]),
     )?;
     run_checked(
         runner,
         &git(path).args([
             CONFIG_FLAG,
-            AUTHOR_NAME_CONFIG,
+            "user.name=aidp",
             CONFIG_FLAG,
-            AUTHOR_EMAIL_CONFIG,
+            "user.email=aidp@localhost",
             CONFIG_FLAG,
-            NO_SIGN_CONFIG,
+            "commit.gpgsign=false",
             "commit",
             NO_VERIFY_FLAG,
             "--allow-empty",
@@ -181,7 +179,7 @@ pub fn apply_back(
     let ticket = ticket.as_path();
     run_checked(
         runner,
-        &git(&tree.path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD, ALL_FLAG]),
+        &git(&tree.path).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, ADD, "-A"]),
     )?;
     let patch = output_of(
         runner,
@@ -191,7 +189,7 @@ pub fn apply_back(
             DIFF,
             CACHED_FLAG,
             BINARY_FLAG,
-            FULL_INDEX_FLAG,
+            "--full-index",
             tree.base.as_str(),
         ]),
     )?;
@@ -202,7 +200,7 @@ pub fn apply_back(
     std::fs::write(&file, &patch)?;
     let target = file.to_string_lossy().into_owned();
     for check in [true, false] {
-        let mut spec = git(ticket).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, APPLY_ARG]);
+        let mut spec = git(ticket).args([CONFIG_FLAG, NO_AUTOCRLF_CONFIG, "apply"]);
         if check {
             spec = spec.arg(CHECK_FLAG);
         }
@@ -223,12 +221,11 @@ pub fn apply_back(
 pub fn conflict_paths(stderr: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for line in stderr.lines() {
-        let Some(text) = line.trim().strip_prefix(ERROR_PREFIX) else {
+        let Some(text) = line.trim().strip_prefix("error: ") else {
             continue;
         };
-        let path = if let Some(rest) = text.strip_prefix(PATCH_FAILED_PREFIX) {
-            rest.rsplit_once(PATH_LINE_SEPARATOR)
-                .map_or(rest, |(path, _)| path)
+        let path = if let Some(rest) = text.strip_prefix("patch failed: ") {
+            rest.rsplit_once(':').map_or(rest, |(path, _)| path)
         } else if let Some(suffix) = PATH_ERROR_SUFFIXES
             .iter()
             .find(|suffix| text.ends_with(**suffix))

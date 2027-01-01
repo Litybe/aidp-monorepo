@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::enums::StepReason;
+use serde_json::json;
 
 const BASIC: &str = include_str!("../fixtures/basic.yaml");
 const LOOP_MAX: &str = include_str!("../fixtures/loop_max.yaml");
@@ -139,7 +140,7 @@ fn an_effect_id_splits_back_into_the_parts_it_was_built_from() {
 #[test]
 fn a_step_state_reads_its_stored_reason() {
     let mut step = StepState {
-        reason: Some("ticket-budget".to_string()),
+        reason: Some(StepReason::TicketBudget),
         ..StepState::default()
     };
 
@@ -147,7 +148,40 @@ fn a_step_state_reads_its_stored_reason() {
     assert!(!step.has_reason(StepReason::Budget));
     assert!(!step.waits_for_resource());
 
-    step.reason = Some("resource:unity-editor".to_string());
+    step.reason = Some(StepReason::from("resource:unity-editor".to_string()));
     assert!(step.waits_for_resource());
     assert!(!StepState::default().waits_for_resource());
+}
+
+#[test]
+fn a_step_reason_keeps_its_stored_text() {
+    for label in StepReason::LABELS {
+        let reason = StepReason::from(label.to_string());
+        assert_eq!(reason.as_str(), *label);
+        assert!(!matches!(reason, StepReason::Other(_)), "{label}");
+    }
+    let stored = json!(["budget", "resource:unity-editor", "from-a-newer-build"]);
+    let read: Vec<StepReason> = serde_json::from_value(stored.clone()).unwrap();
+
+    assert_eq!(
+        read,
+        [
+            StepReason::Budget,
+            StepReason::waiting_for("unity-editor"),
+            StepReason::Other("from-a-newer-build".to_string()),
+        ]
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), stored);
+}
+
+#[test]
+fn a_definition_error_keeps_the_yaml_error_behind_it() {
+    let error = FlowDef::from_yaml(UNKNOWN_FIELD_YAML).unwrap_err();
+    let source = std::error::Error::source(&error).expect("the yaml error");
+
+    assert!(source.is::<serde_yaml::Error>());
+    assert_eq!(
+        error.to_string(),
+        format!("flow definition error: {source}")
+    );
 }

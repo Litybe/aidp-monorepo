@@ -8,15 +8,12 @@ use crate::models::budget_settings::BudgetSettings;
 use crate::models::constants::http_status::STATUS_OK;
 use crate::models::constants::settings::{
     AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
-    CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
-    EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
-    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_STORED,
-    KEY_SYSTEM, KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
-    MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
-    MESSAGE_NEGATIVE, MESSAGE_NOT_WHOLE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY,
-    REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT,
-    SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS,
-    TRACK_NAMES,
+    CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SETTINGS_CHANGED, KEY_DEFAULTS, KEY_MATCH, KEY_MAX,
+    KEY_MIN, KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE,
+    KEY_SYSTEM, KEY_TRACK, MAX_PERCENT, MEMORY_OVERLAP_FIELD, MESSAGE_FOLDER_NAME,
+    MESSAGE_MODEL_NAME, MESSAGE_NEGATIVE, MESSAGE_RATIO, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS,
+    SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION,
+    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -29,6 +26,7 @@ use aidp_core::models::agents_settings::{is_folder_name, is_model_name};
 use aidp_core::models::enums::ModelTier;
 use aidp_core::models::system_settings::SystemSettings;
 use aidp_core::settings::{Limit, LIMITS};
+use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::models::token_amount::TokenAmount;
@@ -60,7 +58,7 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
         return None;
     };
     let section = SettingsSection::parse(name)?;
-    let vault = app.vault_root.as_path();
+    let vault = app.vault_root.as_deref();
     let outcome = match method {
         Method::Get => read(vault, section).map(|value| (value, false)),
         Method::Put => write(vault, section, body),
@@ -71,7 +69,7 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
             if changed {
                 app.bus.emit(
                     EVENT_SETTINGS_CHANGED,
-                    json!({ EVENT_SECTION_KEY: section.as_str() }),
+                    json!({ "section": section.as_str() }),
                 );
                 if section == SettingsSection::System {
                     // A raised session ceiling starts the launches it now admits.
@@ -84,8 +82,8 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
     })
 }
 
-fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure> {
-    ensure_vault(vault)?;
+fn read(vault: Option<&Path>, section: SettingsSection) -> Result<Value, SettingsFailure> {
+    let vault = ensure_vault(vault)?;
     match section {
         SettingsSection::Routing => {
             ensure_routing_readable(&todo_file(vault, ROUTING_FILE))?;
@@ -150,8 +148,8 @@ fn ensure_config_readable(file: &Path) -> Result<(), SettingsFailure> {
         })
 }
 
-fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
-    ensure_vault(vault)?;
+fn write(vault: Option<&Path>, section: SettingsSection, body: &Value) -> Outcome {
+    let vault = ensure_vault(vault)?;
     let (mut reply, changed) = match section {
         SettingsSection::Routing => write_routing(vault, body)?,
         SettingsSection::Budget => write_budget(vault, body)?,
@@ -162,16 +160,13 @@ fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
         object
             .entry(KEY_RELOAD_REQUIRED.to_string())
             .or_insert(Value::Bool(false));
-        object.insert(KEY_CHANGED.to_string(), Value::Bool(changed));
+        object.insert("changed".to_string(), Value::Bool(changed));
     }
     Ok((reply, changed))
 }
 
-fn ensure_vault(vault: &Path) -> Result<(), SettingsFailure> {
-    if vault.as_os_str().is_empty() {
-        return Err(failure(ApiStatus::Config, "no vault configured"));
-    }
-    Ok(())
+fn ensure_vault(vault: Option<&Path>) -> Result<&Path, SettingsFailure> {
+    vault.ok_or_else(|| failure(ApiStatus::Config, NO_VAULT_MESSAGE))
 }
 
 fn to_json(value: &impl serde::Serialize) -> Result<Value, SettingsFailure> {
@@ -509,7 +504,7 @@ fn normalize_criteria(
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
             {
-                Some(text) if key == CRITERIA_REGEX_KEY && summary_regex_error(text).is_some() => {
+                Some(text) if key == "summary_regex" && summary_regex_error(text).is_some() => {
                     issues.push(SettingIssue::new(here, "not a valid regular expression"));
                 }
                 Some(text) => {
@@ -785,10 +780,10 @@ fn system_reply(vault: &Path) -> Result<Value, SettingsFailure> {
     let stored = config::load(vault).system();
     Ok(json!({
         KEY_SYSTEM: to_json(&stored.effective())?,
-        KEY_STORED: to_json(&stored)?,
+        "stored": to_json(&stored)?,
         KEY_DEFAULTS: to_json(&SystemSettings::default())?,
-        KEY_LIMITS: limits_json(),
-        KEY_UNKNOWN: config::unknown_system_settings(vault),
+        "limits": limits_json(),
+        "unknown": config::unknown_system_settings(vault),
     }))
 }
 
@@ -835,7 +830,7 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
                     .as_f64()
                     .is_some_and(|value| value >= 0.0 && value <= bound.max as f64);
             if fraction {
-                issues.push(SettingIssue::new(path, MESSAGE_NOT_WHOLE));
+                issues.push(SettingIssue::new(path, "must be a whole number"));
                 continue;
             }
         }
@@ -863,7 +858,7 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
             };
             issues.push(SettingIssue::new(
                 path.clone(),
-                format!("{MESSAGE_BELOW_MIN} {min}"),
+                format!("must be at least {min}"),
             ));
         }
         if above {
@@ -871,10 +866,7 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
                 Limit::Whole(bound) => bound.max.to_string(),
                 Limit::Real { max, .. } => max.to_string(),
             };
-            issues.push(SettingIssue::new(
-                path,
-                format!("{MESSAGE_ABOVE_MAX} {max}"),
-            ));
+            issues.push(SettingIssue::new(path, format!("must be at most {max}")));
         }
     }
 }
@@ -939,7 +931,7 @@ fn validate_system_values(
             if !echoed(current) && !echoed(effective) {
                 issues.push(SettingIssue::new(
                     format!("{SYSTEM_READ_ONLY_SECTION}.{key}"),
-                    MESSAGE_READ_ONLY,
+                    "read-only over HTTP: edit config.yaml",
                 ));
             }
         }
@@ -1020,7 +1012,7 @@ fn normalize_system(
     let settings = serde_json::from_value::<SystemSettings>(merged)
         .map_err(|error| vec![SettingIssue::new(KEY_SYSTEM, error.to_string())])?;
     let touched = patch.get(SECTION_MEMORY).is_some_and(|memory| {
-        memory.get(MEMORY_CHUNK_FIELD).is_some() || memory.get(MEMORY_OVERLAP_FIELD).is_some()
+        memory.get("markdown_max_chars").is_some() || memory.get(MEMORY_OVERLAP_FIELD).is_some()
     });
     if touched
         && settings.memory.markdown_overlap_chars as u64
@@ -1028,7 +1020,7 @@ fn normalize_system(
     {
         return Err(vec![SettingIssue::new(
             format!("{SECTION_MEMORY}.{MEMORY_OVERLAP_FIELD}"),
-            MESSAGE_OVERLAP,
+            "must be smaller than markdown_max_chars",
         )]);
     }
     Ok(settings)

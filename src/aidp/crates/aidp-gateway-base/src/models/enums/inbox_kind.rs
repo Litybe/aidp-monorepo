@@ -10,5 +10,11 @@ aidp_util::string_enum! {
         Gate = "gate",
         /// A persisted model update proposal waiting for a decision.
         ModelUpdate = "modelUpdate",
+        /// A session that failed recently.
+        Failure = "failure",
+        /// An automation whose recent runs were skipped repeatedly.
+        SkippedAutomation = "skippedAutomation",
+        /// A running session with no pending question.
+        RunningSession = "runningSession",
     }
 }

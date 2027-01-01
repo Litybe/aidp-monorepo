@@ -2445,6 +2445,8 @@ The defaults are `name` = `squad`, `github_team` = `""` (no team) and `bot_autho
 plus `extra_repos`, minus `exclude_repos`, cached for 24 hours. Without a team, it is `extra_repos`
 plus the registered repositories, minus `exclude_repos`, and no `gh api` call is made. Any author
 ending in `[bot]` also counts as a bot.
+A config file that exists but cannot be read, or an invalid `squad` key, gives the defaults and is
+reported: a `config` entry in `degraded[]` naming the file, or a warning on the commands without one.
 
 ### `GET /api/prs?lane=&repo=&author=&bots=&q=`
 
@@ -2467,7 +2469,7 @@ camelCase:
 - `degraded[]` entries carry a `kind`: `team` when the team repos cannot be read (the token lacks
   the `read:org` scope; the message says to grant it, and the list falls back to `extra_repos` plus
   the daemon's registered projects), and `batch` when a read failed (the entry names the repos it
-  covered; the other reads are still served). When the failed read had a cached answer, those pull
+  covered; the other reads are still served). `config` means the defaults are in use (see above). When the failed read had a cached answer, those pull
   requests are still listed and the message ends with `(showing the last known state)`.
 
 The fetch is incremental, so a refresh costs a few GraphQL points instead of hundreds:

@@ -6,10 +6,10 @@ use crate::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use crate::paths::db_path;
 use crate::plain_migration::migrate_plain_paths;
 use crate::session_paths_migration::migrate_session_paths;
+use crate::state_error::StateError;
 use crate::wal::enable_wal;
 use aidp_util::paths::plain_path;
 use aidp_util::sync::{lock, recover};
-use anyhow::Context;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
@@ -62,11 +62,15 @@ impl StateDb {
     /// Opens (creating folder, file and schema) the database file at `path`.
     pub fn open(path: &Path) -> anyhow::Result<StateDb> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|source| StateError::CreateDir {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
-        let connection = Connection::open(path)
-            .with_context(|| format!("opening the state database {}", path.display()))?;
+        let connection = Connection::open(path).map_err(|source| StateError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
         Self::prepare(connection, Some(plain_path(path)), false)
     }
 
@@ -97,8 +101,10 @@ impl StateDb {
         open: impl FnOnce(&Path) -> anyhow::Result<StateDb>,
     ) -> anyhow::Result<Arc<StateDb>> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|source| StateError::CreateDir {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
         let key = canonical_key(path)?;
         let registry = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
@@ -209,8 +215,11 @@ impl StateDb {
 
     fn open_reader(&self, path: &Path) -> anyhow::Result<Connection> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = Connection::open_with_flags(path, flags)
-            .with_context(|| format!("opening a read connection on {}", path.display()))?;
+        let connection =
+            Connection::open_with_flags(path, flags).map_err(|source| StateError::OpenReader {
+                path: path.to_path_buf(),
+                source,
+            })?;
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
         apply_pragmas(&connection, self.throwaway)?;
         connection.pragma_update(None, PRAGMA_QUERY_ONLY, true)?;
@@ -336,9 +345,9 @@ fn canonical_key(path: &Path) -> anyhow::Result<PathBuf> {
         return Ok(plain_path(&canonical));
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .with_context(|| format!("{} has no file name", path.display()))?;
+    let name = path.file_name().ok_or_else(|| StateError::NoFileName {
+        path: path.to_path_buf(),
+    })?;
     Ok(plain_path(&parent.canonicalize()?).join(name))
 }
 

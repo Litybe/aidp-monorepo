@@ -28,14 +28,15 @@ use crate::flows::registry::{FlowAction, SubprocessAction};
 use crate::flows::store::FlowExport;
 use crate::flows::FlowEngine;
 use crate::models::constants::doctor::{
-    AIDP_COMMENT, AIDP_TICKET, ATTEMPT_WINDOW_MS, BODY_FILE_FLAG, BUG_HISTORY_FILE, COMMENT_FILE,
-    DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR, DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
-    EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT,
-    INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PARAM_PATTERN,
-    PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, START_PIPELINE_SUFFIX,
-    TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
+    ATTEMPT_WINDOW_MS, BUG_HISTORY_FILE, COMMENT_FILE, DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR,
+    DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT, EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE,
+    INPUT_FEATURE, INPUT_INCIDENT, INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT,
+    OBSOLETE_NOTE, PARAM_PATTERN, PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE,
+    START_PIPELINE_SUFFIX, TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
-use crate::models::constants::flow_actions::PLACEHOLDER_KEY_ARG;
+use crate::models::constants::flow_actions::{
+    FLAG_BODY_FILE, PLACEHOLDER_KEY_ARG, VERB_TICKET, VERB_TICKET_COMMENT,
+};
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::{
     DoctorAction, DoctorActionResult, DoctorCategory, DoctorIncidentStatus, DoctorLiveRun,
@@ -50,6 +51,7 @@ use crate::models::{
 use crate::shutdown::Shutdown;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::ActionOutcome;
+use aidp_integrations::pr::PrStatus;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::store::TicketStore;
 use aidp_util::file_names::file_safe;
@@ -710,12 +712,12 @@ impl Doctor {
         };
         let mut result = actions::execute(&target, action);
         let pr_url = match &result {
-            DoctorActionResult::Done(done) if action == DoctorAction::OpenHarnessPr => {
-                done.rsplit(' ').next().map(str::to_string)
-            }
+            DoctorActionResult::Opened { url, .. } => Some(url.clone()),
             _ => None,
         };
-        if let DoctorActionResult::Done(done) = &result {
+        if let DoctorActionResult::Done(done) | DoctorActionResult::Opened { detail: done, .. } =
+            &result
+        {
             if actions::cures_infrastructure(action, diagnosis.category) {
                 let follow = actions::follow_up(&target, action);
                 if follow.rearmed {
@@ -725,10 +727,13 @@ impl Doctor {
                 result = DoctorActionResult::Done(format!("{done}; {}", follow.note));
             }
         }
-        let ok = matches!(result, DoctorActionResult::Done(_));
+        let ok = matches!(
+            result,
+            DoctorActionResult::Done(_) | DoctorActionResult::Opened { .. }
+        );
         let detail = result_detail(&result);
         self.store.finish_action(id, &key, ok, &detail, &self.now());
-        if let Some(url) = pr_url.filter(|_| ok) {
+        if let Some(url) = pr_url {
             self.store
                 .update(id, &self.now(), |row| row.pr_url = Some(url.clone()));
         }
@@ -770,7 +775,7 @@ impl Doctor {
             flow,
             run,
             state_dir: &self.deps.state_dir,
-            pr_status,
+            pr_status: pr_status.and_then(|status| serde_json::to_value(status).ok()),
             unity_status: unity,
             convergence,
         };
@@ -841,7 +846,7 @@ impl Doctor {
     fn convergence(
         &self,
         candidate: &DoctorCandidate,
-        pr_status: Option<&Value>,
+        pr_status: Option<&PrStatus>,
     ) -> Vec<(&'static str, Value)> {
         let runner = self.executor().ports().runner.clone();
         let gathered = match actions::checkout_for(&self.deps.engine, &candidate.key) {
@@ -1023,7 +1028,7 @@ impl Doctor {
     fn flow_context(
         &self,
         candidate: &DoctorCandidate,
-    ) -> (Option<String>, Option<FlowExport>, Option<Value>) {
+    ) -> (Option<String>, Option<FlowExport>, Option<PrStatus>) {
         let executor = self.executor();
         let Ok((repo, state)) = executor.load(&candidate.key) else {
             return (None, None, None);
@@ -1140,7 +1145,9 @@ impl Doctor {
             tried += 1;
             let line = format!("{} : {}", action.as_str(), result_detail(&result));
             let (status, detail) = match result {
-                DoctorActionResult::Done(_) => return (DoctorIncidentStatus::Fixed, line),
+                DoctorActionResult::Done(_) | DoctorActionResult::Opened { .. } => {
+                    return (DoctorIncidentStatus::Fixed, line)
+                }
                 DoctorActionResult::Failed(_) => (DoctorIncidentStatus::ActionFailed, line),
                 DoctorActionResult::Refused(_) if action == DoctorAction::OpenHarnessPr => {
                     // A patch that does not apply is noted, then a human takes over.
@@ -1254,10 +1261,10 @@ impl Doctor {
             return false;
         }
         let action = SubprocessAction::new([
-            AIDP_TICKET,
-            AIDP_COMMENT,
+            VERB_TICKET,
+            VERB_TICKET_COMMENT,
             PLACEHOLDER_KEY_ARG,
-            BODY_FILE_FLAG,
+            FLAG_BODY_FILE,
             BODY_FILE_PLACEHOLDER,
         ]);
         let runner = self.executor().ports().runner.clone();
@@ -1312,6 +1319,7 @@ impl Doctor {
 fn result_detail(result: &DoctorActionResult) -> String {
     match result {
         DoctorActionResult::Done(detail)
+        | DoctorActionResult::Opened { detail, .. }
         | DoctorActionResult::Failed(detail)
         | DoctorActionResult::Refused(detail) => detail.clone(),
     }

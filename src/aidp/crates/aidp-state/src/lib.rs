@@ -3,6 +3,10 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+#[cfg(test)]
+#[path = "../../aidp-core/tests/unit/support/captured_logs.rs"]
+pub(crate) mod captured_logs;
+
 pub mod batched_import;
 pub mod db;
 pub mod import_state;
@@ -17,6 +21,7 @@ pub mod paths;
 pub mod plain_migration;
 pub mod run_once;
 pub mod session_paths_migration;
+pub mod state_error;
 #[cfg(feature = "statement-trace")]
 pub mod statement_trace;
 pub mod ui_prefs;

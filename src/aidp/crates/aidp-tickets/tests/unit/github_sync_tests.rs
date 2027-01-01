@@ -35,6 +35,7 @@ struct FakeGithub {
     closed: Mutex<Vec<GithubIssue>>,
     dependencies: Mutex<HashMap<u64, Vec<IssueDependency>>>,
     dependencies_down: Mutex<bool>,
+    views_down: Mutex<bool>,
     edits: Mutex<Vec<LabelEdit>>,
     comments: Mutex<Vec<(u64, String)>>,
 }
@@ -78,6 +79,7 @@ impl GithubPort for FakeGithub {
     }
 
     fn view(&self, _repo: &str, number: u64) -> anyhow::Result<Option<GithubIssue>> {
+        anyhow::ensure!(!*self.views_down.lock().unwrap(), "HTTP 502");
         let open = self.open.lock().unwrap();
         let closed = self.closed.lock().unwrap();
         Ok(open
@@ -462,6 +464,29 @@ fn an_issue_beyond_the_listing_limit_still_reads_its_dependencies() {
     sync(&store, &port, &limited).unwrap();
 
     assert_eq!(blocker_keys(&workspace, "GH-3"), vec!["GH-12".to_string()]);
+}
+
+#[test]
+fn an_unreadable_referenced_issue_is_reported_by_the_sync() {
+    let workspace = vault("gh-view-down");
+    let port = FakeGithub::with_open(vec![
+        issue(1, "Blocked one", "Blocked by #999", &[]),
+        issue(2, "Other", "", &[]),
+    ]);
+    *port.views_down.lock().unwrap() = true;
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let limited = SyncOptions {
+        limit: Some(1),
+        ..SyncOptions::default()
+    };
+
+    let report = sync(&store, &port, &limited).unwrap();
+
+    assert!(
+        report.errors.iter().any(|error| error.contains("#999")),
+        "{:?}",
+        report.errors
+    );
 }
 
 #[test]

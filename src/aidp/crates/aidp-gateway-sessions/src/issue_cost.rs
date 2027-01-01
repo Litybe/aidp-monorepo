@@ -108,12 +108,7 @@ pub struct IssueCost {
 }
 
 fn usage_tokens(usage: &StageUsage) -> TokenTotals {
-    TokenTotals {
-        input: usage.input,
-        output: usage.output,
-        cache_read: usage.cache_read,
-        cache_create: usage.cache_creation,
-    }
+    usage.counts().into()
 }
 
 /// The recorded dollars of a stage, else its counters priced at the model's tier.
@@ -234,25 +229,22 @@ pub fn aggregate(key: &str, runs: Vec<RunCost>, records: &[SessionRecord]) -> Is
 }
 
 /// Reads every run of `key` from the state database and aggregates them with the sessions.
-pub fn issue_cost_report(vault: &Path, key: &str, records: &[SessionRecord]) -> IssueCost {
+pub fn issue_cost_report(vault: Option<&Path>, key: &str, records: &[SessionRecord]) -> IssueCost {
     let table = PriceTable::from_env_or_embedded();
-    let found = if vault.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        database_of_vault(vault)
-            .and_then(|database| {
-                aidp_core::run::list(
-                    &database,
-                    &RunFilter {
-                        feature: Some(key.to_string()),
-                        limit: Some(MAX_RUNS_PER_TICKET),
-                        ..RunFilter::default()
-                    },
-                )
-                .ok()
-            })
-            .unwrap_or_default()
-    };
+    let found = vault
+        .and_then(database_of_vault)
+        .and_then(|database| {
+            aidp_core::run::list(
+                &database,
+                &RunFilter {
+                    feature: Some(key.to_string()),
+                    limit: Some(MAX_RUNS_PER_TICKET),
+                    ..RunFilter::default()
+                },
+            )
+            .ok()
+        })
+        .unwrap_or_default();
     let runs = found
         .iter()
         .map(|record| {

@@ -3,15 +3,14 @@
 use aidp_tickets::links;
 use aidp_tickets::model::Ticket;
 use aidp_tickets::models::ticket_links::TicketLinks;
-use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_tickets::store::{or_warn, ListFilter, TicketStore};
 use serde_json::{json, Value};
 
-const BLOCKED_BY_FIELD: &str = "blockedBy";
 const CHILDREN_FIELD: &str = "children";
 
 /// Adds `parent` and `blockedBy` (key and state of each blocker) to the views of `tickets`.
 pub fn attach_list(store: &TicketStore, tickets: &[Ticket], views: &mut Value) {
-    let statuses = store.statuses_of(&links::blocker_keys(tickets));
+    let statuses = or_warn(store.statuses_of(&links::blocker_keys(tickets)));
     let Some(views) = views.as_array_mut() else {
         return;
     };
@@ -22,9 +21,9 @@ pub fn attach_list(store: &TicketStore, tickets: &[Ticket], views: &mut Value) {
 
 /// [`attach_list`] for one ticket, plus its sub-tasks (`children`).
 pub fn attach_one(store: &TicketStore, ticket: &Ticket, view: &mut Value) {
-    let statuses = store.statuses_of(&links::blocker_keys(std::slice::from_ref(ticket)));
+    let statuses = or_warn(store.statuses_of(&links::blocker_keys(std::slice::from_ref(ticket))));
     insert_links(ticket, view, &statuses);
-    let children = links::children_of(&ticket.key, &store.list(&ListFilter::default()));
+    let children = links::children_of(&ticket.key, &or_warn(store.list(&ListFilter::default())));
     view[CHILDREN_FIELD] = json!(children);
 }
 
@@ -34,7 +33,7 @@ fn insert_links(
     statuses: &std::collections::HashMap<String, aidp_tickets::model::Status>,
 ) {
     view["parent"] = json!(links::parent_of(ticket));
-    view[BLOCKED_BY_FIELD] = json!(links::blockers_of(ticket, statuses));
+    view["blockedBy"] = json!(links::blockers_of(ticket, statuses));
     view["links"] = json!(ticket.autopilot.links);
 }
 

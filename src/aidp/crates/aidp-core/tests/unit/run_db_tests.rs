@@ -1141,3 +1141,48 @@ fn a_no_op_touch_of_a_migrated_row_writes_nothing_and_a_stage_change_keeps_its_c
     assert_eq!(after.0, before.0 + 1);
     assert_eq!(after.2, before.2);
 }
+
+#[test]
+fn a_run_directory_is_not_guessed_when_the_stored_state_cannot_be_read() {
+    let root = tempfile::tempdir().unwrap();
+    let _isolated = aidp_state::IsolatedState::bind(root.path()).unwrap();
+    let (database, _) = aidp_state::resolve_for_vault(root.path()).unwrap();
+    create_in(
+        &database,
+        &state(RUN_ID, root.path(), StageStatus::Pending),
+        None,
+    )
+    .unwrap();
+    execute(&database, "UPDATE runs SET data = '1'");
+
+    assert!(run_dir_for_in(None, root.path(), RUN_ID).is_err());
+}
+
+#[test]
+fn the_import_lists_a_native_view_it_cannot_use_and_warns_about_a_corrupted_report() {
+    let tree = tempfile::tempdir().unwrap();
+    let run_dir = tree.path().join("cheat").join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let good = state(RUN_ID, &run_dir, StageStatus::Success);
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&good).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(run_dir.join("native-run.json"), "{ truncated").unwrap();
+
+    let database = StateDb::open_in_memory().unwrap();
+    let report = import_tree(&database, tree.path())
+        .unwrap()
+        .expect("first import runs");
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.with_native_view, 0);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(report.unreadable[0].path.ends_with("native-run.json"));
+
+    execute(&database, "UPDATE meta SET value = '{'");
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(import_report(&database, tree.path()).unwrap().is_none());
+    });
+    assert!(logs.contains("unreadable stored import document ignored"));
+}

@@ -18,8 +18,8 @@ use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_meta::GithubMeta;
 use aidp_tickets::plan::{
-    cap_verdict, plan, plan_with_worktrees, CapVerdict, Demand, RunningSlot, SkipReason,
-    TemplateCatalog, Verdict,
+    cap_verdict, plan, plan_with_worktrees, BudgetGate, CapVerdict, Demand, PlanSkipReason,
+    RunningSlot, TemplateCatalog,
 };
 use std::collections::HashMap;
 
@@ -127,7 +127,7 @@ fn github_before_local() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -170,7 +170,7 @@ fn priority_orders_launches() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -209,7 +209,7 @@ fn fifo_breaks_equal_priority() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -250,7 +250,7 @@ fn manual_priority_goes_first() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -293,7 +293,7 @@ fn one_ticket_per_project_per_tick() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -306,7 +306,7 @@ fn one_ticket_per_project_per_tick() {
     assert_eq!(result.launches[0].key, "PIXEL-1");
     assert_eq!(
         result.skipped,
-        vec![("PIXEL-2".to_string(), SkipReason::ProjectBusy)]
+        vec![("PIXEL-2".to_string(), PlanSkipReason::ProjectBusy)]
     );
 }
 
@@ -327,7 +327,7 @@ fn ui_session_occupies_the_project() {
     let result = plan(
         &candidates,
         &running,
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -338,7 +338,7 @@ fn ui_session_occupies_the_project() {
     );
     assert_eq!(
         result.skipped,
-        vec![("PIXEL-1".to_string(), SkipReason::ProjectBusy)]
+        vec![("PIXEL-1".to_string(), PlanSkipReason::ProjectBusy)]
     );
     assert_eq!(
         result.slots_used, 0,
@@ -402,7 +402,7 @@ fn slot_ceiling_caps_launches() {
     let result = plan(
         &candidates,
         &running,
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -417,10 +417,12 @@ fn slot_ceiling_caps_launches() {
         2,
         "only 5 - 3 = 2 free slots remain: {result:?}"
     );
-    let skipped_reasons: Vec<&SkipReason> = result.skipped.iter().map(|(_, r)| r).collect();
+    let skipped_reasons: Vec<&PlanSkipReason> = result.skipped.iter().map(|(_, r)| r).collect();
     assert_eq!(result.skipped.len(), 3);
     assert!(
-        skipped_reasons.iter().all(|r| **r == SkipReason::NoSlot),
+        skipped_reasons
+            .iter()
+            .all(|r| **r == PlanSkipReason::NoSlot),
         "the remaining three must be skipped no-slot: {:?}",
         result.skipped
     );
@@ -452,7 +454,7 @@ fn paused_skips_everything() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, true),
     );
@@ -489,7 +491,7 @@ fn unrouted_is_needs_routing() {
     let result = plan(
         &[unrouted, no_template],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &catalog,
         &cfg(5, false),
     );
@@ -535,7 +537,7 @@ fn demand_follows_the_template_inputs() {
     let result = plan(
         &[github_mirror],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &issue_only,
         &cfg(5, false),
     );
@@ -553,7 +555,7 @@ fn demand_follows_the_template_inputs() {
     let result = plan(
         &[local_on_issue_only],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &issue_only,
         &cfg(5, false),
     );
@@ -563,7 +565,10 @@ fn demand_follows_the_template_inputs() {
     );
     assert_eq!(
         result.skipped,
-        vec![("LOC-1".to_string(), SkipReason::TemplateWithoutDemandMode)]
+        vec![(
+            "LOC-1".to_string(),
+            PlanSkipReason::TemplateWithoutDemandMode
+        )]
     );
 
     // A dual-mode template: a GitHub mirror gets Demand::Issue, local ticket gets
@@ -580,7 +585,7 @@ fn demand_follows_the_template_inputs() {
     let result = plan(
         &[github_mirror],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &dual,
         &cfg(5, false),
     );
@@ -597,7 +602,7 @@ fn demand_follows_the_template_inputs() {
     let result = plan(
         &[local],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &dual,
         &cfg(5, false),
     );
@@ -626,7 +631,7 @@ fn demand_follows_the_template_inputs() {
     let result = plan(
         &[github_mirror],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &prompt_only,
         &cfg(5, false),
     );
@@ -652,7 +657,7 @@ fn budget_zero_blocks_every_launch() {
     let result = plan(
         &candidates,
         &[],
-        &Verdict::blocked("5h window at 92%"),
+        &BudgetGate::blocked("5h window at 92%"),
         &catalog,
         &cfg(5, false),
     );
@@ -662,7 +667,7 @@ fn budget_zero_blocks_every_launch() {
         result.skipped,
         vec![(
             "PIXEL-1".to_string(),
-            SkipReason::Budget("5h window at 92%".to_string())
+            PlanSkipReason::Budget("5h window at 92%".to_string())
         )]
     );
     assert_eq!(result.skipped[0].1.as_str(), "budget:5h window at 92%");
@@ -773,7 +778,7 @@ fn fourth_ticket_of_a_full_project_is_skipped_with_the_holders() {
     let result = plan_with_worktrees(
         &[local_ticket("D", "svc")],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
         &holders,
@@ -792,7 +797,7 @@ fn ticket_owning_a_worktree_is_never_capped() {
     let result = plan_with_worktrees(
         &[local_ticket("B", "svc")],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
         &holders,
@@ -808,7 +813,7 @@ fn another_project_is_unaffected_by_the_cap() {
     let result = plan_with_worktrees(
         &[local_ticket("D", "other")],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
         &holders,
@@ -822,7 +827,7 @@ fn plan_without_holders_never_caps() {
     let result = plan(
         &[local_ticket("D", "svc")],
         &[],
-        &Verdict::unconstrained(),
+        &BudgetGate::unconstrained(),
         &prompt_catalog(),
         &cfg(5, false),
     );
@@ -863,7 +868,7 @@ fn cap_verdict_table() {
 #[test]
 fn branch_checked_out_elsewhere_has_its_slug() {
     assert_eq!(
-        SkipReason::BranchCheckedOutElsewhere.as_str(),
+        PlanSkipReason::BranchCheckedOutElsewhere.as_str(),
         "branch-checked-out-elsewhere"
     );
 }

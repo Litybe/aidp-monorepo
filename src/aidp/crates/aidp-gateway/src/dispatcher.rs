@@ -2,14 +2,14 @@
 //! It only ever cancels its own queue entry and leaves the per-project limit to `start()`.
 
 use crate::bus::Bus;
+use crate::flows::events::FIELD_KEY;
 use crate::flows::{FlowEngine, FlowEngineError};
 use crate::health::{self, SweptWorktree, WorktreeRemoveFailure, WorktreeSweepReport};
 use crate::launcher::RunLauncher;
 use crate::models::budget_explainer::BudgetExplainer;
 use crate::models::budget_reserves::BudgetReserves;
 use crate::models::constants::bus_events::{
-    DISPATCHER_ORIGIN_KIND, SESSION_ANSWERED_EVENT, SESSION_QUESTION_EVENT,
-    WORKTREE_REMOVE_FAILED_EVENT,
+    SESSION_ANSWERED_EVENT, SESSION_QUESTION_EVENT, WORKTREE_REMOVE_FAILED_EVENT,
 };
 use crate::models::constants::flow_inputs::{
     INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_TRACK,
@@ -20,16 +20,18 @@ use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::dispatch_error_report::DispatchErrorReport;
 use crate::models::dispatch_report::DispatchReport;
 use crate::models::dispatcher_resumed_event::DispatcherResumedEvent;
+use crate::models::dispatcher_state_report::DispatcherStateReport;
 use crate::models::dispatcher_waiting_event::DispatcherWaitingEvent;
 use crate::models::enums::release_rule::ReleaseRule;
 use crate::models::enums::tick_scope::TickScope;
-use crate::models::enums::{FlowTicketReason, PrClassification, SessionStatus};
+use crate::models::enums::{FlowTicketReason, OriginKind, PrClassification, SessionStatus};
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::launched_run::LaunchedRun;
 use crate::models::live_rate_limit::LiveRateLimit;
 use crate::models::live_window::LiveWindow;
 use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
 use crate::models::native_run_view::NativeRunView;
+use crate::models::plan_preview::PlanPreview;
 use crate::models::quotas_updated_event::QuotasUpdatedEvent;
 use crate::models::ticket_reviewed_event::TicketReviewedEvent;
 use crate::models::unplanned_report::UnplannedReport;
@@ -55,7 +57,7 @@ use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
 use aidp_core::DomainError;
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
-use aidp_integrations::models::constants::pr_policy::HEAD_SHA_KEY;
+use aidp_integrations::models::pr_head::PrHead;
 use aidp_integrations::pr::PrState as GhPrState;
 use aidp_tickets::budget;
 use aidp_tickets::dispatcher_state::{
@@ -64,17 +66,18 @@ use aidp_tickets::dispatcher_state::{
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::lifecycle;
 use aidp_tickets::model::{self, Actor, IssueType, Status};
-use aidp_tickets::models::constants::github::PR_CLOSED_REASON;
 use aidp_tickets::models::enums::dispatcher_mode::DispatcherMode;
 use aidp_tickets::models::enums::verdict_kind::VerdictKind;
-use aidp_tickets::models::enums::DispatcherLaunch;
+use aidp_tickets::models::enums::{BlockedReason, DispatcherLaunch};
 use aidp_tickets::plan;
-use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_tickets::store::{or_warn, ListFilter, TicketStore};
 use aidp_util::ascii_json::write_ascii_json;
 use aidp_util::names::PR_FILE;
+use aidp_util::paths::non_empty;
 use aidp_util::sync::{lock, try_lock};
 use aidp_util::time::{iso_of_millis, millis_of};
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -103,7 +106,6 @@ const FORCED_OVER_PAUSE_REASON: &str = "forced-over-pause";
 const GATE_TIMEOUT_REASON: &str = "gate-timeout";
 const QUEUE_RACE_REASON: &str = "queue-race";
 const BUDGET_RESUME_REASON: &str = "budget";
-const UNKNOWN_STAGE: &str = "?";
 const EVENT_DISPATCHER_WAITING: &str = "dispatcher.waiting";
 const EVENT_DISPATCHER_RESUMED: &str = "dispatcher.resumed";
 const EVENT_DISPATCHER_PAUSED_CHANGED: &str = "dispatcher.paused_changed";
@@ -113,25 +115,17 @@ const EVENT_WORKTREE_REMOVED: &str = "worktree.removed";
 const SWEEP_INTERVAL_SECS: u64 = 1800;
 const HIDDEN_DIR_PREFIX: char = '.';
 const GENERATED_DIR_PREFIX: char = '_';
-const NO_PROJECT_FOR_REPO: &str = "no project registered for repo";
 const WORKTREE_MISSING_ATTEMPTS: u32 = 0;
 const WORKTREE_SALVAGE_ATTEMPTS: u32 = 1;
 const PR_STAGE: &str = "pr";
 const PR_DIR: &str = "pr";
-const PR_URL_KEY: &str = "pr_url";
-const URL_KEY: &str = "url";
 const NUMBER_KEY: &str = "number";
 const STATE_KEY: &str = "state";
-const QUESTIONS_KEY: &str = "questions";
 const STAGE_TICK_MARKER: &str = "stage `";
 const STAGE_TICK_END: char = '`';
 const STAGE_COLON_MARKER: &str = "stage:";
 const FIELD_TYPE: &str = "type";
 const FIELD_DATA: &str = "data";
-const FIELD_PAUSED: &str = "paused";
-const FIELD_CONFIG_ERROR: &str = "configError";
-const FIELD_KEY: &str = "key";
-const FIELD_STATUS: &str = "status";
 const FIELD_SESSION_ID: &str = "sessionId";
 
 /// Emits `ticket.status` on the bus from the typed payload.
@@ -144,30 +138,25 @@ fn emit_ticket_status(bus: &Bus, key: &str, status: &str) {
     }
 }
 
-/// Whether the persisted verdict spelling `verdict` stops every launch.
-fn holds_launches(verdict: &str) -> bool {
-    matches!(
-        VerdictKind::from_label(verdict),
-        Some(VerdictKind::Wait | VerdictKind::Paused)
-    )
+/// Whether the persisted verdict stops every launch.
+fn holds_launches(verdict: Option<VerdictKind>) -> bool {
+    matches!(verdict, Some(VerdictKind::Wait | VerdictKind::Paused))
 }
 
 /// A finished ticket (`done`, `cancelled`, or `blocked: pr-closed`) frees its worktree.
 fn releasable(status: Status, blocked_reason: Option<&str>) -> bool {
     matches!(status, Status::Done | Status::Cancelled)
-        || (status == Status::Blocked && blocked_reason == Some(PR_CLOSED_REASON))
+        || (status == Status::Blocked && BlockedReason::PrClosed.is(blocked_reason))
 }
 
 /// Shows on `state` whether the config pauses the dispatcher.
 fn apply_pause(state: &mut DispatcherState, paused: bool) {
     state.paused = paused;
-    state.mode = if paused {
+    state.mode = Some(if paused {
         DispatcherMode::Paused
     } else {
         DispatcherMode::Normal
-    }
-    .as_str()
-    .to_string();
+    });
 }
 
 /// The feature branch a ticket's session works on.
@@ -194,17 +183,21 @@ fn legacy_state_path(vault_root: &Path) -> PathBuf {
 
 /// The persisted dispatcher state: the `meta` row, else the legacy file.
 fn load_state(vault_root: &Path) -> DispatcherState {
-    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE).unwrap_or_else(
-        || crate::store::read_json(&legacy_state_path(vault_root), DispatcherState::default()),
-    )
+    or_warn(aidp_tickets::state_access::load_document(
+        vault_root,
+        META_DISPATCHER_STATE,
+    ))
+    .unwrap_or_else(|| {
+        crate::store::read_json(&legacy_state_path(vault_root), DispatcherState::default())
+    })
 }
 
 /// The tickets in progress, read once per tick and shared by the probe and the plan.
 fn list_in_progress(store: &TicketStore) -> Vec<aidp_tickets::model::Ticket> {
-    store.list(&ListFilter {
+    or_warn(store.list(&ListFilter {
         status: vec![Status::InProgress],
         ..ListFilter::default()
-    })
+    }))
 }
 
 /// The state without the fields that change on every tick, as the text compared before a write.
@@ -408,7 +401,7 @@ fn dispatcher_start_request(
         model: Some(cfg.model.clone()),
         auto_close: Some(true),
         origin: Some(Origin {
-            kind: DISPATCHER_ORIGIN_KIND.to_string(),
+            kind: OriginKind::Dispatcher.as_str().to_string(),
             r#ref: Some(launch.key.clone()),
             label: Some(summary.to_string()),
         }),
@@ -429,7 +422,7 @@ fn start_failure_outcome(error: &anyhow::Error) -> LaunchAttemptOutcome {
             )
         }
         _ => LaunchAttemptOutcome::Skipped {
-            reason: aidp_tickets::SkipReason::StartFailed.into(),
+            reason: aidp_tickets::models::enums::LaunchFailure::StartFailed.into(),
             detail: Some(error.to_string()),
         },
     }
@@ -491,9 +484,9 @@ pub struct Dispatcher {
     last_written_state: Mutex<Option<String>>,
     /// Serializes `set_paused` so its config write never holds the `state` mutex the HTTP readers take.
     pause_lock: Mutex<()>,
-    /// Vault root from `aidp_core::vault::resolve_global`; empty when no vault is configured.
+    /// Vault root from `aidp_core::vault::resolve_global`; `None` when no vault is configured.
     /// Every tick then no-ops after a one-time warning.
-    vault_root: PathBuf,
+    vault_root: Option<PathBuf>,
     sessions: Arc<SessionManager>,
     /// Routes launches to native runs; `None` keeps every launch a legacy session.
     launcher: Option<Arc<RunLauncher>>,
@@ -536,7 +529,7 @@ struct ResolvedBusEvent {
 /// The ticket key of a session started by the dispatcher, `None` for any other origin.
 /// A session without the dispatcher origin kind or a ticket key is never adopted.
 fn dispatcher_ticket_key(origin: &Origin) -> Option<&str> {
-    if origin.kind != DISPATCHER_ORIGIN_KIND {
+    if !origin.is(OriginKind::Dispatcher) {
         return None;
     }
     origin.r#ref.as_deref()
@@ -604,7 +597,10 @@ fn read_pr_json(path: &Path) -> Option<lifecycle::PrInfo> {
     Some(lifecycle::PrInfo {
         url: artifact.url?,
         number: artifact.number,
-        state: v.get(STATE_KEY).and_then(Value::as_str).map(str::to_string),
+        state: v
+            .get(STATE_KEY)
+            .and_then(Value::as_str)
+            .and_then(lifecycle::PrState::from_wire),
     })
 }
 
@@ -615,7 +611,7 @@ fn read_pr_url_from_run_state(run_dir: &Path) -> Option<lifecycle::PrInfo> {
     let pr_stage = state.stages.iter().find(|stage| stage.name == PR_STAGE)?;
     let url = pr_stage
         .outputs
-        .get(PR_URL_KEY)?
+        .get("pr_url")?
         .to_string_lossy()
         .into_owned();
     Some(lifecycle::PrInfo {
@@ -630,19 +626,22 @@ fn read_pr_url_from_run_state(run_dir: &Path) -> Option<lifecycle::PrInfo> {
 fn json_value_to_pr_info(v: &Value) -> lifecycle::PrInfo {
     lifecycle::PrInfo {
         url: v
-            .get(URL_KEY)
+            .get("url")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
         number: v.get(NUMBER_KEY).and_then(Value::as_u64),
-        state: v.get(STATE_KEY).and_then(Value::as_str).map(str::to_string),
+        state: v
+            .get(STATE_KEY)
+            .and_then(Value::as_str)
+            .and_then(lifecycle::PrState::from_wire),
     }
 }
 
 /// Fallback when no run has a pending gate: find a stage mention in the question text.
 /// Returns `None` when nothing matches.
 fn parse_stage_from_question_text(data: &Value) -> Option<String> {
-    let questions = data.get(QUESTIONS_KEY)?.as_array()?;
+    let questions = data.get("questions")?.as_array()?;
     for q in questions {
         let Some(text) = q.as_str() else { continue };
         if let Some(idx) = text.find(STAGE_TICK_MARKER) {
@@ -665,8 +664,8 @@ fn parse_stage_from_question_text(data: &Value) -> Option<String> {
 /// The wire slug a skipped launch reports: a dispatcher, plan or slot-ceiling reason.
 /// It is never re-derived; it is whatever the originating type already spells.
 enum SkipReasonWire {
-    Dispatcher(aidp_tickets::SkipReason),
-    Plan(plan::SkipReason),
+    Dispatcher(aidp_tickets::models::enums::LaunchFailure),
+    Plan(plan::PlanSkipReason),
     Other(String),
 }
 
@@ -680,14 +679,14 @@ impl fmt::Display for SkipReasonWire {
     }
 }
 
-impl From<aidp_tickets::SkipReason> for SkipReasonWire {
-    fn from(reason: aidp_tickets::SkipReason) -> Self {
+impl From<aidp_tickets::models::enums::LaunchFailure> for SkipReasonWire {
+    fn from(reason: aidp_tickets::models::enums::LaunchFailure) -> Self {
         SkipReasonWire::Dispatcher(reason)
     }
 }
 
-impl From<&plan::SkipReason> for SkipReasonWire {
-    fn from(reason: &plan::SkipReason) -> Self {
+impl From<&plan::PlanSkipReason> for SkipReasonWire {
+    fn from(reason: &plan::PlanSkipReason) -> Self {
         SkipReasonWire::Plan(reason.clone())
     }
 }
@@ -751,15 +750,15 @@ pub(crate) fn reconcile_launch<C: FnOnce(&str)>(launch: &Launch, cancel: C) -> L
     }
 }
 
-/// Adapt the rich `budget::Verdict` into the flat `plan::Verdict` that `plan::plan` consumes.
+/// Adapt the rich `budget::Verdict` into the flat `plan::BudgetGate` that `plan::plan` consumes.
 /// `plan::plan` already prefixes budget skips with `budget:`, so the detail stays short.
-fn to_plan_verdict(v: &budget::Verdict, custom_why: Option<&str>) -> plan::Verdict {
+fn to_plan_verdict(v: &budget::Verdict, custom_why: Option<&str>) -> plan::BudgetGate {
     match v {
-        budget::Verdict::Allow { max_launches, .. } => plan::Verdict {
+        budget::Verdict::Allow { max_launches, .. } => plan::BudgetGate {
             max_launches: *max_launches,
             reason: Some(format!("budget allows {max_launches} more launch(es)")),
         },
-        budget::Verdict::Conservative { max_launches, why } => plan::Verdict {
+        budget::Verdict::Conservative { max_launches, why } => plan::BudgetGate {
             max_launches: *max_launches,
             reason: Some((*why).to_string()),
         },
@@ -780,12 +779,12 @@ fn to_plan_verdict(v: &budget::Verdict, custom_why: Option<&str>) -> plan::Verdi
                     )
                 }
             };
-            plan::Verdict {
+            plan::BudgetGate {
                 max_launches: 0,
                 reason: Some(reason),
             }
         }
-        budget::Verdict::Paused { why } => plan::Verdict {
+        budget::Verdict::Paused { why } => plan::BudgetGate {
             max_launches: 0,
             reason: Some(why.clone()),
         },
@@ -827,11 +826,8 @@ impl Dispatcher {
         projects: Arc<Projects>,
         bus: Arc<Bus>,
     ) -> Arc<Self> {
-        let initial_state = if vault_root.as_os_str().is_empty() {
-            DispatcherState::default()
-        } else {
-            load_state(&vault_root)
-        };
+        let vault_root = non_empty(&vault_root).map(Path::to_path_buf);
+        let initial_state = vault_root.as_deref().map(load_state).unwrap_or_default();
         let written = persisted_form(&initial_state);
         let skill_root = sessions.configured_skill_root();
         Arc::new(Dispatcher {
@@ -951,7 +947,7 @@ impl Dispatcher {
         let changed = self
             .sessions
             .apply_provider_quotas(config, quotas, now_ms());
-        let is_waiting = lock(&self.state).mode == DispatcherMode::Waiting.as_str();
+        let is_waiting = lock(&self.state).mode == Some(DispatcherMode::Waiting);
         if is_waiting {
             self.tick_local(TICK_REASON_QUOTA_UPDATED);
         } else if force_emit {
@@ -974,10 +970,10 @@ impl Dispatcher {
         let Some(_tick_guard) = try_lock(&self.tick_lock) else {
             return;
         };
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return;
-        }
-        let Ok(store) = TicketStore::open(&self.vault_root) else {
+        };
+        let Ok(store) = TicketStore::open(vault) else {
             return;
         };
         let eval = self.evaluate_idle_budget(&store);
@@ -991,10 +987,17 @@ impl Dispatcher {
         self.sessions.evaluate_budget(
             &self.sessions.live(),
             &[],
-            &budget::BudgetStats::load(&self.vault_root),
+            &self.budget_stats(),
             &store.config().budget,
             now_ms(),
         )
+    }
+
+    fn budget_stats(&self) -> budget::BudgetStats {
+        self.vault_root
+            .as_deref()
+            .map(budget::BudgetStats::load)
+            .unwrap_or_default()
     }
 
     /// Seconds the timer thread sleeps: `tick_seconds`, or the time left until `wait_until`, at least 1.
@@ -1003,9 +1006,9 @@ impl Dispatcher {
         let base = self.tick_interval_secs();
         let (mode, wait_until) = {
             let s = lock(&self.state);
-            (s.mode.clone(), s.wait_until.clone())
+            (s.mode, s.wait_until.clone())
         };
-        if mode != DispatcherMode::Waiting.as_str() {
+        if mode != Some(DispatcherMode::Waiting) {
             return base;
         }
         let Some(until_ms) = wait_until.as_deref().and_then(millis_of) else {
@@ -1016,10 +1019,10 @@ impl Dispatcher {
     }
 
     fn tick_interval_secs(&self) -> u64 {
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return DEFAULT_TICK_SECONDS;
-        }
-        match TicketStore::open(&self.vault_root) {
+        };
+        match TicketStore::open(vault) {
             Ok(store) => u64::from(store.config().dispatcher.tick_seconds.max(1)),
             Err(_) => DEFAULT_TICK_SECONDS,
         }
@@ -1065,10 +1068,10 @@ impl Dispatcher {
 
         let now = now_ms();
 
-        let mut candidates = store.list(&ListFilter {
+        let mut candidates = or_warn(store.list(&ListFilter {
             status: vec![Status::Todo, Status::Queued],
             ..ListFilter::default()
-        });
+        }));
         // The test lane also takes the issues whose dev flow ended: in progress, phase `to-test`.
         let in_progress = in_progress.unwrap_or_else(|| list_in_progress(store));
         candidates.extend(
@@ -1097,7 +1100,7 @@ impl Dispatcher {
             .filter_map(|t| t.template.clone())
             .collect();
 
-        let stats = budget::BudgetStats::load(&self.vault_root);
+        let stats = self.budget_stats();
         let eval = self.sessions.evaluate_budget(
             &running_records,
             &mix,
@@ -1113,7 +1116,7 @@ impl Dispatcher {
         let bug_keys = if candidates.is_empty() {
             HashSet::new()
         } else {
-            store.bug_keys()
+            or_warn(store.bug_keys())
         };
         let mut holders = if candidates.is_empty() {
             HashMap::new()
@@ -1129,9 +1132,9 @@ impl Dispatcher {
         let flows_engine = lock(&self.flows).clone();
         let (dev_flows, bug_flows, test_flows) = flows_engine
             .as_ref()
-            .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
+            .map(|engine| engine.lane_load_with_bugs(&|| or_warn(store.bug_keys())))
             .unwrap_or_default();
-        let statuses = store.statuses_of(&aidp_tickets::links::blocker_keys(&candidates));
+        let statuses = or_warn(store.statuses_of(&aidp_tickets::links::blocker_keys(&candidates)));
         let mut dispatch_plan = plan::plan_with_lanes(
             &candidates,
             &running_slots,
@@ -1151,7 +1154,7 @@ impl Dispatcher {
         dispatch_plan.skipped.extend(
             flow_owned
                 .into_iter()
-                .map(|key| (key, plan::SkipReason::FlowOwned)),
+                .map(|key| (key, plan::PlanSkipReason::FlowOwned)),
         );
         for launch in &dispatch_plan.launches {
             if let Some(detail) = &launch.detail {
@@ -1175,10 +1178,10 @@ impl Dispatcher {
     /// Only services with such a ticket are asked, so an idle project costs no git call.
     fn worktree_holders(&self, store: &TicketStore) -> HashMap<String, Vec<String>> {
         let mut candidates_by_service: HashMap<String, Vec<String>> = HashMap::new();
-        for ticket in store.list(&ListFilter {
+        for ticket in or_warn(store.list(&ListFilter {
             status: vec![Status::InProgress, Status::InReview, Status::Blocked],
             ..ListFilter::default()
-        }) {
+        })) {
             candidates_by_service
                 .entry(ticket.service)
                 .or_default()
@@ -1192,7 +1195,7 @@ impl Dispatcher {
             let live: HashSet<String> = worktrees::list(
                 self.worktree_ops.runner.as_ref(),
                 Path::new(&project.path),
-                &self.vault_root,
+                store.vault_root(),
             )
             .iter()
             .filter_map(|entry| worktrees::worktree_owner(&entry.path))
@@ -1208,7 +1211,10 @@ impl Dispatcher {
     /// Re-reads the configuration files and logs once whenever their validity changes. A file that
     /// does not parse leaves the dispatcher inert: nothing is claimed, synced or launched.
     pub fn refresh_config_error(&self) -> Option<String> {
-        let current = aidp_tickets::config::config_error(&self.vault_root);
+        let current = self
+            .vault_root
+            .as_deref()
+            .and_then(aidp_tickets::config::config_error);
         let mut known = lock(&self.config_error);
         if *known != current {
             match &current {
@@ -1228,14 +1234,14 @@ impl Dispatcher {
     /// Dry run: builds the same plan a real tick would, launches nothing,
     /// writes nothing.
     pub fn plan_only(&self) -> Value {
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return report_value(UnplannedReport {
                 mode: DispatcherMode::NoVault.as_str(),
                 launches: Vec::new(),
                 skipped: Vec::new(),
             });
-        }
-        let store = match TicketStore::open(&self.vault_root) {
+        };
+        let store = match TicketStore::open(vault) {
             Ok(s) => s,
             Err(e) => {
                 return report_value(DispatchErrorReport {
@@ -1244,17 +1250,15 @@ impl Dispatcher {
             }
         };
         let built = self.build_plan(&store, None);
-        let mut v = serde_json::to_value(&built.dispatch_plan).unwrap_or_else(|_| json!({}));
-        if let Some(obj) = v.as_object_mut() {
-            if store.config().dispatcher.paused {
-                obj.insert("mode".to_string(), json!(DispatcherMode::Paused.as_str()));
-            }
-            obj.insert(
-                "budget".to_string(),
-                serde_json::to_value(&built.budget_state).unwrap_or_else(|_| json!({})),
-            );
-        }
-        v
+        report_value(PlanPreview {
+            plan: &built.dispatch_plan,
+            mode: store
+                .config()
+                .dispatcher
+                .paused
+                .then(|| DispatcherMode::Paused.as_str()),
+            budget: &built.budget_state,
+        })
     }
 
     /// One dispatch cycle: never panics, never holds a lock across `start()`, never waits on another tick.
@@ -1318,28 +1322,25 @@ impl Dispatcher {
             None if force_key.is_some() => lock(&self.tick_lock),
             None => return busy_report(reason),
         };
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             if !self.warned_no_vault.swap(true, Ordering::SeqCst) {
                 warn!(
                     "no vault configured (AIDP_VAULT / ~/.aidp/config.json); every tick is a no-op until one is set"
                 );
             }
             return idle_report(DispatcherMode::NoVault.as_str(), reason);
-        }
+        };
 
-        let store = match TicketStore::open(&self.vault_root) {
+        let store = match TicketStore::open(vault) {
             Ok(s) => s,
             Err(e) => {
-                error!(
-                    "cannot open the ticket store at {}: {e}",
-                    self.vault_root.display()
-                );
+                error!("cannot open the ticket store at {}: {e}", vault.display());
                 return report_value(DispatchErrorReport {
                     error: e.to_string(),
                 });
             }
         };
-        aidp_tickets::config::apply_system_settings(&self.vault_root);
+        aidp_tickets::config::apply_system_settings(vault);
 
         if let Some(error) = self.refresh_config_error() {
             return invalid_config_report(reason, &error);
@@ -1377,8 +1378,8 @@ impl Dispatcher {
         // budget verdict too.
         let was_waiting = {
             let previous = lock(&self.state);
-            previous.mode == DispatcherMode::Waiting.as_str()
-                || holds_launches(&previous.budget.verdict)
+            previous.mode == Some(DispatcherMode::Waiting)
+                || holds_launches(previous.budget.verdict)
         };
         let BuiltPlan {
             dispatch_plan,
@@ -1389,7 +1390,7 @@ impl Dispatcher {
             manual_warnings,
         } = self.build_plan(&store, shared_in_progress);
 
-        let is_waiting = holds_launches(&budget_state.verdict);
+        let is_waiting = holds_launches(budget_state.verdict);
         let wait_until = match &rich_verdict {
             budget::Verdict::Wait { until_ms, .. } => iso_of_millis(*until_ms),
             _ => None,
@@ -1456,13 +1457,13 @@ impl Dispatcher {
             self.record_launch_warnings(&mut state_running, &launched_sessions, &manual_warnings);
 
         let state = DispatcherState {
-            mode: if cfg.paused {
-                DispatcherMode::Paused.as_str().to_string()
+            mode: Some(if cfg.paused {
+                DispatcherMode::Paused
             } else if is_waiting {
-                DispatcherMode::Waiting.as_str().to_string()
+                DispatcherMode::Waiting
             } else {
-                DispatcherMode::Normal.as_str().to_string()
-            },
+                DispatcherMode::Normal
+            }),
             paused: cfg.paused,
             wait_until: if is_waiting { wait_until } else { None },
             last_tick_at: now_iso(),
@@ -1540,7 +1541,7 @@ impl Dispatcher {
     ) -> Option<String> {
         let holders = self.worktree_holders(store);
         let service_holders = holders.get(&ticket.service).map(Vec::as_slice)?;
-        let bug_keys = store.bug_keys();
+        let bug_keys = or_warn(store.bug_keys());
         manual_cap_warning(
             service_holders,
             store.config().dispatcher.max_worktrees_per_project,
@@ -1561,7 +1562,9 @@ impl Dispatcher {
             Ok((ticket, _body, _extra)) => ticket,
             Err(e) => {
                 error!("forced start: cannot re-read ticket {key}: {e}");
-                return ForcedLaunch::without_session(skipped(aidp_tickets::SkipReason::Vanished));
+                return ForcedLaunch::without_session(skipped(
+                    aidp_tickets::models::enums::LaunchFailure::Vanished,
+                ));
             }
         };
         let catalog = self.catalog();
@@ -1604,7 +1607,7 @@ impl Dispatcher {
     /// return a no-op report; `None` lets the caller run a real tick and emit `dispatcher.resumed`.
     fn waiting_noop(&self, store: &TicketStore, reason: &str) -> Option<Value> {
         let prev = lock(&self.state).clone();
-        if prev.mode != DispatcherMode::Waiting.as_str() {
+        if prev.mode != Some(DispatcherMode::Waiting) {
             return None;
         }
         let until_ms = prev.wait_until.as_deref().and_then(millis_of)?;
@@ -1612,7 +1615,7 @@ impl Dispatcher {
         if now >= until_ms {
             return None;
         }
-        let (next_wait_until, next_budget) = if !prev.budget.verdict.is_empty() {
+        let (next_wait_until, next_budget) = if prev.budget.verdict.is_some() {
             let eval = self.evaluate_idle_budget(store);
             let reopened = match eval.verdict {
                 budget::Verdict::Allow { max_launches, .. } => max_launches > 0,
@@ -1635,7 +1638,7 @@ impl Dispatcher {
             (prev.wait_until, prev.budget)
         };
         let state = DispatcherState {
-            mode: DispatcherMode::Waiting.as_str().to_string(),
+            mode: Some(DispatcherMode::Waiting),
             paused: false,
             wait_until: next_wait_until,
             last_tick_at: now_iso(),
@@ -1665,7 +1668,7 @@ impl Dispatcher {
         key: &str,
     ) -> Option<Value> {
         let prev = lock(&self.state).clone();
-        if prev.mode != DispatcherMode::Waiting.as_str() {
+        if prev.mode != Some(DispatcherMode::Waiting) {
             return None;
         }
         let until_ms = prev.wait_until.as_deref().and_then(millis_of)?;
@@ -1675,7 +1678,7 @@ impl Dispatcher {
 
         let forced = self.run_forced_launch(store, key, FORCED_OVER_BUDGET_REASON);
         let state = DispatcherState {
-            mode: DispatcherMode::Waiting.as_str().to_string(),
+            mode: Some(DispatcherMode::Waiting),
             paused: false,
             wait_until: prev.wait_until,
             slots: prev.slots,
@@ -1723,7 +1726,7 @@ impl Dispatcher {
         };
         self.write_state(store, &state);
         let report = report_value(DispatchReport {
-            mode: Some(state.mode),
+            mode: Some(state.mode.map_or("", DispatcherMode::as_str).to_string()),
             launched,
             skipped,
             slots_used: Some(state.slots.used),
@@ -1762,12 +1765,12 @@ impl Dispatcher {
         let flows_engine = lock(&self.flows).clone();
         let (dev_flows, bug_flows, _) = flows_engine
             .as_ref()
-            .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
+            .map(|engine| engine.lane_load_with_bugs(&|| or_warn(store.bug_keys())))
             .unwrap_or_default();
         let lanes = plan::LaneLoad {
             dev_flows,
             bug_flows,
-            bug_keys: store.bug_keys(),
+            bug_keys: or_warn(store.bug_keys()),
             ..plan::LaneLoad::default()
         };
         let (dev_used, bug_used) = plan::lane_usage(&running, &lanes);
@@ -1779,12 +1782,14 @@ impl Dispatcher {
         };
 
         let forced = if lane_full {
-            ForcedLaunch::without_session(skipped(aidp_tickets::SkipReason::NoSlot))
+            ForcedLaunch::without_session(skipped(
+                aidp_tickets::models::enums::LaunchFailure::NoSlot,
+            ))
         } else {
             self.run_forced_launch(store, key, FORCED_OVER_PAUSE_REASON)
         };
         let state = DispatcherState {
-            mode: DispatcherMode::Paused.as_str().to_string(),
+            mode: Some(DispatcherMode::Paused),
             paused: true,
             wait_until: None,
             slots: SlotsState {
@@ -1904,11 +1909,11 @@ impl Dispatcher {
         // A pause written after this tick read the config wins: re-read it under `pause_lock`.
         let _pause_guard = lock(&self.pause_lock);
         let mut state = state.clone();
-        let paused = aidp_tickets::config::load(&self.vault_root)
-            .dispatcher
-            .paused;
-        if state.paused != paused {
-            apply_pause(&mut state, paused);
+        if let Some(vault) = self.vault_root.as_deref() {
+            let paused = aidp_tickets::config::load(vault).dispatcher.paused;
+            if state.paused != paused {
+                apply_pause(&mut state, paused);
+            }
         }
         let state = &state;
         *lock(&self.state) = state.clone();
@@ -1928,13 +1933,16 @@ impl Dispatcher {
     }
 
     pub fn state_json(&self) -> Value {
-        let mut value = serde_json::to_value(&*lock(&self.state)).unwrap_or_else(|_| json!({}));
-        if let (Some(error), Some(object)) = (self.config_error(), value.as_object_mut()) {
-            object.insert("mode".to_string(), json!(DispatcherMode::Paused.as_str()));
-            object.insert(FIELD_PAUSED.to_string(), json!(true));
-            object.insert(FIELD_CONFIG_ERROR.to_string(), json!(error));
+        let mut state = lock(&self.state).clone();
+        let config_error = self.config_error();
+        if config_error.is_some() {
+            state.mode = Some(DispatcherMode::Paused);
+            state.paused = true;
         }
-        value
+        report_value(DispatcherStateReport {
+            state,
+            config_error,
+        })
     }
 
     /// Budget explainer for `GET /api/dispatcher/budget`: persisted verdict, live windows, reserves, stats.
@@ -1958,12 +1966,12 @@ impl Dispatcher {
             }
         });
 
-        let budget_cfg = if self.vault_root.as_os_str().is_empty() {
-            aidp_tickets::config::BudgetConfig::default()
-        } else {
-            aidp_tickets::config::load(&self.vault_root).budget
-        };
-        let stats = budget::BudgetStats::load(&self.vault_root);
+        let budget_cfg = self
+            .vault_root
+            .as_deref()
+            .map(|vault| aidp_tickets::config::load(vault).budget)
+            .unwrap_or_default();
+        let stats = self.budget_stats();
 
         report_value(BudgetExplainer {
             verdict: &persisted,
@@ -1982,10 +1990,10 @@ impl Dispatcher {
     /// The leaf is patched in place so comments, blank lines and key order survive; the whole `Config`
     /// is re-serialized only when the file is missing or its shape is out of reach of the patch.
     pub fn set_paused(&self, paused: bool, actor: &str) -> anyhow::Result<bool> {
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             anyhow::bail!("cannot change the pause state: no vault configured");
-        }
-        if let Some(error) = aidp_tickets::config::config_error(&self.vault_root) {
+        };
+        if let Some(error) = aidp_tickets::config::config_error(vault) {
             return Err(crate::models::ApiRefusal {
                 status: crate::models::enums::ApiStatus::Conflict,
                 message: format!(
@@ -1996,12 +2004,12 @@ impl Dispatcher {
         }
         let _config_guard = aidp_tickets::config::lock_updates();
         let _pause_guard = lock(&self.pause_lock);
-        let mut cfg = aidp_tickets::config::load(&self.vault_root);
+        let mut cfg = aidp_tickets::config::load(vault);
         if cfg.dispatcher.paused == paused {
             return Ok(paused);
         }
         cfg.dispatcher.paused = paused;
-        let path = aidp_tickets::config::config_file(&self.vault_root)?;
+        let path = aidp_tickets::config::config_file(vault)?;
         let text = match patched_paused_text(&path, paused) {
             Some(text) => text,
             None => serde_yaml::to_string(&cfg)?,
@@ -2075,16 +2083,16 @@ impl Dispatcher {
             Ok(v) => v,
             Err(e) => {
                 error!("cannot re-read ticket {}: {e}", l.key);
-                return skipped(aidp_tickets::SkipReason::Vanished);
+                return skipped(aidp_tickets::models::enums::LaunchFailure::Vanished);
             }
         };
         if plan_updated_at.get(&l.key) != Some(&ticket.updated) {
-            return skipped(aidp_tickets::SkipReason::ChangedSincePlan);
+            return skipped(aidp_tickets::models::enums::LaunchFailure::ChangedSincePlan);
         }
 
         let Some(project) = self.projects.get(&l.service) else {
             return skipped_with_detail(
-                aidp_tickets::SkipReason::NeedsRouting,
+                aidp_tickets::models::enums::LaunchFailure::NeedsRouting,
                 format!(
                     "no project named `{}` — run `aidp ticket route {} <service>`",
                     l.service, l.key
@@ -2109,7 +2117,7 @@ impl Dispatcher {
         }
 
         if self.native_workspace_busy(&project.path, &l.key) {
-            return skipped(aidp_tickets::SkipReason::WorkspaceBusy);
+            return skipped(aidp_tickets::models::enums::LaunchFailure::WorkspaceBusy);
         }
 
         let queued_from = match store.update_with(&l.key, |fresh, _, _| {
@@ -2130,11 +2138,11 @@ impl Dispatcher {
             }
             Ok((_, Err(e))) => {
                 error!("cannot queue {}: {e}", l.key);
-                return skipped(aidp_tickets::SkipReason::IllegalTransition);
+                return skipped(aidp_tickets::models::enums::LaunchFailure::IllegalTransition);
             }
             Err(e) => {
                 error!("cannot save {} as queued: {e}", l.key);
-                return skipped(aidp_tickets::SkipReason::SaveFailed);
+                return skipped(aidp_tickets::models::enums::LaunchFailure::SaveFailed);
             }
         };
         let queued_event = Event::new(
@@ -2149,10 +2157,10 @@ impl Dispatcher {
 
         let inputs_value = match &l.demand {
             plan::Demand::Issue { number } => {
-                json!({ INPUT_ISSUE: number.to_string(), INPUT_TRACK: l.track })
+                json!({ INPUT_ISSUE: number.to_string(), INPUT_TRACK: l.track.as_str() })
             }
             plan::Demand::Prompt { feature, .. } => {
-                json!({ INPUT_PROMPT: body, INPUT_FEATURE: feature, INPUT_TRACK: l.track })
+                json!({ INPUT_PROMPT: body, INPUT_FEATURE: feature, INPUT_TRACK: l.track.as_str() })
             }
         };
         let inputs_path = legacy_state_path(store.vault_root())
@@ -2160,7 +2168,7 @@ impl Dispatcher {
             .join(format!("{}{INPUTS_FILE_SUFFIX}", l.key));
         if let Err(e) = write_ascii_json(&inputs_path, &inputs_value) {
             error!("cannot write inputs file for {}: {e}", l.key);
-            return skipped(aidp_tickets::SkipReason::InputsFileFailed);
+            return skipped(aidp_tickets::models::enums::LaunchFailure::InputsFileFailed);
         }
 
         let req = dispatcher_start_request(
@@ -2216,7 +2224,7 @@ impl Dispatcher {
                     Ok(None) => {}
                     Err(e) => error!("cannot save {} after queue-race: {e}", l.key),
                 }
-                skipped(aidp_tickets::SkipReason::QueueRace)
+                skipped(aidp_tickets::models::enums::LaunchFailure::QueueRace)
             }
         }
     }
@@ -2225,17 +2233,17 @@ impl Dispatcher {
     /// A ticket with an active flow run is skipped, never started twice.
     fn start_delivery_flow(&self, store: &TicketStore, l: &plan::Launch) -> LaunchAttemptOutcome {
         let Some(engine) = lock(&self.flows).clone() else {
-            return skipped(aidp_tickets::SkipReason::FlowUnavailable);
+            return skipped(aidp_tickets::models::enums::LaunchFailure::FlowUnavailable);
         };
         let Some(flow) = l.flow.as_deref() else {
-            let reason = plan::SkipReason::NoFlow;
+            let reason = plan::PlanSkipReason::NoFlow;
             return LaunchAttemptOutcome::Skipped {
                 reason: (&reason).into(),
                 detail: reason.detail(),
             };
         };
         let Ok((ticket, _, _)) = store.get(&l.key) else {
-            return skipped(aidp_tickets::SkipReason::Vanished);
+            return skipped(aidp_tickets::models::enums::LaunchFailure::Vanished);
         };
         let ticket_value = match serde_json::to_value(&ticket) {
             Ok(value) => value,
@@ -2245,7 +2253,7 @@ impl Dispatcher {
             Ok(state) => self.record_flow_started(store, l, &state.def.id),
             Err(e) => match e.downcast_ref::<FlowEngineError>() {
                 Some(FlowEngineError::Conflict { .. }) => {
-                    skipped(aidp_tickets::SkipReason::FlowActive)
+                    skipped(aidp_tickets::models::enums::LaunchFailure::FlowActive)
                 }
                 _ => {
                     error!("flow start failed for {}: {e}", l.key);
@@ -2293,7 +2301,7 @@ impl Dispatcher {
                 return LaunchAttemptOutcome::Launched(flow_ref);
             }
             Err(e) if e.downcast_ref::<aidp_core::DomainError>().is_some() => {
-                return skipped(aidp_tickets::SkipReason::Vanished);
+                return skipped(aidp_tickets::models::enums::LaunchFailure::Vanished);
             }
             Err(e) => {
                 error!("cannot save {} as flow-started: {e}", l.key);
@@ -2326,11 +2334,11 @@ impl Dispatcher {
 
     /// True when a session or a live native run already holds the ticket's workspace.
     fn native_workspace_busy(&self, project_path: &str, key: &str) -> bool {
-        let Some(launcher) = &self.launcher else {
+        let (Some(launcher), Some(vault)) = (&self.launcher, self.vault_root.as_deref()) else {
             return false;
         };
         let repo = aidp_core::vault::repo_segment(Path::new(project_path));
-        let workspace = crate::flows::lock::workspace_key(&self.vault_root, &repo, key);
+        let workspace = crate::flows::lock::workspace_key(vault, &repo, key);
         self.sessions.is_workspace_busy(&workspace)
             || launcher.native().list().iter().any(|view| {
                 is_live_native(view.status) && view.request.ticket.as_deref() == Some(key)
@@ -2460,7 +2468,7 @@ impl Dispatcher {
                 }
                 warn!("cannot check the pull requests of {key}: {}", e.detail());
                 return Some(skipped_with_detail(
-                    aidp_tickets::SkipReason::PrCheckFailed,
+                    aidp_tickets::models::enums::LaunchFailure::PrCheckFailed,
                     e.detail(),
                 ));
             }
@@ -2481,7 +2489,9 @@ impl Dispatcher {
             }
             Err(e) => {
                 error!("cannot save {key} after adoption: {e}");
-                return Some(skipped(aidp_tickets::SkipReason::SaveFailed));
+                return Some(skipped(
+                    aidp_tickets::models::enums::LaunchFailure::SaveFailed,
+                ));
             }
         };
         self.announce_adoption(&ticket, &event);
@@ -2498,7 +2508,9 @@ impl Dispatcher {
 
     /// Journals the adoption transition (already saved) and announces it.
     fn announce_adoption(&self, ticket: &aidp_tickets::model::Ticket, event: &Event) {
-        ledger::append(&self.vault_root, event);
+        if let Some(vault) = self.vault_root.as_deref() {
+            ledger::append(vault, event);
+        }
         emit_ticket_status(&self.bus, &ticket.key, ticket.status.as_str());
     }
 
@@ -2554,10 +2566,10 @@ impl Dispatcher {
             .chain(self.live_native_run_ids())
             .collect();
 
-        let in_progress = store.list(&ListFilter {
+        let in_progress = or_warn(store.list(&ListFilter {
             status: vec![Status::InProgress],
             ..ListFilter::default()
-        });
+        }));
 
         for candidate in in_progress {
             let Some(session_id) = candidate.autopilot.session_id.clone() else {
@@ -2613,10 +2625,10 @@ impl Dispatcher {
     /// Move `in-review` tickets with a PR number to merged or closed as `gh pr view` reports.
     /// It shells out to `gh` once per ticket, so it only runs on the housekeeping tick.
     fn probe_reviews(&self, store: &TicketStore) {
-        let in_review = store.list(&ListFilter {
+        let in_review = or_warn(store.list(&ListFilter {
             status: vec![Status::InReview],
             ..ListFilter::default()
-        });
+        }));
 
         for candidate in in_review {
             let recorded_number = candidate.autopilot.pr.as_ref().and_then(|pr| pr.number);
@@ -2665,8 +2677,9 @@ impl Dispatcher {
                 pr_state,
                 lifecycle::PrState::Merged | lifecycle::PrState::Closed
             ) {
+                let head = PrHead::deserialize(&view).unwrap_or_default();
                 let merged_oid = matches!(pr_state, lifecycle::PrState::Merged)
-                    .then(|| view.get(HEAD_SHA_KEY).and_then(Value::as_str))
+                    .then_some(head.head_ref_oid.as_deref())
                     .flatten();
                 self.remove_ticket_worktree(&ticket.key, &ticket.service, merged_oid);
             }
@@ -2699,13 +2712,11 @@ impl Dispatcher {
     /// The shared opening of the session bus handlers: vault, `sessionId`, session, origin, store, ticket.
     /// Returns `None` at the first failing check; only dispatcher-owned ticket sessions are adopted.
     fn resolve_bus_event(&self, data: &Value) -> Option<ResolvedBusEvent> {
-        if self.vault_root.as_os_str().is_empty() {
-            return None;
-        }
+        let vault = self.vault_root.as_deref()?;
         let session_id = data[FIELD_SESSION_ID].as_str()?;
         let rec = self.sessions.get(session_id)?;
         let key = dispatcher_ticket_key(&rec.origin)?.to_string();
-        let store = TicketStore::open(&self.vault_root).ok()?;
+        let store = TicketStore::open(vault).ok()?;
         store.get(&key).ok()?;
         Some(ResolvedBusEvent { store, key, rec })
     }
@@ -2729,7 +2740,7 @@ impl Dispatcher {
         if data["applied"].as_bool() == Some(true) {
             return;
         }
-        if lock(&self.state).mode == DispatcherMode::Waiting.as_str() {
+        if lock(&self.state).mode == Some(DispatcherMode::Waiting) {
             self.tick_local(TICK_REASON_QUOTA_UPDATED);
         }
     }
@@ -2743,7 +2754,7 @@ impl Dispatcher {
 
     /// A finished ticket (`done`, `cancelled`, or `blocked: pr-closed`) frees its worktree.
     fn on_ticket_status(&self, data: &Value) {
-        let status = data[FIELD_STATUS].as_str();
+        let status = data["status"].as_str();
         if status == Some(Status::Cancelled.as_str()) {
             if let Some(key) = data[FIELD_KEY].as_str() {
                 self.release_worktree_of(key, Some(Status::Cancelled), ReleaseRule::Local);
@@ -2761,10 +2772,10 @@ impl Dispatcher {
 
     /// Check and delete the worktree of ticket `key`; `required` guards against stale events.
     pub fn release_worktree_of(&self, key: &str, required: Option<Status>, rule: ReleaseRule) {
-        if self.vault_root.as_os_str().is_empty() {
+        let Some(vault) = self.vault_root.as_deref() else {
             return;
-        }
-        let Ok(store) = TicketStore::open(&self.vault_root) else {
+        };
+        let Ok(store) = TicketStore::open(vault) else {
             return;
         };
         let Ok((ticket, _body, _extra)) = store.get(key) else {
@@ -2798,12 +2809,13 @@ impl Dispatcher {
         service: &str,
         merged_oid: Option<&str>,
     ) -> WorktreeRemoval {
-        let Some(project) = self.projects.get(service) else {
+        let (Some(project), Some(vault)) = (self.projects.get(service), self.vault_root.as_deref())
+        else {
             return WorktreeRemoval::Absent;
         };
         let project_path = Path::new(&project.path);
         let repo = aidp_core::vault::repo_segment(project_path);
-        let path = worktrees::worktree_path(&self.vault_root, &repo, key);
+        let path = worktrees::worktree_path(vault, &repo, key);
         if !path.is_dir() {
             return WorktreeRemoval::Absent;
         }
@@ -2869,12 +2881,18 @@ impl Dispatcher {
                 (project.id.clone(), merged)
             })
             .collect();
-        if !self.vault_root.as_os_str().is_empty() {
-            if let Ok(store) = TicketStore::open(&self.vault_root) {
-                let worktrees = worktree_dirs(&self.vault_root);
+        if let Some(vault) = self.vault_root.as_deref() {
+            if let Ok(store) = TicketStore::open(vault) {
+                let worktrees = worktree_dirs(vault);
                 let held_keys: Vec<String> =
                     worktrees.iter().map(|(_, key, _)| key.clone()).collect();
-                let statuses = store.statuses_of(&held_keys);
+                let (statuses, worktrees) = match store.statuses_of(&held_keys) {
+                    Ok(statuses) => (statuses, worktrees),
+                    Err(error) => {
+                        tracing::warn!("worktree sweep skipped: {:#}", anyhow::Error::new(error));
+                        Default::default()
+                    }
+                };
                 for (repo, key, path) in worktrees {
                     let removable = match statuses.get(&key) {
                         None => true,
@@ -2891,7 +2909,7 @@ impl Dispatcher {
                         let failure = WorktreeRemoveFailure {
                             key,
                             path: path.to_string_lossy().to_string(),
-                            error: format!("{NO_PROJECT_FOR_REPO} {repo}"),
+                            error: format!("no project registered for repo {repo}"),
                             attempts: WORKTREE_MISSING_ATTEMPTS,
                         };
                         self.report_remove_failure(&failure);
@@ -3082,11 +3100,14 @@ impl Dispatcher {
             concurrency,
         };
 
-        let mut stats = budget::BudgetStats::load(&self.vault_root);
+        let Some(vault) = self.vault_root.as_deref() else {
+            return;
+        };
+        let mut stats = budget::BudgetStats::load(vault);
         if !stats.record(&template, &sample, now) {
             return;
         }
-        if let Err(e) = stats.save(&self.vault_root) {
+        if let Err(e) = stats.save(vault) {
             error!("cannot save budget-stats.json: {e}");
         }
     }
@@ -3139,7 +3160,7 @@ impl Dispatcher {
             .as_deref()
             .and_then(crate::runs::pending_gate_stage)
             .or_else(|| parse_stage_from_question_text(data))
-            .unwrap_or_else(|| UNKNOWN_STAGE.to_string());
+            .unwrap_or_else(|| "?".to_string());
 
         let (ticket, event) =
             match store.update_with(&key, |fresh, _, _| Ok(lifecycle::on_gate(fresh, &stage))) {

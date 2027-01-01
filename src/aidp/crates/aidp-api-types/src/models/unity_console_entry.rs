@@ -1,4 +1,5 @@
 use super::enums::unity_console_level::UnityConsoleLevel;
+use super::enums::unity_console_source::UnityConsoleSource;
 use serde::{Deserialize, Serialize};
 
 /// One entry from Unity's console sources (Editor.log, compile gate, or heartbeat).
@@ -12,5 +13,5 @@ pub struct UnityConsoleEntry {
     pub stack: Option<String>,
     pub file: Option<String>,
     pub line: Option<u32>,
-    pub source: String,
+    pub source: UnityConsoleSource,
 }

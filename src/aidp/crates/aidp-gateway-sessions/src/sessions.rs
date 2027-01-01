@@ -234,7 +234,7 @@ use session_launch_input::{
 };
 pub use session_launch_input::{
     decide_chain, inherit_budget, max_chain_depth, validate_effort, validate_model,
-    validate_permission_mode, ChainDecision, EFFORTS, MAX_CHAIN_DEPTH, PERMISSION_MODES,
+    validate_permission_mode, ChainDecision, EFFORTS, MAX_CHAIN_DEPTH,
 };
 
 #[path = "session_launch.rs"]

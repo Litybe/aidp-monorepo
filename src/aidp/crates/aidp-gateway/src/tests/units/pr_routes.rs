@@ -1,26 +1,27 @@
 //! PR status routes and webhook-driven cache invalidation.
 
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use aidp_gateway_flows::prs::PR_STATUS_EVENT;
 use aidp_integrations::gh::install_runner;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
+use aidp_util::env::VAULT_ENV;
+use aidp_util::names::PIPELINES_DIR;
+use aidp_util::names::PROJECTS_FILE;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
-const VAULT_ENV: &str = "AIDP_VAULT";
 const HOOK_TOKEN: &str = "hook-secret";
 const TICKET_KEY: &str = "LOC-99";
 const SERVICE: &str = "svc";
-const PIPELINES_DIR: &str = "Pipelines";
 const NO_PR_REASON: &str = "no-pull-request";
 const EVENT_HEADER: &str = "X-GitHub-Event";
 const SIGNATURE_HEADER: &str = "X-Hub-Signature-256";
 const EVENT_CHECK_RUN: &str = "check_run";
-const PR_STATUS_EVENT: &str = "pr.status";
 const GITHUB_CHECK_RUN_EVENT: &str = "github.check_run";
 const UNKNOWN_AUTOMATION: &str = "no-such-automation";
 const REPO: &str = "acme/widgets";
@@ -30,7 +31,6 @@ const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_BAD_REQUEST: u16 = 400;
 const DEFAULTS_SEEDED_FILE: &str = ".defaults-seeded";
 const LOOPBACK_HOST: &str = "127.0.0.1";
-const PROJECTS_FILE: &str = "projects.json";
 const GRAPHQL_ARG: &str = "graphql";
 const COMPARE_SEGMENT: &str = "compare";
 const CLOSED_PAYLOAD: &str =

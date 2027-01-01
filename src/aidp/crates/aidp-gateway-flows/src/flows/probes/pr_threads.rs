@@ -1,6 +1,7 @@
 use crate::flows::registry::WaitProbe;
 use crate::models::constants::flow_probes::*;
 use crate::models::{ProbeContext, ProbeOutcome};
+use aidp_integrations::pr::PrStatus;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -24,6 +25,6 @@ impl WaitProbe for PrThreadsProbe {
     }
 }
 
-pub(super) fn actionable_count(status: &Value) -> Option<u64> {
-    status.get(KEY_THREADS)?.get(KEY_ACTIONABLE)?.as_u64()
+pub(super) fn actionable_count(status: &PrStatus) -> Option<u64> {
+    status.threads.actionable
 }

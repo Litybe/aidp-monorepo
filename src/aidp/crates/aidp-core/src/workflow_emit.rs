@@ -555,7 +555,7 @@ fn render_orphan_kinds_log(
     let orphans: Vec<String> = doc
         .tasks
         .iter()
-        .filter(|t| !claimed.contains(&t.kind))
+        .filter(|t| !claimed.contains(t.kind.as_str()))
         .map(|t| format!("{} ({})", t.id, t.kind))
         .collect();
     if orphans.is_empty() {
@@ -666,7 +666,7 @@ fn render_plan_stage(
         let suffix = task_section(&sched, t, true);
         let arg = format!(
             "{base_ref} + {suf} + up({needs})",
-            base_ref = base_for(&t.task.kind),
+            base_ref = base_for(t.task.kind.as_str()),
             suf = js_str(&suffix),
             needs = js_str_array(&spec.needs)
         );
@@ -678,7 +678,7 @@ fn render_plan_stage(
                 &agent_opts_with_skills(
                     spec,
                     &task_label(name, &t.task),
-                    &skills_for(&t.task.kind)
+                    &skills_for(t.task.kind.as_str())
                 ),
                 retries
             ),
@@ -705,7 +705,7 @@ fn render_plan_stage(
             let suffix = task_section(&sched, t, false);
             let arg = format!(
                 "{base_ref} + {suf} + up({needs})",
-                base_ref = base_for(&t.task.kind),
+                base_ref = base_for(t.task.kind.as_str()),
                 suf = js_str(&suffix),
                 needs = js_str_array(&spec.needs)
             );
@@ -717,7 +717,7 @@ fn render_plan_stage(
                 opts = agent_opts_with_skills(
                     spec,
                     &task_label(name, &t.task),
-                    &skills_for(&t.task.kind)
+                    &skills_for(t.task.kind.as_str())
                 ),
             ));
         }

@@ -48,10 +48,6 @@ pub const ENCODING_LIST_SEPARATOR: char = ',';
 pub const ENCODING_PARAM_SEPARATOR: char = ';';
 /// Quality parameter prefix of one `Accept-Encoding` item.
 pub const QUALITY_PREFIX: &str = "q=";
-/// Startup error when the UI directory is not an existing directory.
-pub const UI_DIR_NOT_A_DIRECTORY: &str = "the UI directory is not an existing directory";
-/// Startup warning when the UI directory holds no `index.html`.
-pub const UI_INDEX_MISSING: &str = "the UI directory holds no index.html: client routes answer 404";
 
 /// Known extensions and their content types; a missing file with one of them is a 404.
 pub const MIME_TYPES: &[(&str, &str)] = &[

@@ -2,6 +2,8 @@
 //! environment variable (when set) > config.json > built-in default. The call sites of the
 //! daemon read through [`stored`] and the typed readers below.
 
+use crate::models::settings_issue::SettingsIssue;
+use crate::models::settings_refusal::SettingsRefusal;
 use aidp_gateway_base::path_segments::api_segments;
 use std::path::Path;
 
@@ -121,13 +123,13 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
             .as_array()
             .is_some_and(|items| items.iter().all(|item| text_ok(item, absolute)))
     };
-    let range = |low: f64, high: f64| format!("{MESSAGE_RANGE} {low} and {high}");
+    let range = |low: f64, high: f64| format!("must be a number between {low} and {high}");
     match kind {
         _ if value.is_null() => Ok(()),
         Kind::Path if text_ok(value, true) => Ok(()),
         Kind::Path => Err(MESSAGE_ABSOLUTE_PATH.into()),
         Kind::OriginList if list_ok(false) => Ok(()),
-        Kind::OriginList => Err(MESSAGE_ORIGIN_LIST.into()),
+        Kind::OriginList => Err("must be a list of http:// or https:// origins".into()),
         Kind::Int((low, high)) if value.as_u64().is_some_and(|n| (low..=high).contains(&n)) => {
             Ok(())
         }
@@ -137,7 +139,7 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
         }
         Kind::Float((low, high)) => Err(range(low, high)),
         Kind::Bool if value.is_boolean() => Ok(()),
-        Kind::Bool => Err(MESSAGE_BOOL.into()),
+        Kind::Bool => Err("must be true, false or null".into()),
         Kind::Mode
             if value
                 .as_str()
@@ -145,7 +147,10 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
         {
             Ok(())
         }
-        Kind::Mode => Err(MESSAGE_PERMISSION_MODE.into()),
+        Kind::Mode => Err(
+            "must be a permission mode, e.g. default, acceptEdits, plan or bypassPermissions"
+                .into(),
+        ),
     }
 }
 
@@ -211,13 +216,17 @@ fn set_keep_null(document: &mut Value, key: &str, value: Value) {
 }
 
 fn invalid(issues: Vec<(String, String)>) -> (u16, Value) {
-    let issues: Vec<Value> = issues
+    let issues = issues
         .into_iter()
-        .map(|(key, message)| json!({ "key": key, "message": message }))
+        .map(|(key, message)| SettingsIssue { key, message })
         .collect();
     (
         ApiStatus::BadRequest.status(),
-        json!({ "error": MESSAGE_INVALID, "code": CODE_INVALID, "issues": issues }),
+        json!(SettingsRefusal {
+            code: CODE_INVALID,
+            error: MESSAGE_INVALID,
+            issues,
+        }),
     )
 }
 
@@ -242,7 +251,7 @@ fn merge(document: &mut Value, body: &Value) -> Result<(), Vec<(String, String)>
     }
     for (key, value) in flat {
         match FIELDS.iter().find(|(known, ..)| *known == key) {
-            None => issues.push((key, MESSAGE_UNKNOWN_KEY.into())),
+            None => issues.push((key, "unknown setting".into())),
             Some((known, _, kind)) => match valid(*kind, value) {
                 Ok(()) => updates.push((known, value.clone())),
                 Err(message) => issues.push((key, message)),

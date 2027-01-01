@@ -195,9 +195,18 @@ pub const COMMANDS_SUBDIR: &str = "commands";
 /// and `workflow emit`'s strict-mode admission gate must agree on — factored
 /// here so neither can drift from the other.
 pub fn registry_has_toolset(dir: &Path, agent_type: &str) -> bool {
-    std::fs::read_to_string(dir.join(format!("{agent_type}.md")))
-        .map(|s| s.lines().any(|l| l.trim_start().starts_with("tools:")))
-        .unwrap_or(false)
+    let path = dir.join(format!("{agent_type}.md"));
+    match std::fs::read_to_string(&path) {
+        Ok(text) => text
+            .lines()
+            .any(|line| line.trim_start().starts_with("tools:")),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%error, path = %path.display(), "unreadable agent definition");
+            }
+            false
+        }
+    }
 }
 
 /// Every restricted agentType this pipeline's stages — via

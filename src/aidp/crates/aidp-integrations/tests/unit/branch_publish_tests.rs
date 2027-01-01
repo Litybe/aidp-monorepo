@@ -1,4 +1,6 @@
 use super::*;
+use crate::models::constants::process::GH_PROGRAM;
+use aidp_core::process_runner::ProcessSpec;
 use aidp_core::DomainError;
 use aidp_testkit::TempWorkspace;
 use std::collections::{HashMap, VecDeque};
@@ -166,19 +168,56 @@ fn diff_args(base: &str) -> Vec<&str> {
         LITERAL_PATHS,
         DIFF,
         NO_RENAMES_FLAG,
-        NAME_STATUS_FLAG,
+        RAW_FLAG,
         NUL_FLAG,
         base,
         HEAD_REF,
     ]
 }
 
+const FILE_MODE: &str = "100644";
+const NO_MODE: &str = "000000";
+
+fn raw_record(mode: &str, status: &str, path: &str) -> String {
+    format!(":{FILE_MODE} {mode} 1111111 2222222 {status}\0{path}\0")
+}
+
 fn listing(records: &[(&str, &str)]) -> String {
     records
         .iter()
-        .flat_map(|(status, path)| [*status, *path])
-        .map(|token| format!("{token}\0"))
+        .map(|(status, path)| {
+            let mode = match *path {
+                SUBMODULE_PATH => GITLINK_MODE,
+                _ if *status == DELETED_STATUS_TEXT => NO_MODE,
+                _ => FILE_MODE,
+            };
+            raw_record(mode, status, path)
+        })
         .collect()
+}
+
+/// A file git cannot size fails the publish instead of leaving it out of the commit.
+#[test]
+fn a_file_git_cannot_read_fails_the_publish() {
+    let changed = object(CHANGED_PATH);
+    let tools = on_branch(BRANCH)
+        .with_git(
+            &[MERGE_BASE, HEAD_REF, &remote_ref(DEFAULT_BRANCH)],
+            Answer::ok(BASE_OID),
+        )
+        .with_git(
+            &diff_args(BASE_OID),
+            Answer::ok(&listing(&[(MODIFIED_STATUS, CHANGED_PATH)])),
+        )
+        .with_git(
+            &[CAT_FILE, SIZE_FLAG, &changed],
+            Answer::failed(GIT_ERROR_EXIT),
+        );
+
+    let error = publish_with(&tools, Some(BRANCH)).unwrap_err();
+
+    assert!(error.to_string().contains(CHANGED_PATH), "{error}");
+    assert_eq!(tools.bodies().len(), 1);
 }
 
 /// A worktree on `branch`, its origin on GitHub with `master` as default branch.
@@ -200,7 +239,6 @@ fn on_branch(branch: &str) -> FakeTools {
 fn first_publish() -> FakeTools {
     let changed = object(CHANGED_PATH);
     let added = object(ADDED_PATH);
-    let submodule = object(SUBMODULE_PATH);
     let default_ref = remote_ref(DEFAULT_BRANCH);
     on_branch(BRANCH)
         .with_git(&[MERGE_BASE, HEAD_REF, &default_ref], Answer::ok(BASE_OID))
@@ -223,10 +261,6 @@ fn first_publish() -> FakeTools {
             Answer::ok(&ADDED_CONTENT.len().to_string()),
         )
         .with_git(&[CAT_FILE, BLOB, &added], Answer::ok(ADDED_CONTENT))
-        .with_git(
-            &[CAT_FILE, SIZE_FLAG, &submodule],
-            Answer::failed(GIT_ERROR_EXIT),
-        )
         .with_git(
             &[LOG, LAST_COMMIT_FLAG, MESSAGE_FORMAT, HEAD_REF],
             Answer::ok(&format!("{HEADLINE}\n\n{BODY}\n")),
@@ -314,18 +348,23 @@ fn every_github_origin_form_names_the_owner_and_the_repository() {
     assert_eq!(expected.name_with_owner(), format!("{OWNER}/{NAME}"));
 }
 
-/// A NUL-separated listing reads as status and path pairs, paths with spaces kept whole.
+/// A NUL-separated listing reads as mode, status and path, paths with spaces kept whole.
 #[test]
-fn name_status_listing_reads_as_status_and_path_pairs() {
+fn raw_listing_reads_as_mode_status_and_path() {
     let text = listing(&[
         (MODIFIED_STATUS, SPACED_PATH),
         (DELETED_STATUS_TEXT, DELETED_PATH),
     ]);
+    let entry = |mode: &str, status: &str, path: &str| DiffEntry {
+        new_mode: mode.to_string(),
+        status: status.to_string(),
+        path: path.to_string(),
+    };
     assert_eq!(
-        name_status_entries(text.as_bytes()),
+        raw_entries(text.as_bytes()).unwrap(),
         vec![
-            (MODIFIED_STATUS.to_string(), SPACED_PATH.to_string()),
-            (DELETED_STATUS_TEXT.to_string(), DELETED_PATH.to_string()),
+            entry(FILE_MODE, MODIFIED_STATUS, SPACED_PATH),
+            entry(NO_MODE, DELETED_STATUS_TEXT, DELETED_PATH),
         ]
     );
 }

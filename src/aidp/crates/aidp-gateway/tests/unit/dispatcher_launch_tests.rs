@@ -117,7 +117,7 @@ fn rig(tag: &str, config: &str) -> Rig {
         engine_config,
     );
     let dispatcher = Dispatcher {
-        vault_root: vault.path().to_path_buf(),
+        vault_root: Some(vault.path().to_path_buf()),
         sessions,
         launcher: None,
         flows: Mutex::new(None),
@@ -186,7 +186,7 @@ fn launch_of(key: &str) -> plan::Launch {
         key: key.to_string(),
         service: SERVICE.to_string(),
         template: String::new(),
-        track: String::new(),
+        track: aidp_tickets::models::track::Track::Standard,
         demand: plan::Demand::Issue { number: 0 },
         manual: false,
         detail: None,
@@ -271,7 +271,7 @@ fn flow_launch_without_an_engine_is_skipped() {
 
     assert_eq!(
         skip_reason(outcome),
-        aidp_tickets::SkipReason::FlowUnavailable.as_str()
+        aidp_tickets::models::enums::LaunchFailure::FlowUnavailable.as_str()
     );
     assert_eq!(reload(&rig.store, KEY).status, Status::Todo);
 }
@@ -291,7 +291,7 @@ fn a_ticket_with_an_active_flow_is_not_launched_again() {
 
     assert_eq!(
         skip_reason(second),
-        aidp_tickets::SkipReason::FlowActive.as_str()
+        aidp_tickets::models::enums::LaunchFailure::FlowActive.as_str()
     );
     assert_eq!(rig.engine.list(None, None).len(), 1);
 }

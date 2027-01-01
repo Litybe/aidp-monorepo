@@ -1,4 +1,5 @@
 use super::*;
+use aidp_memory::models::enums::Via;
 use aidp_testkit::TempWorkspace;
 use std::fs;
 
@@ -508,8 +509,11 @@ fn the_hub_retriever_follows_the_embedder_and_the_lexical_flag() {
     let query = aidp_memory::SearchQuery::new("demo", "dash cooldown");
     let hybrid = hub.retriever(&store, None, false).search(&query).unwrap();
     let lexical = hub.retriever(&store, None, true).search(&query).unwrap();
-    assert!(hybrid.iter().any(|hit| hit.via == "hybrid"), "{hybrid:?}");
-    assert!(lexical.iter().all(|hit| hit.via == "bm25"));
+    assert!(
+        hybrid.iter().any(|hit| hit.via == Via::Hybrid),
+        "{hybrid:?}"
+    );
+    assert!(lexical.iter().all(|hit| hit.via == Via::Bm25));
 }
 
 #[test]

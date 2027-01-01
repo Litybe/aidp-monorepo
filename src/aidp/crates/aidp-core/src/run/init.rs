@@ -9,6 +9,7 @@ use crate::git::GitCli;
 use crate::id::{IdGen, SystemIdGen};
 use crate::models::constants::messages::UNKNOWN_REFUSAL;
 use crate::models::constants::stack as stack_const;
+use crate::models::enums::run_mode::RunMode;
 use crate::models::enums::Stack;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
@@ -17,9 +18,6 @@ use crate::stack;
 use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// `RunState::mode` value for a run driven by the daemon instead of the Workflow tool.
-pub const NATIVE_RUN_MODE: &str = "native";
 
 pub fn new_run_id() -> String {
     SystemIdGen.new_run_id(&SystemClock)
@@ -130,14 +128,14 @@ pub fn init_with(
     init_with_mode(pipeline_path, workspace_root, inputs, vault, ports, None)
 }
 
-/// [`init_with`] recording `mode` on the run; `Some(NATIVE_RUN_MODE)` marks a daemon-driven run.
+/// [`init_with`] recording `mode` on the run; `Some(RunMode::Native)` marks a daemon-driven run.
 pub fn init_with_mode(
     pipeline_path: &Path,
     workspace_root: &Path,
     inputs: serde_json::Value,
     vault: Option<&crate::vault::Vault>,
     ports: &RunPorts,
-    mode: Option<&str>,
+    mode: Option<RunMode>,
 ) -> anyhow::Result<RunState> {
     let pipe = pipeline::load(pipeline_path)?;
     let run_id = ports.ids.new_run_id(ports.clock);
@@ -168,7 +166,9 @@ pub fn init_with_mode(
     let pipelines_root = match (vault, &repo) {
         (Some(v), Some(r)) => {
             v.ensure_skeleton()?;
-            let _ = crate::vault::ensure_repo_ignores_vault_paths(workspace_root);
+            if let Err(error) = crate::vault::ensure_repo_ignores_vault_paths(workspace_root) {
+                tracing::warn!(%error, workspace = %workspace_root.display(), "run artifacts are not excluded from git");
+            }
             v.repo_dir(r)
         }
         _ => workspace_root.join(aidp_util::names::LEGACY_PIPELINES_DIR),
@@ -242,7 +242,7 @@ pub fn init_with_mode(
         guard_findings: Vec::new(),
         knowledge_snapshot: None,
         init_warnings,
-        mode: mode.map(str::to_string),
+        mode,
         autonomous: false,
         assumptions: Vec::new(),
         escalations: Vec::new(),

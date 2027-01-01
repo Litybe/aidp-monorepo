@@ -24,8 +24,12 @@ pub struct Model2VecEmbedder {
 impl Model2VecEmbedder {
     /// Loads `model.safetensors`, `tokenizer.json` and `config.json` from `dir`; the folder name is the model id.
     pub fn load(dir: &Path) -> Result<Self> {
-        let model = StaticModel::from_pretrained(dir, None, None, None)
-            .map_err(|error| MemoryError::Embedding(format!("{}: {error}", dir.display())))?;
+        let model = StaticModel::from_pretrained(dir, None, None, None).map_err(|error| {
+            MemoryError::EmbeddingFailed {
+                context: dir.display().to_string(),
+                cause: error.into(),
+            }
+        })?;
         let model_id = dir
             .file_name()
             .map(|name| name.to_string_lossy().to_string())

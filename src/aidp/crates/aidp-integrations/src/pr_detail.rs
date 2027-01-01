@@ -2,6 +2,7 @@
 
 use crate::gh::{derive_review_thread, THREADS_QUERY};
 use crate::graphql_args::GraphqlArgs;
+use crate::graphql_reply::graphql_reply;
 use crate::models::comment_point::CommentPoint;
 use crate::models::constants::gh_args::{API_COMMAND, HEADER_FLAG};
 use crate::models::constants::review_post::{
@@ -17,6 +18,12 @@ use crate::models::pr_review_summary::PrReviewSummary;
 use crate::models::raw_comment::RawComment;
 use crate::models::raw_user::RawUser;
 use crate::models::review_thread::ReviewThread;
+use crate::models::wire_actor::WireActor;
+use crate::models::wire_comment::WireComment;
+use crate::models::wire_connection::WireConnection;
+use crate::models::wire_data::WireData;
+use crate::models::wire_pr_file::WirePrFile;
+use crate::models::wire_pull_request::WirePullRequest;
 use crate::points::split_points;
 use crate::pr::{merge_graphql_pages, pr_status, PrStatus, ReviewState};
 use crate::pr_comments::{attach_ids, convert};
@@ -26,6 +33,7 @@ use crate::IntegrationError;
 use aidp_core::hunk_header;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::process_runner::ProcessRunner;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -56,67 +64,11 @@ const BAD_SLUG: &str = "repository slug (expected owner/name)";
 const NO_PR: &str = "pull request";
 const FILE_NOT_IN_DIFF: &str = "file in the pull request diff";
 
-const VIEWER_POINTER: &str = "/viewer/login";
-const PR_POINTER: &str = "/repository/pullRequest";
-const COMMENT_NODES_POINTER: &str = "/repository/pullRequest/comments/nodes";
-const THREAD_NODES_POINTER: &str = "/repository/pullRequest/reviewThreads/nodes";
-const HAS_NEXT_POINTER: &str = "/repository/pullRequest/comments/pageInfo/hasNextPage";
-const END_CURSOR_POINTER: &str = "/repository/pullRequest/comments/pageInfo/endCursor";
-const MORE_THREADS_POINTER: &str = "/repository/pullRequest/reviewThreads/pageInfo/hasNextPage";
-
-/// Field names read from or written to GitHub payloads.
-mod wire {
-    pub const ADDITIONS: &str = "additions";
-    pub const AUTHOR: &str = "author";
-    pub const AUTHORED_DATE: &str = "authoredDate";
-    pub const BODY: &str = "body";
-    pub const COMMIT: &str = "commit";
-    pub const COMMITS: &str = "commits";
-    pub const CREATED_AT: &str = "createdAt";
-    pub const DATABASE_ID: &str = "databaseId";
-    pub const DATA: &str = "data";
-    pub const DELETIONS: &str = "deletions";
-    pub const ERRORS: &str = "errors";
-    pub const FILENAME: &str = "filename";
-    pub const LOGIN: &str = "login";
-    pub const MESSAGE_HEADLINE: &str = "messageHeadline";
-    pub const NAME: &str = "name";
-    pub const NODES: &str = "nodes";
-    pub const OID: &str = "oid";
-    pub const PATCH: &str = "patch";
-    pub const PREVIOUS_FILENAME: &str = "previous_filename";
-    pub const REQUESTED_REVIEWER: &str = "requestedReviewer";
-    pub const REVIEW_REQUESTS: &str = "reviewRequests";
-    pub const REVIEWS: &str = "reviews";
-    pub const SHA: &str = "sha";
-    pub const STATE: &str = "state";
-    pub const STATUS: &str = "status";
-    pub const SUBMITTED_AT: &str = "submittedAt";
-    pub const URL: &str = "url";
-    pub const USER: &str = "user";
-}
-
-fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
-
-fn text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-fn login_of(value: &Value) -> String {
-    value
-        .get(wire::AUTHOR)
-        .and_then(|author| text(author, wire::LOGIN))
+fn login_of(actor: &Option<WireActor>) -> String {
+    actor
+        .as_ref()
+        .and_then(|actor| actor.login.clone())
         .unwrap_or_default()
-}
-
-fn nodes_of<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value
-        .get(key)
-        .and_then(|connection| connection.get(wire::NODES))
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
 }
 
 fn split_slug(repo: &str) -> Result<(&str, &str), IntegrationError> {
@@ -129,7 +81,7 @@ fn graphql_page(
     repo: &str,
     number: u64,
     cursor: Option<&str>,
-) -> Result<Value, IntegrationError> {
+) -> Result<WireData, IntegrationError> {
     let (owner, name) = split_slug(repo)?;
     let mut args = GraphqlArgs::new(DETAIL_QUERY)
         .string("owner", owner)
@@ -138,30 +90,24 @@ fn graphql_page(
     if let Some(after) = cursor {
         args = args.string("cursor", after);
     }
-    let body: Value = serde_json::from_str(&run_gh(runner, args.into_vec())?).map_err(upstream)?;
-    match body.get(wire::DATA) {
-        Some(data) if !data.is_null() => Ok(data.clone()),
-        _ => Err(upstream(
-            body.get(wire::ERRORS)
-                .map_or_else(|| NO_PR.to_string(), Value::to_string),
-        )),
+    let body = graphql_reply(&run_gh(runner, args.into_vec())?)
+        .map_err(IntegrationError::upstream_from)?;
+    match body.get("data") {
+        Some(data) if !data.is_null() => Ok(WireData::deserialize(data).unwrap_or_default()),
+        _ => Err(IntegrationError::upstream(NO_PR)),
     }
 }
 
-fn next_cursor(page: &Value) -> Option<String> {
-    if !page.pointer(HAS_NEXT_POINTER).and_then(Value::as_bool)? {
+fn pull_request_of(data: WireData) -> Option<WirePullRequest> {
+    data.repository?.pull_request
+}
+
+fn next_cursor(comments: Option<&WireConnection<WireComment>>) -> Option<String> {
+    let info = comments?.page_info.as_ref()?;
+    if !info.has_next_page? {
         return None;
     }
-    page.pointer(END_CURSOR_POINTER)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-}
-
-fn comment_nodes(page: &Value) -> Vec<Value> {
-    page.pointer(COMMENT_NODES_POINTER)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    info.end_cursor.clone()
 }
 
 /// Every review thread node, for a pull request holding more than one page of them.
@@ -169,7 +115,7 @@ fn all_thread_nodes(
     runner: &dyn ProcessRunner,
     repo: &str,
     number: u64,
-) -> Result<Value, IntegrationError> {
+) -> Result<Vec<Value>, IntegrationError> {
     let (owner, name) = split_slug(repo)?;
     let args = GraphqlArgs::new(THREADS_QUERY)
         .paginated()
@@ -177,23 +123,27 @@ fn all_thread_nodes(
         .string("name", name)
         .typed("number", number);
     let reply = run_gh(runner, args.into_vec())?;
-    merge_graphql_pages(serde_json::from_str(&reply).map_err(upstream)?)
-        .and_then(|data| data.pointer(THREAD_NODES_POINTER).cloned())
-        .ok_or_else(|| upstream(NO_PR))
+    merge_graphql_pages(graphql_reply(&reply).map_err(IntegrationError::upstream_from)?)
+        .and_then(|data| pull_request_of(WireData::deserialize(data).unwrap_or_default()))
+        .and_then(|pr| pr.review_threads)
+        .and_then(|threads| threads.nodes)
+        .ok_or_else(|| IntegrationError::upstream(NO_PR))
 }
 
-/// Fetches the PR data in one GraphQL query, looping its cursor until every comment is read.
+/// Fetches the viewer and the pull request in one GraphQL query, looping its cursor until every
+/// comment is read.
 fn fetch_detail_data(
     runner: &dyn ProcessRunner,
     repo: &str,
     number: u64,
-) -> Result<Value, IntegrationError> {
-    let mut data = graphql_page(runner, repo, number, None)?;
-    if data.pointer(PR_POINTER).is_none_or(Value::is_null) {
-        return Err(IntegrationError::not_found(format!("{NO_PR} #{number}")));
-    }
-    let mut comments = comment_nodes(&data);
-    let mut cursor = next_cursor(&data);
+) -> Result<(String, WirePullRequest), IntegrationError> {
+    let data = graphql_page(runner, repo, number, None)?;
+    let viewer = login_of(&data.viewer);
+    let mut pr = pull_request_of(data)
+        .ok_or_else(|| IntegrationError::not_found(format!("{NO_PR} #{number}")))?;
+    let first = pr.comments.take();
+    let mut cursor = next_cursor(first.as_ref());
+    let mut comments = first.and_then(|page| page.nodes).unwrap_or_default();
     let mut pages = 1;
     while let Some(after) = cursor {
         if pages >= MAX_COMMENT_PAGES {
@@ -205,37 +155,44 @@ fn fetch_detail_data(
             );
             break;
         }
-        let page = graphql_page(runner, repo, number, Some(&after))?;
-        comments.extend(comment_nodes(&page));
-        cursor = next_cursor(&page);
+        let page = pull_request_of(graphql_page(runner, repo, number, Some(&after))?)
+            .and_then(|pr| pr.comments);
+        cursor = next_cursor(page.as_ref());
+        comments.extend(page.and_then(|page| page.nodes).unwrap_or_default());
         pages += 1;
     }
-    if let Some(slot) = data.pointer_mut(COMMENT_NODES_POINTER) {
-        *slot = Value::Array(comments);
+    pr.comments = Some(WireConnection {
+        nodes: Some(comments),
+        ..WireConnection::default()
+    });
+    let more_threads = pr
+        .review_threads
+        .as_ref()
+        .and_then(|threads| threads.page_info.as_ref())
+        .and_then(|page| page.has_next_page);
+    if more_threads == Some(true) {
+        pr.review_threads = Some(WireConnection {
+            nodes: Some(all_thread_nodes(runner, repo, number)?),
+            ..WireConnection::default()
+        });
     }
-    if data.pointer(MORE_THREADS_POINTER).and_then(Value::as_bool) == Some(true) {
-        let threads = all_thread_nodes(runner, repo, number)?;
-        if let Some(slot) = data.pointer_mut(THREAD_NODES_POINTER) {
-            *slot = threads;
-        }
-    }
-    Ok(data)
+    Ok((viewer, pr))
 }
 
-fn commits_of(pr: &Value) -> Vec<PrCommit> {
-    nodes_of(pr, wire::COMMITS)
+fn commits_of(pr: &WirePullRequest) -> Vec<PrCommit> {
+    WireConnection::items(&pr.commits)
         .iter()
-        .filter_map(|node| node.get(wire::COMMIT))
+        .filter_map(|node| node.commit.as_ref())
         .map(|commit| {
-            let author = commit.get(wire::AUTHOR);
+            let author = commit.author.as_ref();
             PrCommit {
-                sha: text(commit, wire::OID).unwrap_or_default(),
-                message_headline: text(commit, wire::MESSAGE_HEADLINE).unwrap_or_default(),
+                sha: commit.oid.clone().unwrap_or_default(),
+                message_headline: commit.message_headline.clone().unwrap_or_default(),
                 author: author
-                    .and_then(|value| value.get(wire::USER))
-                    .and_then(|user| text(user, wire::LOGIN))
-                    .or_else(|| author.and_then(|value| text(value, wire::NAME))),
-                authored_date: text(commit, wire::AUTHORED_DATE),
+                    .and_then(|actor| actor.user.as_ref())
+                    .and_then(|user| user.login.clone())
+                    .or_else(|| author.and_then(|actor| actor.name.clone())),
+                authored_date: commit.authored_date.clone(),
             }
         })
         .collect()
@@ -252,87 +209,74 @@ fn review_points(id: Option<u64>, body: &str) -> Vec<CommentPoint> {
     }
 }
 
-fn reviews_of(pr: &Value, bot_authors: &[String]) -> Vec<PrReviewSummary> {
-    nodes_of(pr, wire::REVIEWS)
+fn reviews_of(pr: &WirePullRequest, bot_authors: &[String]) -> Vec<PrReviewSummary> {
+    WireConnection::items(&pr.reviews)
         .iter()
         .map(|node| {
-            let author = login_of(node);
-            let id = node.get(wire::DATABASE_ID).and_then(Value::as_u64);
+            let author = login_of(&node.author);
+            let id = node.database_id;
             PrReviewSummary {
                 id,
                 bot: is_bot(&author, bot_authors),
                 author,
-                state: node
-                    .get(wire::STATE)
-                    .and_then(|state| serde_json::from_value(state.clone()).ok())
-                    .unwrap_or(ReviewState::Unknown),
-                commit_sha: node
-                    .get(wire::COMMIT)
-                    .and_then(|commit| text(commit, wire::OID)),
-                submitted_at: text(node, wire::SUBMITTED_AT),
-                url: text(node, wire::URL),
-                points: review_points(id, &text(node, wire::BODY).unwrap_or_default()),
+                state: node.state.unwrap_or(ReviewState::Unknown),
+                commit_sha: node.commit.as_ref().and_then(|commit| commit.oid.clone()),
+                submitted_at: node.submitted_at.clone(),
+                url: node.url.clone(),
+                points: review_points(id, node.body.as_deref().unwrap_or_default()),
             }
         })
         .collect()
 }
 
-fn comments_of(nodes: &[Value], bot_authors: &[String]) -> Vec<GlobalComment> {
+fn comments_of(nodes: &[WireComment], bot_authors: &[String]) -> Vec<GlobalComment> {
     let raw = nodes
         .iter()
         .map(|node| RawComment {
-            id: node
-                .get(wire::DATABASE_ID)
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
+            id: node.database_id.unwrap_or_default(),
             user: Some(RawUser {
-                login: login_of(node),
+                login: login_of(&node.author),
             }),
-            body: text(node, wire::BODY),
-            html_url: text(node, wire::URL).unwrap_or_default(),
-            created_at: text(node, wire::CREATED_AT).unwrap_or_default(),
+            body: node.body.clone(),
+            html_url: node.url.clone().unwrap_or_default(),
+            created_at: node.created_at.clone().unwrap_or_default(),
         })
         .collect();
     convert(raw, CommentKind::Conversation, bot_authors)
 }
 
-fn requested_of(pr: &Value) -> Vec<String> {
-    nodes_of(pr, wire::REVIEW_REQUESTS)
+fn requested_of(pr: &WirePullRequest) -> Vec<String> {
+    WireConnection::items(&pr.review_requests)
         .iter()
-        .filter_map(|node| node.get(wire::REQUESTED_REVIEWER))
-        .filter_map(|reviewer| text(reviewer, wire::LOGIN).or_else(|| text(reviewer, wire::NAME)))
+        .filter_map(|node| node.requested_reviewer.as_ref())
+        .filter_map(|reviewer| reviewer.login.clone().or_else(|| reviewer.name.clone()))
         .collect()
 }
 
-fn threads_of(data: &Value) -> Vec<ReviewThread> {
-    let viewer = data
-        .pointer(VIEWER_POINTER)
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+fn threads_of(pr: &WirePullRequest, viewer: &str) -> Result<Vec<ReviewThread>, IntegrationError> {
     let handed = HashSet::new();
-    data.pointer(THREAD_NODES_POINTER)
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
+    WireConnection::items(&pr.review_threads)
         .iter()
-        .map(|node| derive_review_thread(node, viewer, &handed))
+        .map(|node| {
+            derive_review_thread(node, viewer, &handed).map_err(IntegrationError::upstream_from)
+        })
         .collect()
 }
 
 /// Folds the paginated GraphQL data and an already-read status into the page document.
 fn assemble(
     status: PrStatus,
-    data: &Value,
+    (viewer, pr): (String, WirePullRequest),
     bot_authors: &[String],
 ) -> Result<PrDetail, IntegrationError> {
-    let pr = data.pointer(PR_POINTER).unwrap_or(&Value::Null);
     Ok(PrDetail {
         status,
-        description: text(pr, wire::BODY).unwrap_or_default(),
-        commits: commits_of(pr),
-        reviews: reviews_of(pr, bot_authors),
-        comments: comments_of(&comment_nodes(data), bot_authors),
-        threads: threads_of(data),
-        requested_reviewers: requested_of(pr),
+        description: pr.body.clone().unwrap_or_default(),
+        commits: commits_of(&pr),
+        reviews: reviews_of(&pr, bot_authors),
+        comments: comments_of(WireConnection::items(&pr.comments), bot_authors),
+        threads: threads_of(&pr, &viewer)?,
+        requested_reviewers: requested_of(&pr),
     })
 }
 
@@ -346,7 +290,7 @@ pub fn pr_detail_with_status(
 ) -> Result<PrDetail, IntegrationError> {
     assemble(
         status,
-        &fetch_detail_data(runner, repo, number)?,
+        fetch_detail_data(runner, repo, number)?,
         bot_authors,
     )
 }
@@ -363,17 +307,17 @@ pub fn pr_detail(
 }
 
 fn file_of(raw: &Value) -> PrFile {
-    let patch = text(raw, wire::PATCH).filter(|patch| patch.len() <= MAX_PATCH_BYTES);
-    let count = |key: &str| raw.get(key).and_then(Value::as_u64).unwrap_or_default();
+    let raw = WirePrFile::deserialize(raw).unwrap_or_default();
+    let patch = raw.patch.filter(|patch| patch.len() <= MAX_PATCH_BYTES);
     PrFile {
-        filename: text(raw, wire::FILENAME).unwrap_or_default(),
-        status: text(raw, wire::STATUS).unwrap_or_default(),
-        additions: count(wire::ADDITIONS),
-        deletions: count(wire::DELETIONS),
+        filename: raw.filename.unwrap_or_default(),
+        status: raw.status.unwrap_or_default(),
+        additions: raw.additions.unwrap_or_default(),
+        deletions: raw.deletions.unwrap_or_default(),
         too_large: patch.is_none(),
         patch,
-        previous_filename: text(raw, wire::PREVIOUS_FILENAME),
-        sha: text(raw, wire::SHA),
+        previous_filename: raw.previous_filename,
+        sha: raw.sha,
     }
 }
 
@@ -383,7 +327,7 @@ pub fn parse_files_page(
     page: u32,
     per_page: u32,
 ) -> Result<PrFilesPage, IntegrationError> {
-    let raw: Vec<Value> = serde_json::from_str(body).map_err(upstream)?;
+    let raw: Vec<Value> = serde_json::from_str(body).map_err(IntegrationError::upstream_from)?;
     Ok(PrFilesPage {
         page,
         per_page,

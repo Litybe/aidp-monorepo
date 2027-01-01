@@ -8,3 +8,4 @@ pub mod manual;
 pub mod merge;
 pub mod policy;
 pub mod resource;
+pub mod ticket_source;

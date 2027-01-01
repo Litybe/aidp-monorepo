@@ -11,9 +11,9 @@ use std::path::Path;
 
 /// False when the launch turns MCP off or imposes its own servers.
 pub(crate) fn wanted(request: &StartRequest) -> bool {
-    request.mcp_config_id.is_none()
-        && request.mcp_servers.is_none()
-        && request.strict_mcp_config != Some(true)
+    request.limits.mcp_config_id.is_none()
+        && request.limits.mcp_servers.is_none()
+        && request.limits.strict_mcp_config != Some(true)
 }
 
 /// The hub tools an unattended session runs without asking; a plan-mode one only searches.

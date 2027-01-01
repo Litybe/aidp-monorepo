@@ -5,7 +5,7 @@ use crate::bus::Bus;
 use crate::flows::FlowEngine;
 use crate::models::constants::ticket_force::{
     EVENT_TICKET_STATUS, FLOWS_UNAVAILABLE, FORCED_BLOCKED_REASON, FORCED_REASON_PREFIX,
-    FORCE_ACTOR, REASON_SEPARATOR, UNKNOWN_TARGET,
+    FORCE_ACTOR, REASON_SEPARATOR,
 };
 use crate::models::enums::{ApiStatus, ForceTarget};
 use crate::models::ticket_flow_request::TicketFlowRequest;
@@ -104,7 +104,7 @@ pub fn force_ticket(
     request: &TicketForceRequest,
 ) -> anyhow::Result<TicketForceReply> {
     let target = ForceTarget::parse(&request.target)
-        .ok_or_else(|| refusal(ApiStatus::BadRequest, UNKNOWN_TARGET))?;
+        .ok_or_else(|| refusal(ApiStatus::BadRequest, ForceTarget::unknown_message()))?;
     let (ticket, _, _) = store.get(key)?;
     let flow = flow_to_restart(store, flows, &ticket, target)?;
     let aborted = abort_active_flow(flows, key, FORCE_ACTOR)?;

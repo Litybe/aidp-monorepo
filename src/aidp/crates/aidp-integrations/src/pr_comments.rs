@@ -91,7 +91,7 @@ pub fn pr_comments(
     bot_authors: &[String],
 ) -> Result<Vec<GlobalComment>, IntegrationError> {
     let slug =
-        repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
+        repo_slug(repo)?.ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
     let conversation = fetch(&pr_path(&slug, "issues", number, "comments"))?;
     let reviews = fetch(&pr_path(&slug, "pulls", number, "reviews"))?;
     parse_comments(&conversation, &reviews, bot_authors)

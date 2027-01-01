@@ -546,7 +546,10 @@ fn a_bad_deny_rule_is_refused_before_the_provider_is_resolved() {
     let error = rig
         .manager
         .start(StartRequest {
-            denied_shell_commands: vec![BAD_DENY_RULE.to_string()],
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                denied_shell_commands: vec![BAD_DENY_RULE.to_string()],
+                ..Default::default()
+            },
             provider: Some(UNKNOWN_PROVIDER.to_string()),
             ..rig.request()
         })

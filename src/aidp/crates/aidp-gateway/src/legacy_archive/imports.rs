@@ -13,8 +13,6 @@ use anyhow::Context;
 use std::path::Path;
 use std::sync::Arc;
 
-const DATABASE_MISSING: &str = "no state database in";
-
 /// Opens the database of `state_dir`, binds the vault to it and imports every legacy source once.
 pub fn ensure_imported(
     vault_root: &Path,
@@ -24,7 +22,7 @@ pub fn ensure_imported(
     let file = aidp_state::db_path(state_dir);
     anyhow::ensure!(
         file.is_file(),
-        "{DATABASE_MISSING} {}: pass --state-dir (or set AIDP_GATEWAY_DIR) to the directory of the daemon, or start the daemon once",
+        "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR) to the directory of the daemon, or start the daemon once",
         state_dir.display()
     );
     let database = StateDb::shared(&file)?;

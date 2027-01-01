@@ -10,6 +10,8 @@ pub mod content_block;
 pub mod control_response_body;
 pub mod control_response_line;
 pub mod enums;
+pub mod free_usage;
+pub mod free_usage_key;
 pub mod image_block;
 pub mod image_source;
 pub mod interrupt_request_body;

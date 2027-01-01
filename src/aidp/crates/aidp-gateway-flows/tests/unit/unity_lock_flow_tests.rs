@@ -34,6 +34,7 @@ fn waiting_reason(engine: &Arc<FlowEngine>, key: &str) -> Option<String> {
         .steps
         .get(STEP_DEVELOP)
         .and_then(|step| step.reason.clone())
+        .map(String::from)
 }
 
 fn lock_events(harness: &Harness) -> Vec<Value> {

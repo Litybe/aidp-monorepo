@@ -1,6 +1,7 @@
 //! `aidp gh pr-comments` and the enriched `pr-review-threads --all` against a scripted fake `gh`.
 
 use crate::common;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
@@ -10,7 +11,6 @@ use std::process::Output;
 
 const GH: &str = "gh";
 const GATEWAY_DIR_VAR: &str = "AIDP_GATEWAY_DIR";
-const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const STATE_SUBDIR: &str = "prs";
 const STATE_FILE: &str = "owner__name__1.json";

@@ -1,8 +1,4 @@
-use aidp_integrations::models::constants::review_post::HEAD_SHA_POINTER;
-use serde_json::Value;
-const HEAD_REF_POINTER: &str = "/head/ref";
-const AUTHOR_POINTER: &str = "/author";
-const VIEWER_POINTER: &str = "/viewer";
+use aidp_integrations::pr::PrStatus;
 
 /// The live facts a write is decided on, re-read from the PR status right before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,18 +9,14 @@ pub struct PrWriteState {
     pub viewer: Option<String>,
 }
 
-fn text_at(status: &Value, pointer: &str) -> Option<String> {
-    status.pointer(pointer)?.as_str().map(str::to_string)
-}
-
 impl PrWriteState {
-    /// Reads the state out of a status document; `None` when it carries no head sha.
-    pub fn from_status(status: &Value) -> Option<Self> {
+    /// Reads the state out of a status; `None` when it carries no head sha.
+    pub fn from_status(status: &PrStatus) -> Option<Self> {
         Some(PrWriteState {
-            head_sha: text_at(status, HEAD_SHA_POINTER)?,
-            head_ref: text_at(status, HEAD_REF_POINTER).unwrap_or_default(),
-            author: text_at(status, AUTHOR_POINTER),
-            viewer: text_at(status, VIEWER_POINTER),
+            head_sha: status.head.sha.clone()?,
+            head_ref: status.head.name.clone(),
+            author: status.author.clone(),
+            viewer: status.viewer.clone(),
         })
     }
 

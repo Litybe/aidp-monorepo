@@ -1,6 +1,7 @@
 //! Cache behaviour, invalidation and webhook target extraction.
 
 use super::*;
+use crate::pr_status_fixture::pr_status;
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
 use std::cell::Cell;
 use std::process::Output;
@@ -39,11 +40,11 @@ fn cache_with_time() -> (PrStatusCache, Arc<AtomicI64>) {
     )
 }
 
-fn fetch_counted(cache: &PrStatusCache, calls: &Cell<u32>, refresh: bool) -> Value {
+fn fetch_counted(cache: &PrStatusCache, calls: &Cell<u32>, refresh: bool) -> PrStatus {
     cache
         .get(REPO, NUMBER, refresh, || {
             calls.set(calls.get() + 1);
-            Ok(json!({ "n": calls.get() }))
+            Ok(pr_status(json!({ "number": calls.get() })))
         })
         .unwrap()
 }
@@ -65,7 +66,7 @@ fn refresh_bypasses_the_cache() {
     fetch_counted(&cache, &calls, false);
     let value = fetch_counted(&cache, &calls, true);
     assert_eq!(calls.get(), 2);
-    assert_eq!(value["n"], 2);
+    assert_eq!(value.number, 2);
 }
 
 #[test]
@@ -109,7 +110,7 @@ fn a_status_read_across_an_invalidation_is_not_cached() {
     cache
         .get(REPO, NUMBER, false, || {
             cache.invalidate(&bus, REPO, NUMBER);
-            Ok(json!({ "n": 0 }))
+            Ok(pr_status(json!({})))
         })
         .unwrap();
     assert_eq!(cache.cached_count(), 0);
@@ -159,12 +160,12 @@ fn invalidate_by_sha_drops_only_matching_heads() {
     let bus = Bus::new();
     cache
         .get(REPO, NUMBER, false, || {
-            Ok(json!({ "head": { "sha": STATUS_SHA } }))
+            Ok(pr_status(json!({ "head": { "sha": STATUS_SHA } })))
         })
         .unwrap();
     cache
         .get(REPO, OTHER_NUMBER, false, || {
-            Ok(json!({ "head": { "sha": OTHER_SHA } }))
+            Ok(pr_status(json!({ "head": { "sha": OTHER_SHA } })))
         })
         .unwrap();
     cache.invalidate_by_sha(&bus, REPO, STATUS_SHA);
@@ -270,11 +271,12 @@ fn unreadable_runs_are_unknown_and_read_again() {
             sha,
             false,
         )
+        .checks
         .verdict
     };
-    assert_eq!(verdict(), "unknown");
+    assert_eq!(verdict(), CiVerdict::Unknown);
     time.fetch_add(BRANCH_FAILURE_TTL_MS + 1, Ordering::SeqCst);
-    assert_eq!(verdict(), "none");
+    assert_eq!(verdict(), CiVerdict::None);
 }
 
 #[test]
@@ -299,7 +301,7 @@ fn the_status_ttl_comes_from_the_settings() {
     let calls = Cell::new(0);
     let fetch = || {
         calls.set(calls.get() + 1);
-        Ok(json!({}))
+        Ok(pr_status(json!({})))
     };
     cache.get(REPO, NUMBER, false, fetch).unwrap();
     time.fetch_add(BEYOND_TTL_MS, Ordering::SeqCst);
@@ -309,7 +311,7 @@ fn the_status_ttl_comes_from_the_settings() {
 
 #[test]
 fn session_pr_lists_failed_checks_and_the_blocking_reason() {
-    let status = json!({
+    let status = pr_status(json!({
         "number": 7, "url": "https://github.com/a/b/pull/7", "title": "T",
         "state": "open", "isDraft": false, "mergeable": "mergeable",
         "mergeStateStatus": "blocked",
@@ -320,7 +322,7 @@ fn session_pr_lists_failed_checks_and_the_blocking_reason() {
             {"name": "ci/legacy", "status": "ERROR", "conclusion": null}
         ]},
         "gate": {"ok": false, "reason": "checks are failing", "items": []}
-    });
+    }));
     let pr = session_pr_from_status("feat/x", &status);
     assert_eq!(pr.number, 7);
     assert_eq!(pr.checks.failed, ["lint", "ci/legacy"]);
@@ -331,15 +333,15 @@ fn session_pr_lists_failed_checks_and_the_blocking_reason() {
 
 #[test]
 fn session_pr_of_a_merged_pr_is_not_blocked() {
-    let status = json!({
+    let status = pr_status(json!({
         "number": 8, "state": "merged", "isDraft": false,
         "checks": {"verdict": "passed", "runs": []},
         "gate": {"ok": false, "reason": "this PR is already merged", "items": []}
-    });
+    }));
     let pr = session_pr_from_status("b", &status);
     assert!(!pr.blocked);
     assert_eq!(pr.blocked_reason, None);
-    assert_eq!(pr.checks.verdict, "passed");
+    assert_eq!(pr.checks.verdict, CiVerdict::Passed);
 }
 
 #[test]
@@ -372,25 +374,31 @@ fn ci_of_the_head_sha_takes_the_latest_run_of_each_workflow() {
     ]);
     let ci = ci_from_runs(&runs, "a");
     assert_eq!(
-        (ci.verdict.as_str(), ci.failed.len(), ci.pending),
-        ("passed", 0, 0)
+        (ci.checks.verdict, ci.checks.failed.len(), ci.checks.pending),
+        (CiVerdict::Passed, 0, 0)
     );
     let failing = ci_from_runs(
         &json!([{"name": "t", "status": "completed", "conclusion": "failure", "url": "u", "headSha": "a"}]),
         "a",
     );
     assert_eq!(
-        (failing.verdict.as_str(), failing.failed),
-        ("failed", vec!["t".to_string()])
+        (failing.checks.verdict, failing.checks.failed),
+        (CiVerdict::Failed, vec!["t".to_string()])
     );
     assert_eq!(failing.url.as_deref(), Some("u"));
     let running = ci_from_runs(
         &json!([{"name": "t", "status": "in_progress", "conclusion": "", "url": "u", "headSha": "a"}]),
         "a",
     );
-    assert_eq!((running.verdict.as_str(), running.pending), ("pending", 1));
-    assert_eq!(ci_from_runs(&runs, "zzz").verdict, "none");
-    assert_eq!(ci_from_runs(&Value::Null, "a").verdict, "none");
+    assert_eq!(
+        (running.checks.verdict, running.checks.pending),
+        (CiVerdict::Pending, 1)
+    );
+    assert_eq!(ci_from_runs(&runs, "zzz").checks.verdict, CiVerdict::None);
+    assert_eq!(
+        ci_from_runs(&Value::Null, "a").checks.verdict,
+        CiVerdict::None
+    );
 }
 
 #[test]
@@ -454,12 +462,12 @@ fn pristine_todo_ticket_answers_no_pr_without_probing_gh() {
 
 #[test]
 fn a_stale_check_is_listed_as_failed() {
-    let status = json!({
+    let status = pr_status(json!({
         "number": 9, "state": "open",
         "checks": {"verdict": "failed", "runs": [
             {"name": "lint", "status": "COMPLETED", "conclusion": "STALE"}
         ]}
-    });
+    }));
     assert_eq!(
         session_pr_from_status("feat/x", &status).checks.failed,
         ["lint"]
@@ -469,7 +477,7 @@ fn a_stale_check_is_listed_as_failed() {
         "a",
     );
     assert_eq!(
-        (ci.verdict.as_str(), ci.failed),
-        ("failed", vec!["t".to_string()])
+        (ci.checks.verdict, ci.checks.failed),
+        (CiVerdict::Failed, vec!["t".to_string()])
     );
 }

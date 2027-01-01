@@ -52,7 +52,13 @@ pub fn read_document<T: DeserializeOwned>(
     key: &str,
 ) -> anyhow::Result<Option<T>> {
     let text = database.read(|connection| Ok(meta_get(connection, key)?))?;
-    Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+    Ok(text.and_then(|text| {
+        serde_json::from_str(&text)
+            .inspect_err(
+                |error| tracing::warn!(%error, key, "unreadable stored import document ignored"),
+            )
+            .ok()
+    }))
 }
 
 /// Reads then writes `items` one transaction per batch, saving `progress` in each.

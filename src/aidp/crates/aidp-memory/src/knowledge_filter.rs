@@ -53,7 +53,11 @@ fn knowledge_meta(store: &MemoryStore, hits: &[Hit]) -> Result<HashMap<String, C
         let mut found = HashMap::new();
         for row in rows {
             let (id, raw) = row?;
-            found.insert(id, serde_json::from_str(&raw).unwrap_or_default());
+            let meta = serde_json::from_str(&raw).unwrap_or_else(|error| {
+                tracing::warn!(chunk = %id, %error, "unreadable chunk metadata");
+                Default::default()
+            });
+            found.insert(id, meta);
         }
         Ok(found)
     })

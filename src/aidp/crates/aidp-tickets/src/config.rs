@@ -12,12 +12,13 @@
 use crate::model::Status;
 use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
-    NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, SKIP_REASON,
 };
 use crate::models::constants::state_keys::{CONFIG_HASH_MAX_BYTES, SETTING_PATH_SEPARATOR};
 use crate::models::enums::dispatcher_launch::DispatcherLaunch;
 use crate::models::enums::state_label::StateLabel;
-use crate::models::enums::BudgetRoute;
+use crate::models::enums::unknown_policy::UnknownPolicy;
+use crate::models::enums::unknown_policy_setting::UnknownPolicySetting;
+use crate::models::enums::{BlockedReason, BudgetRoute};
 use crate::models::token_amount::TokenAmount;
 use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
@@ -197,7 +198,7 @@ pub struct BudgetConfig {
     #[serde(default = "BudgetConfig::default_reserve_per_run_7d")]
     pub reserve_per_run_7d: f64,
     #[serde(default = "BudgetConfig::default_unknown_policy")]
-    pub unknown_policy: String,
+    pub unknown_policy: UnknownPolicySetting,
     #[serde(default = "BudgetConfig::default_learn")]
     pub learn: bool,
     /// Case-insensitive substrings matched against a finished session's last
@@ -307,8 +308,8 @@ impl BudgetConfig {
     fn default_reserve_per_run_7d() -> f64 {
         0.02
     }
-    fn default_unknown_policy() -> String {
-        "conservative".to_string()
+    fn default_unknown_policy() -> UnknownPolicySetting {
+        UnknownPolicySetting::Known(UnknownPolicy::Conservative)
     }
     fn default_learn() -> bool {
         true
@@ -566,9 +567,18 @@ impl GithubConfig {
             (status(Status::InReview), label(StateLabel::AwaitingMerge)),
             (status(Status::Done), label(StateLabel::Done)),
             (status(Status::Blocked), label(StateLabel::Blocked)),
-            (blocked_key(NEEDS_REFINE_REASON), label(StateLabel::Triage)),
-            (blocked_key(NEEDS_ROUTING_REASON), label(StateLabel::Triage)),
-            (blocked_key(SKIP_REASON), label(StateLabel::Skip)),
+            (
+                blocked_key(&BlockedReason::NeedsRefine.to_string()),
+                label(StateLabel::Triage),
+            ),
+            (
+                blocked_key(&BlockedReason::NeedsRouting.to_string()),
+                label(StateLabel::Triage),
+            ),
+            (
+                blocked_key(&BlockedReason::Skip.to_string()),
+                label(StateLabel::Skip),
+            ),
         ])
     }
     fn phase_labels_under(prefix: &str) -> Vec<String> {
@@ -966,9 +976,9 @@ fn check_config_dir(config_dir: &Path) -> Option<String> {
 
 /// [`config_error_dir`] for the state directory of `vault_root`.
 pub fn config_error(vault_root: &Path) -> Option<String> {
-    match crate::state_access::state_dir(vault_root) {
-        Ok(dir) => config_error_dir(&dir),
-        Err(_) => None,
+    match crate::state_access::ready(vault_root) {
+        Ok(state) => state.config_dir.and_then(|dir| config_error_dir(&dir)),
+        Err(error) => Some(format!("cannot locate the configuration: {error:#}")),
     }
 }
 

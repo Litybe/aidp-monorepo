@@ -5,7 +5,9 @@ use crate::git::{git, git_succeeds};
 use crate::models::constants::ready::*;
 use crate::models::constants::sync::*;
 use crate::models::enums::CheckoutRule;
-use aidp_core::models::constants::git::{CHECKOUT, LOCAL_REF_PREFIX, QUIET_FLAG, TRACK_FLAG};
+use aidp_core::models::constants::git::{
+    CHECKOUT, FF_ONLY_FLAG, LOCAL_REF_PREFIX, MERGE, QUIET_FLAG, TRACK_FLAG,
+};
 use aidp_core::process_runner::ProcessRunner;
 use std::path::Path;
 
@@ -41,13 +43,13 @@ pub fn checkout_branch(
             if git_succeeds(runner, project, &verify) {
                 git(runner, project, &[CHECKOUT, branch])?;
             } else {
-                let create = [CHECKOUT, GIT_CHECKOUT_NEW, branch, TRACK_FLAG, &remote];
+                let create = [CHECKOUT, "-b", branch, TRACK_FLAG, &remote];
                 git(runner, project, &create)?;
             }
         }
         CheckoutRule::Sync => {
             if !git_succeeds(runner, project, &[CHECKOUT, branch]) {
-                let reset = [CHECKOUT, GIT_CHECKOUT_FORCE_NEW, branch, &remote];
+                let reset = [CHECKOUT, "-B", branch, &remote];
                 git(runner, project, &reset)?;
             }
         }
@@ -62,11 +64,7 @@ pub fn fast_forward(
     branch: &str,
 ) -> Result<(), UnityError> {
     let remote = format!("{GIT_REMOTE_PREFIX}{branch}");
-    git(
-        runner,
-        project,
-        &[GIT_MERGE_FF_ONLY[0], GIT_MERGE_FF_ONLY[1], &remote],
-    )?;
+    git(runner, project, &[MERGE, FF_ONLY_FLAG, &remote])?;
     Ok(())
 }
 

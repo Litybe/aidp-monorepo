@@ -211,13 +211,13 @@ pub fn create_allowing(
     let cfg = &store.config().github;
     let key_of = |number: u64| cfg.mirror_key(&meta.repo, number);
 
-    let remote = port.sub_issues(&meta.repo, meta.number).unwrap_or_default();
+    let remote = port.sub_issues(&meta.repo, meta.number)?;
     let remote_bugs: Vec<_> = remote.iter().filter(|sub| is_bug(&sub.labels)).collect();
     let local_children: Vec<_> = store
         .list(&ListFilter {
             source: Some(Source::Github),
             ..ListFilter::default()
-        })
+        })?
         .into_iter()
         .filter_map(|ticket| ticket.github)
         .filter(|github| {
@@ -232,8 +232,7 @@ pub fn create_allowing(
     }
     let forgiven = store
         .get(parent_key)
-        .ok()
-        .and_then(|(_, _, frontmatter)| rearm_of(&frontmatter))
+        .map(|(_, _, frontmatter)| rearm_of(&frontmatter))?
         .map(|rearm| rearm.forgiven)
         .unwrap_or_default();
     let still_open = |number: &u64| {
@@ -298,13 +297,16 @@ pub fn create_allowing(
     )?;
     let linked = port
         .add_sub_issue(&meta.repo, meta.number, created.id)
+        .inspect_err(|error| tracing::warn!("cannot link a bug under {parent_key}: {error:#}"))
         .is_ok();
     let bug_key = key_of(created.number);
     let note = format!(
         "Le test de ce ticket a échoué : bug #{} créé (branche de base `{base}`). Ce ticket attend sa correction, puis repasse en test.",
         created.number
     );
-    let _ = port.comment(&meta.repo, meta.number, &note);
+    if let Err(error) = port.comment(&meta.repo, meta.number, &note) {
+        tracing::warn!("cannot comment the bug on {parent_key}: {error:#}");
+    }
 
     // The sync derives the same blocker from the marker; writing it now closes the gap until then.
     store.update(parent_key, |fresh, _, _| {
@@ -370,7 +372,7 @@ pub fn rearm(
     }
     let mut forgiven: Vec<u64> = previous.map(|last| last.forgiven).unwrap_or_default();
     let before = forgiven.len();
-    let remote = port.sub_issues(&meta.repo, meta.number).unwrap_or_default();
+    let remote = port.sub_issues(&meta.repo, meta.number)?;
     let closed_remote = remote
         .iter()
         .filter(|sub| is_bug(&sub.labels) && sub.state == IssueState::Closed)
@@ -379,7 +381,7 @@ pub fn rearm(
         .list(&ListFilter {
             source: Some(Source::Github),
             ..ListFilter::default()
-        })
+        })?
         .into_iter()
         .filter_map(|ticket| ticket.github)
         .filter(|github| {
@@ -419,7 +421,7 @@ fn release_parent(store: &TicketStore, key: &str, meta: &crate::models::github_m
     };
     let cfg = &store.config().github;
     let parent_key = cfg.mirror_key(&meta.repo, parent_number);
-    let _ = store.update(&parent_key, |parent, _, _| {
+    let released = store.update(&parent_key, |parent, _, _| {
         if let Some(github) = parent.github.as_mut() {
             for link in github.blocked_by.iter_mut().filter(|link| link.key == key) {
                 link.state = IssueState::Closed;
@@ -427,6 +429,9 @@ fn release_parent(store: &TicketStore, key: &str, meta: &crate::models::github_m
         }
         Ok(())
     });
+    if let Err(error) = released {
+        tracing::warn!("cannot release {parent_key} from bug {key}: {error:#}");
+    }
 }
 
 /// What `close` did.

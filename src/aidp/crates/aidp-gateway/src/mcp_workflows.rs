@@ -7,7 +7,7 @@ use crate::models::constants::mcp_hub::{DENIED_SERVER, UNITY_SERVER, UNKNOWN_WOR
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::models::mcp_workflow_row::McpWorkflowRow;
 use crate::models::mcp_workflows_view::McpWorkflowsView;
-use aidp_core::models::constants::pipeline_kind::FRAGMENT_KIND;
+use aidp_core::models::enums::pipeline_kind::PipelineKind;
 use aidp_core::DomainError;
 use aidp_flows::models::enums::{StepKind, WorkspaceMode};
 use aidp_flows::{FlowDef, Step};
@@ -77,7 +77,7 @@ pub fn list(store: &McpHubStore, skill_root: &Path) -> anyhow::Result<McpWorkflo
         catalog
             .templates()?
             .iter()
-            .filter(|template| template.pipeline.kind != FRAGMENT_KIND)
+            .filter(|template| template.pipeline.kind != PipelineKind::Fragment)
             .map(|template| pipeline_row(store, skill_root, &template.pipeline.id)),
     );
     Ok(McpWorkflowsView { workflows })

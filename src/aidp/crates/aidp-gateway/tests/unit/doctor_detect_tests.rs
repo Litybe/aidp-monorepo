@@ -62,7 +62,7 @@ fn flow(status: FlowStatus, step: &str, row: StepState) -> DoctorFlowSnapshot {
 fn row(status: StepStatus, reason: Option<StepReason>, started_at: &str) -> StepState {
     StepState {
         status,
-        reason: reason.map(|reason| reason.as_str().to_string()),
+        reason,
         started_at: Some(started_at.to_string()),
         ..StepState::default()
     }
@@ -178,7 +178,7 @@ fn a_human_or_product_escalation_is_out_of_scope() {
         let snapshot = flow(
             FlowStatus::Escalated,
             IMPLEMENT,
-            row(StepStatus::Escalated, Some(reason), LONG_AGO),
+            row(StepStatus::Escalated, Some(reason.clone()), LONG_AGO),
         );
         assert!(
             detect_with(&[snapshot], &[], DoctorLiveRun::Running).is_empty(),

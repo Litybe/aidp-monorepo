@@ -160,7 +160,7 @@ fn a_stray_legacy_file_is_migrated_and_the_empty_folder_pruned() {
     )
     .unwrap();
 
-    migrate_repo_state(Some(&vault), &ws).unwrap();
+    migrate_repo_state(Some(&vault), &ws);
     let moved = repo_state_path_in(Some(&vault), &ws, CI_AUTOPILOT_STATE_FILE);
     assert_eq!(
         std::fs::read_to_string(&moved).unwrap(),
@@ -185,7 +185,7 @@ fn migration_leaves_user_owned_config_alone() {
     std::fs::write(legacy.join(RUN_IN_FLIGHT_FILE), "{}").unwrap();
     std::fs::write(legacy.join("dev-target.json"), "{}").unwrap();
 
-    migrate_repo_state(Some(&vault), &ws).unwrap();
+    migrate_repo_state(Some(&vault), &ws);
     assert!(!legacy.join(RUN_IN_FLIGHT_FILE).exists());
     assert!(
         legacy.join("dev-target.json").is_file(),
@@ -211,7 +211,7 @@ fn a_vault_copy_wins_over_the_stray_it_replaces() {
     )
     .unwrap();
 
-    migrate_repo_state(Some(&vault), &ws).unwrap();
+    migrate_repo_state(Some(&vault), &ws);
     let resolved = repo_state_path_in(Some(&vault), &ws, RUN_IN_FLIGHT_FILE);
     assert_eq!(resolved, target);
     assert_eq!(
@@ -283,7 +283,7 @@ fn repo_state_path_is_pure_until_migration_runs() {
     );
     assert!(legacy_dir.is_dir(), "the legacy folder is untouched too");
 
-    migrate_repo_state(Some(&vault), &ws).unwrap();
+    migrate_repo_state(Some(&vault), &ws);
     assert!(
         !legacy_dir.exists(),
         "migration moves the content into the vault and prunes the empty folder"
@@ -516,4 +516,31 @@ fn worktrees_root_prefers_env_then_config_then_the_vault() {
         worktrees_root_from(Some(WORKTREE_ROOT_VAULT_VALUE), Some(&config), &vault),
         vault.join(PIPELINES_DIR)
     );
+}
+
+#[test]
+fn ensure_repo_ignores_vault_paths_reports_a_rule_it_cannot_write() {
+    let _temp_ws = tmp("ensure-unwritable");
+    let ws = _temp_ws.path().join("repo");
+    std::fs::create_dir_all(ws.join(".git")).unwrap();
+    std::fs::write(ws.join(".git").join("info"), "a file where the folder goes").unwrap();
+
+    assert!(ensure_repo_ignores_vault_paths(&ws).is_err());
+}
+
+#[test]
+fn a_state_file_that_cannot_move_is_warned_and_kept() {
+    let (root, ws, vault) = state_fixture("state-migrate-refused");
+    std::fs::create_dir_all(ws.join(AIDP_DIR)).unwrap();
+    let legacy = ws.join(AIDP_DIR).join(CI_AUTOPILOT_STATE_FILE);
+    std::fs::write(&legacy, "{}").unwrap();
+    let target_dir = repo_state_dir_in(Some(&vault), &ws);
+    std::fs::create_dir_all(target_dir.parent().unwrap()).unwrap();
+    std::fs::write(&target_dir, "a file where the folder goes").unwrap();
+
+    let logs = crate::captured_logs::logs_of(|| migrate_repo_state(Some(&vault), &ws));
+
+    assert!(legacy.is_file());
+    assert!(logs.contains(CI_AUTOPILOT_STATE_FILE), "{logs}");
+    let _ = std::fs::remove_dir_all(&root);
 }

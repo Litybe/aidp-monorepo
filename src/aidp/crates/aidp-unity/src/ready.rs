@@ -10,7 +10,7 @@ use crate::models::constants::ready::*;
 use crate::models::enums::{CheckoutRule, HeartbeatState, ReadyBlock};
 use crate::models::{CompileResult, Heartbeat, UnityReadyReport, UnityReadyRequest};
 use crate::refresh::{request_file, result_file};
-use aidp_core::models::constants::git::{CHECKOUT, PATH_SEPARATOR_ARG};
+use aidp_core::models::constants::git::{CHECKOUT, FETCH, ORIGIN_REMOTE, PATH_SEPARATOR_ARG};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_util::join_parts::join_parts;
 use chrono::{DateTime, Utc};
@@ -143,11 +143,11 @@ fn sync_branch(
     project: &Path,
     branch: &str,
 ) -> Result<(String, bool), UnityError> {
-    git(runner, project, &[GIT_FETCH[0], GIT_FETCH[1], branch])?;
+    git(runner, project, &[FETCH, ORIGIN_REMOTE, branch])?;
     let remote = format!("{GIT_REMOTE_PREFIX}{branch}");
     let before = git(runner, project, &GIT_REV_PARSE)?;
     let target = git(runner, project, &[GIT_VERIFY[0], GIT_VERIFY[1], &remote])?;
-    let current = git(runner, project, &GIT_SHOW_CURRENT)?;
+    let current = git(runner, project, &["branch", "--show-current"])?;
     if current != branch || before != target {
         discard_editor_noise(runner, project)?;
         if current != branch {

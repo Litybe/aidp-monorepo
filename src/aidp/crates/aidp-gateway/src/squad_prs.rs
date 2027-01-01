@@ -38,7 +38,8 @@ use aidp_integrations::pr::{
 };
 use aidp_integrations::squad::lane::checks_verdict_of;
 use aidp_integrations::squad::{
-    classify, is_bot, load_config, me_login, my_review_state, pr_key, squad_prs, squad_repos,
+    classify, is_bot, load_config_or_degraded, load_config_or_warn, me_login, my_review_state,
+    pr_key, squad_prs, squad_repos,
 };
 use aidp_util::sync::{lock, try_lock};
 use serde_json::Value;
@@ -55,7 +56,6 @@ pub const SQUAD_REPOS_CACHE_DIR: &str = "squad";
 /// Last fetch, kept across daemon restarts so a restart lists at once and refreshes incrementally.
 pub const SQUAD_SNAPSHOT_FILE: &str = "squad-prs.json";
 const CHANGES_REQUESTED_DETAIL: &str = "reviewers";
-const MESSAGE_NOT_IN_INBOX: &str = "pull request not in the squad inbox";
 
 /// Source of the unfiltered squad fetch; replaceable in tests. `previous` is the last
 /// fetch, whose unchanged pull requests need not be read again.
@@ -85,7 +85,7 @@ impl GhSquadFetcher {
         if let Some(me) = lock(&self.me).clone() {
             return Ok(me);
         }
-        let login = me_login(&OsGhRunner::new())?;
+        let login = me_login(&OsGhRunner::new()).map_err(|error| error.to_string())?;
         *lock(&self.me) = Some(login.clone());
         Ok(login)
     }
@@ -98,7 +98,11 @@ impl GhSquadFetcher {
             .projects
             .list()
             .iter()
-            .filter_map(|project| in_dir(Path::new(&project.path), || repo_slug(None)))
+            .filter_map(|project| {
+                in_dir(Path::new(&project.path), || repo_slug(None))
+                    .ok()
+                    .flatten()
+            })
             .collect();
         *lock(&self.fallback) = Some(repos.clone());
         repos
@@ -109,15 +113,17 @@ impl SquadFetcher for GhSquadFetcher {
     fn fetch(&self, previous: Option<&SquadPrs>) -> Result<SquadPrs, String> {
         let me = self.me()?;
         let clock = SystemClock;
+        let (config, invalid) = load_config_or_degraded();
         let (repos, degraded) = squad_repos(
-            &load_config(),
+            &config,
             &self.fallback_repos(),
             &self.cache_dir,
             &clock,
             &OsGhRunner::new(),
         );
         let mut data = squad_prs(&repos, &me, &OsGhRunner::new(), &clock, previous);
-        data.degraded.splice(0..0, degraded);
+        data.degraded
+            .splice(0..0, invalid.into_iter().chain(degraded));
         Ok(data)
     }
 }
@@ -428,7 +434,7 @@ pub fn handle_list(
 ) -> Result<Value, PrRouteError> {
     let data = listed_data(cache)?;
     let phases = active_phases(flows);
-    let response = build_response(&data, &marks.all(), query, &load_config(), |row| {
+    let response = build_response(&data, &marks.all(), query, &load_config_or_warn(), |row| {
         flow_ref(&phases, &row.head_ref)
     });
     serde_json::to_value(response).map_err(PrRouteError::from)
@@ -464,7 +470,7 @@ pub fn refresh_attention(
     let Ok(data) = cache.get() else {
         return;
     };
-    let squad = load_config();
+    let squad = load_config_or_warn();
     let config = load_notifications_pr();
     let rules =
         |repo: &str, base: &str| pr_status.rules(repo, base, || fetch_branch_rules(repo, base));
@@ -596,7 +602,9 @@ fn head_sha_of(cache: &SquadPrsCache, repo: &str, number: u64) -> Result<String,
         .iter()
         .find(|pr| pr.repo == repo && pr.number == number)
         .map(|pr| pr.head_sha.clone())
-        .ok_or_else(|| PrRouteError::refused(ApiStatus::NotFound, MESSAGE_NOT_IN_INBOX))
+        .ok_or_else(|| {
+            PrRouteError::refused(ApiStatus::NotFound, "pull request not in the squad inbox")
+        })
 }
 
 fn apply_seen(mark: &mut PrMark, seen: Option<bool>, head_sha: Option<String>) {

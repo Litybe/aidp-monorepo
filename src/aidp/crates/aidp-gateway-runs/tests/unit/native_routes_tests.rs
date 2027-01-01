@@ -28,7 +28,10 @@ fn unavailable_mcp_configuration_is_rejected_without_creating_a_run() {
     let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
-        mcp_config_id: Some(MISSING_MCP_CONFIGURATION.to_string()),
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            mcp_config_id: Some(MISSING_MCP_CONFIGURATION.to_string()),
+            ..Default::default()
+        },
         ..Default::default()
     })
     .unwrap();
@@ -44,7 +47,10 @@ fn unsupported_mcp_definitions_are_rejected_without_creating_a_run() {
     let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
-        mcp_servers: Some(vec![Value::String(UNSUPPORTED_MCP_DEFINITION.to_string())]),
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+            mcp_servers: Some(vec![Value::String(UNSUPPORTED_MCP_DEFINITION.to_string())]),
+            ..Default::default()
+        },
         ..Default::default()
     })
     .unwrap();

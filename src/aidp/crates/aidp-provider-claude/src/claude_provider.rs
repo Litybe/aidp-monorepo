@@ -460,7 +460,7 @@ impl AgentControl for ClaudeControl {
 
     fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError> {
         let input = lock(&self.permissions).remove(id).ok_or_else(|| {
-            AgentError::Config(
+            AgentError::InvalidReply(
                 crate::models::constants::claude_permissions::INVALID_REQUEST.to_string(),
             )
         })?;
@@ -504,7 +504,9 @@ impl AgentControl for ClaudeControl {
             .iter()
             .find(|state| state.id == id)
             .cloned()
-            .ok_or_else(|| AgentError::Config("the question is no longer pending".to_string()))?;
+            .ok_or_else(|| {
+                AgentError::InvalidReply("the question is no longer pending".to_string())
+            })?;
         let line = match &state.control_request_id {
             Some(request_id) => {
                 let input = QuestionAnswersInput {
@@ -894,6 +896,7 @@ impl AgentProvider for ClaudeCodeProvider {
             settings_file: own(HOME_SETTINGS_FILE),
             transcripts_dir: own(HOME_TRANSCRIPTS_DIR),
             transcripts_env: own(CLAUDE_PROJECTS_DIR_ENV),
+            ..ProviderLayout::default()
         }
     }
 

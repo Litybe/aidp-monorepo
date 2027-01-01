@@ -57,7 +57,7 @@ fn findings_file(content: &str) -> tempfile::NamedTempFile {
     file
 }
 
-fn reads(replies: Vec<&'static str>) -> impl Fn() -> Result<Value, IntegrationError> {
+fn reads(replies: Vec<&'static str>) -> impl Fn() -> Result<ReviewThreads, IntegrationError> {
     let index = Cell::new(0);
     move || {
         let reply = replies[index.get().min(replies.len() - 1)];
@@ -190,10 +190,10 @@ fn review_post_thread_reopen_replies_then_unresolves() {
         order.borrow_mut().push(format!("reply {id} {body}"));
         Ok(())
     };
-    let resolve = |ids: &[String], unresolve: bool| {
+    let resolve = |ids: &[String], action: ThreadAction| {
         order
             .borrow_mut()
-            .push(format!("resolve {} {unresolve}", ids[0]));
+            .push(format!("resolve {} {action:?}", ids[0]));
         vec![ThreadResult {
             id: ids[0].clone(),
             ok: true,
@@ -206,7 +206,7 @@ fn review_post_thread_reopen_replies_then_unresolves() {
         *order.borrow(),
         vec![
             "reply T-1 still broken".to_string(),
-            "resolve T-1 true".to_string()
+            "resolve T-1 Reopen".to_string()
         ]
     );
 }
@@ -215,7 +215,7 @@ fn review_post_thread_reopen_replies_then_unresolves() {
 fn review_post_thread_reopen_skips_unresolve_when_reply_fails() {
     let order: RefCell<Vec<&str>> = RefCell::new(Vec::new());
     let reply = |_: &str, _: &str| Err(IntegrationError::upstream("boom"));
-    let resolve = |_: &[String], _: bool| {
+    let resolve = |_: &[String], _: ThreadAction| {
         order.borrow_mut().push("resolve");
         Vec::new()
     };

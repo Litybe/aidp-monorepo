@@ -124,7 +124,7 @@ fn import_pass(
     let through = progress.through.clone();
     let current_vault = vault_of_tree(tree);
     let mut found = Vec::new();
-    collect_run_dirs(tree, 0, &mut found);
+    collect_run_dirs(tree, 0, &mut found, &mut progress.report);
     let now_ms = SystemClock.now_ms();
     let batches = ImportBatches {
         progress_key: &progress_key,
@@ -140,7 +140,7 @@ fn import_pass(
             let mut parsed = Vec::new();
             for run_dir in batch {
                 let counted = !through.is_empty() && run_dir.display().to_string() <= through;
-                match read_run(run_dir, current_vault) {
+                match read_run(run_dir, current_vault, &mut progress.report) {
                     Ok(entry) => parsed.push((counted, run_dir.clone(), entry)),
                     Err(error) => note_unreadable(
                         &mut progress.report,
@@ -236,7 +236,12 @@ pub fn import_report(database: &StateDb, tree: &Path) -> anyhow::Result<Option<R
     read_document(database, &key)
 }
 
-fn collect_run_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+fn collect_run_dirs(
+    dir: &Path,
+    depth: usize,
+    found: &mut Vec<PathBuf>,
+    report: &mut RunImportReport,
+) {
     if dir.join(LEGACY_RUN_STATE_FILE).is_file() {
         found.push(dir.to_path_buf());
         return;
@@ -244,38 +249,74 @@ fn collect_run_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     if depth >= IMPORT_MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            note_unreadable(report, dir.display().to_string(), error.to_string());
+            return;
+        }
     };
-    let mut children: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|entry| {
-            entry.path().is_dir() && !entry.file_name().to_string_lossy().starts_with('.')
-        })
-        .map(|entry| entry.path())
-        .collect();
+    let mut children = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                if entry.path().is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
+                    children.push(entry.path());
+                }
+            }
+            Err(error) => {
+                note_unreadable(report, dir.display().to_string(), error.to_string());
+            }
+        }
+    }
     children.sort();
     for child in children {
-        collect_run_dirs(&child, depth + 1, found);
+        collect_run_dirs(&child, depth + 1, found, report);
     }
 }
 
 type Imported = (RunState, Option<NativeColumns>, i64, Vec<(String, String)>);
 
-fn read_run(run_dir: &Path, current_vault: Option<&Path>) -> anyhow::Result<Imported> {
+fn read_run(
+    run_dir: &Path,
+    current_vault: Option<&Path>,
+    report: &mut RunImportReport,
+) -> anyhow::Result<Imported> {
     let state_path = run_dir.join(LEGACY_RUN_STATE_FILE);
     let text = aidp_util::text::read_text_file(&state_path)?;
     let mut state: RunState = serde_json::from_str(&text)?;
     use_plain_paths(&mut state);
     rebase_onto_vault(&mut state, current_vault);
-    let updated_at_ms = std::fs::metadata(&state_path)
-        .and_then(|meta| meta.modified())
+    let modified = std::fs::metadata(&state_path).and_then(|meta| meta.modified());
+    if let Err(error) = &modified {
+        note_unreadable(
+            report,
+            state_path.display().to_string(),
+            format!("modification time: {error}"),
+        );
+    }
+    let updated_at_ms = modified
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .unwrap_or_default();
-    let native_text = std::fs::read_to_string(run_dir.join(LEGACY_NATIVE_RUN_FILE)).ok();
+    let native_path = run_dir.join(LEGACY_NATIVE_RUN_FILE);
+    let native_text = match std::fs::read_to_string(&native_path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            note_unreadable(report, native_path.display().to_string(), error.to_string());
+            None
+        }
+    };
     let native = native_text.as_deref().and_then(native_columns);
+    if native_text.is_some() && native.is_none() {
+        note_unreadable(
+            report,
+            native_path.display().to_string(),
+            "not a JSON object with a status".to_string(),
+        );
+    }
     let mut documents = vec![(LEGACY_RUN_STATE_FILE.to_string(), text)];
     if let Some(raw) = native_text {
         documents.push((LEGACY_NATIVE_RUN_FILE.to_string(), raw));

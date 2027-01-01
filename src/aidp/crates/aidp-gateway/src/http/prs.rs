@@ -229,7 +229,7 @@ pub(super) fn pr_action<R: serde::de::DeserializeOwned>(
     let ctx = crate::pr_actions::PrActionContext {
         cache: &app.pr_status,
         bus: &app.bus,
-        vault_root: &app.vault_root,
+        vault_root: app.vault_root.as_deref(),
     };
     pr_reply(handler(&ctx, request))
 }

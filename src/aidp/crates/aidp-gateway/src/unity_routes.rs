@@ -12,13 +12,17 @@ use crate::unity_status::{status, CachedProcesses, SystemProcesses, PROCESS_CACH
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::models::constants::http_api::RESULT_SEGMENT;
+use aidp_gateway_base::models::constants::http_status::STATUS_ACCEPTED;
 use aidp_gateway_base::models::constants::http_status::STATUS_BAD_REQUEST;
 use aidp_gateway_base::models::constants::http_status::STATUS_CONFLICT;
 use aidp_gateway_base::models::constants::http_status::STATUS_INTERNAL;
 use aidp_gateway_base::models::constants::http_status::STATUS_NOT_FOUND;
+use aidp_gateway_base::models::constants::http_status::STATUS_OK;
+use aidp_gateway_base::models::constants::http_status::STATUS_UNAVAILABLE;
 use aidp_unity::models::constants::batch::FILTER_SEPARATOR;
 use aidp_unity::models::constants::bridge::TEST_REQUESTS_DIR;
 use aidp_unity::models::constants::bridge::TEST_REQUEST_PREFIX;
+use aidp_util::names::AIDP_DIR;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -83,7 +87,7 @@ fn get_console(
     };
     let level = query
         .get(aidp_unity::models::constants::console::QUERY_LEVEL)
-        .map(String::as_str);
+        .and_then(|word| aidp_unity::console::level_filter(word));
     let limit = query
         .get(aidp_unity::models::constants::console::QUERY_LIMIT)
         .and_then(|v| v.parse::<usize>().ok())
@@ -104,7 +108,7 @@ fn get_console(
 
 fn internal_failure(error: &dyn std::fmt::Display) -> (u16, Value) {
     tracing::error!(%error, "unity route failed");
-    ApiError::refused(STATUS_INTERNAL, INTERNAL_ERROR_MESSAGE)
+    ApiError::refused(STATUS_INTERNAL, "internal error")
 }
 
 /// The body of `GET /api/unity/status` for `project`; shared with the doctor's evidence.

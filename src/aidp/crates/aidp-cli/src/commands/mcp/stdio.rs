@@ -5,7 +5,6 @@ use crate::models::constants::mcp_rag::{
     METHOD_PING, NOTIFICATION_PREFIX, PROTOCOL_VERSION,
 };
 use crate::models::json_rpc_request::JsonRpcRequest;
-use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::tool_call_params::ToolCallParams;
 use crate::models::tool_listing::ToolListing;
 use crate::models::tool_spec::ToolSpec;
@@ -13,6 +12,7 @@ use crate::models::tools_list::ToolsList;
 use aidp_agents::models::constants::json_rpc::{
     CODE_METHOD_NOT_FOUND, METHOD_INITIALIZE, METHOD_TOOLS_CALL, METHOD_TOOLS_LIST,
 };
+use aidp_agents::models::json_rpc_response::JsonRpcResponse;
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 
@@ -134,7 +134,8 @@ pub fn serve(
         }
         if buffer.len() as u64 > MAX_LINE_BYTES && buffer.last() != Some(&b'\n') {
             skip_line(&mut input)?;
-            let response = JsonRpcResponse::error(Value::Null, CODE_INVALID_REQUEST, LINE_TOO_LONG);
+            let response =
+                <JsonRpcResponse>::error(Value::Null, CODE_INVALID_REQUEST, LINE_TOO_LONG);
             if let Ok(text) = serde_json::to_string(&response) {
                 writeln!(output, "{text}")?;
                 output.flush()?;

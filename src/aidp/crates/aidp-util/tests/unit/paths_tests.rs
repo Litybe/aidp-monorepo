@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::{
-    file_stem_string, hermes_homes, path_key, path_under, plain_path, plain_path_str,
+    file_stem_string, hermes_homes, non_empty, path_key, path_under, plain_path, plain_path_str,
     repair_stored_path, same_path, to_forward_slashes, trim_separators,
 };
 
@@ -197,4 +197,10 @@ fn backslashes_and_the_file_stem() {
     assert_eq!(to_forward_slashes(r"a\b/c"), "a/b/c");
     assert_eq!(file_stem_string(Path::new("notes/a.b.md")), "a.b");
     assert_eq!(file_stem_string(Path::new("..")), "");
+}
+
+#[test]
+fn an_empty_path_stands_for_no_path() {
+    assert_eq!(non_empty(Path::new("")), None);
+    assert_eq!(non_empty(Path::new("vault")), Some(Path::new("vault")));
 }

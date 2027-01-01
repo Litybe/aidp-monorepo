@@ -223,7 +223,7 @@ fn it_impure_functions_round_trip_on_a_repository_and_degrade_outside_one() {
 fn it_build_response_omits_base_sha_missing_when_no_start_sha() {
     let (_ws, _git) = tmp_repo("build-response-no-start-sha", &[]);
     let dir = _ws.path();
-    let value = build_response(dir, "sess-1", &dir.display().to_string(), None, false);
+    let value = build_response(dir, "sess-1", None, false);
     assert!(value.get("baseShaMissing").is_none());
     assert!(value.get("startSha").is_none());
 }
@@ -233,13 +233,7 @@ fn it_build_response_sets_base_sha_missing_when_start_sha_does_not_resolve() {
     let (_ws, _git) = tmp_repo("build-response-stale-sha", &[("tracked.rs", "one\n")]);
     let dir = _ws.path();
     let stale = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
-    let value = build_response(
-        dir,
-        "sess-2",
-        &dir.display().to_string(),
-        Some(stale),
-        false,
-    );
+    let value = build_response(dir, "sess-2", Some(stale), false);
     assert_eq!(value["baseShaMissing"], true);
     assert_eq!(value["startSha"], stale);
 }
@@ -253,7 +247,7 @@ fn it_build_response_merges_diff_and_sums_insertions_deletions_for_a_resolved_sh
     std::fs::write(dir.join("tracked.rs"), "one\ntwo\nthree\n").unwrap();
     std::fs::write(dir.join("untracked.rs"), "new\n").unwrap();
 
-    let value = build_response(dir, "sess-3", &dir.display().to_string(), Some(&sha), false);
+    let value = build_response(dir, "sess-3", Some(&sha), false);
     assert!(value.get("baseShaMissing").is_none());
     assert_eq!(value["startSha"], sha);
     let files = value["files"].as_array().unwrap();

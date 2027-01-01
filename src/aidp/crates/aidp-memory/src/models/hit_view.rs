@@ -25,7 +25,7 @@ impl From<&Hit> for HitView {
             citation: hit.citation(),
             title: hit.title.clone(),
             score: (hit.score * 1000.0).round() / 1000.0,
-            via: hit.via.clone(),
+            via: hit.via.as_str().to_string(),
             text: hit.text.clone(),
         }
     }

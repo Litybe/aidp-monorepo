@@ -4,6 +4,7 @@
 use crate::launch_gates::TEMPLATE_FIELD;
 use crate::models::constants::http_api::{QUERY_PROJECT, RUNS_SEGMENT};
 use crate::models::constants::http_status::STATUS_ACCEPTED;
+use crate::models::dispatch_report::DispatchReport;
 use crate::models::enums::{ApiStatus, OriginKind};
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::ApiError;
@@ -11,13 +12,14 @@ use crate::native_runs::NativeRunManager;
 use crate::path_segments::api_segments;
 use crate::projects::Project;
 use crate::sessions::Origin;
-use aidp_core::models::constants::pipeline_kind::FRAGMENT_KIND;
+use aidp_core::models::enums::pipeline_kind::PipelineKind;
 use aidp_core::pipeline;
 use aidp_core::run::layout::INPUT_TRACK;
 use aidp_core::DomainError;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::store::TicketStore;
 use aidp_util::names::{PROJECT_FLOW_DIR, TEMPLATES_DIR};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,12 +27,8 @@ use std::sync::Arc;
 use tiny_http::Method;
 
 const START_SEGMENT: &str = "start";
-const INPUTS_FIELD: &str = "inputs";
-const FLOW_KEY_FIELD: &str = "flowKey";
 const RUN_ID_FIELD: &str = "runId";
-const LAUNCHED_FIELD: &str = "launched";
 const TEMPLATE_REQUIRED: &str = "template is required";
-const INPUTS_NOT_OBJECT: &str = "inputs must be an object";
 
 fn bad_request(message: impl ToString) -> (u16, Value) {
     ApiError::new(ApiStatus::BadRequest, message).reply()
@@ -51,10 +49,8 @@ pub(crate) fn check_flow(skill_root: Option<PathBuf>, flow: &str) -> anyhow::Res
 /// Adds `flowKey` (the flow run driving the ticket) and `runId` (its native run) to the report
 /// of a manual start that launched `key`; adds nothing when neither exists.
 pub(crate) fn attach_launch(store: &TicketStore, key: &str, report: &mut Value) {
-    let launched = report[LAUNCHED_FIELD]
-        .as_array()
-        .is_some_and(|keys| keys.iter().any(|value| value.as_str() == Some(key)));
-    if !launched {
+    let outcome = DispatchReport::deserialize(&*report).unwrap_or_default();
+    if !outcome.launched.iter().any(|launched| launched == key) {
         return;
     }
     let Ok((ticket, _, _)) = store.get(key) else {
@@ -64,7 +60,7 @@ pub(crate) fn attach_launch(store: &TicketStore, key: &str, report: &mut Value) 
         return;
     };
     if ticket.autopilot.flow.is_some() {
-        object.insert(FLOW_KEY_FIELD.to_string(), json!(key));
+        object.insert("flowKey".to_string(), json!(key));
     }
     if let Some(run_id) = ticket.autopilot.run_id {
         object.insert(RUN_ID_FIELD.to_string(), json!(run_id));
@@ -88,10 +84,10 @@ fn find_template(manager: &NativeRunManager, project: &Project, id: &str) -> Opt
 
 /// Reads the `inputs` object of a body.
 fn body_inputs(body: &Value) -> Result<BTreeMap<String, Value>, (u16, Value)> {
-    match body.get(INPUTS_FIELD) {
+    match body.get("inputs") {
         None | Some(Value::Null) => Ok(BTreeMap::new()),
         Some(Value::Object(map)) => Ok(map.clone().into_iter().collect()),
-        Some(_) => Err(bad_request(INPUTS_NOT_OBJECT)),
+        Some(_) => Err(bad_request("inputs must be an object")),
     }
 }
 
@@ -129,7 +125,7 @@ pub fn start_run(manager: &Arc<NativeRunManager>, project: &Project, body: &Valu
         Ok(pipe) => pipe,
         Err(error) => return bad_request(error),
     };
-    if pipe.kind == FRAGMENT_KIND {
+    if pipe.kind == PipelineKind::Fragment {
         return bad_request(format!(
             "template `{template}` is a fragment, not a pipeline"
         ));

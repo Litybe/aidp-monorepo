@@ -207,12 +207,12 @@ fn permission_control_preserves_original_tool_input_and_rejects_stale_ids() {
         questions: Arc::default(),
     };
     assert!(
-        matches!(control.reply_permission(UNKNOWN_ID, true), Err(AgentError::Config(message)) if message == claude_permissions::INVALID_REQUEST)
+        matches!(control.reply_permission(UNKNOWN_ID, true), Err(AgentError::InvalidReply(message)) if message == claude_permissions::INVALID_REQUEST)
     );
     assert!(writer.0.lock().unwrap().is_empty());
     control.reply_permission(REQUEST_ID, true).unwrap();
     assert!(
-        matches!(control.reply_permission(REQUEST_ID, true), Err(AgentError::Config(message)) if message == claude_permissions::INVALID_REQUEST)
+        matches!(control.reply_permission(REQUEST_ID, true), Err(AgentError::InvalidReply(message)) if message == claude_permissions::INVALID_REQUEST)
     );
     let bytes = writer.0.lock().unwrap();
     let response: Value = serde_json::from_slice(&bytes).unwrap();

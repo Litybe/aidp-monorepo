@@ -48,7 +48,7 @@ pub fn assemble(input: PrTestsInput) -> Result<PrTestsReport, UnityError> {
         && TestPlatform::All.expand().iter().all(|wanted| {
             platforms
                 .iter()
-                .any(|found| found.platform == wanted.as_str() && found.total > 0)
+                .any(|found| found.platform == *wanted && found.total > 0)
         });
     Ok(PrTestsReport {
         pr: input.pr,

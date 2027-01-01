@@ -55,7 +55,7 @@ pub fn checked(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> Result<Vec<u8>
 /// One tool, bound to a runner and a directory.
 pub struct ToolClient<'a> {
     runner: &'a dyn ProcessRunner,
-    program: &'static str,
+    program: String,
     cwd: Option<PathBuf>,
     envs: BTreeMap<String, String>,
 }
@@ -64,7 +64,7 @@ impl<'a> ToolClient<'a> {
     pub fn git(runner: &'a dyn ProcessRunner, cwd: &Path) -> Self {
         Self {
             runner,
-            program: PROGRAM_GIT,
+            program: PROGRAM_GIT.to_string(),
             cwd: Some(cwd.to_path_buf()),
             envs: BTreeMap::new(),
         }
@@ -74,10 +74,16 @@ impl<'a> ToolClient<'a> {
     pub fn gh(runner: &'a dyn ProcessRunner) -> Self {
         Self {
             runner,
-            program: PROGRAM_GH,
+            program: PROGRAM_GH.to_string(),
             cwd: None,
             envs: BTreeMap::new(),
         }
+    }
+
+    /// Starts `program` instead of the tool's name: a path resolved by the caller.
+    pub fn at(mut self, program: &str) -> Self {
+        self.program = program.to_string();
+        self
     }
 
     pub fn within(mut self, cwd: &Path) -> Self {
@@ -94,8 +100,13 @@ impl<'a> ToolClient<'a> {
         ProcessSpec {
             cwd: self.cwd.clone(),
             envs: self.envs.clone(),
-            ..ProcessSpec::new(self.program).args(args.iter().map(AsRef::as_ref))
+            ..ProcessSpec::new(self.program.clone()).args(args.iter().map(AsRef::as_ref))
         }
+    }
+
+    /// The result with the plain I/O error of a program that did not start.
+    pub fn launch<S: AsRef<str>>(&self, args: &[S]) -> std::io::Result<Output> {
+        self.runner.output(&self.spec(args))
     }
 
     /// The complete result, whatever the exit code.

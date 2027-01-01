@@ -4,6 +4,8 @@
 
 use crate::models::constants::http_api::{NO_FILE, NO_RUN, RUNS_SEGMENT, TOO_LARGE};
 use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_TOO_LARGE};
+use crate::models::constants::routes::MIME_MARKDOWN;
+use crate::models::constants::routes::MIME_PLAIN;
 use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT, SEGMENT_SEPARATOR};
 use crate::models::static_file::StaticFile;
@@ -21,8 +23,6 @@ pub const MAX_ENTRIES: usize = 2000;
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Deepest directory level the listing walks.
 const MAX_DEPTH: usize = 32;
-const MIME_MARKDOWN: &str = "text/markdown; charset=utf-8";
-const MIME_PLAIN: &str = "text/plain; charset=utf-8";
 
 /// What the UI shows a file as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

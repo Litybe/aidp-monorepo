@@ -83,6 +83,8 @@ impl From<ErrorKind> for ApiStatus {
             ErrorKind::Upstream => ApiStatus::Upstream,
             ErrorKind::Io => ApiStatus::Io,
             ErrorKind::ShuttingDown => ApiStatus::ShuttingDown,
+            ErrorKind::Invalid => ApiStatus::BadRequest,
+            ErrorKind::Internal => ApiStatus::Internal,
         }
     }
 }

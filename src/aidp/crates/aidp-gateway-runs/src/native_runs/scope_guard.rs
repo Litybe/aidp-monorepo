@@ -2,7 +2,7 @@
 
 use crate::models::constants::agent_jobs::HOST_SESSION_DIR;
 use crate::models::constants::git_lock::{
-    ABSOLUTE_GIT_DIR_FLAG, INDEX_LOCK_FILE, LOCK_PATH_QUOTE, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
+    INDEX_LOCK_FILE, LOCK_PATH_QUOTE, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
 };
 use crate::models::constants::task_scope::{NUL_SEPARATED_FLAG, UNITY_EDITOR_OWNED};
 use crate::models::scope_baseline::ScopeBaseline;
@@ -28,7 +28,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const NOT_A_REPOSITORY: &str = "not a git repository";
-const UNKNOWN_REVISION: &str = "unknown revision";
 const GIT_PATH_SEPARATOR: char = '/';
 
 /// The folder a guard leaves alone, as git prints it: the vault root when it lives inside the
@@ -263,7 +262,7 @@ fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Option<St
     match checked(runner, &spec) {
         Ok(stdout) => Ok(Some(String::from_utf8_lossy(&stdout).trim().to_string())),
         Err(ToolError::Failed { stderr, .. })
-            if stderr.contains(NOT_A_REPOSITORY) || stderr.contains(UNKNOWN_REVISION) =>
+            if stderr.contains(NOT_A_REPOSITORY) || stderr.contains("unknown revision") =>
         {
             Ok(None)
         }
@@ -441,7 +440,7 @@ fn locked_path(stderr: &str) -> Option<PathBuf> {
 fn index_lock_path(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> Option<PathBuf> {
     let cwd = spec.cwd.as_deref()?;
     let output = runner
-        .output(&git_spec(cwd).args([REV_PARSE, ABSOLUTE_GIT_DIR_FLAG]))
+        .output(&git_spec(cwd).args([REV_PARSE, "--absolute-git-dir"]))
         .ok()?;
     let git_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (output.status.success() && !git_dir.is_empty())

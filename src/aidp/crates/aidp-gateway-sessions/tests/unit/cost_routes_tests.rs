@@ -69,7 +69,7 @@ fn the_route_group_reads_the_run_state_then_the_pipeline_then_the_template() {
         stage_session("s3", "GH-500", "run-gone", "map-room", 7),
         stage_session("s4", "GH-501", "run-none", "study", 3),
     ];
-    let report = usage_report(&records, None, None, "route", vault.path());
+    let report = usage_report(&records, None, None, "route", Some(vault.path()));
     let tokens: Vec<(&str, u64)> = report
         .buckets
         .iter()
@@ -89,7 +89,7 @@ fn the_ticket_group_keys_on_the_issue_and_lists_its_runs() {
         stage_session("s2", "GH-410", "run-a", "art-produce", 20),
         stage_session("s3", "GH-410", "run-b", "art-fix", 5),
     ];
-    let report = usage_report(&records, None, None, "ticket", vault.path());
+    let report = usage_report(&records, None, None, "ticket", Some(vault.path()));
     assert_eq!(report.buckets.len(), 1);
     assert_eq!(report.buckets[0].key, "GH-410");
     assert_eq!(report.buckets[0].total_tokens, 125);
@@ -115,8 +115,8 @@ fn the_route_of_a_ticket_comes_from_its_latest_run_state() {
     );
     assert_eq!(
         route_of_key_in(
-            &crate::run_costs::RunCosts::open(vault.path()),
-            vault.path(),
+            &crate::run_costs::RunCosts::open(Some(vault.path())),
+            Some(vault.path()),
             "GH-7",
             || None
         )
@@ -133,10 +133,10 @@ fn the_batch_costs_equal_the_cost_of_each_ticket() {
         stage_session("s2", "GH-410", "run-a", "art-produce", 20),
         stage_session("s3", "GH-418", "run-b", "unity-implement", 7),
     ];
-    let batch = ticket_costs_report(&records, vault.path(), None);
+    let batch = ticket_costs_report(&records, Some(vault.path()), None);
     assert_eq!(batch.len(), 2);
     for key in ["GH-410", "GH-418"] {
-        let single = ticket_cost_report(key, &records, vault.path(), None).unwrap();
+        let single = ticket_cost_report(key, &records, Some(vault.path()), None).unwrap();
         assert_eq!(batch[key].totals.total_tokens, single.totals.total_tokens);
         assert_eq!(batch[key].cost_usd, single.cost_usd);
     }
@@ -151,7 +151,7 @@ fn the_batch_costs_honour_the_keys_and_skip_unknown_tickets() {
         stage_session("s2", "GH-418", "run-b", "unity-implement", 7),
     ];
     let keys = vec!["GH-418".to_string(), "GH-999".to_string()];
-    let batch = ticket_costs_report(&records, vault.path(), Some(&keys));
+    let batch = ticket_costs_report(&records, Some(vault.path()), Some(&keys));
     assert_eq!(batch.keys().collect::<Vec<_>>(), vec!["GH-418"]);
 }
 
@@ -161,7 +161,7 @@ fn a_ticket_without_a_priced_session_has_no_dollars() {
     let mut record = stage_session("s1", "GH-410", "run-a", "art-produce", 100);
     record.model = None;
     record.cost_usd = None;
-    let batch = ticket_costs_report(&[record], vault.path(), None);
+    let batch = ticket_costs_report(&[record], Some(vault.path()), None);
     assert_eq!(batch["GH-410"].cost_usd, None);
     let body = serde_json::to_value(batch["GH-410"]).unwrap();
     assert_eq!(body["costUsd"], serde_json::Value::Null);

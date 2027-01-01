@@ -104,7 +104,7 @@ fn reasons_use_the_enum_wire_values() {
 #[test]
 fn reply_assumptions_are_tagged_with_the_stage() {
     let envelope = NativeReplyEnvelope {
-        status: String::new(),
+        status: Default::default(),
         summary: String::new(),
         outputs: Default::default(),
         signals: None,
@@ -131,7 +131,7 @@ fn reply_assumptions_are_tagged_with_the_stage() {
 
 fn envelope_with_signals(signals: Option<serde_json::Value>) -> NativeReplyEnvelope {
     NativeReplyEnvelope {
-        status: String::new(),
+        status: Default::default(),
         summary: String::new(),
         outputs: Default::default(),
         signals,

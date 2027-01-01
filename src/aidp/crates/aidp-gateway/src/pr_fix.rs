@@ -3,16 +3,9 @@
 use crate::bus::Bus;
 use crate::http::App;
 use crate::models::constants::pr_fix::PR_FIX_EVENT;
-use crate::models::constants::pr_fix_keys::{
-    KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_COMMENTS_TRUNCATED, KEY_DIFF_HUNK, KEY_IS_RESOLVED,
-    KEY_KIND, KEY_LINE, KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
-};
 use crate::models::constants::pr_fix_limits::{TAIL_LINE_SEPARATOR, TRANSCRIPT_TAIL_BYTES};
 use crate::models::constants::pr_fix_messages::{
-    BAD_REPO_MESSAGE, BECAME_BUSY_MESSAGE, BUSY_MESSAGE_PREFIX, EMPTY_SELECTION_MESSAGE,
-    NOT_MINE_MESSAGE, NO_OPEN_THREAD_MESSAGE, NO_PROJECT_MESSAGE, NO_SKILL_ROOT_MESSAGE,
-    PR_CLOSED_MESSAGE, PR_MERGED_MESSAGE, SESSION_FAILED_MESSAGE, SESSION_LIMIT_MESSAGE,
-    UNKNOWN_AUTHOR,
+    BAD_REPO_MESSAGE, BUSY_MESSAGE_PREFIX, SESSION_LIMIT_MESSAGE, UNKNOWN_AUTHOR,
 };
 use crate::models::constants::pr_fix_permissions::PR_FIX_BASE_ALLOWED_TOOLS;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
@@ -47,6 +40,7 @@ use crate::prs::{ticket_key_of_branch, PrRouteError};
 use crate::sessions::{Origin, StartRequest, ALLOWED_PUSH_BRANCH_ENV};
 use crate::worktrees::{self, EnsureError};
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
+use aidp_agents::models::session_event_view::SessionEventView;
 use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::DomainError;
@@ -54,6 +48,8 @@ use aidp_gateway_base::models::constants::http_api::NO_VAULT_MESSAGE;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_integrations::gh::pr_review_threads_with_handed;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
+use aidp_integrations::models::review_thread::ReviewThread;
+use aidp_integrations::models::review_threads::ReviewThreads;
 use aidp_integrations::pr::{pr_status, PrState};
 use aidp_integrations::squad::lane::pr_key;
 use aidp_integrations::{HasErrorKind, IntegrationError};
@@ -76,7 +72,7 @@ pub trait PrFixGithub: Send + Sync {
     fn pull(&self, repo: &str, number: u64) -> Result<PrFixPull, IntegrationError>;
 
     /// The review-thread document of the PR, resolved threads included.
-    fn threads(&self, repo: &str, number: u64) -> Result<Value, IntegrationError>;
+    fn threads(&self, repo: &str, number: u64) -> Result<ReviewThreads, IntegrationError>;
 }
 
 /// The session manager as the fix flow sees it.
@@ -111,7 +107,7 @@ impl PrFixGithub for GhFixGithub {
         })
     }
 
-    fn threads(&self, repo: &str, number: u64) -> Result<Value, IntegrationError> {
+    fn threads(&self, repo: &str, number: u64) -> Result<ReviewThreads, IntegrationError> {
         pr_review_threads_with_handed(Some(&number.to_string()), Some(repo), true, &HashSet::new())
             .map_err(|error| IntegrationError::upstream(error.to_string()))
     }
@@ -163,7 +159,7 @@ impl PrFixHost for SessionsHost {
                     record
                         .last_text
                         .clone()
-                        .unwrap_or_else(|| SESSION_FAILED_MESSAGE.to_string())
+                        .unwrap_or_else(|| "the fix session did not finish".to_string())
                 });
                 hook(SessionOutcome {
                     succeeded,
@@ -178,14 +174,13 @@ impl PrFixHost for SessionsHost {
 /// The assistant text and turn results of a session, last `TRANSCRIPT_TAIL_BYTES` bytes at most.
 pub fn transcript_tail(events: &[Value]) -> String {
     let mut pieces: Vec<&str> = Vec::new();
-    for event in events {
-        let kind = event.get(KEY_KIND).and_then(Value::as_str);
-        let field = match kind {
-            Some(kind) if kind == SessionEventKind::Text.as_str() => KEY_TEXT,
-            Some(kind) if kind == SessionEventKind::TurnEnd.as_str() => KEY_RESULT,
+    for event in events.iter().map(SessionEventView) {
+        let field = match event.kind() {
+            Some(SessionEventKind::Text) => event.text(),
+            Some(SessionEventKind::TurnEnd) => event.result(),
             _ => continue,
         };
-        if let Some(text) = event.get(field).and_then(Value::as_str) {
+        if let Some(text) = field {
             pieces.push(text);
         }
     }
@@ -198,7 +193,11 @@ pub fn transcript_tail(events: &[Value]) -> String {
 }
 
 fn not_mine() -> PrRouteError {
-    PrRouteError::refused(ApiStatus::Forbidden, NOT_MINE_MESSAGE).because(PrRefusalReason::NotMine)
+    PrRouteError::refused(
+        ApiStatus::Forbidden,
+        "the pull request is not authored by the current user",
+    )
+    .because(PrRefusalReason::NotMine)
 }
 
 fn is_authored_by_viewer(pull: &PrFixPull) -> bool {
@@ -213,89 +212,69 @@ fn check_open(pull: &PrFixPull) -> Result<(), PrRouteError> {
         PrState::Open => Ok(()),
         PrState::Merged => Err(PrRouteError::refused(
             ApiStatus::Conflict,
-            PR_MERGED_MESSAGE,
+            "the pull request is merged",
         )),
         _ => Err(PrRouteError::refused(
             ApiStatus::Conflict,
-            PR_CLOSED_MESSAGE,
+            "the pull request is closed",
         )),
     }
 }
 
-fn thread_text(node: &Value, key: &str) -> Option<String> {
-    node.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-fn thread_input(node: &Value) -> Option<PrFixThreadInput> {
-    let comments = node.get(KEY_COMMENTS).and_then(Value::as_array);
-    let diff_hunk = comments
-        .and_then(|comments| comments.first())
-        .and_then(|first| thread_text(first, KEY_DIFF_HUNK))
+fn thread_input(thread: &ReviewThread) -> Option<PrFixThreadInput> {
+    let diff_hunk = thread
+        .comments
+        .first()
+        .and_then(|first| first.diff_hunk.clone())
         .unwrap_or_default();
-    let conversation = comments
-        .map(|comments| {
-            comments
-                .iter()
-                .map(|comment| {
-                    (
-                        thread_text(comment, KEY_AUTHOR)
-                            .unwrap_or_else(|| UNKNOWN_AUTHOR.to_string()),
-                        thread_text(comment, KEY_BODY).unwrap_or_default(),
-                    )
-                })
-                .collect()
+    let conversation = thread
+        .comments
+        .iter()
+        .map(|comment| {
+            (
+                comment
+                    .author
+                    .clone()
+                    .unwrap_or_else(|| UNKNOWN_AUTHOR.to_string()),
+                comment.body.clone().unwrap_or_default(),
+            )
         })
-        .unwrap_or_default();
+        .collect();
     Some(PrFixThreadInput {
-        id: thread_text(node, KEY_THREAD_ID)?,
-        path: thread_text(node, KEY_PATH).unwrap_or_default(),
-        line: node.get(KEY_LINE).and_then(Value::as_u64),
+        id: thread.thread_id.clone()?,
+        path: thread.path.clone().unwrap_or_default(),
+        line: thread.line.and_then(|line| u64::try_from(line).ok()),
         diff_hunk,
         conversation,
     })
 }
 
-fn thread_nodes(document: &Value) -> &[Value] {
-    document
-        .get(KEY_THREADS)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-}
-
-fn thread_comments(node: &Value) -> &[Value] {
-    node.get(KEY_COMMENTS)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-}
-
 /// Comment count of each listed thread present in the document.
-fn comment_counts(document: &Value, ids: &[String]) -> BTreeMap<String, usize> {
-    thread_nodes(document)
+fn comment_counts(document: &ReviewThreads, ids: &[String]) -> BTreeMap<String, usize> {
+    document
+        .threads
         .iter()
-        .filter_map(|node| {
-            let id = node.get(KEY_THREAD_ID).and_then(Value::as_str)?;
+        .filter_map(|thread| {
+            let id = thread.thread_id.as_deref()?;
             ids.iter()
                 .any(|chosen| chosen == id)
-                .then(|| (id.to_string(), thread_comments(node).len()))
+                .then(|| (id.to_string(), thread.comments.len()))
         })
         .collect()
 }
 
 /// Whether the thread gained a comment by `viewer` after `previous_count` comments.
-fn has_new_reply_by(node: &Value, previous_count: usize, viewer: &str) -> bool {
-    thread_comments(node)
-        .iter()
-        .skip(previous_count)
-        .any(|comment| {
-            thread_text(comment, KEY_AUTHOR)
-                .is_some_and(|author| author.eq_ignore_ascii_case(viewer))
-        })
+fn has_new_reply_by(thread: &ReviewThread, previous_count: usize, viewer: &str) -> bool {
+    thread.comments.iter().skip(previous_count).any(|comment| {
+        comment
+            .author
+            .as_deref()
+            .is_some_and(|author| author.eq_ignore_ascii_case(viewer))
+    })
 }
 
 /// Chosen threads with no new comment by the PR author since the session started.
-fn unanswered_threads(document: &Value, tracking: &FixTracking) -> Vec<String> {
+fn unanswered_threads(document: &ReviewThreads, tracking: &FixTracking) -> Vec<String> {
     tracking
         .threads
         .iter()
@@ -305,21 +284,23 @@ fn unanswered_threads(document: &Value, tracking: &FixTracking) -> Vec<String> {
                 .get(*id)
                 .copied()
                 .unwrap_or_default();
-            !thread_nodes(document)
+            !document
+                .threads
                 .iter()
-                .filter(|node| node.get(KEY_THREAD_ID).and_then(Value::as_str) == Some(id.as_str()))
-                .any(|node| has_new_reply_by(node, previous, &tracking.viewer))
+                .filter(|thread| thread.thread_id.as_ref() == Some(*id))
+                .any(|thread| has_new_reply_by(thread, previous, &tracking.viewer))
         })
         .cloned()
         .collect()
 }
 
 /// Whether the listing holds only the first comments of the thread, so a later reply is unseen.
-fn comments_truncated(document: &Value, id: &str) -> bool {
-    thread_nodes(document)
+fn comments_truncated(document: &ReviewThreads, id: &str) -> bool {
+    document
+        .threads
         .iter()
-        .filter(|node| node.get(KEY_THREAD_ID).and_then(Value::as_str) == Some(id))
-        .any(|node| node.get(KEY_COMMENTS_TRUNCATED).and_then(Value::as_bool) == Some(true))
+        .filter(|thread| thread.thread_id.as_deref() == Some(id))
+        .any(|thread| thread.comments_truncated)
 }
 
 /// Re-reads the threads on GitHub and names the chosen ones that got no reply from the author.
@@ -349,21 +330,19 @@ fn check_replies(
 }
 
 /// Splits the selected ids into the threads still open (in selection order) and the dropped ones.
-fn split_selection(document: &Value, selected: &[String]) -> (Vec<PrFixThreadInput>, Vec<String>) {
-    let nodes = thread_nodes(document);
+fn split_selection(
+    document: &ReviewThreads,
+    selected: &[String],
+) -> (Vec<PrFixThreadInput>, Vec<String>) {
     let mut open = Vec::new();
     let mut dropped = Vec::new();
     for id in selected {
-        let found = nodes
+        let found = document
+            .threads
             .iter()
-            .find(|node| node.get(KEY_THREAD_ID).and_then(Value::as_str) == Some(id.as_str()));
+            .find(|thread| thread.thread_id.as_ref() == Some(id));
         let input = found
-            .filter(|node| {
-                !node
-                    .get(KEY_IS_RESOLVED)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            })
+            .filter(|thread| !thread.is_resolved)
             .and_then(thread_input);
         match input {
             Some(thread)
@@ -451,18 +430,24 @@ fn prepare_workspace(
     Ok(())
 }
 
-/// The registered project of `repo` (`owner/name`), once a vault is known to hold its worktree.
-fn project_for_repo(app: &App, repo: &str) -> Result<crate::projects::Project, PrRouteError> {
+/// The registered project of `repo` (`owner/name`) and the vault that holds its worktrees.
+fn project_for_repo<'a>(
+    app: &'a App,
+    repo: &str,
+) -> Result<(crate::projects::Project, &'a Path), PrRouteError> {
     let (_, name) = repo
         .split_once(REPO_SEPARATOR)
         .ok_or_else(|| PrRouteError::refused(ApiStatus::BadRequest, BAD_REPO_MESSAGE))?;
     let project = app.projects.by_repo(name).ok_or_else(|| {
-        PrRouteError::refused(ApiStatus::NotFound, format!("{NO_PROJECT_MESSAGE}{repo}"))
+        PrRouteError::refused(
+            ApiStatus::NotFound,
+            format!("no registered project for repo {repo}"),
+        )
     })?;
-    if app.vault_root.as_os_str().is_empty() {
+    let Some(vault) = app.vault_root.as_deref() else {
         return Err(PrRouteError::refused(ApiStatus::Config, NO_VAULT_MESSAGE));
-    }
-    Ok(project)
+    };
+    Ok((project, vault))
 }
 
 /// Prepares the PR worktree requested by `POST /api/worktrees/create` with a `pr` target.
@@ -471,7 +456,7 @@ pub fn create_pr_worktree(
     request: &WorktreeCreateRequest,
     pr: &WorktreePrTarget,
 ) -> Result<Value, PrRouteError> {
-    let project = project_for_repo(app, &pr.repo)?;
+    let (project, vault) = project_for_repo(app, &pr.repo)?;
     let branch = request.branch.trim();
     let project_path = Path::new(&project.path);
     if !worktrees::is_valid_branch_name(&*aidp_core::host_runner::current(), project_path, branch) {
@@ -482,7 +467,7 @@ pub fn create_pr_worktree(
     }
     let workspace = plan_workspace_for(
         &*aidp_core::host_runner::current(),
-        &app.vault_root,
+        vault,
         project_path,
         pr.number,
         branch,
@@ -490,7 +475,7 @@ pub fn create_pr_worktree(
     prepare_workspace(
         &*aidp_core::host_runner::current(),
         &workspace,
-        &app.vault_root,
+        vault,
         project_path,
         pr.number,
         branch,
@@ -720,7 +705,7 @@ pub fn fix_pull_request(
     if threads.is_empty() && points.is_empty() {
         return Err(PrRouteError::refused(
             ApiStatus::BadRequest,
-            EMPTY_SELECTION_MESSAGE,
+            "selection holds no thread and no point",
         ));
     }
     let pull = ports.github.pull(&repo, number)?;
@@ -737,7 +722,7 @@ pub fn fix_pull_request(
     if open_threads.is_empty() && points.is_empty() {
         return Err(PrRouteError::refused(
             ApiStatus::Conflict,
-            NO_OPEN_THREAD_MESSAGE,
+            "every selected thread is already resolved",
         ));
     }
 
@@ -811,7 +796,9 @@ pub fn fix_pull_request(
         ports.host.cancel_queued(&started.id);
         let message = match reason {
             QueueReason::GlobalCeiling => SESSION_LIMIT_MESSAGE,
-            QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => BECAME_BUSY_MESSAGE,
+            QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => {
+                "workspace became busy before the session could start"
+            }
         };
         return Err(PrRouteError::refused(ApiStatus::Conflict, message));
     }
@@ -884,11 +871,10 @@ fn record_fix(
 
 /// Starts the fix session of `request` on the real GitHub, session manager and vault.
 pub fn handle_fix(app: &App, request: PrFixRequest) -> Result<Value, PrRouteError> {
-    let project = project_for_repo(app, &request.repo)?;
-    let skill_root = app
-        .skill_root
-        .clone()
-        .ok_or_else(|| PrRouteError::refused(ApiStatus::Config, NO_SKILL_ROOT_MESSAGE))?;
+    let (project, vault) = project_for_repo(app, &request.repo)?;
+    let skill_root = app.skill_root.clone().ok_or_else(|| {
+        PrRouteError::refused(ApiStatus::Config, "the skill root cannot be resolved")
+    })?;
     let host = SessionsHost {
         sessions: app.sessions.clone(),
     };
@@ -908,7 +894,7 @@ pub fn handle_fix(app: &App, request: PrFixRequest) -> Result<Value, PrRouteErro
         marks: &app.pr_marks,
         comment_state: &app.pr_comment_state,
         tracked: app.pr_fix_trackings.clone(),
-        vault_root: &app.vault_root,
+        vault_root: vault,
         skill_root: &skill_root,
         project: &project,
     };

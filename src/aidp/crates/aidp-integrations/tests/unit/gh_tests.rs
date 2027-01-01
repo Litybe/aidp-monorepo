@@ -59,7 +59,8 @@ fn fixed_gh(exit_code: i32, stdout: &str, stderr: &str) -> ScriptedRunner {
 }
 
 fn checks_from(runner: ScriptedRunner) -> anyhow::Result<Value> {
-    with_runner(Arc::new(runner), || pr_checks(None, None))
+    let checks = with_runner(Arc::new(runner), || pr_checks(None, None))?;
+    Ok(serde_json::to_value(checks)?)
 }
 
 #[test]
@@ -86,6 +87,7 @@ fn watch_stops_at_the_first_failure_and_times_out_while_pending() {
         with_runner(Arc::new(fixed_gh(GH_FAILURE_EXIT, stdout, "")), || {
             pr_checks_watch(None, None, Duration::ZERO, Duration::ZERO)
         })
+        .map(|checks| serde_json::to_value(checks).unwrap())
     };
     assert_eq!(watch(CHECKS_FAILED).unwrap()["conclusion"], "failure");
     let error = watch(CHECKS_PENDING).unwrap_err();
@@ -122,6 +124,50 @@ fn review_threads_of_every_page_are_listed() {
         pr_review_threads(Some("7"), Some("o/r"), true)
     })
     .unwrap();
+    let listed = serde_json::to_value(listed).unwrap();
     assert_eq!(listed["total"], 2);
     assert_eq!(listed["threads"][1]["thread_id"], "T101");
+}
+
+const UNREADABLE_THREAD_PAGE: &str = r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"id":"T1","line":"ten"}]}}}}}"#;
+
+#[test]
+fn an_unreadable_thread_fails_the_listing() {
+    let gh = ScriptedRunner::new()
+        .rule(PR_VIEW_COMMAND, 0, PR_VIEW_REPLY)
+        .with_default_stdout(UNREADABLE_THREAD_PAGE);
+    let error = with_runner(gh.runner(), || {
+        pr_review_threads(Some("7"), Some("o/r"), true)
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("invalid type"), "{error}");
+}
+
+#[test]
+fn pr_resolve_reports_a_gh_failure_and_keeps_a_missing_pr() {
+    let resolve = |stderr| {
+        with_runner(Arc::new(fixed_gh(GH_FAILURE_EXIT, "", stderr)), || {
+            pr_resolve_or_missing(Some("7"), Some("o/r"))
+        })
+    };
+    let error = resolve(AUTH_FAILURE).unwrap_err();
+    assert!(error.to_string().contains(AUTH_FAILURE), "{error}");
+    for missing in [
+        "no pull requests found for branch \"x\"",
+        "GraphQL: Could not resolve to a PullRequest with the number of 7.",
+    ] {
+        assert_eq!(resolve(missing).unwrap()["found"], false);
+    }
+}
+
+#[test]
+fn a_resolved_pr_keeps_its_wire_keys() {
+    let found = with_runner(Arc::new(fixed_gh(0, PR_VIEW_REPLY, "")), || {
+        pr_resolve_or_missing(Some("7"), Some("o/r"))
+    })
+    .unwrap();
+    assert_eq!(
+        found.to_string(),
+        r#"{"base_ref":null,"head_ref":null,"head_sha":null,"is_draft":null,"mergeable":null,"number":7,"repo":"o/r","state":null,"title":null,"url":null}"#
+    );
 }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::graph;
 use crate::json_schema::CompiledSchema;
+use crate::models::enums::input_kind::InputKind;
 use crate::models::enums::AgentRole;
 
 const STAGE_TYPE_LOOP: &str = "loop";
@@ -319,7 +320,11 @@ pub fn discover(roots: &[&Path]) -> anyhow::Result<Vec<(String, PathBuf)>> {
         for e in walkdir::WalkDir::new(root)
             .max_depth(3)
             .into_iter()
-            .filter_map(|e| e.ok())
+            .filter_map(|entry| {
+                entry
+                    .inspect_err(|error| tracing::warn!(%error, "pipeline folder not read"))
+                    .ok()
+            })
         {
             if e.path()
                 .strip_prefix(root)
@@ -329,24 +334,29 @@ pub fn discover(roots: &[&Path]) -> anyhow::Result<Vec<(String, PathBuf)>> {
                 continue;
             }
             if e.path().extension().map(|x| x == "yaml").unwrap_or(false) {
-                match e.path().metadata() {
-                    Ok(meta) if meta.len() > MAX_PIPELINE_BYTES => {
-                        continue;
-                    }
-                    Err(_) => continue,
-                    Ok(_) => {}
-                }
-                if let Ok(s) = read_capped(e.path(), MAX_PIPELINE_BYTES) {
-                    if let Ok(v) = serde_yaml::from_str::<serde_yaml::Value>(&s) {
-                        if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                            out.push((id.to_string(), e.path().to_path_buf()));
-                        }
-                    }
+                match declared_id(e.path()) {
+                    Ok(Some(id)) => out.push((id, e.path().to_path_buf())),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(
+                        error = %format!("{error:#}"),
+                        path = %e.path().display(),
+                        "pipeline left out of discovery"
+                    ),
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// The `id:` of the YAML file at `path`; `None` when it declares none.
+fn declared_id(path: &Path) -> anyhow::Result<Option<String>> {
+    let text = read_capped(path, MAX_PIPELINE_BYTES)?;
+    let document: serde_yaml::Value = serde_yaml::from_str(&text)?;
+    Ok(document
+        .get("id")
+        .and_then(|id| id.as_str())
+        .map(str::to_string))
 }
 
 /// Validates and normalizes the inputs a driver passes to `run init` against
@@ -380,7 +390,7 @@ pub fn validate_inputs_collect(
 
     let prompt_driven = out.get("prompt").is_some_and(aidp_util::truth::is_truthy);
     for (k, spec) in &pipe.inputs {
-        if spec.kind != "list" {
+        if spec.kind != InputKind::List {
             continue;
         }
         let empty = match out.get(k) {

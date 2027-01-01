@@ -44,8 +44,6 @@ use std::time::Duration;
 
 /// `with` key selecting the failure family of the `fail` action.
 pub const WITH_KIND: &str = "kind";
-/// `with` key carrying the message of the `fail` action.
-pub const WITH_MESSAGE: &str = "message";
 /// `with` key carrying the delay of the `timer` probe.
 pub const WITH_SECONDS: &str = "seconds";
 /// `with` key listing the gates a pipeline step pre-approves.
@@ -109,7 +107,7 @@ pub struct FailAction;
 impl FlowAction for FailAction {
     fn run(&self, _context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
         let message = with
-            .get(WITH_MESSAGE)
+            .get("message")
             .and_then(Value::as_str)
             .unwrap_or("fail action")
             .to_string();
@@ -503,7 +501,7 @@ const TICKET_SESSIONS_LIMIT: usize = 100_000;
 /// the rate-limit windows say wait or pause.
 pub struct RateLimitGuard {
     sessions: Arc<SessionManager>,
-    vault_root: PathBuf,
+    vault_root: Option<PathBuf>,
     clock: Arc<dyn aidp_core::clock::Clock>,
 }
 
@@ -515,7 +513,7 @@ impl RateLimitGuard {
     ) -> Self {
         RateLimitGuard {
             sessions,
-            vault_root,
+            vault_root: aidp_util::paths::non_empty(&vault_root).map(Path::to_path_buf),
             clock,
         }
     }
@@ -528,7 +526,7 @@ impl BudgetGuard for RateLimitGuard {
             limit: Some(TICKET_SESSIONS_LIMIT),
             ..Default::default()
         });
-        crate::ticket_ceiling::exceeded(&self.vault_root, ticket, &records)
+        crate::ticket_ceiling::exceeded(self.vault_root.as_deref(), ticket, &records)
     }
 
     fn raise_ticket_ceiling(&self, ticket: &str) -> anyhow::Result<()> {
@@ -537,13 +535,16 @@ impl BudgetGuard for RateLimitGuard {
             limit: Some(TICKET_SESSIONS_LIMIT),
             ..Default::default()
         });
-        crate::ticket_ceiling::raise(&self.vault_root, ticket, &records)
+        crate::ticket_ceiling::raise(self.vault_root.as_deref(), ticket, &records)
     }
 
     fn allows(&self, template: &str) -> bool {
         use aidp_tickets::budget::{self, Verdict};
-        let config = aidp_tickets::config::load(&self.vault_root).budget;
-        let stats = budget::BudgetStats::load(&self.vault_root);
+        let vault = self.vault_root.as_deref();
+        let config = vault
+            .map(|vault| aidp_tickets::config::load(vault).budget)
+            .unwrap_or_default();
+        let stats = vault.map(budget::BudgetStats::load).unwrap_or_default();
         let mix = [template.to_string()];
         let eval = self.sessions.evaluate_budget(
             &self.sessions.live(),
@@ -588,17 +589,20 @@ impl ManagerSessions {
         self
     }
 
-    fn run_outcome(&self, session_id: &str) -> Option<(String, BTreeMap<String, Value>)> {
+    fn run_outcome(
+        &self,
+        session_id: &str,
+    ) -> Option<(PipelineRunStatus, BTreeMap<String, Value>)> {
         let record = self.manager.get(session_id)?;
         let run = crate::runs::resolve_run(&record.cwd, record.workflow_run_id.as_deref());
         let Some(run) = run else {
             return Some((
-                ended_status(record.status).as_str().to_string(),
+                ended_status(record.status),
                 session_outputs(session_id, None, None),
             ));
         };
-        let status = crate::runs::normalize(&run.run_dir)
-            .and_then(|view| view["status"].as_str().map(str::to_string))
+        let status = crate::runs::run_view(&run.run_dir)
+            .map(|view| view.status.to_string())
             .unwrap_or_else(|| PipelineRunStatus::Failed.as_str().to_string());
         let outputs = session_outputs(session_id, Some(&run.run_id), Some(&run.run_dir));
         Some((outcome_status(status, record.status), outputs))
@@ -609,18 +613,25 @@ fn ended_status(session: SessionStatus) -> PipelineRunStatus {
     match session {
         SessionStatus::Done => PipelineRunStatus::Done,
         SessionStatus::Cancelled => PipelineRunStatus::Cancelled,
-        _ => PipelineRunStatus::Failed,
+        SessionStatus::Queued
+        | SessionStatus::Starting
+        | SessionStatus::Running
+        | SessionStatus::WaitingUser
+        | SessionStatus::Cancelling
+        | SessionStatus::Failed
+        | SessionStatus::Orphaned
+        | SessionStatus::Idle => PipelineRunStatus::Failed,
     }
 }
 
 /// A run left unfinished by a session that failed or was cancelled ends as that session did.
-fn outcome_status(recorded: String, session: SessionStatus) -> String {
+fn outcome_status(recorded: String, session: SessionStatus) -> PipelineRunStatus {
     let unfinished =
         recorded == RunStatus::Running.as_str() || recorded == RunStatus::Pending.as_str();
     if unfinished && session != SessionStatus::Done {
-        ended_status(session).as_str().to_string()
+        ended_status(session)
     } else {
-        recorded
+        PipelineRunStatus::from(recorded)
     }
 }
 
@@ -648,7 +659,7 @@ fn native_ended(view: &NativeRunView, status: PipelineRunStatus) -> SessionState
         );
     }
     SessionState::Ended {
-        run_status: status.as_str().to_string(),
+        run_status: status,
         outputs,
     }
 }
@@ -902,11 +913,7 @@ pub fn pipeline_start_request(launch: &PipelineLaunch) -> StartRequest {
         provider: launch.provider.clone(),
         permission_mode: launch.permission_mode.clone(),
         effort: launch.effort.clone(),
-        strict_mcp_config: launch.strict_mcp_config,
-        mcp_config_id: launch.mcp_config_id.clone(),
-        mcp_servers: launch.mcp_servers.clone(),
-        denied_shell_commands: launch.denied_shell_commands.clone(),
-        denied_mcp_tools: launch.denied_mcp_tools.clone(),
+        limits: launch.limits.clone(),
         headless: launch.headless,
         origin: Some(Origin {
             kind: OriginKind::Flow.as_str().to_string(),

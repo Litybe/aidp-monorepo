@@ -11,6 +11,7 @@
 //! - test process: no test starts a program, real or fake; it mocks the port instead
 //! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
 //! - inline tests: no production source holds a test module body, it lives in its own test file
+//! - env names: an `AIDP_*` variable name is spelled in the registry only
 
 use regex::Regex;
 use std::fs;
@@ -43,6 +44,15 @@ const RULE_HTTP_ROUTES: &str = "http-routes";
 const RULE_PROCESS_LAUNCH: &str = "process-launch";
 const RULE_TEST_PROCESS: &str = "test-process";
 const RULE_INLINE_TESTS: &str = "inline-tests";
+const RULE_ENV_NAMES: &str = "env-names";
+/// A whole variable name between quotes; a prefix such as `AIDP_MCP_VALUE_` is not one.
+const ENV_NAME_PATTERN: &str = r#""AIDP_[A-Z0-9_]*[A-Z0-9]""#;
+/// The registry, the dependency-free daemon client and the test harness spell names themselves.
+const ENV_NAME_OWNERS: &[&str] = &[
+    "crates/aidp-util/src/env.rs",
+    "crates/aidp-daemon-client/src/lib.rs",
+    "crates/aidp-testkit/src/generated_ts.rs",
+];
 /// A `cfg(test)` attribute, any further attributes, then a module with a body.
 const INLINE_TEST_MODULE_PATTERN: &str = r"(?m)^[ \t]*#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{";
 
@@ -754,6 +764,42 @@ fn inline_tests_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
+fn env_names_rule(sources: &[SourceFile]) -> Vec<String> {
+    let name = Regex::new(ENV_NAME_PATTERN).expect("env name pattern");
+    sources
+        .iter()
+        .filter(|source| is_production_source(source))
+        .filter(|source| {
+            !ENV_NAME_OWNERS
+                .iter()
+                .any(|owner| source.relative == Path::new(owner))
+        })
+        .flat_map(|source| {
+            captured_lines(&name, &production_slice(&source.content))
+                .into_iter()
+                .map(|(line, found)| {
+                    violation_line(
+                        RULE_ENV_NAMES,
+                        format!("{}:{line}: spells {found}", source.relative.display()),
+                    )
+                })
+        })
+        .collect()
+}
+
+/// Every match of `regex` in `content`, with its line number.
+fn captured_lines(regex: &Regex, content: &str) -> Vec<(usize, String)> {
+    content
+        .lines()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            regex
+                .find_iter(line)
+                .map(move |found| (index + 1, found.as_str().to_string()))
+        })
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -779,6 +825,7 @@ fn repository_sources_respect_every_gate() {
     violations.extend(process_launch_rule(&sources, PROCESS_LAUNCH_ALLOWLIST));
     violations.extend(test_process_rule(&sources));
     violations.extend(inline_tests_rule(&sources));
+    violations.extend(env_names_rule(&sources));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -1059,5 +1106,33 @@ fn inline_tests_rule_reports_a_module_body_but_not_an_attached_file() {
             "[inline-tests] crates/x/src/a.rs:2: move the test module to tests/unit/".to_string(),
             "[inline-tests] crates/x/src/b.rs:1: move the test module to tests/unit/".to_string(),
         ]
+    );
+}
+
+#[test]
+fn env_names_rule_reports_a_name_outside_the_registry() {
+    let sources = [
+        fake(
+            "crates/aidp-util/src/env.rs",
+            "const A: &str = \"AIDP_RUN\";\n",
+        ),
+        fake(
+            "crates/aidp-cli/src/a.rs",
+            "const B: &str = \"AIDP_LOG\";\n",
+        ),
+        fake(
+            "crates/aidp-cli/src/b.rs",
+            "const P: &str = \"AIDP_MCP_VALUE_\";\n",
+        ),
+    ];
+    assert_eq!(
+        env_names_rule(&sources),
+        [violation_line(
+            RULE_ENV_NAMES,
+            format!(
+                "{}:1: spells \"AIDP_LOG\"",
+                Path::new("crates/aidp-cli/src/a.rs").display()
+            )
+        )]
     );
 }

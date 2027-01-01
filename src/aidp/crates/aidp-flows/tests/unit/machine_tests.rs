@@ -294,7 +294,7 @@ fn when_false_skips_the_step_with_a_reason() {
     let publish = step_state(&stepped, "publish");
     assert_eq!(publish.status, StepStatus::Skipped);
     assert_eq!(
-        publish.reason.as_deref(),
+        publish.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::WhenFalse.as_str())
     );
     assert!(publish.detail.as_deref().unwrap().contains("is false"));
@@ -317,7 +317,10 @@ fn skip_on_local_skips_only_local_tickets() {
         StepStatus::Skipped
     );
     assert_eq!(
-        step_state(&local, "tracker-only").reason.as_deref(),
+        step_state(&local, "tracker-only")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::SkipOn.as_str())
     );
     assert_eq!(local.0.status, FlowStatus::Done);
@@ -361,7 +364,10 @@ fn technical_error_fails_and_business_error_escalates() {
 
     assert_eq!(technical.0.status, FlowStatus::Failed);
     assert_eq!(
-        step_state(&technical, "a").reason.as_deref(),
+        step_state(&technical, "a")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::TechnicalError.as_str())
     );
     assert_eq!(business.0.status, FlowStatus::Escalated);
@@ -388,7 +394,7 @@ fn skipped_outcome_marks_the_step_skipped_and_continues() {
     let state = step_state(&stepped, "a");
     assert_eq!(state.status, StepStatus::Skipped);
     assert_eq!(
-        state.reason.as_deref(),
+        state.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::ActionSkipped.as_str())
     );
     assert_eq!(state.detail.as_deref(), Some("local_ticket"));
@@ -416,7 +422,7 @@ fn waiting_outcome_parks_the_step_and_the_flow() {
     let state = step_state(&stepped, "a");
     assert_eq!(state.status, StepStatus::WaitingExternal);
     assert_eq!(
-        state.reason.as_deref(),
+        state.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::ActionWaiting.as_str())
     );
     assert_eq!(state.detail.as_deref(), Some("worktree_cap"));
@@ -472,7 +478,10 @@ fn skip_moves_past_a_failed_step() {
     );
 
     assert_eq!(
-        step_state(&stepped, "a").reason.as_deref(),
+        step_state(&stepped, "a")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::ManualSkip.as_str())
     );
     assert!(has_effect(&stepped, "b:0:run_action"));
@@ -689,7 +698,7 @@ fn loop_repeats_then_escalates_when_max_is_reached() {
     assert_eq!(loop_state.status, StepStatus::Escalated);
     assert_eq!(loop_state.iteration, 2);
     assert_eq!(
-        loop_state.reason.as_deref(),
+        loop_state.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::MaxIterations.as_str())
     );
     assert_eq!(stepped.0.status, FlowStatus::Escalated);
@@ -833,7 +842,10 @@ fn abort_cancels_the_running_pipeline_session() {
     assert!(has_effect(&stepped, "build:0:cancel_session"));
     assert_eq!(stepped.0.status, FlowStatus::Aborted);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Aborted.as_str())
     );
     let again = rejection(&def, stepped.0, Event::Abort { at: AT.to_string() });
@@ -866,7 +878,10 @@ fn insufficient_budget_waits_externally_until_retry() {
 
     assert_eq!(stepped.0.status, FlowStatus::WaitingExternal);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Budget.as_str())
     );
     stepped = send(
@@ -896,7 +911,10 @@ fn orphaned_pipeline_fails_the_step_with_reason_orphaned() {
     );
 
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Orphaned.as_str())
     );
     assert_eq!(stepped.0.status, FlowStatus::Failed);
@@ -1342,7 +1360,10 @@ fn rejected_human_gate_never_launches_deployment_or_allows_skip() {
         assert_eq!(denied.0.current.as_deref(), Some(gate));
         let state = &denied.0.steps[gate];
         assert_eq!(state.status, StepStatus::Escalated);
-        assert_eq!(state.reason.as_deref(), Some(StepReason::Rejected.as_str()));
+        assert_eq!(
+            state.reason.as_ref().map(StepReason::as_str),
+            Some(StepReason::Rejected.as_str())
+        );
         assert_eq!(
             state.detail.as_deref(),
             Some(format!("{REJECTED_DETAIL} {REJECT_ACTOR}").as_str())
@@ -1570,7 +1591,10 @@ fn busy_resource_waits_externally_until_retry() {
 
     assert_eq!(stepped.0.status, FlowStatus::WaitingExternal);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some("resource:unity-editor")
     );
     stepped = send(
@@ -1624,7 +1648,7 @@ fn ticket_ceiling_makes_the_pipeline_step_wait_for_a_human() {
     let held = step_state(&stepped, "build");
     assert_eq!(held.status, StepStatus::WaitingHuman);
     assert_eq!(
-        held.reason.as_deref(),
+        held.reason.as_ref().map(StepReason::as_str),
         Some(StepReason::TicketBudget.as_str())
     );
     assert_eq!(held.detail.as_deref(), Some("Plafond atteint"));
@@ -1651,7 +1675,10 @@ fn rejecting_the_ticket_ceiling_escalates_the_run_with_reason_ticket_budget() {
 
     assert_eq!(stepped.0.status, FlowStatus::Escalated);
     assert_eq!(
-        step_state(&stepped, "build").reason.as_deref(),
+        step_state(&stepped, "build")
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::TicketBudget.as_str())
     );
 }
@@ -1694,7 +1721,10 @@ fn entry_start_runs_kept_steps_then_lands_with_assumed_outputs() {
     let stepped = send(&def, stepped, finish(STEP_CHECKOUT, 0));
     let skipped = step_state(&stepped, STEP_TEST_LOOP);
     assert_eq!(skipped.status, StepStatus::Skipped);
-    assert_eq!(skipped.reason.as_deref(), Some(StepReason::Forced.as_str()));
+    assert_eq!(
+        skipped.reason.as_ref().map(StepReason::as_str),
+        Some(StepReason::Forced.as_str())
+    );
     assert_eq!(
         step_state(&stepped, STEP_TEST).outputs[OUTPUT_PASSED],
         json!(true)
@@ -1955,7 +1985,10 @@ fn approve_only_gate_accepts_reject_and_keeps_report_while_ok_ko_stays_strict() 
     assert_eq!(denied.0.status, FlowStatus::Escalated);
     assert_eq!(denied.0.steps["gate"].status, StepStatus::Escalated);
     assert_eq!(
-        denied.0.steps["gate"].reason.as_deref(),
+        denied.0.steps["gate"]
+            .reason
+            .as_ref()
+            .map(StepReason::as_str),
         Some(StepReason::Rejected.as_str())
     );
     assert_eq!(denied.0.steps["gate"].outputs[OUTPUT_REPORT], reason);

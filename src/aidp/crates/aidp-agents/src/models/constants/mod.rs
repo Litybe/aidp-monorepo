@@ -1,4 +1,5 @@
 pub mod child_process;
+pub mod delegate_tool;
 pub mod identifier;
 pub mod json_rpc;
 pub mod launch_policy;

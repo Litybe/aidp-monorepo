@@ -94,14 +94,16 @@ fn a_realistic_tree_is_imported_once_without_touching_the_old_files() {
     let store = TicketStore::open(workspace.path()).unwrap();
 
     assert_eq!(snapshot(&todo), before);
-    let live = store.list(&ListFilter::default());
+    let live = store.list(&ListFilter::default()).unwrap();
     let mut live_keys: Vec<_> = live.iter().map(|ticket| ticket.key.as_str()).collect();
     live_keys.sort_unstable();
     assert_eq!(live_keys, ["GH-378", "GH-389", "GH-401", "GH-900", "LOC-7"]);
-    let everything = store.list(&ListFilter {
-        archived: true,
-        ..ListFilter::default()
-    });
+    let everything = store
+        .list(&ListFilter {
+            archived: true,
+            ..ListFilter::default()
+        })
+        .unwrap();
     assert_eq!(everything.len(), 6);
     assert!(!live.iter().any(|ticket| ticket.key == "LOC-3"));
     assert_eq!(store.get("LOC-3").unwrap().0.status, Status::Done);
@@ -165,7 +167,9 @@ fn journal_counter_documents_and_config_come_along() {
         Some(&1_500_000)
     );
     let sync: serde_json::Value =
-        crate::state_access::load_document(workspace.path(), META_GITHUB_SYNC).unwrap();
+        crate::state_access::load_document(workspace.path(), META_GITHUB_SYNC)
+            .unwrap()
+            .unwrap();
     assert_eq!(sync["source"], "github");
     let dir = store.config_dir().unwrap();
     assert_eq!(
@@ -230,7 +234,7 @@ fn a_vault_without_a_ticket_folder_imports_nothing_and_creates_none() {
 
     let store = TicketStore::open(workspace.path()).unwrap();
 
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
     assert!(!workspace.path().join(LEGACY_TODO_DIR).exists());
     assert_eq!(store.allocate_key().unwrap(), "LOC-1");
 }

@@ -2,9 +2,7 @@
 
 use super::session_launch::{checked_launch, kept_prompt};
 use super::*;
-use crate::models::constants::session_checkpoints::{
-    MODE_POLL_MS, MODE_STOP_TIMEOUT, MODE_WAIT_MS,
-};
+use crate::models::constants::session_checkpoints::{MODE_POLL_MS, MODE_WAIT_MS};
 use crate::models::constants::session_resume::{
     RELAUNCH_FAILED, RELAUNCH_NOT_ENDED, RELAUNCH_RUNNING, RESUME_UNSUPPORTED,
     RESUME_WORKSPACE_GONE,
@@ -104,7 +102,10 @@ impl SessionManager {
                 &record.cwd,
             ))),
             origin: Some(record.origin.clone()),
-            mcp_config_id: record.mcp_config_id.clone(),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                mcp_config_id: record.mcp_config_id.clone(),
+                ..change.limits.clone()
+            },
             headless: record.headless,
             ..change
         };
@@ -117,7 +118,10 @@ impl SessionManager {
         let deadline = Instant::now() + Duration::from_millis(MODE_WAIT_MS);
         while self.is_running(id) {
             if Instant::now() >= deadline {
-                return Err(DomainError::Conflict(MODE_STOP_TIMEOUT.to_string()).into());
+                return Err(DomainError::Conflict(
+                    "La session n'a pas pu être arrêtée à temps pour être relancée.".to_string(),
+                )
+                .into());
             }
             thread::sleep(Duration::from_millis(MODE_POLL_MS));
         }

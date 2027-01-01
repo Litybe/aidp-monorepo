@@ -54,19 +54,19 @@ fn allowed_roots(app: &App) -> Vec<PathBuf> {
         .iter()
         .map(|project| PathBuf::from(&project.path))
         .collect();
-    crate::workspace_resolver::image_base_roots(&project_paths, Some(&app.vault_root))
+    crate::workspace_resolver::image_base_roots(&project_paths, app.vault_root.as_deref())
 }
 
 /// Registers the directory of the viewable file `body` names and answers its URL.
 pub fn open_view(app: &App, body: serde_json::Value) -> RunFilesReply {
     let Ok(request) = serde_json::from_value::<LocalViewRequest>(body) else {
-        return RunFilesReply::Error(STATUS_BAD_REQUEST, INVALID_BODY);
+        return RunFilesReply::Error(STATUS_BAD_REQUEST, "body must be {path}");
     };
     let file = match guard_path(
         &request.path,
         &allowed_roots(app),
         is_viewable_name,
-        NOT_VIEWABLE_REASON,
+        "only .html, .htm and .svg files can be viewed",
     ) {
         Ok(file) => file,
         Err(refusal) => return refusal_reply(refusal),

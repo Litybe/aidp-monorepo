@@ -6,9 +6,9 @@ use crate::models::constants::mcp_control::*;
 use crate::models::constants::mcp_rag::{CODE_INVALID_PARAMS, UNKNOWN_TOOL};
 use crate::models::control_arguments::ControlArguments;
 use crate::models::control_request::ControlRequest;
+use crate::models::enums::control_method::ControlMethod;
 use crate::models::enums::control_tool::ControlTool;
 use crate::models::http_failure::HttpFailure;
-use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::patch_body::PatchBody;
 use crate::models::profiler_snapshot_body::ProfilerSnapshotBody;
 use crate::models::session_detail::SessionDetail;
@@ -16,7 +16,10 @@ use crate::models::session_reply_body::SessionReplyBody;
 use crate::models::session_start_body::SessionStartBody;
 use crate::models::tool_spec::ToolSpec;
 use crate::models::update_apply_body::UpdateApplyBody;
+use aidp_agents::models::json_rpc_response::JsonRpcResponse;
+use aidp_api_types::UpdateWhen;
 use aidp_daemon_client::{bearer, gateway_url, HEALTH_PATH, UPDATE_PATH};
+use aidp_gateway::models::constants::engine::ENGINE_PROMPT;
 use aidp_gateway::routes::{FLOWS, PROJECTS, SESSIONS, TICKETS};
 use aidp_util::env::ui_token;
 use aidp_util::http::AUTHORIZATION;
@@ -44,7 +47,7 @@ impl ControlBackend for HttpBackend {
             .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
             .build();
         let mut call = agent.request(
-            request.method,
+            request.method.as_str(),
             &format!("{}{}", self.base_url, request.path),
         );
         for (key, value) in &request.query {
@@ -64,7 +67,7 @@ impl ControlBackend for HttpBackend {
                     .into_reader()
                     .take(MAX_REPLY_BYTES)
                     .read_to_string(&mut text)
-                    .map_err(|error| failure(0, error.to_string()))?;
+                    .map_err(|error| failure(None, error.to_string()))?;
                 Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
             }
             Err(ureq::Error::Status(status, response)) => {
@@ -73,14 +76,14 @@ impl ControlBackend for HttpBackend {
                     .into_reader()
                     .take(MAX_ERROR_BYTES)
                     .read_to_string(&mut text);
-                Err(failure(status, text))
+                Err(failure(Some(status), text))
             }
-            Err(error) => Err(failure(0, error.to_string())),
+            Err(error) => Err(failure(None, error.to_string())),
         }
     }
 }
 
-fn failure(status: u16, message: String) -> HttpFailure {
+fn failure(status: Option<u16>, message: String) -> HttpFailure {
     HttpFailure { status, message }
 }
 
@@ -135,9 +138,8 @@ impl McpControlServer<'_> {
             ControlTool::UpdateStatus => self.fetch(get(UPDATE_PATH)),
             ControlTool::UpdateApply => {
                 let when = required(&arguments.when, "when")?;
-                if !WHEN_VALUES.contains(&when) {
-                    return Err(format!("when must be one of {WHEN_VALUES:?}"));
-                }
+                let when = UpdateWhen::from_label(when)
+                    .ok_or_else(|| format!("when must be one of {:?}", UpdateWhen::LABELS))?;
                 self.submit(UPDATE_APPLY_PATH, &UpdateApplyBody { when })
             }
             ControlTool::SessionsList => {
@@ -334,7 +336,7 @@ fn project_of(arguments: &ControlArguments) -> Option<&str> {
 
 fn get(path: &str) -> ControlRequest {
     ControlRequest {
-        method: METHOD_GET,
+        method: ControlMethod::Get,
         path: path.to_string(),
         query: Vec::new(),
         body: None,
@@ -343,7 +345,7 @@ fn get(path: &str) -> ControlRequest {
 
 fn post(path: &str, body: Value) -> ControlRequest {
     ControlRequest {
-        method: "POST",
+        method: ControlMethod::Post,
         path: path.to_string(),
         query: Vec::new(),
         body: Some(body),

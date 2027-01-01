@@ -98,10 +98,7 @@ pub fn session_tree_cost(
     let mut cost = 0.0;
     for row in &rows {
         let usage = row.usage();
-        total.input += usage.input;
-        total.output += usage.output;
-        total.cache_creation += usage.cache_creation;
-        total.cache_read += usage.cache_read;
+        total.add(&usage);
         cost += row.cost(prices);
     }
     Ok(Some((total, cost)))

@@ -102,7 +102,7 @@ fn flow_candidate(
     let detail = format!(
         "{step} {} ({}): {}",
         state.status.as_wire(),
-        row.reason.as_deref().unwrap_or("-"),
+        row.reason.as_ref().map_or("-", StepReason::as_str),
         row.detail.as_deref().unwrap_or("-")
     );
     if step == BUG_CAPPED_STEP {
@@ -166,7 +166,7 @@ fn art_findings(
     }
     let mut text = format!(
         "{} {}",
-        row.reason.as_deref().unwrap_or_default(),
+        row.reason.as_ref().map_or("", StepReason::as_str),
         row.detail.as_deref().unwrap_or_default()
     );
     if let Some(run) = run {
@@ -196,7 +196,7 @@ fn chosen_by_human_or_product(row: &StepState) -> bool {
     row.status == StepStatus::Escalated
         && HUMAN_OR_PRODUCT_REASONS
             .iter()
-            .any(|reason| row.reason.as_deref() == Some(reason.as_str()))
+            .any(|reason| row.reason.as_ref() == Some(reason))
 }
 
 /// Milliseconds the doctor itself has seen step `step` stuck.
@@ -287,7 +287,7 @@ fn live_step_candidate(
                     row,
                     format!(
                         "{step} waiting_external ({}) for over {waiting_minutes} min",
-                        row.reason.as_deref().unwrap_or("-")
+                        row.reason.as_ref().map_or("-", StepReason::as_str)
                     ),
                 )
             })

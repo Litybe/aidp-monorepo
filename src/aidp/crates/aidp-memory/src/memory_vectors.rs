@@ -62,11 +62,15 @@ impl MemoryManager<'_> {
         let text = embedding_text(&new.title, &new.text);
         let scores = embedder
             .embed(&[text.as_str()])
-            .ok()
-            .and_then(|vectors| vectors.into_iter().next())
-            .and_then(|query| {
-                self.vector_scores(&new.project, &new.project, embedder.model_id(), &query)
-                    .ok()
+            .and_then(|vectors| match vectors.into_iter().next() {
+                Some(query) => self
+                    .vector_scores(&new.project, &new.project, embedder.model_id(), &query)
+                    .map(Some),
+                None => Ok(None),
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!(project = %new.project, %error, "duplicates not compared by vector");
+                None
             });
         scores
             .and_then(|scores| scores.into_iter().next())

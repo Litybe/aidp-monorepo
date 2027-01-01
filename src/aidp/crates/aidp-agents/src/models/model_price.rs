@@ -1,11 +1,10 @@
-use aidp_util::text::MILLION;
 use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
 use super::constants::price::PRICE_EFFORT_SUFFIXES;
 use super::provider_entry::ProviderEntry;
-use super::token_usage::TokenUsage;
+use super::token_usage::{per_million as at, TokenUsage};
 use crate::tier::{canonical_models, canonical_tier};
 
 /// What one model costs, in USD per million tokens. A missing cache rate costs nothing.
@@ -25,7 +24,6 @@ impl Eq for ModelPrice {}
 impl ModelPrice {
     /// The cost in USD of `usage` at this price.
     pub fn cost_of(&self, usage: &TokenUsage) -> f64 {
-        let at = |tokens: u64, rate: f64| tokens as f64 * rate / MILLION as f64;
         at(usage.input, self.input)
             + at(usage.output, self.output)
             + at(usage.cache_read, self.cache_read.unwrap_or(0.0))

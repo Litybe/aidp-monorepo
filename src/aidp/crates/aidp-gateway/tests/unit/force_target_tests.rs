@@ -36,3 +36,11 @@ fn ready_to_test_blocked_and_done_restart_no_flow() {
     assert_eq!(ForceTarget::ToTest.phase(), Some(Phase::ToTest));
     assert_eq!(ForceTarget::Done.status(), Status::Done);
 }
+
+#[test]
+fn the_unknown_target_message_lists_every_target() {
+    assert_eq!(
+        ForceTarget::unknown_message(),
+        "target must be ready, review, to-test, testing, merge, blocked or done"
+    );
+}

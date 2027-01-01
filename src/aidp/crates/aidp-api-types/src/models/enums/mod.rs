@@ -1,10 +1,14 @@
+pub mod ci_verdict;
 pub mod diff_alert_kind;
 pub mod diff_line_kind;
 pub mod package_error;
 pub mod rewind_mode;
 pub mod session_element_kind;
+pub mod session_pr_state;
 pub mod session_search_role;
+pub mod subagent_kind;
 pub mod unity_console_level;
+pub mod unity_console_source;
 pub mod update_state;
 pub mod update_when;
 pub mod usage_level;

@@ -154,13 +154,16 @@ fn execution_request(pipeline: bool, human: bool) -> crate::models::TicketFlowRe
                     .as_wire_str()
                     .to_string(),
             ),
-            strict_mcp_config: Some(true),
-            mcp_servers: Some(Vec::new()),
-            denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
-            denied_mcp_tools: BTreeMap::from([(
-                DENIED_MCP_SERVER.to_string(),
-                vec![DENIED_MCP_TOOL.to_string()],
-            )]),
+            limits: crate::models::mcp_launch_limits::McpLaunchLimits {
+                strict_mcp_config: Some(true),
+                mcp_servers: Some(Vec::new()),
+                denied_shell_commands: vec![DENIED_SHELL_COMMAND.to_string()],
+                denied_mcp_tools: BTreeMap::from([(
+                    DENIED_MCP_SERVER.to_string(),
+                    vec![DENIED_MCP_TOOL.to_string()],
+                )]),
+                ..Default::default()
+            },
             headless: true,
             ..Default::default()
         }),
@@ -272,14 +275,14 @@ fn it_sibling_executions_keep_ticket_identity_and_override_pipeline_policy() {
         assert!(start.headless);
         assert_eq!(start.target.as_deref(), Some(BUSINESS_TICKET_KEY));
         assert_eq!(start.worktree.as_deref(), Some(launch.key.as_str()));
-        assert_eq!(start.strict_mcp_config, Some(true));
-        assert_eq!(start.mcp_servers, Some(Vec::new()));
+        assert_eq!(start.limits.strict_mcp_config, Some(true));
+        assert_eq!(start.limits.mcp_servers, Some(Vec::new()));
         assert_eq!(
-            start.denied_shell_commands,
+            start.limits.denied_shell_commands,
             vec![DENIED_SHELL_COMMAND.to_string()]
         );
         assert_eq!(
-            start.denied_mcp_tools[DENIED_MCP_SERVER],
+            start.limits.denied_mcp_tools[DENIED_MCP_SERVER],
             vec![DENIED_MCP_TOOL.to_string()]
         );
         assert_eq!(
@@ -300,7 +303,8 @@ fn it_unsupported_mcp_definitions_are_refused_before_flow_persistence() {
     let harness = Harness::new(UNSUPPORTED_MCP_DEFINITION);
     let engine = harness.engine();
     let mut request = execution_request(false, false);
-    request.policy.as_mut().unwrap().mcp_servers = Some(vec![json!(UNSUPPORTED_MCP_DEFINITION)]);
+    request.policy.as_mut().unwrap().limits.mcp_servers =
+        Some(vec![json!(UNSUPPORTED_MCP_DEFINITION)]);
     let error = engine.start_request(request).unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -534,7 +538,7 @@ impl SessionPort for FakeSessions {
         match sessions.get(session_id).map(|(state, _)| state.clone()) {
             Some(FakeSession::Running) => SessionState::Running,
             Some(FakeSession::Ended(run_status)) => SessionState::Ended {
-                run_status,
+                run_status: run_status.into(),
                 outputs: self.outputs.lock().unwrap().clone(),
             },
             Some(FakeSession::Gone) | None => SessionState::Gone,
@@ -755,7 +759,7 @@ fn it_full_run_goes_through_pipeline_human_and_noop_steps() {
     assert_eq!(run_status(&engine, "LOC-1"), FlowStatus::WaitingHuman);
     let inbox = engine.inbox_entries();
     assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].kind, "flow.human");
+    assert_eq!(inbox[0].kind, crate::flows::InboxKind::Human);
 
     engine.approve("LOC-1", STEP_APPROVE, ACTOR).unwrap();
     wait_for("the run to end", || {
@@ -1245,7 +1249,10 @@ fn it_restart_with_a_vanished_session_fails_the_step_as_orphaned_and_retry_relau
     assert_eq!(state.status, FlowStatus::Failed);
     let develop = &state.steps[STEP_DEVELOP];
     assert_eq!(develop.status, StepStatus::Failed);
-    assert_eq!(develop.reason.as_deref(), Some("orphaned"));
+    assert_eq!(
+        develop.reason.as_ref().map(aidp_flows::StepReason::as_str),
+        Some("orphaned")
+    );
     assert_eq!(
         ticket_status_of(&state),
         Some(aidp_tickets::model::Status::Blocked)
@@ -1334,7 +1341,13 @@ fn it_insufficient_budget_parks_the_pipeline_step_until_it_returns() {
 
     wait_step(&engine, "LOC-11", STEP_DEVELOP, StepStatus::WaitingExternal);
     let state = engine.get("LOC-11").unwrap();
-    assert_eq!(state.steps[STEP_DEVELOP].reason.as_deref(), Some("budget"));
+    assert_eq!(
+        state.steps[STEP_DEVELOP]
+            .reason
+            .as_ref()
+            .map(aidp_flows::StepReason::as_str),
+        Some("budget")
+    );
     assert_eq!(state.status, FlowStatus::WaitingExternal);
     assert_eq!(harness.sessions.launch_count(), 0);
 
@@ -1653,11 +1666,7 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         ticket_key: MANAGER_TICKET_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: None,
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits::default(),
         step: STEP_DEVELOP.to_string(),
         template: "dev-aidp".to_string(),
         project: reference,
@@ -1685,7 +1694,7 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         matches!(port.state(&session_id), SessionState::Ended { .. })
     });
     match port.state(&session_id) {
-        SessionState::Ended { run_status, .. } => assert_eq!(run_status, RUN_DONE),
+        SessionState::Ended { run_status, .. } => assert_eq!(run_status.as_str(), RUN_DONE),
         other => panic!("unexpected state {other:?}"),
     }
     assert_eq!(port.state("unknown"), SessionState::Gone);
@@ -1743,11 +1752,7 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         ticket_key: MANAGER_TICKET_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: None,
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits::default(),
         step: STEP_DEVELOP.to_string(),
         template: "dev-aidp".to_string(),
         project: port.project_for(&ticket).unwrap(),
@@ -1926,15 +1931,17 @@ fn manual_busy_launch_records_the_workspace_refusal() {
         .start_pipeline(
             REPO,
             &state,
-            &aidp_flows::effect_id(
-                MANUAL_LABEL,
-                0,
-                aidp_flows::EffectName::StartPipeline.as_str(),
-            ),
-            MANUAL_LABEL,
-            PIPELINE_TEMPLATE,
-            &BTreeMap::new(),
-            None,
+            crate::models::StepLaunch {
+                effect: &aidp_flows::effect_id(
+                    MANUAL_LABEL,
+                    0,
+                    aidp_flows::EffectName::StartPipeline.as_str(),
+                ),
+                step: MANUAL_LABEL,
+                template: PIPELINE_TEMPLATE,
+                with: &BTreeMap::new(),
+                effort: None,
+            },
         )
         .unwrap();
     assert_eq!(harness.sessions.launch_count(), 0);
@@ -2055,7 +2062,10 @@ fn it_a_ticket_past_its_ceiling_asks_to_continue_and_approval_starts_the_step() 
     wait_step(&engine, "LOC-15", STEP_DEVELOP, StepStatus::WaitingHuman);
     let state = engine.get("LOC-15").unwrap();
     assert_eq!(
-        state.steps[STEP_DEVELOP].reason.as_deref(),
+        state.steps[STEP_DEVELOP]
+            .reason
+            .as_ref()
+            .map(aidp_flows::StepReason::as_str),
         Some("ticket-budget")
     );
     assert_eq!(harness.sessions.launch_count(), 0);
@@ -2505,7 +2515,7 @@ fn it_a_worktree_flow_pipeline_denies_the_unity_mcp() {
     let launches = harness.sessions.launches.lock().unwrap();
     assert!(!launches[0].project_checkout);
     assert_eq!(
-        launches[0].denied_mcp_tools.get("unity-mcp"),
+        launches[0].limits.denied_mcp_tools.get("unity-mcp"),
         Some(&vec!["*".to_string()])
     );
 }
@@ -2653,7 +2663,14 @@ const QUESTION_SESSION: &str = "stage-session";
 const QUESTION_TEXT: &str = "Which engine? [A / B]";
 
 fn step_reason(engine: &FlowEngine, key: &str, step: &str) -> Option<String> {
-    engine.get(key).ok()?.steps.get(step)?.reason.clone()
+    engine
+        .get(key)
+        .ok()?
+        .steps
+        .get(step)?
+        .reason
+        .clone()
+        .map(String::from)
 }
 
 #[test]
@@ -2685,8 +2702,8 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
     assert_eq!(harness.sessions.launch_count(), 1);
     let inbox = engine.inbox_entries();
     assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].kind, "gate");
-    assert_eq!(inbox[0].action, "reply");
+    assert_eq!(inbox[0].kind, crate::flows::InboxKind::Gate);
+    assert_eq!(inbox[0].action, crate::flows::InboxAction::Reply);
     assert_eq!(inbox[0].session_id.as_deref(), Some(QUESTION_SESSION));
     assert!(engine.view("LOC-30").unwrap()["inbox"][0]
         .get("context")
@@ -2733,10 +2750,11 @@ fn aborting_a_step_waiting_on_a_question_cancels_the_session_and_resolves_the_en
 #[test]
 fn a_status_document_is_merged_only_in_the_merged_state() {
     use crate::flows::executor::status_is_merged;
-    assert!(status_is_merged(&json!({ "state": "merged" })));
-    assert!(status_is_merged(&json!({ "state": "MERGED" })));
-    assert!(!status_is_merged(&json!({ "state": "open" })));
-    assert!(!status_is_merged(&json!({})));
+    use crate::pr_status_fixture::pr_status;
+    assert!(status_is_merged(&pr_status(json!({ "state": "merged" }))));
+    assert!(status_is_merged(&pr_status(json!({ "state": "MERGED" }))));
+    assert!(!status_is_merged(&pr_status(json!({ "state": "open" }))));
+    assert!(!status_is_merged(&pr_status(json!({}))));
 }
 
 #[test]

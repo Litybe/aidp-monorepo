@@ -4,12 +4,13 @@
 
 use crate::cost_routes::route_of_key_in;
 pub use crate::models::ceiling_hit::CeilingHit;
+use crate::models::ticket_budget_block::TicketBudgetBlock;
+use crate::models::ticket_pixellab_block::TicketPixellabBlock;
 use crate::run_costs::RunCosts;
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of};
 use aidp_tickets::budget_ticket::{check, exceeded_prompt, TicketBudgetCheck, TicketCeilings};
 use aidp_tickets::models::enums::BudgetRoute;
-use serde_json::{json, Value};
 use std::path::Path;
 
 struct TicketUse {
@@ -25,7 +26,7 @@ fn usage_of(index: &RunCosts, vault: &Path, key: &str, records: &[SessionRecord]
         .map(|record| session_tokens(record).total())
         .sum();
     TicketUse {
-        route: route_of_key_in(index, vault, key, || {
+        route: route_of_key_in(index, Some(vault), key, || {
             crate::cost_routes::template_route_of(records, key)
         })
         .as_deref()
@@ -36,13 +37,11 @@ fn usage_of(index: &RunCosts, vault: &Path, key: &str, records: &[SessionRecord]
 }
 
 /// The ceiling `key` reached, `None` while it is within its tokens and its generations.
-pub fn exceeded(vault: &Path, key: &str, records: &[SessionRecord]) -> Option<CeilingHit> {
-    if vault.as_os_str().is_empty() {
-        return None;
-    }
+pub fn exceeded(vault: Option<&Path>, key: &str, records: &[SessionRecord]) -> Option<CeilingHit> {
+    let vault = vault?;
     let config = aidp_tickets::config::load(vault).budget;
     let ceilings = TicketCeilings::load(vault);
-    let used = usage_of(&RunCosts::open(vault), vault, key, records);
+    let used = usage_of(&RunCosts::open(Some(vault)), vault, key, records);
     let token_limit = ceilings.token_limit(&config.per_ticket, used.route, key);
     if check(used.tokens, token_limit).is_exceeded() {
         return Some(hit(key, "tokens", used.tokens, token_limit));
@@ -64,12 +63,12 @@ fn hit(key: &str, what: &'static str, used: u64, limit: u64) -> CeilingHit {
 }
 
 /// Lifts the ceilings of `key` by one more allowance on top of what it used.
-pub fn raise(vault: &Path, key: &str, records: &[SessionRecord]) -> anyhow::Result<()> {
-    if vault.as_os_str().is_empty() {
+pub fn raise(vault: Option<&Path>, key: &str, records: &[SessionRecord]) -> anyhow::Result<()> {
+    let Some(vault) = vault else {
         return Ok(());
-    }
+    };
     let config = aidp_tickets::config::load(vault).budget;
-    let used = usage_of(&RunCosts::open(vault), vault, key, records);
+    let used = usage_of(&RunCosts::open(Some(vault)), vault, key, records);
     TicketCeilings::update(vault, |ceilings| {
         ceilings.raise(
             key,
@@ -82,10 +81,14 @@ pub fn raise(vault: &Path, key: &str, records: &[SessionRecord]) -> anyhow::Resu
 }
 
 /// The `budget` and `pixellab` blocks of `GET /api/tickets/:key/cost`.
-pub fn report(vault: &Path, key: &str, records: &[SessionRecord]) -> (Value, Value) {
+pub fn report(
+    vault: &Path,
+    key: &str,
+    records: &[SessionRecord],
+) -> (TicketBudgetBlock, TicketPixellabBlock) {
     let config = aidp_tickets::config::load(vault).budget;
     let ceilings = TicketCeilings::load(vault);
-    let index = RunCosts::open(vault);
+    let index = RunCosts::open(Some(vault));
     let used = usage_of(&index, vault, key, records);
     let configured = config.per_ticket.limit_for(used.route);
     let limit = ceilings.token_limit(&config.per_ticket, used.route, key);
@@ -99,18 +102,18 @@ pub fn report(vault: &Path, key: &str, records: &[SessionRecord]) -> (Value, Val
         TicketBudgetCheck::Exceeded { .. }
     );
     let usage = index.pixellab_of(key);
-    let budget = json!({
-        "limitTokens": limit,
-        "usedTokens": used.tokens,
-        "raisedTo": raised_to,
-        "exceeded": exceeded,
-    });
-    let pixellab = json!({
-        "generations": usage.generations,
-        "limit": ceilings.generation_limit(config.pixellab.per_ticket, key),
-        "spent": usage.spent,
-        "runs": usage.runs,
-    });
+    let budget = TicketBudgetBlock {
+        exceeded,
+        limit_tokens: limit,
+        raised_to,
+        used_tokens: used.tokens,
+    };
+    let pixellab = TicketPixellabBlock {
+        generations: usage.generations,
+        limit: ceilings.generation_limit(config.pixellab.per_ticket, key),
+        runs: usage.runs,
+        spent: usage.spent,
+    };
     (budget, pixellab)
 }
 

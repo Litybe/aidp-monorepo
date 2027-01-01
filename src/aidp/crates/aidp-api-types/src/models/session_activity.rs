@@ -1,3 +1,4 @@
+use crate::models::enums::subagent_kind::SubagentKind;
 use serde::{Deserialize, Serialize};
 
 /// A sub-agent still running in a session.
@@ -7,8 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct SessionSubagent {
     /// Tool-use id (`<id>#<n>` for the n-th task of a `delegate_task`).
     pub id: String,
-    /// `task` (Claude `Task`/`Agent`) or `delegate` (Hermes `delegate_task`).
-    pub kind: String,
+    pub kind: SubagentKind,
     pub label: String,
     /// Epoch milliseconds the sub-agent started at.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]

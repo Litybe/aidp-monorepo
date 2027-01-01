@@ -248,7 +248,7 @@ fn health_json_body_carries_a_threads_object() {
     let started = Instant::now();
     let body = health_json(state_dir, &sessions, false);
     assert!(started.elapsed() < Duration::from_secs(1));
-    assert!(body.get(THREADS_KEY).is_some_and(Value::is_object));
+    assert!(body.get("threads").is_some_and(Value::is_object));
     assert!(body.get("doctor").is_some());
     assert!(body.get("claudeLogin").is_some());
     assert_eq!(body["providerLogin"]["claude"], body["claudeLogin"]);
@@ -297,8 +297,55 @@ fn aidp_binary_report_json_has_exactly_the_documented_keys() {
 }
 
 #[test]
-fn aidp_binary_key_does_not_collide_with_the_status_payload_key() {
-    assert_eq!(AIDP_BINARY_KEY, "aidpBinary");
+fn health_report_keeps_its_wire_text() {
+    let login = LoginReport {
+        checked_at: "2026-01-01T00:00:00Z".to_string(),
+        detail: None,
+        source: "probe",
+        state: "ok",
+    };
+    let report = HealthReport {
+        ok: true,
+        providers_config: ProvidersConfigStatus {
+            ok: true,
+            error: None,
+        },
+        doctor: Value::Null,
+        hooks: HooksStatus {
+            webhooks_enabled: true,
+            hooks_installed: false,
+        },
+        claude_login: &login,
+        provider_login: Default::default(),
+        state_dir: StateDirInfo {
+            path: "s".to_string(),
+        },
+        sessions: SessionCounts {
+            running: 1,
+            orphaned: 2,
+        },
+        aidp_binary: Value::Null,
+        providers: json!([]),
+        worktrees_remove_failed: Vec::new(),
+        threads: json!({}),
+    };
+    assert_eq!(
+        serde_json::to_value(&report).unwrap(),
+        json!({
+            "ok": true,
+            "providersConfig": { "ok": true, "error": null },
+            "doctor": null,
+            "hooks": { "webhooksEnabled": true, "hooksInstalled": false },
+            "claudeLogin": { "checkedAt": "2026-01-01T00:00:00Z", "detail": null, "source": "probe", "state": "ok" },
+            "providerLogin": {},
+            "stateDir": { "path": "s" },
+            "sessions": { "running": 1, "orphaned": 2 },
+            "aidpBinary": null,
+            "providers": [],
+            "worktreesRemoveFailed": [],
+            "threads": {},
+        })
+    );
 }
 
 const HEALTH_TEST_KEY: &str = "HEALTH-RF-1";
@@ -334,7 +381,7 @@ fn a_recorded_remove_failure_is_visible_in_the_health_body() {
 
     let body = health_json(state_dir, &sessions, false);
 
-    let entries = body[WORKTREES_REMOVE_FAILED_KEY]
+    let entries = body["worktreesRemoveFailed"]
         .as_array()
         .expect("the health body carries the failed removals");
     let entry = entries

@@ -45,6 +45,12 @@ impl ForceTarget {
             .find(|target| target.as_str().eq_ignore_ascii_case(text.trim()))
     }
 
+    /// Refusal of a target that names no column, listing every one that does.
+    pub fn unknown_message() -> String {
+        let [names @ .., last] = Self::ALL.map(Self::as_str);
+        format!("target must be {} or {last}", names.join(", "))
+    }
+
     /// The ticket status the move writes.
     pub const fn status(self) -> Status {
         match self {

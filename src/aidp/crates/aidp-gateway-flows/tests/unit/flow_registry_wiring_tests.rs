@@ -143,11 +143,7 @@ fn pipeline_launch(autonomous: bool) -> PipelineLaunch {
         ticket_key: LAUNCH_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: None,
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: crate::models::mcp_launch_limits::McpLaunchLimits::default(),
         step: LAUNCH_STEP.to_string(),
         template: LAUNCH_TEMPLATE.to_string(),
         project: crate::models::ProjectRef {
@@ -256,7 +252,7 @@ fn native_run_done_ends_with_outputs_from_the_run_dir() {
     else {
         panic!("a done run must end");
     };
-    assert_eq!(run_status, PipelineRunStatus::Done.as_str());
+    assert_eq!(run_status, PipelineRunStatus::Done);
     assert_eq!(outputs[OUTPUT_RUN_ID], json!(NATIVE_RUN_ID));
     assert_eq!(outputs[OUTPUT_PR_FILE], json!(pr_file.to_string_lossy()));
     assert!(!outputs.contains_key(OUTPUT_VERIFY));
@@ -287,7 +283,7 @@ fn a_run_left_running_by_a_failed_session_ends_failed() {
     let running = RunStatus::Running.as_str().to_string();
     assert_eq!(
         outcome_status(running, SessionStatus::Failed),
-        PipelineRunStatus::Failed.as_str()
+        PipelineRunStatus::Failed
     );
 }
 
@@ -302,7 +298,7 @@ fn native_run_terminal_statuses_map_to_run_statuses() {
     ];
     for (native, flow) in expected {
         match native_session_state(&native_view(native, dir.path())) {
-            SessionState::Ended { run_status, .. } => assert_eq!(run_status, flow.as_str()),
+            SessionState::Ended { run_status, .. } => assert_eq!(run_status, flow),
             other => panic!("expected Ended, got {other:?}"),
         }
     }

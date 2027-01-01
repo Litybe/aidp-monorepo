@@ -5,7 +5,9 @@ use crate::bus::Bus;
 use crate::models::constants::bus_events::SESSION_DEQUEUED_EVENT;
 use crate::models::enums::dequeue_reason::DequeueReason;
 use crate::models::enums::queue_reason::QueueReason;
+use crate::models::lane_request::LaneRequest;
 pub use crate::models::queued_launch::QueuedLaunch;
+use crate::models::session_dequeued::SessionDequeued;
 use crate::sessions::SessionRecord;
 use crate::store::{document_error_of, UnreadableDocument};
 use aidp_util::sync::lock;
@@ -49,13 +51,16 @@ fn shares_writer_group(workspace_key: &str, group: Option<&str>, writers: &[Writ
 /// Admission for a session that may be read-only (permission mode `plan`).
 /// Writers need a free workspace key unless every live writer there shares their group.
 pub fn admit_lane(
-    workspace_key: &str,
-    read_only: bool,
-    shared_writer_group: Option<&str>,
+    request: LaneRequest<'_>,
     writers: &[WriterLane],
     read_only_keys: &[String],
     read_only_ceiling: usize,
 ) -> Admission {
+    let LaneRequest {
+        workspace_key,
+        read_only,
+        shared_writer_group,
+    } = request;
     if !read_only {
         let writer_keys: Vec<String> = writers.iter().map(|(key, _)| key.clone()).collect();
         if admit(workspace_key, &writer_keys) == Admission::Start
@@ -197,11 +202,11 @@ impl Queue {
         lock(&self.list).retain(|entry| entry.id != id);
         self.bus.emit(
             SESSION_DEQUEUED_EVENT,
-            json!({
-                "queueId": removed.id,
-                "projectId": removed.project_id,
-                "reason": DequeueReason::Cancelled.as_str(),
-            }),
+            json!(SessionDequeued::new(
+                &removed.id,
+                &removed.project_id,
+                DequeueReason::Cancelled
+            )),
         );
         Ok(Some(removed))
     }

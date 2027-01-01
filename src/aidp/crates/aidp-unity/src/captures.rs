@@ -1,8 +1,10 @@
 //! Playtest captures of a project: the PNG and GIF files of the latest result.
 
 use crate::models::constants::captures::*;
-use crate::status::{last_playtest, playtest_results_dir};
-use serde_json::{json, Value};
+use crate::status::{latest_playtest, playtest_results_dir};
+use aidp_api_types::models::capture_file::CaptureFile;
+use aidp_api_types::models::capture_list::CaptureList;
+use serde_json::Value;
 use std::path::Path;
 
 #[cfg(test)]
@@ -58,20 +60,29 @@ fn stage_of(path: &str) -> &str {
 
 /// `{ id, passed, files: [{ path, size, kind }] }` of the latest playtest; `path` is relative to the results folder.
 pub fn latest_captures(project: &Path) -> Value {
-    let last = last_playtest(project);
-    let id = last
-        .get(FIELD_ID)
-        .and_then(Value::as_str)
-        .filter(|id| safe_id(id));
-    let Some(id) = id else {
-        return json!({ FIELD_ID: Value::Null, FIELD_PASSED: Value::Null, FIELD_FILES: [] });
+    serde_json::to_value(listing(project)).unwrap_or_default()
+}
+
+fn listing(project: &Path) -> CaptureList {
+    let Some(last) = latest_playtest(project) else {
+        return CaptureList::default();
+    };
+    let Some(id) = last.id.as_str().filter(|id| safe_id(id)) else {
+        return CaptureList::default();
     };
     let mut found = Vec::new();
     walk(&playtest_results_dir(project).join(id), "", 0, &mut found);
     found.sort_by(|a, b| (stage_of(&a.0), &a.0).cmp(&(stage_of(&b.0), &b.0)));
-    let files: Vec<Value> = found
-        .into_iter()
-        .map(|(path, size, kind)| json!({ FIELD_PATH: format!("{id}{PATH_SEPARATOR}{path}"), FIELD_SIZE: size, FIELD_KIND: kind }))
-        .collect();
-    json!({ FIELD_ID: id, FIELD_PASSED: last.get(FIELD_PASSED), FIELD_FILES: files })
+    CaptureList {
+        id: Some(id.to_string()),
+        files: found
+            .into_iter()
+            .map(|(path, size, kind)| CaptureFile {
+                path: format!("{id}{PATH_SEPARATOR}{path}"),
+                size,
+                kind: kind.to_string(),
+            })
+            .collect(),
+        passed: last.passed,
+    }
 }

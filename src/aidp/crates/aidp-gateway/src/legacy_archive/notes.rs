@@ -38,7 +38,7 @@ fn declared_kind(text: &str) -> Option<NoteKind> {
         if line == FRONTMATTER_FENCE {
             return kind;
         }
-        if let Some(value) = line.strip_prefix(KIND_KEY_PREFIX) {
+        if let Some(value) = line.strip_prefix("aidp: ") {
             kind = NoteKind::parse(value.trim());
         }
     }
@@ -50,7 +50,7 @@ fn ends_with_footer(text: &str) -> bool {
         .rev()
         .map(str::trim_end)
         .find(|line| !line.is_empty())
-        == Some(GENERATED_FOOTER)
+        == Some("*Note générée par `aidp` — toute édition manuelle sera écrasée au prochain run.*")
 }
 
 fn is_flow_body(text: &str) -> bool {
@@ -60,7 +60,7 @@ fn is_flow_body(text: &str) -> bool {
         if line == FRONTMATTER_FENCE {
             break;
         }
-        tagged |= line == FLOW_NOTE_TAGS_LINE;
+        tagged |= line == "tags: [aidp/flow]";
     }
     tagged
         && lines

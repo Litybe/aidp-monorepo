@@ -194,12 +194,12 @@ fn an_invalid_track_is_refused_before_any_write_and_a_valid_one_is_stored() {
             aidp_state::StateDb::shared(&aidp_state::db_path(&common::gateway_dir(&ws))).unwrap();
         aidp_tickets::store::TicketStore::open_with(&vault, database).unwrap()
     };
-    assert!(store().list(&Default::default()).is_empty());
+    assert!(store().list(&Default::default()).unwrap().is_empty());
 
     let accepted = new_ticket("deep");
 
     assert!(accepted.status.success(), "{}", stderr_of(&accepted));
-    let tickets = store().list(&Default::default());
+    let tickets = store().list(&Default::default()).unwrap();
     assert_eq!(tickets.len(), 1);
     assert_eq!(tickets[0].track, Some(aidp_tickets::Track::Deep));
 }

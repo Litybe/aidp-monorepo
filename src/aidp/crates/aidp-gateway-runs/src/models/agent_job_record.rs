@@ -1,14 +1,16 @@
 use crate::models::agent_job::AgentJob;
 use crate::models::agent_session_report::AgentSessionReport;
-use crate::models::enums::agent_job_state::AgentJobState;
 use crate::models::enums::agent_verdict::AgentVerdict;
+use crate::models::enums::AgentJobPhase;
+use crate::models::stored_agent_phase;
 use serde::{Deserialize, Serialize};
 
 /// A job as the board persists it in `agent-jobs/<seq>.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentJobRecord {
     pub job: AgentJob,
-    pub state: AgentJobState,
+    #[serde(flatten, with = "stored_agent_phase")]
+    pub phase: AgentJobPhase,
     #[serde(default)]
     pub claim_token: Option<String>,
     #[serde(default)]
@@ -30,6 +32,4 @@ pub struct AgentJobRecord {
     pub verdict: Option<AgentVerdict>,
     #[serde(default)]
     pub repair_job_id: Option<String>,
-    #[serde(default)]
-    pub consumed: bool,
 }

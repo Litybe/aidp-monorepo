@@ -407,8 +407,13 @@ impl<'a> KnowledgeIngestor<'a> {
             if !seen.insert(hit.path.clone()) {
                 continue;
             }
-            let Ok(content) = self.vault.read(&hit.path) else {
-                continue;
+            let content = match self.vault.read(&hit.path) {
+                Ok(content) => content,
+                Err(MemoryError::NotFound(_)) => continue,
+                Err(error) => {
+                    tracing::warn!(path = %hit.path, %error, "existing note not compared");
+                    continue;
+                }
             };
             let existing = parse_knowledge(&content, &hit.path);
             let words = word_set(&format!("{} {}", existing.title, body_of(&content)));

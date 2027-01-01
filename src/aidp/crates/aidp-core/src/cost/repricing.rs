@@ -1,9 +1,7 @@
 use super::Price;
 use crate::models::enums::ModelTier;
 use crate::run::StageUsage;
-
-/// Tokens covered by one published per-million tariff unit.
-pub const TOKENS_PER_MILLION: f64 = 1_000_000.0;
+use aidp_agents::models::token_usage::per_million;
 
 /// A named all-one-model baseline for counterfactual repricing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +44,10 @@ pub fn reprice_counters(
     cache_read: u64,
     price: &Price,
 ) -> f64 {
-    (input as f64) * price.input / TOKENS_PER_MILLION
-        + (output as f64) * price.output / TOKENS_PER_MILLION
-        + (cache_creation as f64) * price.cache_write_5m / TOKENS_PER_MILLION
-        + (cache_read as f64) * price.cache_read / TOKENS_PER_MILLION
+    per_million(input, price.input)
+        + per_million(output, price.output)
+        + per_million(cache_creation, price.cache_write_5m)
+        + per_million(cache_read, price.cache_read)
 }
 
 /// Cost in USD of one model's usage at `price`.

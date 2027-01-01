@@ -15,6 +15,14 @@ const LIST: &str = r#"[
 ]"#;
 
 #[test]
+fn the_default_port_uses_the_runner_of_the_caller() {
+    let runner = Arc::new(ScriptedRunner::new().rule("issue list", 0, LIST));
+    let port = crate::gh::with_runner(runner.clone(), GhIssuePort::new);
+    assert_eq!(port.list_open("o/r", 50).unwrap().len(), 2);
+    assert_eq!(runner.calls().len(), 1);
+}
+
+#[test]
 fn list_open_reads_gh_json_and_asks_for_the_limit() {
     let runner = Arc::new(ScriptedRunner::new().rule("issue list", 0, LIST));
     let issues = port(&runner).list_open("o/r", 50).unwrap();

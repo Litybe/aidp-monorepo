@@ -36,16 +36,16 @@ pub fn parse_jobs(raw: &str) -> Vec<HermesCronJob> {
         .into_iter()
         .flatten()
         .filter_map(|job| {
-            let id = text(job, ID_KEY)?;
+            let id = text(job, "id")?;
             Some(HermesCronJob {
-                name: text(job, NAME_KEY).unwrap_or_else(|| id.clone()),
+                name: text(job, "name").unwrap_or_else(|| id.clone()),
                 id,
-                schedule: text(job, SCHEDULE_DISPLAY_KEY).unwrap_or_default(),
+                schedule: text(job, "schedule_display").unwrap_or_default(),
                 enabled: job.get("enabled").and_then(Value::as_bool).unwrap_or(true),
                 state: text(job, STATE_KEY).unwrap_or_default(),
-                next_run_at: text(job, NEXT_RUN_KEY),
-                last_run_at: text(job, LAST_RUN_KEY),
-                last_status: text(job, LAST_STATUS_KEY),
+                next_run_at: text(job, "next_run_at"),
+                last_run_at: text(job, "last_run_at"),
+                last_status: text(job, "last_status"),
             })
         })
         .collect()

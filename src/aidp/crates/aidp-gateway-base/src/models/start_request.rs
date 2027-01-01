@@ -1,4 +1,5 @@
 use super::launch_file::LaunchFile;
+use super::mcp_launch_limits::McpLaunchLimits;
 use super::{Attachment, Origin, WorkspaceRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,16 +28,8 @@ pub struct StartRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<LaunchFile>,
     pub permission_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strict_mcp_config: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_config_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_servers: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub denied_shell_commands: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub denied_mcp_tools: BTreeMap<String, Vec<String>>,
+    #[serde(flatten)]
+    pub limits: McpLaunchLimits,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Agent provider id overriding every other provider choice for this launch.

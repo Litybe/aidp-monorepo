@@ -22,6 +22,23 @@ pub enum MemoryError {
     Json(#[from] serde_json::Error),
     #[error("embedding model: {0}")]
     Embedding(String),
+    /// A document or pattern that does not parse.
+    #[error("{context}: {cause}")]
+    Malformed {
+        context: String,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("embedding model: {context}: {cause}")]
+    EmbeddingFailed {
+        context: String,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// A file that exists and cannot be read.
+    #[error("{context}: {cause}")]
+    Unreadable {
+        context: String,
+        cause: std::io::Error,
+    },
 }
 
 /// Result of every fallible call of this crate.
@@ -45,11 +62,19 @@ impl HasErrorKind for MemoryError {
         match self {
             MemoryError::NotFound(_) => ErrorKind::NotFound,
             MemoryError::Conflict(_) => ErrorKind::Conflict,
-            MemoryError::Invalid(_) | MemoryError::UnknownVariant(_) => ErrorKind::Config,
+            MemoryError::Invalid(_)
+            | MemoryError::UnknownVariant(_)
+            | MemoryError::Malformed { .. } => ErrorKind::Invalid,
             MemoryError::Io(_)
             | MemoryError::Database(_)
             | MemoryError::Json(_)
-            | MemoryError::Embedding(_) => ErrorKind::Io,
+            | MemoryError::Embedding(_)
+            | MemoryError::EmbeddingFailed { .. }
+            | MemoryError::Unreadable { .. } => ErrorKind::Io,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/error_tests.rs"]
+mod tests;

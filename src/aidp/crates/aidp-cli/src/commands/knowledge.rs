@@ -3,10 +3,9 @@ use crate::args::{KnowledgeLoc, KnowledgeOp};
 use crate::ctx::Ctx;
 use aidp_core::knowledge;
 use aidp_core::ExitStatus;
+use aidp_memory::models::constants::knowledge_proposals::DATE_FORMAT;
 use aidp_util::env::RUN_ENV;
 use std::path::PathBuf;
-
-const DATE_FORMAT: &str = "%Y-%m-%d";
 
 pub fn run(ctx: &Ctx, op: KnowledgeOp) -> anyhow::Result<CommandOutput> {
     let format = ctx.format();

@@ -1,11 +1,11 @@
 //! Folds the JSONL events of one platform into its progress. Pure.
 
-use crate::models::constants::ci_tests::{MILLIS_PER_SECOND, STALE_MILLIS};
+use crate::models::constants::ci_tests::STALE_MILLIS;
 use crate::models::enums::{CiProgressEvent, CiTestStatus, TestPlatform};
 use crate::models::{
     CiCurrentTest, CiListedTest, CiPlatformFold, CiPlatformProgress, CiTestProgress,
 };
-use aidp_util::time::iso_of_millis;
+use aidp_util::time::{iso_of_millis, MILLIS_PER_SECOND};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -113,7 +113,7 @@ pub fn fold_progress(platform: TestPlatform, text: &str, now_millis: i64) -> CiP
         (Some(first), Some(last)) => {
             let live = !fold.finished && now_millis - last <= STALE_MILLIS;
             let end = if live { now_millis } else { last };
-            (end - first) as f64 / MILLIS_PER_SECOND
+            (end - first) as f64 / MILLIS_PER_SECOND as f64
         }
         _ => 0.0,
     };

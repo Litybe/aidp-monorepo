@@ -1,6 +1,7 @@
 //! MCP servers, skills and commands of the coding agents of this machine, read from their files.
 //! Nothing is started, and no `env`, `headers` or secret value leaves this module.
 
+use crate::builtin_providers::layout_of;
 use crate::mcp_entry;
 use crate::models::agent_command::AgentCommand;
 use crate::models::agent_mcp_server::AgentMcpServer;
@@ -17,15 +18,13 @@ use crate::models::enums::agent_mcp_state::AgentMcpState;
 use crate::skill_discovery::{self, field};
 use crate::slash_commands::{command_files, frontmatter, read_bounded, read_config, read_json};
 use aidp_agents::config::CLAUDE_HOME_JSON;
-use aidp_agents::models::constants::mcp::ANTIGRAVITY_CONFIG_FILE;
 use aidp_agents::models::constants::mcp::ARGS_KEY;
 use aidp_agents::models::constants::mcp::COMMAND_KEY;
 use aidp_agents::models::constants::mcp::ENV_KEY;
 use aidp_agents::models::constants::mcp::SERVERS_KEY;
-use aidp_agents::{McpServerConfig, McpTransport};
+use aidp_agents::{McpServerConfig, McpTransport, ProviderRunner};
 use aidp_util::env;
 use aidp_util::names::CONFIG_YAML_FILE;
-use aidp_util::names::GEMINI_DIR;
 use aidp_util::names::SKILLS_DIR;
 use aidp_util::paths::path_key;
 use serde_json::{Map, Value};
@@ -98,11 +97,11 @@ struct ClaudeSettings {
 impl ClaudeSettings {
     fn absorb(&mut self, document: Option<&Value>) {
         self.enabled
-            .extend(strings(document, KEY_ENABLED_MCPJSON).map(str::to_string));
+            .extend(strings(document, "enabledMcpjsonServers").map(str::to_string));
         self.disabled
-            .extend(strings(document, KEY_DISABLED_MCPJSON).map(str::to_string));
+            .extend(strings(document, "disabledMcpjsonServers").map(str::to_string));
         self.enable_all |= document
-            .and_then(|d| d.get(KEY_ENABLE_ALL_MCPJSON))
+            .and_then(|d| d.get("enableAllProjectMcpServers"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if let Some(variables) = object(document, ENV_KEY) {
@@ -139,7 +138,7 @@ impl ClaudeSettings {
 
     fn rejection(&self, name: &str) -> Option<String> {
         if self.disabled.contains(name) {
-            Some(REFUSED_SERVER.to_string())
+            Some("Refusé dans Claude".to_string())
         } else if self.enable_all || self.enabled.contains(name) {
             None
         } else {
@@ -378,7 +377,11 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
     claude_servers(&mut merged, sources);
     let hermes = sources.local_app_data.map(|local| local.join(HERMES_DIR));
     if let Some(hermes) = &hermes {
-        let config = read_yaml(&hermes.join(CONFIG_YAML_FILE));
+        let layout = layout_of(ProviderRunner::Hermes);
+        let config = layout
+            .mcp_config
+            .and_then(|file| file.resolve(None, sources.local_app_data))
+            .and_then(|file| read_yaml(&file));
         add_servers(
             &mut merged,
             sources,
@@ -387,11 +390,11 @@ fn mcp_servers(sources: &AgentToolsSources) -> Vec<AgentMcpServer> {
             &dotenv_names(&hermes.join(HERMES_ENV_FILE)),
         );
     }
-    if let Some(home) = sources.home {
-        let path = home
-            .join(GEMINI_DIR)
-            .join(GEMINI_CONFIG_DIR)
-            .join(ANTIGRAVITY_CONFIG_FILE);
+    let antigravity = layout_of(ProviderRunner::Antigravity);
+    if let Some(path) = antigravity
+        .mcp_config
+        .and_then(|file| file.resolve(sources.home, None))
+    {
         let config = read_json(&path);
         add_servers(
             &mut merged,
@@ -454,24 +457,29 @@ fn skills(sources: &AgentToolsSources) -> Vec<AgentSkill> {
     let mut hidden_from_hermes = BTreeSet::new();
     if let Some(local) = sources.local_app_data {
         let hermes = local.join(HERMES_DIR);
-        roots.push((AgentKind::Hermes, hermes.join(SKILLS_DIR)));
+        roots.extend(
+            layout_of(ProviderRunner::Hermes)
+                .skill_roots
+                .iter()
+                .filter_map(|root| root.resolve(None, Some(local)))
+                .map(|root| (AgentKind::Hermes, root)),
+        );
         let config = read_yaml(&hermes.join(CONFIG_YAML_FILE));
         let section = config.as_ref().and_then(|c| c.get(KEY_SKILLS));
         hidden_from_hermes.extend(strings(section, KEY_DISABLED).map(str::to_string));
         roots.extend(
-            strings(section, KEY_EXTERNAL_DIRS)
+            strings(section, "external_dirs")
                 .filter_map(|raw| expand_directory(sources, raw))
                 .map(|directory| (AgentKind::Hermes, directory)),
         );
     }
-    if let Some(home) = sources.home {
-        let gemini = home.join(GEMINI_DIR);
-        roots.push((
-            AgentKind::Agy,
-            gemini.join(GEMINI_CONFIG_DIR).join(SKILLS_DIR),
-        ));
-        roots.push((AgentKind::Agy, gemini.join(SKILLS_DIR)));
-    }
+    roots.extend(
+        layout_of(ProviderRunner::Antigravity)
+            .skill_roots
+            .iter()
+            .filter_map(|root| root.resolve(sources.home, None))
+            .map(|root| (AgentKind::Agy, root)),
+    );
     let mut merged: BTreeMap<String, (Option<String>, BTreeSet<AgentKind>)> = BTreeMap::new();
     for (agent, root) in roots {
         for path in skill_discovery::manifests(&root, MAX_SKILL_DEPTH) {

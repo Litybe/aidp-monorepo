@@ -120,7 +120,7 @@ fn a_ticket_sums_its_runs() {
         "generate",
         usage(6.0, 1.0, 9, "2026-11-06T13:00:00Z"),
     );
-    let ticket = aggregate_ticket(vault.path(), "GH-3");
+    let ticket = aggregate_ticket(Some(vault.path()), "GH-3");
     assert_eq!(ticket.generations, 9);
     assert_eq!(ticket.runs.len(), 2);
     assert_eq!(ticket.runs[0].run_id, "run-b");
@@ -143,17 +143,20 @@ fn the_latest_balance_is_the_newest_after_balance_of_the_vault() {
         "generate",
         usage(9.0, 6.5, 1, "2026-11-06T12:00:00Z"),
     );
-    let balance = latest_balance(vault.path()).expect("a balance");
+    let balance = latest_balance(Some(vault.path())).expect("a balance");
     assert_eq!(balance.amount, Some(6.5));
     assert_eq!(balance.recorded_at, "2026-11-06T12:00:00Z");
     assert_eq!(balance.run_id, "run-b");
-    assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(6.5));
+    assert_eq!(
+        latest_balance(Some(vault.path())).unwrap().amount,
+        Some(6.5)
+    );
 }
 
 #[test]
 fn no_usage_files_mean_no_balance() {
     let vault = TempWorkspace::new("pixellab-none");
-    assert_eq!(latest_balance(vault.path()), None);
+    assert_eq!(latest_balance(Some(vault.path())), None);
 }
 
 #[test]
@@ -171,14 +174,17 @@ fn a_usage_file_with_only_a_before_balance_still_counts() {
         "generate",
         json!({ "balanceBefore": { "credits": 4 }, "generations": 0, "recordedAt": "2026-11-06T10:00:00Z" }),
     );
-    assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(4.0));
+    assert_eq!(
+        latest_balance(Some(vault.path())).unwrap().amount,
+        Some(4.0)
+    );
 }
 
 #[test]
 fn the_balance_report_has_nulls_before_any_stage_recorded_one() {
     let vault = TempWorkspace::new("p5");
 
-    let report = balance_report(vault.path());
+    let report = balance_report(Some(vault.path()));
 
     assert!(report["balance"].is_null());
     assert_eq!(report["belowReserve"], false);
@@ -198,7 +204,7 @@ fn the_balance_report_compares_the_balance_with_the_reserve() {
         usage(15.0, 6.0, 4, "2026-11-06T10:00:00Z"),
     );
 
-    let report = balance_report(vault.path());
+    let report = balance_report(Some(vault.path()));
 
     assert_eq!(report["balance"], 6.0);
     assert_eq!(report["minReserve"], 10.0);

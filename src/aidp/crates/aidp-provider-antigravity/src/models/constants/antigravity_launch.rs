@@ -38,3 +38,5 @@ pub const LAUNCH_POLICY: LaunchPolicy = LaunchPolicy {
     refused_push_branch_prefix: None,
     denied_mcp_note: Some(DENIED_MCP_RULE),
 };
+pub const CONFIG_DIR: &str = "config";
+pub const INSTRUCTIONS_FILE: &str = "AGENTS.md";

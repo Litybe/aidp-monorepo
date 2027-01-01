@@ -5,6 +5,7 @@
 
 use crate::models::constants::stack::{CARGO_TOML, TARGET_DIR};
 pub use aidp_util::env::SKILL_ROOT_ENV;
+use aidp_util::env::SOURCES_ENV;
 use aidp_util::names::WORKTREES_DIR;
 use aidp_util::paths::path_key;
 use serde::Serialize;
@@ -13,8 +14,6 @@ use std::time::SystemTime;
 
 /// Program name looked up on `PATH`.
 pub const AIDP_PROGRAM_NAME: &str = "aidp";
-/// Names the aidp sources, for a binary installed away from the workspace it was built in.
-pub const SOURCES_ENV: &str = "AIDP_SRC";
 
 pub const KEY_OK: &str = "ok";
 

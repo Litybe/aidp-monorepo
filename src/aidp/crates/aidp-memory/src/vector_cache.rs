@@ -69,6 +69,7 @@ pub struct VectorMatrix {
     sources: Vec<Source>,
     norms: Vec<f64>,
     values: Vec<f32>,
+    skipped: usize,
 }
 
 impl VectorMatrix {
@@ -87,13 +88,16 @@ impl VectorMatrix {
             sources: Vec::new(),
             norms: Vec::new(),
             values: Vec::new(),
+            skipped: 0,
         };
         while let Some(row) = rows.next()? {
             let blob = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
             if blob.len() != dim * BYTES_PER_COMPONENT {
+                matrix.skipped += 1;
                 continue;
             }
             let Ok(source) = Source::parse(&row.get::<_, String>(1)?) else {
+                matrix.skipped += 1;
                 continue;
             };
             let start = matrix.values.len();
@@ -102,12 +106,26 @@ impl VectorMatrix {
             matrix.ids.push(row.get(0)?);
             matrix.sources.push(source);
         }
+        if matrix.skipped > 0 {
+            tracing::warn!(
+                project,
+                model,
+                dim,
+                skipped = matrix.skipped,
+                "vectors of another size or an unknown source left out of the search"
+            );
+        }
         Ok(matrix)
     }
 
     /// Number of vectors.
     pub fn len(&self) -> usize {
         self.ids.len()
+    }
+
+    /// Stored vectors left out for their size or their source.
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     /// Whether the matrix holds no vector.

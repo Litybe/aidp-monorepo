@@ -9,4 +9,5 @@ mod validation_status;
 pub use branch_kind::BranchKind;
 pub use validation_status::ValidationStatus;
 pub mod checkout_reason;
+pub mod control_method;
 pub mod control_tool;

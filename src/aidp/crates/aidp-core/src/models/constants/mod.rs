@@ -15,7 +15,6 @@ pub mod messages;
 pub mod obsidian;
 pub mod offline;
 pub mod pass;
-pub mod pipeline_kind;
 pub mod process;
 pub mod process_tree;
 pub mod refs;

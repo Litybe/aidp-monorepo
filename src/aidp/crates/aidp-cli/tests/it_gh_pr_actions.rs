@@ -1,6 +1,7 @@
 //! `aidp gh` pull request action verbs against a scripted fake `gh`.
 
 use crate::common;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
@@ -9,7 +10,6 @@ use serde_json::Value;
 use std::process::Output;
 
 const GH: &str = "gh";
-const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const MERGED_PAYLOAD: &str =
     include_str!("../../aidp-integrations/src/tests/units/fixtures/pr/graphql_merged.json");

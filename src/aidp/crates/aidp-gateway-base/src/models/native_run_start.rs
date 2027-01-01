@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::models::enums::agent_executor::AgentExecutor;
+use crate::models::mcp_launch_limits::McpLaunchLimits;
 use crate::models::Origin;
 
 /// What it takes to start a native run, and the body of `POST /api/runs`, where `origin`, `ticket`
@@ -13,16 +14,8 @@ use crate::models::Origin;
 pub struct StartNativeRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_request_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strict_mcp_config: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_config_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_servers: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub denied_shell_commands: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub denied_mcp_tools: BTreeMap<String, Vec<String>>,
+    #[serde(flatten)]
+    pub limits: McpLaunchLimits,
     #[serde(default)]
     pub project_id: String,
     #[serde(default)]

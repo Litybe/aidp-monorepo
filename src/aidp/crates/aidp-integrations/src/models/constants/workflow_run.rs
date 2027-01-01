@@ -12,8 +12,6 @@ pub const EVENT_DISPATCH: &str = "workflow_dispatch";
 pub const LIST_LIMIT: &str = "20";
 pub const LIST_FIELDS: &str = "databaseId,createdAt";
 pub const VIEW_FIELDS: &str = "status,conclusion,headSha,url";
-pub const STATUS_COMPLETED: &str = "completed";
-pub const CONCLUSION_SUCCESS: &str = "success";
 pub const DEFAULT_REF: &str = "main";
 pub const INPUT_SEPARATOR: char = '=';
 pub const ARTIFACT_DIR_PREFIX: &str = "workflow-run-";
@@ -36,4 +34,3 @@ pub const ARTIFACT_NAMES_QUERY: &str = ".artifacts[] | select(.expired == false)
 pub const COMMIT_LIST_FIELDS: &str =
     "databaseId,workflowName,status,conclusion,headSha,url,createdAt";
 pub const SHA_LENGTH: usize = 40;
-pub const ACTIVE_STATUSES: [&str; 5] = ["queued", "in_progress", "waiting", "pending", "requested"];

@@ -5,8 +5,7 @@
 use crate::bus::Bus;
 use crate::models::constants::model_service::{
     COVERAGE_POLL_SECS, COVERAGE_THREAD, DEFAULT_IDLE_UNLOAD_MINUTES, EVENT_MEMORY_MODEL,
-    IDLE_CHECK_SECS, IDLE_THREAD, MODEL_LOAD_PANIC, MODEL_LOAD_THREAD, MODEL_THREAD_FAILED,
-    RELOAD_POLL_MILLIS,
+    IDLE_CHECK_SECS, IDLE_THREAD, MODEL_LOAD_THREAD, RELOAD_POLL_MILLIS,
 };
 use crate::models::model_settings_file::ModelSettingsFile;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, MODEL_SETTINGS_FILE};
@@ -297,12 +296,15 @@ impl ModelService {
                 let outcome = crate::threads::guarded(MODEL_LOAD_THREAD, || {
                     service.loader.load(&service.gateway_dir)
                 })
-                .unwrap_or_else(|| Err(MODEL_LOAD_PANIC.to_string()));
+                .unwrap_or_else(|| Err("the model load panicked".to_string()));
                 service.finish_load(generation, outcome);
             });
         if let Err(error) = spawned {
             tracing::warn!(%error, "embedding model load thread not started");
-            self.finish_load(generation, Err(MODEL_THREAD_FAILED.to_string()));
+            self.finish_load(
+                generation,
+                Err("the model load thread did not start".to_string()),
+            );
         }
         true
     }

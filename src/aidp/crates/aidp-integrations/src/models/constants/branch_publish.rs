@@ -1,4 +1,4 @@
-//! Git arguments, GraphQL documents, reply pointers, limits and messages of the branch publish.
+//! Git arguments, GraphQL documents, limits and messages of the branch publish.
 
 pub const REMOTE_BRANCH_SEPARATOR: &str = "/";
 pub const CONFIG: &str = "config";
@@ -7,6 +7,9 @@ pub const ORIGIN_URL_KEY: &str = "remote.origin.url";
 pub const LITERAL_PATHS: &str = "core.quotepath=false";
 pub const NO_RENAMES_FLAG: &str = "--no-renames";
 pub const NUL_FLAG: &str = "-z";
+pub const RAW_FLAG: &str = "--raw";
+/// Mode of a submodule entry: it has no blob to publish.
+pub const GITLINK_MODE: &str = "160000";
 pub const SIZE_FLAG: &str = "-s";
 pub const BLOB: &str = "blob";
 pub const OBJECT_SEPARATOR: &str = ":";
@@ -25,12 +28,6 @@ pub const CREATE_REF_MUTATION: &str =
     "mutation($input: CreateRefInput!) { createRef(input: $input) { ref { name } } }";
 /// Creates one commit GitHub signs, on top of the expected branch head.
 pub const CREATE_COMMIT_MUTATION: &str = "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }";
-
-pub const REPOSITORY_ID_POINTER: &str = "/data/repository/id";
-pub const DEFAULT_BRANCH_POINTER: &str = "/data/repository/defaultBranchRef/name";
-pub const COMMIT_OID_POINTER: &str = "/data/createCommitOnBranch/commit/oid";
-pub const ERRORS_KEY: &str = "errors";
-pub const MESSAGE_KEY: &str = "message";
 
 pub const REPOSITORY_REQUEST_FILE: &str = "repository.json";
 pub const CREATE_REF_REQUEST_FILE: &str = "create-ref.json";
@@ -58,5 +55,5 @@ pub const NO_REPOSITORY_ID: &str = "GitHub reported no repository id";
 pub const NO_COMMIT_OID: &str = "GitHub reported no commit oid";
 pub const GIT_FAILED: &str = "git failed";
 pub const GH_FAILED: &str = "gh api graphql failed";
-pub const GRAPHQL_FAILED: &str = "GitHub refused the request";
-pub const ERROR_SEPARATOR: &str = "; ";
+pub const PATH_NOT_UTF8: &str = "has a name that is not UTF-8";
+pub const BAD_SIZE: &str = "git reported no size for";

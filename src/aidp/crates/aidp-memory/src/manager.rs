@@ -12,6 +12,7 @@ use crate::models::constants::schema::{
     MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX, MEMORY_PATH_PREFIX, MEMORY_WEIGHTS,
 };
 use crate::models::duplicate_verdict::DuplicateVerdict;
+use crate::models::enums::gc_mode::GcMode;
 use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Source};
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;
@@ -91,7 +92,7 @@ impl<'a> MemoryManager<'a> {
             if new.status == MemoryStatus::Proposed {
                 let by_vector = match &verdict {
                     DuplicateVerdict::Same(id) => {
-                        load(connection, &new.project, parse_id(id)?).ok()
+                        load_if_present(connection, &new.project, parse_id(id)?)?
                     }
                     _ => None,
                 };
@@ -314,16 +315,16 @@ impl<'a> MemoryManager<'a> {
 
     /// Marks stale the active memories unused for `days` days; returns them.
     pub fn gc_after(&self, project: &str, days: i64) -> Result<Vec<Memory>> {
-        self.gc_filtered(project, days, None, false)
+        self.gc_filtered(project, days, None, GcMode::Apply)
     }
 
-    /// [`Self::gc_after`] limited to one `kind`; with `dry_run` it lists the memories without changing them.
+    /// [`Self::gc_after`] limited to one `kind`; [`GcMode::Preview`] lists the memories without changing them.
     pub fn gc_filtered(
         &self,
         project: &str,
         days: i64,
         kind: Option<MemoryKind>,
-        dry_run: bool,
+        mode: GcMode,
     ) -> Result<Vec<Memory>> {
         let cutoff = Duration::try_days(days)
             .and_then(|span| (self.clock)().checked_sub_signed(span))
@@ -343,7 +344,7 @@ impl<'a> MemoryManager<'a> {
             stale.retain(|memory| kind.is_none_or(|wanted| memory.kind == wanted));
             Ok(stale)
         };
-        if dry_run {
+        if mode == GcMode::Preview {
             return self.store.read(select);
         }
         self.store.write(|connection| {
@@ -603,6 +604,15 @@ fn maybe_activate(
     Ok(false)
 }
 
+/// [`load`], with an unknown number read as absent.
+fn load_if_present(connection: &Connection, project: &str, number: i64) -> Result<Option<Memory>> {
+    match load(connection, project, number) {
+        Ok(memory) => Ok(Some(memory)),
+        Err(MemoryError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn supersede_previous(
     connection: &Connection,
     memory: &Memory,
@@ -612,7 +622,7 @@ pub(crate) fn supersede_previous(
         return Ok(());
     };
     let number = parse_id(previous)?;
-    let Ok(mut old) = load(connection, &memory.project, number) else {
+    let Some(mut old) = load_if_present(connection, &memory.project, number)? else {
         return Ok(());
     };
     if old.id != memory.id && old.status != MemoryStatus::Superseded {

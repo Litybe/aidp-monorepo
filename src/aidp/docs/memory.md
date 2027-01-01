@@ -15,7 +15,7 @@ A chunk is `{ id, project, source, path, line_start, line_end, title, text, hash
 The `project` column keys every row, so one database serves all projects. A linked git worktree
 counts as its main checkout. The project key is the registered name in the daemon (`projects.json`
 under the gateway directory, matched on `path` or `testCheckout`), else the folder name of the main
-checkout.
+checkout. A `projects.json` that exists and cannot be read or parsed is an error naming the file.
 
 | Source | Files | Cut |
 |---|---|---|
@@ -114,7 +114,7 @@ aidp rag import-scip <path> [--project P]
 aidp rag graph callers|callees|impact|path|symbol <symbol> [<target>] [--project P] [--depth 2] [--limit 40]
 ```
 
-`import-scip` replaces the graph of the project. The `code_graph` MCP tool takes `action`, `symbol`
+`import-scip` replaces the graph of the project. A SCIP or graphify file over 256 MiB is not read. The `code_graph` MCP tool takes `action`, `symbol`
 (both required), `target` (for `path`), `project`, `depth` and `limit`; it calls `GET /api/rag/graph`,
 falls back on the local store, and returns a compact skeleton (symbols, `file:lines`, links).
 

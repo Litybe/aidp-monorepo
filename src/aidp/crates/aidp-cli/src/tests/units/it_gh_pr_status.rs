@@ -3,13 +3,13 @@
 #[path = "../../../tests/common/mod.rs"]
 mod common;
 
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use common::*;
 
 const GH: &str = "gh";
 const HELP_FLAG: &str = "--help";
 const VERB: &str = "pr-status";
-const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "8";
 const GRAPHQL_ARG: &str = "graphql";

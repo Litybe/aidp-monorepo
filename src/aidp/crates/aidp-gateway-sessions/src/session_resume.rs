@@ -16,9 +16,11 @@ use std::sync::Arc;
 
 /// A provider error as the daemon reports it: unknown ids and settings keep their HTTP status.
 pub(crate) fn session_error(error: AgentError) -> anyhow::Error {
+    if let Some(message) = error.config_message() {
+        return aidp_core::DomainError::Config(message).into();
+    }
     match error {
         AgentError::NotFound(message) => aidp_core::DomainError::NotFound(message).into(),
-        AgentError::Config(message) => aidp_core::DomainError::Config(message).into(),
         other => other.into(),
     }
 }

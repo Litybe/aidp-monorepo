@@ -33,6 +33,7 @@ use aidp_unity::inspect::{
     PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
+use aidp_util::error_kind::{ErrorKind, HasErrorKind};
 use aidp_util::file_names::file_safe;
 use aidp_util::sync::lock;
 use serde::Serialize;
@@ -155,7 +156,7 @@ fn json_reply<T: Serialize>(result: Result<T, UnityError>) -> RunFilesReply {
     match result {
         Ok(value) => RunFilesReply::Json(STATUS_OK, json!(value)),
         Err(error) => {
-            let status = if matches!(error, UnityError::InvalidValue { .. }) {
+            let status = if error.kind() == ErrorKind::Invalid {
                 ApiStatus::BadRequest
             } else {
                 ApiStatus::Internal

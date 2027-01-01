@@ -956,7 +956,8 @@ Every sub-agent returns this object:
 > `max_stage_retries` never retries a skills failure either. A plan task is held only to the skills its `skills_by_kind` left in its prompt. Upstream,
 > `aidp validate` exits 1 on any declared skill `skills::resolve` cannot find (`skills`, every
 > `skills_by` bucket, every `skills_by_kind` list), naming the stage and the skill; with no skill root
-> at all (a hermetic HOME, a CI runner) it only warns.
+> at all (a hermetic HOME, a CI runner) it only warns. With `--inputs`, each key the pipeline does not
+> declare is listed in the `warnings` of the result.
 
 > **Native autonomy:** in an autonomous native run, a reply may carry `assumptions[]` (choice, reason,
 > rejected alternative, optional `question_id` and `question` for auto-answered questions) and, when a

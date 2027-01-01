@@ -26,7 +26,7 @@ fn sample_pr() -> PrInfo {
     PrInfo {
         url: PR_URL.to_string(),
         number: Some(42),
-        state: Some("open".to_string()),
+        state: Some(PrState::Open),
     }
 }
 

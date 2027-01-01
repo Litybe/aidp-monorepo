@@ -146,6 +146,7 @@ pub fn read(vault_root: &Path, key: Option<&str>, limit: usize) -> Vec<Event> {
             return Vec::new();
         }
     };
+    let stored = rows.len();
     let mut events: Vec<Event> = rows
         .into_iter()
         .filter_map(|(at_ms, key, from, to, actor, reason, session_id)| {
@@ -160,6 +161,10 @@ pub fn read(vault_root: &Path, key: Option<&str>, limit: usize) -> Vec<Event> {
             })
         })
         .collect();
+    if events.len() < stored {
+        let rejected = stored - events.len();
+        tracing::warn!("{rejected} unreadable ticket journal rows were left out");
+    }
     events.reverse();
     events
 }

@@ -1,5 +1,7 @@
 //! One run of `gh run list --commit <sha> --json ...`, a candidate for reuse.
 
+use crate::models::enums::workflow_conclusion::WorkflowConclusion;
+use crate::models::enums::workflow_status::WorkflowStatus;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -9,9 +11,9 @@ pub struct WorkflowRunCandidate {
     #[serde(default)]
     pub workflow_name: String,
     #[serde(default)]
-    pub status: String,
+    pub status: WorkflowStatus,
     #[serde(default)]
-    pub conclusion: String,
+    pub conclusion: WorkflowConclusion,
     #[serde(default)]
     pub head_sha: String,
     #[serde(default)]

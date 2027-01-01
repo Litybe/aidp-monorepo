@@ -25,7 +25,7 @@ fn validators_accept_dispatcher_defaults() {
     for e in EFFORTS {
         assert!(validate_effort(e).is_ok(), "{e}");
     }
-    for p in PERMISSION_MODES {
+    for p in PermissionMode::OFFERED.map(PermissionMode::as_wire_str) {
         assert!(validate_permission_mode(p).is_ok(), "{p}");
     }
 }
@@ -92,7 +92,7 @@ fn legacy_permission_mode_spellings_validate_and_resolve() {
 #[test]
 fn validate_permission_mode_error_names_all_values() {
     let e = validate_permission_mode("turbo").unwrap_err().to_string();
-    for v in PERMISSION_MODES {
+    for v in PermissionMode::OFFERED.map(PermissionMode::as_wire_str) {
         assert!(e.contains(v), "{e}");
     }
 }
@@ -1391,6 +1391,22 @@ fn manager_in(workspace: &TempWorkspace) -> Arc<SessionManager> {
 }
 
 #[test]
+fn a_hermes_transcript_is_read_with_no_hermes_provider_configured() {
+    let workspace = TempWorkspace::new("gateway-hermes-unconfigured");
+    let hermes = workspace.child("hermes");
+    let live = hermes.join("cache/delegation/live");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(hermes.join("config.yaml"), "{}\n").unwrap();
+    std::fs::write(live.join("task-0.log"), "child work").unwrap();
+    std::env::set_var(aidp_util::env::HERMES_HOME_ENV, &hermes);
+    let manager = manager_in(&workspace).with_providers_config(ProvidersConfig::default());
+
+    let text = manager.subagent_transcript(&live.join("task-0.log").to_string_lossy());
+
+    assert_eq!(text.as_deref(), Some("child work"));
+}
+
+#[test]
 fn the_paged_read_matches_the_full_read_one_page_at_a_time() {
     let workspace = TempWorkspace::new("gateway-paged-sessions");
     let manager = manager_in(&workspace);
@@ -1441,13 +1457,13 @@ fn the_cost_reports_of_many_sessions_equal_those_of_the_full_list() {
     assert_eq!(json!(actual), json!(expected));
     assert_eq!(actual.n, MANY_TICKETS);
 
-    let expected = crate::cost_routes::usage_report(&all, None, None, "ticket", &vault);
-    let actual = crate::cost_routes::usage_report(&streamed, None, None, "ticket", &vault);
+    let expected = crate::cost_routes::usage_report(&all, None, None, "ticket", Some(&vault));
+    let actual = crate::cost_routes::usage_report(&streamed, None, None, "ticket", Some(&vault));
     assert_eq!(json!(actual), json!(expected));
     assert_eq!(actual.totals.sessions as usize, MANY_SESSIONS);
 
-    let expected = crate::cost_routes::ticket_costs_report(&all, &vault, None);
-    let actual = crate::cost_routes::ticket_costs_report(&streamed, &vault, None);
+    let expected = crate::cost_routes::ticket_costs_report(&all, Some(&vault), None);
+    let actual = crate::cost_routes::ticket_costs_report(&streamed, Some(&vault), None);
     assert_eq!(json!(actual), json!(expected));
     assert_eq!(actual.len(), MANY_TICKETS);
 }

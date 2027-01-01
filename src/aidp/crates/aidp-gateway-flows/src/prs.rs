@@ -2,12 +2,14 @@
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
 use crate::bus::Bus;
-use crate::models::constants::pr_status_keys::{KEY_HEAD, KEY_NUMBER, KEY_REPO, KEY_SHA};
+use crate::models::constants::pr_status_keys::{KEY_NUMBER, KEY_REPO, KEY_SHA};
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
 use crate::swr_cache::SwrCache;
-use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
+use aidp_api_types::{
+    CiVerdict, SessionCi, SessionGit, SessionPr, SessionPrChecks, SessionPrState,
+};
 use aidp_core::clock::Clock;
 use aidp_core::models::constants::git::HEAD_REF;
 use aidp_core::models::enums::HasErrorKind;
@@ -19,8 +21,8 @@ use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::models::enums::github_event::GithubEvent;
 use aidp_integrations::pr::{
-    conclusion_outcome, entry_outcome, fetch_branch_rules, pr_status_with_rules, BranchRules,
-    CheckConclusion, CheckOutcome,
+    conclusion_outcome, entry_outcome, fetch_branch_rules, pr_status_with_rules, wire_name,
+    BranchRules, CheckConclusion, CheckOutcome, ChecksVerdict, PrState, PrStatus,
 };
 use aidp_integrations::IntegrationError;
 use aidp_tickets::model::{Status, Ticket};
@@ -47,7 +49,6 @@ const MAX_BRANCH_FAILURES: usize = 256;
 /// How long a ticket found without a pull request stays remembered before probing `gh` again.
 const NO_TICKET_PR_TTL_MS: i64 = 300_000;
 const MAX_NO_TICKET_PRS: usize = 256;
-const GH_RUN_FIELDS: &str = "name,status,conclusion,url,headSha";
 const GH_RUN_LIMIT: &str = "30";
 
 /// True when `branch` names no branch (detached head), so no pull request can be asked.
@@ -119,10 +120,10 @@ type TicketPrKey = (PathBuf, String);
 /// Statuses (short TTL) and branch rules (long TTL), time read from the injected clock.
 pub struct PrStatusCache {
     clock: Box<dyn Clock>,
-    statuses: Mutex<HashMap<StatusKey, (Value, i64)>>,
+    statuses: Mutex<HashMap<StatusKey, (PrStatus, i64)>>,
     rules: Mutex<HashMap<String, (BranchRules, i64)>>,
-    ticket_prs: SwrCache<TicketPrKey, Option<Value>>,
-    branch_prs: SwrCache<TicketPrKey, Option<Value>>,
+    ticket_prs: SwrCache<TicketPrKey, Option<PrStatus>>,
+    branch_prs: SwrCache<TicketPrKey, Option<PrStatus>>,
     branch_ci: SwrCache<TicketPrKey, SessionCi>,
     branch_failures: Mutex<HashMap<TicketPrKey, i64>>,
     no_ticket_prs: Mutex<HashMap<TicketPrKey, i64>>,
@@ -206,8 +207,8 @@ impl PrStatusCache {
         repo: &str,
         number: u64,
         refresh: bool,
-        fetch: impl FnOnce() -> Result<Value, IntegrationError>,
-    ) -> Result<Value, IntegrationError> {
+        fetch: impl FnOnce() -> Result<PrStatus, IntegrationError>,
+    ) -> Result<PrStatus, IntegrationError> {
         let key = (repo.to_string(), number);
         let now = self.clock.now_ms();
         if !refresh {
@@ -267,12 +268,7 @@ impl PrStatusCache {
         let numbers: Vec<u64> = lock(&self.statuses)
             .iter()
             .filter(|((cached_repo, _), (status, _))| {
-                cached_repo == repo
-                    && status
-                        .get(KEY_HEAD)
-                        .and_then(|head| head.get(KEY_SHA))
-                        .and_then(Value::as_str)
-                        == Some(sha)
+                cached_repo == repo && status.head.sha.as_deref() == Some(sha)
             })
             .map(|((_, number), _)| *number)
             .collect();
@@ -359,15 +355,14 @@ pub fn handle_status(
     repo: &str,
     number: u64,
     refresh: bool,
-) -> Result<Value, PrRouteError> {
-    let value = cache.get(repo, number, refresh, || {
+) -> Result<PrStatus, PrRouteError> {
+    let status = cache.get(repo, number, refresh, || {
         let rules = |rules_repo: &str, base: &str| {
             cache.rules(rules_repo, base, || fetch_branch_rules(rules_repo, base))
         };
-        let status = pr_status_with_rules(repo, number, &rules)?;
-        serde_json::to_value(status).map_err(|error| IntegrationError::upstream(error.to_string()))
+        pr_status_with_rules(repo, number, &rules)
     })?;
-    Ok(value)
+    Ok(status)
 }
 
 fn no_pr_error(branch: &str) -> PrRouteError {
@@ -381,7 +376,7 @@ fn no_pr_error(branch: &str) -> PrRouteError {
 fn resolve_branch_pr(project_dir: &Path, branch: &str) -> Result<Option<u64>, PrRouteError> {
     let resolved = in_dir(project_dir, || pr_resolve_checked(Some(branch), None));
     match resolved {
-        Ok(found) => Ok(found.and_then(|pr| pr.get(KEY_NUMBER).and_then(Value::as_u64))),
+        Ok(found) => Ok(found.map(|pr| pr.number)),
         Err(IntegrationError::Domain(DomainError::NotFound(_))) => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -433,7 +428,7 @@ pub fn handle_ticket_pr(
     key: &str,
     project_dir: &Path,
     refresh: bool,
-) -> Result<Value, PrRouteError> {
+) -> Result<PrStatus, PrRouteError> {
     let branch = format!("{TICKET_BRANCH_PREFIX}{key}");
     let recorded = ticket.autopilot.pr.as_ref().and_then(|pr| {
         pr.number
@@ -445,7 +440,7 @@ pub fn handle_ticket_pr(
         None => resolve_ticket_branch_pr(project_dir, key, ticket.autopilot.branch.as_deref())?
             .ok_or_else(|| no_pr_error(&branch))?,
     };
-    let repo = in_dir(project_dir, || repo_slug(None)).ok_or_else(|| no_pr_error(&branch))?;
+    let repo = in_dir(project_dir, || repo_slug(None))?.ok_or_else(|| no_pr_error(&branch))?;
     handle_status(cache, &repo, number, refresh)
 }
 
@@ -455,7 +450,7 @@ fn compute_ticket_pr(
     key: &str,
     project_dir: &Path,
     refresh: bool,
-) -> Result<Option<Value>, PrRouteError> {
+) -> Result<Option<PrStatus>, PrRouteError> {
     match handle_ticket_pr(cache, ticket, key, project_dir, refresh) {
         Ok(status) => Ok(Some(status)),
         Err(error) if error.reason == Some(PrRefusalReason::NoPullRequest) => Ok(None),
@@ -472,7 +467,7 @@ pub fn handle_ticket_pr_cached(
     key: &str,
     project_dir: &Path,
     refresh: bool,
-) -> Result<Value, PrRouteError> {
+) -> Result<PrStatus, PrRouteError> {
     let branch = format!("{TICKET_BRANCH_PREFIX}{key}");
     if !refresh && is_pristine_unstarted(ticket) {
         return Err(no_pr_error(&branch));
@@ -529,7 +524,7 @@ pub fn handle_branch_pr_cached(
     project_dir: &Path,
     branch: &str,
     refresh: bool,
-) -> Result<Option<Value>, PrRouteError> {
+) -> Result<Option<PrStatus>, PrRouteError> {
     let slot = (project_dir.to_path_buf(), branch.to_string());
     let (shared, dir, name) = (
         Arc::clone(cache),
@@ -540,7 +535,7 @@ pub fn handle_branch_pr_cached(
         let Some(number) = resolve_branch_pr(&dir, &name)? else {
             return Ok(None);
         };
-        let Some(repo) = in_dir(&dir, || repo_slug(None)) else {
+        let Some(repo) = in_dir(&dir, || repo_slug(None))? else {
             return Ok(None);
         };
         handle_status(&shared, &repo, number, refresh).map(Some)
@@ -568,54 +563,46 @@ fn str_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
         .as_str()
 }
 
-/// The light session-header view of a serialized `PrStatus`. A PR that is open and whose merge
+/// The light session-header view of a `PrStatus`. A PR that is open and whose merge
 /// gate fails is `blocked`, with the gate's reason.
-pub fn session_pr_from_status(branch: &str, status: &Value) -> SessionPr {
-    let text = |path: &[&str]| str_at(status, path).map(str::to_string);
-    let runs: Vec<&Value> = status
-        .get("checks")
-        .and_then(|checks| checks.get("runs"))
-        .and_then(Value::as_array)
-        .map(|runs| runs.iter().collect())
-        .unwrap_or_default();
-    let state = text(&["state"]).unwrap_or_default();
-    let gate_ok = status
-        .get("gate")
-        .and_then(|gate| gate.get("ok"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let blocked = state == "open" && !gate_ok;
+pub fn session_pr_from_status(branch: &str, status: &PrStatus) -> SessionPr {
+    let runs = &status.checks.runs;
+    let state = match status.state {
+        PrState::Open => SessionPrState::Open,
+        PrState::Merged => SessionPrState::Merged,
+        PrState::Closed => SessionPrState::Closed,
+        PrState::Unknown => SessionPrState::Unknown,
+    };
+    let blocked = state == SessionPrState::Open && !status.gate.ok;
     SessionPr {
         branch: branch.to_string(),
-        number: status
-            .get(KEY_NUMBER)
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0),
-        url: text(&["url"]),
-        title: text(&["title"]),
+        number: u32::try_from(status.number).unwrap_or(0),
+        url: status.url.clone(),
+        title: status.title.clone(),
         state,
-        is_draft: status
-            .get("isDraft")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        is_draft: status.is_draft,
         checks: SessionPrChecks {
-            verdict: text(&["checks", "verdict"]).unwrap_or_else(|| "none".to_string()),
+            verdict: match status.checks.verdict {
+                ChecksVerdict::None => CiVerdict::None,
+                ChecksVerdict::Pending => CiVerdict::Pending,
+                ChecksVerdict::Passed => CiVerdict::Passed,
+                ChecksVerdict::Failed => CiVerdict::Failed,
+            },
             failed: runs
                 .iter()
                 .filter(|run| entry_outcome(run) == CheckOutcome::Fail)
-                .filter_map(|run| str_at(run, &["name"]).map(str::to_string))
+                .map(|run| run.name.clone())
                 .collect(),
             pending: runs
                 .iter()
                 .filter(|run| entry_outcome(run) == CheckOutcome::Waiting)
                 .count() as u32,
         },
-        mergeable: text(&["mergeable"]).unwrap_or_default(),
-        merge_state_status: text(&["mergeStateStatus"]).unwrap_or_default(),
+        mergeable: wire_name(status.mergeable),
+        merge_state_status: wire_name(status.merge_state_status),
         blocked,
         blocked_reason: if blocked {
-            text(&["gate", "reason"])
+            status.gate.reason.clone()
         } else {
             None
         },
@@ -645,13 +632,13 @@ pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
         .collect();
     let pending = latest.iter().filter(|run| !finished(run)).count() as u32;
     let verdict = if latest.is_empty() {
-        "none"
+        CiVerdict::None
     } else if pending > 0 {
-        "pending"
+        CiVerdict::Pending
     } else if !failed.is_empty() {
-        "failed"
+        CiVerdict::Failed
     } else {
-        "passed"
+        CiVerdict::Passed
     };
     let url = latest
         .iter()
@@ -659,9 +646,11 @@ pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
         .or(latest.first())
         .and_then(|run| str_at(run, &["url"]).map(str::to_string));
     SessionCi {
-        verdict: verdict.to_string(),
-        failed,
-        pending,
+        checks: SessionPrChecks {
+            verdict,
+            failed,
+            pending,
+        },
         url,
     }
 }
@@ -678,7 +667,7 @@ fn gh_runs(runner: &dyn ProcessRunner, dir: &Path, branch: &str) -> Option<Value
             "--limit",
             GH_RUN_LIMIT,
             "--json",
-            GH_RUN_FIELDS,
+            "name,status,conclusion,url,headSha",
         ])
         .ok()
         .and_then(|reply| serde_json::from_slice(&reply).ok())
@@ -694,8 +683,11 @@ fn ci_of_head(
     refresh: bool,
 ) -> SessionCi {
     let unknown = || SessionCi {
-        verdict: "unknown".to_string(),
-        ..SessionCi::default()
+        checks: SessionPrChecks {
+            verdict: CiVerdict::Unknown,
+            ..SessionPrChecks::default()
+        },
+        url: None,
     };
     let slot = (cwd.to_path_buf(), sha.clone());
     if refresh {
@@ -744,9 +736,7 @@ pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> Ses
         .map(|status| session_pr_from_status(&branch, &status));
     git.ci = match (&git.pr, crate::changes::head(cwd)) {
         (Some(pr), _) => Some(SessionCi {
-            verdict: pr.checks.verdict.clone(),
-            failed: pr.checks.failed.clone(),
-            pending: pr.checks.pending,
+            checks: pr.checks.clone(),
             url: pr.url.clone(),
         }),
         (None, Some(sha)) => Some(ci_of_head(

@@ -1176,8 +1176,8 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
     request.model = Some(MODEL_OVERRIDE.to_string());
     request.effort = Some(EFFORT_OVERRIDE.to_string());
     request.permission_mode = Some(PermissionMode::Default.as_wire_str().to_string());
-    request.strict_mcp_config = Some(true);
-    request.mcp_servers = Some(Vec::new());
+    request.limits.strict_mcp_config = Some(true);
+    request.limits.mcp_servers = Some(Vec::new());
     let run_id = harness.stack.manager.start(request).unwrap();
     let view = harness.finish(&run_id);
     assert_done(&view);

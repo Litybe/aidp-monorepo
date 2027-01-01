@@ -1,10 +1,10 @@
 use aidp_tickets::dispatcher_state::SkippedEntry;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What a tick or a forced launch did; also the `dispatcher.tick` payload.
-#[derive(Serialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct DispatchReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,

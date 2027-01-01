@@ -243,8 +243,8 @@ fn a_cancelled_run_ends_the_wait_and_closes_the_job() {
         .unwrap();
         let job_id = canceller.join().unwrap();
         assert_eq!(
-            board.record(&job_id).unwrap().state,
-            AgentJobState::Cancelled
+            board.record(&job_id).unwrap().phase,
+            AgentJobPhase::Cancelled
         );
         run
     });

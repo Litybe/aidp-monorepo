@@ -70,7 +70,7 @@ fn plan_strategy() -> impl Strategy<Value = Plan> {
                 tasks.push(Task {
                     id: task_id_strategy(i),
                     title: titles[i % titles.len()].clone(),
-                    kind: "code".to_string(),
+                    kind: "code".into(),
                     prompt: format!("Task {} prompt", i + 1),
                     instructions: Vec::new(),
                     needs,

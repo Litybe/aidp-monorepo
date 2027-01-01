@@ -995,3 +995,50 @@ fn run_and_trace_enums_keep_their_stored_spellings() {
         r#"{"automationId":"a1","name":"n","note":null,"reason":"cron","runId":"r1","sessionId":null,"status":"done"}"#
     );
 }
+
+#[test]
+fn trace_data_keeps_its_wire_text() {
+    let cases = [
+        (
+            TraceData::Launch {
+                project_id: "p".to_string(),
+                template_id: "t".to_string(),
+                target: None,
+                inputs: None,
+            },
+            json!({ "projectId": "p", "templateId": "t", "target": null, "inputs": null }),
+        ),
+        (
+            TraceData::Prompt {
+                prompt: "hi".to_string(),
+            },
+            json!({ "prompt": "hi" }),
+        ),
+        (
+            TraceData::Command {
+                program: "python".to_string(),
+                cwd: None,
+                arg_count: 2,
+            },
+            json!({ "program": "python", "cwd": null, "argCount": 2 }),
+        ),
+        (
+            TraceData::Webhook {
+                url: "u".to_string(),
+                method: "POST".to_string(),
+                header_names: vec!["X-Key".to_string()],
+            },
+            json!({ "url": "u", "method": "POST", "headerNames": ["X-Key"] }),
+        ),
+        (
+            TraceData::Delivery {
+                url: "u".to_string(),
+                outcome: "done".to_string(),
+            },
+            json!({ "url": "u", "outcome": "done" }),
+        ),
+    ];
+    for (data, expected) in cases {
+        assert_eq!(trace_value(data), expected);
+    }
+}

@@ -10,7 +10,6 @@ pub const INPUT_PROMPT: &str = aidp_core::run::layout::INPUT_PROMPT;
 pub const INPUT_TRACK: &str = aidp_core::run::layout::INPUT_TRACK;
 /// Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket).
 pub const INPUT_BASE_BRANCH: &str = "base_branch";
-pub const GITHUB_BASE_BRANCH: &str = aidp_flows::models::constants::merge::GITHUB_BASE_BRANCH;
 /// Run input naming the ticket route, read by the model policy.
 pub const INPUT_ROUTE: &str = aidp_core::run::layout::INPUT_ROUTE;
 /// Input telling a run who publishes its branch.
@@ -23,11 +22,5 @@ pub const WITH_REPORT_FROM: &str = "report_from";
 pub const PROMPT_SEPARATOR: &str = "\n\n";
 /// Ticket field holding its one-line summary, the demand of a ticket whose note has no body.
 pub const TICKET_SUMMARY: &str = "summary";
-/// Ticket field telling a GitHub mirror from a local ticket.
-pub const TICKET_SOURCE: &str = "source";
 /// Ticket field carrying the run depth.
 pub const TICKET_TRACK: &str = "track";
-/// Ticket field holding the GitHub metadata of a mirror.
-pub const TICKET_GITHUB: &str = aidp_flows::models::constants::merge::TICKET_GITHUB;
-/// Field of the GitHub metadata carrying the issue number.
-pub const GITHUB_NUMBER: &str = "number";

@@ -352,7 +352,7 @@ pub fn list_with_limit(knowledge_dir: &Path, max_note_bytes: usize) -> Vec<Featu
             };
             is_note_file(n) && p.extension().and_then(|s| s.to_str()) == Some("md")
         })
-        .map(|p| parse_with_limit(&p, max_note_bytes))
+        .filter_map(|p| parse_with_limit(&p, max_note_bytes))
         .collect();
     out.sort_by(|a, b| a.slug.cmp(&b.slug));
     out
@@ -365,9 +365,9 @@ pub fn list_with_limit(knowledge_dir: &Path, max_note_bytes: usize) -> Vec<Featu
 /// [`parse_with_limit`] instead.
 pub const DEFAULT_MAX_NOTE_BYTES: usize = 65536;
 
-/// Parse one feature note. Never fails: a malformed or frontmatter-less file
-/// degrades to filename-only identity rather than disappearing from the base.
-pub fn parse(path: &Path) -> FeatureNote {
+/// Parse one feature note; a malformed or frontmatter-less file degrades to filename-only
+/// identity. `None`, with a warning, when the file cannot be read.
+pub fn parse(path: &Path) -> Option<FeatureNote> {
     parse_with_limit(path, DEFAULT_MAX_NOTE_BYTES)
 }
 
@@ -381,8 +381,12 @@ pub fn parse(path: &Path) -> FeatureNote {
 /// note that legitimately documents injection patterns as its own content;
 /// it does NOT skip the size gate, which is an orthogonal prompt-budget
 /// concern.
-pub fn parse_with_limit(path: &Path, max_note_bytes: usize) -> FeatureNote {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+pub fn parse_with_limit(path: &Path, max_note_bytes: usize) -> Option<FeatureNote> {
+    let text = std::fs::read_to_string(path)
+        .inspect_err(|error| {
+            tracing::warn!(%error, path = %path.display(), "unreadable feature note left out")
+        })
+        .ok()?;
     let fm = frontmatter(&text);
     let stem = path
         .file_stem()
@@ -429,7 +433,7 @@ pub fn parse_with_limit(path: &Path, max_note_bytes: usize) -> FeatureNote {
         });
     }
 
-    FeatureNote {
+    Some(FeatureNote {
         path: path.to_path_buf(),
         slug,
         name,
@@ -444,7 +448,7 @@ pub fn parse_with_limit(path: &Path, max_note_bytes: usize) -> FeatureNote {
         bytes: text.len(),
         findings,
         guard_off,
-    }
+    })
 }
 
 /// Decide, for `queries` (a feature label, a Jira key list, a topic — anything
@@ -574,7 +578,7 @@ pub fn resolve_within(
             // Retired with no successor: treat the replacement as a new note.
             Successor::Retired => {
                 decision = Decision::Supersede;
-                let s = free_slug(notes, suggest_slug(&qs));
+                let s = free_slug(&dir, notes, suggest_slug(&qs));
                 target = Some(dir.join(format!("{s}.md")));
                 slug = Some(s);
             }
@@ -610,7 +614,7 @@ pub fn resolve_within(
         slug = None;
     } else {
         decision = Decision::Create;
-        let s = free_slug(notes, suggest_slug(&qs));
+        let s = free_slug(&dir, notes, suggest_slug(&qs));
         target = Some(dir.join(format!("{s}.md")));
         slug = Some(s);
     }
@@ -897,13 +901,15 @@ fn suggest_slug(queries: &[String]) -> String {
 }
 
 /// `base`, suffixed `-v2`, `-v3`... while a note of the base already uses that file name.
-fn free_slug(notes: &[FeatureNote], base: String) -> String {
+fn free_slug(dir: &Path, notes: &[FeatureNote], base: String) -> String {
     let taken = |slug: &str| {
-        notes.iter().any(|note| {
-            note.path
-                .file_stem()
-                .is_some_and(|stem| stem.eq_ignore_ascii_case(slug))
-        })
+        let on_disk = dir.join(format!("{slug}.md")).exists();
+        on_disk
+            || notes.iter().any(|note| {
+                note.path
+                    .file_stem()
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case(slug))
+            })
     };
     let mut slug = base.clone();
     let mut version = 2;

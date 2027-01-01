@@ -83,3 +83,15 @@ fn only_an_isolated_database_skips_the_disk_sync() {
         (OFF_LEVEL, NORMAL_LEVEL)
     );
 }
+
+#[test]
+fn the_refused_default_database_is_a_typed_error() {
+    let vault = tempfile::tempdir().unwrap();
+    let error = resolve_for_vault(vault.path())
+        .err()
+        .expect("the fallback must be refused");
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(crate::state_error::StateError::DefaultStateForbidden)
+    ));
+}

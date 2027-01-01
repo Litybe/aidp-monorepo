@@ -1,4 +1,5 @@
 use crate::models::native_question::NativeQuestion;
+use crate::models::reply_status::ReplyStatus;
 use aidp_core::models::assumption::Assumption;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,7 +8,7 @@ use std::collections::BTreeMap;
 /// Reply envelope a native stage agent writes to `reply.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NativeReplyEnvelope {
-    pub status: String,
+    pub status: ReplyStatus,
     pub summary: String,
     #[serde(default)]
     pub outputs: BTreeMap<String, String>,

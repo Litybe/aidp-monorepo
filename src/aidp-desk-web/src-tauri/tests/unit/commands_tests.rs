@@ -32,3 +32,17 @@ fn every_command_of_the_handler_is_declared_and_allowed() {
     assert_eq!(declared, handled);
     assert_eq!(allowed, handled);
 }
+
+#[test]
+fn a_drop_target_reaches_studio_as_the_same_string() {
+    use super::DropTarget;
+    let sent = [
+        DropTarget::Stay,
+        DropTarget::Window("detached-1".to_string()),
+        DropTarget::New,
+    ];
+    assert_eq!(
+        serde_json::to_string(&sent).unwrap(),
+        r#"["-","detached-1",""]"#
+    );
+}

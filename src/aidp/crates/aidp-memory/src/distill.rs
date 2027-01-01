@@ -71,7 +71,10 @@ fn enclosing_object(reply: &str) -> Result<Value> {
         .or_else(|first_error| {
             serde_json::from_str(&escape_stray_backslashes(object)).map_err(|_| first_error)
         })
-        .map_err(|error| MemoryError::Invalid(format!("invalid reply: {error}")))
+        .map_err(|error| MemoryError::Malformed {
+            context: "invalid reply".to_string(),
+            cause: Box::new(error),
+        })
 }
 
 #[cfg(test)]

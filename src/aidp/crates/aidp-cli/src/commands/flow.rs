@@ -11,7 +11,6 @@ use crate::models::validation_report_body::ValidationReportBody;
 use aidp_core::models::constants::git::{self, LOCAL_REF_PREFIX, ORIGIN_REMOTE};
 use aidp_core::tool_client::ToolClient;
 use aidp_core::{ExitStatus, Format, TypedExit};
-use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 use aidp_flows::{validate, Catalog, FlowDef, Report};
 use aidp_gateway::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
 use aidp_gateway::flows::http_routes::FlowVerb;
@@ -19,12 +18,16 @@ use aidp_gateway::flows::registry::{BuiltinAction, BuiltinProbe};
 use aidp_integrations::models::flow_branch_report::FlowBranchReport;
 use aidp_integrations::models::flow_pr_file::FlowPrFile;
 use aidp_integrations::models::flow_pr_report::FlowPrReport;
+use aidp_integrations::models::resolved_pr::ResolvedPr;
+use aidp_integrations::pr::PrState;
 use aidp_integrations::{branch_publish, gh};
 use aidp_memory::models::constants::knowledge_proposals::{WIKILINK_CLOSE, WIKILINK_OPEN};
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
 use aidp_util::names::PR_FILE;
 use aidp_util::text::split_frontmatter;
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -629,13 +632,12 @@ fn pr_create(
                     .ok_or_else(|| typed(ExitStatus::UpstreamFailure, NO_OPENED_PR_MESSAGE))?
             }
         };
-        let text = |field: &str| pull[field].as_str().unwrap_or_default().to_string();
         let file = FlowPrFile {
-            pr_number: pull[PR_NUMBER_FIELD].as_u64().unwrap_or_default(),
-            pr_url: text(PR_URL_FIELD),
-            repository: text(PR_REPO_FIELD),
+            pr_number: pull.number,
+            pr_url: pull.url.unwrap_or_default(),
+            repository: pull.repo.unwrap_or_default(),
             branch: branch.clone(),
-            commit_sha: pull[OUTPUT_HEAD_SHA].as_str().map(str::to_string),
+            commit_sha: pull.head_sha,
         };
         let pr_path = body_file.with_file_name(PR_FILE);
         std::fs::write(&pr_path, serde_json::to_string_pretty(&file)?)?;
@@ -708,10 +710,15 @@ fn unlink_wikilinks(text: &str) -> String {
 }
 
 /// The open pull request whose head is `branch`; a closed or merged one does not count.
-fn open_pr_of(branch: &str) -> anyhow::Result<Option<Value>> {
+fn open_pr_of(branch: &str) -> anyhow::Result<Option<ResolvedPr>> {
     let pull = gh::pr_resolve_checked(Some(branch), None)
         .map_err(|error| typed(ExitStatus::UpstreamFailure, error.to_string()))?;
-    Ok(pull.filter(|pull| pull[PR_STATE_FIELD].as_str() == Some(OPEN_PR_STATE)))
+    Ok(pull.filter(|pull| {
+        pull.state.as_deref().is_some_and(|state| {
+            PrState::deserialize(StrDeserializer::<ValueError>::new(state))
+                .is_ok_and(|state| state == PrState::Open)
+        })
+    }))
 }
 
 /// `<type>(<KEY>): <summary>`, the type being `fix` for a bug and `feat` otherwise.

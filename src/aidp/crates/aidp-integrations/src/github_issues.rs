@@ -3,6 +3,11 @@
 //! Reads go through `gh issue list --json` (the CLI paginates) and `gh api` GETs; writes
 //! (labels, comments) go through `gh api` with a JSON body file, never a body on argv.
 
+use crate::integration_error::gh_says_not_found;
+use crate::models::enums::wire_label::WireLabel;
+use crate::models::wire_issue::WireIssue;
+use crate::models::wire_milestone::WireMilestone;
+use crate::models::wire_rest_reply::WireRestReply;
 use crate::pr_writes::{run_gh, send, strings};
 use crate::IntegrationError;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
@@ -14,15 +19,12 @@ use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::models::milestone::Milestone;
 use aidp_util::url::encode_segment;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
 /// Fields requested from `gh issue list`.
 const LIST_FIELDS: &str = "number,title,body,labels,milestone,state,url,createdAt,updatedAt";
-
-/// Words GitHub answers with when an issue or a route does not exist.
-const NOT_FOUND_MARKERS: [&str; 2] = ["Not Found", "HTTP 404"];
 
 /// `gh api` JSON bodies.
 #[derive(Serialize)]
@@ -68,7 +70,7 @@ impl GhIssuePort {
     /// The port over the real `gh`.
     pub fn new() -> Self {
         Self {
-            runner: Arc::new(OsProcessRunner),
+            runner: crate::gh::injected_runner().unwrap_or_else(|| Arc::new(OsProcessRunner)),
         }
     }
 
@@ -86,9 +88,7 @@ impl GhIssuePort {
         match self.gh(strings(&["api", path])) {
             Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
             Err(IntegrationError::Domain(DomainError::Upstream(message)))
-                if NOT_FOUND_MARKERS
-                    .iter()
-                    .any(|marker| message.contains(marker)) =>
+                if gh_says_not_found(&message) =>
             {
                 Ok(None)
             }
@@ -97,75 +97,61 @@ impl GhIssuePort {
     }
 }
 
-fn timestamp(value: &Value, key: &str) -> Option<DateTime<Utc>> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+fn timestamp(text: Option<&str>) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text?)
+        .ok()
         .map(|parsed| parsed.with_timezone(&Utc))
 }
 
-fn text(value: &Value, key: &str) -> String {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
 /// Label names of an issue: `gh issue list` gives `[{name}]`, the REST API the same.
-fn labels_of(value: &Value) -> Vec<String> {
-    value
-        .get("labels")
-        .and_then(Value::as_array)
-        .map(|labels| {
-            labels
-                .iter()
-                .filter_map(|label| {
-                    label
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .or_else(|| label.as_str())
-                        .map(str::to_string)
-                })
-                .collect()
+fn labels_of(labels: Vec<WireLabel>) -> Vec<String> {
+    labels
+        .into_iter()
+        .filter_map(|label| match label {
+            WireLabel::Bare(name) | WireLabel::Named { name } => Some(name),
+            WireLabel::Other(_) => None,
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// The milestone of an issue; `gh issue list` says `dueOn`, the REST API `due_on`.
-fn milestone_of(value: &Value) -> Option<Milestone> {
-    let milestone = value.get("milestone").filter(|m| !m.is_null())?;
-    let title = text(milestone, "title");
-    if title.is_empty() {
-        return None;
-    }
+fn milestone_of(milestone: WireMilestone) -> Option<Milestone> {
+    let title = milestone.title.filter(|title| !title.is_empty())?;
     Some(Milestone {
         title,
-        number: milestone.get("number").and_then(Value::as_u64),
-        due_on: timestamp(milestone, "dueOn").or_else(|| timestamp(milestone, "due_on")),
+        number: milestone.number,
+        due_on: timestamp(milestone.due_on_cli.as_deref())
+            .or_else(|| timestamp(milestone.due_on.as_deref())),
     })
+}
+
+fn issue_of(value: &Value) -> WireIssue {
+    WireIssue::deserialize(value).unwrap_or_default()
+}
+
+fn state_of(state: Option<&str>) -> IssueState {
+    IssueState::from_wire(state.unwrap_or_default())
 }
 
 /// One issue from either `gh issue list --json` or the REST API.
 pub fn issue_from_json(value: &Value) -> Option<GithubIssue> {
+    let issue = issue_of(value);
     Some(GithubIssue {
-        number: value.get("number").and_then(Value::as_u64)?,
-        title: text(value, "title"),
-        body: text(value, "body"),
-        labels: labels_of(value),
-        milestone: milestone_of(value),
-        state: IssueState::from_wire(&text(value, "state")),
-        url: {
-            let url = text(value, "url");
-            if url.is_empty() {
-                text(value, "html_url")
-            } else {
-                url
-            }
-        },
-        created_at: timestamp(value, "createdAt").or_else(|| timestamp(value, "created_at")),
-        updated_at: timestamp(value, "updatedAt").or_else(|| timestamp(value, "updated_at")),
+        number: issue.number?,
+        title: issue.title.unwrap_or_default(),
+        body: issue.body.unwrap_or_default(),
+        labels: labels_of(issue.labels),
+        milestone: issue.milestone.and_then(milestone_of),
+        state: state_of(issue.state.as_deref()),
+        url: issue
+            .url
+            .filter(|url| !url.is_empty())
+            .or(issue.html_url)
+            .unwrap_or_default(),
+        created_at: timestamp(issue.created_at_cli.as_deref())
+            .or_else(|| timestamp(issue.created_at.as_deref())),
+        updated_at: timestamp(issue.updated_at_cli.as_deref())
+            .or_else(|| timestamp(issue.updated_at.as_deref())),
     })
 }
 
@@ -206,16 +192,15 @@ impl GithubPort for GhIssuePort {
         Ok(items
             .iter()
             .filter_map(|item| {
-                let number = item.get("number").and_then(Value::as_u64)?;
-                let repo = item
-                    .get("repository_url")
-                    .and_then(Value::as_str)
-                    .and_then(repo_of_url)
-                    .unwrap_or_else(|| repo.to_string());
+                let item = issue_of(item);
                 Some(IssueDependency {
-                    repo,
-                    number,
-                    state: IssueState::from_wire(&text(item, "state")),
+                    number: item.number?,
+                    repo: item
+                        .repository_url
+                        .as_deref()
+                        .and_then(repo_of_url)
+                        .unwrap_or_else(|| repo.to_string()),
+                    state: state_of(item.state.as_deref()),
                 })
             })
             .collect())
@@ -245,9 +230,7 @@ impl GithubPort for GhIssuePort {
                 Ok(_) => {}
                 // A label already gone is the state we wanted.
                 Err(IntegrationError::Domain(DomainError::Upstream(message)))
-                    if NOT_FOUND_MARKERS
-                        .iter()
-                        .any(|marker| message.contains(marker)) => {}
+                    if gh_says_not_found(&message) => {}
                 Err(e) => return Err(e.into()),
             }
         }
@@ -262,10 +245,9 @@ impl GithubPort for GhIssuePort {
             Some(&CommentBody { body }),
         )?;
         let value: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
-        Ok(value
-            .get("html_url")
-            .and_then(Value::as_str)
-            .map(str::to_string))
+        Ok(WireRestReply::deserialize(value)
+            .unwrap_or_default()
+            .html_url)
     }
 
     fn create_issue(
@@ -286,16 +268,15 @@ impl GithubPort for GhIssuePort {
             }),
         )?;
         let value: Value = serde_json::from_str(&reply)?;
+        let created = WireRestReply::deserialize(value).unwrap_or_default();
         Ok(CreatedIssue {
-            number: value
-                .get("number")
-                .and_then(Value::as_u64)
+            number: created
+                .number
                 .ok_or_else(|| anyhow::anyhow!("GitHub answered without an issue number"))?,
-            id: value
-                .get("id")
-                .and_then(Value::as_u64)
+            id: created
+                .id
                 .ok_or_else(|| anyhow::anyhow!("GitHub answered without an issue id"))?,
-            url: text(&value, "html_url"),
+            url: created.html_url.unwrap_or_default(),
         })
     }
 
@@ -317,10 +298,11 @@ impl GithubPort for GhIssuePort {
         Ok(items
             .iter()
             .filter_map(|item| {
+                let item = issue_of(item);
                 Some(SubIssue {
-                    number: item.get("number").and_then(Value::as_u64)?,
-                    state: IssueState::from_wire(&text(item, "state")),
-                    labels: labels_of(item),
+                    number: item.number?,
+                    state: state_of(item.state.as_deref()),
+                    labels: labels_of(item.labels),
                 })
             })
             .collect())

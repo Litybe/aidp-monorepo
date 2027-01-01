@@ -11,6 +11,7 @@ use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::constants::knowledge::KNOWLEDGE_DIR;
 use aidp_memory::models::constants::paths::NOTES_DIR;
 use aidp_memory::models::constants::remote::{EMBED_READ_TIMEOUT_SECS, HOOK_EMBED_TIMEOUT_MS};
+use aidp_memory::models::enums::gc_mode::GcMode;
 use aidp_memory::models::hit_view::HitView;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::models::memory_patch::MemoryPatch;
@@ -177,7 +178,7 @@ pub fn run_rag(ctx: &Ctx, op: RagOp) -> anyhow::Result<CommandOutput> {
         }
         RagOp::Purge { key } => {
             let gateway = aidp_gateway::paths::state_dir()?;
-            if is_registered(&key, Some(&gateway)) {
+            if is_registered(&key, Some(&gateway))? {
                 return Err(MemoryError::Conflict(format!(
                     "`{key}` is a registered project; its index is not purged"
                 ))
@@ -504,11 +505,16 @@ proche de {similar} : `aidp memory show {similar}` (--force pour ignorer ce cont
             let days =
                 days.unwrap_or_else(|| aidp_core::settings::current().memory.stale_after_days());
             let kind = kind.as_deref().map(MemoryKind::parse).transpose()?;
+            let mode = if dry_run {
+                GcMode::Preview
+            } else {
+                GcMode::Apply
+            };
             let stale = MemoryManager::new(&opened.store).gc_filtered(
                 &opened.project.key,
                 days,
                 kind,
-                dry_run,
+                mode,
             )?;
             Ok(list_output(ctx, &stale)?)
         }

@@ -35,7 +35,4 @@ pub const GIT_DIFF_NON_EOL: [&str; 5] = [
 ];
 pub const GIT_FETCH_PRUNE: [&str; 3] = [git::FETCH, git::ORIGIN_REMOTE, git::PRUNE_FLAG];
 pub const GIT_CURRENT_BRANCH: [&str; 3] = [git::REV_PARSE, git::ABBREV_REF_FLAG, git::HEAD_REF];
-pub const GIT_COMMIT_ONLY: [&str; 2] = ["commit", "--only"];
-pub const GIT_PUSH: [&str; 2] = ["push", git::ORIGIN_REMOTE];
 pub const PUSH_REFSPEC_PREFIX: &str = "HEAD:refs/heads/";
-pub const GIT_CHECKOUT_FORCE_NEW: &str = "-B";

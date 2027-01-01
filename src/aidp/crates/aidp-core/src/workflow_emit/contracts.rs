@@ -1,5 +1,6 @@
 use crate::exec_plan::refs::{parse_fanout_from, parse_plan_from, plan_artifact_path};
 use crate::models::constants::review::AXIS_INPUT;
+use crate::models::enums::task_kind::TaskKind;
 use crate::models::enums::{ReviewAxis, ToolEnforcement};
 use crate::pipeline::{self, Pipeline};
 use crate::plan;
@@ -118,14 +119,14 @@ pub(super) fn validate_plan_tasks(pipe: &Pipeline) -> anyhow::Result<()> {
             );
         }
         for k in &pt.kinds {
-            if !plan::KINDS.contains(&k.as_str()) {
+            if matches!(k, TaskKind::Other(_)) {
                 anyhow::bail!(
                     "stage `{}`: plan_tasks.kinds has unknown kind `{k}` — expected one of {:?}",
                     st.name,
                     plan::KINDS
                 );
             }
-            if let Some(other) = claimed_kinds.insert(k.clone(), st.name.clone()) {
+            if let Some(other) = claimed_kinds.insert(k.to_string(), st.name.clone()) {
                 anyhow::bail!(
                     "stages `{other}` and `{}` both claim plan task kind `{k}` — plan_tasks.kinds must be disjoint",
                     st.name
@@ -165,7 +166,7 @@ pub(super) fn plan_contracts(
         let kinds: Vec<&str> = if pt.kinds.is_empty() {
             plan::KINDS.to_vec()
         } else {
-            pt.kinds.iter().map(|s| s.as_str()).collect()
+            pt.kinds.iter().map(TaskKind::as_str).collect()
         };
         let contract = format!(
             r#"

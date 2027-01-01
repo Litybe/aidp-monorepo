@@ -235,7 +235,7 @@ fn run() -> std::process::ExitCode {
     if std::env::var_os(launch_policy::HEADLESS_SESSION_ENV).is_some()
         && headless_session_refuses(&command)
     {
-        eprintln!("Error: {}", launch_policy::HEADLESS_SESSION_REFUSAL);
+        eprintln!("Error: refused in a headless session: only the flow publishes, merges or launches sessions");
         return ExitStatus::PolicyRefusal.into();
     }
     let (globals, cmd) = split_globals(cli);
@@ -361,7 +361,7 @@ fn is_memory_hook(cmd: &Cmd) -> bool {
 fn migrate_legacy_state(ctx: &Ctx) {
     let workspace = ctx.workspace();
     let vault = ctx.vault_override();
-    let _ = aidp_core::vault::migrate_repo_state(vault.as_ref(), &workspace);
+    aidp_core::vault::migrate_repo_state(vault.as_ref(), &workspace);
 }
 
 /// The ticket vault location carried by the global `--vault` and `--workspace-root`.

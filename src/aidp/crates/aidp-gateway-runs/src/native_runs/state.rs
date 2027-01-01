@@ -943,7 +943,7 @@ fn apply_envelope(
     usage: Option<&StageUsage>,
     duration_ms: u64,
 ) {
-    let succeeded = aidp_core::run::EnvelopeStatus::parse(&envelope.status).is_success();
+    let succeeded = envelope.status.kind().is_success();
     stage.status = if succeeded {
         StageStatus::Success
     } else {

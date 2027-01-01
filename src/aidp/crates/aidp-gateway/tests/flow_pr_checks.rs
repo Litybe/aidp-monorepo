@@ -5,7 +5,7 @@ use aidp_gateway::models::constants::flow_probes::{
     OUTPUT_FAILING, OUTPUT_HEAD_SHA, OUTPUT_PASSED, OUTPUT_PENDING,
 };
 use aidp_gateway::models::{PrStatusSource, ProbeContext};
-use aidp_integrations::pr::{build_status, BranchRules};
+use aidp_integrations::pr::{build_status, BranchRules, PrStatus};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,7 @@ struct GhReply {
 }
 
 impl PrStatusSource for GhReply {
-    fn status(&self, _key: &str) -> Option<Value> {
+    fn status(&self, _key: &str) -> Option<PrStatus> {
         let rollup = self.rollup.lock().unwrap().clone();
         let data = json!({
             "viewer": { "login": "bot" },
@@ -38,8 +38,7 @@ impl PrStatusSource for GhReply {
             required_approving_review_count: 0,
             degraded: false,
         };
-        let status = build_status(REPO, &data, None, rules, READ_AT.to_string())?;
-        serde_json::to_value(status).ok()
+        build_status(REPO, &data, None, rules, READ_AT.to_string())
     }
 }
 

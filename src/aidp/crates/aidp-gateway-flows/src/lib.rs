@@ -18,3 +18,7 @@ pub mod models;
 
 pub mod flows;
 pub mod prs;
+
+#[cfg(test)]
+#[path = "../tests/unit/pr_status_fixture.rs"]
+mod pr_status_fixture;

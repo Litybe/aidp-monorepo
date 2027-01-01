@@ -5,7 +5,7 @@ use crate::models::constants::static_ui::{
     API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, CURRENT_SEGMENT,
     ENCODING_LIST_SEPARATOR, ENCODING_PARAM_SEPARATOR, EXTENSION_SEPARATOR,
     FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, PARENT_SEGMENT,
-    QUALITY_PREFIX, SEGMENT_SEPARATOR, UI_DIR_ENV, UI_DIR_NOT_A_DIRECTORY, UI_INDEX_MISSING,
+    QUALITY_PREFIX, SEGMENT_SEPARATOR, UI_DIR_ENV,
 };
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
@@ -34,11 +34,16 @@ impl StaticUi {
             .canonicalize()
             .ok()
             .filter(|path| path.is_dir())
-            .ok_or_else(|| anyhow::anyhow!("{UI_DIR_NOT_A_DIRECTORY}: {}", dir.display()))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "the UI directory is not an existing directory: {}",
+                    dir.display()
+                )
+            })?;
         if root.join(INDEX_FILE).is_file() {
             info!(dir = %dir.display(), "serving the web UI on /");
         } else {
-            warn!(dir = %dir.display(), "{UI_INDEX_MISSING}");
+            warn!(dir = %dir.display(), "the UI directory holds no index.html: client routes answer 404");
         }
         Ok(Self { root: Some(root) })
     }

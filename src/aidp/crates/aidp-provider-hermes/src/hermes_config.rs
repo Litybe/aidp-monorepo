@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use aidp_agents::models::model_map_option::ModelMapOption;
 use serde_yaml::Value;
 
 /// One `provider` + `model` pair Hermes can run.
@@ -20,14 +21,6 @@ impl CatalogEntry {
     pub fn id(&self) -> String {
         format!("{}:{}", self.provider, self.model)
     }
-}
-
-/// A `delegation.backends.model_map` option: the model and effort a subagent `option` resolves to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapOption {
-    pub name: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
 }
 
 /// The first `config.yaml` of the Hermes folders; `None` when there is none.
@@ -114,7 +107,7 @@ pub fn parse_catalog(yaml: &str) -> Vec<CatalogEntry> {
 }
 
 /// The `delegation.backends.model_map` of the config: its options, then its `default` option name.
-pub fn parse_model_map(yaml: &str) -> (Vec<MapOption>, Option<String>) {
+pub fn parse_model_map(yaml: &str) -> (Vec<ModelMapOption>, Option<String>) {
     let Ok(root) = serde_yaml::from_str::<Value>(yaml) else {
         return (Vec::new(), None);
     };
@@ -128,7 +121,7 @@ pub fn parse_model_map(yaml: &str) -> (Vec<MapOption>, Option<String>) {
         .into_iter()
         .flatten()
         .filter_map(|option| {
-            Some(MapOption {
+            Some(ModelMapOption {
                 name: option.get("name").and_then(text)?,
                 model: option.get("model").and_then(text),
                 effort: option.get("reasoning_effort").and_then(text),

@@ -458,7 +458,10 @@ fn a_dry_run_gc_lists_without_changing_anything() {
     let (manager, now) = clocked(&store);
     two_old_active(&manager, &now);
     assert_eq!(
-        manager.gc_filtered(PROJECT, 60, None, true).unwrap().len(),
+        manager
+            .gc_filtered(PROJECT, 60, None, GcMode::Preview)
+            .unwrap()
+            .len(),
         2
     );
     assert_eq!(
@@ -466,7 +469,10 @@ fn a_dry_run_gc_lists_without_changing_anything() {
         MemoryStatus::Active
     );
     assert_eq!(
-        manager.gc_filtered(PROJECT, 60, None, false).unwrap().len(),
+        manager
+            .gc_filtered(PROJECT, 60, None, GcMode::Apply)
+            .unwrap()
+            .len(),
         2
     );
 }
@@ -477,7 +483,7 @@ fn gc_by_kind_only_touches_that_kind() {
     let (manager, now) = clocked(&store);
     two_old_active(&manager, &now);
     let stale = manager
-        .gc_filtered(PROJECT, 60, Some(MemoryKind::Incident), false)
+        .gc_filtered(PROJECT, 60, Some(MemoryKind::Incident), GcMode::Apply)
         .unwrap();
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].id, "M-2");
@@ -493,11 +499,14 @@ fn gc_respects_the_days_override() {
     let (manager, now) = clocked(&store);
     two_old_active(&manager, &now);
     assert!(manager
-        .gc_filtered(PROJECT, 365, None, false)
+        .gc_filtered(PROJECT, 365, None, GcMode::Apply)
         .unwrap()
         .is_empty());
     assert_eq!(
-        manager.gc_filtered(PROJECT, 30, None, false).unwrap().len(),
+        manager
+            .gc_filtered(PROJECT, 30, None, GcMode::Apply)
+            .unwrap()
+            .len(),
         2
     );
 }

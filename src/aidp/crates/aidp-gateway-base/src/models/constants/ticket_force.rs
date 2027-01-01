@@ -10,8 +10,5 @@ pub const FORCED_BLOCKED_REASON: &str = "forced";
 pub const FORCE_ACTOR: &str = "human";
 /// Bus event of a ticket status change.
 pub const EVENT_TICKET_STATUS: &str = "ticket.status";
-/// Refusal of an unknown target.
-pub const UNKNOWN_TARGET: &str =
-    "target must be ready, review, to-test, testing, merge, blocked or done";
 /// Refusal when the flow engine is not attached.
 pub const FLOWS_UNAVAILABLE: &str = "the flow engine is not running";

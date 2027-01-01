@@ -6,9 +6,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-const FIELD: &str = "flowSummary";
-const KEY_FIELD: &str = "key";
-
 /// The summary of a flow state: `{ flowKey, status, phase, stepId, iteration, startedAt, stepReason }`.
 pub fn summarize(state: &aidp_flows::FlowState) -> Value {
     let step = state
@@ -59,13 +56,13 @@ pub fn attach_one(engine: Option<&Arc<FlowEngine>>, ticket: &mut Value) {
 
 fn set(ticket: &mut Value, found: &HashMap<String, Value>) {
     let summary = ticket
-        .get(KEY_FIELD)
+        .get("key")
         .and_then(Value::as_str)
         .and_then(|key| found.get(key))
         .cloned()
         .unwrap_or(Value::Null);
     if let Some(object) = ticket.as_object_mut() {
-        object.insert(FIELD.to_string(), summary);
+        object.insert("flowSummary".to_string(), summary);
     }
 }
 

@@ -18,12 +18,11 @@ use aidp_util::env::HERMES_HOME_ENV;
 use serde_json::{json, Value};
 
 use crate::hermes_provider::HermesProvider;
-use crate::models::constants::hermes_acp::{
-    JOINED_NOTICE, TRANSPORT_ENV, YOLO_ENV, YOLO_ENV_VALUE,
-};
+use crate::models::constants::hermes_acp::{JOINED_NOTICE, YOLO_ENV, YOLO_ENV_VALUE};
 use crate::models::constants::hermes_launch::{HERMES_BIN_ENV, HERMES_EFFORTS};
 use crate::models::constants::hermes_messages::{IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE};
 use crate::models::enums::HermesTransport;
+use aidp_util::env::HERMES_TRANSPORT_ENV;
 
 const TOOL_CALL: &str = include_str!("../fixtures/hermes_acp/tool_call.jsonl");
 const INTERRUPT: &str = include_str!("../fixtures/hermes_acp/interrupt.jsonl");
@@ -305,7 +304,7 @@ fn start_entry(
     std::fs::write(&binary, "").unwrap();
     let guard = EnvGuard::with(&[
         (HERMES_BIN_ENV, Some(binary.to_str().unwrap())),
-        (TRANSPORT_ENV, Some("ACP")),
+        (HERMES_TRANSPORT_ENV, Some("ACP")),
     ]);
     let (output, input) = mpsc::channel();
     let runner = Arc::new(FakeRunner {

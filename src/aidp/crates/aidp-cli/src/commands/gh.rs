@@ -9,7 +9,6 @@ use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
 use aidp_core::{ExitStatus, Format, TypedExit};
-use aidp_flows::models::constants::merge::OUTPUT_HEAD_SHA;
 use aidp_flows::models::constants::policy::{TITLE_NO_POLICY, TITLE_POLICY_REFUSED};
 use aidp_flows::models::enums::PolicyCheck;
 use aidp_flows::models::PolicyDecision;
@@ -21,8 +20,12 @@ use aidp_integrations::gh_runner::OsGhRunner;
 use aidp_integrations::models::constants::review_post::NO_HEAD_SHA;
 use aidp_integrations::models::constants::workflow_run::FALLBACK_DIR;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
+use aidp_integrations::models::enums::branch_fate::BranchFate;
+use aidp_integrations::models::enums::check_policy::CheckPolicy;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
+use aidp_integrations::models::enums::thread_action::ThreadAction;
+use aidp_integrations::models::merge_options::MergeOptions;
 use aidp_integrations::models::pr_created::PrCreated;
 use aidp_integrations::models::pr_tests_fetch::PrTestsFetch;
 use aidp_integrations::models::review_draft::ReviewDraft;
@@ -42,8 +45,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-const NUMBER_KEY: &str = "number";
-const REPO_KEY: &str = "repo";
 const NO_FALLBACK_REPOS: &[String] = &[];
 const CLASSIFIER_SEPARATOR: char = '=';
 const BAD_CLASSIFIER: &str = "--classifier takes NAME=VALUE, got";
@@ -80,15 +81,16 @@ fn squad_repos_output(
     ctx: &Ctx,
     state_dir: &Path,
 ) -> (SquadConfig, Vec<String>, Vec<SquadDegraded>) {
-    let config = squad::load_config();
+    let (config, invalid) = squad::load_config_or_degraded();
     let runner = OsGhRunner::new();
-    let (repos, degraded) = squad::squad_repos(
+    let (repos, mut degraded) = squad::squad_repos(
         &config,
         NO_FALLBACK_REPOS,
         state_dir,
         ctx.clock.as_ref(),
         &runner,
     );
+    degraded.splice(0..0, invalid);
     (config, repos, degraded)
 }
 
@@ -113,7 +115,7 @@ fn squad_prs_command(
     bots: BotsFilter,
 ) -> anyhow::Result<CommandOutput> {
     let runner = OsGhRunner::new();
-    let me = squad::me_login(&runner).map_err(upstream_failure)?;
+    let me = squad::me_login(&runner).map_err(|error| upstream_failure(error.to_string()))?;
     let state_dir = aidp_gateway::paths::state_dir()?;
     let (config, mut repos, mut degraded) = squad_repos_output(ctx, &state_dir);
     if let Some(only) = &repo {
@@ -154,13 +156,10 @@ fn handed_threads(pr: Option<&str>, repo: Option<&str>) -> HashSet<String> {
     let Some(resolved) = gh::pr_resolve(pr, repo) else {
         return HashSet::new();
     };
-    let number = resolved.get(NUMBER_KEY).and_then(Value::as_u64);
-    let slug = resolved.get(REPO_KEY).and_then(Value::as_str);
-    let (Some(number), Some(slug), Ok(dir)) = (number, slug, aidp_gateway::paths::state_dir())
-    else {
+    let (Some(slug), Ok(dir)) = (resolved.repo, aidp_gateway::paths::state_dir()) else {
         return HashSet::new();
     };
-    aidp_gateway::pr_comment_state::load(&dir, slug, number)
+    aidp_gateway::pr_comment_state::load(&dir, &slug, resolved.number)
         .handed
         .into_iter()
         .collect()
@@ -172,16 +171,12 @@ fn review_threads_command(
     include_resolved: bool,
 ) -> anyhow::Result<CommandOutput> {
     let handed = handed_threads(pr, repo);
-    Ok(compact(gh::pr_review_threads_with_handed(
-        pr,
-        repo,
-        include_resolved,
-        &handed,
-    )?))
+    let threads = gh::pr_review_threads_with_handed(pr, repo, include_resolved, &handed)?;
+    Ok(compact(serde_json::to_value(threads)?))
 }
 
 fn pr_comments_command(pr: u64, repo: Option<&str>) -> anyhow::Result<CommandOutput> {
-    let comments = pr_comments::pr_comments(repo, pr, &squad::load_config().bot_authors)
+    let comments = pr_comments::pr_comments(repo, pr, &squad::load_config_or_warn().bot_authors)
         .map_err(|error| upstream_failure(error.to_string()))?;
     Ok(compact(serde_json::to_value(comments)?))
 }
@@ -192,8 +187,8 @@ fn pr_tests_input(pr: u64, issues: Vec<u64>, fetch: PrTestsFetch) -> PrTestsInpu
         up_to_date: run.head_sha == fetch.head_sha,
         run_id: run.database_id,
         url: run.url,
-        status: run.status,
-        conclusion: run.conclusion,
+        status: run.status.to_string(),
+        conclusion: run.conclusion.to_string(),
         head_sha: run.head_sha,
     });
     PrTestsInput {
@@ -213,13 +208,8 @@ fn head_sha_of(given: Option<String>, repo: &str, number: u64) -> anyhow::Result
         return Ok(sha);
     }
     let number_text = number.to_string();
-    gh::pr_resolve(Some(&number_text), Some(repo))
-        .and_then(|resolved| {
-            resolved
-                .get(OUTPUT_HEAD_SHA)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+    gh::pr_resolve_checked(Some(&number_text), Some(repo))?
+        .and_then(|resolved| resolved.head_sha)
         .ok_or_else(|| IntegrationError::not_found(NO_HEAD_SHA.to_string()).into())
 }
 
@@ -405,12 +395,23 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             } else {
                 pr_actions::pr_merge
             };
+            let options = MergeOptions {
+                branch: if keep_branch {
+                    BranchFate::Keep
+                } else {
+                    BranchFate::Delete
+                },
+                checks: if ignore_checks {
+                    CheckPolicy::Ignore
+                } else {
+                    CheckPolicy::Require
+                },
+            };
             compact(serde_json::to_value(merge(
                 pr,
                 repo.as_deref(),
                 &expected_head_sha,
-                keep_branch,
-                ignore_checks,
+                options,
             )?)?)
         }
         Op::LabelsMigrate {
@@ -466,7 +467,8 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             thread_ids,
             unresolve,
         } => {
-            let results = pr_actions::thread_resolve(&thread_ids, unresolve);
+            let results =
+                pr_actions::thread_resolve(&thread_ids, ThreadAction::from_unresolve(unresolve));
             let any_failed = results.iter().any(|result| !result.ok);
             let output = compact(serde_json::to_value(results)?);
             if any_failed {
@@ -480,14 +482,14 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
         Op::PrResolve {
             pr,
             repo: RepoArg { repo },
-        } => compact(gh::pr_resolve_or_missing(pr.as_deref(), repo.as_deref())),
+        } => compact(gh::pr_resolve_or_missing(pr.as_deref(), repo.as_deref())?),
         Op::PrChecks {
             pr,
             repo: RepoArg { repo },
             watch,
             timeout_minutes,
             poll_seconds,
-        } => compact(if watch {
+        } => compact(serde_json::to_value(if watch {
             gh::pr_checks_watch(
                 pr.as_deref(),
                 repo.as_deref(),
@@ -496,7 +498,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             )?
         } else {
             gh::pr_checks(pr.as_deref(), repo.as_deref())?
-        }),
+        })?),
         Op::PrTests {
             pr,
             repo: RepoArg { repo },
@@ -543,7 +545,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             ctx.runner.as_ref(),
             &repo,
             number,
-            &squad::load_config().bot_authors,
+            &squad::load_config_or_warn().bot_authors,
         )?)?),
         Op::PrFiles {
             repo,

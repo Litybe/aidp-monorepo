@@ -467,7 +467,10 @@ fn a_strict_mcp_launch_is_refused_before_it_is_queued() {
     let error = stack
         .manager
         .start(StartRequest {
-            strict_mcp_config: Some(true),
+            limits: aidp_gateway::models::mcp_launch_limits::McpLaunchLimits {
+                strict_mcp_config: Some(true),
+                ..Default::default()
+            },
             ..request(&stack.project_id)
         })
         .err()

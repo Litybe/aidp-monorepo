@@ -1,6 +1,7 @@
 //! The read side of the session manager: lookup, listing, search, event paging and markdown export.
 
 use super::*;
+use aidp_agents::models::session_event_view::SessionEventView;
 
 impl SessionManager {
     pub fn get(&self, id: &str) -> Option<SessionRecord> {
@@ -319,32 +320,28 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
 
     out.push_str("## Transcript\n\n");
     for ev in events {
-        let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("");
-        let parsed_kind = ev
-            .get("kind")
-            .cloned()
-            .and_then(|k| serde_json::from_value::<SessionEventKind>(k).ok());
-        match parsed_kind {
+        let view = SessionEventView(ev);
+        match view.kind() {
             Some(SessionEventKind::Text) => {
-                let text = ev.get("text").and_then(Value::as_str).unwrap_or_default();
+                let text = view.text().unwrap_or_default();
                 out.push_str(text);
                 out.push_str("\n\n");
             }
             Some(SessionEventKind::Thinking) => {
-                let text = ev.get("text").and_then(Value::as_str).unwrap_or_default();
+                let text = view.text().unwrap_or_default();
                 out.push_str("*Thinking:* ");
                 out.push_str(text);
                 out.push_str("\n\n");
             }
             Some(SessionEventKind::UserMessage) => {
-                let text = ev.get("text").and_then(Value::as_str).unwrap_or_default();
+                let text = view.text().unwrap_or_default();
                 out.push_str("**User:** ");
                 out.push_str(text);
                 out.push_str("\n\n");
             }
             Some(SessionEventKind::ToolUse) => {
-                let name = ev.get("name").and_then(Value::as_str).unwrap_or("tool");
-                let input = ev.get("input").cloned().unwrap_or(Value::Null);
+                let name = view.name().unwrap_or("tool");
+                let input = view.input().cloned().unwrap_or(Value::Null);
                 out.push_str(&format!(
                     "**Tool call: {name}**\n\n```json\n{}\n```\n\n",
                     serde_json::to_string_pretty(&input).unwrap_or_default()
@@ -355,7 +352,7 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
                     .get("content")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let is_error = ev.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                let is_error = view.is_error();
                 let label = if is_error {
                     "Tool result (error)"
                 } else {
@@ -371,17 +368,14 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
                 ));
             }
             Some(SessionEventKind::System) => {
-                let subtype = ev
-                    .get("subtype")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let subtype = view.subtype().unwrap_or_default();
                 out.push_str(&format!(
                     "**System ({subtype}):**\n\n```json\n{}\n```\n\n",
                     serde_json::to_string_pretty(ev).unwrap_or_default()
                 ));
             }
             Some(SessionEventKind::TurnEnd) => {
-                let result = ev.get("result").and_then(Value::as_str).unwrap_or_default();
+                let result = view.result().unwrap_or_default();
                 out.push_str("**Turn end:** ");
                 out.push_str(if result.is_empty() {
                     NO_RESULT_TEXT
@@ -414,7 +408,7 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
                 ));
             }
             Some(SessionEventKind::Log) => {
-                let text = ev.get("text").and_then(Value::as_str).unwrap_or_default();
+                let text = view.text().unwrap_or_default();
                 out.push_str(&format!("```\n{text}\n```\n\n"));
             }
             Some(SessionEventKind::Error) => {
@@ -426,7 +420,8 @@ pub fn render_markdown(rec: &SessionRecord, events: &[Value]) -> String {
             }
             Some(SessionEventKind::Model | SessionEventKind::Image) | None => {
                 out.push_str(&format!(
-                    "**Unknown event ({kind}):**\n\n```json\n{}\n```\n\n",
+                    "**Unknown event ({}):**\n\n```json\n{}\n```\n\n",
+                    view.kind_label(),
                     serde_json::to_string_pretty(ev).unwrap_or_default()
                 ));
             }

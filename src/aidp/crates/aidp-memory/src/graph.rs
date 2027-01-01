@@ -1,7 +1,9 @@
 //! Reader of the graphify code graph (`graphify-out/graph.json`).
 
+use crate::code_graph::check_index_size;
+use crate::error::MemoryError;
 use crate::models::constants::paths::GRAPH_FILE;
-use crate::models::enums::GraphEdgeKind;
+use crate::models::enums::{GraphEdgeKind, GraphSourceKind};
 use aidp_util::paths::to_forward_slashes;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -79,8 +81,19 @@ pub struct CodeGraph {
 impl CodeGraph {
     /// Loads the graph of a project, `None` when absent or unreadable.
     pub fn load(project_root: &Path) -> Option<CodeGraph> {
-        let content = std::fs::read_to_string(project_root.join(GRAPH_FILE)).ok()?;
-        Self::parse(&content)
+        let path = project_root.join(GRAPH_FILE);
+        let content = std::fs::metadata(&path)
+            .map_err(MemoryError::from)
+            .and_then(|metadata| check_index_size(GraphSourceKind::Graphify, metadata.len()))
+            .and_then(|()| Ok(std::fs::read_to_string(&path)?));
+        match content {
+            Ok(content) => Self::parse(&content),
+            Err(MemoryError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "code graph not read");
+                None
+            }
+        }
     }
 
     /// Parses a graph document.

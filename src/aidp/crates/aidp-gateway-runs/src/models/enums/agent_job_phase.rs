@@ -1,5 +1,8 @@
-/// Where an agent job stands for its machine: the persisted state plus whether its verdict was read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+/// Where an agent job is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum AgentJobPhase {
     Pending,
     Claimed,
@@ -18,6 +21,11 @@ impl AgentJobPhase {
         AgentJobPhase::Consumed,
         AgentJobPhase::Cancelled,
     ];
+
+    /// True while the job still waits for a host or runs on one.
+    pub const fn is_open(self) -> bool {
+        matches!(self, AgentJobPhase::Pending | AgentJobPhase::Claimed)
+    }
 
     /// True once no event can move the job any more.
     pub const fn is_terminal(self) -> bool {

@@ -14,6 +14,7 @@ use crate::models::constants::multi_budget::{
     UNCONSTRAINED_MAX_LAUNCHES, WHY_COOLDOWN_FR, WHY_NO_PROVIDER_FR, WINDOW_FIVE_HOUR_LABEL_FR,
     WINDOW_SEVEN_DAY_LABEL_FR,
 };
+use crate::models::launch_reserves::LaunchReserves;
 use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
 use crate::models::provider_budget_input::ProviderBudgetInput;
 use crate::models::RateLimitInfo;
@@ -53,18 +54,12 @@ fn window_label_fr(window: &WindowKind) -> &'static str {
     }
 }
 
-fn verdict_summary(verdict: &Verdict, custom_why: Option<&str>) -> (String, usize, String) {
+fn verdict_summary(verdict: &Verdict, custom_why: Option<&str>) -> (VerdictKind, usize, String) {
     match verdict {
-        Verdict::Allow { max_launches, .. } => (
-            VerdictKind::Allow.as_str().to_string(),
-            *max_launches,
-            String::new(),
-        ),
-        Verdict::Conservative { max_launches, why } => (
-            VerdictKind::Conservative.as_str().to_string(),
-            *max_launches,
-            (*why).to_string(),
-        ),
+        Verdict::Allow { max_launches, .. } => (VerdictKind::Allow, *max_launches, String::new()),
+        Verdict::Conservative { max_launches, why } => {
+            (VerdictKind::Conservative, *max_launches, (*why).to_string())
+        }
         Verdict::Wait {
             window,
             utilization,
@@ -80,9 +75,9 @@ fn verdict_summary(verdict: &Verdict, custom_why: Option<&str>) -> (String, usiz
                     (*limit * 100.0).round()
                 ),
             };
-            (VerdictKind::Wait.as_str().to_string(), 0, why)
+            (VerdictKind::Wait, 0, why)
         }
-        Verdict::Paused { why } => (VerdictKind::Paused.as_str().to_string(), 0, why.clone()),
+        Verdict::Paused { why } => (VerdictKind::Paused, 0, why.clone()),
     }
 }
 
@@ -117,9 +112,12 @@ fn evaluate_one(
     stats: &BudgetStats,
     cfg: &BudgetConfig,
     now_ms: i64,
-    reserves: (f64, f64),
+    reserves: LaunchReserves,
 ) -> EvaluatedEntry {
-    let (reserve_5h, reserve_7d) = reserves;
+    let LaunchReserves {
+        five_hour: reserve_5h,
+        seven_day: reserve_7d,
+    } = reserves;
     let snapshot = input.rate_limit.as_ref().map(to_rate_snapshot);
     let (verdict, custom_why) =
         if let Some(until_ms) = input.cooldown_until_ms.filter(|until| *until > now_ms) {
@@ -184,7 +182,7 @@ fn evaluate_one(
     };
     let state = ProviderBudgetState {
         provider: input.provider.clone(),
-        verdict: verdict_label,
+        verdict: verdict_label.as_str().to_string(),
         available: is_open(&verdict),
         max_launches,
         why,
@@ -252,7 +250,10 @@ pub fn evaluate_multi_budget(
                 stats,
                 cfg,
                 now_ms,
-                (reserve_5h, reserve_7d),
+                LaunchReserves {
+                    five_hour: reserve_5h,
+                    seven_day: reserve_7d,
+                },
             )
         })
         .collect();
@@ -338,7 +339,7 @@ pub fn to_budget_state(eval: &MultiBudgetEvaluation, cfg: &BudgetConfig) -> Budg
     let (verdict, max_launches, base_why) =
         verdict_summary(&eval.verdict, eval.custom_why.as_deref());
     let wait_window = match &eval.verdict {
-        Verdict::Wait { window, .. } => Some(window.short_key().to_string()),
+        Verdict::Wait { window, .. } => Some(*window),
         _ => None,
     };
     let why = match (&eval.fallback_from, &eval.active_provider) {
@@ -348,7 +349,7 @@ pub fn to_budget_state(eval: &MultiBudgetEvaluation, cfg: &BudgetConfig) -> Budg
         _ => base_why,
     };
     BudgetState {
-        verdict,
+        verdict: Some(verdict),
         max_launches,
         why,
         utilization_5h,

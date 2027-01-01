@@ -124,7 +124,11 @@ fn simple_tools_hit_their_route() {
         let reply = call(&backend, tool, json!({ "id": "r-1" }));
         assert_eq!(reply["result"]["isError"], false, "{tool}");
         let seen = backend.seen.lock().unwrap().pop().unwrap();
-        assert_eq!((seen.method, seen.path.as_str()), ("GET", path), "{tool}");
+        assert_eq!(
+            (seen.method.as_str(), seen.path.as_str()),
+            ("GET", path),
+            "{tool}"
+        );
     }
 }
 
@@ -133,7 +137,7 @@ fn update_apply_posts_when_and_rejects_other_values() {
     let backend = fake(vec![]);
     call(&backend, "aidp_update_apply", json!({ "when": "idle" }));
     let seen = backend.seen.lock().unwrap().pop().unwrap();
-    assert_eq!(seen.method, "POST");
+    assert_eq!(seen.method, ControlMethod::Post);
     assert_eq!(seen.path, "/api/update/apply");
     assert_eq!(seen.body, Some(json!({ "when": "idle" })));
     let bad = call(&backend, "aidp_update_apply", json!({ "when": "soon" }));
@@ -202,7 +206,10 @@ fn session_start_resolves_the_project_by_checkout_path() {
         json!({ "cwd": "w:\\demo\\", "prompt": "hello", "model": "claude-sonnet-5" }),
     );
     let seen = backend.seen.lock().unwrap().pop().unwrap();
-    assert_eq!((seen.method, seen.path.as_str()), ("POST", "/api/sessions"));
+    assert_eq!(
+        (seen.method.as_str(), seen.path.as_str()),
+        ("POST", "/api/sessions")
+    );
     assert_eq!(
         seen.body,
         Some(json!({
@@ -245,7 +252,7 @@ fn http_error_becomes_an_error_result_with_status_and_message() {
     let backend = fake(vec![(
         "/api/update/apply",
         Err(HttpFailure {
-            status: 409,
+            status: Some(409),
             message: "no verified package".to_string(),
         }),
     )]);
@@ -293,7 +300,11 @@ fn unity_prefab_and_anim_tools_hit_their_routes() {
         );
         assert_eq!(reply["result"]["isError"], false, "{tool}");
         let seen = backend.seen.lock().unwrap().pop().unwrap();
-        assert_eq!((seen.method, seen.path.as_str()), ("GET", path), "{tool}");
+        assert_eq!(
+            (seen.method.as_str(), seen.path.as_str()),
+            ("GET", path),
+            "{tool}"
+        );
         assert!(seen.query.contains(&("project", "px".to_string())));
     }
     let missing = call(&backend, "unity_prefab_inspect", json!({}));
@@ -330,7 +341,7 @@ fn unity_profiler_record_posts_a_snapshot_and_validates() {
     assert_eq!(reply["result"]["isError"], false);
     let seen = backend.seen.lock().unwrap().pop().unwrap();
     assert_eq!(
-        (seen.method, seen.path.as_str()),
+        (seen.method.as_str(), seen.path.as_str()),
         ("POST", "/api/unity/profiler/snapshot")
     );
     let body = seen.body.unwrap();
@@ -359,7 +370,7 @@ fn unity_prefab_patch_posts_the_patches_and_requires_them() {
     assert_eq!(reply["result"]["isError"], false);
     let seen = backend.seen.lock().unwrap().pop().unwrap();
     assert_eq!(
-        (seen.method, seen.path.as_str()),
+        (seen.method.as_str(), seen.path.as_str()),
         ("POST", "/api/unity/prefab/patch")
     );
     let body = seen.body.unwrap();
@@ -385,7 +396,7 @@ fn unity_scriptable_table_needs_a_script_and_patch_posts_to_its_route() {
     assert_eq!(reply["result"]["isError"], false);
     let seen = backend.seen.lock().unwrap().pop().unwrap();
     assert_eq!(
-        (seen.method, seen.path.as_str()),
+        (seen.method.as_str(), seen.path.as_str()),
         ("GET", "/api/unity/scriptables/table")
     );
     assert!(seen.query.contains(&("script", "QuestDef".to_string())));
@@ -400,7 +411,7 @@ fn unity_scriptable_table_needs_a_script_and_patch_posts_to_its_route() {
     assert_eq!(reply["result"]["isError"], false);
     let seen = backend.seen.lock().unwrap().pop().unwrap();
     assert_eq!(
-        (seen.method, seen.path.as_str()),
+        (seen.method.as_str(), seen.path.as_str()),
         ("POST", "/api/unity/scriptable/patch")
     );
     assert_eq!(seen.body.unwrap()["dry_run"], true);
@@ -436,7 +447,7 @@ fn the_hand_written_schemas_name_the_limits_the_code_applies() {
         if !when.is_null() {
             assert_eq!(
                 when["enum"],
-                serde_json::json!(WHEN_VALUES),
+                serde_json::json!(aidp_api_types::UpdateWhen::LABELS),
                 "{}",
                 tool.name
             );

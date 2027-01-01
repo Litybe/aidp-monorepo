@@ -6,6 +6,7 @@ use crate::http::{serve_on, HttpConfig};
 use crate::prs::PrStatusCache;
 use aidp_core::clock::SystemClock;
 use aidp_integrations::gh::{install_runner, GhRunnerGuard};
+use aidp_integrations::pr::{build_status, BranchRules};
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::model::{Autopilot, IssueType, Pr, Priority, Source};
@@ -75,7 +76,7 @@ impl Fixture {
         PrActionContext {
             cache: &self.cache,
             bus: &self.bus,
-            vault_root: &self.vault_root,
+            vault_root: Some(&self.vault_root),
         }
     }
 
@@ -120,8 +121,10 @@ impl Fixture {
     }
 
     fn prime_cache(&self) {
+        let data = json!({ "repository": { "pullRequest": { "number": PR_NUMBER } } });
+        let status = build_status(REPO, &data, None, BranchRules::default(), String::new());
         self.cache
-            .get(REPO, PR_NUMBER, false, || Ok(json!({})))
+            .get(REPO, PR_NUMBER, false, || Ok(status.unwrap()))
             .unwrap();
     }
 

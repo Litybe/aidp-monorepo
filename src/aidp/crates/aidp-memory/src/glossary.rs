@@ -66,8 +66,10 @@ impl Glossary {
             .find(|line| line.trim() == GLOSSARY_BLOCK_OPEN)
             .ok_or_else(|| MemoryError::Invalid("the glossary has no yaml block".to_string()))?;
         let block: Vec<&str> = lines.take_while(|line| line.trim() != CODE_FENCE).collect();
-        serde_yaml::from_str(&block.join("\n"))
-            .map_err(|error| MemoryError::Invalid(format!("invalid glossary: {error}")))
+        serde_yaml::from_str(&block.join("\n")).map_err(|error| MemoryError::Malformed {
+            context: "invalid glossary".to_string(),
+            cause: Box::new(error),
+        })
     }
 
     /// The glossary at `path`, or `None` when absent or unreadable.

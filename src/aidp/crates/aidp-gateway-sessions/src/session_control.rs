@@ -3,6 +3,9 @@
 use super::*;
 use crate::bounded_base64::{decode_base64_bounded, Base64Refusal};
 use crate::models::constants::uploads::MAX_UPLOAD_BYTES;
+use crate::models::object_view::ObjectView;
+use crate::models::reply_answer::ReplyAnswer;
+use crate::models::reply_body::ReplyBody;
 use aidp_core::DomainError;
 use aidp_util::first_free::first_free;
 
@@ -40,13 +43,14 @@ impl SessionManager {
         let rec = self
             .snapshot(id)
             .ok_or_else(|| anyhow!(SESSION_NOT_FOUND))?;
-        if let Some(expected) = body.get(crate::models::constants::question_reply::TOOL_USE_ID) {
+        let reply = ReplyBody::of(body);
+        if let Some(expected) = &reply.tool_use_id {
             let pending_id = rec
                 .pending_question
                 .as_ref()
                 .map(|question| question.tool_use_id.as_str());
             if expected.as_str().is_none() || expected.as_str() != pending_id {
-                return Err(AgentError::Config(
+                return Err(AgentError::InvalidReply(
                     crate::models::constants::question_reply::STALE_QUESTION.to_string(),
                 )
                 .into());
@@ -60,16 +64,19 @@ impl SessionManager {
         {
             let request_id = pq.permission_request_id.as_deref().unwrap_or_default();
             let wording = crate::models::HostedPermissionWording::new(self.provider_label(id));
-            let answer = body
-                .get("answers")
-                .and_then(|answers| answers.get(wording.question()))
-                .and_then(|answer| answer.get("answer"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| AgentError::Config(wording.invalid_answer()))?;
+            let chosen = reply
+                .answers
+                .get(wording.question())
+                .map(ReplyAnswer::of)
+                .unwrap_or_default();
+            let answer = chosen
+                .answer
+                .as_str()
+                .ok_or_else(|| AgentError::InvalidReply(wording.invalid_answer()))?;
             let allow = match answer {
                 hosted_permission::ALLOW => true,
                 hosted_permission::DENY => false,
-                _ => return Err(AgentError::Config(wording.invalid_answer()).into()),
+                _ => return Err(AgentError::InvalidReply(wording.invalid_answer()).into()),
             };
             let handle = Self::agent(&live).ok_or_else(|| anyhow!(wording.invalid_request()))?;
             let popped = {
@@ -87,7 +94,7 @@ impl SessionManager {
                 self.restore_question_if_empty(id, pq);
                 return Err(error.into());
             }
-            self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": body["answers"] }));
+            self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": reply.answers }));
             if let Some(record) = self.snapshot(id) {
                 self.bus
                     .emit(SESSION_ANSWERED_EVENT, Self::summary(&record));
@@ -100,7 +107,7 @@ impl SessionManager {
             .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
         if let (Some(pq), Some(answers)) = (
             rec.pending_question.clone(),
-            body.get("answers").filter(|a| a.is_object()),
+            Some(&reply.answers).filter(|answers| answers.is_object()),
         ) {
             let answered = agent_answers(&pq.questions, answers);
             let answered_id = pq.control_request_id.as_deref().unwrap_or(&pq.tool_use_id);
@@ -122,7 +129,7 @@ impl SessionManager {
             self.show_hosted_permission(id, &live);
             return Ok(());
         }
-        let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
+        let text = reply.text.as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !images.is_empty() {
             let event = UserMessageEvent {
                 kind: SessionEventKind::UserMessage,

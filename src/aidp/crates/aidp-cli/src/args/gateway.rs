@@ -3,6 +3,7 @@
 use crate::args::common::DaemonUrl;
 use crate::args::parse_key_value;
 use crate::models::enums::engine_arg::EngineArg;
+use aidp_agents::models::constants::permission_mode::PERMISSION_MODE_HELP;
 use aidp_gateway::models::enums::WorkspaceKind;
 use aidp_gateway::models::WorkspaceRequest;
 use clap::Subcommand;
@@ -104,8 +105,7 @@ pub enum Op {
         inputs: Vec<(String, String)>,
         #[arg(long)]
         prompt: Option<String>,
-        /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
-        #[arg(long)]
+        #[arg(long, help = PERMISSION_MODE_HELP)]
         permission_mode: Option<String>,
         #[arg(long)]
         model: Option<String>,

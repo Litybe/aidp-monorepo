@@ -6,6 +6,8 @@ use crate::models::constants::gh_args::{
     VIEW_COMMAND, WORKFLOW_FLAG,
 };
 use crate::models::constants::workflow_run::*;
+use crate::models::enums::workflow_conclusion::WorkflowConclusion;
+use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::workflow_run_candidate::WorkflowRunCandidate;
 use crate::models::workflow_run_listing::WorkflowRunListing;
 use crate::models::workflow_run_report::WorkflowRunReport;
@@ -21,10 +23,6 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 #[path = "../tests/unit/workflow_run_tests.rs"]
 mod tests;
-
-fn upstream(error: anyhow::Error) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
 
 /// `KEY=VALUE` inputs of a request, each checked to carry a key.
 pub fn validate_inputs(inputs: &[String]) -> Result<(), IntegrationError> {
@@ -128,7 +126,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
 
 fn gh_strings(args: &[String], repo: Option<&str>) -> Result<String, IntegrationError> {
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    gh(&borrowed, repo).map_err(upstream)
+    gh(&borrowed, repo).map_err(IntegrationError::upstream_from)
 }
 
 /// The sleep between two `gh run list` calls, capped at `FIND_POLL_SECONDS`.
@@ -208,7 +206,7 @@ fn await_run(
         let text = gh_strings(&args, request.repo.as_deref())?;
         let view: WorkflowRunView = serde_json::from_str(&text)
             .map_err(|error| IntegrationError::upstream(error.to_string()))?;
-        if view.status == STATUS_COMPLETED {
+        if view.status == WorkflowStatus::Completed {
             return Ok(view);
         }
         if Instant::now() >= deadline {
@@ -277,7 +275,9 @@ pub fn reuse_allowed(request: &WorkflowRunRequest) -> bool {
 pub fn reusable_candidates(runs: &[WorkflowRunCandidate]) -> Vec<&WorkflowRunCandidate> {
     let mut ordered: Vec<&WorkflowRunCandidate> = runs
         .iter()
-        .filter(|run| run.status == STATUS_COMPLETED && run.conclusion == CONCLUSION_SUCCESS)
+        .filter(|run| {
+            run.status == WorkflowStatus::Completed && run.conclusion == WorkflowConclusion::Success
+        })
         .collect();
     ordered.sort_by_key(|run| std::cmp::Reverse(run.database_id));
     ordered
@@ -286,7 +286,16 @@ pub fn reusable_candidates(runs: &[WorkflowRunCandidate]) -> Vec<&WorkflowRunCan
 /// The newest run still queued or running.
 pub fn active_candidate(runs: &[WorkflowRunCandidate]) -> Option<&WorkflowRunCandidate> {
     runs.iter()
-        .filter(|run| ACTIVE_STATUSES.contains(&run.status.as_str()))
+        .filter(|run| {
+            matches!(
+                run.status,
+                WorkflowStatus::Queued
+                    | WorkflowStatus::InProgress
+                    | WorkflowStatus::Waiting
+                    | WorkflowStatus::Pending
+                    | WorkflowStatus::Requested
+            )
+        })
         .max_by_key(|run| run.database_id)
 }
 
@@ -348,7 +357,8 @@ fn reused_report(request: &WorkflowRunRequest) -> Option<WorkflowRunReport> {
     )
     .ok()?;
     let conclusion = view.conclusion.unwrap_or_default();
-    if conclusion == CONCLUSION_SUCCESS && has_artifact(request, active.database_id, name) {
+    if conclusion == WorkflowConclusion::Success && has_artifact(request, active.database_id, name)
+    {
         return reusable(fetch_report(
             request,
             active.database_id,
@@ -365,14 +375,14 @@ fn fetch_report(
     request: &WorkflowRunRequest,
     run_id: u64,
     url: String,
-    conclusion: String,
+    conclusion: WorkflowConclusion,
     head_sha: String,
 ) -> Result<WorkflowRunReport, IntegrationError> {
     let mut report = WorkflowRunReport {
         run_id,
         url,
-        passed: conclusion == CONCLUSION_SUCCESS,
-        conclusion,
+        passed: conclusion == WorkflowConclusion::Success,
+        conclusion: conclusion.to_string(),
         head_sha,
         artifact_dir: None,
         artifact: None,

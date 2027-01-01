@@ -122,12 +122,14 @@ impl SessionManager {
             warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot release session workspace");
             self.bus.emit(
                 WORKTREE_REMOVE_FAILED_EVENT,
-                json!({
-                    "key": record.id,
-                    "path": workspace.path,
-                    "error": message,
-                    "attempts": 1,
-                }),
+                json!(
+                    crate::models::worktree_remove_failed::WorktreeRemoveFailed {
+                        attempts: 1,
+                        error: &message,
+                        key: &record.id,
+                        path: &workspace.path,
+                    }
+                ),
             );
             return Err(message);
         }

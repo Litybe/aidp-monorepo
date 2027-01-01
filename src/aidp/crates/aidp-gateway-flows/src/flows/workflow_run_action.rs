@@ -52,19 +52,19 @@ impl WorkflowRunAction {
         let mut args = vec![
             VERB_GH.to_string(),
             VERB_GH_WORKFLOW_RUN.to_string(),
-            FLAG_WORKFLOW.to_string(),
+            "--workflow".to_string(),
             placeholders::wrap(WITH_WORKFLOW),
         ];
         let optional = [
-            (FLAG_REPO, WITH_REPO),
-            (FLAG_ARTIFACT, WITH_ARTIFACT),
+            ("--repo", WITH_REPO),
+            ("--artifact", WITH_ARTIFACT),
             (FLAG_RUN_DIR, WITH_RUN_DIR),
         ];
         let reference = [WITH_REF, WITH_BRANCH]
             .into_iter()
             .find(|key| present(&with, key));
         if let Some(key) = reference {
-            args.push(FLAG_REF.to_string());
+            args.push("--ref".to_string());
             args.push(placeholders::wrap(key));
         }
         for (flag, key) in optional {
@@ -80,13 +80,13 @@ impl WorkflowRunAction {
                     key.clone(),
                     Value::String(format!("{name}={}", text_of(value))),
                 );
-                args.push(FLAG_INPUT.to_string());
+                args.push("--input".to_string());
                 args.push(placeholders::wrap(&key));
             }
         }
         let minutes = timeout_minutes(&with);
         with.insert(WITH_TIMEOUT_MINUTES.to_string(), Value::from(minutes));
-        args.push(FLAG_TIMEOUT_MINUTES.to_string());
+        args.push("--timeout-minutes".to_string());
         args.push(placeholders::wrap(WITH_TIMEOUT_MINUTES));
         let wait = Duration::from_secs(
             minutes.saturating_mul(SECONDS_PER_MINUTE) + WORKFLOW_RUN_MARGIN_SECONDS,

@@ -28,6 +28,7 @@ pub mod release_rule;
 pub mod slash_command_kind;
 pub mod static_lookup;
 pub mod tick_scope;
+pub mod trace_data;
 pub mod trace_outcome;
 pub mod trace_step_kind;
 

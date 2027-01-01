@@ -1,5 +1,6 @@
 use super::fanout_items::FanoutItems;
 use super::skip_reason::SkipReason;
+use super::task_kind::TaskKind;
 use crate::models::stage_spec::StageSpec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,7 +40,7 @@ pub enum Step {
         from: String,
         plan_path: String,
         max: u32,
-        kinds: Vec<String>,
+        kinds: Vec<TaskKind>,
         merge_hint: Option<String>,
         skills_by_kind: BTreeMap<String, Vec<String>>,
     },

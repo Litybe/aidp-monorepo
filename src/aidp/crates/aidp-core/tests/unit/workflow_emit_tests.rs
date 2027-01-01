@@ -789,7 +789,7 @@ fn validate_tool_enforcement_refuses_strict_when_registry_is_incomplete() {
         id: "toolenf-validate".to_string(),
         name: String::new(),
         description: String::new(),
-        kind: "pipeline".to_string(),
+        kind: "pipeline".into(),
         policy: Vec::new(),
         inputs: Default::default(),
         settings: strict_settings,

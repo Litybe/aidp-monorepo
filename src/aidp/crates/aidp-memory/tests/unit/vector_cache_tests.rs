@@ -246,3 +246,16 @@ fn a_vector_costs_four_bytes_a_component_plus_seventeen_bytes_of_bookkeeping() {
         dim * BYTES_PER_COMPONENT + size_of::<i64>() + size_of::<f64>() + size_of::<Source>();
     assert_eq!(matrix.bytes(), matrix.len() * per_vector);
 }
+
+#[test]
+fn vectors_of_another_size_are_counted_not_silently_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = indexed_file_store(&dir, FAKE_MODEL);
+    let dim = HashEmbedder::new("m").dim();
+    let cache = VectorCache::new(bounds(4, usize::MAX));
+    let kept = cache.matrix(&store, PROJECT, FAKE_MODEL, dim).unwrap();
+    assert!(!kept.is_empty());
+    assert_eq!(kept.skipped(), 0);
+    let other = cache.matrix(&store, PROJECT, FAKE_MODEL, dim + 1).unwrap();
+    assert_eq!((other.len(), other.skipped()), (0, kept.len()));
+}

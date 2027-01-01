@@ -559,11 +559,13 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         ticket_key: FLOW_KEY.to_string(),
         provider: None,
         permission_mode: None,
-        strict_mcp_config: None,
-        mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
-        mcp_servers: None,
-        denied_shell_commands: Vec::new(),
-        denied_mcp_tools: BTreeMap::new(),
+        limits: aidp_gateway::models::mcp_launch_limits::McpLaunchLimits {
+            strict_mcp_config: None,
+            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            mcp_servers: None,
+            denied_shell_commands: Vec::new(),
+            denied_mcp_tools: BTreeMap::new(),
+        },
         step: FLOW_STEP.to_string(),
         template: TEMPLATE_ID.to_string(),
         project: ProjectRef {
@@ -602,11 +604,11 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
     else {
         panic!("the flow step must end");
     };
-    assert_eq!(run_status, SESSION_STATE_DONE);
+    assert_eq!(run_status.as_str(), SESSION_STATE_DONE);
     assert_eq!(outputs[OUTPUT_RUN_ID], json!(run_id));
     let view = stack.finish(&run_id);
     assert_eq!(
-        view.request.mcp_config_id.as_deref(),
+        view.request.limits.mcp_config_id.as_deref(),
         Some(MCP_CONFIGURATION_ID)
     );
     let snapshots = stack.mcp_provider.configurations();

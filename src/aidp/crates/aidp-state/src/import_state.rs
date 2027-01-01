@@ -55,7 +55,7 @@ pub fn note_failure(
     database.write(|transaction| {
         let key = format!("{ATTEMPTS_PREFIX}{kind}");
         let previous: Option<Attempts> =
-            meta_get(transaction, &key)?.and_then(|text| serde_json::from_str(&text).ok());
+            meta_get(transaction, &key)?.and_then(|text| readable(&key, &text));
         let count = match previous {
             Some(previous) if previous.error == error => previous.count + 1,
             _ => 1,
@@ -97,9 +97,16 @@ pub fn note_success(database: &StateDb, kind: &str) -> anyhow::Result<()> {
 /// The given-up state of `kind`, if it was given up.
 pub fn failure(database: &StateDb, kind: &str) -> anyhow::Result<Option<ImportFailed>> {
     database.read(|connection| {
-        Ok(meta_get(connection, &format!("{FAILED_PREFIX}{kind}"))?
-            .and_then(|text| serde_json::from_str(&text).ok()))
+        let key = format!("{FAILED_PREFIX}{kind}");
+        Ok(meta_get(connection, &key)?.and_then(|text| readable(&key, &text)))
     })
+}
+
+/// A stored bookkeeping record; an unreadable one counts as absent.
+fn readable<T: serde::de::DeserializeOwned>(key: &str, text: &str) -> Option<T> {
+    serde_json::from_str(text)
+        .inspect_err(|error| tracing::warn!(%error, key, "unreadable import record ignored"))
+        .ok()
 }
 
 fn like_prefix(prefix: &str) -> String {
@@ -110,13 +117,15 @@ fn like_prefix(prefix: &str) -> String {
 pub fn failures(database: &StateDb) -> anyhow::Result<Vec<ImportFailed>> {
     database.read(|connection| {
         let mut statement =
-            connection.prepare("SELECT value FROM meta WHERE key LIKE ?1 ORDER BY key")?;
+            connection.prepare("SELECT key, value FROM meta WHERE key LIKE ?1 ORDER BY key")?;
         let rows = statement
-            .query_map([like_prefix(FAILED_PREFIX)], |row| row.get::<_, String>(0))?
+            .query_map([like_prefix(FAILED_PREFIX)], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows
             .iter()
-            .filter_map(|text| serde_json::from_str(text).ok())
+            .filter_map(|(key, text)| readable(key, text))
             .collect())
     })
 }

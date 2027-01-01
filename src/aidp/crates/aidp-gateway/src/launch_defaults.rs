@@ -33,10 +33,16 @@ fn first_effort(choice: &ModelChoice) -> Option<String> {
 
 fn capabilities(runner: Option<ProviderRunner>) -> (Vec<String>, Option<&'static str>) {
     match runner {
-        Some(ProviderRunner::Antigravity) => (spellings(&AUTONOMOUS_MODES), Some(NOTE_ANTIGRAVITY)),
-        Some(ProviderRunner::Hermes) => (spellings(&AUTONOMOUS_MODES), Some(NOTE_HERMES)),
+        Some(ProviderRunner::Antigravity) => (
+            spellings(&AUTONOMOUS_MODES),
+            Some("toujours autonome : validation manuelle non supportée"),
+        ),
+        Some(ProviderRunner::Hermes) => (
+            spellings(&AUTONOMOUS_MODES),
+            Some("toujours autonome (--yolo) : validation manuelle non supportée"),
+        ),
         Some(ProviderRunner::Gemini) => (spellings(&GEMINI_MODES), Some(NOTE_GEMINI)),
-        Some(ProviderRunner::Claude) | None => (spellings(&ALL_MODES), None),
+        Some(ProviderRunner::Claude) | None => (spellings(&PermissionMode::OFFERED), None),
     }
 }
 

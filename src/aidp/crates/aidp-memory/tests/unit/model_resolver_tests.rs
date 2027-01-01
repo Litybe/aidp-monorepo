@@ -2,6 +2,7 @@ use super::*;
 use crate::indexer::Indexer;
 use crate::models::constants::embedding::DEFAULT_MODEL_NAME;
 use crate::models::index_options::IndexOptions;
+use crate::models::model_chunks::ModelChunks;
 use crate::test_support::{fixture_project, HashEmbedder, FAKE_DIM};
 
 fn write_model_files(gateway: &Path) {
@@ -50,9 +51,9 @@ fn status_without_model_or_vectors() {
     let gateway = tempfile::tempdir().unwrap();
     let store = MemoryStore::open_in_memory().unwrap();
     let status = model_status(&store, gateway.path()).unwrap();
-    assert!(!status.present);
+    assert!(!status.installed);
     assert_eq!(status.dim, None);
-    assert_eq!(status.embedded_chunks, 0);
+    assert_eq!(status.chunks.embedded, 0);
     assert_eq!(status.model, DEFAULT_MODEL_NAME);
 }
 
@@ -68,8 +69,8 @@ fn status_counts_vectors_of_the_default_model_and_stale_ones() {
         .index(&project, &IndexOptions::default())
         .unwrap();
     let status = model_status(&store, gateway.path()).unwrap();
-    assert_eq!(status.embedded_chunks, report.chunks);
-    assert_eq!(status.total_chunks, report.chunks);
+    assert_eq!(status.chunks.embedded, report.chunks);
+    assert_eq!(status.chunks.total, report.chunks);
     assert_eq!(status.dim, Some(FAKE_DIM));
     store
         .write(|transaction| {
@@ -78,8 +79,8 @@ fn status_counts_vectors_of_the_default_model_and_stale_ones() {
         })
         .unwrap();
     let stale = model_status(&store, gateway.path()).unwrap();
-    assert_eq!(stale.embedded_chunks, 0);
-    assert_eq!(stale.stale_chunks, report.chunks);
+    assert_eq!(stale.chunks.embedded, 0);
+    assert_eq!(stale.chunks.stale, report.chunks);
 }
 
 #[test]
@@ -98,6 +99,25 @@ fn status_never_loads_the_model_to_learn_its_size() {
     write_model_files(gateway.path());
     let store = MemoryStore::open_in_memory().unwrap();
     let status = model_status(&store, gateway.path()).unwrap();
-    assert!(status.present);
+    assert!(status.installed);
     assert_eq!(status.dim, None);
+}
+
+#[test]
+fn the_status_publishes_its_flat_keys() {
+    let status = ModelStatus {
+        model: "m".to_string(),
+        path: PathBuf::from("p"),
+        installed: true,
+        dim: Some(4),
+        chunks: ModelChunks {
+            total: 3,
+            embedded: 2,
+            stale: 1,
+        },
+    };
+    assert_eq!(
+        serde_json::to_string(&status).unwrap(),
+        r#"{"model":"m","path":"p","present":true,"dim":4,"embeddedChunks":2,"staleChunks":1,"totalChunks":3}"#
+    );
 }

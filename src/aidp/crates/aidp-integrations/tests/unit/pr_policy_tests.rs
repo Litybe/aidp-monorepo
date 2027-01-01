@@ -11,6 +11,11 @@ fn pull_request() -> Value {
     serde_json::from_str(PULL_REQUEST).expect("fixture parses")
 }
 
+fn facts(payload: &Value) -> Result<PullRequestFacts, IntegrationError> {
+    let pull_request = WirePullRequest::deserialize(payload).unwrap_or_default();
+    facts_of(&pull_request, Vec::new())
+}
+
 fn file(path: &str, change: FileChange) -> ChangedFile {
     ChangedFile {
         path: path.to_string(),
@@ -45,7 +50,7 @@ fn a_listing_too_large_to_evaluate_is_refused() {
 
 #[test]
 fn reads_authors_once_each_and_the_opener() {
-    let facts = facts_of(&pull_request(), Vec::new()).expect("facts");
+    let facts = facts(&pull_request()).expect("facts");
     assert_eq!(facts.opened_by, PolicyAccount::new(AUTHOR, false));
     assert_eq!(
         facts.authors,
@@ -61,7 +66,7 @@ fn reads_authors_once_each_and_the_opener() {
 
 #[test]
 fn only_an_approval_of_the_head_commit_by_an_account_that_can_push_counts() {
-    let facts = facts_of(&pull_request(), Vec::new()).expect("facts");
+    let facts = facts(&pull_request()).expect("facts");
     assert_eq!(
         facts.approved_by,
         vec![
@@ -76,22 +81,22 @@ fn more_commits_than_one_page_are_refused() {
     let mut payload = pull_request();
     payload["commits"]["totalCount"] = Value::from(MAX_COMMITS + 1);
     assert!(matches!(
-        facts_of(&payload, Vec::new()),
+        facts(&payload),
         Err(IntegrationError::Domain(DomainError::Conflict(message))) if message == TOO_MANY_COMMITS
     ));
     payload["commits"] = Value::Null;
-    assert!(facts_of(&payload, Vec::new()).is_err());
+    assert!(facts(&payload).is_err());
 }
 
 #[test]
 fn only_a_404_means_the_policy_file_is_absent() {
-    assert!(is_not_found(
+    assert!(gh_says_http_404(
         "gh api contents (policy file): gh: Not Found (HTTP 404)"
     ));
-    assert!(!is_not_found(
+    assert!(!gh_says_http_404(
         "gh api contents (policy file): gh: Bad credentials (HTTP 401)"
     ));
-    assert!(!is_not_found(
+    assert!(!gh_says_http_404(
         "gh api contents (policy file): connection reset"
     ));
 }

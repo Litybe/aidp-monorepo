@@ -1,8 +1,7 @@
 //! The GitHub repo list and the clone of a repo into the project roots.
 
 use crate::models::constants::remote_sessions::{
-    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, NO_CLONE_ROOT_MESSAGE, REPO_DASH,
-    REPO_INVALID_MESSAGE, REPO_PARENT_SEGMENT,
+    CLONE_DESTINATION_EXISTS_MESSAGE, GIT_DIR, REPO_DASH, REPO_PARENT_SEGMENT,
 };
 use crate::models::github_repo::GithubRepo;
 use crate::projects::Project;
@@ -21,7 +20,7 @@ pub struct ClonePlan {
 pub fn validate_repo(repo: &str) -> Result<&str, &'static str> {
     let slug = RepoSlug::parse(repo)
         .filter(|_| !repo.starts_with(REPO_DASH) && !repo.contains(REPO_PARENT_SEGMENT))
-        .ok_or(REPO_INVALID_MESSAGE)?;
+        .ok_or("repo must look like owner/name")?;
     Ok(&repo[repo.len() - slug.name().len()..])
 }
 
@@ -40,7 +39,9 @@ pub fn clone_roots(config: &serde_json::Value, fallback: Vec<PathBuf>) -> Vec<Pa
 
 /// Where `name` is cloned (the first root) and whether a repository is already there.
 pub fn plan_clone(roots: &[PathBuf], name: &str) -> Result<ClonePlan, &'static str> {
-    let root = roots.first().ok_or(NO_CLONE_ROOT_MESSAGE)?;
+    let root = roots
+        .first()
+        .ok_or("no registered project to place the clone beside: register a project first")?;
     let dest = root.join(name);
     if dest.join(GIT_DIR).exists() {
         return Ok(ClonePlan {

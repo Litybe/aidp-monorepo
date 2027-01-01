@@ -23,4 +23,7 @@ fn memory_errors_map_to_http_codes() {
     assert_eq!(memory_failure(MemoryError::NotFound("x".into())).0, 404);
     assert_eq!(memory_failure(MemoryError::Conflict("x".into())).0, 409);
     assert_eq!(memory_failure(MemoryError::Invalid("x".into())).0, 400);
+    let json = serde_json::from_str::<Value>("{").unwrap_err();
+    assert_eq!(memory_failure(MemoryError::Json(json)).0, 400);
+    assert_eq!(memory_failure(MemoryError::Embedding("down".into())).0, 500);
 }

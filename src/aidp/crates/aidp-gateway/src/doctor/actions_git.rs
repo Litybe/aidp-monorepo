@@ -8,10 +8,10 @@ use crate::flows::facts;
 use crate::models::constants::doctor::{
     FORBIDDEN_BRANCH_PREFIX, HARNESS_AUTHOR, HARNESS_BASE, HARNESS_REMOTE,
     META_MERGE_COMMIT_PREFIX, PROTECTED_BRANCHES, REBUILD_BRANCH_PREFIX, REBUILD_MAX_COMMITS,
-    WORKTREES_DIR,
 };
 use crate::models::enums::DoctorActionResult;
 use crate::worktrees::worktree_path;
+use aidp_util::names::WORKTREES_DIR;
 use aidp_util::programs::GIT_PROGRAM;
 use aidp_util::time::millis_of;
 use std::path::{Path, PathBuf};

@@ -1,12 +1,14 @@
 //! Restart and wake-ups: session end on the bus, GitHub webhook, 60 s timer.
 
 use super::FlowEngine;
+use crate::models::bus_event::BusEvent;
 use crate::models::constants::flow_facts::{OUTPUT_RUN_ID, OUTPUT_SESSION_ID};
 pub use crate::models::enums::FlowWorker;
 use crate::native_runs::EVENT_RUN_ENDED;
 use crate::sessions::EVENT_SESSION_ENDED;
 use crate::shutdown::Shutdown;
 use crate::threads;
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -14,8 +16,6 @@ use std::time::Duration;
 
 /// Interval of the timer that polls every active run.
 pub const TICK_INTERVAL: Duration = Duration::from_secs(60);
-const EVENT_TYPE_KEY: &str = "type";
-const EVENT_DATA_KEY: &str = "data";
 const BUS_RECV_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Polls every active run (sessions, waits, budget retries): at start, on the timer, on a webhook.
@@ -72,12 +72,13 @@ fn run_timer(engine: &Arc<FlowEngine>, shutdown: &Shutdown, interval: Duration) 
 
 /// `None` when the event does not wake the flows; else the session or run id it names, if any.
 pub fn wake_owner(event: &Value) -> Option<Option<String>> {
-    let id_key = match event[EVENT_TYPE_KEY].as_str()? {
+    let event = BusEvent::deserialize(event).ok()?;
+    let id_key = match event.ty.as_str() {
         EVENT_SESSION_ENDED => OUTPUT_SESSION_ID,
         EVENT_RUN_ENDED => OUTPUT_RUN_ID,
         _ => return None,
     };
-    Some(event[EVENT_DATA_KEY][id_key].as_str().map(str::to_string))
+    Some(event.data[id_key].as_str().map(str::to_string))
 }
 
 fn run_bus_listener(engine: &Arc<FlowEngine>, shutdown: &Shutdown) {

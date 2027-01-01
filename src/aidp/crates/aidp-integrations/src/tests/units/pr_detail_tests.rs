@@ -228,13 +228,14 @@ fn hunk_header_without_counts_is_parsed() {
 /// GraphQL comment nodes go through the comment conversion with their fields intact.
 #[test]
 fn graphql_comment_nodes_keep_their_fields() {
-    let nodes = vec![json!({
+    let node = json!({
         "databaseId": 42,
         "author": {"login": "alice"},
         "body": "looks good",
         "url": "https://example/c/42",
         "createdAt": "2026-09-28T14:00:00Z"
-    })];
+    });
+    let nodes: Vec<WireComment> = vec![serde_json::from_value(node).unwrap()];
     let comments = comments_of(&nodes, &[]);
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].author, "alice");

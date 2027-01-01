@@ -1,3 +1,4 @@
+use aidp_memory::models::enums::Via;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::{
     pack, render_markdown, Bm25Retriever, ContextRequest, IndexOptions, Indexer, MemoryKind,
@@ -69,7 +70,7 @@ fn code_question_returns_the_method_and_its_graph_neighbour() {
         .iter()
         .find(|hit| hit.title == "Health.ApplyDamage")
         .unwrap();
-    assert_eq!(neighbour.via, "graph");
+    assert_eq!(neighbour.via, Via::Graph);
     assert_eq!(neighbour.path, "Assets/Scripts/Health.cs");
 }
 

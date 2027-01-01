@@ -5,6 +5,7 @@
 pub mod ascii_json;
 pub mod confined_file;
 pub mod env;
+pub mod error_kind;
 pub mod file_names;
 pub mod first_free;
 pub mod fs;

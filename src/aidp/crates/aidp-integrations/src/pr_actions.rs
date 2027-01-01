@@ -4,6 +4,10 @@ use crate::gh::{gh, repo_slug};
 use crate::graphql_args::GraphqlArgs;
 use crate::models::constants::gh_args::{API_COMMAND, METHOD_FLAG};
 use crate::models::constants::pr_policy::NO_REPOSITORY;
+use crate::models::enums::branch_fate::BranchFate;
+use crate::models::enums::check_policy::CheckPolicy;
+use crate::models::enums::thread_action::ThreadAction;
+use crate::models::merge_options::MergeOptions;
 use crate::models::merge_outcome::MergeOutcome;
 use crate::models::pr_view_fields::PrViewFields;
 use crate::models::ready_outcome::ReadyOutcome;
@@ -37,12 +41,8 @@ const RESOLVE_MUTATION: &str =
 const UNRESOLVE_MUTATION: &str =
     "mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{id}}}";
 
-fn upstream(error: anyhow::Error) -> IntegrationError {
-    IntegrationError::upstream(error.to_string())
-}
-
 fn slug_of(repo: Option<&str>) -> Result<String, IntegrationError> {
-    repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))
+    repo_slug(repo)?.ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))
 }
 
 fn view_fields(
@@ -50,7 +50,8 @@ fn view_fields(
     fields: &str,
     repo: Option<&str>,
 ) -> Result<PrViewFields, IntegrationError> {
-    let text = gh(&["pr", "view", number, "--json", fields], repo).map_err(upstream)?;
+    let text = gh(&["pr", "view", number, "--json", fields], repo)
+        .map_err(IntegrationError::upstream_from)?;
     serde_json::from_str(&text).map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
@@ -73,7 +74,7 @@ pub fn pr_ready(pr: u64, repo: Option<&str>, undo: bool) -> Result<ReadyOutcome,
     if undo {
         args.push("--undo");
     }
-    gh(&args, repo).map_err(upstream)?;
+    gh(&args, repo).map_err(IntegrationError::upstream_from)?;
     Ok(ReadyOutcome {
         changed: true,
         draft: undo,
@@ -86,14 +87,11 @@ pub fn pr_merge_reporting_conflict(
     pr: u64,
     repo: Option<&str>,
     expected_head_sha: &str,
-    keep_branch: bool,
-    ignore_checks: bool,
+    options: MergeOptions,
 ) -> Result<MergeOutcome, IntegrationError> {
-    match pr_merge(pr, repo, expected_head_sha, keep_branch, ignore_checks) {
-        Err(IntegrationError::BaseConflict(reason)) => Ok(MergeOutcome {
-            conflict: true,
+    match pr_merge(pr, repo, expected_head_sha, options) {
+        Err(IntegrationError::BaseConflict(reason)) => Ok(MergeOutcome::Conflict {
             detail: vec![reason],
-            ..MergeOutcome::default()
         }),
         other => other,
     }
@@ -109,9 +107,9 @@ pub fn pr_update_branch(pr: u64, repo: Option<&str>) -> Result<UpdateOutcome, In
             .to_lowercase()
             .contains(REBASE_CONFLICT_MARKER)
         {
-            return Err(upstream(error));
+            return Err(IntegrationError::upstream_from(error));
         }
-        gh(&["pr", "update-branch", &number], repo).map_err(upstream)?;
+        gh(&["pr", "update-branch", &number], repo).map_err(IntegrationError::upstream_from)?;
     }
     let view = view_fields(&number, HEAD_VIEW_FIELDS, repo)?;
     Ok(UpdateOutcome {
@@ -120,7 +118,8 @@ pub fn pr_update_branch(pr: u64, repo: Option<&str>) -> Result<UpdateOutcome, In
 }
 
 fn squash_allowed(slug: &str) -> Result<bool, IntegrationError> {
-    let text = gh(&[API_COMMAND, &format!("repos/{slug}")], None).map_err(upstream)?;
+    let text = gh(&[API_COMMAND, &format!("repos/{slug}")], None)
+        .map_err(IntegrationError::upstream_from)?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     Ok(value
@@ -215,21 +214,19 @@ fn update_failure(error: IntegrationError) -> IntegrationError {
 /// A branch behind its base is rebased first; the merge then waits (bounded) for
 /// GitHub to recompute `mergeable` and is pinned to the rebased head. `Ok` always
 /// means merged: a merge that cannot happen is an error, [`IntegrationError::BaseConflict`] when
-/// only a conflict with the base stands in the way. `ignore_checks` lets the merge go on when
+/// only a conflict with the base stands in the way. [`CheckPolicy::Ignore`] lets the merge go on when
 /// only the checks close the gate.
 pub fn pr_merge(
     pr: u64,
     repo: Option<&str>,
     expected_head_sha: &str,
-    keep_branch: bool,
-    ignore_checks: bool,
+    options: MergeOptions,
 ) -> Result<MergeOutcome, IntegrationError> {
     pr_merge_polling(
         pr,
         repo,
         expected_head_sha,
-        keep_branch,
-        ignore_checks,
+        options,
         MergeablePoll::default(),
     )
 }
@@ -238,18 +235,21 @@ pub fn pr_merge_polling(
     pr: u64,
     repo: Option<&str>,
     expected_head_sha: &str,
-    keep_branch: bool,
-    ignore_checks: bool,
+    options: MergeOptions,
     poll: MergeablePoll,
 ) -> Result<MergeOutcome, IntegrationError> {
     let status = pr_status(repo, Some(pr), None)?;
     if status.state == PrState::Merged {
-        return Ok(MergeOutcome {
-            merged: true,
-            ..MergeOutcome::default()
+        return Ok(MergeOutcome::Merged {
+            rebased: false,
+            sha: None,
+            branch_deleted: false,
+            detail: Vec::new(),
         });
     }
-    if !status.gate.ok && (!ignore_checks || !closed_by_checks_only(&status.gate)) {
+    if !status.gate.ok
+        && (options.checks == CheckPolicy::Require || !closed_by_checks_only(&status.gate))
+    {
         let reason = status.gate.reason.clone().unwrap_or_default();
         if closed_by_conflict_only(&status.gate) {
             return Err(IntegrationError::BaseConflict(reason));
@@ -305,19 +305,20 @@ pub fn pr_merge_polling(
         }
         return Err(IntegrationError::upstream(message));
     }
-    let mut outcome = MergeOutcome {
-        merged: true,
-        rebased,
-        sha: Some(expected_head_sha.to_string()),
-        ..MergeOutcome::default()
-    };
-    if !keep_branch {
+    let mut branch_deleted = false;
+    let mut detail = Vec::new();
+    if options.branch == BranchFate::Delete {
         match delete_branch(&slug, &status.head.name) {
-            Ok(()) => outcome.branch_deleted = true,
-            Err(error) => outcome.detail.push(error.to_string()),
+            Ok(()) => branch_deleted = true,
+            Err(error) => detail.push(error.to_string()),
         }
     }
-    Ok(outcome)
+    Ok(MergeOutcome::Merged {
+        rebased,
+        sha: Some(expected_head_sha.to_string()),
+        branch_deleted,
+        detail,
+    })
 }
 
 fn run_mutation(query: &str, thread_id: &str, body: Option<&str>) -> anyhow::Result<()> {
@@ -331,16 +332,15 @@ fn run_mutation(query: &str, thread_id: &str, body: Option<&str>) -> anyhow::Res
 
 /// Posts a reply on a review thread.
 pub fn thread_reply(thread_id: &str, body: &str) -> Result<(), IntegrationError> {
-    run_mutation(REPLY_MUTATION, thread_id, Some(body)).map_err(upstream)
+    run_mutation(REPLY_MUTATION, thread_id, Some(body)).map_err(IntegrationError::upstream_from)
 }
 
-/// Resolves, or with `unresolve` reopens, each thread in order; a failure on
+/// Resolves or reopens each thread in order; a failure on
 /// one thread is recorded and the rest still run.
-pub fn thread_resolve(ids: &[String], unresolve: bool) -> Vec<ThreadResult> {
-    let query = if unresolve {
-        UNRESOLVE_MUTATION
-    } else {
-        RESOLVE_MUTATION
+pub fn thread_resolve(ids: &[String], action: ThreadAction) -> Vec<ThreadResult> {
+    let query = match action {
+        ThreadAction::Reopen => UNRESOLVE_MUTATION,
+        ThreadAction::Resolve => RESOLVE_MUTATION,
     };
     ids.iter()
         .map(|id| match run_mutation(query, id, None) {

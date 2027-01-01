@@ -1,7 +1,9 @@
 //! What runs inside a session right now, derived from its events: sub-agents and background runs.
 
+use aidp_agents::models::constants::delegate_tool::DELEGATE_TOOL;
 use aidp_agents::models::enums::session_event_kind::SessionEventKind;
-use aidp_api_types::{SessionActivity, SessionBackground, SessionSubagent};
+use aidp_agents::models::model_map::ModelMap;
+use aidp_api_types::{SessionActivity, SessionBackground, SessionSubagent, SubagentKind};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -9,7 +11,6 @@ const LABEL_MAX: usize = 80;
 /// Tool names that open one sub-agent, then the one that opens one per entry of its `tasks`.
 const TASK_TOOL: &str = "Task";
 const AGENT_TOOL: &str = "Agent";
-const DELEGATE_TOOL: &str = "delegate_task";
 
 fn str_of<'a>(event: &'a Value, key: &str) -> &'a str {
     event.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -40,13 +41,13 @@ fn tool_use_of(subagent: &SessionSubagent) -> &str {
     subagent
         .id
         .rsplit_once('#')
-        .filter(|_| subagent.kind == "delegate")
+        .filter(|_| subagent.kind == SubagentKind::Delegate)
         .map_or(subagent.id.as_str(), |(call, _)| call)
 }
 
 /// Sub-agents still open (no `tool_result` for their `tool_use`) and workflow runs with an agent
 /// still `started`, in event order.
-pub fn activity_from_events(events: &[Value]) -> SessionActivity {
+pub fn activity_from_events(events: &[Value], model_map: &dyn Fn() -> ModelMap) -> SessionActivity {
     let mut subagents: Vec<SessionSubagent> = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
     let mut open = HashMap::new();
@@ -66,7 +67,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                 match str_of(event, "name") {
                     TASK_TOOL | AGENT_TOOL => subagents.push(SessionSubagent {
                         id: id.to_string(),
-                        kind: "task".into(),
+                        kind: SubagentKind::Task,
                         label: task_label(input),
                         started_at,
                         parent_id,
@@ -76,15 +77,16 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                     }),
                     DELEGATE_TOOL => {
                         let tasks = input.get("tasks").and_then(Value::as_array);
-                        let (map, default_option) = crate::builtin_providers::hermes_model_map();
+                        let map = model_map();
                         for (n, task) in tasks.into_iter().flatten().enumerate() {
-                            let option = opt_str(task, "option").or_else(|| default_option.clone());
-                            let resolved = option
-                                .as_deref()
-                                .and_then(|name| map.iter().find(|entry| entry.name == name));
+                            let option =
+                                opt_str(task, "option").or_else(|| map.default_option.clone());
+                            let resolved = option.as_deref().and_then(|name| {
+                                map.options.iter().find(|entry| entry.name == name)
+                            });
                             subagents.push(SessionSubagent {
                                 id: format!("{id}#{n}"),
-                                kind: "delegate".into(),
+                                kind: SubagentKind::Delegate,
                                 label: short(str_of(task, "goal")),
                                 started_at,
                                 parent_id: parent_id.clone(),
@@ -193,7 +195,11 @@ pub fn tag_active_subagent_count(session: &mut Value, count: usize) {
 /// Adds `activeSubagents` to a serialized session when `events` (in-memory, live sessions only)
 /// show open sub-agents; the key is absent otherwise.
 pub fn tag_active_subagents(session: &mut Value, events: Option<Vec<Value>>) {
-    let count = events.map_or(0, |events| activity_from_events(&events).subagents.len());
+    let count = events.map_or(0, |events| {
+        activity_from_events(&events, &ModelMap::default)
+            .subagents
+            .len()
+    });
     tag_active_subagent_count(session, count);
 }
 

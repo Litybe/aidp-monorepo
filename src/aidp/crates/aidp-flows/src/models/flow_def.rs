@@ -47,6 +47,6 @@ impl FlowDef {
 
     /// Parses a definition from YAML text.
     pub fn from_yaml(text: &str) -> Result<FlowDef, FlowError> {
-        serde_yaml::from_str(text).map_err(|error| FlowError::Definition(error.to_string()))
+        serde_yaml::from_str(text).map_err(FlowError::Definition)
     }
 }

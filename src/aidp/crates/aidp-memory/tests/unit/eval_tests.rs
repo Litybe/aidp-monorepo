@@ -25,6 +25,6 @@ fn the_report_counts_answers_within_k_and_lists_misses() {
 fn unknown_fields_in_cases_are_refused() {
     assert!(matches!(
         parse_cases("- query: x\n  expect: []\n  extra: 1\n"),
-        Err(MemoryError::Invalid(_))
+        Err(MemoryError::Malformed { .. })
     ));
 }

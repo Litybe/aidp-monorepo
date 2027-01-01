@@ -1,13 +1,6 @@
-use super::WorkspaceRequest;
+use super::{Origin, WorkspaceRequest};
 use serde::Serialize;
 use serde_json::{Map, Value};
-
-/// Origin tag attached to a session started from the command line.
-#[derive(Debug, Serialize)]
-pub struct StartOrigin {
-    pub kind: String,
-    pub label: String,
-}
 
 /// Wire body of `POST /api/sessions` built by `aidp gateway start`.
 #[derive(Debug, Serialize)]
@@ -27,6 +20,6 @@ pub struct StartBody {
     pub max_budget_usd: Option<f64>,
     pub context_from: Option<String>,
     pub workspace: Option<WorkspaceRequest>,
-    pub origin: StartOrigin,
+    pub origin: Origin,
     pub auto_close: bool,
 }

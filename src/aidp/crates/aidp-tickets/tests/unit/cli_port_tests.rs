@@ -60,7 +60,7 @@ fn end_to_end_new_list_show_edit_status() {
     assert_eq!(created["key"], FIRST_KEY);
 
     let store = TicketStore::open(vault).unwrap();
-    let listed = store.list(&ListFilter::default());
+    let listed = store.list(&ListFilter::default()).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].key, FIRST_KEY);
     assert_eq!(listed[0].summary, "Page Tickets");
@@ -234,7 +234,7 @@ fn archive_archives_old_done_tickets_only() {
     let outcome = archive(&store).unwrap();
 
     assert_eq!(outcome["archived"], 1);
-    let live = store.list(&ListFilter::default());
+    let live = store.list(&ListFilter::default()).unwrap();
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].key, FIRST_KEY);
     assert_eq!(store.get("LOC-2").unwrap().0.status, Status::Done);
@@ -276,7 +276,7 @@ fn new_without_a_known_service_is_refused_unless_allowed() {
 
     create(vault, new_params("totally-unknown", "x", true)).unwrap();
     let store = TicketStore::open(vault).unwrap();
-    assert_eq!(store.list(&ListFilter::default()).len(), 1);
+    assert_eq!(store.list(&ListFilter::default()).unwrap().len(), 1);
 }
 
 #[test]

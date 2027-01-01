@@ -166,7 +166,7 @@ pub fn list(store: &TicketStore, query: ListQuery, fmt: Format) -> anyhow::Resul
         archived,
         updated_since_ms: None,
     };
-    let mut tickets = store.list(&filter);
+    let mut tickets = store.list(&filter)?;
     if let Some(want) = &reason {
         tickets.retain(|t| t.autopilot.blocked_reason.as_deref() == Some(want.as_str()));
     }
@@ -203,7 +203,7 @@ fn list_text_line(t: &Ticket) -> String {
 /// Shows one ticket: frontmatter and body, rendered in `fmt`.
 pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<String> {
     let (ticket, body, extra) = store.get(key)?;
-    let purged = store.detail_purged(key);
+    let purged = store.detail_purged(key)?;
     if purged && matches!(fmt, Format::Text) {
         return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
@@ -227,7 +227,7 @@ pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<Strin
 /// Returns a ticket's body exactly as stored: no frontmatter, no heading.
 pub fn render(store: &TicketStore, key: &str) -> anyhow::Result<String> {
     let (_ticket, body, _extra) = store.get(key)?;
-    if store.detail_purged(key) {
+    if store.detail_purged(key)? {
         return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
     Ok(body)
@@ -363,7 +363,7 @@ fn route_from_unrouted(store: &TicketStore) -> anyhow::Result<serde_json::Value>
     let tickets = store.list(&ListFilter {
         service: Some(UNROUTED_SERVICE.to_string()),
         ..ListFilter::default()
-    });
+    })?;
 
     let mut routed_keys: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
@@ -544,15 +544,15 @@ pub fn plan(
         status: vec![Status::Todo, Status::Queued],
         ..ListFilter::default()
     };
-    let candidates = store.list(&filter);
+    let candidates = store.list(&filter)?;
 
     let (catalog, warnings) = template_catalog(skill_root);
 
-    let statuses = store.statuses_of(&crate::links::blocker_keys(&candidates));
+    let statuses = store.statuses_of(&crate::links::blocker_keys(&candidates))?;
     let dispatch_plan = plan::plan_with_lanes(
         &candidates,
         &[],
-        &plan::Verdict::unconstrained(),
+        &plan::BudgetGate::unconstrained(),
         &catalog,
         &store.config().dispatcher,
         &std::collections::HashMap::new(),

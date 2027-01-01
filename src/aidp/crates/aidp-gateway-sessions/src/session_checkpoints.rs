@@ -4,6 +4,7 @@ use crate::models::constants::session_checkpoints::{
     BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT, GIT_SEPARATOR, MAX_SHA_CHARS,
     MIN_SHA_CHARS, REF_PREFIX,
 };
+use crate::models::rewind_state::RewindState;
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
 use aidp_core::git::head_commit;
@@ -88,18 +89,14 @@ pub fn parse_checkpoints(raw: &str) -> Vec<SessionCheckpoint> {
 }
 
 /// Pure: whether a worktree rewind is allowed.
-pub fn rewind_guard(
-    in_git_repo: bool,
-    is_worktree: bool,
-    is_live: bool,
-) -> Result<(), &'static str> {
-    if !in_git_repo {
+pub fn rewind_guard(state: RewindState) -> Result<(), &'static str> {
+    if !state.in_git_repo {
         return Err(BLOCKED_NOT_GIT);
     }
-    if !is_worktree {
+    if !state.is_worktree {
         return Err(BLOCKED_MAIN_WORKTREE);
     }
-    if is_live {
+    if state.is_live {
         return Err(BLOCKED_LIVE_SESSION);
     }
     Ok(())

@@ -69,6 +69,8 @@ fn error_kind_converts_to_the_matching_api_status() {
         (ErrorKind::Upstream, ApiStatus::Upstream),
         (ErrorKind::Io, ApiStatus::Io),
         (ErrorKind::ShuttingDown, ApiStatus::ShuttingDown),
+        (ErrorKind::Invalid, ApiStatus::BadRequest),
+        (ErrorKind::Internal, ApiStatus::Internal),
     ];
     for (kind, expected) in cases {
         assert_eq!(ApiStatus::from(kind), expected);

@@ -29,10 +29,27 @@ fn parse_checkpoints_orders_by_turn_and_strips_prefix() {
     assert_eq!(list[1].label, "Fix bug");
 }
 
+fn state(in_git_repo: bool, is_worktree: bool, is_live: bool) -> RewindState {
+    RewindState {
+        in_git_repo,
+        is_worktree,
+        is_live,
+    }
+}
+
 #[test]
 fn rewind_guard_blocks_main_checkout_and_live_session() {
-    assert_eq!(rewind_guard(false, false, false), Err(BLOCKED_NOT_GIT));
-    assert_eq!(rewind_guard(true, false, false), Err(BLOCKED_MAIN_WORKTREE));
-    assert_eq!(rewind_guard(true, true, true), Err(BLOCKED_LIVE_SESSION));
-    assert_eq!(rewind_guard(true, true, false), Ok(()));
+    assert_eq!(
+        rewind_guard(state(false, false, false)),
+        Err(BLOCKED_NOT_GIT)
+    );
+    assert_eq!(
+        rewind_guard(state(true, false, false)),
+        Err(BLOCKED_MAIN_WORKTREE)
+    );
+    assert_eq!(
+        rewind_guard(state(true, true, true)),
+        Err(BLOCKED_LIVE_SESSION)
+    );
+    assert_eq!(rewind_guard(state(true, true, false)), Ok(()));
 }

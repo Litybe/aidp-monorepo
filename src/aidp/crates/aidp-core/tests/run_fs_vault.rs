@@ -364,7 +364,7 @@ fn load_in_with_no_vault_ignores_aidp_vault_entirely() {
         ws.join(".aidp/pipelines").join("PIXEL-5").join(&st.run_id)
     );
     assert_eq!(
-        run_dir_for_in(None, &ws, &st.run_id),
+        run_dir_for_in(None, &ws, &st.run_id).unwrap(),
         st.run_dir,
         "a legacy lookup must resolve without consulting AIDP_VAULT"
     );

@@ -63,7 +63,7 @@ impl PipelineCatalog {
     fn contained(&self, path: &Path) -> anyhow::Result<()> {
         let root = self.root.canonicalize()?;
         if !path.canonicalize()?.starts_with(root) {
-            anyhow::bail!(OUTSIDE_ROOT);
+            anyhow::bail!("catalogue path escapes the configured skill directory");
         }
         Ok(())
     }
@@ -194,7 +194,9 @@ fn collect_bounded<T>(
 
 fn read_bounded(path: &Path) -> anyhow::Result<String> {
     read_text_capped(path, MAX_PIPELINE_BYTES).map_err(|error| match error {
-        ReadCappedError::TooLarge => anyhow::anyhow!(FILE_TOO_LARGE),
+        ReadCappedError::TooLarge => {
+            anyhow::anyhow!("catalogue document exceeds the pipeline byte limit")
+        }
         ReadCappedError::Io(error) => error.into(),
     })
 }
@@ -234,7 +236,7 @@ fn dispatch(
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
     let document = || {
         serde_json::from_value::<CatalogWriteRequest>(body.clone())
-            .map_err(|_| anyhow::anyhow!(INVALID_BODY))
+            .map_err(|_| anyhow::anyhow!("content must be a YAML string"))
     };
     let result = match (method, parts.as_slice()) {
         (Method::Get, [TEMPLATES]) => reply(STATUS_OK, &catalog.templates()?),
@@ -249,7 +251,7 @@ fn dispatch(
             let id = request
                 .id
                 .as_deref()
-                .ok_or_else(|| anyhow::anyhow!(ID_REQUIRED))?;
+                .ok_or_else(|| anyhow::anyhow!("id is required"))?;
             reply(
                 STATUS_CREATED,
                 &catalog.save_template(id, &request.content, true)?,
@@ -292,7 +294,10 @@ pub fn handle(
             [TEMPLATES] | [TEMPLATES, _] | [FLOWS] | [FLOWS, _]
         );
     let result = skill_root
-        .ok_or_else(|| DomainError::Config(SKILL_UNAVAILABLE.to_string()).into())
+        .ok_or_else(|| {
+            DomainError::Config("catalogue unavailable: configure AIDP_SKILL_ROOT".to_string())
+                .into()
+        })
         .and_then(|root| {
             if !cacheable {
                 let answer = dispatch(&PipelineCatalog::new(root), method, &segments, body);

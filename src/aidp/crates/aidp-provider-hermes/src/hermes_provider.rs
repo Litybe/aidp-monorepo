@@ -2,13 +2,20 @@
 
 use aidp_core::models::enums::ModelTier;
 use aidp_provider_stdio::models::constants::child_process;
+use aidp_util::names::{CONFIG_YAML_FILE, HERMES_APP_DIR, SKILLS_DIR};
+use aidp_util::paths::HERMES_HOME_DIR;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use aidp_agents::models::enums::layout_base::LayoutBase;
+use aidp_agents::models::layout_path::LayoutPath;
+use aidp_agents::models::model_map::ModelMap;
 use aidp_agents::{
     AgentError, AgentHandle, AgentProvider, AgentSpec, InteractiveRequest, ModelChoice,
+    ProviderLayout,
 };
+use aidp_api_types::SubagentUsage;
 use aidp_provider_stdio::cli_provider::CliDescriptor;
 use aidp_provider_stdio::models::launch_policy::LaunchPolicy;
 use aidp_provider_stdio::{start_session, SessionSetup};
@@ -16,7 +23,9 @@ use aidp_provider_stdio::{start_session, SessionSetup};
 use crate::hermes_program::hermes_program;
 use crate::hermes_turns::HermesDialect;
 use crate::models::constants::hermes_acp::CATALOG_REFRESH_FAILED;
-use crate::models::constants::hermes_cost::ARCHIVE_READ_FAILED_MESSAGE;
+use crate::models::constants::hermes_cost::{
+    ARCHIVE_READ_FAILED_MESSAGE, SUBAGENT_READ_FAILED_MESSAGE,
+};
 use crate::models::constants::hermes_launch::{
     DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, LAUNCH_POLICY, MODEL_FLAG, REASONING_FLAG,
     RESERVED_ENV_PREFIXES, RESUME_FLAG, SESSION_ENV,
@@ -27,6 +36,25 @@ use crate::models::constants::hermes_usage::{ANTHROPIC_PROVIDER, SUBSCRIPTION_PR
 use crate::models::enums::HermesTransport;
 use crate::models::hermes_provider::HermesCli;
 pub use crate::models::HermesProvider;
+
+/// Where Hermes keeps its files: under `LOCALAPPDATA`, with older skills under the home.
+pub fn hermes_layout() -> ProviderLayout {
+    let local = |parts| LayoutPath {
+        base: LayoutBase::LocalAppData,
+        parts,
+    };
+    ProviderLayout {
+        mcp_config: Some(local(&[HERMES_APP_DIR, CONFIG_YAML_FILE])),
+        skill_roots: vec![
+            LayoutPath {
+                base: LayoutBase::Home,
+                parts: &[HERMES_HOME_DIR, SKILLS_DIR],
+            },
+            local(&[HERMES_APP_DIR, SKILLS_DIR]),
+        ],
+        ..ProviderLayout::default()
+    }
+}
 
 /// The catalog `hermes acp` reports (cached), `None` when Hermes cannot be probed.
 fn acp_catalog(provider: &HermesProvider) -> Option<crate::models::AcpCatalog> {
@@ -84,6 +112,10 @@ impl CliDescriptor for HermesCli {
     const INVALID_SESSION_ID: &'static str = INVALID_SESSION_ID;
     const UNENFORCED_LOG_MESSAGE: &'static str = UNENFORCED_LOG_MESSAGE;
     const LAUNCH_POLICY: LaunchPolicy = LAUNCH_POLICY;
+
+    fn layout() -> ProviderLayout {
+        hermes_layout()
+    }
 
     fn resolve_program(program: &str, pinned: bool) -> Result<PathBuf, AgentError> {
         hermes_program(program, pinned)
@@ -173,6 +205,45 @@ impl CliDescriptor for HermesCli {
             return Ok(());
         }
         Err(AgentError::Spawn(CATALOG_REFRESH_FAILED.to_string()))
+    }
+
+    /// Priced with the entry's own `prices`, as the session that ran them is.
+    fn subagent_usages(provider: &HermesProvider, parent_session_id: &str) -> Vec<SubagentUsage> {
+        let Some(database) = crate::hermes_cost::state_db_path(|name| std::env::var(name).ok())
+        else {
+            return Vec::new();
+        };
+        let prices = &provider.entry.prices;
+        crate::hermes_cost::subagent_usages(&database, parent_session_id, prices)
+            .unwrap_or_else(|error| {
+                tracing::warn!(parent = parent_session_id, %error, "{SUBAGENT_READ_FAILED_MESSAGE}");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|row| SubagentUsage {
+                id: row.id,
+                model: row.model,
+                started_at: row.started_at_ms,
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                cache_read_tokens: row.cache_read_tokens,
+                cache_write_tokens: row.cache_write_tokens,
+                cost_usd: row.cost_usd,
+            })
+            .collect()
+    }
+
+    fn subagent_transcript(requested: &str) -> Option<String> {
+        crate::hermes_config::read_transcript(requested)
+    }
+
+    fn model_map() -> Option<ModelMap> {
+        let yaml = crate::hermes_config::read_config().unwrap_or_default();
+        let (options, default_option) = crate::hermes_config::parse_model_map(&yaml);
+        Some(ModelMap {
+            options,
+            default_option,
+        })
     }
 
     fn archived_sessions(

@@ -1,6 +1,7 @@
 //! `aidp gh pr-policy` against a scripted fake `gh`: the policy of the default branch decides.
 
 use crate::common;
+use aidp_integrations::models::constants::gh_args::REPO_FLAG;
 use aidp_testkit::scripted_runner::ScriptedRunner;
 use aidp_testkit::TempWorkspace;
 use common::*;
@@ -10,7 +11,6 @@ use std::process::Output;
 
 const GH: &str = "gh";
 const VERB: &str = "pr-policy";
-const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "123";
 const CODE_REVIEW_FLAG: &str = "--code-review";

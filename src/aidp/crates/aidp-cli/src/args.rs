@@ -6,6 +6,7 @@ use crate::models::constants::agent_delegation::{
     DEFAULT_PERMISSION_MODE, DEFAULT_ROLE, DEFAULT_TIER, DEFAULT_TIMEOUT_SECS,
 };
 use crate::models::FormatArg;
+use aidp_agents::models::constants::permission_mode::PERMISSION_MODE_HELP;
 use aidp_core::cost::repricing::{
     ALL_BASELINES_SELECTOR, BASELINE_LABEL_PREFIX, COUNTERFACTUAL_BASELINES,
 };
@@ -849,8 +850,7 @@ pub enum AgentsOp {
         /// Model tier or id, mapped through the provider's `models`.
         #[arg(long, default_value = DEFAULT_TIER)]
         model: String,
-        /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
-        #[arg(long, default_value = DEFAULT_PERMISSION_MODE)]
+        #[arg(long, default_value = DEFAULT_PERMISSION_MODE, help = PERMISSION_MODE_HELP)]
         permission_mode: String,
         /// The task text.
         #[arg(long, conflicts_with = "prompt_file")]

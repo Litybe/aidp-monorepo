@@ -199,8 +199,7 @@ pub fn verdict(
                 limit: cfg.max_utilization_7d,
             };
         }
-        match UnknownPolicy::from_label(&cfg.unknown_policy).unwrap_or(UnknownPolicy::Conservative)
-        {
+        match cfg.unknown_policy.policy() {
             UnknownPolicy::Allow => {
                 five_hour = None;
                 seven_day = None;
@@ -354,7 +353,11 @@ impl BudgetStats {
     /// Loads the statistics of the vault's state database. A missing or invalid
     /// document yields [`BudgetStats::default`], never an error.
     pub fn load(vault_root: &Path) -> BudgetStats {
-        crate::state_access::load_document(vault_root, META_BUDGET_STATS).unwrap_or_default()
+        crate::store::or_warn(crate::state_access::load_document(
+            vault_root,
+            META_BUDGET_STATS,
+        ))
+        .unwrap_or_default()
     }
 
     /// Persists the statistics to the vault's state database.

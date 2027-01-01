@@ -4,10 +4,6 @@
 pub const EVENT_MEMORY_MODEL: &str = "memory.model";
 /// Thread that loads the model.
 pub const MODEL_LOAD_THREAD: &str = "memory-model-load";
-/// Error shown when the loading thread panicked.
-pub const MODEL_LOAD_PANIC: &str = "the model load panicked";
-/// Error shown when the loading thread could not be started.
-pub const MODEL_THREAD_FAILED: &str = "the model load thread did not start";
 /// Wire code of a start request for a model that is not installed.
 pub const CODE_MODEL_MISSING: &str = "model_missing";
 /// Wire code of a request that needs the running model.

@@ -40,6 +40,17 @@ fn free_usage_sums_caps_when_every_key_has_one() {
 }
 
 #[test]
+fn a_field_of_the_wrong_type_reads_as_absent() {
+    let usage = map_free_usage(&json!({
+        "month": "2026-12", "requests": "14", "tokens": 2, "resetsAt": 5,
+        "byKey": [{"requestCap": 100, "tokenCap": "5"}, {"requestCap": 50, "tokenCap": 7}]
+    }))
+    .expect("usage");
+    assert_eq!((usage.requests, usage.tokens, usage.reset_at), (0, 2, None));
+    assert_eq!((usage.request_cap, usage.token_cap), (Some(150), None));
+}
+
+#[test]
 fn body_without_month_is_not_usage() {
     assert_eq!(map_free_usage(&json!({"error": "not found"})), None);
 }

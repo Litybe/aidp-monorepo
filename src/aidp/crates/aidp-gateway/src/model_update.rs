@@ -65,8 +65,8 @@ pub fn inbox_entry(proposal: &ModelUpdateProposal) -> Option<InboxEntry> {
         ModelUpdateStatus::Applied | ModelUpdateStatus::Ignored => return None,
     };
     Some(InboxEntry {
-        kind: InboxKind::ModelUpdate.as_str().to_string(),
-        action: InboxAction::Decide.as_str().to_string(),
+        kind: InboxKind::ModelUpdate,
+        action: InboxAction::Decide,
         title: "Nouveau modèle disponible".to_string(),
         detail,
         session_id: None,

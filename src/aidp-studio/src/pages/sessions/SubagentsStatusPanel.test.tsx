@@ -21,7 +21,7 @@ describe('SubagentsStatusPanel', () => {
   })
 
   it('shows the model of a running row (activity) and of a finished delegate (result route)', () => {
-    const sa = { id: 'c', kind: 'delegate', label: 'LECTURE', startedAt: null, parentId: null, model: 'solar-mini-4-5:free', effort: null, transcriptPath: null }
+    const sa = { id: 'c', kind: 'delegate' as const, label: 'LECTURE', startedAt: null, parentId: null, model: 'solar-mini-4-5:free', effort: null, transcriptPath: null }
     const done = 'Delegation results: 2 tasks in 96.14s\n\n✅ Task 1: completed (claude-sonnet-5-5, role=code, 79.38s)\nrésumé\n❌ Task 2: failed (upstage/solar-mini-4-5:free, 95.82s)'
     const rows = subagentRows([agent('x', 'FINI', { text: done, isError: false })], { total: 1, background: [], subagents: [sa] })
     expect(rows.map((r) => r.model)).toEqual(['claude-sonnet-5-5, upstage/solar-mini-4-5:free', 'solar-mini-4-5:free'])
@@ -54,7 +54,7 @@ describe('SubagentsStatusPanel', () => {
   })
 
   it('merges an activity sub-agent with a stream row of another id (same transcript or same running label)', () => {
-    const sa = (id: string, label: string, transcriptPath: string | null) => ({ id, kind: 'task', label, startedAt: 42, parentId: null, model: null, effort: null, transcriptPath })
+    const sa = (id: string, label: string, transcriptPath: string | null) => ({ id, kind: 'task' as const, label, startedAt: 42, parentId: null, model: null, effort: null, transcriptPath })
     const byLabel = subagentRows([agent('call_1', 'LECTURE api')], { total: 1, background: [], subagents: [sa('sa-0-x', 'LECTURE', 'C:\\t\\a.jsonl')] })
     expect(byLabel).toHaveLength(1)
     expect(byLabel[0]).toMatchObject({ id: 'call_1', startedAt: 42, transcript: 'C:\\t\\a.jsonl' })

@@ -50,8 +50,16 @@ impl NoteVault {
 
     /// Reads a note; a missing one is a `NotFound`.
     pub fn read(&self, rel: &str) -> Result<String> {
-        std::fs::read_to_string(self.path(rel))
-            .map_err(|_| MemoryError::NotFound(format!("note not found: {rel}")))
+        std::fs::read_to_string(self.path(rel)).map_err(|cause| {
+            if cause.kind() == std::io::ErrorKind::NotFound {
+                MemoryError::NotFound(format!("note not found: {rel}"))
+            } else {
+                MemoryError::Unreadable {
+                    context: format!("note unreadable: {rel}"),
+                    cause,
+                }
+            }
+        })
     }
 
     /// Writes a note, creating its folders.

@@ -5,11 +5,13 @@ use crate::automation_command::{run_command, CommandExit, CommandInvocation};
 use crate::bus::Bus;
 use crate::ids::new_id;
 use crate::launcher::RunLauncher;
+use crate::lenient_body::lenient_body;
 use crate::models::automation_dry_run::AutomationDryRun;
 use crate::models::automation_error_event::AutomationErrorEvent;
 use crate::models::automation_run_event::AutomationRunEvent;
 use crate::models::automation_saved_event::AutomationSavedEvent;
 use crate::models::automation_skipped_event::AutomationSkippedEvent;
+use crate::models::automation_upsert::AutomationUpsert;
 use crate::models::constants::automation_command::{
     exit_code_error, timeout_error, DEFAULT_TIMEOUT_SECONDS, PROGRAM_REQUIRED,
 };
@@ -19,16 +21,18 @@ use crate::models::constants::automation_runs::{
 };
 use crate::models::constants::bus_events::{SESSION_DEQUEUED_EVENT, SESSION_QUESTION_EVENT};
 use crate::models::constants::engine::ENGINE_PROMPT;
-use crate::models::constants::mcp_servers::{HTTPS_SCHEME, HTTP_SCHEME};
 use crate::models::delivery_decision::DeliveryDecision;
 use crate::models::enums::automation_run_status::AutomationRunStatus;
 use crate::models::enums::delivery_kind::DeliveryKind;
 use crate::models::enums::dequeue_reason::DequeueReason;
+use crate::models::enums::trace_data::TraceData;
 use crate::models::enums::trace_outcome::TraceOutcome;
 use crate::models::enums::trace_step_kind::TraceStepKind;
 use crate::models::enums::{ApiStatus, HttpMethod, SessionStatus};
 use crate::models::launch_options::LaunchOptions;
 use crate::models::launched_run::LaunchedRun;
+use crate::models::object_view::ObjectView;
+use crate::models::question_text::QuestionText;
 use crate::models::ApiRefusal;
 use crate::native_runs::dispatch::autonomous_env;
 use crate::native_runs::EVENT_RUN_ENDED;
@@ -42,6 +46,7 @@ use crate::store::{
 };
 use crate::template::{render, render_map};
 use crate::time::now_iso;
+use aidp_agents::models::constants::mcp::{HTTPS_SCHEME, HTTP_SCHEME};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_util::http::{APPLICATION_JSON, CONTENT_TYPE};
@@ -298,6 +303,10 @@ fn trace_step(step: &str, outcome: &str, detail: Option<String>, data: Value) ->
     }
 }
 
+fn trace_value(data: TraceData) -> Value {
+    serde_json::to_value(data).unwrap_or_default()
+}
+
 /// The action/rendered step shared by the real run and the dry-run.
 /// It logs header names only, never a header value, since values can carry a secret.
 fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
@@ -310,11 +319,15 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
             ..
         } => {
             let pid = render(project_id, rctx);
-            let data = json!({
-                "projectId": if pid.is_empty() { project_id.clone() } else { pid },
-                "templateId": render(template_id, rctx),
-                "target": target.as_ref().map(|t| render(t, rctx)),
-                "inputs": render_map(inputs, rctx),
+            let data = trace_value(TraceData::Launch {
+                project_id: if pid.is_empty() {
+                    project_id.clone()
+                } else {
+                    pid
+                },
+                template_id: render(template_id, rctx),
+                target: target.as_ref().map(|t| render(t, rctx)),
+                inputs: render_map(inputs, rctx),
             });
             trace_step(
                 TraceStepKind::Action.as_str(),
@@ -329,7 +342,9 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
                 TraceStepKind::Action.as_str(),
                 TraceOutcome::Rendered.as_str(),
                 None,
-                json!({ "prompt": head(&rendered, 300) }),
+                trace_value(TraceData::Prompt {
+                    prompt: head(&rendered, 300).to_string(),
+                }),
             )
         }
         Action::Webhook {
@@ -342,10 +357,10 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
                 .as_ref()
                 .map(|h| h.keys().cloned().collect())
                 .unwrap_or_default();
-            let data = json!({
-                "url": aidp_integrations::redact_url(&render(url, rctx)),
-                "method": method.clone().unwrap_or_else(|| "POST".to_string()),
-                "headerNames": header_names,
+            let data = trace_value(TraceData::Webhook {
+                url: aidp_integrations::redact_url(&render(url, rctx)),
+                method: method.clone().unwrap_or_else(|| "POST".to_string()),
+                header_names,
             });
             trace_step(
                 TraceStepKind::Action.as_str(),
@@ -360,7 +375,11 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
             TraceStepKind::Action.as_str(),
             TraceOutcome::Rendered.as_str(),
             None,
-            json!({ "program": program, "cwd": cwd, "argCount": args.len() }),
+            trace_value(TraceData::Command {
+                program: program.clone(),
+                cwd: cwd.clone(),
+                arg_count: args.len(),
+            }),
         ),
         Action::NoOp => trace_step(
             TraceStepKind::Action.as_str(),
@@ -402,7 +421,10 @@ fn delivery_trace(
             TraceStepKind::Delivery.as_str(),
             TraceOutcome::Planned.as_str(),
             hypothetical_detail.map(|s| s.to_string()),
-            json!({ "url": aidp_integrations::redact_url(url), "outcome": outcome }),
+            trace_value(TraceData::Delivery {
+                url: aidp_integrations::redact_url(url),
+                outcome: outcome.to_string(),
+            }),
         ),
         DeliveryDecision::Skip(why) => trace_step(
             TraceStepKind::Delivery.as_str(),
@@ -423,10 +445,7 @@ const AUTOMATIONS_FILE: &str = "automations.json";
 const RUNS_FILE: &str = "automation-runs.jsonl";
 /// Delivery text label for a session started from a bare prompt.
 const TEMPLATE_LABEL_PROMPT: &str = "prompt";
-const WEBHOOK_SCHEME_REFUSED: &str = "webhook url scheme must be http or https";
 const WEBHOOK_METHOD_REFUSED: &str = "webhook method must be POST or PUT";
-const TIMEZONE_REFUSED: &str =
-    "cron timezone is not supported: the expression runs in the daemon's local time";
 /// Event pattern matching every event type.
 const PATTERN_ALL: &str = "*";
 /// Suffix of an event pattern matching a type prefix.
@@ -1192,26 +1211,25 @@ impl AutomationEngine {
     /// Create or update from a JSON document (`id` present ⇒ update).
     pub fn upsert(&self, input: Value) -> anyhow::Result<Automation> {
         self.ensure_writable()?;
-        let id = input["id"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
+        let request: AutomationUpsert = lenient_body(&input);
+        let id = request.id.filter(|s| !s.is_empty());
         let existing = id.as_deref().and_then(|i| self.get(i));
-        let name = input["name"]
-            .as_str()
+        let name = request
+            .name
+            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow!("name is required"))?
             .to_string();
-        let trigger: Trigger = serde_json::from_value(input["trigger"].clone())
-            .map_err(|e| anyhow!("invalid trigger: {e}"))?;
-        let action: Action = serde_json::from_value(input["action"].clone())
-            .map_err(|e| anyhow!("invalid action: {e}"))?;
-        let delivery: Option<Delivery> = match input.get("delivery") {
+        let trigger: Trigger =
+            serde_json::from_value(request.trigger).map_err(|e| anyhow!("invalid trigger: {e}"))?;
+        let action: Action =
+            serde_json::from_value(request.action).map_err(|e| anyhow!("invalid action: {e}"))?;
+        let delivery: Option<Delivery> = match request.delivery {
             None | Some(Value::Null) => None,
-            Some(v) => Some(
-                serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid delivery: {e}"))?,
-            ),
+            Some(v) => {
+                Some(serde_json::from_value(v).map_err(|e| anyhow!("invalid delivery: {e}"))?)
+            }
         };
         if matches!(&action, Action::Command { program, .. } if program.trim().is_empty()) {
             bail!(PROGRAM_REQUIRED);
@@ -1231,12 +1249,9 @@ impl AutomationEngine {
                 .or(id)
                 .unwrap_or_else(new_id),
             name,
-            description: input["description"]
-                .as_str()
-                .map(|s| s.to_string())
-                .filter(|s| !s.is_empty()),
-            enabled: input["enabled"]
-                .as_bool()
+            description: request.description.filter(|s| !s.is_empty()),
+            enabled: request
+                .enabled
                 .or(existing.as_ref().map(|e| e.enabled))
                 .unwrap_or(true),
             trigger,
@@ -1643,10 +1658,17 @@ impl AutomationEngine {
                 }
                 if outcome == OUTCOME_QUESTION {
                     if let Some(q) = &s.pending_question {
-                        let qs: Vec<&str> = q
+                        let qs: Vec<String> = q
                             .questions
                             .as_array()
-                            .map(|arr| arr.iter().filter_map(|x| x["question"].as_str()).collect())
+                            .map(|all| {
+                                all.iter()
+                                    .filter_map(|asked| match QuestionText::of(asked).question {
+                                        Value::String(text) => Some(text),
+                                        _ => None,
+                                    })
+                                    .collect()
+                            })
                             .unwrap_or_default();
                         t.push('\n');
                         t.push_str(&qs.join(" | "));
@@ -1935,7 +1957,7 @@ fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyho
     let u = render(url, rctx);
     let lowered = u.trim_start().to_ascii_lowercase();
     if !lowered.starts_with(HTTP_SCHEME) && !lowered.starts_with(HTTPS_SCHEME) {
-        bail!(WEBHOOK_SCHEME_REFUSED);
+        bail!("webhook url scheme must be http or https");
     }
     let mut r = match HttpMethod::parse(method.as_deref()) {
         Some(HttpMethod::Put) => crate::net::agent().put(&u),
@@ -1991,7 +2013,9 @@ fn refuse_unsupported(
     };
     let new_timezone = timezone(trigger);
     if new_timezone.is_some() && new_timezone != existing.and_then(|a| timezone(&a.trigger)) {
-        return Err(refused(TIMEZONE_REFUSED));
+        return Err(refused(
+            "cron timezone is not supported: the expression runs in the daemon's local time",
+        ));
     }
     let new_method = method(action);
     if HttpMethod::parse(new_method.as_deref()).is_none()

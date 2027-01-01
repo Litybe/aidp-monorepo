@@ -24,10 +24,18 @@ fn wire_spellings_are_frozen() {
         ImageMediaType::LABELS,
         ["image/png", "image/jpeg", "image/gif", "image/webp"]
     );
-    assert_eq!(InboxAction::LABELS, ["decide", "open", "reply"]);
+    assert_eq!(InboxAction::LABELS, ["decide", "open", "reply", "dismiss"]);
     assert_eq!(
         InboxKind::LABELS,
-        ["flow.human", "pr.attention", "gate", "modelUpdate"]
+        [
+            "flow.human",
+            "pr.attention",
+            "gate",
+            "modelUpdate",
+            "failure",
+            "skippedAutomation",
+            "runningSession"
+        ]
     );
     assert_eq!(
         NativeStageStatus::LABELS,
@@ -42,7 +50,18 @@ fn wire_spellings_are_frozen() {
     );
     assert_eq!(
         OriginKind::LABELS,
-        ["api", "ui", "ci", "flow", "review", "run", "pr-fix"]
+        [
+            "api",
+            "ui",
+            "ci",
+            "flow",
+            "review",
+            "run",
+            "pr-fix",
+            "dispatcher",
+            "preset",
+            "studio-chat"
+        ]
     );
     assert_eq!(
         SessionStatus::LABELS,

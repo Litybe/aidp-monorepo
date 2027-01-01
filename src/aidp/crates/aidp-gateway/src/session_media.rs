@@ -74,7 +74,7 @@ pub fn read_session_file(
     download: bool,
 ) -> Result<StaticFile, Refusal> {
     let (accepts, reason): (fn(&str) -> bool, &'static str) = if download {
-        (is_downloadable_name, NOT_DOWNLOADABLE)
+        (is_downloadable_name, "file is not downloadable")
     } else {
         (is_inline_name, NOT_A_MEDIA_FILE)
     };

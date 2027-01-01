@@ -25,7 +25,6 @@ const MAX_LIMIT: usize = 100;
 const ART_PREFIX: &str = "art";
 const PIXELART_TEMPLATE: &str = "pixelart";
 const ART_ROUTE: &str = "art";
-const SCORE_KEY: &str = "score_out_of_10";
 /// Files whose `score_out_of_10` is the review mark, latest review first.
 const SCORE_FILES: [&str; 3] = [
     "recheck/findings.json",
@@ -169,7 +168,7 @@ fn find_score(value: &Value, depth: usize) -> Option<f64> {
     }
     match value {
         Value::Object(map) => map
-            .get(SCORE_KEY)
+            .get("score_out_of_10")
             .and_then(Value::as_f64)
             .or_else(|| map.values().find_map(|v| find_score(v, depth + 1))),
         Value::Array(items) => items.iter().find_map(|v| find_score(v, depth + 1)),

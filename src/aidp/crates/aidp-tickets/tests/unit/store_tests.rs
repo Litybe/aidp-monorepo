@@ -27,7 +27,7 @@ fn open_without_any_todo_folder_serves_an_empty_store_and_writes_a_default_confi
     let store = TicketStore::open(workspace.path()).unwrap();
 
     assert!(!workspace.path().join("TODO").exists());
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
     let config_path = store.config_dir().unwrap().join("config.yaml");
     assert_eq!(
         fs::read_to_string(config_path).unwrap(),
@@ -67,29 +67,37 @@ fn list_filters_by_status_service_source_and_archive() {
     finished.status = Status::Done;
     seed_exact(&store, &finished, true);
 
-    let mut everything = keys(&store.list(&ListFilter::default()));
+    let mut everything = keys(&store.list(&ListFilter::default()).unwrap());
     assert_eq!(everything.remove(0), "LOC-3");
     everything.sort();
     assert_eq!(everything, ["LOC-1", "LOC-2"]);
-    let by_status = store.list(&ListFilter {
-        status: vec![Status::Queued],
-        ..ListFilter::default()
-    });
+    let by_status = store
+        .list(&ListFilter {
+            status: vec![Status::Queued],
+            ..ListFilter::default()
+        })
+        .unwrap();
     assert_eq!(keys(&by_status), ["LOC-2"]);
-    let by_service = store.list(&ListFilter {
-        service: Some(SERVICE_B.to_string()),
-        ..ListFilter::default()
-    });
+    let by_service = store
+        .list(&ListFilter {
+            service: Some(SERVICE_B.to_string()),
+            ..ListFilter::default()
+        })
+        .unwrap();
     assert_eq!(keys(&by_service), ["LOC-3"]);
-    let by_source = store.list(&ListFilter {
-        source: Some(Source::Local),
-        ..ListFilter::default()
-    });
+    let by_source = store
+        .list(&ListFilter {
+            source: Some(Source::Local),
+            ..ListFilter::default()
+        })
+        .unwrap();
     assert_eq!(by_source.len(), 2);
-    let with_archive = store.list(&ListFilter {
-        archived: true,
-        ..ListFilter::default()
-    });
+    let with_archive = store
+        .list(&ListFilter {
+            archived: true,
+            ..ListFilter::default()
+        })
+        .unwrap();
     assert_eq!(with_archive.len(), 4);
 }
 
@@ -136,13 +144,16 @@ fn saving_a_reopened_archived_ticket_makes_it_live_again() {
     let mut finished = local("LOC-1", SERVICE_A);
     finished.status = Status::Done;
     seed_exact(&store, &finished, true);
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
 
     let (mut ticket, body, extra) = store.get("LOC-1").unwrap();
     ticket.status = Status::Todo;
     store.save(&mut ticket, &body, &extra).unwrap();
 
-    assert_eq!(keys(&store.list(&ListFilter::default())), ["LOC-1"]);
+    assert_eq!(
+        keys(&store.list(&ListFilter::default()).unwrap()),
+        ["LOC-1"]
+    );
 }
 
 #[test]
@@ -229,7 +240,7 @@ fn archive_sweep_archives_only_old_finished_tickets() {
     assert_eq!(store.archive_sweep().unwrap(), 0);
 
     assert_eq!(
-        keys(&store.list(&ListFilter::default())),
+        keys(&store.list(&ListFilter::default()).unwrap()),
         ["LOC-3", "LOC-4"]
     );
     assert!(store.get("LOC-1").is_ok());
@@ -263,8 +274,11 @@ fn list_live_drops_finished_tickets_and_the_done_label() {
     seed(&store, &labelled);
     seed(&store, &local("LOC-3", SERVICE_A));
 
-    assert_eq!(keys(&store.list_live(&ListFilter::default())), ["LOC-3"]);
-    assert_eq!(store.list(&ListFilter::default()).len(), 3);
+    assert_eq!(
+        keys(&store.list_live(&ListFilter::default()).unwrap()),
+        ["LOC-3"]
+    );
+    assert_eq!(store.list(&ListFilter::default()).unwrap().len(), 3);
 }
 
 #[test]
@@ -312,7 +326,7 @@ fn get_and_save_refuse_traversing_keys_and_services() {
         )
         .unwrap_err();
     assert!(err.to_string().contains("service"), "{err}");
-    assert!(store.list(&ListFilter::default()).is_empty());
+    assert!(store.list(&ListFilter::default()).unwrap().is_empty());
 }
 
 #[test]
@@ -497,4 +511,26 @@ fn archive_sweep_skips_a_row_whose_data_is_not_json() {
         .write(|transaction| Ok(transaction.execute(CORRUPT_DATA, ["LOC-1"])?))
         .unwrap();
     assert_eq!(store.archive_sweep().unwrap(), 0);
+}
+
+#[test]
+fn a_failing_database_is_an_error_not_an_empty_answer() {
+    let workspace = TempWorkspace::new("broken-store");
+    let store = TicketStore::open(workspace.path()).unwrap();
+    store
+        .database()
+        .write(|transaction| {
+            transaction.execute("ALTER TABLE tickets RENAME TO gone", [])?;
+            transaction.execute("ALTER TABLE meta RENAME TO gone_too", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    assert!(store.list(&ListFilter::default()).is_err());
+    assert!(store.find_by_pr(SERVICE_A, 1).is_err());
+    assert!(store.bug_keys().is_err());
+    assert!(store.statuses_of(&["LOC-1".to_string()]).is_err());
+    assert!(
+        crate::state_access::load_document::<serde_json::Value>(workspace.path(), "any").is_err()
+    );
 }

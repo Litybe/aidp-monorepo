@@ -49,10 +49,16 @@ fn collects_from_compile_heartbeat_and_editor_log_with_level_filter() {
 
     let all = collect_console("p1", ws.path(), Some(&log_file), None, 50);
     assert_eq!(all.entries.len(), 2);
-    assert_eq!(all.entries[0].source, SOURCE_COMPILE);
+    assert_eq!(all.entries[0].source, UnityConsoleSource::Compile);
     assert_eq!(all.entries[1].level, UnityConsoleLevel::Warning);
 
-    let only_warnings = collect_console("p1", ws.path(), Some(&log_file), Some("Warning"), 50);
+    let only_warnings = collect_console(
+        "p1",
+        ws.path(),
+        Some(&log_file),
+        level_filter("Warning"),
+        50,
+    );
     assert_eq!(only_warnings.entries.len(), 1);
     assert_eq!(only_warnings.entries[0].level, UnityConsoleLevel::Warning);
 }
@@ -71,4 +77,23 @@ fn same_error_from_compile_and_editor_log_is_listed_once() {
     fs::write(&log_file, "Assets/A.cs(7,1): error CS0103: missing\n").unwrap();
     let all = collect_console("p1", ws.path(), Some(&log_file), None, 50);
     assert_eq!(all.entries.len(), 1);
+}
+
+#[test]
+fn an_unknown_level_word_filters_nothing() {
+    assert_eq!(level_filter("ERROR"), Some(UnityConsoleLevel::Error));
+    assert_eq!(level_filter("fatal"), None);
+}
+
+#[test]
+fn a_source_keeps_its_wire_spelling() {
+    let sources = [
+        UnityConsoleSource::Compile,
+        UnityConsoleSource::Heartbeat,
+        UnityConsoleSource::EditorLog,
+    ];
+    assert_eq!(
+        serde_json::to_string(&sources).unwrap(),
+        r#"["compile","heartbeat","editor_log"]"#
+    );
 }

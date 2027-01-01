@@ -189,3 +189,15 @@ fn a_mapping_output_loses_its_extension_like_a_string_one() {
     .unwrap();
     assert_eq!(pipeline.stages[0].output_names(), ["report", "plan"]);
 }
+
+#[test]
+fn an_unparsable_pipeline_left_out_of_discovery_is_warned() {
+    let workspace = aidp_testkit::TempWorkspace::new("discover-unparsable");
+    std::fs::write(workspace.path().join("broken.yaml"), "id: [unclosed").unwrap();
+
+    let logs = crate::captured_logs::logs_of(|| {
+        assert!(discover(&[workspace.path()]).unwrap().is_empty());
+    });
+
+    assert!(logs.contains("broken.yaml"), "{logs}");
+}

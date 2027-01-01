@@ -97,20 +97,20 @@ fn failure_message(body: &str) -> Option<String> {
 pub fn unescape_xml(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find(ENTITY_START) {
+    while let Some(start) = rest.find('&') {
         output.push_str(&rest[..start]);
-        let tail = &rest[start + ENTITY_START.len_utf8()..];
+        let tail = &rest[start + 1..];
         let decoded = tail
-            .find(ENTITY_END)
+            .find(';')
             .filter(|end| *end <= ENTITY_MAX_LENGTH)
             .and_then(|end| decode_entity(&tail[..end]).map(|character| (character, end)));
         match decoded {
             Some((character, end)) => {
                 output.push(character);
-                rest = &tail[end + ENTITY_END.len_utf8()..];
+                rest = &tail[end + 1..];
             }
             None => {
-                output.push(ENTITY_START);
+                output.push('&');
                 rest = tail;
             }
         }

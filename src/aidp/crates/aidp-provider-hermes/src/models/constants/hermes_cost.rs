@@ -16,3 +16,4 @@ pub const SUBAGENT_USAGES_QUERY: &str = "SELECT id, COALESCE(model, ''), COALESC
     started_at, COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), \
     COALESCE(cache_read_tokens, 0), COALESCE(cache_write_tokens, 0), COALESCE(estimated_cost_usd, 0.0) \
     FROM sessions WHERE parent_session_id = ?1 ORDER BY started_at ASC, id ASC";
+pub const SUBAGENT_READ_FAILED_MESSAGE: &str = "hermes subagent usage read failed";

@@ -116,16 +116,6 @@ pub(super) fn parse_attachments(body: &Value) -> anyhow::Result<Vec<crate::model
         .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))
 }
 
-/// Permission modes a launch may request.
-pub const PERMISSION_MODES: &[&str] = &[
-    PermissionMode::Default.as_wire_str(),
-    PermissionMode::AcceptEdits.as_wire_str(),
-    PermissionMode::Bypass.as_wire_str(),
-    PermissionMode::Plan.as_wire_str(),
-    PermissionMode::Auto.as_wire_str(),
-    PermissionMode::DontAsk.as_wire_str(),
-];
-
 /// The usual effort levels; a provider may offer others (its catalog lists them).
 pub const EFFORTS: &[&str] = &[
     EffortLevel::Low.as_str(),
@@ -135,7 +125,7 @@ pub const EFFORTS: &[&str] = &[
     EffortLevel::Max.as_str(),
 ];
 
-/// Reject a `permissionMode` outside [`PERMISSION_MODES`].
+/// Reject a `permissionMode` that names no [`PermissionMode`].
 pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
     match PermissionMode::parse(v) {
         Some(_) => Ok(()),
@@ -146,7 +136,9 @@ pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
 pub(super) fn invalid_permission_mode(v: &str) -> anyhow::Error {
     anyhow!(
         "permissionMode must be one of: {} (got {:?})",
-        PERMISSION_MODES.join(", "),
+        PermissionMode::OFFERED
+            .map(PermissionMode::as_wire_str)
+            .join(", "),
         v
     )
 }

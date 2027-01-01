@@ -589,11 +589,7 @@ impl Dispatcher {
                 .clone()
                 .or_else(|| Some(job.stage.model.as_str().to_string())),
             effort: view.request.effort.clone(),
-            strict_mcp_config: view.request.strict_mcp_config,
-            mcp_config_id: view.request.mcp_config_id.clone(),
-            mcp_servers: view.request.mcp_servers.clone(),
-            denied_shell_commands: view.request.denied_shell_commands.clone(),
-            denied_mcp_tools: view.request.denied_mcp_tools.clone(),
+            limits: view.request.limits.clone(),
             workflow_mcp: view.request.workflow_mcp.clone(),
             context_from: view
                 .request

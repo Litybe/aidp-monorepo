@@ -1,5 +1,6 @@
 use super::*;
 use aidp_testkit::TempWorkspace;
+use serde_json::json;
 
 const KEY: &str = "GH-12";
 
@@ -34,7 +35,7 @@ fn a_ticket_within_its_ceiling_is_not_held() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 400)];
 
-    assert_eq!(exceeded(vault.path(), KEY, &records), None);
+    assert_eq!(exceeded(Some(vault.path()), KEY, &records), None);
 }
 
 #[test]
@@ -42,7 +43,7 @@ fn a_ticket_past_its_token_ceiling_is_held_with_the_question() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 600), session("s2", KEY, 600)];
 
-    let hit = exceeded(vault.path(), KEY, &records).expect("a hit");
+    let hit = exceeded(Some(vault.path()), KEY, &records).expect("a hit");
 
     assert_eq!((hit.used, hit.limit), (1200, 1000));
     assert!(hit.prompt.contains("Continuer ?"));
@@ -54,7 +55,7 @@ fn the_sessions_of_other_tickets_do_not_count() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 400), session("s2", "GH-13", 5000)];
 
-    assert_eq!(exceeded(vault.path(), KEY, &records), None);
+    assert_eq!(exceeded(Some(vault.path()), KEY, &records), None);
 }
 
 #[test]
@@ -62,20 +63,20 @@ fn approving_raises_the_ceiling_of_that_ticket_only() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 1200), session("s2", "GH-13", 1200)];
 
-    raise(vault.path(), KEY, &records).unwrap();
+    raise(Some(vault.path()), KEY, &records).unwrap();
 
-    assert_eq!(exceeded(vault.path(), KEY, &records), None);
-    assert!(exceeded(vault.path(), "GH-13", &records).is_some());
+    assert_eq!(exceeded(Some(vault.path()), KEY, &records), None);
+    assert!(exceeded(Some(vault.path()), "GH-13", &records).is_some());
 }
 
 #[test]
 fn a_raised_ceiling_holds_again_after_one_more_allowance() {
     let vault = vault_with(SMALL_CODE_CEILING);
-    raise(vault.path(), KEY, &[session("s1", KEY, 1200)]).unwrap();
+    raise(Some(vault.path()), KEY, &[session("s1", KEY, 1200)]).unwrap();
 
     let records = vec![session("s1", KEY, 1200), session("s2", KEY, 1100)];
 
-    let hit = exceeded(vault.path(), KEY, &records).expect("a hit");
+    let hit = exceeded(Some(vault.path()), KEY, &records).expect("a hit");
     assert_eq!(hit.limit, 2200);
 }
 
@@ -84,7 +85,7 @@ fn a_zero_ceiling_never_holds() {
     let vault = vault_with("budget:\n  per_ticket:\n    code: 0\n");
 
     assert_eq!(
-        exceeded(vault.path(), KEY, &[session("s1", KEY, 9_000_000)]),
+        exceeded(Some(vault.path()), KEY, &[session("s1", KEY, 9_000_000)]),
         None
     );
 }
@@ -112,7 +113,7 @@ fn the_generations_of_a_ticket_are_capped() {
     let state = aidp_core::run::testing::seed_state_in(vault.path(), &state.to_string()).unwrap();
     crate::pixellab_usage::record_run(&state);
 
-    let hit = exceeded(vault.path(), KEY, &[]).expect("a hit");
+    let hit = exceeded(Some(vault.path()), KEY, &[]).expect("a hit");
 
     assert_eq!((hit.used, hit.limit), (4, 3));
 }
@@ -121,15 +122,15 @@ fn the_generations_of_a_ticket_are_capped() {
 fn the_report_shows_the_limit_the_use_and_the_raise() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 1200)];
-    raise(vault.path(), KEY, &records).unwrap();
+    raise(Some(vault.path()), KEY, &records).unwrap();
 
     let (budget, pixellab) = report(vault.path(), KEY, &records);
 
-    assert_eq!(budget["usedTokens"], 1200);
-    assert_eq!(budget["limitTokens"], 2200);
-    assert_eq!(budget["raisedTo"], 2200);
-    assert_eq!(budget["exceeded"], false);
-    assert_eq!(pixellab["generations"], 0);
+    assert_eq!(
+        serde_json::to_string(&budget).unwrap(),
+        r#"{"exceeded":false,"limitTokens":2200,"raisedTo":2200,"usedTokens":1200}"#
+    );
+    assert_eq!(pixellab.generations, 0);
 }
 
 #[test]
@@ -138,8 +139,9 @@ fn an_unreadable_ceilings_document_is_refused_and_kept() {
     let key = aidp_tickets::models::constants::state_keys::META_TICKET_CEILINGS;
     aidp_tickets::state_access::save_document(vault.path(), key, &"broken").unwrap();
 
-    assert!(raise(vault.path(), KEY, &[session("s1", KEY, 1200)]).is_err());
+    assert!(raise(Some(vault.path()), KEY, &[session("s1", KEY, 1200)]).is_err());
 
-    let kept: Option<String> = aidp_tickets::state_access::load_document(vault.path(), key);
+    let kept: Option<String> =
+        aidp_tickets::state_access::load_document(vault.path(), key).unwrap();
     assert_eq!(kept.as_deref(), Some("broken"));
 }

@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::lenient_body::lenient_body;
+use crate::models::add_project_request::AddProjectRequest;
 use crate::models::discover_projects_request::DiscoverProjectsRequest;
+use crate::models::import_projects_request::ImportProjectsRequest;
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -22,8 +24,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
         )?,
         (Method::Get, ["projects"]) => Reply::Json(STATUS_OK, json!(app.projects.list())),
         (Method::Post, ["projects"]) => {
-            let path = body["path"]
-                .as_str()
+            let asked: AddProjectRequest = lenient_body(&body);
+            let path = asked
+                .path
+                .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!(PATH_REQUIRED_MESSAGE))?;
@@ -42,8 +46,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             } else {
                 requested
             };
-            let vault =
-                (!app.vault_root.as_os_str().is_empty()).then_some(app.vault_root.as_path());
+            let vault = app.vault_root.as_deref();
             Reply::Json(STATUS_OK, json!(app.projects.discover(&roots, vault)))
         }
         (Method::Post, ["projects", "clone"]) => {
@@ -77,9 +80,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             json!(crate::github_repos::list_repos(&app.projects.list())?),
         ),
         (Method::Post, ["projects", "import"]) => {
-            let list: Vec<Project> =
-                serde_json::from_value(body["projects"].clone()).unwrap_or_default();
-            Reply::Json(STATUS_OK, json!({ "imported": app.projects.import(list) }))
+            let asked: ImportProjectsRequest = lenient_body(&body);
+            let imported = app.projects.import(asked.projects);
+            Reply::Json(STATUS_OK, json!({ "imported": imported }))
         }
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(STATUS_OK, json!(p)),
@@ -93,7 +96,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Some(project) => list_claude_sessions(
                 &app.sessions,
                 &project.path,
-                &app.vault_root,
+                app.vault_root.as_deref(),
                 &app.state_dir,
             ),
             None => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
@@ -187,7 +190,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 pub(super) fn list_claude_sessions(
     sessions: &SessionManager,
     project_path: &str,
-    vault: &Path,
+    vault: Option<&Path>,
     state_dir: &Path,
 ) -> Reply {
     if crate::session_visibility::hidden_session_cwd(project_path, vault) {

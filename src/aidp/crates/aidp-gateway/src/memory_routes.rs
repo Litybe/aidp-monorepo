@@ -3,6 +3,7 @@
 //! Writes are refused in read-only mode by the central guard of `http.rs`.
 
 use crate::http::App;
+use crate::lenient_body::lenient_body;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
 use crate::models::api_error::Reply;
 use crate::models::constants::code_graph_routes::{
@@ -15,10 +16,14 @@ use crate::models::constants::http_status::{
 };
 use crate::models::constants::routes::MEMORY_SEGMENT;
 use crate::models::enums::reindex_trigger::ReindexTrigger;
+use crate::models::enums::ApiStatus;
 use crate::models::import_scip_request::ImportScipRequest;
+use crate::models::memory_merge_request::MemoryMergeRequest;
+use crate::models::reindex_request::ReindexRequest;
 use crate::models::ApiError;
 use crate::path_segments::api_segments;
 use crate::unity_routes::resolve_project;
+use aidp_core::models::enums::HasErrorKind;
 use aidp_gateway_base::models::constants::http_api::QUERY_PROJECT;
 use aidp_gateway_base::query_params::{flag_param, number_param};
 use aidp_gateway_base::request_body::parse_body;
@@ -52,14 +57,8 @@ const OUTSIDE_PROJECT: &str = "`path` must be a relative path inside the project
 
 fn memory_failure(error: MemoryError) -> Reply {
     let code = match &error {
-        MemoryError::NotFound(_) => STATUS_NOT_FOUND,
-        MemoryError::Conflict(_) => STATUS_CONFLICT,
-        MemoryError::Invalid(_) | MemoryError::UnknownVariant(_) | MemoryError::Json(_) => {
-            STATUS_BAD_REQUEST
-        }
-        MemoryError::Io(_) | MemoryError::Database(_) | MemoryError::Embedding(_) => {
-            STATUS_INTERNAL
-        }
+        MemoryError::Json(_) => STATUS_BAD_REQUEST,
+        other => ApiStatus::from(other.kind()).status(),
     };
     ApiError::refused(code, error)
 }
@@ -256,8 +255,8 @@ fn memory_route(
         }
         (Method::Post, [id, "approve"]) => changed(scope, "approved", manager.approve(project, id)),
         (Method::Post, [id, "archive"]) => changed(scope, "archived", manager.archive(project, id)),
-        (Method::Post, [id, "merge"]) => match body.get("into").and_then(Value::as_str) {
-            Some(into) => changed(scope, "merged", manager.merge(project, id, into)),
+        (Method::Post, [id, "merge"]) => match lenient_body::<MemoryMergeRequest>(body).into {
+            Some(into) => changed(scope, "merged", manager.merge(project, id, &into)),
             None => ApiError::refused(
                 STATUS_BAD_REQUEST,
                 "`into` (the target memory id) is required",
@@ -395,7 +394,8 @@ fn reindex(scope: &Scope, body: &Value) -> Reply {
     if !scope.project.root.is_dir() {
         return ApiError::refused(STATUS_NOT_FOUND, "project folder not found");
     }
-    let sources = match body.get("source").and_then(Value::as_str) {
+    let asked: ReindexRequest = lenient_body(body);
+    let sources = match asked.source.as_deref() {
         Some(raw) => match Source::parse_list(raw) {
             Ok(sources) => sources,
             Err(error) => return memory_failure(error),
@@ -408,7 +408,7 @@ fn reindex(scope: &Scope, body: &Value) -> Reply {
     let job = ReindexJob::files(
         scope.project.clone(),
         sources,
-        body.get("full").and_then(Value::as_bool).unwrap_or(false),
+        asked.full,
         ReindexTrigger::Api,
     );
     match scope.hub.enqueue_reindex(job) {

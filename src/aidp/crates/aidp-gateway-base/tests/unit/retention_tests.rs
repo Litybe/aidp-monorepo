@@ -56,12 +56,12 @@ fn archived_tickets_are_purged_by_the_setting_and_never_when_it_is_zero() {
     }
     aidp_core::settings::install(settings_with(0));
     purge_archived_tickets(store.database());
-    assert!(!store.detail_purged("LOC-1"));
+    assert!(!store.detail_purged("LOC-1").unwrap());
 
     aidp_core::settings::install(settings_with(30));
     purge_archived_tickets(store.database());
 
-    assert!(store.detail_purged("LOC-1"));
-    assert!(!store.detail_purged("LOC-2"));
+    assert!(store.detail_purged("LOC-1").unwrap());
+    assert!(!store.detail_purged("LOC-2").unwrap());
     assert_eq!(store.get("LOC-2").unwrap().1, "body");
 }

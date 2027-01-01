@@ -67,7 +67,7 @@ impl ProcessRunner for FlowActionProcesses {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
-                STOPPED,
+                "flow runtime is shutting down",
             ));
         }
         let mut owned_spec = spec.clone();
@@ -133,7 +133,7 @@ impl FlowActionProcess {
             if Instant::now() >= deadline {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    EXIT_UNCONFIRMED,
+                    "flow action process exit could not be confirmed",
                 ));
             }
             std::thread::sleep(PROCESS_POLL);

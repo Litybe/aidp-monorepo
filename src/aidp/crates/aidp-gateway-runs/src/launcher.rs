@@ -56,11 +56,7 @@ fn native_request(
     Ok(StartNativeRun {
         client_request_id: None,
         inputs: merged_inputs(&request)?,
-        strict_mcp_config: request.strict_mcp_config,
-        mcp_config_id: request.mcp_config_id.clone(),
-        mcp_servers: request.mcp_servers.clone(),
-        denied_shell_commands: request.denied_shell_commands.clone(),
-        denied_mcp_tools: request.denied_mcp_tools.clone(),
+        limits: request.limits.clone(),
         project_id: request.project_id,
         template_id,
         target: request.target,

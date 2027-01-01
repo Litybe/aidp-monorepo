@@ -14,8 +14,6 @@ use std::path::Path;
 
 const GH_PR: &str = "pr";
 const GH_LIST: &str = "list";
-const GH_SEARCH_FLAG: &str = "--search";
-const GH_STATE_FLAG: &str = "--state";
 const GH_STATE_ALL: &str = "all";
 const GH_ADOPTION_FIELDS: &str = "number,url,state,headRefName,isDraft";
 const SEARCH_TITLE_SUFFIX: &str = "in:title";
@@ -81,9 +79,9 @@ pub fn list_args(slug: &str, key: &str) -> Vec<String> {
         GH_LIST,
         REPO_FLAG,
         slug,
-        GH_SEARCH_FLAG,
+        "--search",
         &format!("{key} {SEARCH_TITLE_SUFFIX}"),
-        GH_STATE_FLAG,
+        "--state",
         GH_STATE_ALL,
         JSON_FLAG,
         GH_ADOPTION_FIELDS,

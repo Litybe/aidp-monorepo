@@ -1,10 +1,9 @@
+use crate::models::constants::routes::QUERY_REPO;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::lane::Lane;
 
 const KEY_LANE: &str = "lane";
-const KEY_REPO: &str = "repo";
 const KEY_AUTHOR: &str = "author";
-const KEY_TEXT: &str = "q";
 
 /// Filters of `GET /api/prs`, applied to the cached rows of each request.
 #[derive(Debug, Clone, Default)]
@@ -33,10 +32,10 @@ impl SquadPrsQuery {
             .unwrap_or_default();
         Ok(SquadPrsQuery {
             lane,
-            repo: get(KEY_REPO),
+            repo: get(QUERY_REPO),
             author: get(KEY_AUTHOR),
             bots,
-            text: get(KEY_TEXT),
+            text: get("q"),
         })
     }
 }

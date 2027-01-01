@@ -17,12 +17,6 @@ pub const DISTILL_LOG_FILE: &str = "distill.log";
 pub const DISTILL_SCRATCH_DIR: &str = "distill-tmp";
 /// The extraction found no agent provider to ask.
 pub const NO_PROVIDER: &str = "no agent provider to extract with";
-/// Field of a hook reply that names the event.
-pub const EVENT_SESSION_START: &str = "SessionStart";
-/// Field of a hook reply that names the event.
-pub const EVENT_PROMPT_SUBMIT: &str = "UserPromptSubmit";
-/// Field of a hook reply that names the event.
-pub const EVENT_SUBAGENT_START: &str = "SubagentStart";
 /// Read position of each transcript, under the memory folder.
 pub const TRANSCRIPT_CURSOR_DIR: &str = "transcript-cursors";
 /// Age past which an untouched transcript cursor is deleted: thirty days.

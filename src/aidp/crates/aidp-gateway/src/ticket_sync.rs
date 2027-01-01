@@ -9,7 +9,7 @@ use aidp_tickets::github_sync::{self, SyncOptions};
 use aidp_tickets::model::Source;
 use aidp_tickets::models::constants::github::SOURCE_GITHUB;
 use aidp_tickets::models::github_port::GithubPort;
-use aidp_tickets::store::TicketStore;
+use aidp_tickets::store::{or_warn, TicketStore};
 use aidp_util::sync::lock;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,10 +17,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-const REFUSED_SOURCE: &str = "unknown ticket source (only `github`)";
-const NO_REPOS: &str =
-    "no GitHub repository configured: set `github.repos` in config.yaml of the state directory";
 
 /// One background pass at a time.
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -117,7 +113,7 @@ fn push_wanted(store: &TicketStore, now: Instant) -> bool {
     }
     match watermark_of(store) {
         None => true,
-        Some(mark) => store.latest_update_since(Source::Github, mark).is_some(),
+        Some(mark) => or_warn(store.latest_update_since(Source::Github, mark)).is_some(),
     }
 }
 
@@ -153,13 +149,13 @@ pub fn run(
         .as_deref()
         .is_some_and(|source| !source.eq_ignore_ascii_case(SOURCE_GITHUB))
     {
-        return Err(SyncRefused(REFUSED_SOURCE.to_string()).into());
+        return Err(SyncRefused("unknown ticket source (only `github`)".to_string()).into());
     }
     if aidp_core::offline::is_offline() {
         return Err(SyncRefused(aidp_core::models::constants::offline::REFUSAL.to_string()).into());
     }
     if request.repo.is_none() && store.config().github.repos.is_empty() {
-        return Err(SyncRefused(NO_REPOS.to_string()).into());
+        return Err(SyncRefused("no GitHub repository configured: set `github.repos` in config.yaml of the state directory".to_string()).into());
     }
     let report = github_sync::sync(
         store,
@@ -251,7 +247,7 @@ pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> 
         };
     }
     let since = watermark_of(&store);
-    let latest = store.latest_update_since(Source::Github, since.unwrap_or(-1));
+    let latest = or_warn(store.latest_update_since(Source::Github, since.unwrap_or(-1)));
     let (pushed, errors) = github_sync::push_configured_labels_since(&store, port, since);
     record_push_result(vault_root, errors.is_empty(), Instant::now());
     if errors.is_empty() {
